@@ -359,6 +359,22 @@ fn serve_one(
                 }
                 eprintln!("sim-server: resize {}x{} dpi={}", r.width, r.height, r.dpi);
             }
+            MessageT::ResyncRequest(r) => {
+                // The client's stream seq gapped and its world
+                // is stale: answer with a fresh Snapshot (same
+                // epoch, next seq). `world.snapshot` recomputes
+                // visibility and makes the snapshot the new
+                // diff baseline, so the Deltas that follow are
+                // contiguous with it by construction.
+                eprintln!(
+                    "sim-server: resync requested (client last_seq={} epoch={}); sending snapshot",
+                    r.last_seq, r.epoch
+                );
+                send(
+                    &mut stream,
+                    &MessageT::Snapshot(Box::new(world.snapshot(reg))),
+                )?;
+            }
             MessageT::PickResult(p) => {
                 // S4: recorded on the world (a pick is a query
                 // answer — it never mutates the world).
