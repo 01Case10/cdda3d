@@ -62,7 +62,7 @@ use proto::samples::sample_hello_ack;
 use proto::sync::{DeltaDecision, HeartbeatTracker, SeqTracker};
 use proto::{
     decode_message, encode_message, FrameDecoder, FrameEncoder, InputKind, InputT, MessageT, PingT,
-    ShutdownT, SnapshotT, TileDefsT,
+    ResyncRequestT, ShutdownT, SnapshotT, TileDefsT,
 };
 
 use crate::capture::{CaptureArgs, CaptureError};
@@ -390,6 +390,11 @@ struct Session {
     captures: Option<ConnectCaptures>,
     capture_outcomes: Vec<Result<PathBuf, String>>,
     first_capture_done: bool,
+    /// A stream seq gap was seen and a `ResyncRequest` is in
+    /// flight: further gaps do not re-request (the answering
+    /// Snapshot is already coming). Cleared when a Snapshot
+    /// is accepted.
+    resync_pending: bool,
 }
 
 impl Session {
@@ -399,6 +404,51 @@ impl Session {
         self.stream
             .write_all(&framed)
             .map_err(|e| format!("client send: {e}"))
+    }
+
+    /// Ask the server for a fresh Snapshot after a stream seq
+    /// gap. One request per gap episode: the answering
+    /// Snapshot is ordered after everything the server sent
+    /// before it read the request, so a single request always
+    /// suffices; `resync_pending` suppresses duplicates from
+    /// the deltas that arrive while it is in flight.
+    fn request_resync(&mut self, why: &str) {
+        if self.resync_pending {
+            return;
+        }
+        self.resync_pending = true;
+        let mut req = ResyncRequestT::default();
+        req.last_seq = self.seqs.last_seq();
+        req.epoch = self.seqs.epoch().unwrap_or(0);
+        println!(
+            "connect: seq gap ({why}) — requesting a resync snapshot (last_seq={} epoch={})",
+            req.last_seq, req.epoch
+        );
+        if let Err(e) = self.send(&MessageT::ResyncRequest(Box::new(req))) {
+            println!("connect: resync request send failed: {e}");
+        }
+    }
+
+    /// Feed a non-Delta seq-bearing carrier (LightUpdate,
+    /// EnvironmentUpdate, Effects) to the seq tracker. The
+    /// stream's seq counter spans ALL carriers, so an
+    /// unobserved carrier reads as a gap on the next Delta
+    /// (the 2026-11-25 smash stall). A gap observed HERE
+    /// means a Delta (or carrier) was genuinely lost: ask
+    /// for a resync the same way a gapped Delta does.
+    fn observe_carrier(&mut self, kind: &str, seq: u64, epoch: Option<u64>) {
+        match self.seqs.observe_carrier(seq, epoch) {
+            DeltaDecision::Apply => {}
+            DeltaDecision::Discard => {
+                println!("connect: {kind} seq={seq} discarded (duplicate/stale)");
+            }
+            DeltaDecision::NeedsSnapshot => {
+                println!(
+                    "connect: {kind} seq={seq} skips a seq — a stream message was lost"
+                );
+                self.request_resync(kind);
+            }
+        }
     }
 
     /// Read one message if a complete frame is buffered or
@@ -504,6 +554,9 @@ impl Session {
                     );
                     return Ok(());
                 }
+                // A live base state again: any resync episode
+                // is over (this may be the answering Snapshot).
+                self.resync_pending = false;
                 if let Some(defs) = &self.defs {
                     let map = crate::snapshot_world::build_snapshot_world(
                         defs,
@@ -549,16 +602,21 @@ impl Session {
                         return Ok(());
                     }
                     DeltaDecision::NeedsSnapshot => {
-                        // The protocol has no client resync
-                        // request; the server sends a fresh
-                        // Snapshot on the next map shift. The
-                        // session logs the gap and carries on —
-                        // the same posture the protocol doc
-                        // specifies for a dropped connection.
+                        // Gap: this Delta's base state is not
+                        // ours, so it cannot apply. Ask the
+                        // server for a fresh Snapshot (the
+                        // additive ResyncRequest) and discard
+                        // until it lands — deltas after the gap
+                        // keep failing the seq check, and the
+                        // answering Snapshot resets the tracker.
+                        // (Pre-ResyncRequest the client just
+                        // waited for a map shift, which wedged
+                        // the world for the whole session.)
                         println!(
                             "connect: delta seq={} epoch={} skips a seq — awaiting a fresh snapshot",
                             d.seq, d.epoch
                         );
+                        self.request_resync("delta");
                         return Ok(());
                     }
                 }
@@ -568,11 +626,16 @@ impl Session {
                     self.note_player(entities);
                 }
             }
-            MessageT::LightUpdate(_) => {
+            MessageT::LightUpdate(lu) => {
                 self.stats.light_updates += 1;
+                // Content is not applied (the live world's
+                // light rides snapshots/deltas), but the seq
+                // MUST be observed: it consumed a stream seq.
+                self.observe_carrier("light update", lu.seq, Some(lu.epoch));
             }
             MessageT::EnvironmentUpdate(e) => {
                 self.stats.env_updates += 1;
+                self.observe_carrier("environment update", e.seq, Some(e.epoch));
                 self.live.note_environment(e);
                 println!(
                     "connect: environment turn={} weather={:?} sun_alt={:.1}",
@@ -583,6 +646,12 @@ impl Session {
             }
             MessageT::Effects(fx) => {
                 self.stats.effects += fx.events.as_ref().map_or(0, |v| v.len());
+                // Effects has a seq but no epoch field. This
+                // observation is the smash-stall fix proper: a
+                // landed smash's Effects used to consume a seq
+                // the tracker never saw, and the next Delta
+                // read as a gap.
+                self.observe_carrier("effects", fx.seq, None);
             }
             MessageT::UiFrame(note) => {
                 self.stats.ui_frames += 1;
@@ -782,6 +851,7 @@ pub fn run_connect_with(
         captures: config.captures,
         capture_outcomes: Vec::new(),
         first_capture_done: false,
+        resync_pending: false,
     };
     // Entity billboards: load the sprite atlas once, up front;
     // a failure leaves captures billboard-less (logged).

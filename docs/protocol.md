@@ -54,11 +54,22 @@ implementation is `crates/proto`; the reference C++ peer for tests is
   indistinguishable on the wire for C++ peers; receivers must treat absent
   and empty identically.
 - **Sync:** state syncs by monotonic `seq` + `epoch`, never by game turn.
-  `epoch` increments on every fresh `Snapshot`. A delta with a skipped
-  `seq` means the receiver requests a fresh snapshot; a duplicate `seq` is
-  discarded (applied zero times); a delta from an old `epoch` is
-  discarded. The reference implementation is `SeqTracker` in
-  `crates/proto/src/sync.rs` (gate test 1.14).
+  `epoch` increments on every fresh `Snapshot`. The `seq` counter spans
+  **every** stream carrier — Snapshot, Delta, LightUpdate,
+  EnvironmentUpdate and Effects each consume exactly one seq, in flush
+  order — so a receiver must observe the seq of every carrier, not just
+  Deltas (a receiver that skipped the seq of a smash turn's `Effects`
+  companion read the next Delta as gapped and wedged; 2026-11-25). A
+  delta with a skipped `seq` means the receiver requests a fresh
+  snapshot with the additive `ResyncRequest` message (appended last in
+  the `Message` union; old servers ignore it and the receiver stays
+  wedged, the pre-2026-11-25 behaviour); the server answers with a
+  fresh `Snapshot` at the same `epoch` and the next `seq`, which also
+  becomes its new diff baseline. A duplicate `seq` is discarded
+  (applied zero times); a delta from an old `epoch` is discarded. The
+  reference implementation is `SeqTracker` in
+  `crates/proto/src/sync.rs` (gate test 1.14; the live round trip is
+  `crates/engine/tests/wire_smash_gate.rs`).
 - **Heartbeat:** either side may `Ping` at any time; the peer answers
   `Pong` with the same nonce. Expected cadence is 1 s; a peer that sends
   nothing for 3 s is considered dead and the other side shuts down

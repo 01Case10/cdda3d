@@ -50,7 +50,8 @@ pub mod generated_v1 {
 pub use generated::cdda::ipc::{
     DeltaT, DisplayedField, DisplayedFieldT, EffectEventT, EffectKind, EffectsT, EntityT,
     EnvironmentUpdateT, EnvelopeT, Facing, FieldOnTileT, HelloAckT, HelloT, InputKind, InputT,
-    LightUpdateT, LitLevel, MessageT, PickResultT, PingT, PongT, ResizeT, ShutdownT, SnapshotT,
+    LightUpdateT, LitLevel, MessageT, PickResultT, PingT, PongT, ResizeT, ResyncRequestT,
+    ShutdownT, SnapshotT,
     SubmapBlockT, TileChangeT, TileDefT, TileDefsT, TileKind, UiFrameT, UiMode, Vec3i, Vec3iT,
     VehiclePartStateT, VehicleT,
 };

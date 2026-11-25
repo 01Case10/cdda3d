@@ -112,6 +112,10 @@ struct Shutdown;
 struct ShutdownBuilder;
 struct ShutdownT;
 
+struct ResyncRequest;
+struct ResyncRequestBuilder;
+struct ResyncRequestT;
+
 struct Envelope;
 struct EnvelopeBuilder;
 struct EnvelopeT;
@@ -377,11 +381,12 @@ enum Message : uint8_t {
   Message_Pong = 13,
   Message_Shutdown = 14,
   Message_EnvironmentUpdate = 15,
+  Message_ResyncRequest = 16,
   Message_MIN = Message_NONE,
-  Message_MAX = Message_EnvironmentUpdate
+  Message_MAX = Message_ResyncRequest
 };
 
-inline const Message (&EnumValuesMessage())[16] {
+inline const Message (&EnumValuesMessage())[17] {
   static const Message values[] = {
     Message_NONE,
     Message_Hello,
@@ -398,13 +403,14 @@ inline const Message (&EnumValuesMessage())[16] {
     Message_Ping,
     Message_Pong,
     Message_Shutdown,
-    Message_EnvironmentUpdate
+    Message_EnvironmentUpdate,
+    Message_ResyncRequest
   };
   return values;
 }
 
 inline const char * const *EnumNamesMessage() {
-  static const char * const names[17] = {
+  static const char * const names[18] = {
     "NONE",
     "Hello",
     "HelloAck",
@@ -421,13 +427,14 @@ inline const char * const *EnumNamesMessage() {
     "Pong",
     "Shutdown",
     "EnvironmentUpdate",
+    "ResyncRequest",
     nullptr
   };
   return names;
 }
 
 inline const char *EnumNameMessage(Message e) {
-  if (::flatbuffers::IsOutRange(e, Message_NONE, Message_EnvironmentUpdate)) return "";
+  if (::flatbuffers::IsOutRange(e, Message_NONE, Message_ResyncRequest)) return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesMessage()[index];
 }
@@ -496,6 +503,10 @@ template<> struct MessageTraits<cdda::ipc::EnvironmentUpdate> {
   static const Message enum_value = Message_EnvironmentUpdate;
 };
 
+template<> struct MessageTraits<cdda::ipc::ResyncRequest> {
+  static const Message enum_value = Message_ResyncRequest;
+};
+
 template<typename T> struct MessageUnionTraits {
   static const Message enum_value = Message_NONE;
 };
@@ -558,6 +569,10 @@ template<> struct MessageUnionTraits<cdda::ipc::ShutdownT> {
 
 template<> struct MessageUnionTraits<cdda::ipc::EnvironmentUpdateT> {
   static const Message enum_value = Message_EnvironmentUpdate;
+};
+
+template<> struct MessageUnionTraits<cdda::ipc::ResyncRequestT> {
+  static const Message enum_value = Message_ResyncRequest;
 };
 
 struct MessageUnion {
@@ -709,6 +724,14 @@ struct MessageUnion {
   const cdda::ipc::EnvironmentUpdateT *AsEnvironmentUpdate() const {
     return type == Message_EnvironmentUpdate ?
       reinterpret_cast<const cdda::ipc::EnvironmentUpdateT *>(value) : nullptr;
+  }
+  cdda::ipc::ResyncRequestT *AsResyncRequest() {
+    return type == Message_ResyncRequest ?
+      reinterpret_cast<cdda::ipc::ResyncRequestT *>(value) : nullptr;
+  }
+  const cdda::ipc::ResyncRequestT *AsResyncRequest() const {
+    return type == Message_ResyncRequest ?
+      reinterpret_cast<const cdda::ipc::ResyncRequestT *>(value) : nullptr;
   }
 };
 
@@ -4315,6 +4338,81 @@ inline ::flatbuffers::Offset<Shutdown> CreateShutdownDirect(
 
 ::flatbuffers::Offset<Shutdown> CreateShutdown(::flatbuffers::FlatBufferBuilder &_fbb, const ShutdownT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
 
+struct ResyncRequestT : public ::flatbuffers::NativeTable {
+  typedef ResyncRequest TableType;
+  uint64_t last_seq = 0;
+  uint64_t epoch = 0;
+};
+
+/// Client -> server: the client's stream seq gapped (a Delta
+/// or companion carrier never arrived, or arrived out of
+/// order) and its world is no longer trustworthy. The server
+/// answers with a fresh Snapshot (same epoch, next seq),
+/// which becomes the client's new base state and the
+/// server's new diff baseline. Added after Phase 10 for the
+/// 2026-11-25 smash stall: before this message the only
+/// resyncs were a reconnect or a map shift, so one skipped
+/// seq wedged the client's world for the rest of the
+/// session.
+struct ResyncRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef ResyncRequestT NativeTableType;
+  typedef ResyncRequestBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_LAST_SEQ = 4,
+    VT_EPOCH = 6
+  };
+  /// Last stream seq the client applied (0 = none yet).
+  uint64_t last_seq() const {
+    return GetField<uint64_t>(VT_LAST_SEQ, 0);
+  }
+  /// Epoch the client is synced to (0 = none yet).
+  uint64_t epoch() const {
+    return GetField<uint64_t>(VT_EPOCH, 0);
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyField<uint64_t>(verifier, VT_LAST_SEQ, 8) &&
+           VerifyField<uint64_t>(verifier, VT_EPOCH, 8) &&
+           verifier.EndTable();
+  }
+  ResyncRequestT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(ResyncRequestT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<ResyncRequest> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const ResyncRequestT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct ResyncRequestBuilder {
+  typedef ResyncRequest Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_last_seq(uint64_t last_seq) {
+    fbb_.AddElement<uint64_t>(ResyncRequest::VT_LAST_SEQ, last_seq, 0);
+  }
+  void add_epoch(uint64_t epoch) {
+    fbb_.AddElement<uint64_t>(ResyncRequest::VT_EPOCH, epoch, 0);
+  }
+  explicit ResyncRequestBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<ResyncRequest> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<ResyncRequest>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<ResyncRequest> CreateResyncRequest(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    uint64_t last_seq = 0,
+    uint64_t epoch = 0) {
+  ResyncRequestBuilder builder_(_fbb);
+  builder_.add_epoch(epoch);
+  builder_.add_last_seq(last_seq);
+  return builder_.Finish();
+}
+
+::flatbuffers::Offset<ResyncRequest> CreateResyncRequest(::flatbuffers::FlatBufferBuilder &_fbb, const ResyncRequestT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
 struct EnvelopeT : public ::flatbuffers::NativeTable {
   typedef Envelope TableType;
   cdda::ipc::MessageUnion message{};
@@ -4378,6 +4476,9 @@ struct Envelope FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   }
   const cdda::ipc::EnvironmentUpdate *message_as_EnvironmentUpdate() const {
     return message_type() == cdda::ipc::Message_EnvironmentUpdate ? static_cast<const cdda::ipc::EnvironmentUpdate *>(message()) : nullptr;
+  }
+  const cdda::ipc::ResyncRequest *message_as_ResyncRequest() const {
+    return message_type() == cdda::ipc::Message_ResyncRequest ? static_cast<const cdda::ipc::ResyncRequest *>(message()) : nullptr;
   }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
@@ -4449,6 +4550,10 @@ template<> inline const cdda::ipc::Shutdown *Envelope::message_as<cdda::ipc::Shu
 
 template<> inline const cdda::ipc::EnvironmentUpdate *Envelope::message_as<cdda::ipc::EnvironmentUpdate>() const {
   return message_as_EnvironmentUpdate();
+}
+
+template<> inline const cdda::ipc::ResyncRequest *Envelope::message_as<cdda::ipc::ResyncRequest>() const {
+  return message_as_ResyncRequest();
 }
 
 struct EnvelopeBuilder {
@@ -5801,6 +5906,35 @@ inline ::flatbuffers::Offset<Shutdown> CreateShutdown(::flatbuffers::FlatBufferB
       _reason);
 }
 
+inline ResyncRequestT *ResyncRequest::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<ResyncRequestT>(new ResyncRequestT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void ResyncRequest::UnPackTo(ResyncRequestT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = last_seq(); _o->last_seq = _e; }
+  { auto _e = epoch(); _o->epoch = _e; }
+}
+
+inline ::flatbuffers::Offset<ResyncRequest> ResyncRequest::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const ResyncRequestT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateResyncRequest(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<ResyncRequest> CreateResyncRequest(::flatbuffers::FlatBufferBuilder &_fbb, const ResyncRequestT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const ResyncRequestT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _last_seq = _o->last_seq;
+  auto _epoch = _o->epoch;
+  return cdda::ipc::CreateResyncRequest(
+      _fbb,
+      _last_seq,
+      _epoch);
+}
+
 inline EnvelopeT *Envelope::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
   auto _o = std::unique_ptr<EnvelopeT>(new EnvelopeT());
   UnPackTo(_o.get(), _resolver);
@@ -5895,6 +6029,10 @@ inline bool VerifyMessage(::flatbuffers::Verifier &verifier, const void *obj, Me
       auto ptr = reinterpret_cast<const cdda::ipc::EnvironmentUpdate *>(obj);
       return verifier.VerifyTable(ptr);
     }
+    case Message_ResyncRequest: {
+      auto ptr = reinterpret_cast<const cdda::ipc::ResyncRequest *>(obj);
+      return verifier.VerifyTable(ptr);
+    }
     default: return true;
   }
 }
@@ -5974,6 +6112,10 @@ inline void *MessageUnion::UnPack(const void *obj, Message type, const ::flatbuf
       auto ptr = reinterpret_cast<const cdda::ipc::EnvironmentUpdate *>(obj);
       return ptr->UnPack(resolver);
     }
+    case Message_ResyncRequest: {
+      auto ptr = reinterpret_cast<const cdda::ipc::ResyncRequest *>(obj);
+      return ptr->UnPack(resolver);
+    }
     default: return nullptr;
   }
 }
@@ -6041,6 +6183,10 @@ inline ::flatbuffers::Offset<void> MessageUnion::Pack(::flatbuffers::FlatBufferB
       auto ptr = reinterpret_cast<const cdda::ipc::EnvironmentUpdateT *>(value);
       return CreateEnvironmentUpdate(_fbb, ptr, _rehasher).Union();
     }
+    case Message_ResyncRequest: {
+      auto ptr = reinterpret_cast<const cdda::ipc::ResyncRequestT *>(value);
+      return CreateResyncRequest(_fbb, ptr, _rehasher).Union();
+    }
     default: return 0;
   }
 }
@@ -6105,6 +6251,10 @@ inline MessageUnion::MessageUnion(const MessageUnion &u) : type(u.type), value(n
     }
     case Message_EnvironmentUpdate: {
       value = new cdda::ipc::EnvironmentUpdateT(*reinterpret_cast<cdda::ipc::EnvironmentUpdateT *>(u.value));
+      break;
+    }
+    case Message_ResyncRequest: {
+      value = new cdda::ipc::ResyncRequestT(*reinterpret_cast<cdda::ipc::ResyncRequestT *>(u.value));
       break;
     }
     default:
@@ -6186,6 +6336,11 @@ inline void MessageUnion::Reset() {
     }
     case Message_EnvironmentUpdate: {
       auto ptr = reinterpret_cast<cdda::ipc::EnvironmentUpdateT *>(value);
+      delete ptr;
+      break;
+    }
+    case Message_ResyncRequest: {
+      auto ptr = reinterpret_cast<cdda::ipc::ResyncRequestT *>(value);
       delete ptr;
       break;
     }

@@ -51,15 +51,44 @@ impl SeqTracker {
 
     /// Decide what to do with a Delta carrying (seq, epoch).
     pub fn observe_delta(&mut self, seq: u64, epoch: u64) -> DeltaDecision {
+        self.observe_stream(seq, Some(epoch))
+    }
+
+    /// Decide what to do with a NON-Delta seq-bearing stream
+    /// carrier (LightUpdate, EnvironmentUpdate, Effects).
+    ///
+    /// The stream's seq discipline is one counter across ALL
+    /// carriers: the sender stamps every Snapshot, Delta,
+    /// LightUpdate, EnvironmentUpdate and Effects with the
+    /// next seq, in flush order. A tracker that only observes
+    /// Deltas therefore sees a phantom gap after any flush
+    /// that carried a companion message (the 2026-11-25 smash
+    /// stall: a landed smash queues HitFlash + Sound effects,
+    /// whose `Effects` message consumed the seq between the
+    /// smash Delta and the next turn's Delta). Every carrier
+    /// must be observed: `Apply` means the carrier was in
+    /// order and the counter advanced (the caller handles the
+    /// carrier's content as it always has); `Discard` and
+    /// `NeedsSnapshot` mean the same as for a Delta.
+    ///
+    /// `epoch` is `None` for carriers that have no epoch
+    /// field (Effects): only the seq checks apply.
+    pub fn observe_carrier(&mut self, seq: u64, epoch: Option<u64>) -> DeltaDecision {
+        self.observe_stream(seq, epoch)
+    }
+
+    fn observe_stream(&mut self, seq: u64, epoch: Option<u64>) -> DeltaDecision {
         let cur = match self.epoch {
             None => return DeltaDecision::NeedsSnapshot,
             Some(e) => e,
         };
-        if epoch < cur {
-            return DeltaDecision::Discard; // old epoch
-        }
-        if epoch > cur {
-            return DeltaDecision::NeedsSnapshot; // snapshot we never saw
+        if let Some(epoch) = epoch {
+            if epoch < cur {
+                return DeltaDecision::Discard; // old epoch
+            }
+            if epoch > cur {
+                return DeltaDecision::NeedsSnapshot; // snapshot we never saw
+            }
         }
         if seq <= self.last_seq {
             return DeltaDecision::Discard; // duplicate or out-of-order old

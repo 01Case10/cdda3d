@@ -417,3 +417,33 @@ fn t1_14_seq_epoch_semantics() {
     assert!(!tr.accept_snapshot(1, 1));
     assert_eq!(tr.epoch(), Some(2));
 }
+
+// ------------------------------------------------- 1.14b (2026-11-25)
+// The seq counter spans every stream carrier. A tracker fed
+// only Deltas phantom-gaps after any companion carrier (the
+// smash turn's Effects) — carriers must be observed through
+// observe_carrier, which shares the Delta discipline.
+#[test]
+fn t1_14b_carrier_seq_accounting() {
+    let mut tr = SeqTracker::new();
+    assert!(tr.accept_snapshot(1, 1));
+    // The smash turn: Delta 2 applies, its Effects companion
+    // (seq 3, no epoch field) advances the counter, and the
+    // next turn's Delta 4 is in order — no phantom gap.
+    assert_eq!(tr.observe_delta(2, 1), DeltaDecision::Apply);
+    assert_eq!(tr.observe_carrier(3, None), DeltaDecision::Apply);
+    assert_eq!(tr.observe_delta(4, 1), DeltaDecision::Apply);
+    // A light-only turn: two LightUpdates (5, 6) then an
+    // EnvironmentUpdate (7) advance the counter the same way.
+    assert_eq!(tr.observe_carrier(5, Some(1)), DeltaDecision::Apply);
+    assert_eq!(tr.observe_carrier(6, Some(1)), DeltaDecision::Apply);
+    assert_eq!(tr.observe_carrier(7, Some(1)), DeltaDecision::Apply);
+    assert_eq!(tr.observe_delta(8, 1), DeltaDecision::Apply);
+    // A genuinely lost carrier still gaps (state not advanced),
+    // and a stale carrier is discarded.
+    assert_eq!(tr.observe_carrier(10, Some(1)), DeltaDecision::NeedsSnapshot);
+    assert_eq!(tr.last_seq(), 8);
+    assert_eq!(tr.observe_carrier(8, Some(1)), DeltaDecision::Discard);
+    // Carrier from an old epoch: discarded.
+    assert_eq!(tr.observe_carrier(9, Some(0)), DeltaDecision::Discard);
+}

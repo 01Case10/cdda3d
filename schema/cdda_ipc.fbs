@@ -478,6 +478,23 @@ table Shutdown {
   reason: string;
 }
 
+/// Client -> server: the client's stream seq gapped (a Delta
+/// or companion carrier never arrived, or arrived out of
+/// order) and its world is no longer trustworthy. The server
+/// answers with a fresh Snapshot (same epoch, next seq),
+/// which becomes the client's new base state and the
+/// server's new diff baseline. Added after Phase 10 for the
+/// 2026-11-25 smash stall: before this message the only
+/// resyncs were a reconnect or a map shift, so one skipped
+/// seq wedged the client's world for the rest of the
+/// session.
+table ResyncRequest {
+  /// Last stream seq the client applied (0 = none yet).
+  last_seq: uint64;
+  /// Epoch the client is synced to (0 = none yet).
+  epoch: uint64;
+}
+
 // ---------------------------------------------------------------------------
 // Envelope: one frame = one of these
 // ---------------------------------------------------------------------------
@@ -501,6 +518,11 @@ union Message {
   // positional, so appending is the only non-breaking placement.
   // Old readers see an unknown member and ignore the message.
   EnvironmentUpdate,
+  // Post-Phase-10 (2026-11-25): appended last for the same
+  // reason. Old servers see an unknown member and ignore it
+  // (the client then stays wedged, exactly the pre-fix
+  // behaviour — no worse).
+  ResyncRequest,
 }
 
 table Envelope {
