@@ -192,6 +192,91 @@ fn t2_crafting_and_lookaround_roundtrip() {
 }
 
 #[test]
+fn t2_lookaround_panel_geometry() {
+    // Geometry gate for the 2026-11-25 fix: CDDA 0.I-1's
+    // game::look_around draws ONLY a sidebar-sized info panel
+    // (w_info, panel_width wide at the right edge) over the
+    // still-visible map. The sim's LookAround grid must match:
+    // everything left of the gameplay sidebar column stays
+    // transparent/clear, and all look text lives inside the
+    // panel. (Pre-fix, render_look used the full-frame
+    // panel_frame: clear(COL_BG) + a full-screen border, so
+    // every one of these assertions fails.)
+    use sim::ui::COL_CLEAR;
+    let (mut world, reg) = build("street_block");
+    world.apply_input(&reg, &key_input(';'));
+    assert_eq!(world.ui_state(), UiState::LookAround);
+    let layout = world.ui.layout();
+    let sb = layout.sidebar_col;
+    assert!(sb > 0 && sb < layout.cols, "sidebar col {sb} inside the grid");
+    let grid = world.ui_grid();
+
+    // Left of the panel: no text, no border, bg fully clear —
+    // the engine composites the 3D terrain there.
+    for y in 0..grid.rows {
+        for x in 0..sb {
+            let c = grid.cells[y * grid.cols + x];
+            assert_eq!(
+                c.ch, ' ',
+                "cell ({x},{y}) left of the look panel must be empty, got {:?}",
+                c.ch
+            );
+            assert_eq!(
+                c.bg, COL_CLEAR,
+                "cell ({x},{y}) left of the look panel must be transparent"
+            );
+        }
+    }
+
+    let rows = grid.row_strings();
+    // Char column (not byte offset — the border glyphs are
+    // multibyte) at which `needle` starts in `row`.
+    let char_col = |row: &str, needle: &str| -> Option<usize> {
+        row.find(needle).map(|b| row[..b].chars().count())
+    };
+    // The panel's top border row spells CDDA's centered title,
+    // inside the panel bounds.
+    let title = "< Look around >";
+    let title_col = char_col(&rows[0], title).unwrap_or_else(|| {
+        panic!("top row must spell {title:?}:\n{}", rows.join("\n"))
+    });
+    assert!(
+        title_col >= sb,
+        "title starts at col {title_col}, panel starts at {sb}"
+    );
+    let panel_mid = sb + (layout.cols - sb) / 2;
+    let title_mid = title_col + title.len() / 2;
+    assert!(
+        title_mid.abs_diff(panel_mid) <= 1,
+        "title must be centered on the panel: title mid {title_mid}, panel mid {panel_mid}"
+    );
+
+    // Tile-info lines (the panel's actual content in CDDA,
+    // pre_print_all_tile_info from row 1) appear inside the
+    // panel only — row_strings are already proven text-free
+    // left of sb above; here the content must exist at all.
+    assert!(
+        rows.iter().any(|r| {
+            char_col(r, "Terrain:").is_some_and(|c| c >= sb)
+        }),
+        "look panel must spell the tile info inside the panel:\n{}",
+        rows.join("\n")
+    );
+    // CDDA has no "Cursor: (x, y, z)" heading (the cursor is
+    // drawn on the map) and no invented full-width footer.
+    assert!(
+        !rows.iter().any(|r| r.contains("Cursor:")),
+        "no invented Cursor heading line:\n{}",
+        rows.join("\n")
+    );
+    assert!(
+        !rows.iter().any(|r| r.contains("Movement keys move the cursor")),
+        "no invented full-width footer line:\n{}",
+        rows.join("\n")
+    );
+}
+
+#[test]
 fn t2_inventory_grid_spells_carried_items() {
     let (mut world, reg) = build("street_block");
     // The gameplay grid (initial publish) spells the sidebar.
@@ -283,11 +368,33 @@ fn t2_terrain_rect_rule_and_resize() {
     );
     assert_eq!((f.width, f.height), (1280, 720));
 
-    // UiInput frames carry no terrain rect (-1 per the
-    // frame_notification convention).
+    // Inventory (a UiInput state) carries no terrain rect (-1
+    // per the frame_notification convention): in CDDA 0.I-1 the
+    // inventory selector's window snaps to TERMX x TERMY
+    // (inventory_ui.cpp prepare_layout/resize_window), so it
+    // takes over the screen and there is no terrain to show.
     let msgs = world.apply_input(&reg, &key_input('i'));
     let f = ui_frames(&msgs)[0];
-    assert_eq!(f.terrain_rect_w, -1, "UiInput frame: no terrain rect");
+    assert_eq!(f.terrain_rect_w, -1, "Inventory frame: no terrain rect");
+    world.apply_input(&reg, &esc_input());
+
+    // CORRECTION (2026-11-25, Joey's screenshot): LookAround is
+    // also a UiInput state, but it must NOT follow the blanket
+    // "UiInput => no terrain rect" rule this test used to
+    // assert. In CDDA 0.I-1, game::look_around (game.cpp) opens
+    // w_info as a sidebar-sized window (panel_width wide, at
+    // TERMX - panel_width) over the still-drawn map, so the
+    // engine must mask the SAME terrain rect as Gameplay or the
+    // opaque look panel covers the whole 3D world.
+    let msgs = world.apply_input(&reg, &key_input(';'));
+    let f = ui_frames(&msgs)[0];
+    assert_eq!(world.ui_state(), UiState::LookAround);
+    let t = synthetic_terrain_rect(1280, 720);
+    assert_eq!(
+        (f.terrain_rect_x, f.terrain_rect_y, f.terrain_rect_w, f.terrain_rect_h),
+        (t.x, t.y, t.w, t.h),
+        "LookAround frame must carry the gameplay terrain rect (CDDA game::look_around)"
+    );
     world.apply_input(&reg, &esc_input());
 
     // Resize: one UiFrame with the new geometry, full-frame

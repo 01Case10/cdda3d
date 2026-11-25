@@ -32,8 +32,12 @@
 //!
 //! States (§3.3): Gameplay (mode MapInput, sidebar frame,
 //! terrain rect = `synthetic_terrain_rect`), Inventory,
-//! Crafting, LookAround, MainMenu (all mode UiInput,
-//! full-frame). Transitions: `i` → Inventory, `&` → Crafting,
+//! Crafting, LookAround, MainMenu (all mode UiInput).
+//! Inventory/Crafting/MainMenu are full-frame; LookAround is
+//! NOT — mirroring CDDA 0.I-1's `game::look_around`, it paints
+//! only a sidebar panel over the still-visible terrain and
+//! carries the same terrain rect as Gameplay (see
+//! `render_look` / `publish`). Transitions: `i` → Inventory, `&` → Crafting,
 //! `;` → LookAround, Esc/`q` → back to Gameplay. MainMenu is an
 //! entry state only (scene `ui_start` key / sim-server
 //! `--ui-start`): it is NOT on Esc-from-Gameplay (T2 pins Esc
@@ -826,8 +830,25 @@ impl Ui {
         self.pixels = pixels;
         debug_assert!(seq > 0);
         let snap = self.store.read_latest()?;
+        // Terrain-rect rule, audited per state against CDDA
+        // 0.I-1 (2026-11-25):
+        // - Gameplay: sidebar over the map — terrain rect.
+        // - LookAround: terrain rect. game::look_around
+        //   (game.cpp) opens w_info as a sidebar-sized window
+        //   over the still-drawn map (ui_adaptor overlay +
+        //   draw_look_around_cursor on the terrain), so the
+        //   engine must mask the terrain rect exactly as in
+        //   Gameplay, or the panel covers the whole world.
+        // - Inventory: none. inventory_selector's window snaps
+        //   to TERMX x TERMY (inventory_ui.cpp prepare_layout /
+        //   resize_window) — a full-screen takeover.
+        // - Crafting: none. crafting_gui builds its windows
+        //   across FULL_SCREEN_WIDTH..TERMX x TERMY
+        //   (crafting_gui.cpp) — a full-screen takeover.
+        // - MainMenu: none. main_menu is the entry screen;
+        //   there is no game/map behind it (main_menu.cpp).
         let terrain = match self.state {
-            UiState::Gameplay => Some(self.layout().terrain),
+            UiState::Gameplay | UiState::LookAround => Some(self.layout().terrain),
             _ => None,
         };
         self.prev_grid = Some(self.grid.clone());
@@ -994,20 +1015,89 @@ impl Ui {
         }
     }
 
+    /// LookAround, mirroring CDDA 0.I-1's `game::look_around`
+    /// (game.cpp): NOT a full-screen panel. CDDA opens `w_info`
+    /// as a sidebar-sized window — `panel_width` wide at
+    /// `TERMX - panel_width`, full height — over the map, which
+    /// stays drawn underneath, with the look cursor drawn on
+    /// the terrain itself. Here: clear transparent (COL_CLEAR,
+    /// like render_gameplay), paint ONLY the sidebar panel at /
+    /// right of `layout.sidebar_col`, border it, center
+    /// "< Look around >" on its top border row (CDDA:
+    /// center_print on row 0, green inner text), and print the
+    /// tile-info lines (pre_print_all_tile_info, first_line=1
+    /// in CDDA) inside the panel, wrapped to the panel's inner
+    /// width so nothing spills into the terrain area. CDDA has
+    /// no "Cursor: (x, y, z)" heading — the cursor position is
+    /// conveyed by the cursor on the map — so none is printed.
+    /// (Known divergence: this sim has no channel to draw the
+    /// cursor on the engine's 3D terrain yet; the UiFrame
+    /// protocol carries no look-cursor position.)
     fn render_look(&mut self, view: &UiView, layout: &Layout) {
-        self.panel_frame(layout, "Look around");
         let g = &mut self.grid;
-        let (x, y, z) = (self.look_cursor[0], self.look_cursor[1], self.look_cursor[2]);
-        g.text(2, 2, &format!("Cursor: ({x}, {y}, {z})"), COL_FG, COL_BG);
-        for (i, line) in view.look_lines.iter().enumerate() {
-            let row = 4 + i;
-            if row + 1 >= layout.rows {
-                break;
-            }
-            g.text(2, row, line, COL_FG, COL_BG);
+        g.clear(COL_CLEAR);
+        let sb = layout.sidebar_col;
+        if sb >= layout.cols || layout.cols - sb < 4 || layout.rows < 4 {
+            return;
         }
-        if layout.rows >= 2 {
-            g.text(2, layout.rows - 2, "Movement keys move the cursor   Esc/q: back", COL_DIM, COL_BG);
+        let w = layout.cols - sb;
+        // Panel background + border (the terrain area left of
+        // sb stays unpainted, alpha 0, so the engine's terrain
+        // mask shows the 3D world through it).
+        g.fill_bg(sb, 0, w, layout.rows, COL_BG);
+        g.border(sb, 0, w, layout.rows, COL_FG, COL_BG);
+        // Title centered on the panel's top border row.
+        let title = "< Look around >";
+        let tx = sb + w.saturating_sub(title.len()) / 2;
+        g.text(tx, 0, title, COL_GREEN, COL_BG);
+        // Tile-info lines inside the panel, from row 1 (CDDA's
+        // first_line), wrapped at the inner width (text starts
+        // at sb+2, right border at sb+w-1). Bottom rows are
+        // reserved for the hints, as in CDDA (hints at
+        // getmaxy-4..-2), so content stops above them.
+        let inner_w = w.saturating_sub(3).max(1);
+        let last_content_row = layout.rows.saturating_sub(4);
+        let mut row = 1usize;
+        'lines: for line in &view.look_lines {
+            let mut rest = line.as_str();
+            loop {
+                if row > last_content_row {
+                    break 'lines;
+                }
+                if rest.chars().count() <= inner_w {
+                    g.text(sb + 2, row, rest, COL_FG, COL_BG);
+                    row += 1;
+                    break;
+                }
+                // Wrap on the last word boundary inside the
+                // inner width; hard-break if there is none.
+                let head: String = rest.chars().take(inner_w).collect();
+                let mut cut = inner_w;
+                if let Some(sp) = head.rfind(' ') {
+                    if sp > 0 {
+                        cut = head[..sp].chars().count();
+                    }
+                }
+                let head: String = rest.chars().take(cut).collect();
+                g.text(sb + 2, row, &head, COL_FG, COL_BG);
+                row += 1;
+                let byte_idx = rest
+                    .char_indices()
+                    .nth(cut)
+                    .map(|(i, _)| i)
+                    .unwrap_or(rest.len());
+                rest = rest[byte_idx..].trim_start();
+                if rest.is_empty() {
+                    break;
+                }
+            }
+        }
+        // Footer hint inside the panel's bottom area (CDDA
+        // places its look hints at the bottom rows of w_info) —
+        // never a full-width line across the screen.
+        let hint = "Esc/q: back";
+        if hint.len() <= inner_w {
+            g.text(sb + 2, layout.rows - 2, hint, COL_DIM, COL_BG);
         }
     }
 
