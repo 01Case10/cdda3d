@@ -632,6 +632,28 @@ fn tex_albedo(e: SideEntry, n: vec3<f32>, hitp: vec3<f32>, voxel_min: vec3<f32>,
     if ml.w == 0u {
         return flat;
     }
+    // Prop palette materials (fix/texture-layers, 2026-11-30):
+    // all three slots carry the same packed palette word (bit
+    // 30 set, bit 31 clear — mesher::mesh::PALETTE_LAYER_BIT);
+    // the material's colour is one texel of the shared palette
+    // region of the array, textureLoad-ed at mip level 0 — a
+    // solid colour is LOD-invariant, so this returns exactly
+    // what the old one-solid-layer-per-colour scheme sampled
+    // at any LOD. The cutout alpha test mirrors the path below.
+    if (ml.x & 0xC0000000u) == 0x40000000u {
+        let first = ml.x & 0xFFFu;
+        let slot = (ml.x >> 12u) & 0x3FFFFu;
+        let dims = textureDimensions(tex_array, 0u);
+        let per = dims.x * dims.y;
+        let layer = first + slot / per;
+        let texel_idx = slot % per;
+        let xy = vec2<i32>(i32(texel_idx % dims.x), i32(texel_idx / dims.x));
+        let texel = textureLoad(tex_array, xy, i32(layer), 0);
+        if (e.flags & 2u) != 0u && texel.a < 0.5 {
+            return flat;
+        }
+        return texel.rgb;
+    }
     let local = hitp - voxel_min;
     var uv = vec2<f32>(0.0, 0.0);
     var layer = ml.y;
@@ -1263,11 +1285,27 @@ impl TextureSet {
             spec.material_layers.clone()
         };
         for (id, ml) in material_layers.iter().enumerate() {
-            if ml[3] != 0 && ml[..3].iter().any(|&l| l as usize >= spec.layers.len()) {
-                return Err(format!(
-                    "material {id} references layer out of range ({} layers)",
-                    spec.layers.len()
-                ));
+            if ml[3] == 0 {
+                continue;
+            }
+            for &l in &ml[..3] {
+                // Palette words (fix/texture-layers) address a
+                // derived layer: palette first layer + slot /
+                // texels-per-layer. Validate that, not the raw
+                // word.
+                let layer = match mesher::mesh::decode_palette_layer(l) {
+                    Some((first, slot)) => {
+                        let per = (spec.tile_size as usize) * (spec.tile_size as usize);
+                        first as usize + (slot as usize) / per
+                    }
+                    None => l as usize,
+                };
+                if layer >= spec.layers.len() {
+                    return Err(format!(
+                        "material {id} references layer out of range ({} layers)",
+                        spec.layers.len()
+                    ));
+                }
             }
         }
         // Phase 2e: the spec stays level-0 layers only; the mip
