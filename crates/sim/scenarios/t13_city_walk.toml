@@ -1,0 +1,37 @@
+# T13 — city walk (city-scene plan 2026-11-30, P2 smoke): from the
+# SW spawn corner, walk north up the vista street (x=2), crossing
+# two submap boundaries (y=132 and y=120): each crossing is a map
+# shift — a fresh Snapshot with epoch + 1. Proves the 144-submap
+# city serves, snapshots and shifts like the small scenes do.
+scene = "city"
+name = "T13 city walk"
+
+steps = [
+  { assert_player = [2, 141, 0] },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { assert_message = { kind = "Snapshot", epoch = 2 } },
+  { assert_player = [2, 131, 0] },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { do = "key", key = "k" },
+  { assert_message = { kind = "Snapshot", epoch = 3 } },
+  { assert_player = [2, 119, 0] },
+]

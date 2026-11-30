@@ -34,6 +34,7 @@ const GREEN_IN_PROCESS: &[&str] = &[
     "t10_resync",
     "t11_vehicles",
     "t12_soak",
+    "t13_city_walk",
 ];
 
 /// Scenarios green over a real socket (client-expressible
