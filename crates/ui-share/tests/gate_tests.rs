@@ -201,11 +201,11 @@ fn gate_4_5_dirty_rect_cpu_matches_full_upload() {
     let _ = &mut prev;
     store.write_frame_tight(&next, w, h, dirty).unwrap();
     let snap = store.read_latest().unwrap();
-    let note = frame_notification(&snap, UiMode::MapInput, None);
+    let note = frame_notification(&snap, UiMode::MapInput, None, None);
     let validated = validate_frame(&store, &note).unwrap();
     assert_eq!(validated.dirty, dirty);
     // A stale notification (old seq) is rejected.
-    let mut stale = frame_notification(&snap, UiMode::MapInput, None);
+    let mut stale = frame_notification(&snap, UiMode::MapInput, None, None);
     stale.seq -= 1;
     assert!(validate_frame(&store, &stale).is_err());
 }

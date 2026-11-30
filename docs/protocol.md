@@ -48,6 +48,18 @@ implementation is `crates/proto`; the reference C++ peer for tests is
   reader). Senders must therefore treat every field as omittable by peers
   and every enum as open-ended: an unknown enum value must be handled, not
   assumed impossible.
+- **Look cursor (additive, 2026-11-30):** the `UiFrame` table ends with
+  `look_cursor_active: bool` and `look_cursor_x/y/z: int32` — the
+  look-around cursor's absolute tile position. In CDDA the look cursor
+  is drawn on the terrain (`game::draw_look_around_cursor`), so the
+  engine needs the tile to draw its highlight there. The sim sets
+  `active` only while the UI is in the LookAround state (coords are
+  meaningless otherwise); the engine draws a translucent highlight box
+  + edge outline around that tile column while active and clears it on
+  the first inactive frame. Appended at the end of the table, so old
+  readers ignore the fields (proven by
+  `crates/proto/tests/look_cursor_gate.rs` against the frozen v1
+  schema bindings); no version bump.
 - **Absent vs empty:** for optional result/string fields (`open_result`,
   `looks_like`, ...), "none" is sent as an *absent* field, not an empty
   string. The C++ object API packs `""` as absent, so the two are

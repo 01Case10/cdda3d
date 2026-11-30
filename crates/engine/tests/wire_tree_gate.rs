@@ -1,19 +1,24 @@
 //! Wire tree gate: TREE-flagged terrain in a live (wire-fed)
 //! world seats its voxelizer Standing model — standing on
-//! the tile's level TOP, since a wire world's solid tiles
-//! fill their whole z-level — instead of rendering as the
-//! coarse textured column that read as a flat stump in the
-//! 2026-11-25 Launch-Sim screenshot.
+//! the tile's floor SLAB, since the fill rule (2026-11-30)
+//! stamps a wire world's ground tiles slab-only, so the
+//! slab top is the surface the surrounding ground presents —
+//! instead of rendering as the coarse textured column that
+//! read as a flat stump in the 2026-11-25 Launch-Sim
+//! screenshot. (The gate's first form seated the model at
+//! the level top, fine z 96, under Lane G's fill-everything
+//! rule; that premise died with the fill rule.)
 //!
 //! street_block carries three `t_tree` tiles at (13, 4),
 //! (10, 13) and (15, 18). Proofs:
 //! 1. The tree derivation (the live session's own step)
 //!    resolves one placement per tree tile against the real
 //!    model table; `from_wire` alone carries no trees.
-//! 2. The level-top stamper seats the model at fine z 96
-//!    (the top of street_block's single level) and replaces
-//!    the coarse column with the scene's grass block; a tile
-//!    whose top block is air (cutaway/mask) is skipped.
+//! 2. The slab-top stamper seats the model at fine z 32
+//!    (the slab top of street_block's single level) and
+//!    replaces the coarse column with the scene's grass
+//!    slab (fill above it aired); a tile whose slab block
+//!    is air (cutaway/mask) is skipped.
 //! 3. Behavioural, through the pre-existing public prep API:
 //!    meshing the wire world WITH its tree scene produces
 //!    the tree geometry (far more quads than the same world
@@ -98,7 +103,7 @@ fn tree_scene_derives_the_street_block_trees() {
 }
 
 #[test]
-fn level_top_stamp_seats_the_tree_on_the_surface() {
+fn slab_top_stamp_seats_the_tree_on_the_surface() {
     if !have_table() {
         eprintln!("SKIP wire tree gate: model table absent (assets/ultica_run1)");
         return;
@@ -135,7 +140,7 @@ fn level_top_stamp_seats_the_tree_on_the_surface() {
         .expect("street_block presents t_grass");
     let grass_block = filtered.block_at(0, 0, 0);
     assert_eq!(grass_block.id, grass_id, "probe tile (0,0) is grass");
-    let report = engine::snapshot_world::stamp_level_top_standing(
+    let report = engine::snapshot_world::stamp_slab_top_standing(
         &mut filtered,
         &mut layer,
         &trees.placements,
@@ -146,25 +151,31 @@ fn level_top_stamp_seats_the_tree_on_the_surface() {
     .expect("stamp runs");
     assert_eq!(report.skipped, 0, "no tree tile is skipped on the full map");
     for (x, y) in TREES {
-        // The model volume sits at the level top: fine z 96
-        // for street_block's single 3-block level.
+        // The model volume sits at the slab top: fine z 32
+        // for street_block's single level (1 slab block x 32).
         let vols = layer.volumes_for_tile((x, y));
         assert_eq!(vols.len(), 1, "one volume at tree tile ({x}, {y})");
-        assert_eq!(vols[0].z0, 96, "the tree stands on the level top");
-        // The coarse column became grass, top to bottom.
-        for bz in 0..3 {
+        assert_eq!(vols[0].z0, 32, "the tree stands on the slab top");
+        // The coarse column became the grass slab, with the
+        // standing fill above it aired.
+        assert_eq!(
+            filtered.block_at(x, y, 0).id,
+            grass_id,
+            "tree column slab block is grass"
+        );
+        for bz in 1..3 {
             assert_eq!(
                 filtered.block_at(x, y, bz).id,
-                grass_id,
-                "tree column block bz{bz} is grass"
+                0,
+                "tree column block bz{bz} is aired above the slab"
             );
         }
     }
-    // A tile whose top block is air is skipped, not floated.
+    // A tile whose slab block is air is skipped, not floated.
     let mut filtered2 = engine::world::filtered_map(&wire.map, wire.min_game_z, &visible);
-    filtered2.set_global_block(13, 4, 2, mesher::block::Block::AIR);
+    filtered2.set_global_block(13, 4, 0, mesher::block::Block::AIR);
     let mut layer2 = mesher::fine::FineLayer::new(scale.blocks_per_z_level as i32 * mesher::fine::FINE);
-    let report2 = engine::snapshot_world::stamp_level_top_standing(
+    let report2 = engine::snapshot_world::stamp_slab_top_standing(
         &mut filtered2,
         &mut layer2,
         &trees.placements,
@@ -173,7 +184,7 @@ fn level_top_stamp_seats_the_tree_on_the_surface() {
         Some(grass_block),
     )
     .expect("stamp runs");
-    assert_eq!(report2.skipped, 1, "the aired-top tree is skipped");
+    assert_eq!(report2.skipped, 1, "the aired-slab tree is skipped");
     assert!(
         layer2.volumes_for_tile((13, 4)).is_empty(),
         "no volume floats over the aired tile"

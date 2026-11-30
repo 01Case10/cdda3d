@@ -47,6 +47,18 @@ pub fn sample_environment() -> EnvironmentUpdateT {
 }
 
 // Def ids used by the sample house (the C++ stub uses the same ids).
+/// `ter_furn_flag::TFLAG_FLAT` as a `hot_flags` bit (bit 45
+/// in the pinned 0.I-1 `src/mapdata.h` enum order — the
+/// importer's own convention for the generated table). The
+/// sample tables below carry it on the defs the real game
+/// data marks FLAT (floors, grass, roofs, open doors), so
+/// the engine's fill rule (2026-11-30: ground/floor terrain
+/// stamps slab-only on the wire path) classifies the samples
+/// exactly as it classifies the real defs — without it the
+/// sim-vs-fixture world parity gate compares a slab-classed
+/// sim world against a full-fill fixture world.
+pub const HOT_FLAG_FLAT: u64 = 1 << 45;
+
 pub const TER_FLOOR: u32 = 1;
 pub const TER_WALL: u32 = 2;
 pub const TER_DOOR: u32 = 3;
@@ -135,6 +147,8 @@ pub fn sample_tiledefs() -> TileDefsT {
     door.open_result = Some("t_door_o".into());
     let mut floor = def(TER_FLOOR, "t_floor", "floor", TileKind::Terrain, -1, 100);
     floor.flags = None;
+    // The real t_floor carries FLAT (see HOT_FLAG_FLAT).
+    floor.hot_flags |= HOT_FLAG_FLAT;
     TileDefsT {
         connect_groups: Some(vec!["wall".into(), "door".into()]),
         protocol_version: PROTOCOL_VERSION,
@@ -386,31 +400,48 @@ pub fn sample_roofed_tiledefs() -> TileDefsT {
     wall.connects_to_groups = Some(vec![0]);
     let mut door = def(TER_DOOR, "t_door_c", "closed door", Some("t_wood_roof"));
     door.open_result = Some("t_door_o".into());
+    // FLAT on the defs the real data marks FLAT (see
+    // HOT_FLAG_FLAT): grass, floor, the open door, and all
+    // four roof materials (a roof deck is a floor surface).
+    let flat = |mut d: TileDefT| {
+        d.hot_flags |= HOT_FLAG_FLAT;
+        d
+    };
     TileDefsT {
         connect_groups: Some(vec!["wall".into()]),
         protocol_version: PROTOCOL_VERSION,
         defs: Some(vec![
             def(TER_OPEN_AIR, "t_open_air", "open air", None),
-            def(TER_GRASS, "t_grass", "grass", None),
-            def(TER_FLOOR, "t_floor", "floor", Some("t_wood_treated_roof")),
+            flat(def(TER_GRASS, "t_grass", "grass", None)),
+            flat(def(
+                TER_FLOOR,
+                "t_floor",
+                "floor",
+                Some("t_wood_treated_roof"),
+            )),
             wall,
             door,
-            def(TER_DOOR_OPEN, "t_door_o", "open door", Some("t_wood_roof")),
+            flat(def(
+                TER_DOOR_OPEN,
+                "t_door_o",
+                "open door",
+                Some("t_wood_roof"),
+            )),
             def(TER_WINDOW, "t_window", "window", Some("t_flat_roof")),
-            def(
+            flat(def(
                 TER_ROOF_SHINGLE,
                 "t_shingle_flat_roof",
                 "shingle flat roof",
                 None,
-            ),
-            def(TER_ROOF_FLAT, "t_flat_roof", "flat roof", None),
-            def(
+            )),
+            flat(def(TER_ROOF_FLAT, "t_flat_roof", "flat roof", None)),
+            flat(def(
                 TER_ROOF_WOOD_TREATED,
                 "t_wood_treated_roof",
                 "wood treated roof",
                 None,
-            ),
-            def(TER_ROOF_WOOD, "t_wood_roof", "wood roof", None),
+            )),
+            flat(def(TER_ROOF_WOOD, "t_wood_roof", "wood roof", None)),
             {
                 let mut t = def(FURN_TABLE, "f_table", "table", None);
                 t.kind = TileKind::Furniture;
@@ -749,6 +780,10 @@ pub fn all_sample_messages() -> Vec<MessageT> {
             terrain_rect_y: 0,
             terrain_rect_w: 800,
             terrain_rect_h: 800,
+            look_cursor_active: false,
+            look_cursor_x: 0,
+            look_cursor_y: 0,
+            look_cursor_z: 0,
         })),
         MessageT::Input(Box::new(sample_input())),
         MessageT::Resize(Box::new(ResizeT {

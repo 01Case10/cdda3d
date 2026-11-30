@@ -22,6 +22,12 @@
 //!   shadows then sprites, depth-tested against the same depth,
 //!   projected with the *world* camera via
 //!   `prepare_with_view_proj`.
+//! - *look cursor*: `cursor::CursorPass` (2026-11-30) — the
+//!   look-around highlight box over the cursor's tile column,
+//!   drawn after billboards, before post, depth-tested against
+//!   the same depth. An overlay step, not a canonical
+//!   `FramePass`: `FRAME_ORDER` is unchanged and the draw is
+//!   recorded in `FrameStats::look_cursor`.
 //! - *post*: the fx HD-2D post stack (2g.1) — always the final
 //!   *world* pass.
 //! - *UI*: the resident `ui_share::UiPass` quad (Phase 4), drawn
@@ -643,14 +649,15 @@ pub struct BillboardScene {
     /// item piles, decorations) so feet stand on the surface the
     /// scene's world actually renders: the fixture worlds stamp
     /// a 1-block floor slab, so their lift is
-    /// [`floor_surface_lift`]; a WIRE world fills every solid
-    /// tile's whole z-level (Lane G), so its rendered surface is
-    /// the level TOP and the lift is a full level height above
-    /// the level base (`wire::WireScene::billboard_scene` /
-    /// `billboard_base_lift`). With the fixture lift over a wire
-    /// world, every billboard — the player character included —
-    /// is buried inside the opaque level fill and depth-occluded
-    /// to invisibility.
+    /// [`floor_surface_lift`]; a WIRE world stamps its
+    /// ground/floor tiles slab-only too (the fill rule,
+    /// 2026-11-30), so its rendered ground surface is likewise
+    /// the slab top and the lift is the slab height above the
+    /// level base, plus the snapshot window's z offset
+    /// (`wire::WireScene::billboard_scene` /
+    /// `billboard_base_lift`). (Lane G's full-level lift was
+    /// correct only while wire ground filled its whole level;
+    /// at that lift a billboard now floats two blocks up.)
     pub base_lift: f32,
 }
 
@@ -1151,6 +1158,11 @@ pub struct UiPrepared {
     pub mode: proto::UiMode,
     pub terrain_rect: Option<ui_share::TerrainRect>,
     pub seq: u64,
+    /// Look-around cursor tile carried by the frame
+    /// (2026-11-30): `Some` only while the sim is in
+    /// LookAround. The frame args' `look_cursor` is seated
+    /// from this in the live loop.
+    pub look_cursor: Option<[i32; 3]>,
 }
 
 /// Build the stub UI store the gates and the windowed demo run
@@ -1182,7 +1194,7 @@ pub fn stub_ui_store(
         .write_frame_tight(&canvas.pixels, w, h, ui_share::DirtyRect::full(w, h))
         .map_err(|e| e.to_string())?;
     let snap = store.read_latest().map_err(|e| e.to_string())?;
-    let note = ui_share::frame::frame_notification(&snap, proto::UiMode::MapInput, Some(terrain));
+    let note = ui_share::frame::frame_notification(&snap, proto::UiMode::MapInput, Some(terrain), None);
     Ok((store, note))
 }
 
@@ -1204,6 +1216,7 @@ pub fn prepare_ui(
         mode: validated.mode,
         terrain_rect: validated.terrain_rect,
         seq: validated.seq,
+        look_cursor: validated.look_cursor,
     })
 }
 
@@ -1310,6 +1323,9 @@ pub struct FrameStats {
     /// Phase 8 wiring: transient emitters drawn in the fields
     /// pass.
     pub transients: usize,
+    /// Look-cursor overlay (2026-11-30): the marker was drawn
+    /// this frame (between billboards and post).
+    pub look_cursor: bool,
 }
 
 /// One composed frame: the final color texture (post-UI), ready
@@ -1625,7 +1641,10 @@ fn render_frame_inner(
         queue.submit([encoder.finish()]);
         stats.passes.push(FramePass::World);
 
-        let needs_depth = defs.is_some() || args.billboards.is_some() || args.transients.is_some();
+        let needs_depth = defs.is_some()
+            || args.billboards.is_some()
+            || args.transients.is_some()
+            || args.look_cursor.is_some();
         let depth = if needs_depth {
             let (depth_texture, depth_view) = render::create_depth_texture(device, (width, height));
             crate::fxwire::RtDepthConvert::new(device).draw(
@@ -1971,6 +1990,30 @@ fn composite_overlays(
         stats.passes.push(FramePass::Billboards);
     }
 
+    // -- Look cursor (translucent highlight box + edge outline
+    // around the cursor's tile column; world-depth tested) --
+    // CDDA draws its look cursor on the terrain; this is the
+    // voxel equivalent (2026-11-30, D1=A/D2=A). A per-frame
+    // overlay draw — never a voxel in the world, never a
+    // scene rebuild. Runs between billboards and post, so the
+    // post stack treats it like the rest of the world.
+    if let Some(tile) = args.look_cursor {
+        let (_, depth_view) = depth
+            .as_ref()
+            .expect("look cursor requires world depth (raster depth texture or converted RT depth)");
+        let color_view = current.create_view(&Default::default());
+        let pass = crate::cursor::CursorPass::new(device, CAPTURE_FORMAT, render::DEPTH_FORMAT);
+        pass.draw(
+            device,
+            queue,
+            tile,
+            camera.view_projection(aspect),
+            &color_view,
+            depth_view,
+        );
+        stats.look_cursor = true;
+    }
+
     // -- Post (HD-2D stack; the final world pass) ----------------
     if let Some(_defs) = defs {
         if args.fx_post {
@@ -2055,9 +2098,11 @@ fn composite_overlays(
 /// 2026-11-15 via the sample scene; gate 2h.2 asserted pixel
 /// deltas, which the sliver satisfied). Fixture billboard
 /// scenes therefore lift every anchor by the slab height
-/// (`BillboardScene::base_lift`); wire scenes lift by a full
-/// level instead — their solid tiles fill the whole level, so
-/// the rendered surface is the level top.
+/// (`BillboardScene::base_lift`); wire scenes lift by the
+/// slab height plus their snapshot window's z offset — their
+/// ground tiles stamp slab-only under the fill rule
+/// (2026-11-30), so the rendered surface is the slab top
+/// there too.
 fn floor_surface_lift() -> f32 {
     let s = mesher::scale::WorldScale::default();
     s.floor_slab_blocks as f32 * s.block_size

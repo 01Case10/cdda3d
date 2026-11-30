@@ -300,6 +300,24 @@ pub enum Assert {
         part: String,
         mount: [i32; 3],
     },
+    /// S9: the player's boarding/control state. `vehicle`
+    /// None (key absent or 0) = not boarded; `controlling`
+    /// None = don't care. In-process only — boarding state is
+    /// sim-internal, never on the wire.
+    InVehicle {
+        vehicle: Option<u64>,
+        controlling: Option<bool>,
+    },
+    /// S9: a vehicle's motion state (velocity / cruise /
+    /// engine_on), all optional except `vehicle`. In-process
+    /// only — the motion state is sim-internal, never on the
+    /// wire (the fork exporter sends parts + face only).
+    VehicleMotion {
+        vehicle: u64,
+        velocity: Option<i32>,
+        cruise: Option<i32>,
+        engine_on: Option<bool>,
+    },
     MirrorNow,
 }
 
@@ -727,6 +745,18 @@ fn parse_assert(outer: &Table, kind: &str, ctx: &str) -> Result<Assert, String> 
             part: tstr(t, "part", ctx)?,
             mount: tpos(t, "mount", ctx)?,
         }),
+        "assert_in_vehicle" => Ok(Assert::InVehicle {
+            vehicle: oint(t, "vehicle").map(|n| n as u64).filter(|&v| v != 0),
+            controlling: obool(t, "controlling"),
+        }),
+        "assert_vehicle_motion" => Ok(Assert::VehicleMotion {
+            vehicle: oint(t, "vehicle")
+                .ok_or(format!("{ctx}: assert_vehicle_motion needs 'vehicle'"))?
+                as u64,
+            velocity: oint(t, "velocity").map(|n| n as i32),
+            cruise: oint(t, "cruise").map(|n| n as i32),
+            engine_on: obool(t, "engine_on"),
+        }),
         "assert_mirror" => Ok(Assert::MirrorNow),
         other => Err(format!("{ctx}: unknown assertion '{other}'")),
     }
@@ -988,6 +1018,12 @@ struct Eval<'a> {
     ui_screen: Option<String>,
     /// Carried stacks — in-process only (ditto).
     carried: Option<Vec<(u32, u16)>>,
+    /// Boarding state (player_vehicle, controlling_vehicle) —
+    /// in-process only (S9; neither is on the wire).
+    in_vehicle: Option<(Option<u64>, Option<u64>)>,
+    /// Per-vehicle motion state (id, velocity, cruise,
+    /// engine_on) — in-process only (S9; sim-internal).
+    vehicle_motion: Option<Vec<(u64, i32, i32, bool)>>,
     env: Option<EnvView>,
     mode_name: &'a str,
 }
@@ -1573,6 +1609,84 @@ impl Eval<'_> {
                 }
                 Ok(())
             }
+            Assert::InVehicle {
+                vehicle,
+                controlling,
+            } => {
+                let (boarded, ctrl) = self.in_vehicle.ok_or_else(|| {
+                    format!(
+                        "assert_in_vehicle is {}-mode-unavailable: boarding state is \
+                         sim-internal and never on the wire",
+                        self.mode_name
+                    )
+                })?;
+                if boarded != *vehicle {
+                    return Err(format!(
+                        "player boarded vehicle is {boarded:?}, want {vehicle:?}"
+                    ));
+                }
+                if let Some(want) = controlling {
+                    let is = ctrl.is_some();
+                    if is != *want {
+                        return Err(format!(
+                            "player controlling is {is}, want {want} (controlling {ctrl:?})"
+                        ));
+                    }
+                    if *want {
+                        if let (Some(c), Some(v)) = (ctrl, vehicle) {
+                            if c != *v {
+                                return Err(format!(
+                                    "player controls vehicle {c}, want {v}"
+                                ));
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Assert::VehicleMotion {
+                vehicle,
+                velocity,
+                cruise,
+                engine_on,
+            } => {
+                let motion = self.vehicle_motion.as_ref().ok_or_else(|| {
+                    format!(
+                        "assert_vehicle_motion is {}-mode-unavailable: vehicle motion \
+                         state is sim-internal and never on the wire",
+                        self.mode_name
+                    )
+                })?;
+                let entry = motion
+                    .iter()
+                    .find(|(id, ..)| id == vehicle)
+                    .ok_or_else(|| format!("vehicle {vehicle} is not in the world"))?;
+                if let Some(want) = velocity {
+                    if entry.1 != *want {
+                        return Err(format!(
+                            "vehicle {vehicle} velocity is {}, want {want}",
+                            entry.1
+                        ));
+                    }
+                }
+                if let Some(want) = cruise {
+                    if entry.2 != *want {
+                        return Err(format!(
+                            "vehicle {vehicle} cruise is {}, want {want}",
+                            entry.2
+                        ));
+                    }
+                }
+                if let Some(want) = engine_on {
+                    if entry.3 != *want {
+                        return Err(format!(
+                            "vehicle {vehicle} engine_on is {}, want {want}",
+                            entry.3
+                        ));
+                    }
+                }
+                Ok(())
+            }
             Assert::MirrorNow => Ok(()), // the invariant runs after every action step
         }
     }
@@ -1694,6 +1808,14 @@ pub fn run_in_process(
                     ui_mode: Some(world.ui_state().mode()),
                     ui_screen: Some(world.ui_state().name().to_string()),
                     carried: Some(world.carried_items().to_vec()),
+                    in_vehicle: Some((world.player_in_vehicle(), world.player_controlling())),
+                    vehicle_motion: Some(
+                        world
+                            .vehicles
+                            .iter()
+                            .map(|v| (v.id, v.velocity, v.cruise_velocity, v.engine_on))
+                            .collect(),
+                    ),
                     env: Some(EnvView {
                         weather_preset: Some(world.weather.preset.clone()),
                         weather_id: Some(world.weather.wire_id.clone()),
@@ -2192,6 +2314,8 @@ fn run_process_session(
                     ui_mode,
                     ui_screen: None,
                     carried: None,
+                    in_vehicle: None,
+                    vehicle_motion: None,
                     env,
                     mode_name: "process",
                 };

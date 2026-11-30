@@ -3628,6 +3628,10 @@ struct UiFrameT : public ::flatbuffers::NativeTable {
   int32_t terrain_rect_y = -1;
   int32_t terrain_rect_w = -1;
   int32_t terrain_rect_h = -1;
+  bool look_cursor_active = false;
+  int32_t look_cursor_x = 0;
+  int32_t look_cursor_y = 0;
+  int32_t look_cursor_z = 0;
 };
 
 /// Notification that a new UI frame is ready in shared memory.
@@ -3648,7 +3652,11 @@ struct UiFrame FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_TERRAIN_RECT_X = 24,
     VT_TERRAIN_RECT_Y = 26,
     VT_TERRAIN_RECT_W = 28,
-    VT_TERRAIN_RECT_H = 30
+    VT_TERRAIN_RECT_H = 30,
+    VT_LOOK_CURSOR_ACTIVE = 32,
+    VT_LOOK_CURSOR_X = 34,
+    VT_LOOK_CURSOR_Y = 36,
+    VT_LOOK_CURSOR_Z = 38
   };
   /// Which of the two shared-memory buffers holds this frame.
   uint8_t buffer_index() const {
@@ -3695,6 +3703,27 @@ struct UiFrame FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   int32_t terrain_rect_h() const {
     return GetField<int32_t>(VT_TERRAIN_RECT_H, -1);
   }
+  /// Look-around cursor tile (additive, 2026-11-30): in CDDA
+  /// the look cursor is drawn ON the terrain
+  /// (game::draw_look_around_cursor), so the engine needs the
+  /// tile to draw its highlight there. `look_cursor_active`
+  /// is true only while the UI is in the LookAround state;
+  /// the coords are the cursor's absolute tile position and
+  /// are meaningless when inactive. Appended at the end of
+  /// the table: old readers ignore them (gate 1.9 / 10.1a
+  /// additive pattern).
+  bool look_cursor_active() const {
+    return GetField<uint8_t>(VT_LOOK_CURSOR_ACTIVE, 0) != 0;
+  }
+  int32_t look_cursor_x() const {
+    return GetField<int32_t>(VT_LOOK_CURSOR_X, 0);
+  }
+  int32_t look_cursor_y() const {
+    return GetField<int32_t>(VT_LOOK_CURSOR_Y, 0);
+  }
+  int32_t look_cursor_z() const {
+    return GetField<int32_t>(VT_LOOK_CURSOR_Z, 0);
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<uint8_t>(verifier, VT_BUFFER_INDEX, 1) &&
@@ -3711,6 +3740,10 @@ struct UiFrame FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyField<int32_t>(verifier, VT_TERRAIN_RECT_Y, 4) &&
            VerifyField<int32_t>(verifier, VT_TERRAIN_RECT_W, 4) &&
            VerifyField<int32_t>(verifier, VT_TERRAIN_RECT_H, 4) &&
+           VerifyField<uint8_t>(verifier, VT_LOOK_CURSOR_ACTIVE, 1) &&
+           VerifyField<int32_t>(verifier, VT_LOOK_CURSOR_X, 4) &&
+           VerifyField<int32_t>(verifier, VT_LOOK_CURSOR_Y, 4) &&
+           VerifyField<int32_t>(verifier, VT_LOOK_CURSOR_Z, 4) &&
            verifier.EndTable();
   }
   UiFrameT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -3764,6 +3797,18 @@ struct UiFrameBuilder {
   void add_terrain_rect_h(int32_t terrain_rect_h) {
     fbb_.AddElement<int32_t>(UiFrame::VT_TERRAIN_RECT_H, terrain_rect_h, -1);
   }
+  void add_look_cursor_active(bool look_cursor_active) {
+    fbb_.AddElement<uint8_t>(UiFrame::VT_LOOK_CURSOR_ACTIVE, static_cast<uint8_t>(look_cursor_active), 0);
+  }
+  void add_look_cursor_x(int32_t look_cursor_x) {
+    fbb_.AddElement<int32_t>(UiFrame::VT_LOOK_CURSOR_X, look_cursor_x, 0);
+  }
+  void add_look_cursor_y(int32_t look_cursor_y) {
+    fbb_.AddElement<int32_t>(UiFrame::VT_LOOK_CURSOR_Y, look_cursor_y, 0);
+  }
+  void add_look_cursor_z(int32_t look_cursor_z) {
+    fbb_.AddElement<int32_t>(UiFrame::VT_LOOK_CURSOR_Z, look_cursor_z, 0);
+  }
   explicit UiFrameBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -3790,9 +3835,16 @@ inline ::flatbuffers::Offset<UiFrame> CreateUiFrame(
     int32_t terrain_rect_x = -1,
     int32_t terrain_rect_y = -1,
     int32_t terrain_rect_w = -1,
-    int32_t terrain_rect_h = -1) {
+    int32_t terrain_rect_h = -1,
+    bool look_cursor_active = false,
+    int32_t look_cursor_x = 0,
+    int32_t look_cursor_y = 0,
+    int32_t look_cursor_z = 0) {
   UiFrameBuilder builder_(_fbb);
   builder_.add_seq(seq);
+  builder_.add_look_cursor_z(look_cursor_z);
+  builder_.add_look_cursor_y(look_cursor_y);
+  builder_.add_look_cursor_x(look_cursor_x);
   builder_.add_terrain_rect_h(terrain_rect_h);
   builder_.add_terrain_rect_w(terrain_rect_w);
   builder_.add_terrain_rect_y(terrain_rect_y);
@@ -3804,6 +3856,7 @@ inline ::flatbuffers::Offset<UiFrame> CreateUiFrame(
   builder_.add_stride(stride);
   builder_.add_height(height);
   builder_.add_width(width);
+  builder_.add_look_cursor_active(look_cursor_active);
   builder_.add_mode(mode);
   builder_.add_buffer_index(buffer_index);
   return builder_.Finish();
@@ -5650,6 +5703,10 @@ inline void UiFrame::UnPackTo(UiFrameT *_o, const ::flatbuffers::resolver_functi
   { auto _e = terrain_rect_y(); _o->terrain_rect_y = _e; }
   { auto _e = terrain_rect_w(); _o->terrain_rect_w = _e; }
   { auto _e = terrain_rect_h(); _o->terrain_rect_h = _e; }
+  { auto _e = look_cursor_active(); _o->look_cursor_active = _e; }
+  { auto _e = look_cursor_x(); _o->look_cursor_x = _e; }
+  { auto _e = look_cursor_y(); _o->look_cursor_y = _e; }
+  { auto _e = look_cursor_z(); _o->look_cursor_z = _e; }
 }
 
 inline ::flatbuffers::Offset<UiFrame> UiFrame::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const UiFrameT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -5674,6 +5731,10 @@ inline ::flatbuffers::Offset<UiFrame> CreateUiFrame(::flatbuffers::FlatBufferBui
   auto _terrain_rect_y = _o->terrain_rect_y;
   auto _terrain_rect_w = _o->terrain_rect_w;
   auto _terrain_rect_h = _o->terrain_rect_h;
+  auto _look_cursor_active = _o->look_cursor_active;
+  auto _look_cursor_x = _o->look_cursor_x;
+  auto _look_cursor_y = _o->look_cursor_y;
+  auto _look_cursor_z = _o->look_cursor_z;
   return cdda::ipc::CreateUiFrame(
       _fbb,
       _buffer_index,
@@ -5689,7 +5750,11 @@ inline ::flatbuffers::Offset<UiFrame> CreateUiFrame(::flatbuffers::FlatBufferBui
       _terrain_rect_x,
       _terrain_rect_y,
       _terrain_rect_w,
-      _terrain_rect_h);
+      _terrain_rect_h,
+      _look_cursor_active,
+      _look_cursor_x,
+      _look_cursor_y,
+      _look_cursor_z);
 }
 
 inline InputT *Input::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {

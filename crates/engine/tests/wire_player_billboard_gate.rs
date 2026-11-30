@@ -116,13 +116,17 @@ fn player_and_enemy_convert_through_the_one_wire_conversion() {
         .expect("a snapshot with entities seats a billboard scene");
     assert!(scene.entities.iter().any(|e| e.sprite_id == "player_male"));
     assert!(scene.entities.iter().any(|e| e.sprite_id == "mon_zombie"));
-    // The wire world's solid tiles fill their whole z-level, so
-    // the rendered surface is the level top: the billboard lift
-    // is a full level height (3 blocks), not the fixture
-    // scenes' 1-block floor-slab lift — at the slab lift every
-    // wire billboard is buried inside the opaque fill.
-    assert_eq!(scene.base_lift, 3.0);
-    assert_eq!(wire.billboard_base_lift(), 3.0);
+    // The rendered ground surface is the floor-slab top: the
+    // fill rule (2026-11-30, Joey's decision) stamps wire
+    // ground/floor tiles slab-only, exactly like the fixture
+    // scenes, so the billboard lift is the 1-block slab lift
+    // (this snapshot's window starts at z 0, so no window
+    // offset adds). RE-DERIVED 2026-11-30: Lane G's form of
+    // this pin asserted 3.0 (a full level) because its
+    // fill-everything rule made the level top the surface;
+    // at 3.0 a billboard now floats two blocks over the slab.
+    assert_eq!(scene.base_lift, 1.0);
+    assert_eq!(wire.billboard_base_lift(), 1.0);
 }
 
 #[test]

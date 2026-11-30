@@ -1,0 +1,24 @@
+# T13 process twin — the same drive over a real socket,
+# shortened, asserting wire-visible facts only (boarding and
+# motion state are sim-internal: assert_in_vehicle /
+# assert_vehicle_motion are in-process-only and refused by
+# name here). Car id 1 starts at origin (7,6,0) face 0;
+# two 'k' throttle presses move it +1 then +2 tiles east
+# (velocity 400 -> 1 tile, 800 -> 2 tiles), and the player
+# rides the seat tile.
+scene = "driving_yard"
+name = "T13 driving (process): board, control, throttle, ride"
+
+steps = [
+  { do = "key", key = "l" },
+  { assert_player = [6, 6, 0] },
+  { do = "key", key = "l" },
+  { assert_player = [7, 6, 0] },
+  { do = "key", key = "^" },
+  { do = "key", key = "k" },
+  { assert_vehicle_part = { vehicle = 1, part = "frame", mount = [0, 0, 0], pos = [8, 6, 0] } },
+  { assert_player = [8, 6, 0] },
+  { do = "key", key = "k" },
+  { assert_vehicle_part = { vehicle = 1, part = "frame", mount = [0, 0, 0], pos = [10, 6, 0] } },
+  { assert_player = [10, 6, 0] },
+]

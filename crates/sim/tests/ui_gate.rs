@@ -443,7 +443,12 @@ fn t2_mouse_routing_and_pick_recording() {
     pick.pos = Some(pick_pos);
     let seq_before = world.seq;
     let pos_before = world.player_pos();
-    world.apply_pick_result(&pick);
+    // (Signature gained `reg` + a reply with the menu-mouse
+    // work: a pick in LookAround publishes a UiFrame, so it
+    // needs the registry to build the frame's view. In
+    // Gameplay the reply stays empty — recording only.)
+    let reply = world.apply_pick_result(&reg, &pick);
+    assert!(reply.is_empty(), "a Gameplay pick publishes nothing: {reply:?}");
     let recorded = world.last_pick().expect("pick recorded");
     assert_eq!(recorded.request_id, 7);
     assert!(recorded.hit);
@@ -468,6 +473,161 @@ fn t2_mouse_routing_and_pick_recording() {
         Some(7),
         "a UI click must not produce a world pick"
     );
+}
+
+fn wheel_input(delta: i32) -> InputT {
+    let mut input = InputT::default();
+    input.kind = InputKind::Wheel;
+    input.wheel_delta = delta;
+    input
+}
+
+fn pick_result(request_id: u64, hit: bool, pos: [i32; 3]) -> PickResultT {
+    let mut pick = PickResultT::default();
+    pick.request_id = request_id;
+    pick.hit = hit;
+    let mut p = Vec3iT::default();
+    p.x = pos[0];
+    p.y = pos[1];
+    p.z = pos[2];
+    pick.pos = Some(p);
+    pick
+}
+
+/// Menu-mouse (2026-11-30): the wheel scrolls the selection —
+/// the sim's established convention is `apply_wheel(delta)` ->
+/// `move_cursor(delta)`, so +1 moves the selection DOWN one
+/// row and -1 moves it UP. (The engine's winit-side sign flip
+/// that produces this convention is pinned in the engine's
+/// `live_wheel_*` unit tests.)
+#[test]
+fn t2_wheel_scrolls_the_inventory_selection() {
+    let (mut world, reg) = build("street_block");
+    // MapInput: the wheel is not a UI event and not a turn.
+    let msgs = world.apply_input(&reg, &wheel_input(1));
+    assert!(msgs.is_empty(), "MapInput wheel: no reply: {msgs:?}");
+
+    world.apply_input(&reg, &key_input('i'));
+    assert_eq!(world.ui.cursor(), 0);
+    // +1: selection down, exactly one UiFrame, no Delta.
+    let msgs = world.apply_input(&reg, &wheel_input(1));
+    assert_eq!(ui_frames(&msgs).len(), 1, "wheel publishes: {msgs:?}");
+    assert!(!has_delta(&msgs), "a wheel scroll is not a world turn");
+    assert_eq!(world.ui.cursor(), 1, "+1 scrolls the selection down");
+    // street_block carries exactly 2 items: +1 again clamps at
+    // the last row and publishes nothing.
+    let msgs = world.apply_input(&reg, &wheel_input(1));
+    assert!(msgs.is_empty(), "clamped wheel publishes nothing: {msgs:?}");
+    assert_eq!(world.ui.cursor(), 1);
+    // -1: selection back up.
+    let msgs = world.apply_input(&reg, &wheel_input(-1));
+    assert_eq!(ui_frames(&msgs).len(), 1, "wheel up publishes: {msgs:?}");
+    assert_eq!(world.ui.cursor(), 0, "-1 scrolls the selection up");
+}
+
+/// Menu-mouse: the click hit-test must use the SAME row the
+/// renderer draws. `render_crafting` starts its list at
+/// `list_top_row + 1` (its left pane has a border row the
+/// inventory lacks); the pre-fix `apply_click` used
+/// `list_top_row` for every state, so every crafting click
+/// selected the row BELOW the one clicked, and a click on the
+/// pane's border row selected the first recipe.
+#[test]
+fn t2_click_crafting_rows_match_the_renderer() {
+    let (mut world, reg) = build("street_block");
+    world.apply_input(&reg, &key_input('&'));
+    assert_eq!(world.ui_state(), UiState::Crafting);
+    let layout = world.ui.layout();
+    let x = (layout.list_left_col as u32 * layout.cell_w + 2) as i32;
+    // Row index 2 is DRAWN at grid row list_top_row + 1 + 2.
+    let y = ((layout.list_top_row + 1 + 2) as u32 * layout.cell_h + 2) as i32;
+    let msgs = world.apply_input(&reg, &mouse_input(x, y));
+    assert_eq!(ui_frames(&msgs).len(), 1, "crafting click publishes: {msgs:?}");
+    assert_eq!(world.ui.cursor(), 2, "clicking drawn row 2 selects row 2");
+    // The pane border row (list_top_row) draws no recipe:
+    // clicking it selects nothing and publishes nothing.
+    let y = (layout.list_top_row as u32 * layout.cell_h + 2) as i32;
+    let msgs = world.apply_input(&reg, &mouse_input(x, y));
+    assert!(msgs.is_empty(), "border-row click publishes nothing: {msgs:?}");
+    assert_eq!(world.ui.cursor(), 2, "border-row click changes no selection");
+}
+
+/// Menu-mouse: a click has a RIGHT bound too. Crafting's right
+/// pane shows the selected recipe's details — the pre-fix
+/// hit-test had no x bound at all, so a click on the detail
+/// pane at a list row's height selected that row.
+#[test]
+fn t2_click_crafting_right_pane_selects_nothing() {
+    let (mut world, reg) = build("street_block");
+    world.apply_input(&reg, &key_input('&'));
+    let layout = world.ui.layout();
+    // Deep in the right (detail) pane, at drawn row 1's height.
+    let x = (layout.cols as u32 * 2 / 3 * layout.cell_w) as i32;
+    let y = ((layout.list_top_row + 1 + 1) as u32 * layout.cell_h + 2) as i32;
+    let msgs = world.apply_input(&reg, &mouse_input(x, y));
+    assert!(msgs.is_empty(), "right-pane click publishes nothing: {msgs:?}");
+    assert_eq!(world.ui.cursor(), 0, "right-pane click changes no selection");
+}
+
+/// Menu-mouse: clicking a main-menu entry selects it (the
+/// menu's list geometry comes from `menu_box`, not the
+/// full-frame list rows).
+#[test]
+fn t2_click_main_menu_entry_selects_it() {
+    let reg = DefRegistry::load(&defs_path()).expect("registry loads");
+    let mut scene = Scene::load_file(&scene_path("street_block")).expect("scene loads");
+    scene.ui_start = Some("main-menu".to_string());
+    let mut world = World::from_scene(&reg, &scene).expect("world builds");
+    world.snapshot(&reg);
+    assert_eq!(world.ui_state(), UiState::MainMenu);
+    let layout = world.ui.layout();
+    // menu_box (ui.rs): bw = cols/2, bh = rows/2, origin
+    // centered; entries start at (bx + 2, by + 4).
+    let bw = (layout.cols / 2).max(10).min(layout.cols);
+    let bh = (layout.rows / 2).max(10).min(layout.rows);
+    let bx = (layout.cols - bw) / 2;
+    let by = (layout.rows - bh) / 2;
+    let x = ((bx + 2) as u32 * layout.cell_w + 2) as i32;
+    let y = ((by + 4 + 2) as u32 * layout.cell_h + 2) as i32;
+    let msgs = world.apply_input(&reg, &mouse_input(x, y));
+    assert_eq!(ui_frames(&msgs).len(), 1, "menu click publishes: {msgs:?}");
+    assert_eq!(world.ui.cursor(), 2, "clicking entry 2 selects entry 2");
+}
+
+/// Menu-mouse, LookAround: a PickResult hit (the engine ran
+/// the ray against the live world for a terrain click) moves
+/// the LOOK cursor to the picked tile and publishes exactly
+/// one UiFrame — the click-to-inspect half of `;`. A miss, or
+/// a pick outside LookAround, only records.
+#[test]
+fn t2_pick_result_moves_the_look_cursor() {
+    let (mut world, reg) = build("street_block");
+    let start = world.player_pos().expect("player");
+    world.apply_input(&reg, &key_input(';'));
+    assert_eq!(world.ui_state(), UiState::LookAround);
+    assert_eq!(world.ui.look_cursor(), start);
+
+    let target = [start[0] + 2, start[1] + 1, start[2]];
+    let msgs = world.apply_pick_result(&reg, &pick_result(11, true, target));
+    assert_eq!(ui_frames(&msgs).len(), 1, "look pick publishes: {msgs:?}");
+    assert!(!has_delta(&msgs), "a look pick is not a world turn");
+    assert_eq!(world.ui.look_cursor(), target, "look cursor lands on the pick");
+    assert_eq!(world.player_pos(), Some(start), "the player does not move");
+    assert_eq!(
+        world.last_pick().map(|p| p.request_id),
+        Some(11),
+        "the pick is still recorded"
+    );
+
+    // A miss records but moves nothing and publishes nothing.
+    let msgs = world.apply_pick_result(&reg, &pick_result(12, false, target));
+    assert!(msgs.is_empty(), "a missed pick publishes nothing: {msgs:?}");
+    assert_eq!(world.ui.look_cursor(), target);
+    assert_eq!(world.last_pick().map(|p| p.request_id), Some(12));
+
+    // Re-picking the same tile is a no-op (no redundant frame).
+    let msgs = world.apply_pick_result(&reg, &pick_result(13, true, target));
+    assert!(msgs.is_empty(), "same-tile pick publishes nothing: {msgs:?}");
 }
 
 #[test]
@@ -577,7 +737,55 @@ fn t2_torn_frame_race() {
         &snap,
         UiMode::UiInput,
         None,
+        None,
     );
     validate_frame(ui.store(), &note).expect("final frame validates");
     let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn t2_lookaround_publishes_look_cursor() {
+    // Look-cursor gate (2026-11-30): the UiFrame must carry the
+    // look cursor tile, the way the terrain rect already rides
+    // it — the engine cannot draw CDDA's on-terrain cursor
+    // without it. ';' publishes active + the player tile; a
+    // look move publishes the NEW tile on the next frame; Esc
+    // publishes active=false.
+    let (mut world, reg) = build("street_block");
+    let start = world.player_pos().expect("player");
+
+    // Gameplay: no cursor.
+    let f = world.refresh_ui(&reg).expect("gameplay frame");
+    assert!(!f.look_cursor_active, "gameplay frame carries no look cursor");
+
+    // ';' opens LookAround on the player tile.
+    let msgs = world.apply_input(&reg, &key_input(';'));
+    let f = ui_frames(&msgs)[0];
+    assert!(f.look_cursor_active, "look frame must activate the cursor");
+    assert_eq!(
+        (f.look_cursor_x, f.look_cursor_y, f.look_cursor_z),
+        (start[0], start[1], start[2]),
+        "cursor starts on the player tile"
+    );
+
+    // 'l' moves the look cursor east; the NEXT frame carries it.
+    let msgs = world.apply_input(&reg, &key_input('l'));
+    let f = ui_frames(&msgs)[0];
+    assert!(f.look_cursor_active);
+    assert_eq!(
+        (f.look_cursor_x, f.look_cursor_y, f.look_cursor_z),
+        (start[0] + 1, start[1], start[2]),
+        "look move publishes the new cursor tile"
+    );
+
+    // validate_frame surfaces the same cursor to the engine.
+    let v = validate_frame(world.ui_store(), f).expect("look frame validates");
+    assert_eq!(v.look_cursor, Some([start[0] + 1, start[1], start[2]]));
+
+    // Esc closes look: the frame deactivates the cursor.
+    let msgs = world.apply_input(&reg, &esc_input());
+    let f = ui_frames(&msgs)[0];
+    assert!(!f.look_cursor_active, "Esc frame must deactivate the cursor");
+    let v = validate_frame(world.ui_store(), f).expect("close frame validates");
+    assert_eq!(v.look_cursor, None);
 }

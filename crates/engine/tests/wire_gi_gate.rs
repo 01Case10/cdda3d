@@ -38,7 +38,7 @@
 use std::path::PathBuf;
 
 use engine::capture::{run_capture, CaptureArgs, CaptureError, RendererKind};
-use engine::client::{spawn_connect, ConnectConfig, ConnectInput, SharedWireScene};
+use engine::client::{spawn_connect, ConnectConfig, ConnectInput, LiveInput, SharedWireScene};
 
 fn defs_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/sim-defs/generated/defs.json")
@@ -72,7 +72,7 @@ fn run_session(
         record_path: None,
     };
     let server = std::thread::spawn(move || sim::server::run_server(&server_cfg));
-    let (tx, rx) = std::sync::mpsc::channel::<i32>();
+    let (tx, rx) = std::sync::mpsc::channel::<LiveInput>();
     let share: SharedWireScene = std::sync::Arc::new(std::sync::Mutex::new(None));
     let client = spawn_connect(
         &socket,

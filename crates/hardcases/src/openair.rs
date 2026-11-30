@@ -63,6 +63,54 @@ pub fn emits_block(table: &DefTable, terrain_id: u32) -> bool {
     terrain_id != 0 && terrain_id != table.open_air_id
 }
 
+/// `ter_furn_flag` bit positions in a def's `hot_flags` bitset,
+/// in the pinned 0.I-1 `src/mapdata.h` enum order (the same
+/// convention the sim server documents for its WALL bit 25:
+/// hot_flags is the engine-facing bitset, flag strings are
+/// never parsed engine-side).
+pub const TFLAG_LIQUID: u32 = 12;
+pub const TFLAG_SWIMMABLE: u32 = 4;
+pub const TFLAG_WATER_CUBE: u32 = 28;
+pub const TFLAG_FLAT: u32 = 45;
+
+/// Is this terrain a ground/floor SURFACE — the wire-path
+/// counterpart of the fixture path's `TileShape::FloorSlab`
+/// (fill rule, 2026-11-30, Joey's decision)?
+///
+/// Lane G filled every solid tile's whole z-level, which made
+/// wall columns exactly as tall as the neighbouring grass /
+/// floor columns: zero exposed side faces, buildings rendered
+/// as flat tops (Joey's 2026-11-25 Launch-Sim screenshot).
+/// The fix classifies per def, from the game's own authored
+/// flags as exported in `hot_flags`:
+///
+/// - FLAT is the game's marker for flat ground terrain
+///   (t_grass, t_floor, t_pavement, t_dirt, t_sidewalk, floors
+///   generally — validated over the real 0.I-1 def set: every
+///   street_block ground def carries it, no wall/window/door/
+///   tree def does);
+/// - SWIMMABLE / LIQUID cover the water and liquid surfaces
+///   FLAT does not reach (t_water_dp/sh, t_sewage, t_lava);
+/// - WATER_CUBE overrides: that tile is a full cube of water
+///   by the game's own definition, so it keeps the full fill.
+///
+/// A def carrying none of these bits — a wall, window, door,
+/// tree, fence, or a hand-built fixture def with no hot_flags
+/// at all — is NOT a ground slab: it keeps the full-level
+/// fill. Full is the fallback because it preserves Lane G
+/// behaviour for any def the classifier cannot see.
+pub fn is_ground_slab(table: &DefTable, terrain_id: u32) -> bool {
+    let Some(def) = table.def(proto::TileKind::Terrain, terrain_id) else {
+        return false;
+    };
+    let hot = def.hot_flags;
+    let ground = (hot >> TFLAG_FLAT) & 1 == 1
+        || (hot >> TFLAG_SWIMMABLE) & 1 == 1
+        || (hot >> TFLAG_LIQUID) & 1 == 1;
+    let water_cube = (hot >> TFLAG_WATER_CUBE) & 1 == 1;
+    ground && !water_cube
+}
+
 /// The floor at level `z` of `column`, per the game's roof rule.
 pub fn floor_at(table: &DefTable, column: &Column, z: i32) -> Floor {
     let Some(here) = column.terrain_at(z) else {

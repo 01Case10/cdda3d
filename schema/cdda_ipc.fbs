@@ -412,6 +412,19 @@ table UiFrame {
   terrain_rect_y: int32 = -1;
   terrain_rect_w: int32 = -1;
   terrain_rect_h: int32 = -1;
+  /// Look-around cursor tile (additive, 2026-11-30): in CDDA
+  /// the look cursor is drawn ON the terrain
+  /// (game::draw_look_around_cursor), so the engine needs the
+  /// tile to draw its highlight there. `look_cursor_active`
+  /// is true only while the UI is in the LookAround state;
+  /// the coords are the cursor's absolute tile position and
+  /// are meaningless when inactive. Appended at the end of
+  /// the table: old readers ignore them (gate 1.9 / 10.1a
+  /// additive pattern).
+  look_cursor_active: bool = false;
+  look_cursor_x: int32;
+  look_cursor_y: int32;
+  look_cursor_z: int32;
 }
 
 // ---------------------------------------------------------------------------

@@ -623,8 +623,8 @@ pub(crate) fn wire_color_scene(
 
 /// Stamp a wire world's tree models into `layer` (built by
 /// the furniture stamper over the same `map`): the trees
-/// stand on their tiles' level TOP via
-/// `snapshot_world::stamp_level_top_standing`, with each
+/// stand on their tiles' floor SLAB via
+/// `snapshot_world::stamp_slab_top_standing`, with each
 /// modelled tree's coarse column replaced by the scene's own
 /// grass block (the first `t_grass` block in the map, copied
 /// verbatim — colour and texture layers travel with it), so
@@ -677,7 +677,7 @@ pub(crate) fn stamp_wire_trees_into(
             .find(|(fid, _)| *fid == id)
             .map(|(_, a)| a as &dyn mesher::fine::ModelCells)
     };
-    crate::snapshot_world::stamp_level_top_standing(
+    crate::snapshot_world::stamp_slab_top_standing(
         map,
         layer,
         &trees.placements,
@@ -1374,10 +1374,11 @@ pub fn prepare_raster_house_lit_vp(
 /// Terrain fine models: when the wire scene carries a
 /// tree scene ([`crate::wire::WireScene::trees`], derived
 /// from the snapshot's TREE-flagged terrain), the trees
-/// stamp into the same fine layer on their tiles' level
-/// TOP — a wire world's solid tiles fill their whole
-/// z-level, so the level top is the surface a tree stands
-/// on. Other terrain keeps its coarse fill (Lane G Part 1)
+/// stamp into the same fine layer on their tiles' floor
+/// slab — since the fill rule (2026-11-30) the surrounding
+/// ground presents its surface at the slab top. Other
+/// terrain keeps its coarse fill (standing full-height,
+/// ground slab-only)
 /// — a general wire terrain-model seating for walls/doors
 /// remains undesigned.
 pub fn prepare_raster_wire(

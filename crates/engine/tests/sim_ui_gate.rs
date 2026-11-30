@@ -139,7 +139,11 @@ fn t2_engine_click_separation_and_pick_flow() {
         );
     }
     let seq_before = world.seq;
-    world.apply_pick_result(&pick);
+    // (Signature gained `reg` + a reply with the menu-mouse
+    // work: a pick in LookAround publishes a UiFrame. This
+    // pick lands in Gameplay, so the reply stays empty.)
+    let reply = world.apply_pick_result(&reg, &pick);
+    assert!(reply.is_empty(), "a Gameplay pick publishes nothing: {reply:?}");
     assert_eq!(world.last_pick().map(|p| p.request_id), Some(42));
     assert_eq!(world.seq, seq_before);
 
@@ -161,4 +165,54 @@ fn t2_engine_click_separation_and_pick_flow() {
         pick_from_ui_click(43, &router, &cam, cx, cy, |_, _, _| true).is_none(),
         "UiInput click must not produce a PickResult"
     );
+}
+
+#[test]
+fn t2_engine_prepare_ui_exposes_look_cursor() {
+    // Look-cursor gate, engine half (2026-11-30): prepare_ui
+    // must surface the sim's look cursor on UiPrepared — None
+    // for ordinary frames, Some(tile) while looking, None
+    // again after Esc.
+    let (mut world, reg) = build("street_block");
+    let start = world.player_pos().expect("player");
+
+    let note = world.refresh_ui(&reg).expect("gameplay frame");
+    let prepared = prepare_ui(world.ui_store(), &note).expect("prepare gameplay");
+    assert_eq!(prepared.look_cursor, None, "gameplay frame: no cursor");
+
+    let msgs = world.apply_input(&reg, &key_input(';'));
+    let note = match &msgs[0] {
+        MessageT::UiFrame(f) => (**f).clone(),
+        other => panic!("expected UiFrame, got {other:?}"),
+    };
+    let prepared = prepare_ui(world.ui_store(), &note).expect("prepare look");
+    assert_eq!(prepared.look_cursor, Some(start), "look frame: cursor on the player");
+
+    let msgs = world.apply_input(&reg, &key_input('l'));
+    let note = match &msgs[0] {
+        MessageT::UiFrame(f) => (**f).clone(),
+        other => panic!("expected UiFrame, got {other:?}"),
+    };
+    let prepared = prepare_ui(world.ui_store(), &note).expect("prepare look move");
+    assert_eq!(
+        prepared.look_cursor,
+        Some([start[0] + 1, start[1], start[2]]),
+        "look move: prepared cursor follows"
+    );
+
+    let msgs = world.apply_input(&reg, &esc_input_helper());
+    let note = match &msgs[0] {
+        MessageT::UiFrame(f) => (**f).clone(),
+        other => panic!("expected UiFrame, got {other:?}"),
+    };
+    let prepared = prepare_ui(world.ui_store(), &note).expect("prepare close");
+    assert_eq!(prepared.look_cursor, None, "Esc: cursor cleared");
+}
+
+fn esc_input_helper() -> InputT {
+    let mut input = InputT::default();
+    input.kind = InputKind::Key;
+    input.key_code = ui_share::input::KEY_ESCAPE;
+    input.pressed = true;
+    input
 }
