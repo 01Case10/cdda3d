@@ -139,7 +139,11 @@ fn t2_engine_click_separation_and_pick_flow() {
         );
     }
     let seq_before = world.seq;
-    world.apply_pick_result(&pick);
+    // (Signature gained `reg` + a reply with the menu-mouse
+    // work: a pick in LookAround publishes a UiFrame. This
+    // pick lands in Gameplay, so the reply stays empty.)
+    let reply = world.apply_pick_result(&reg, &pick);
+    assert!(reply.is_empty(), "a Gameplay pick publishes nothing: {reply:?}");
     assert_eq!(world.last_pick().map(|p| p.request_id), Some(42));
     assert_eq!(world.seq, seq_before);
 

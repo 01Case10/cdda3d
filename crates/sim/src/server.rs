@@ -377,8 +377,13 @@ fn serve_one(
             }
             MessageT::PickResult(p) => {
                 // S4: recorded on the world (a pick is a query
-                // answer — it never mutates the world).
-                world.apply_pick_result(&p);
+                // answer — it never mutates the world). The one
+                // reply it can produce (menu-mouse): in
+                // LookAround a hit pick moves the look cursor,
+                // answered by one UiFrame.
+                for msg in world.apply_pick_result(reg, &p) {
+                    send(&mut stream, &msg)?;
+                }
                 eprintln!("sim-server: pick hit={} pos={:?} (recorded)", p.hit, p.pos);
             }
             MessageT::Shutdown(s) => {

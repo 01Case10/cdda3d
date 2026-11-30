@@ -1200,9 +1200,43 @@ impl World {
 
     /// Record a PickResult from the engine. A pick is a query
     /// answer (the engine ran the ray; gate 4.11): it is kept
-    /// for the gates and never mutates the world.
-    pub fn apply_pick_result(&mut self, pick: &PickResultT) {
+    /// for the gates and never mutates the world — with ONE
+    /// exception (menu-mouse, 2026-11-30): in LookAround, a
+    /// hit pick is how a terrain CLICK reaches the sim (the
+    /// engine cannot forward it as a MouseButton input — in
+    /// UiInput a click inside the terrain rect is a world
+    /// pick, not a UI click), so the look cursor moves to the
+    /// picked tile (clamped to the look bounds, exactly like a
+    /// movement key's `move_look` clamp) and the reply is one
+    /// UiFrame. Every other state, a miss, and a re-pick of
+    /// the tile already under the cursor only record and
+    /// reply with nothing. The player never moves and no turn
+    /// is consumed either way.
+    pub fn apply_pick_result(
+        &mut self,
+        reg: &DefRegistry,
+        pick: &PickResultT,
+    ) -> Vec<MessageT> {
         self.last_pick = Some(pick.clone());
+        if self.ui.state() != UiState::LookAround || !pick.hit {
+            return Vec::new();
+        }
+        let Some(pos) = &pick.pos else {
+            return Vec::new();
+        };
+        let (lo, hi) = self.look_bounds();
+        let target = [
+            pos.x.clamp(lo[0], hi[0]),
+            pos.y.clamp(lo[1], hi[1]),
+            pos.z.clamp(lo[2], hi[2]),
+        ];
+        if target == self.ui.look_cursor() {
+            return Vec::new();
+        }
+        self.ui.set_look_cursor(target);
+        self.refresh_ui(reg)
+            .map(|f| vec![MessageT::UiFrame(Box::new(f))])
+            .unwrap_or_default()
     }
 
     /// The current EnvironmentUpdate (this world's seq/epoch are

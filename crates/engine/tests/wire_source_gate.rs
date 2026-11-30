@@ -50,7 +50,7 @@ use std::path::PathBuf;
 
 use engine::capture::{run_capture, CaptureArgs, CaptureError, RendererKind};
 use engine::client::{
-    spawn_connect, ConnectCaptures, ConnectConfig, ConnectInput, SharedWireScene,
+    spawn_connect, ConnectCaptures, ConnectConfig, ConnectInput, LiveInput, SharedWireScene,
 };
 use engine::wire::WireScene;
 use engine::world::build_fake_house;
@@ -366,7 +366,7 @@ fn connect_session_captures_live_wire_world() {
     };
     let server = std::thread::spawn(move || sim::server::run_server(&server_cfg));
 
-    let (tx, rx) = std::sync::mpsc::channel::<i32>();
+    let (tx, rx) = std::sync::mpsc::channel::<LiveInput>();
     let share: SharedWireScene = std::sync::Arc::new(std::sync::Mutex::new(None));
     let client = spawn_connect(
         &socket,
@@ -397,7 +397,7 @@ fn connect_session_captures_live_wire_world() {
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
     for b in b"jjojjj" {
-        tx.send(*b as i32).expect("client input channel open");
+        tx.send(LiveInput::Key(*b as i32)).expect("client input channel open");
     }
     drop(tx); // input close: drain, end capture, Shutdown.
 
