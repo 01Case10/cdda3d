@@ -308,11 +308,32 @@ impl Ord for CostKey {
 }
 
 fn flood(props: &HashMap<[i32; 3], Props>, start: [i32; 3]) -> HashMap<[i32; 3], f32> {
+    flood_multi(props, &[start])
+}
+
+/// Dijkstra flood from many zero-cost sources at once. The
+/// reached set (and the per-tile min cost) is exactly the union
+/// of the single-source floods from the same seeds: cost to a
+/// tile is the min over seeds of the single-source cost, and a
+/// tile is reached iff that min is under the cutoff. The
+/// z-expansion in `compute_visible` used to run one flood per
+/// seed and union the results — identical output, but on a
+/// 144x144 scene the seed count is ~10^4 (every reached tile
+/// under open air), which made one visibility recompute take
+/// minutes (city-scene P2 finding, 2026-11-30). One multi-source
+/// flood does the same work once.
+fn flood_multi(
+    props: &HashMap<[i32; 3], Props>,
+    starts: &[[i32; 3]],
+) -> HashMap<[i32; 3], f32> {
     let max_cost = 10.0f32.ln();
     let mut cost: HashMap<[i32; 3], f32> = HashMap::new();
     let mut heap: BinaryHeap<(Reverse<CostKey>, [i32; 3])> = BinaryHeap::new();
-    cost.insert(start, 0.0);
-    heap.push((Reverse(CostKey(0.0)), start));
+    for &start in starts {
+        if cost.insert(start, 0.0).is_none() {
+            heap.push((Reverse(CostKey(0.0)), start));
+        }
+    }
     while let Some((Reverse(CostKey(c)), p)) = heap.pop() {
         if c > cost[&p] {
             continue;
@@ -381,14 +402,13 @@ fn compute_visible(props: &HashMap<[i32; 3], Props>, viewpoint: [i32; 3]) -> Has
             if seeds.is_empty() {
                 break;
             }
-            // Multi-source flood: flood from each seed and union
-            // (scene levels are small; correctness first).
-            let mut level_reached: HashSet<[i32; 3]> = HashSet::new();
-            for s in &seeds {
-                for t in flood(props, *s).keys() {
-                    level_reached.insert(*t);
-                }
-            }
+            // Multi-source flood: one Dijkstra pass from all
+            // seeds at zero cost — the same reached set as
+            // flooding from each seed and unioning (see
+            // flood_multi), without the per-seed blowup.
+            let seed_vec: Vec<[i32; 3]> = seeds.iter().copied().collect();
+            let level_reached: HashSet<[i32; 3]> =
+                flood_multi(props, &seed_vec).keys().copied().collect();
             reached.insert(level, level_reached.clone());
             prev = level_reached;
             level += dz;
