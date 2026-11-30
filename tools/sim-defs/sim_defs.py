@@ -558,7 +558,16 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
             name, fell_back = extract_name(entry, string_id)
             if fell_back:
                 name_fallbacks[jtype] += 1
-            flags = as_str_list(entry.get("flags")) if kind in TER_FURN_KINDS else []
+            # String flags: terrain/furniture carry them for the
+            # ter/furn bitset below; VehiclePart (kind 6) carries
+            # them too since S9/T13 — the driving rules read the
+            # def's flag strings (BOARDABLE / CONTROLS, from the
+            # vehicle-part JSON `flags` list) to decide boarding
+            # and control. hot_flags stays ter/furn-only: it is
+            # the ter_furn_flag bitset and vehicle parts have no
+            # entry in that enum.
+            flags = (as_str_list(entry.get("flags"))
+                     if kind in TER_FURN_KINDS or kind == 6 else [])
             hot = 0
             if kind in TER_FURN_KINDS:
                 for flag in flags:

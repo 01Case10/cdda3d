@@ -41,6 +41,21 @@
 //! rotation mutate the store through the `World` vehicle
 //! APIs; the flush differ diffs the derived wire form against
 //! the last-sent baseline exactly like entities.
+//!
+//! S9 state (driving, T13): the store also carries the
+//! motion state upstream keeps on `vehicle` — `velocity` /
+//! `cruise_velocity` (vmiph ints), `turn_dir` (here
+//! `turn_dir_deg`, the steering direction the hull follows
+//! only on displacement), `engine_on`, and the fractional
+//! per-second displacement carry (`of_turn_carry`). None of
+//! it is on the wire: upstream's exporter likewise sends only
+//! parts + face. The World additionally tracks which vehicle
+//! the player has boarded (`player_vehicle`, upstream's
+//! `avatar::in_vehicle` + the mounted vehicle) and which
+//! they control (`controlling_vehicle`, upstream's
+//! `vehicle::player_in_control`, vehicle.cpp:279). The rules
+//! themselves (boarding, '^' control, pldrive, per-second
+//! motion) live in [`crate::rules`].
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -179,6 +194,23 @@ pub struct VehicleState {
     /// exact f32 — never quantised (§2.4).
     pub face_deg: f32,
     pub parts: Vec<VehiclePartState>,
+    /// Current speed in vmiph (S9; upstream `vehicle::
+    /// velocity`). Sim-internal — never on the wire.
+    pub velocity: i32,
+    /// The cruise target in vmiph (S9; upstream `vehicle::
+    /// cruise_velocity`): pldrive's throttle steps move this,
+    /// and `velocity` chases it while the vehicle is driven.
+    pub cruise_velocity: i32,
+    /// Steering direction in degrees (S9; upstream `vehicle::
+    /// turn_dir`): pldrive steering rotates THIS; `face_deg`
+    /// follows only when the vehicle actually displaces.
+    pub turn_dir_deg: f32,
+    /// Engine running (S9; upstream `vehicle::engine_on`).
+    pub engine_on: bool,
+    /// Fractional displacement carry (S9; upstream's
+    /// `of_turn_carry` in `vehicle::move`): the part of a
+    /// second's travel budget not yet spent on whole tiles.
+    pub of_turn_carry: f32,
 }
 
 impl VehicleState {
@@ -368,6 +400,18 @@ pub struct World {
     /// Entity id of the player spawn (`type = "player"`), if the
     /// scene has one. The player entity is the movement actor.
     pub player_id: Option<u64>,
+    /// The vehicle the player has boarded (S9), if any: set
+    /// when the player steps onto a BOARDABLE part's tile,
+    /// cleared when they step off the vehicle (rules.rs).
+    /// Upstream's equivalent is `avatar::in_vehicle` plus the
+    /// vehicle at the avatar's mount.
+    pub player_vehicle: Option<u64>,
+    /// The vehicle the player is driving (S9), if any: set by
+    /// the '^' control action from a CONTROLS part at the
+    /// player's tile, cleared by '^' again or by stepping off.
+    /// Upstream: `vehicle::player_in_control` (vehicle.cpp:279)
+    /// reads the avatar's `controlling_vehicle` pointer.
+    pub controlling_vehicle: Option<u64>,
     /// Seq of the last message sent (0 = nothing sent yet). Every
     /// Snapshot/Delta send advances it by exactly 1 (proto::sync).
     pub seq: u64,
@@ -721,6 +765,15 @@ impl World {
                 origin: origin.unwrap_or([0, 0, 0]),
                 face_deg: v.face_deg,
                 parts,
+                // S9: every scene vehicle starts parked —
+                // engine off, no speed, steering aligned with
+                // the hull (upstream's turn_dir initialises to
+                // the vehicle's facing).
+                velocity: 0,
+                cruise_velocity: 0,
+                turn_dir_deg: v.face_deg,
+                engine_on: false,
+                of_turn_carry: 0.0,
             });
         }
 
@@ -817,6 +870,8 @@ impl World {
             last_env_turn: game_turn,
             env_dirty: false,
             player_id,
+            player_vehicle: None,
+            controlling_vehicle: None,
             seq: 0,
             epoch: 1,
             last_blocks: Vec::new(),
@@ -962,6 +1017,73 @@ impl World {
         v.parts
             .iter()
             .position(|p| p.vpart == vpart_id && p.mount == mount)
+    }
+
+    /// A vehicle's current speed in vmiph (S9 getter for the
+    /// gates / scenario DSL; the motion state is sim-internal).
+    pub fn vehicle_velocity(&self, id: u64) -> Option<i32> {
+        self.vehicles.iter().find(|v| v.id == id).map(|v| v.velocity)
+    }
+
+    /// A vehicle's cruise target in vmiph (S9).
+    pub fn vehicle_cruise(&self, id: u64) -> Option<i32> {
+        self.vehicles
+            .iter()
+            .find(|v| v.id == id)
+            .map(|v| v.cruise_velocity)
+    }
+
+    /// Whether a vehicle's engine is on (S9).
+    pub fn vehicle_engine_on(&self, id: u64) -> Option<bool> {
+        self.vehicles.iter().find(|v| v.id == id).map(|v| v.engine_on)
+    }
+
+    /// A vehicle's steering direction in degrees (S9):
+    /// `turn_dir_deg`, which may differ from `face_deg` while
+    /// the driver is steering but the hull has not displaced.
+    pub fn vehicle_turn_dir(&self, id: u64) -> Option<f32> {
+        self.vehicles
+            .iter()
+            .find(|v| v.id == id)
+            .map(|v| v.turn_dir_deg)
+    }
+
+    /// The vehicle the player has boarded, if any (S9).
+    pub fn player_in_vehicle(&self) -> Option<u64> {
+        self.player_vehicle
+    }
+
+    /// The vehicle the player is driving, if any (S9).
+    pub fn player_controlling(&self) -> Option<u64> {
+        self.controlling_vehicle
+    }
+
+    /// The (vehicle id, part index) of a part carrying the
+    /// string `flag` in its def (S9) on the absolute tile
+    /// `pos`, if any — boarding reads `BOARDABLE`, the '^'
+    /// control action reads `CONTROLS`. The flags are the
+    /// VehiclePart defs' JSON flag strings, carried by the
+    /// importer since S9 (kind 6 `flags`).
+    pub fn vehicle_part_with_flag_at(
+        &self,
+        reg: &DefRegistry,
+        pos: [i32; 3],
+        flag: &str,
+    ) -> Option<(u64, usize)> {
+        for v in &self.vehicles {
+            for (i, p) in v.parts.iter().enumerate() {
+                if v.part_abs(p) != pos {
+                    continue;
+                }
+                let has = reg
+                    .def_by_id(Kind::VehiclePart, p.vpart)
+                    .is_some_and(|d| d.flags.iter().any(|f| f == flag));
+                if has {
+                    return Some((v.id, i));
+                }
+            }
+        }
+        None
     }
 
     /// The (vehicle id, part index) occupying an absolute
@@ -1807,7 +1929,14 @@ impl World {
             // then creatures act (their sight reads the fresh
             // cache). The player's own action already happened in
             // `apply_key`, before this flush.
+            // S9 inserts vehicle motion between the field tick
+            // and the visibility recompute: upstream moves
+            // vehicles inside do_turn before the map/visibility
+            // refresh the client sees, and the recompute must
+            // observe the post-move player position (a riding
+            // player carries their viewpoint with the car).
             self.tick_fields(reg);
+            self.tick_vehicles(reg);
             self.recompute_visibility(reg);
             self.tick_creatures(reg);
         }

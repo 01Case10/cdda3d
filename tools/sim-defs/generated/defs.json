@@ -328330,7 +328330,12 @@
    "string_id": "afs_roof_external_tank",
    "name": "roof-mounted external tank (200 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "UNMOUNT_ON_DAMAGE",
+    "FLUIDTANK",
+    "ON_ROOF"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328354,7 +328359,12 @@
    "string_id": "afs_roof_external_tank_aluminum",
    "name": "roof-mounted external aluminum tank (200 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "UNMOUNT_ON_DAMAGE",
+    "FLUIDTANK",
+    "ON_ROOF"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328378,7 +328388,12 @@
    "string_id": "afs_small_roof_external_tank",
    "name": "roof-mounted external tank (100 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "UNMOUNT_ON_DAMAGE",
+    "FLUIDTANK",
+    "ON_ROOF"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328402,7 +328417,12 @@
    "string_id": "afs_small_roof_external_tank_aluminum",
    "name": "roof-mounted external aluminum tank (100 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "UNMOUNT_ON_DAMAGE",
+    "FLUIDTANK",
+    "ON_ROOF"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328426,7 +328446,10 @@
    "string_id": "air_jack",
    "name": "air jack system",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "SELF_JACK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328450,7 +328473,10 @@
    "string_id": "aisle",
    "name": "aisle",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "AISLE",
+    "BOARDABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328474,7 +328500,14 @@
    "string_id": "aisle_curtain",
    "name": "aisle curtain",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OPENABLE",
+    "OPAQUE",
+    "OPENCLOSE_INSIDE",
+    "CURTAIN",
+    "MULTISQUARE",
+    "SIMPLE_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328498,7 +328531,10 @@
    "string_id": "aisle_lights",
    "name": "aisle lights",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "AISLE_LIGHT",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328522,7 +328558,9 @@
    "string_id": "alternator_bicycle",
    "name": "bicycle alternator",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ALTERNATOR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328546,7 +328584,9 @@
    "string_id": "alternator_car",
    "name": "car alternator",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ALTERNATOR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328570,7 +328610,9 @@
    "string_id": "alternator_motorbike",
    "name": "motorbike alternator",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ALTERNATOR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328594,7 +328636,9 @@
    "string_id": "alternator_truck",
    "name": "truck alternator",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ALTERNATOR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328618,7 +328662,9 @@
    "string_id": "aluminum_boat_hull",
    "name": "aluminum boat hull",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLOATS"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328642,7 +328688,12 @@
    "string_id": "animal_compartment",
    "name": "animal compartment",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "COVERED",
+    "CAPTURE_MONSTER_VEH",
+    "OBSTACLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328666,7 +328717,15 @@
    "string_id": "ap_12000_gasoline_generator",
    "name": "powerful gasoline generator",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_DIESEL_FUEL",
+    "OBSTACLE",
+    "COVERED",
+    "APPLIANCE",
+    "REACTOR",
+    "FLUIDTANK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328690,7 +328749,10 @@
    "string_id": "ap_air_compressor",
    "name": "air compressor",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328714,7 +328776,10 @@
    "string_id": "ap_ammonia_machine_pipework",
    "name": "makeshift ammonia machine pipework",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328738,7 +328803,10 @@
    "string_id": "ap_ammonia_machine_reactor",
    "name": "makeshift ammonia machine reactor",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328762,7 +328830,15 @@
    "string_id": "ap_apartment_freezer",
    "name": "freezer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FREEZER",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328786,7 +328862,15 @@
    "string_id": "ap_apartment_fridge",
    "name": "fridge",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FRIDGE",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328810,7 +328894,10 @@
    "string_id": "ap_arc_furnace",
    "name": "arc furnace",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328834,7 +328921,15 @@
    "string_id": "ap_arcade_machine",
    "name": "arcade machine",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "COVERED",
+    "HALF_CIRCLE_LIGHT",
+    "APPLIANCE",
+    "ENABLED_DRAINS_EPOWER",
+    "ARCADE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328858,7 +328953,14 @@
    "string_id": "ap_autoclave",
    "name": "small autoclave",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE",
+    "AUTOCLAVE",
+    "CARGO",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328882,7 +328984,10 @@
    "string_id": "ap_bandsaw",
    "name": "band saw",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328906,7 +329011,10 @@
    "string_id": "ap_battery",
    "name": "large grid battery",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328930,7 +329038,10 @@
    "string_id": "ap_battery_car",
    "name": "car grid battery",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328954,7 +329065,10 @@
    "string_id": "ap_battery_large",
    "name": "very large grid battery",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -328978,7 +329092,9 @@
    "string_id": "ap_battery_medium",
    "name": "medium grid battery",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329002,7 +329118,10 @@
    "string_id": "ap_battery_motorbike",
    "name": "motorbike grid battery",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329026,7 +329145,10 @@
    "string_id": "ap_battery_motorbike_small",
    "name": "small motorbike grid battery",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329050,7 +329172,9 @@
    "string_id": "ap_battery_small",
    "name": "small grid battery",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329074,7 +329198,15 @@
    "string_id": "ap_big_portable_freezer",
    "name": "food truck freezer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FREEZER",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329098,7 +329230,15 @@
    "string_id": "ap_big_portable_fridge",
    "name": "food truck fridge",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FRIDGE",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329122,7 +329262,14 @@
    "string_id": "ap_box_battery_charger",
    "name": "box battery charger",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "RECHARGE",
+    "COVERED",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329146,7 +329293,10 @@
    "string_id": "ap_catalytic_cracking_reactor",
    "name": "catalytic cracking reactor",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329170,7 +329320,15 @@
    "string_id": "ap_chest_freezer",
    "name": "chest freezer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FREEZER",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329194,7 +329352,15 @@
    "string_id": "ap_chest_minifreezer",
    "name": "chest minifreezer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FREEZER",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329218,7 +329384,14 @@
    "string_id": "ap_compact_ASRG_containment",
    "name": "advanced Stirling radioisotope generator",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "RADIOACTIVE",
+    "COVERED",
+    "APPLIANCE",
+    "PERPETUAL",
+    "REACTOR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329242,7 +329415,15 @@
    "string_id": "ap_diesel_generator",
    "name": "diesel generator",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_DIESEL_FUEL",
+    "OBSTACLE",
+    "COVERED",
+    "APPLIANCE",
+    "REACTOR",
+    "FLUIDTANK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329266,7 +329447,14 @@
    "string_id": "ap_dishwasher",
    "name": "dishwasher",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE",
+    "DISHWASHER",
+    "CARGO",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329290,7 +329478,15 @@
    "string_id": "ap_display_freezer",
    "name": "display freezer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FREEZER",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329314,7 +329510,15 @@
    "string_id": "ap_display_fridge",
    "name": "display fridge",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FRIDGE",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329338,7 +329542,10 @@
    "string_id": "ap_drill_press",
    "name": "drill press",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329362,7 +329569,10 @@
    "string_id": "ap_electrolyzer_makeshift",
    "name": "makeshift water electrolyzer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329386,7 +329596,11 @@
    "string_id": "ap_folding_solar_panel",
    "name": "deployed folding solar panel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SOLAR_PANEL",
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329410,7 +329624,11 @@
    "string_id": "ap_folding_solar_panel_v2",
    "name": "deployed solar suitcase",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SOLAR_PANEL",
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329434,7 +329652,14 @@
    "string_id": "ap_foot_locker_recharge_station",
    "name": "foot locker recharging station",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "RECHARGE",
+    "COVERED",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329458,7 +329683,11 @@
    "string_id": "ap_forge",
    "name": "electric forge",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329482,7 +329711,15 @@
    "string_id": "ap_glass_freezer",
    "name": "glass door freezer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FREEZER",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329506,7 +329743,15 @@
    "string_id": "ap_glass_fridge",
    "name": "single glass door fridge",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FRIDGE",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329530,7 +329775,15 @@
    "string_id": "ap_glass_fridge_double",
    "name": "double glass door fridge",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FRIDGE",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329554,7 +329807,10 @@
    "string_id": "ap_glassblowers_crucible",
    "name": "glassblower's crucible",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329578,7 +329834,11 @@
    "string_id": "ap_ground_solar_panel",
    "name": "solar panel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SOLAR_PANEL",
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329602,7 +329862,11 @@
    "string_id": "ap_ground_solar_panel_v2",
    "name": "advanced solar panel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SOLAR_PANEL",
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329626,7 +329890,11 @@
    "string_id": "ap_hd_compressor_unit",
    "name": "high pressure compressor unit",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "COVERED",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329650,7 +329918,12 @@
    "string_id": "ap_heater_large",
    "name": "large heater",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CTRL_ELECTRONIC",
+    "ENABLED_DRAINS_EPOWER",
+    "SPACE_HEATER",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329674,7 +329947,12 @@
    "string_id": "ap_heater_small",
    "name": "small heater",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CTRL_ELECTRONIC",
+    "ENABLED_DRAINS_EPOWER",
+    "SPACE_HEATER",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329698,7 +329976,15 @@
    "string_id": "ap_heavy_duty_freezer",
    "name": "heavy-duty freezer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FREEZER",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329722,7 +330008,15 @@
    "string_id": "ap_heavy_duty_fridge",
    "name": "heavy-duty fridge",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FRIDGE",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329746,7 +330040,10 @@
    "string_id": "ap_hydraulic_press",
    "name": "hydraulic press",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329770,7 +330067,10 @@
    "string_id": "ap_jointer",
    "name": "jointer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329794,7 +330094,11 @@
    "string_id": "ap_kiln",
    "name": "mounted electric kiln",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329818,7 +330122,15 @@
    "string_id": "ap_military_generator",
    "name": "military diesel generator",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_DIESEL_FUEL",
+    "OBSTACLE",
+    "COVERED",
+    "APPLIANCE",
+    "REACTOR",
+    "FLUIDTANK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329842,7 +330154,15 @@
    "string_id": "ap_minifreezer",
    "name": "minifreezer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FREEZER",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329866,7 +330186,15 @@
    "string_id": "ap_minifridge",
    "name": "minifridge",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FRIDGE",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329890,7 +330218,10 @@
    "string_id": "ap_mitresaw",
    "name": "mitre saw",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329914,7 +330245,10 @@
    "string_id": "ap_nitrogen_generator",
    "name": "makeshift nitrogen generator",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329938,7 +330272,13 @@
    "string_id": "ap_oven",
    "name": "oven",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "COVERED",
+    "FLAT_SURF",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329962,7 +330302,10 @@
    "string_id": "ap_oxygen_concentrator",
    "name": "oxygen concentrator",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -329986,7 +330329,10 @@
    "string_id": "ap_planer",
    "name": "planer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330010,7 +330356,15 @@
    "string_id": "ap_portable_generator",
    "name": "portable gasoline generator",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_DIESEL_FUEL",
+    "OBSTACLE",
+    "COVERED",
+    "APPLIANCE",
+    "REACTOR",
+    "FLUIDTANK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330034,7 +330388,11 @@
    "string_id": "ap_reinforced_solar_panel",
    "name": "reinforced solar panel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SOLAR_PANEL",
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330058,7 +330416,11 @@
    "string_id": "ap_reinforced_solar_panel_v2",
    "name": "advanced reinforced solar panel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SOLAR_PANEL",
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330082,7 +330444,10 @@
    "string_id": "ap_router",
    "name": "router table",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330106,7 +330471,11 @@
    "string_id": "ap_solar_panel",
    "name": "small solar panel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SOLAR_PANEL",
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330130,7 +330499,11 @@
    "string_id": "ap_solar_panel_v2",
    "name": "small advanced solar panel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SOLAR_PANEL",
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330154,7 +330527,12 @@
    "string_id": "ap_standing_directed_floodlight",
    "name": "standing directed floodlight",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "HALF_CIRCLE_LIGHT",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330178,7 +330556,12 @@
    "string_id": "ap_standing_floodlight",
    "name": "standing floodlight",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CIRCLE_LIGHT",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330202,7 +330585,12 @@
    "string_id": "ap_standing_lamp",
    "name": "standing lamp",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CIRCLE_LIGHT",
+    "APPLIANCE",
+    "ENABLED_DRAINS_EPOWER",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330226,7 +330614,11 @@
    "string_id": "ap_stereo",
    "name": "stereo system",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "STEREO",
+    "APPLIANCE",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330250,7 +330642,10 @@
    "string_id": "ap_tablesaw",
    "name": "table saw",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330274,7 +330669,13 @@
    "string_id": "ap_veh_tools_kitchen",
    "name": "kitchen station",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FLAT_SURF",
+    "VEH_TOOLS",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330298,7 +330699,13 @@
    "string_id": "ap_veh_tools_workshop",
    "name": "workshop station",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FLAT_SURF",
+    "VEH_TOOLS",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330322,7 +330729,14 @@
    "string_id": "ap_wall_light",
    "name": "wall light",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WALL_MOUNTED",
+    "HALF_CIRCLE_LIGHT",
+    "APPLIANCE",
+    "ENABLED_DRAINS_EPOWER",
+    "CTRL_ELECTRONIC",
+    "OBSTACLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330346,7 +330760,12 @@
    "string_id": "ap_wall_wiring",
    "name": "wall wirings",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "APPLIANCE",
+    "OBSTACLE",
+    "WALL_MOUNTED",
+    "WIRING"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330370,7 +330789,14 @@
    "string_id": "ap_washing_machine",
    "name": "washing machine",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE",
+    "WASHING_MACHINE",
+    "CARGO",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330394,7 +330820,10 @@
    "string_id": "ap_water_purifier",
    "name": "stationary water purifier",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330418,7 +330847,11 @@
    "string_id": "ap_water_wheel",
    "name": "water wheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WATER_WHEEL",
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330442,7 +330875,11 @@
    "string_id": "ap_wind_turbine",
    "name": "wind turbine",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WIND_TURBINE",
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330466,7 +330903,15 @@
    "string_id": "ap_workbench_with_recharger",
    "name": "kitchen station",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "MOUNTABLE",
+    "FLAT_SURF",
+    "WORKBENCH",
+    "ENABLED_DRAINS_EPOWER",
+    "RECHARGE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330490,7 +330935,11 @@
    "string_id": "ap_xl_water_wheel",
    "name": "large water wheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WATER_WHEEL",
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330514,7 +330963,11 @@
    "string_id": "ap_xl_wind_turbine",
    "name": "large wind turbine",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WIND_TURBINE",
+    "OBSTACLE",
+    "APPLIANCE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330538,7 +330991,10 @@
    "string_id": "app_microwave",
    "name": "grid microwave",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "APPLIANCE",
+    "CARGO"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330562,7 +331018,11 @@
    "string_id": "atomic_lamp",
    "name": "atomic lamp",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ATOMIC_LIGHT",
+    "LEAK_DAM",
+    "RADIOACTIVE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330586,7 +331046,11 @@
    "string_id": "atomic_light",
    "name": "atomic nightlight",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ATOMIC_LIGHT",
+    "LEAK_DAM",
+    "RADIOACTIVE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330610,7 +331074,13 @@
    "string_id": "autoclave",
    "name": "autoclave",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "AUTOCLAVE",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330634,7 +331104,9 @@
    "string_id": "basketlg",
    "name": "shopping cart basket",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330658,7 +331130,12 @@
    "string_id": "basketlg_external",
    "name": "external shopping cart basket",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "UNMOUNT_ON_DAMAGE",
+    "CARGO",
+    "PROTRUSION",
+    "CARGO_PASSABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330682,7 +331159,9 @@
    "string_id": "basketlg_folding",
    "name": "folding shopping cart basket",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330706,7 +331185,10 @@
    "string_id": "basketsm",
    "name": "wire bike basket",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "CARGO_PASSABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330730,7 +331212,12 @@
    "string_id": "basketsm_external",
    "name": "external wire bike basket",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "UNMOUNT_ON_DAMAGE",
+    "CARGO",
+    "PROTRUSION",
+    "CARGO_PASSABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330754,7 +331241,9 @@
    "string_id": "battery_car",
    "name": "car battery",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BATTERY"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330778,7 +331267,10 @@
    "string_id": "battery_charger",
    "name": "battery charger",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "INTERNAL",
+    "RECHARGE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330802,7 +331294,9 @@
    "string_id": "battery_motorbike",
    "name": "motorbike battery",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BATTERY"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330826,7 +331320,9 @@
    "string_id": "battery_motorbike_small",
    "name": "motorbike battery, small",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BATTERY"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330850,7 +331346,13 @@
    "string_id": "bed",
    "name": "bed",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BED",
+    "BOARDABLE",
+    "CARGO",
+    "MOUNTABLE",
+    "NONBELTABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330874,7 +331376,10 @@
    "string_id": "beeper",
    "name": "back-up beeper",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BEEPER",
+    "ODDTURN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330898,7 +331403,15 @@
    "string_id": "big_portable_freezer",
    "name": "food truck freezer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FREEZER",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330922,7 +331435,15 @@
    "string_id": "big_portable_fridge",
    "name": "food truck fridge",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FRIDGE",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330946,7 +331467,10 @@
    "string_id": "bike_rack",
    "name": "bike rack",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BIKE_RACK_VEH",
+    "MULTISQUARE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330970,7 +331494,9 @@
    "string_id": "birchbark_funnel",
    "name": "birchbark funnel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FUNNEL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -330994,7 +331520,9 @@
    "string_id": "black_box",
    "name": "military black box",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "NO_REPAIR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331018,7 +331546,11 @@
    "string_id": "blade",
    "name": "blade",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "OBSTACLE",
+    "SHARP"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331042,7 +331574,12 @@
    "string_id": "board",
    "name": "board",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "NO_ROOF_NEEDED",
+    "OPAQUE",
+    "FULL_BOARD"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331066,7 +331603,9 @@
    "string_id": "boat_board",
    "name": "wooden boat hull",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLOATS"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331090,7 +331629,13 @@
    "string_id": "box",
    "name": "box",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "BOARDABLE",
+    "COVERED",
+    "LOCKABLE_CARGO",
+    "CARGO_PASSABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331114,7 +331659,12 @@
    "string_id": "cam_control",
    "name": "camera control system",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "VISION",
+    "CAMERA",
+    "CAMERA_CONTROL",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331138,7 +331688,11 @@
    "string_id": "car_heavy_battery_cell",
    "name": "heavy battery",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BATTERY",
+    "NEEDS_HANDHELD_BATTERY_MOUNT",
+    "NO_REPAIR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331162,7 +331716,11 @@
    "string_id": "car_heavy_plus_battery_cell",
    "name": "heavy battery (high-capacity)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BATTERY",
+    "NEEDS_HANDHELD_BATTERY_MOUNT",
+    "NO_REPAIR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331186,7 +331744,11 @@
    "string_id": "car_light_battery_cell",
    "name": "light battery",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BATTERY",
+    "NEEDS_HANDHELD_BATTERY_MOUNT",
+    "NO_REPAIR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331210,7 +331772,11 @@
    "string_id": "car_light_minus_battery_cell",
    "name": "ultra-light battery",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BATTERY",
+    "NEEDS_HANDHELD_BATTERY_MOUNT",
+    "NO_REPAIR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331234,7 +331800,11 @@
    "string_id": "car_medium_battery_cell",
    "name": "medium battery",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BATTERY",
+    "NEEDS_HANDHELD_BATTERY_MOUNT",
+    "NO_REPAIR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331258,7 +331828,10 @@
    "string_id": "carbonfiber_boat_hull",
    "name": "carbon fiber boat hull",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLOATS",
+    "BOARDABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331282,7 +331855,12 @@
    "string_id": "cargo_bag",
    "name": "storage bag",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "BOARDABLE",
+    "COVERED",
+    "CARGO_PASSABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331306,7 +331884,11 @@
    "string_id": "cargo_lock",
    "name": "cargo lock",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO_LOCKING",
+    "INTERNAL",
+    "SIMPLE_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331330,7 +331912,13 @@
    "string_id": "cargo_space",
    "name": "cargo space",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BOARDABLE",
+    "CARGO",
+    "COVERED",
+    "HUGE_OK",
+    "FURNITURE_TIEDOWN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331354,7 +331942,15 @@
    "string_id": "cargo_space_external",
    "name": "external cargo rack",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "UNMOUNT_ON_DAMAGE",
+    "CARGO",
+    "PROTRUSION",
+    "COVERED",
+    "BOARDABLE",
+    "HUGE_OK",
+    "CARGO_PASSABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331378,7 +331974,16 @@
    "string_id": "cart_handle",
    "name": "cart handle",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "BOARDABLE",
+    "E_STARTS_INSTANTLY",
+    "ANIMAL_CTRL",
+    "HARNESS_human",
+    "STEERABLE",
+    "UNMOUNT_ON_DAMAGE",
+    "HUGE_OK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331402,7 +332007,15 @@
    "string_id": "chest_minifreezer",
    "name": "chest minifreezer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FREEZER",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331426,7 +332039,10 @@
    "string_id": "chimes",
    "name": "chimes",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CHIMES",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331450,7 +332066,17 @@
    "string_id": "cloth_curtain_door",
    "name": "cloth curtain door",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "CARGO_PASSABLE",
+    "OBSTACLE",
+    "OPENABLE",
+    "BOARDABLE",
+    "WINDOW",
+    "DOOR",
+    "LOCKABLE_DOOR",
+    "HUGE_OK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331474,7 +332100,17 @@
    "string_id": "cloth_flap_door",
    "name": "cloth flap door",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "CARGO_PASSABLE",
+    "OBSTACLE",
+    "OPENABLE",
+    "BOARDABLE",
+    "WINDOW",
+    "DOOR",
+    "LOCKABLE_DOOR",
+    "HUGE_OK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331498,7 +332134,12 @@
    "string_id": "clothboard",
    "name": "cloth board",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "NO_ROOF_NEEDED",
+    "OPAQUE",
+    "FULL_BOARD"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331522,7 +332163,13 @@
    "string_id": "compact_ASRG_containment",
    "name": "advanced Stirling radioisotope generator",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "RADIOACTIVE",
+    "COVERED",
+    "PERPETUAL",
+    "REACTOR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331546,7 +332193,11 @@
    "string_id": "controls",
    "name": "controls",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CONTROLS",
+    "NEED_LEG",
+    "INOPERABLE_SMALL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331570,7 +332221,12 @@
    "string_id": "controls_electronic",
    "name": "electronics control unit",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CTRL_ELECTRONIC",
+    "DOME_LIGHT",
+    "ENABLED_DRAINS_EPOWER",
+    "CABLE_PORTS"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331594,7 +332250,11 @@
    "string_id": "controls_turret",
    "name": "turret control unit",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENABLED_DRAINS_EPOWER",
+    "TURRET_CONTROLS",
+    "UNMOUNT_ON_DAMAGE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331618,7 +332278,11 @@
    "string_id": "counterweight",
    "name": "counterweight",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "NO_ROOF_NEEDED",
+    "HALF_BOARD"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331642,7 +332306,9 @@
    "string_id": "crane_medium",
    "name": "boom crane",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331666,7 +332332,10 @@
    "string_id": "crane_medium_internal",
    "name": "internal boom crane",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "OBSTACLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331690,7 +332359,9 @@
    "string_id": "crane_small",
    "name": "telescopic crane",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331714,7 +332385,9 @@
    "string_id": "crane_tiny",
    "name": "pallet lifter",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331738,7 +332411,14 @@
    "string_id": "dashboard",
    "name": "dashboard",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CTRL_ELECTRONIC",
+    "DOME_LIGHT",
+    "ENABLED_DRAINS_EPOWER",
+    "WATCH",
+    "ALARMCLOCK",
+    "CABLE_PORTS"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331762,7 +332442,15 @@
    "string_id": "diesel_engine_i6",
    "name": "diesel_engine_i6",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER",
+    "E_COLD_START",
+    "E_DIESEL_FUEL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331786,7 +332474,15 @@
    "string_id": "diesel_engine_inline1",
    "name": "diesel_engine_inline1",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER",
+    "E_COLD_START",
+    "E_DIESEL_FUEL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331810,7 +332506,15 @@
    "string_id": "diesel_engine_inline4",
    "name": "diesel_engine_inline4",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER",
+    "E_COLD_START",
+    "E_DIESEL_FUEL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331834,7 +332538,15 @@
    "string_id": "diesel_engine_v12",
    "name": "diesel_engine_v12",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER",
+    "E_COLD_START",
+    "E_DIESEL_FUEL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331858,7 +332570,15 @@
    "string_id": "diesel_engine_v6",
    "name": "diesel_engine_v6",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER",
+    "E_COLD_START",
+    "E_DIESEL_FUEL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331882,7 +332602,15 @@
    "string_id": "diesel_engine_v8",
    "name": "diesel_engine_v8",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER",
+    "E_COLD_START",
+    "E_DIESEL_FUEL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331906,7 +332634,10 @@
    "string_id": "directed_floodlight",
    "name": "directed floodlight",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "HALF_CIRCLE_LIGHT",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331930,7 +332661,13 @@
    "string_id": "dishwasher",
    "name": "portable dishwasher",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "DISHWASHER",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331954,7 +332691,17 @@
    "string_id": "door",
    "name": "door",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "CARGO_PASSABLE",
+    "OBSTACLE",
+    "OPENABLE",
+    "BOARDABLE",
+    "WINDOW",
+    "DOOR",
+    "LOCKABLE_DOOR",
+    "HUGE_OK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -331978,7 +332725,18 @@
    "string_id": "door_internal",
    "name": "internal door",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "CARGO_PASSABLE",
+    "OBSTACLE",
+    "OPENABLE",
+    "BOARDABLE",
+    "WINDOW",
+    "DOOR",
+    "LOCKABLE_DOOR",
+    "HUGE_OK",
+    "OPAQUE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332002,7 +332760,12 @@
    "string_id": "door_lock",
    "name": "door lock",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BOARD_INTERNAL",
+    "DOOR_LOCKING",
+    "UNMOUNT_ON_DAMAGE",
+    "SIMPLE_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332026,7 +332789,11 @@
    "string_id": "door_motor",
    "name": "door motor",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BOARD_INTERNAL",
+    "DOOR_MOTOR",
+    "UNMOUNT_ON_DAMAGE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332050,7 +332817,18 @@
    "string_id": "door_opaque",
    "name": "opaque door",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "CARGO_PASSABLE",
+    "OBSTACLE",
+    "OPENABLE",
+    "BOARDABLE",
+    "WINDOW",
+    "DOOR",
+    "LOCKABLE_DOOR",
+    "HUGE_OK",
+    "OPAQUE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332074,7 +332852,22 @@
    "string_id": "door_shutter",
    "name": "shutter door",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "CARGO_PASSABLE",
+    "OBSTACLE",
+    "OPENABLE",
+    "BOARDABLE",
+    "WINDOW",
+    "DOOR",
+    "LOCKABLE_DOOR",
+    "HUGE_OK",
+    "LOCKABLE_CARGO",
+    "MULTISQUARE",
+    "COVERED",
+    "OPAQUE",
+    "SIMPLE_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332098,7 +332891,23 @@
    "string_id": "door_sliding",
    "name": "sliding door",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "CARGO_PASSABLE",
+    "OBSTACLE",
+    "OPENABLE",
+    "BOARDABLE",
+    "WINDOW",
+    "DOOR",
+    "LOCKABLE_DOOR",
+    "HUGE_OK",
+    "LOCKABLE_CARGO",
+    "MULTISQUARE",
+    "COVERED",
+    "LOW_FINAL_AIR_DRAG",
+    "SIMPLE_PART",
+    "NO_ROOF_NEEDED"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332122,7 +332931,23 @@
    "string_id": "door_trunk",
    "name": "trunk door",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "CARGO_PASSABLE",
+    "OBSTACLE",
+    "OPENABLE",
+    "BOARDABLE",
+    "WINDOW",
+    "DOOR",
+    "LOCKABLE_DOOR",
+    "HUGE_OK",
+    "LOCKABLE_CARGO",
+    "MULTISQUARE",
+    "COVERED",
+    "LOW_FINAL_AIR_DRAG",
+    "SIMPLE_PART",
+    "NO_ROOF_NEEDED"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332146,7 +332971,18 @@
    "string_id": "door_wood",
    "name": "wooden door",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "CARGO_PASSABLE",
+    "OBSTACLE",
+    "OPENABLE",
+    "BOARDABLE",
+    "WINDOW",
+    "DOOR",
+    "LOCKABLE_DOOR",
+    "HUGE_OK",
+    "SIMPLE_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332170,7 +333006,19 @@
    "string_id": "door_wood_opaque",
    "name": "opaque wooden door",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "CARGO_PASSABLE",
+    "OBSTACLE",
+    "OPENABLE",
+    "BOARDABLE",
+    "WINDOW",
+    "DOOR",
+    "LOCKABLE_DOOR",
+    "HUGE_OK",
+    "SIMPLE_PART",
+    "OPAQUE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332194,7 +333042,10 @@
    "string_id": "drive_by_wire_controls",
    "name": "drive by wire controls",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CONTROLS",
+    "REMOTE_CONTROLS"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332218,7 +333069,10 @@
    "string_id": "drum_concrete_mix",
    "name": "concrete mixer drum",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332242,7 +333096,13 @@
    "string_id": "engine_1cyl",
    "name": "engine_1cyl",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332266,7 +333126,15 @@
    "string_id": "engine_1cyl_diesel_large",
    "name": "engine_1cyl_diesel_large",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER",
+    "E_COLD_START",
+    "E_DIESEL_FUEL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332290,7 +333158,13 @@
    "string_id": "engine_1cyl_large",
    "name": "engine_1cyl_large",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332314,7 +333188,13 @@
    "string_id": "engine_1cyl_med",
    "name": "engine_1cyl_med",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332338,7 +333218,13 @@
    "string_id": "engine_1cyl_small",
    "name": "engine_1cyl_small",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332362,7 +333248,13 @@
    "string_id": "engine_aero_light",
    "name": "engine_aero_light",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332386,7 +333278,11 @@
    "string_id": "engine_electric",
    "name": "electric motor",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332410,7 +333306,11 @@
    "string_id": "engine_electric_enhanced",
    "name": "enhanced electric motor",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332434,7 +333334,11 @@
    "string_id": "engine_electric_large",
    "name": "large electric motor",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332458,7 +333362,11 @@
    "string_id": "engine_electric_small",
    "name": "small electric motor",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332482,7 +333390,11 @@
    "string_id": "engine_electric_super",
    "name": "super electric motor",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332506,7 +333418,11 @@
    "string_id": "engine_electric_tiny",
    "name": "tiny electric motor",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332530,7 +333446,11 @@
    "string_id": "engine_electric_train",
    "name": "1,300 HP electric train engine",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332554,7 +333474,13 @@
    "string_id": "engine_inline4",
    "name": "engine_inline4",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332578,7 +333504,14 @@
    "string_id": "engine_steam_makeshift",
    "name": "engine_steam_makeshift",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER",
+    "E_COLD_START"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332602,7 +333535,14 @@
    "string_id": "engine_steam_medium",
    "name": "engine_steam_medium",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER",
+    "E_COLD_START"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332626,7 +333566,14 @@
    "string_id": "engine_steam_small",
    "name": "engine_steam_small",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER",
+    "E_COLD_START"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332650,7 +333597,13 @@
    "string_id": "engine_turbine_large",
    "name": "engine_turbine_large",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332674,7 +333627,13 @@
    "string_id": "engine_turbine_medium",
    "name": "engine_turbine_medium",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332698,7 +333657,13 @@
    "string_id": "engine_turbine_small",
    "name": "engine_turbine_small",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332722,7 +333687,13 @@
    "string_id": "engine_v12",
    "name": "engine_v12",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332746,7 +333717,13 @@
    "string_id": "engine_v6",
    "name": "engine_v6",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332770,7 +333747,13 @@
    "string_id": "engine_v8",
    "name": "engine_v8",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332794,7 +333777,13 @@
    "string_id": "engine_vtwin",
    "name": "engine_vtwin",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_COMBUSTION",
+    "E_ALTERNATOR",
+    "E_HIGHER_SKILL",
+    "E_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332818,7 +333807,11 @@
    "string_id": "extension_cable",
    "name": "extension cord",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "NO_INSTALL_HIDDEN",
+    "UNMOUNT_ON_DAMAGE",
+    "POWER_TRANSFER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332842,7 +333835,11 @@
    "string_id": "external_tank",
    "name": "external tank (200 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "UNMOUNT_ON_DAMAGE",
+    "FLUIDTANK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332866,7 +333863,11 @@
    "string_id": "external_tank_aluminum",
    "name": "external aluminum tank (200 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "UNMOUNT_ON_DAMAGE",
+    "FLUIDTANK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332890,7 +333891,11 @@
    "string_id": "external_tank_small",
    "name": "external tank (100 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "UNMOUNT_ON_DAMAGE",
+    "FLUIDTANK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332914,7 +333919,11 @@
    "string_id": "external_tank_small_aluminum",
    "name": "external aluminum tank (100 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "UNMOUNT_ON_DAMAGE",
+    "FLUIDTANK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332938,7 +333947,10 @@
    "string_id": "floodlight",
    "name": "floodlight",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CIRCLE_LIGHT",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332962,7 +333974,10 @@
    "string_id": "foldable_aisle",
    "name": "collapsible wooden aisle",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "AISLE",
+    "BOARDABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -332986,7 +334001,13 @@
    "string_id": "folding wood box",
    "name": "folding wood box",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "BOARDABLE",
+    "COVERED",
+    "LOCKABLE_CARGO",
+    "CARGO_PASSABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333010,7 +334031,10 @@
    "string_id": "folding_frame",
    "name": "foldable light frame",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "MOUNTABLE",
+    "INITIAL_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333034,7 +334058,14 @@
    "string_id": "folding_seat",
    "name": "cloth seat",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SEAT",
+    "BOARDABLE",
+    "CARGO",
+    "BELTABLE",
+    "NONBELTABLE",
+    "BELTABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333058,7 +334089,10 @@
    "string_id": "folding_wooden_frame",
    "name": "foldable wooden frame",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "MOUNTABLE",
+    "INITIAL_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333082,7 +334116,10 @@
    "string_id": "foldxlframe",
    "name": "foldable extra light frame",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "MOUNTABLE",
+    "INITIAL_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333106,7 +334143,13 @@
    "string_id": "foot_pedals",
    "name": "foot pedals",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_STARTS_INSTANTLY",
+    "E_ALTERNATOR",
+    "MUSCLE_LEGS",
+    "CONTROLS"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333130,7 +334173,10 @@
    "string_id": "forklift_fork",
    "name": "forklift arms",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "PROTRUSION"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333154,7 +334200,10 @@
    "string_id": "frame",
    "name": "frame",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "MOUNTABLE",
+    "INITIAL_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333178,7 +334227,12 @@
    "string_id": "frame_concrete_mix",
    "name": "concrete mixer chassis",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "MOUNTABLE",
+    "INITIAL_PART",
+    "NO_INSTALL_HIDDEN",
+    "CABLE_PORTS"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333202,7 +334256,9 @@
    "string_id": "frame_handle",
    "name": "handle",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "MOUNTABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333226,7 +334282,10 @@
    "string_id": "frame_wood",
    "name": "wooden frame",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "MOUNTABLE",
+    "INITIAL_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333250,7 +334309,20 @@
    "string_id": "frame_wood_deck",
    "name": "skateboard deck",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "MOUNTABLE",
+    "INITIAL_PART",
+    "MOUNTABLE",
+    "INITIAL_PART",
+    "SEAT",
+    "NONBELTABLE",
+    "SEAT_REQUIRES_BALANCE",
+    "BOARDABLE",
+    "ENGINE",
+    "E_STARTS_INSTANTLY",
+    "MUSCLE_LEGS",
+    "CONTROLS"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333298,7 +334370,10 @@
    "string_id": "frame_wood_light",
    "name": "light wooden frame",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "MOUNTABLE",
+    "INITIAL_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333346,7 +334421,11 @@
    "string_id": "fridgetank",
    "name": "refrigerated tank (60 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLUIDTANK",
+    "FRIDGE",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333370,7 +334449,11 @@
    "string_id": "fridgetank_large",
    "name": "refrigerated tank (100 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLUIDTANK",
+    "FRIDGE",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333418,7 +334501,9 @@
    "string_id": "funnel",
    "name": "funnel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FUNNEL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333442,7 +334527,11 @@
    "string_id": "halfboard",
    "name": "quarterpanel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "NO_ROOF_NEEDED",
+    "HALF_BOARD"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333466,7 +334555,11 @@
    "string_id": "hand_controls",
    "name": "hand controls",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "IGNORE_LEG_REQUIREMENT",
+    "IGNORE_HEIGHT_REQUIREMENT",
+    "ON_CONTROLS"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333490,7 +334583,12 @@
    "string_id": "hand_paddles",
    "name": "hand paddles",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "CONTROLS",
+    "MUSCLE_ARMS",
+    "E_STARTS_INSTANTLY"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333514,7 +334612,13 @@
    "string_id": "hand_rims",
    "name": "hand rims",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "E_STARTS_INSTANTLY",
+    "E_ALTERNATOR",
+    "MUSCLE_ARMS",
+    "CONTROLS"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333538,7 +334642,9 @@
    "string_id": "handheld_battery_mount",
    "name": "tool battery mount",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "HANDHELD_BATTERY_MOUNT"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333562,7 +334668,20 @@
    "string_id": "hatch",
    "name": "hatch",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "CARGO_PASSABLE",
+    "OBSTACLE",
+    "OPENABLE",
+    "BOARDABLE",
+    "WINDOW",
+    "DOOR",
+    "LOCKABLE_DOOR",
+    "HUGE_OK",
+    "LOCKABLE_CARGO",
+    "MULTISQUARE",
+    "COVERED"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333586,7 +334705,21 @@
    "string_id": "hatch_opaque",
    "name": "opaque hatch",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "CARGO_PASSABLE",
+    "OBSTACLE",
+    "OPENABLE",
+    "BOARDABLE",
+    "WINDOW",
+    "DOOR",
+    "LOCKABLE_DOOR",
+    "HUGE_OK",
+    "LOCKABLE_CARGO",
+    "MULTISQUARE",
+    "COVERED",
+    "OPAQUE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333610,7 +334743,11 @@
    "string_id": "hd_tow_cable",
    "name": "heavy-duty tow cable",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "NO_INSTALL_HIDDEN",
+    "UNMOUNT_ON_DAMAGE",
+    "TOW_CABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333634,7 +334771,12 @@
    "string_id": "hdboard",
    "name": "heavy-duty board",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "NO_ROOF_NEEDED",
+    "OPAQUE",
+    "FULL_BOARD"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333658,7 +334800,17 @@
    "string_id": "hddoor",
    "name": "heavy-duty door",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "CARGO_PASSABLE",
+    "OBSTACLE",
+    "OPENABLE",
+    "BOARDABLE",
+    "WINDOW",
+    "DOOR",
+    "LOCKABLE_DOOR",
+    "HUGE_OK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333682,7 +334834,18 @@
    "string_id": "hddoor_opaque",
    "name": "heavy-duty opaque door",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "CARGO_PASSABLE",
+    "OBSTACLE",
+    "OPENABLE",
+    "BOARDABLE",
+    "WINDOW",
+    "DOOR",
+    "LOCKABLE_DOOR",
+    "HUGE_OK",
+    "OPAQUE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333706,7 +334869,23 @@
    "string_id": "hddoor_trunk",
    "name": "heavy-duty trunk door",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "CARGO_PASSABLE",
+    "OBSTACLE",
+    "OPENABLE",
+    "BOARDABLE",
+    "WINDOW",
+    "DOOR",
+    "LOCKABLE_DOOR",
+    "HUGE_OK",
+    "LOCKABLE_CARGO",
+    "MULTISQUARE",
+    "COVERED",
+    "LOW_FINAL_AIR_DRAG",
+    "SIMPLE_PART",
+    "NO_ROOF_NEEDED"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333730,7 +334909,10 @@
    "string_id": "hdframe",
    "name": "heavy-duty frame",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "MOUNTABLE",
+    "INITIAL_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333754,7 +334936,11 @@
    "string_id": "hdhalfboard",
    "name": "heavy-duty quarterpanel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "NO_ROOF_NEEDED",
+    "HALF_BOARD"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333778,7 +334964,20 @@
    "string_id": "hdhatch",
    "name": "heavy-duty hatch",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "CARGO_PASSABLE",
+    "OBSTACLE",
+    "OPENABLE",
+    "BOARDABLE",
+    "WINDOW",
+    "DOOR",
+    "LOCKABLE_DOOR",
+    "HUGE_OK",
+    "LOCKABLE_CARGO",
+    "MULTISQUARE",
+    "COVERED"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333802,7 +335001,21 @@
    "string_id": "hdhatch_opaque",
    "name": "heavy-duty opaque hatch",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "CARGO_PASSABLE",
+    "OBSTACLE",
+    "OPENABLE",
+    "BOARDABLE",
+    "WINDOW",
+    "DOOR",
+    "LOCKABLE_DOOR",
+    "HUGE_OK",
+    "LOCKABLE_CARGO",
+    "MULTISQUARE",
+    "COVERED",
+    "OPAQUE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333826,7 +335039,9 @@
    "string_id": "hdroof",
    "name": "heavy-duty roof",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ROOF"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333850,7 +335065,15 @@
    "string_id": "hdstowboard",
    "name": "heavy-duty stow board",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "NO_ROOF_NEEDED",
+    "OPAQUE",
+    "CARGO",
+    "COVERED",
+    "FULL_BOARD",
+    "LOCKABLE_CARGO"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333874,7 +335097,10 @@
    "string_id": "headlight",
    "name": "headlight",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CONE_LIGHT",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333898,7 +335124,10 @@
    "string_id": "headlight_reinforced",
    "name": "reinforced headlight",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CONE_LIGHT",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333922,7 +335151,11 @@
    "string_id": "heattank",
    "name": "heated tank (60 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLUIDTANK",
+    "HEATED_TANK",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333946,7 +335179,12 @@
    "string_id": "heavy_duty_military_blackhawk_rotors",
    "name": "heavy-duty military Blackhawk rotors",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ROTOR",
+    "NO_INSTALL_PLAYER",
+    "NO_REPAIR",
+    "SMASH_REMOVE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333970,7 +335208,12 @@
    "string_id": "heavy_duty_military_osprey_rotors",
    "name": "heavy-duty military Osprey rotors",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ROTOR",
+    "NO_INSTALL_PLAYER",
+    "NO_REPAIR",
+    "SMASH_REMOVE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -333994,7 +335237,12 @@
    "string_id": "heavy_duty_military_rotor",
    "name": "heavy-duty military rotors",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ROTOR",
+    "NO_INSTALL_PLAYER",
+    "NO_REPAIR",
+    "SMASH_REMOVE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334018,7 +335266,9 @@
    "string_id": "horn_bicycle",
    "name": "bicycle horn",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "HORN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334042,7 +335292,9 @@
    "string_id": "horn_big",
    "name": "truck horn",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "HORN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334066,7 +335318,9 @@
    "string_id": "horn_car",
    "name": "car horn",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "HORN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334090,7 +335344,9 @@
    "string_id": "inboard_mirror",
    "name": "inboard mirror",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "VISION"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334114,7 +335370,12 @@
    "string_id": "inflatable_airbag",
    "name": "inflatable airbag",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLOATS",
+    "VARIABLE_SIZE",
+    "NO_INSTALL_HIDDEN",
+    "NO_UNINSTALL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334138,7 +335399,13 @@
    "string_id": "inflatable_section",
    "name": "inflatable section",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "MOUNTABLE",
+    "BOARDABLE",
+    "CARGO",
+    "NO_INSTALL_HIDDEN",
+    "NO_UNINSTALL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334162,7 +335429,11 @@
    "string_id": "integrated_cooler",
    "name": "small integrated cooler",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CTRL_ELECTRONIC",
+    "ENABLED_DRAINS_EPOWER",
+    "COOLER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334186,7 +335457,12 @@
    "string_id": "integrated_heater_small",
    "name": "small integrated heater",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CTRL_ELECTRONIC",
+    "ENABLED_DRAINS_EPOWER",
+    "SPACE_HEATER",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334210,7 +335486,13 @@
    "string_id": "integrated_trashcan",
    "name": "industrial trash can",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "BOARDABLE",
+    "COVERED",
+    "LOCKABLE_CARGO",
+    "CARGO_PASSABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334234,7 +335516,11 @@
    "string_id": "jumper_cable",
    "name": "jumper cable",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "NO_INSTALL_HIDDEN",
+    "UNMOUNT_ON_DAMAGE",
+    "POWER_TRANSFER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334258,7 +335544,11 @@
    "string_id": "jumper_cable_debug",
    "name": "shiny debug cable",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "NO_INSTALL_HIDDEN",
+    "UNMOUNT_ON_DAMAGE",
+    "POWER_TRANSFER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334282,7 +335572,11 @@
    "string_id": "jumper_cable_heavy",
    "name": "heavy-duty jumper cable",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "NO_INSTALL_HIDDEN",
+    "UNMOUNT_ON_DAMAGE",
+    "POWER_TRANSFER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334306,7 +335600,9 @@
    "string_id": "large_pressure_tank",
    "name": "large pressurized tank",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLUIDTANK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334330,7 +335626,9 @@
    "string_id": "large_storage_battery",
    "name": "very large storage battery",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BATTERY"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334354,7 +335652,10 @@
    "string_id": "large_storage_battery_removable",
    "name": "swappable very large storage battery",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BATTERY",
+    "NEEDS_BATTERY_MOUNT"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334378,7 +335679,9 @@
    "string_id": "leather_funnel",
    "name": "leather funnel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FUNNEL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334402,7 +335705,11 @@
    "string_id": "light_blue",
    "name": "blue light",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CIRCLE_LIGHT",
+    "ENABLED_DRAINS_EPOWER",
+    "EVENTURN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334426,7 +335733,11 @@
    "string_id": "light_red",
    "name": "red light",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CIRCLE_LIGHT",
+    "ENABLED_DRAINS_EPOWER",
+    "ODDTURN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334450,7 +335761,13 @@
    "string_id": "livestock_stall",
    "name": "livestock stall",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BOARDABLE",
+    "CARGO",
+    "COVERED",
+    "CAPTURE_MONSTER_VEH",
+    "HUGE_OK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334474,7 +335791,11 @@
    "string_id": "long_extension_cable",
    "name": "outdoor extension cord",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "NO_INSTALL_HIDDEN",
+    "UNMOUNT_ON_DAMAGE",
+    "POWER_TRANSFER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334498,7 +335819,9 @@
    "string_id": "makeshift_funnel",
    "name": "makeshift funnel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FUNNEL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334522,7 +335845,9 @@
    "string_id": "medium_pressure_tank",
    "name": "medium pressurized tank",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "GASTANK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334546,7 +335871,9 @@
    "string_id": "medium_storage_battery",
    "name": "medium storage battery",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BATTERY"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334570,7 +335897,13 @@
    "string_id": "metal_bench",
    "name": "steel bench",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SEAT",
+    "BOARDABLE",
+    "CARGO",
+    "BELTABLE",
+    "BED"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334594,7 +335927,9 @@
    "string_id": "metal_boat_hull",
    "name": "metal boat hull",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLOATS"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334618,7 +335953,9 @@
    "string_id": "metal_funnel",
    "name": "metal funnel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FUNNEL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334642,7 +335979,12 @@
    "string_id": "metal_tray",
    "name": "metal tray",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "BOARDABLE",
+    "CARGO_PASSABLE",
+    "FLAT_SURF"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334666,7 +336008,15 @@
    "string_id": "minifreezer",
    "name": "minifreezer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FREEZER",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334690,7 +336040,15 @@
    "string_id": "minifridge",
    "name": "minifridge",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FRIDGE",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER",
+    "APPLIANCE",
+    "CTRL_ELECTRONIC"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334714,7 +336072,10 @@
    "string_id": "motorcycle_headlight",
    "name": "motorcycle headlight",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CONE_LIGHT",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334738,7 +336099,9 @@
    "string_id": "motorcycle_kickstand",
    "name": "motorcycle kickstand",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SELF_JACK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334762,7 +336125,11 @@
    "string_id": "mountable_cooler",
    "name": "vehicle-mounted cooler",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CTRL_ELECTRONIC",
+    "ENABLED_DRAINS_EPOWER",
+    "COOLER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334786,7 +336153,11 @@
    "string_id": "mountable_heater",
    "name": "vehicle-mounted heater",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CTRL_ELECTRONIC",
+    "ENABLED_DRAINS_EPOWER",
+    "SPACE_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334810,7 +336181,11 @@
    "string_id": "mountable_heater_small",
    "name": "small vehicle-mounted heater",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CTRL_ELECTRONIC",
+    "ENABLED_DRAINS_EPOWER",
+    "SPACE_HEATER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334834,7 +336209,11 @@
    "string_id": "mounted_spare_tire",
    "name": "mounted spare tire",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "UNMOUNT_ON_DAMAGE",
+    "PROTRUSION",
+    "CARGO_PASSABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334858,7 +336237,9 @@
    "string_id": "muffler",
    "name": "muffler",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "MUFFLER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334882,7 +336263,9 @@
    "string_id": "null",
    "name": "null part",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334906,7 +336289,11 @@
    "string_id": "omnicam",
    "name": "security camera",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "VISION",
+    "CAMERA",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334930,7 +336317,11 @@
    "string_id": "omnicamera_reinforced",
    "name": "reinforced security camera",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "VISION",
+    "CAMERA",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334954,7 +336345,10 @@
    "string_id": "pedal_extenders",
    "name": "pedal extenders",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "IGNORE_HEIGHT_REQUIREMENT",
+    "ON_CONTROLS"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -334978,7 +336372,10 @@
    "string_id": "pedal_extenders_makeshift",
    "name": "makeshift pedal extenders",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "IGNORE_HEIGHT_REQUIREMENT",
+    "ON_CONTROLS"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335002,7 +336399,9 @@
    "string_id": "plastic_boat_hull",
    "name": "plastic boat hull",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLOATS"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335026,7 +336425,9 @@
    "string_id": "plating_acidchitin",
    "name": "biosilicified chitin plating",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ARMOR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335050,7 +336451,9 @@
    "string_id": "plating_chitin",
    "name": "chitin plating",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ARMOR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335074,7 +336477,9 @@
    "string_id": "plating_hard",
    "name": "hard plating",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ARMOR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335098,7 +336503,10 @@
    "string_id": "plating_military",
    "name": "military composite armor plating",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ARMOR",
+    "NO_REPAIR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335122,7 +336530,10 @@
    "string_id": "plating_spiked",
    "name": "spiked plating",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ARMOR",
+    "SHARP"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335146,7 +336557,9 @@
    "string_id": "plating_steel",
    "name": "steel plating",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ARMOR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335170,7 +336583,9 @@
    "string_id": "plating_superalloy",
    "name": "superalloy plating",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ARMOR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335194,7 +336609,9 @@
    "string_id": "plating_wood",
    "name": "wooden armor",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ARMOR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335218,7 +336635,11 @@
    "string_id": "plow",
    "name": "plow",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "TRANSFORM_TERRAIN",
+    "PLOW",
+    "EXTRA_DRAG"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335266,7 +336687,12 @@
    "string_id": "power_cord",
    "name": "power cord",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "NO_INSTALL_HIDDEN",
+    "NO_UNINSTALL",
+    "UNMOUNT_ON_DAMAGE",
+    "POWER_TRANSFER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335290,7 +336716,10 @@
    "string_id": "programmable_autopilot",
    "name": "programmable autopilot",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENABLED_DRAINS_EPOWER",
+    "AUTOPILOT"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335314,7 +336743,9 @@
    "string_id": "raft_board",
    "name": "raft boat hull",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLOATS"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335338,7 +336769,12 @@
    "string_id": "rail_wheel",
    "name": "rail wheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "UNSTABLE_WHEEL",
+    "NEEDS_JACKING",
+    "RAIL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335362,7 +336798,12 @@
    "string_id": "rail_wheel_small_pair",
    "name": "pair of small rail wheels",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "UNSTABLE_WHEEL",
+    "NEEDS_JACKING",
+    "RAIL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335386,7 +336827,13 @@
    "string_id": "rail_wheel_steerable",
    "name": "rail wheel (steerable)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "UNSTABLE_WHEEL",
+    "NEEDS_JACKING",
+    "RAIL",
+    "STEERABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335410,7 +336857,10 @@
    "string_id": "ram_acidchitin",
    "name": "biosilicified chitin ram",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "OBSTACLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335434,7 +336884,10 @@
    "string_id": "ram_alloy",
    "name": "superalloy ram",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "OBSTACLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335458,7 +336911,10 @@
    "string_id": "ram_chitin",
    "name": "chitin ram",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "OBSTACLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335482,7 +336938,10 @@
    "string_id": "ram_hardsteel",
    "name": "heavy steel ram",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "OBSTACLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335506,7 +336965,11 @@
    "string_id": "ram_mattress",
    "name": "tied mattress",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "OBSTACLE",
+    "OPAQUE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335530,7 +336993,11 @@
    "string_id": "ram_military",
    "name": "military composite ram",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "OBSTACLE",
+    "NO_REPAIR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335554,7 +337021,10 @@
    "string_id": "ram_spiked",
    "name": "spiked ram",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "OBSTACLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335578,7 +337048,10 @@
    "string_id": "ram_steel",
    "name": "steel ram",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "OBSTACLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335602,7 +337075,10 @@
    "string_id": "ram_wood",
    "name": "wooden ram",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "OBSTACLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335626,7 +337102,11 @@
    "string_id": "reaper",
    "name": "reaper",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "REAPER",
+    "PROTRUSION",
+    "EXTRA_DRAG"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335650,7 +337130,11 @@
    "string_id": "reaper_advanced",
    "name": "advanced reaper",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "REAPER",
+    "CARGO",
+    "EXTRA_DRAG"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335674,7 +337158,9 @@
    "string_id": "rebar_plate",
    "name": "rebar reinforcement",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ARMOR"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335698,7 +337184,10 @@
    "string_id": "recharge_station",
    "name": "recharging station",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "INTERNAL",
+    "RECHARGE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335722,7 +337211,13 @@
    "string_id": "reclining_seat",
    "name": "reclining bucket seat",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SEAT",
+    "BOARDABLE",
+    "CARGO",
+    "BELTABLE",
+    "BED"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335746,7 +337241,13 @@
    "string_id": "reclining_seat_leather",
    "name": "reclining leather bucket seat",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SEAT",
+    "BOARDABLE",
+    "CARGO",
+    "BELTABLE",
+    "BED"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335770,7 +337271,9 @@
    "string_id": "reinforced_solar_panel",
    "name": "reinforced solar panel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SOLAR_PANEL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335794,7 +337297,9 @@
    "string_id": "reinforced_solar_panel_v2",
    "name": "advanced reinforced solar panel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SOLAR_PANEL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335818,7 +337323,11 @@
    "string_id": "reinforced_windshield",
    "name": "reinforced windshield",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WINDSHIELD",
+    "OBSTACLE",
+    "WINDOW"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335842,7 +337351,9 @@
    "string_id": "reins_tackle",
    "name": "reins and tackle",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CONTROL_ANIMAL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335866,7 +337377,11 @@
    "string_id": "robot_controls",
    "name": "robot controls",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "REMOTE_CONTROLS",
+    "OBSTACLE",
+    "CABLE_PORTS"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335890,7 +337405,12 @@
    "string_id": "rockwheel",
    "name": "rockwheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "EXTRA_DRAG",
+    "ROCKWHEEL",
+    "TRANSFORM_TERRAIN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335914,7 +337434,14 @@
    "string_id": "roller_drum",
    "name": "roller drum",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ARMOR",
+    "OBSTACLE",
+    "WHEEL",
+    "UNSTABLE_WHEEL",
+    "NEEDS_JACKING",
+    "STEERABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335938,7 +337465,9 @@
    "string_id": "roof",
    "name": "roof",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ROOF"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335962,7 +337491,9 @@
    "string_id": "roof_cloth",
    "name": "cloth roof",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ROOF"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -335986,7 +337517,9 @@
    "string_id": "roof_wood",
    "name": "wooden roof",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ROOF"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336010,7 +337543,13 @@
    "string_id": "saddle",
    "name": "saddle",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SEAT",
+    "BOARDABLE",
+    "CARGO",
+    "BELTABLE",
+    "NONBELTABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336034,7 +337573,15 @@
    "string_id": "sail",
    "name": "sail",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "CONTROLS",
+    "PROTRUSION",
+    "E_STARTS_INSTANTLY",
+    "WIND_POWERED",
+    "STABLE",
+    "UNMOUNT_ON_DAMAGE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336058,7 +337605,12 @@
    "string_id": "seat",
    "name": "bucket seat",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SEAT",
+    "BOARDABLE",
+    "CARGO",
+    "BELTABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336082,7 +337634,13 @@
    "string_id": "seat_back",
    "name": "bench seat",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SEAT",
+    "BOARDABLE",
+    "CARGO",
+    "BELTABLE",
+    "BED"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336106,7 +337664,13 @@
    "string_id": "seat_back_leather",
    "name": "leather bench seat",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SEAT",
+    "BOARDABLE",
+    "CARGO",
+    "BELTABLE",
+    "BED"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336130,7 +337694,12 @@
    "string_id": "seat_leather",
    "name": "leather bucket seat",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SEAT",
+    "BOARDABLE",
+    "CARGO",
+    "BELTABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336154,7 +337723,12 @@
    "string_id": "seat_wood",
    "name": "wooden seat",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SEAT",
+    "BOARDABLE",
+    "BELTABLE",
+    "CARGO"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336178,7 +337752,12 @@
    "string_id": "seat_wood_bench",
    "name": "wooden bench",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SEAT",
+    "BOARDABLE",
+    "BELTABLE",
+    "CARGO"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336202,7 +337781,11 @@
    "string_id": "seat_wood_flimsy",
    "name": "flimsy wooden seat",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SEAT",
+    "BOARDABLE",
+    "BELTABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336226,7 +337809,10 @@
    "string_id": "seatbelt",
    "name": "seatbelt",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SEATBELT",
+    "SIMPLE_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336250,7 +337836,10 @@
    "string_id": "seatbelt_heavyduty",
    "name": "5-point harness",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SEATBELT",
+    "SIMPLE_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336274,7 +337863,13 @@
    "string_id": "seed_drill",
    "name": "seed drill",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PLANTER",
+    "PROTRUSION",
+    "CARGO",
+    "EXTRA_DRAG",
+    "CARGO_PASSABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336298,7 +337893,15 @@
    "string_id": "seed_drill_advanced",
    "name": "advanced seed drill",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PLANTER",
+    "PROTRUSION",
+    "CARGO",
+    "ADVANCED_PLANTER",
+    "EXTRA_DRAG",
+    "CARGO_PASSABLE",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336322,7 +337925,12 @@
    "string_id": "small_civilian_rotors",
    "name": "small helicopter rotors",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ROTOR",
+    "NO_INSTALL_PLAYER",
+    "NO_REPAIR",
+    "SMASH_REMOVE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336346,7 +337954,9 @@
    "string_id": "small_pressure_tank",
    "name": "small pressurized tank",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "GASTANK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336370,7 +337980,9 @@
    "string_id": "small_storage_battery",
    "name": "small storage battery",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BATTERY"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336394,7 +338006,11 @@
    "string_id": "smart_engine_controller",
    "name": "smart engine controller",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ON_CONTROLS",
+    "ENABLED_DRAINS_EPOWER",
+    "SMART_ENGINE_CONTROLLER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336418,7 +338034,9 @@
    "string_id": "solar_panel",
    "name": "solar panel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SOLAR_PANEL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336442,7 +338060,9 @@
    "string_id": "solar_panel_v2",
    "name": "advanced solar panel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SOLAR_PANEL"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336466,7 +338086,11 @@
    "string_id": "spike",
    "name": "spike",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "OBSTACLE",
+    "SHARP"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336490,7 +338114,11 @@
    "string_id": "spike_wood",
    "name": "wooden spike",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "OBSTACLE",
+    "SHARP"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336514,7 +338142,9 @@
    "string_id": "spring_plate",
    "name": "shock absorber",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SHOCK_ABSORBER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336538,7 +338168,11 @@
    "string_id": "stereo",
    "name": "stereo system",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "STEREO",
+    "ENABLED_DRAINS_EPOWER",
+    "SIMPLE_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336562,7 +338196,9 @@
    "string_id": "storage_battery",
    "name": "large storage battery",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BATTERY"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336586,7 +338222,9 @@
    "string_id": "storage_battery_mount",
    "name": "swappable storage battery case",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BATTERY_MOUNT"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336610,7 +338248,10 @@
    "string_id": "storage_battery_removable",
    "name": "swappable large storage battery",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "BATTERY",
+    "NEEDS_BATTERY_MOUNT"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336634,7 +338275,15 @@
    "string_id": "stowboard",
    "name": "stow board",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "NO_ROOF_NEEDED",
+    "OPAQUE",
+    "CARGO",
+    "COVERED",
+    "FULL_BOARD",
+    "LOCKABLE_CARGO"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336658,7 +338307,10 @@
    "string_id": "stowed_air_compressor",
    "name": "tied-down air compressor",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336682,7 +338334,10 @@
    "string_id": "stowed_arcade_machine",
    "name": "tied-down arcade machine",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336706,7 +338361,10 @@
    "string_id": "stowed_bandsaw",
    "name": "tied-down band saw",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336730,7 +338388,10 @@
    "string_id": "stowed_big_portable_freezer",
    "name": "tied-down food truck freezer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336754,7 +338415,10 @@
    "string_id": "stowed_big_portable_fridge",
    "name": "tied-down food truck fridge",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336778,7 +338442,10 @@
    "string_id": "stowed_bot_golden_monolith",
    "name": "tied-down golden monolith",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336802,7 +338469,10 @@
    "string_id": "stowed_broken_golden_monolith",
    "name": "tied-down broken golden monolith",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336826,7 +338496,10 @@
    "string_id": "stowed_broken_yrax_quadraphract",
    "name": "tied-down broken quadraphract",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336850,7 +338523,10 @@
    "string_id": "stowed_broken_yrax_quadraphract_leg",
    "name": "tied-down broken quadraphract leg",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336874,7 +338550,10 @@
    "string_id": "stowed_chest_freezer",
    "name": "tied-down chest freezer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336898,7 +338577,10 @@
    "string_id": "stowed_chest_minifreezer",
    "name": "tied-down chest minifreezer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336922,7 +338604,10 @@
    "string_id": "stowed_display_freezer",
    "name": "tied-down display freezer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336946,7 +338631,10 @@
    "string_id": "stowed_display_fridge",
    "name": "tied-down display fridge",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336970,7 +338658,10 @@
    "string_id": "stowed_drill_press",
    "name": "tied-down drill press",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -336994,7 +338685,10 @@
    "string_id": "stowed_freezer",
    "name": "tied-down household freezer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337018,7 +338712,10 @@
    "string_id": "stowed_fridge",
    "name": "tied-down household fridge",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337042,7 +338739,10 @@
    "string_id": "stowed_glass_freezer",
    "name": "tied-down glass freezer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337066,7 +338766,10 @@
    "string_id": "stowed_glass_fridge",
    "name": "tied-down single glass door fridge",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337090,7 +338793,10 @@
    "string_id": "stowed_glass_fridge_double",
    "name": "tied-down double glass door fridge",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337114,7 +338820,10 @@
    "string_id": "stowed_hd_compressor_unit",
    "name": "tied-down high pressure compressor unit",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337138,7 +338847,10 @@
    "string_id": "stowed_heavy_duty_freezer",
    "name": "tied-down heavy-duty freezer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337162,7 +338874,10 @@
    "string_id": "stowed_heavy_duty_fridge",
    "name": "tied-down heavy duty fridge",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337186,7 +338901,10 @@
    "string_id": "stowed_hydraulic_press",
    "name": "tied-down hydraulic press",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337210,7 +338928,10 @@
    "string_id": "stowed_jointer",
    "name": "tied-down jointer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337234,7 +338955,10 @@
    "string_id": "stowed_minifreezer",
    "name": "tied-down minifreezer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337258,7 +338982,10 @@
    "string_id": "stowed_minifridge",
    "name": "tied-down minifridge",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337282,7 +339009,10 @@
    "string_id": "stowed_mitresaw",
    "name": "tied-down mitre saw",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337306,7 +339036,10 @@
    "string_id": "stowed_oven",
    "name": "tied-down oven",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337330,7 +339063,10 @@
    "string_id": "stowed_oxygen_concentrator",
    "name": "tied-down oxygen concentrator",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337354,7 +339090,10 @@
    "string_id": "stowed_planer",
    "name": "tied-down planer",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337378,7 +339117,10 @@
    "string_id": "stowed_router",
    "name": "tied-down router",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337402,7 +339144,10 @@
    "string_id": "stowed_tablesaw",
    "name": "tied-down table saw",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "EXTRA_DRAG",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337426,7 +339171,9 @@
    "string_id": "tank",
    "name": "vehicle tank (60 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLUIDTANK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337450,7 +339197,9 @@
    "string_id": "tank_30gal_drum",
    "name": "steel drum (100 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLUIDTANK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337474,7 +339223,9 @@
    "string_id": "tank_30gal_drum_aluminum",
    "name": "aluminum tank (100 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLUIDTANK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337498,7 +339249,11 @@
    "string_id": "tank_55gal_drum",
    "name": "steel drum (200 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLUIDTANK",
+    "OBSTACLE",
+    "AIRCRAFT_REPAIRABLE_NOPROF"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337522,7 +339277,11 @@
    "string_id": "tank_55gal_drum_aluminum",
    "name": "aluminum tank (200 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLUIDTANK",
+    "OBSTACLE",
+    "AIRCRAFT_REPAIRABLE_NOPROF"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337546,7 +339305,9 @@
    "string_id": "tank_barrel",
    "name": "wooden barrel (100 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLUIDTANK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337570,7 +339331,9 @@
    "string_id": "tank_little",
    "name": "vehicle tank (2 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLUIDTANK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337594,7 +339357,9 @@
    "string_id": "tank_medium",
    "name": "vehicle tank (20 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLUIDTANK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337618,7 +339383,9 @@
    "string_id": "tank_small",
    "name": "vehicle tank (10 L)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "FLUIDTANK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337642,7 +339409,12 @@
    "string_id": "tearer",
    "name": "shredder",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "PROTRUSION",
+    "OBSTACLE",
+    "SHARP",
+    "UNMOUNT_ON_DAMAGE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337690,7 +339462,13 @@
    "string_id": "travois",
    "name": "travois",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "BOARDABLE",
+    "COVERED",
+    "HUGE_OK",
+    "CARGO_PASSABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337714,7 +339492,13 @@
    "string_id": "trunk",
    "name": "trunk",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "LOCKABLE_CARGO",
+    "COVERED",
+    "BOARDABLE",
+    "SIMPLE_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337738,7 +339522,14 @@
    "string_id": "trunk_floor",
    "name": "floor trunk",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "AISLE",
+    "BOARDABLE",
+    "CARGO",
+    "CARGO_PASSABLE",
+    "LOCKABLE_CARGO",
+    "COVERED"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337762,7 +339553,13 @@
    "string_id": "trunk_sedan",
    "name": "sedan trunk",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "LOCKABLE_CARGO",
+    "COVERED",
+    "SIMPLE_PART",
+    "HALF_BOARD"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337786,7 +339583,9 @@
    "string_id": "turret_generic",
    "name": "turret_generic",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "TURRET"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337810,7 +339609,9 @@
    "string_id": "turret_mount",
    "name": "turret mount",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "TURRET_MOUNT"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337834,7 +339635,15 @@
    "string_id": "v_curtain",
    "name": "curtain",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OPENABLE",
+    "OPENCLOSE_INSIDE",
+    "OPAQUE",
+    "CURTAIN",
+    "MULTISQUARE",
+    "NEEDS_WINDOW",
+    "SIMPLE_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337858,7 +339667,10 @@
    "string_id": "veh_binoculars",
    "name": "binoculars",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENHANCED_VISION",
+    "SIMPLE_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337882,7 +339694,10 @@
    "string_id": "veh_forge",
    "name": "mounted electric forge",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337906,7 +339721,10 @@
    "string_id": "veh_kiln",
    "name": "mounted electric kiln",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337930,7 +339748,10 @@
    "string_id": "veh_oil_press_electric",
    "name": "mounted electric oil press",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "CARGO"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337954,7 +339775,12 @@
    "string_id": "veh_table",
    "name": "table",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FLAT_SURF",
+    "WORKBENCH"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -337978,7 +339804,11 @@
    "string_id": "veh_table_foldable",
    "name": "flat-packable table",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FLAT_SURF"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338002,7 +339832,12 @@
    "string_id": "veh_table_wood",
    "name": "wood table",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FLAT_SURF",
+    "WORKBENCH"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338026,7 +339861,12 @@
    "string_id": "veh_tools_kitchen",
    "name": "veh_tools_kitchen",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FLAT_SURF",
+    "VEH_TOOLS"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338050,7 +339890,12 @@
    "string_id": "veh_tools_workshop",
    "name": "veh_tools_workshop",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "FLAT_SURF",
+    "VEH_TOOLS"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338074,7 +339919,11 @@
    "string_id": "vehicle_alarm",
    "name": "security system",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ON_CONTROLS",
+    "SECURITY",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338098,7 +339947,11 @@
    "string_id": "vehicle_clock",
    "name": "makeshift clock",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WATCH",
+    "ALARMCLOCK",
+    "SIMPLE_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338122,7 +339975,11 @@
    "string_id": "vehicle_scoop",
    "name": "scoop",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "SCOOP",
+    "CARGO",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338146,7 +340003,13 @@
    "string_id": "washing_machine",
    "name": "washing machine",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "OBSTACLE",
+    "WASHING_MACHINE",
+    "COVERED",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338218,7 +340081,10 @@
    "string_id": "water_wheel",
    "name": "water wheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WATER_WHEEL",
+    "OBSTACLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338242,7 +340108,12 @@
    "string_id": "wheel",
    "name": "wheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "UNSTABLE_WHEEL",
+    "NEEDS_JACKING",
+    "NEEDS_WHEEL_MOUNT_MEDIUM"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338266,7 +340137,11 @@
    "string_id": "wheel_10",
    "name": "large casters",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "NEEDS_JACKING",
+    "STABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338290,7 +340165,12 @@
    "string_id": "wheel_armor",
    "name": "armored wheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "UNSTABLE_WHEEL",
+    "NEEDS_JACKING",
+    "NEEDS_WHEEL_MOUNT_HEAVY"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338314,7 +340194,13 @@
    "string_id": "wheel_barrow",
    "name": "wheelbarrow wheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "NEEDS_JACKING",
+    "STABLE",
+    "STEERABLE",
+    "NEEDS_WHEEL_MOUNT_LIGHT"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338338,7 +340224,12 @@
    "string_id": "wheel_bicycle",
    "name": "bicycle wheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "UNSTABLE_WHEEL",
+    "NEEDS_JACKING",
+    "NEEDS_WHEEL_MOUNT_LIGHT"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338362,7 +340253,12 @@
    "string_id": "wheel_bicycle_or",
    "name": "off-road bicycle wheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "UNSTABLE_WHEEL",
+    "NEEDS_JACKING",
+    "NEEDS_WHEEL_MOUNT_LIGHT"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338386,7 +340282,11 @@
    "string_id": "wheel_caster",
    "name": "small casters",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "NEEDS_JACKING",
+    "STABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338410,7 +340310,11 @@
    "string_id": "wheel_caster_large",
    "name": "medium casters",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "NEEDS_JACKING",
+    "STABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338434,7 +340338,12 @@
    "string_id": "wheel_motorbike",
    "name": "motorbike wheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "UNSTABLE_WHEEL",
+    "NEEDS_JACKING",
+    "NEEDS_WHEEL_MOUNT_LIGHT"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338458,7 +340367,12 @@
    "string_id": "wheel_motorbike_or",
    "name": "off-road motorbike wheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "UNSTABLE_WHEEL",
+    "NEEDS_JACKING",
+    "NEEDS_WHEEL_MOUNT_LIGHT"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338482,7 +340396,11 @@
    "string_id": "wheel_mount_concrete_mix",
    "name": "concrete mixer wheel mounts",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL_MOUNT_CONCRETE_MIX",
+    "NEEDS_JACKING",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338506,7 +340424,10 @@
    "string_id": "wheel_mount_heavy",
    "name": "heavy wheel hub assembly",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL_MOUNT_HEAVY",
+    "NEEDS_JACKING"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338530,7 +340451,11 @@
    "string_id": "wheel_mount_heavy_steerable",
    "name": "heavy wheel hub assembly (steerable)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL_MOUNT_HEAVY",
+    "NEEDS_JACKING",
+    "STEERABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338554,7 +340479,10 @@
    "string_id": "wheel_mount_light",
    "name": "light wheel mount",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL_MOUNT_LIGHT",
+    "NEEDS_JACKING"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338578,7 +340506,11 @@
    "string_id": "wheel_mount_light_steerable",
    "name": "light wheel mount (steerable)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL_MOUNT_LIGHT",
+    "NEEDS_JACKING",
+    "STEERABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338602,7 +340534,10 @@
    "string_id": "wheel_mount_medium",
    "name": "wheel hub assembly",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL_MOUNT_MEDIUM",
+    "NEEDS_JACKING"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338626,7 +340561,11 @@
    "string_id": "wheel_mount_medium_steerable",
    "name": "wheel hub assembly (steerable)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL_MOUNT_MEDIUM",
+    "NEEDS_JACKING",
+    "STEERABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338650,7 +340589,9 @@
    "string_id": "wheel_mount_skateboard",
    "name": "skateboard trucks",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL_MOUNT_SKATEBOARD"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338674,7 +340615,10 @@
    "string_id": "wheel_mount_wood",
    "name": "wooden wheel mount",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL_MOUNT_LIGHT",
+    "NEEDS_JACKING"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338698,7 +340642,11 @@
    "string_id": "wheel_mount_wood_steerable",
    "name": "wooden wheel mount (steerable)",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL_MOUNT_LIGHT",
+    "NEEDS_JACKING",
+    "STEERABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338722,7 +340670,12 @@
    "string_id": "wheel_set_concrete_mix",
    "name": "concrete mixer wheels",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "UNSTABLE_WHEEL",
+    "NEEDS_WHEEL_MOUNT_CONCRETE_MIX",
+    "NO_INSTALL_HIDDEN"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338746,7 +340699,12 @@
    "string_id": "wheel_skateboard",
    "name": "skateboard wheels",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "NEEDS_WHEEL_MOUNT_SKATEBOARD",
+    "STABLE",
+    "STEERABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338770,7 +340728,12 @@
    "string_id": "wheel_slick",
    "name": "racing slick",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "UNSTABLE_WHEEL",
+    "NEEDS_JACKING",
+    "NEEDS_WHEEL_MOUNT_MEDIUM"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338794,7 +340757,11 @@
    "string_id": "wheel_small",
    "name": "small wheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "UNSTABLE_WHEEL",
+    "NEEDS_WHEEL_MOUNT_LIGHT"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338818,7 +340785,12 @@
    "string_id": "wheel_tricycle",
    "name": "tricycle wheels",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "STABLE",
+    "STEERABLE",
+    "WHEEL",
+    "NEEDS_JACKING"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338842,7 +340814,13 @@
    "string_id": "wheel_unicycle",
    "name": "unicycle wheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "NEEDS_JACKING",
+    "STABLE",
+    "STEERABLE",
+    "NEEDS_WHEEL_MOUNT_LIGHT"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338866,7 +340844,13 @@
    "string_id": "wheel_wheelchair",
    "name": "wheelchair wheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "NEEDS_JACKING",
+    "STABLE",
+    "STEERABLE",
+    "NEEDS_WHEEL_MOUNT_LIGHT"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338890,7 +340874,12 @@
    "string_id": "wheel_wide",
    "name": "wide wheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "UNSTABLE_WHEEL",
+    "NEEDS_JACKING",
+    "NEEDS_WHEEL_MOUNT_MEDIUM"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338914,7 +340903,12 @@
    "string_id": "wheel_wide_or",
    "name": "off-road wide wheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "UNSTABLE_WHEEL",
+    "NEEDS_JACKING",
+    "NEEDS_WHEEL_MOUNT_MEDIUM"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338938,7 +340932,12 @@
    "string_id": "wheel_wood",
    "name": "wooden cart wheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "UNSTABLE_WHEEL",
+    "NEEDS_JACKING",
+    "NEEDS_WHEEL_MOUNT_LIGHT"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338962,7 +340961,12 @@
    "string_id": "wheel_wood_b",
    "name": "banded wooden cart wheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WHEEL",
+    "UNSTABLE_WHEEL",
+    "NEEDS_JACKING",
+    "NEEDS_WHEEL_MOUNT_LIGHT"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -338986,7 +340990,10 @@
    "string_id": "wide_headlight",
    "name": "wide angle headlight",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WIDE_CONE_LIGHT",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -339010,7 +341017,10 @@
    "string_id": "wide_headlight_reinforced",
    "name": "reinforced wide-angle headlight",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WIDE_CONE_LIGHT",
+    "ENABLED_DRAINS_EPOWER"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -339034,7 +341044,9 @@
    "string_id": "wind_turbine",
    "name": "wind turbine",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WIND_TURBINE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -339058,7 +341070,11 @@
    "string_id": "windshield",
    "name": "windshield",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WINDSHIELD",
+    "OBSTACLE",
+    "WINDOW"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -339082,7 +341098,11 @@
    "string_id": "wing_mirror",
    "name": "wing mirror",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "VISION",
+    "PROTRUSION",
+    "UNMOUNT_ON_DAMAGE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -339106,7 +341126,13 @@
    "string_id": "wood box",
    "name": "wood box",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "BOARDABLE",
+    "COVERED",
+    "LOCKABLE_CARGO",
+    "CARGO_PASSABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -339130,7 +341156,12 @@
    "string_id": "woodboard",
    "name": "wooden board",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "NO_ROOF_NEEDED",
+    "OPAQUE",
+    "FULL_BOARD"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -339154,7 +341185,10 @@
    "string_id": "wooden_aisle",
    "name": "wooden aisle",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "AISLE",
+    "BOARDABLE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -339178,7 +341212,11 @@
    "string_id": "woodhalfboard",
    "name": "wooden quarterpanel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "NO_ROOF_NEEDED",
+    "HALF_BOARD"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -339202,7 +341240,12 @@
    "string_id": "workbench",
    "name": "workbench",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "BOARDABLE",
+    "FLAT_SURF",
+    "WORKBENCH"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -339226,7 +341269,14 @@
    "string_id": "workbench_with_recharger",
    "name": "workbench with battery recharger",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "CARGO",
+    "MOUNTABLE",
+    "FLAT_SURF",
+    "WORKBENCH",
+    "ENABLED_DRAINS_EPOWER",
+    "RECHARGE"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -339250,7 +341300,9 @@
    "string_id": "xl_pressure_tank",
    "name": "XL pressurized tank",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "GASTANK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -339274,7 +341326,11 @@
    "string_id": "xl_water_wheel",
    "name": "large water wheel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WATER_WHEEL",
+    "OBSTACLE",
+    "EXTRA_DRAG"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -339298,7 +341354,10 @@
    "string_id": "xl_wind_turbine",
    "name": "large wind turbine",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "WIND_TURBINE",
+    "EXTRA_DRAG"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -339322,7 +341381,10 @@
    "string_id": "xlframe",
    "name": "extra light frame",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "MOUNTABLE",
+    "INITIAL_PART"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -339346,7 +341408,11 @@
    "string_id": "xlhalfboard",
    "name": "extra light quarterpanel",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "OBSTACLE",
+    "NO_ROOF_NEEDED",
+    "HALF_BOARD"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -339370,7 +341436,18 @@
    "string_id": "yoke_harness",
    "name": "yoke and harness",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "BOARDABLE",
+    "E_STARTS_INSTANTLY",
+    "ANIMAL_CTRL",
+    "HARNESS_any",
+    "STEERABLE",
+    "UNMOUNT_ON_DAMAGE",
+    "UNSTABLE_WHEEL",
+    "WHEEL",
+    "HUGE_OK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,
@@ -339394,7 +341471,18 @@
    "string_id": "yoke_harness_heavyduty",
    "name": "reinforced yoke and harness",
    "kind": 6,
-   "flags": [],
+   "flags": [
+    "ENGINE",
+    "BOARDABLE",
+    "E_STARTS_INSTANTLY",
+    "ANIMAL_CTRL",
+    "HARNESS_any",
+    "STEERABLE",
+    "UNMOUNT_ON_DAMAGE",
+    "UNSTABLE_WHEEL",
+    "WHEEL",
+    "HUGE_OK"
+   ],
    "hot_flags": 0,
    "move_cost": null,
    "hp": null,

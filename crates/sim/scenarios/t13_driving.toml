@@ -1,0 +1,92 @@
+# T13 — driving (plan §6 T13; behaviour proved by the S9
+# gate, crates/sim/tests/driving_gate.rs). In-process:
+# assert_in_vehicle / assert_vehicle_motion read sim-internal
+# state that is never on the wire, so they are refused by name
+# in process mode (the process twin, t13_driving_process.toml,
+# asserts wire-visible facts only).
+#
+# Scene: driving_yard — car id 1 at origin (7,6,0), face 0
+# (east). Player spawns (5,6,0).
+#
+# Motion arithmetic (rules.rs S9: velocity chases cruise by
+# 400/s; tiles per second = velocity / 400, of_turn budget
+# exact in f64):
+# - '^' press: that flush's tick has cruise 0 -> no motion.
+# - 'k' #1: cruise 400; velocity 0 -> 400; 400/400 = 1 tile
+#   east. Origin (8,6), player rides the seat mount (0,0) to
+#   (8,6).
+# - 'k' #2: cruise 800; velocity 400 -> 800; 2 tiles. Origin
+#   (10,6), player (10,6).
+# - 'k' #3: cruise 1200; velocity 800 -> 1200; 3 tiles.
+#   Origin (13,6), player (13,6). Total +6 east over the
+#   three throttle presses.
+# - 'l' (steer): turn_dir 0 -> 15 deg, cruise unchanged
+#   (1200); the flush still rolls 3 tiles along the 15-degree
+#   tileray, whose one-step delta precalc(15, [1,0,0]) is
+#   (1,0) — so the car advances 3 more east tiles to origin
+#   (16,6) AND face_deg becomes 15.0 (face follows turn_dir
+#   on displacement). Player rides to (16,6).
+# - '.' waits at cruise 1200 roll 3 tiles each: (19,6),
+#   (22,6) — the car keeps its 15-degree facing.
+# - 'j' x3 (brake): cruise 1200 -> 800 -> 400 -> 0. The
+#   flushes roll 2, 1, then (velocity chases 0: 400 -> 0) 0
+#   tiles: origins (24,6), (25,6), (25,6). Then '.' waits:
+#   velocity is 0, the car is stopped at (25,6).
+# - '^' releases the controls; 'h' steps west off the seat
+#   tile onto the frame tile (24,6) — still the same vehicle,
+#   still boarded; 'h' again steps west onto pavement (23,6)
+#   and unboards.
+scene = "driving_yard"
+name = "T13 driving: board, control, throttle, steer, brake, release, exit"
+
+steps = [
+  { do = "key", key = "l" },
+  { assert_in_vehicle = { vehicle = 1, controlling = false } },
+  { assert_player = [6, 6, 0] },
+  { do = "key", key = "l" },
+  { assert_in_vehicle = { vehicle = 1, controlling = false } },
+  { assert_player = [7, 6, 0] },
+  { do = "key", key = "^" },
+  { assert_in_vehicle = { vehicle = 1, controlling = true } },
+  { assert_vehicle_motion = { vehicle = 1, velocity = 0, cruise = 0, engine_on = true } },
+  { do = "key", key = "k" },
+  { assert_vehicle_motion = { vehicle = 1, velocity = 400, cruise = 400 } },
+  { assert_vehicle_part = { vehicle = 1, part = "frame", mount = [0, 0, 0], pos = [8, 6, 0] } },
+  { assert_player = [8, 6, 0] },
+  { do = "key", key = "k" },
+  { assert_vehicle_motion = { vehicle = 1, velocity = 800, cruise = 800 } },
+  { assert_player = [10, 6, 0] },
+  { do = "key", key = "k" },
+  { assert_vehicle_motion = { vehicle = 1, velocity = 1200, cruise = 1200 } },
+  { assert_vehicle_part = { vehicle = 1, part = "frame", mount = [0, 0, 0], pos = [13, 6, 0] } },
+  { assert_player = [13, 6, 0] },
+  { do = "key", key = "l" },
+  { assert_vehicle_face = { vehicle = 1, face_deg = 15.0 } },
+  { assert_vehicle_motion = { vehicle = 1, velocity = 1200, cruise = 1200 } },
+  { assert_player = [16, 6, 0] },
+  { do = "key", key = "." },
+  { assert_player = [19, 6, 0] },
+  { do = "key", key = "." },
+  { assert_player = [22, 6, 0] },
+  { do = "key", key = "j" },
+  { assert_vehicle_motion = { vehicle = 1, velocity = 800, cruise = 800 } },
+  { assert_player = [24, 6, 0] },
+  { do = "key", key = "j" },
+  { assert_vehicle_motion = { vehicle = 1, velocity = 400, cruise = 400 } },
+  { assert_player = [25, 6, 0] },
+  { do = "key", key = "j" },
+  { assert_vehicle_motion = { vehicle = 1, velocity = 0, cruise = 0 } },
+  { do = "key", key = "." },
+  { assert_vehicle_motion = { vehicle = 1, velocity = 0, cruise = 0 } },
+  { assert_vehicle_part = { vehicle = 1, part = "frame", mount = [0, 0, 0], pos = [25, 6, 0] } },
+  { assert_player = [25, 6, 0] },
+  { do = "key", key = "^" },
+  { assert_in_vehicle = { vehicle = 1, controlling = false } },
+  { do = "key", key = "h" },
+  { assert_in_vehicle = { vehicle = 1, controlling = false } },
+  { assert_player = [24, 6, 0] },
+  { do = "key", key = "h" },
+  { assert_in_vehicle = { controlling = false } },
+  { assert_player = [23, 6, 0] },
+  { assert_mirror = true },
+]
