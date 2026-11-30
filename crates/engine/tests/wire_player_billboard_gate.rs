@@ -109,7 +109,7 @@ fn player_and_enemy_convert_through_the_one_wire_conversion() {
     // The wire scene carries the same entities, and seats a
     // billboard scene over an atlas.
     let defs = reg.tiledefs().clone();
-    let wire = WireScene::from_wire(&defs, &snap, &palette_resolver(&defs));
+    let wire = WireScene::from_wire(&defs, &snap, &palette_resolver(&defs), None);
     assert_eq!(wire.entities.len(), entities.len());
     let scene = wire
         .billboard_scene(fixture_atlas())
@@ -270,7 +270,7 @@ fn wire_capture_shows_player_and_enemy_sprites() {
     let Some(atlas) = real_atlas() else { return };
     let (reg, snap) = build();
     let defs = reg.tiledefs().clone();
-    let wire = WireScene::from_wire(&defs, &snap, &palette_resolver(&defs));
+    let wire = WireScene::from_wire(&defs, &snap, &palette_resolver(&defs), None);
     let out = std::env::temp_dir().join(format!(
         "wire-player-billboard-gate-{}.png",
         std::process::id()

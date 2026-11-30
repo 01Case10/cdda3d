@@ -287,7 +287,7 @@ fn levels_span(snap: &SnapshotT, min_z: i32) -> i32 {
 #[test]
 fn street_block_wire_capture_shows_resolver_colours() {
     let (defs, snap) = street_block_wire();
-    let scene = WireScene::from_wire(&defs, &snap, &palette_resolver(&defs));
+    let scene = WireScene::from_wire(&defs, &snap, &palette_resolver(&defs), None);
     let out = std::env::temp_dir().join(format!(
         "cdda-wire-standing-gate-{}.png",
         std::process::id()

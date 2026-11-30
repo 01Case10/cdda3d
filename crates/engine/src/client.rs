@@ -195,17 +195,18 @@ impl LiveWorld {
     /// seat Phase 10 sky + GI from the wire data itself.
     pub fn wire_scene(&self) -> Option<WireScene> {
         let (defs, snap) = (self.defs.as_ref()?, self.snapshot.as_ref()?);
-        let scene = WireScene::from_wire(defs, snap, &crate::wire::palette_resolver(defs));
+        // from_wire seats the prop/tree scenes itself when
+        // the session's model table is present (2026-11-30);
+        // without a table the scene stays coarse, as the
+        // connect-time log already announces.
+        let scene = WireScene::from_wire(
+            defs,
+            snap,
+            &crate::wire::palette_resolver(defs),
+            self.props_table.as_deref(),
+        );
         let lighting = crate::frame::LightingScene::from_snapshot(snap, scene.min_game_z);
-        let scene = scene.with_companions(self.environment(), Some(lighting));
-        match &self.props_table {
-            Some(table) => Some(
-                scene
-                    .with_props(crate::wire::prop_scene_for_wire(defs, snap, table))
-                    .with_trees(crate::wire::tree_scene_for_wire(defs, snap, table)),
-            ),
-            None => Some(scene),
-        }
+        Some(scene.with_companions(self.environment(), Some(lighting)))
     }
 
     /// Capture args rendering the live world to `out`: the

@@ -55,6 +55,7 @@ fn city_world() -> VoxelWorld {
         &defs,
         &snap,
         &engine::wire::palette_resolver(&defs),
+        None,
     );
     engine::rt::world_from_wire(&[0, 1, 2], &wire, None)
 }
