@@ -1983,6 +1983,57 @@ mod app_wiring_tests {
         );
     }
 
+    /// Lane M1 (2026-11-30): the NEW menus' keys route like
+    /// every other menu's — while any of them is open
+    /// (UiInput), the routing is mode-based, so `P` (message
+    /// log), `g`/`d`/`D` (selectors), Enter (selector
+    /// confirm) and Space (selector mark) all forward to the
+    /// sim, and Q/E never reach the camera. In MapInput the
+    /// openers forward too (`P`, `g`, `d`, `D`).
+    /// Known limitation, NOT changed by M1: in MapInput the
+    /// window keeps E as camera yaw (the pre-existing
+    /// settlement pinned by
+    /// `live_key_routing_forwards_the_game_keys`), so the
+    /// sim's `e` examine prompt cannot be armed from the
+    /// live window's E key — it is reachable in-process and
+    /// over the socket. Flagged in the M1 report.
+    #[test]
+    fn live_key_routing_covers_the_m1_menus() {
+        use ui_share::input::KEY_ENTER;
+        let ui = proto::UiMode::UiInput;
+        for (code, ch) in [
+            (KeyCode::KeyP, 'P'),
+            (KeyCode::KeyG, 'g'),
+            (KeyCode::KeyD, 'd'),
+            (KeyCode::KeyD, 'D'),
+            (KeyCode::Space, ' '),
+        ] {
+            assert_eq!(
+                live_key_action(ui, code, Some(ch)),
+                LiveKeyAction::Forward(ch as i32),
+                "in a menu, {ch:?} belongs to the sim"
+            );
+        }
+        assert_eq!(
+            live_key_action(ui, KeyCode::Enter, None),
+            LiveKeyAction::Forward(KEY_ENTER),
+            "Enter confirms a selector in a menu"
+        );
+        assert_eq!(
+            live_key_action(ui, KeyCode::KeyE, Some('e')),
+            LiveKeyAction::Forward('e' as i32),
+            "in a menu, e is the sim's, never camera yaw"
+        );
+        let map = proto::UiMode::MapInput;
+        for (code, ch) in [(KeyCode::KeyP, 'P'), (KeyCode::KeyG, 'g'), (KeyCode::KeyD, 'd')] {
+            assert_eq!(
+                live_key_action(map, code, Some(ch)),
+                LiveKeyAction::Forward(ch as i32),
+                "on the map, {ch:?} forwards to open its menu"
+            );
+        }
+    }
+
     /// Regression (input round 2, defect 1 half): the
     /// character for a printable key comes from the LOGICAL
     /// key, with text only as a fallback — round 1 read

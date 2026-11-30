@@ -42,6 +42,16 @@
 //! entry state only (scene `ui_start` key / sim-server
 //! `--ui-start`): it is NOT on Esc-from-Gameplay (T2 pins Esc
 //! semantics), and its entries are display-only.
+//!
+//! Lane M1 states (missing-menus plan, 2026-11-30):
+//! MessageLog (`P`), Examine (`e` + direction), Pickup (`g`),
+//! Drop (`d`), DropAdjacent (`D`) — geometry verdicts per
+//! state are recorded at `publish`'s terrain-rect rule.
+//! MessageLog is the first consumer of the reusable
+//! scrollable-text path (`scroll_up` + `render_messages`);
+//! Pickup/Drop are selector menus whose Enter confirmation
+//! is executed by the WORLD (rules.rs `confirm_selector`) —
+//! this state machine only tracks cursor + marks.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -54,7 +64,7 @@ use ui_share::synthetic::synthetic_terrain_rect;
 use ui_share::TerrainRect;
 
 pub use ui_share::input::{
-    KEY_DOWN, KEY_ESCAPE, KEY_LEFT, KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_RIGHT, KEY_UP,
+    KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_LEFT, KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_RIGHT, KEY_UP,
 };
 
 /// The bundled font file's bytes (see module docs for the
@@ -408,6 +418,21 @@ pub enum UiState {
     Crafting,
     LookAround,
     MainMenu,
+    /// Message log (`P`): full-frame scrollable text over the
+    /// world's message list (Lane M1).
+    MessageLog,
+    /// Examine (`e` + direction): sidebar info panel over the
+    /// still-visible terrain, LookAround geometry (Lane M1).
+    Examine,
+    /// Pickup selector (`g`): the item stack(s) on the
+    /// player's tile (Lane M1).
+    Pickup,
+    /// Drop selector (`d`): the carried list, drops onto the
+    /// player's own tile (Lane M1).
+    Drop,
+    /// Drop-to-adjacent selector (`D`): the carried list,
+    /// then a direction prompt (Lane M1).
+    DropAdjacent,
 }
 
 impl UiState {
@@ -426,6 +451,11 @@ impl UiState {
             "crafting" => Some(UiState::Crafting),
             "look" | "lookaround" | "look_around" => Some(UiState::LookAround),
             "main-menu" | "main_menu" | "menu" => Some(UiState::MainMenu),
+            "messages" | "message-log" | "message_log" | "log" => Some(UiState::MessageLog),
+            "examine" => Some(UiState::Examine),
+            "pickup" => Some(UiState::Pickup),
+            "drop" => Some(UiState::Drop),
+            "drop_adjacent" | "drop-adjacent" | "dropadjacent" => Some(UiState::DropAdjacent),
             _ => None,
         }
     }
@@ -437,7 +467,19 @@ impl UiState {
             UiState::Crafting => "crafting",
             UiState::LookAround => "look",
             UiState::MainMenu => "main-menu",
+            UiState::MessageLog => "messages",
+            UiState::Examine => "examine",
+            UiState::Pickup => "pickup",
+            UiState::Drop => "drop",
+            UiState::DropAdjacent => "drop_adjacent",
         }
+    }
+
+    /// True for the Lane M1 selector states (Pickup / Drop /
+    /// DropAdjacent): cursor + mark list states whose Enter
+    /// confirmation the world executes.
+    pub fn is_selector(&self) -> bool {
+        matches!(self, UiState::Pickup | UiState::Drop | UiState::DropAdjacent)
     }
 }
 
@@ -467,6 +509,16 @@ pub struct UiView {
     /// Look-around tile description lines (world-built; only
     /// read in the LookAround state).
     pub look_lines: Vec<String>,
+    /// Item stacks on the player's own tile as (display name,
+    /// count) — the Pickup selector's rows (Lane M1). The
+    /// sim's ground model is the wire's lossy pile (top item
+    /// + count), so this holds at most one stack; the menu
+    /// lists it honestly rather than inventing a per-item
+    /// ground list (missing-menus plan §4, Lane M1.3).
+    pub ground_items: Vec<(String, u16)>,
+    /// Examine tile description lines (world-built for the
+    /// examined tile; only read in the Examine state).
+    pub examine_lines: Vec<String>,
 }
 
 /// Layout numbers shared by the renderer and the click
@@ -522,6 +574,18 @@ pub struct Ui {
     cursor: usize,
     /// Look-around cursor tile (absolute world pos).
     look_cursor: [i32; 3],
+    /// Selector marks (Lane M1: Pickup / Drop / DropAdjacent),
+    /// parallel to the state's list rows. CDDA's PICKUP
+    /// context marks/unmarks rows (Right/Left) and confirms
+    /// the marked set; the sim also toggles with Space.
+    marked: Vec<bool>,
+    /// MessageLog scroll: lines scrolled UP from the newest
+    /// page (0 = the latest messages fill the view). The
+    /// reusable scrollable-text state (Lane M1).
+    scroll_up: usize,
+    /// The tile the Examine panel describes (absolute world
+    /// pos), chosen by the direction prompt in rules.rs.
+    examine_pos: [i32; 3],
     pixels: Vec<u8>,
 }
 
@@ -561,6 +625,9 @@ impl Ui {
             font,
             cursor: 0,
             look_cursor: [0, 0, 0],
+            marked: Vec::new(),
+            scroll_up: 0,
+            examine_pos: [0, 0, 0],
             pixels: Vec::new(),
         }
     }
@@ -606,9 +673,76 @@ impl Ui {
     pub fn open(&mut self, state: UiState, player_pos: Option<[i32; 3]>) {
         self.state = state;
         self.cursor = 0;
+        self.marked.clear();
+        self.scroll_up = 0;
         if state == UiState::LookAround {
             self.look_cursor = player_pos.unwrap_or([0, 0, 0]);
         }
+    }
+
+    /// Enter the Examine state describing `pos` (Lane M1: the
+    /// direction prompt in rules.rs resolved the tile).
+    pub fn open_examine(&mut self, pos: [i32; 3]) {
+        self.open(UiState::Examine, None);
+        self.examine_pos = pos;
+    }
+
+    /// The tile the Examine panel describes.
+    pub fn examine_pos(&self) -> [i32; 3] {
+        self.examine_pos
+    }
+
+    /// The selector's chosen row indices (Lane M1): the
+    /// marked rows when any row is marked, else the cursor
+    /// row alone; empty when the list is empty. The world
+    /// executes exactly these on Enter.
+    pub fn selection(&self, len: usize) -> Vec<usize> {
+        if len == 0 {
+            return Vec::new();
+        }
+        let marked: Vec<usize> = self
+            .marked
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| **m)
+            .map(|(i, _)| i)
+            .filter(|i| *i < len)
+            .collect();
+        if !marked.is_empty() {
+            return marked;
+        }
+        if self.cursor < len {
+            vec![self.cursor]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Whether row `i` is marked (selector rendering).
+    pub fn is_marked(&self, i: usize) -> bool {
+        self.marked.get(i).copied().unwrap_or(false)
+    }
+
+    /// Keep the mark list parallel to a list of `len` rows.
+    fn sync_marks(&mut self, len: usize) {
+        if self.marked.len() != len {
+            self.marked.resize(len, false);
+        }
+    }
+
+    /// Mark/unmark/toggle a selector row. Returns true when
+    /// the mark actually changed (a frame must publish).
+    fn set_mark(&mut self, idx: usize, len: usize, value: Option<bool>) -> bool {
+        if idx >= len {
+            return false;
+        }
+        self.sync_marks(len);
+        let next = value.unwrap_or(!self.marked[idx]);
+        if next == self.marked[idx] {
+            return false;
+        }
+        self.marked[idx] = next;
+        true
     }
 
     /// Force the state (entry-state selection: scene `ui_start`
@@ -622,8 +756,32 @@ impl Ui {
             UiState::Inventory => view.carried.len(),
             UiState::Crafting => RECIPES.len(),
             UiState::MainMenu => MENU_ENTRIES.len(),
+            UiState::Pickup => view.ground_items.len(),
+            UiState::Drop | UiState::DropAdjacent => view.carried.len(),
             _ => 0,
         }
+    }
+
+    /// Visible content rows of a full-frame text panel (the
+    /// scrollable-text page size): rows below the title, above
+    /// the footer line.
+    fn text_page_rows(&self) -> usize {
+        let layout = self.layout();
+        layout.rows.saturating_sub(5).max(1)
+    }
+
+    /// Scroll the MessageLog by `delta` lines (positive =
+    /// toward OLDER lines, the scroll-up direction). Clamps
+    /// at both ends; returns true when the offset moved.
+    fn scroll_log(&mut self, view: &UiView, delta: i32) -> bool {
+        let page = self.text_page_rows();
+        let max_up = view.messages.len().saturating_sub(page);
+        let next = (self.scroll_up as i32 + delta).clamp(0, max_up as i32) as usize;
+        if next == self.scroll_up {
+            return false;
+        }
+        self.scroll_up = next;
+        true
     }
 
     /// Handle one Key press while in a UiInput state. Returns
@@ -636,6 +794,11 @@ impl Ui {
         view: &UiView,
         look_bounds: ([i32; 3], [i32; 3]),
     ) -> bool {
+        // The message log has its own key set (scrolling, not
+        // a list cursor) — Lane M1's scrollable-text path.
+        if self.state == UiState::MessageLog {
+            return self.apply_log_key(key_code, view);
+        }
         let len = self.list_len(view);
         match key_code {
             k if k == KEY_ESCAPE => {
@@ -663,8 +826,15 @@ impl Ui {
                 };
             }
             k if k == KEY_LEFT => {
+                // Selector states (Lane M1): CDDA's PICKUP
+                // context binds Left = unmark the selected
+                // item, Right = mark it — the arrows mark,
+                // they do not move the cursor there.
                 return if self.state == UiState::LookAround {
                     self.move_look(-1, 0, look_bounds)
+                } else if self.state.is_selector() {
+                    let cur = self.cursor;
+                    self.set_mark(cur, len, Some(false))
                 } else {
                     self.move_cursor(-1, len)
                 };
@@ -672,10 +842,19 @@ impl Ui {
             k if k == KEY_RIGHT => {
                 return if self.state == UiState::LookAround {
                     self.move_look(1, 0, look_bounds)
+                } else if self.state.is_selector() {
+                    let cur = self.cursor;
+                    self.set_mark(cur, len, Some(true))
                 } else {
                     self.move_cursor(1, len)
                 };
             }
+            // Enter confirms a selector — but confirmation
+            // EXECUTES world rules, so it is intercepted by
+            // the world (rules.rs `confirm_selector`) before
+            // this state machine ever sees it. A bare Ui
+            // treats Enter as a no-op.
+            k if k == KEY_ENTER => return false,
             k if k == KEY_PAGE_UP => return self.move_cursor(-10, len),
             k if k == KEY_PAGE_DOWN => return self.move_cursor(10, len),
             _ => {}
@@ -690,6 +869,13 @@ impl Ui {
             'q' if self.state != UiState::MainMenu => {
                 self.state = UiState::Gameplay;
                 true
+            }
+            // Space toggles the mark on the cursor row in a
+            // selector state (Lane M1; CDDA's PICKUP context
+            // marks with Right, toggles are the same idea).
+            ' ' if self.state.is_selector() => {
+                let cur = self.cursor;
+                self.set_mark(cur, len, None)
             }
             // Cursor keys follow the world keymap settlement
             // (S6): `s`/`d` are smash/drop in MapInput, so the
@@ -710,6 +896,57 @@ impl Ui {
                     _ => return false,
                 };
                 self.move_look(dx, dy, look_bounds)
+            }
+            _ => false,
+        }
+    }
+
+    /// MessageLog keys (Lane M1): the scrollable-text key set
+    /// — arrows / vi-keys scroll by a line, PgUp/PgDn by a
+    /// page, Home/End jump to the oldest/newest end, Esc/`q`
+    /// back out (messages.cpp's dialog registers UP / DOWN /
+    /// PAGE_UP / PAGE_DOWN / QUIT in its MESSAGE_LOG context).
+    /// Returns true when anything visible changed.
+    fn apply_log_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        let page = self.text_page_rows() as i32;
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return true;
+            }
+            k if k == KEY_UP => return self.scroll_log(view, 1),
+            k if k == KEY_DOWN => return self.scroll_log(view, -1),
+            k if k == KEY_PAGE_UP => return self.scroll_log(view, page),
+            k if k == KEY_PAGE_DOWN => return self.scroll_log(view, -page),
+            _ => {}
+        }
+        let Some(ch) = char::from_u32(key_code as u32) else {
+            return false;
+        };
+        match ch {
+            'q' => {
+                self.state = UiState::Gameplay;
+                true
+            }
+            'k' | 'w' => self.scroll_log(view, 1),
+            'j' => self.scroll_log(view, -1),
+            'g' => {
+                // Jump to the oldest end (vi convention).
+                let max_up = view.messages.len().saturating_sub(self.text_page_rows());
+                if self.scroll_up == max_up {
+                    false
+                } else {
+                    self.scroll_up = max_up;
+                    true
+                }
+            }
+            'G' => {
+                if self.scroll_up == 0 {
+                    false
+                } else {
+                    self.scroll_up = 0;
+                    true
+                }
             }
             _ => false,
         }
@@ -757,6 +994,13 @@ impl Ui {
     ///   selects nothing.
     /// - MainMenu (`render_menu`): entries start at
     ///   `menu_box` + (2, 4) and end at the box's right border.
+    /// - Pickup / Drop / DropAdjacent (`render_selector`,
+    ///   Lane M1): rows start at `list_top_row` over the
+    ///   carried / ground list, like Inventory.
+    /// - MessageLog / Examine: no clickable rows (their
+    ///   `list_len` is 0) — a click changes nothing; the log's
+    ///   mouse parity is the wheel (`apply_wheel`), and the
+    ///   examine panel is read-only text.
     /// Clicking only ever SELECTS (moves the list cursor);
     /// the menus have no activation semantics, so a click
     /// never confirms anything.
@@ -803,8 +1047,24 @@ impl Ui {
     /// Wheel scroll while in UiInput: move the list cursor by
     /// the wheel delta (lines).
     pub fn apply_wheel(&mut self, delta: i32, view: &UiView) -> bool {
+        if delta == 0 {
+            return false;
+        }
+        // MessageLog (Lane M1): the wheel scrolls the text —
+        // the established convention (+1 = selection DOWN,
+        // toward newer content) moves the view toward the
+        // newest lines, i.e. scroll_up decreases.
+        if self.state == UiState::MessageLog {
+            return self.scroll_log(view, -delta);
+        }
+        // Examine is a read-only panel with no list and no
+        // scroll model (its lines fit the sidebar panel);
+        // LookAround's wheel belongs to the world cursor.
+        if matches!(self.state, UiState::LookAround | UiState::Examine) {
+            return false;
+        }
         let len = self.list_len(view);
-        if delta == 0 || len == 0 || self.state == UiState::LookAround {
+        if len == 0 {
             return false;
         }
         self.move_cursor(delta, len)
@@ -881,8 +1141,27 @@ impl Ui {
         //   (crafting_gui.cpp) — a full-screen takeover.
         // - MainMenu: none. main_menu is the entry screen;
         //   there is no game/map behind it (main_menu.cpp).
+        // - MessageLog (Lane M1): none. Messages::dialog
+        //   (messages.cpp dialog::init) is TERMY tall and
+        //   spans the width BETWEEN the side panels — a
+        //   near-full-screen takeover of the map area, not a
+        //   sidebar overlay. The sim has only the one right
+        //   sidebar, so it renders as a full-frame panel.
+        // - Examine (Lane M1): terrain rect, like LookAround.
+        //   game::examine (game.cpp) prompts over the drawn
+        //   map (choose_adjacent_highlight) and its generic
+        //   result is feedback about one tile; the sim's
+        //   panel is a sidebar info panel over the
+        //   still-visible terrain (see render_examine for the
+        //   named divergence from upstream's popups).
+        // - Pickup / Drop / DropAdjacent (Lane M1): none.
+        //   game_inventory's selectors (game_inventory.cpp,
+        //   inventory_selector) snap to the full screen like
+        //   the inventory selector proper.
         let terrain = match self.state {
-            UiState::Gameplay | UiState::LookAround => Some(self.layout().terrain),
+            UiState::Gameplay | UiState::LookAround | UiState::Examine => {
+                Some(self.layout().terrain)
+            }
             _ => None,
         };
         // Look cursor (2026-11-30): CDDA draws the look
@@ -942,6 +1221,25 @@ impl Ui {
             UiState::Crafting => self.render_crafting(view, &layout),
             UiState::LookAround => self.render_look(view, &layout),
             UiState::MainMenu => self.render_menu(view, &layout),
+            UiState::MessageLog => self.render_messages(view, &layout),
+            UiState::Examine => self.render_examine(view, &layout),
+            UiState::Pickup => {
+                let rows = view.ground_items.clone();
+                self.render_selector(&layout, "Pick up", &rows, "(nothing here to pick up)")
+            }
+            UiState::Drop => {
+                let rows = view.carried.clone();
+                self.render_selector(&layout, "Drop", &rows, "(nothing carried)")
+            }
+            UiState::DropAdjacent => {
+                let rows = view.carried.clone();
+                self.render_selector(
+                    &layout,
+                    "Drop to adjacent tile",
+                    &rows,
+                    "(nothing carried)",
+                )
+            }
         }
     }
 
@@ -971,6 +1269,8 @@ impl Ui {
         g.text(x, 5, &format!("Weather: {}", view.weather), COL_FG, COL_BG);
         g.text(x, 6, "i: inventory  &: craft", COL_DIM, COL_BG);
         g.text(x, 7, ";: look around", COL_DIM, COL_BG);
+        g.text(x, 8, "P: log  e: examine", COL_DIM, COL_BG);
+        g.text(x, 9, "g: pickup  d: drop", COL_DIM, COL_BG);
         // Message log panel: the rest of the sidebar.
         let ly = top_h + 1;
         if ly + 2 < layout.rows {
@@ -1058,6 +1358,104 @@ impl Ui {
         }
     }
 
+    /// MessageLog (Lane M1): the reusable scrollable-text
+    /// renderer. Full-frame panel (verdict at `publish`:
+    /// messages.cpp's dialog is TERMY tall, spanning the
+    /// width between the side panels); the world's messages
+    /// print oldest-first, top-down, with the view anchored
+    /// on the NEWEST page when `scroll_up` is 0 — CDDA's
+    /// dialog likewise opens on the latest messages. Lines
+    /// longer than the panel clip at the border (wrapping
+    /// folded strings the way upstream's foldstring does is
+    /// future work, named here).
+    fn render_messages(&mut self, view: &UiView, layout: &Layout) {
+        let page = self.text_page_rows();
+        self.panel_frame(layout, "Message log");
+        let g = &mut self.grid;
+        let top = layout.list_top_row;
+        let total = view.messages.len();
+        if total == 0 {
+            g.text(layout.list_left_col, top, "(no messages yet)", COL_DIM, COL_BG);
+        }
+        let max_up = total.saturating_sub(page);
+        let up = self.scroll_up.min(max_up);
+        let end = total - up;
+        let start = end.saturating_sub(page);
+        for (i, line) in view.messages[start..end].iter().enumerate() {
+            let y = top + i;
+            if y + 1 >= layout.rows {
+                break;
+            }
+            g.text(layout.list_left_col, y, line, COL_FG, COL_BG);
+        }
+        if layout.rows >= 2 {
+            let pos = if total == 0 {
+                String::new()
+            } else {
+                format!("  [{end}/{total}]")
+            };
+            g.text(
+                2,
+                layout.rows - 2,
+                &format!("k/j: scroll   PgUp/PgDn: page   Esc/q: back{pos}"),
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    /// The Lane M1 selector renderer (Pickup / Drop /
+    /// DropAdjacent): a full-frame list in the inventory's
+    /// geometry, each row carrying its mark box — `[x]` when
+    /// marked for the confirmed set, `[ ]` otherwise (CDDA's
+    /// PICKUP context marks rows before confirming). The
+    /// cursor row highlights as in every other list.
+    fn render_selector(
+        &mut self,
+        layout: &Layout,
+        title: &str,
+        rows: &[(String, u16)],
+        empty_text: &str,
+    ) {
+        self.sync_marks(rows.len());
+        let marks: Vec<bool> = (0..rows.len()).map(|i| self.is_marked(i)).collect();
+        self.panel_frame(layout, title);
+        let g = &mut self.grid;
+        let top = layout.list_top_row;
+        if rows.is_empty() {
+            g.text(layout.list_left_col, top, empty_text, COL_DIM, COL_BG);
+        }
+        for (i, (name, count)) in rows.iter().enumerate() {
+            let y = top + i;
+            if y + 1 >= layout.rows {
+                break;
+            }
+            let selected = i == self.cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, layout.cols - 2, 1, COL_HILITE_BG);
+            }
+            let marker = if selected { ">" } else { " " };
+            let letter = (b'a' + (i % 26) as u8) as char;
+            let mark = if marks[i] { "[x]" } else { "[ ]" };
+            let mut line = format!("{marker} {letter}) {mark} {name}");
+            if *count > 1 {
+                line.push_str(&format!(" × {count}"));
+            }
+            let fg = if selected { COL_ACCENT } else { COL_FG };
+            g.text(layout.list_left_col, y, &line, fg, bg);
+        }
+        if layout.rows >= 2 {
+            g.text(
+                2,
+                layout.rows - 2,
+                "j/k: move   Space/Right: mark   Enter: confirm   Esc/q: cancel",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
     /// LookAround, mirroring CDDA 0.I-1's `game::look_around`
     /// (game.cpp): NOT a full-screen panel. CDDA opens `w_info`
     /// as a sidebar-sized window — `panel_width` wide at
@@ -1077,6 +1475,31 @@ impl Ui {
     /// cursor on the engine's 3D terrain yet; the UiFrame
     /// protocol carries no look-cursor position.)
     fn render_look(&mut self, view: &UiView, layout: &Layout) {
+        self.render_sidebar_panel(&view.look_lines, "< Look around >", layout);
+    }
+
+    /// Examine (Lane M1), mirroring LookAround's geometry:
+    /// a sidebar info panel over the still-visible terrain.
+    /// Named divergence from 0.I-1, recorded per the plan:
+    /// upstream `game::examine` (game.cpp) resolves the tile
+    /// through iexamine actor functions whose generic output
+    /// is message-log lines (`iexamine::none`: "That is a
+    /// %s.") and actor-specific popups/menus, and some actors
+    /// consume moves. The sim has no iexamine actors; its
+    /// panel instead describes the tile (terrain / furniture
+    /// / trap / items / fields / creature, the same lines the
+    /// world builds for LookAround plus the creature) and
+    /// examining never consumes a turn.
+    fn render_examine(&mut self, view: &UiView, layout: &Layout) {
+        self.render_sidebar_panel(&view.examine_lines, "< Examine >", layout);
+    }
+
+    /// The shared sidebar info panel (LookAround + Examine):
+    /// transparent terrain area, panel at/right of the sidebar
+    /// column, title centered on the panel's top border row,
+    /// content lines wrapped inside the panel from row 1,
+    /// hints in the panel's bottom rows.
+    fn render_sidebar_panel(&mut self, lines: &[String], title: &str, layout: &Layout) {
         let g = &mut self.grid;
         g.clear(COL_CLEAR);
         let sb = layout.sidebar_col;
@@ -1090,7 +1513,6 @@ impl Ui {
         g.fill_bg(sb, 0, w, layout.rows, COL_BG);
         g.border(sb, 0, w, layout.rows, COL_FG, COL_BG);
         // Title centered on the panel's top border row.
-        let title = "< Look around >";
         let tx = sb + w.saturating_sub(title.len()) / 2;
         g.text(tx, 0, title, COL_GREEN, COL_BG);
         // Tile-info lines inside the panel, from row 1 (CDDA's
@@ -1101,7 +1523,7 @@ impl Ui {
         let inner_w = w.saturating_sub(3).max(1);
         let last_content_row = layout.rows.saturating_sub(4);
         let mut row = 1usize;
-        'lines: for line in &view.look_lines {
+        'lines: for line in lines {
             let mut rest = line.as_str();
             loop {
                 if row > last_content_row {

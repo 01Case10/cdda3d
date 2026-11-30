@@ -303,6 +303,25 @@ hash. Add a state machine on top:
 - States: `Gameplay` (mode=MapInput, sidebar frame, terrain rect =
   left portion as in `synthetic_terrain_rect`), `Inventory`,
   `Crafting`, `LookAround`, `MainMenu` (all mode=UiInput, full-frame).
+  **Lane M1 addition (2026-11-30, missing-menus plan):** `MessageLog`
+  (`P`; full-frame scrollable text over `World.messages` — geometry
+  verdict: 0.I-1 `messages.cpp` dialog::init is TERMY tall spanning
+  the width between the side panels, a near-full-screen takeover,
+  rendered full-frame in the sim's single-sidebar layout),
+  `Examine` (`e` + direction prompt via the PendingAction pattern;
+  sidebar panel over the terrain, terrain rect carried — verdict:
+  `game::examine` in `game.cpp` prompts over the drawn map via
+  choose_adjacent_highlight; the sim's panel is a named divergence
+  from upstream's message/popup output, and examining is never a
+  turn), `Pickup` (`g`), `Drop` (`d`), `DropAdjacent` (`D`) —
+  full-frame selector menus (verdict: `game_inventory.cpp`'s
+  inventory_selector snaps full-screen) whose Enter confirmation
+  executes the existing S6 pickup/drop rules: one unit per chosen
+  stack, one turn total, mark-based multi-select (Space/Right
+  mark, Left unmark; Enter with no marks acts on the cursor row)
+  as the named simplification in place of CDDA's count UI.
+  Confirming an empty menu spends no turn. `ui_start` names:
+  `messages`, `examine`, `pickup`, `drop`, `drop_adjacent`.
 - Transitions on the real key bindings the engine will send:
   `i` → Inventory, `&`/craft key → Crafting, `;` → LookAround,
   `Esc`/`q` → back to Gameplay. While in UiInput, movement keys are

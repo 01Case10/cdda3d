@@ -26,6 +26,11 @@
 //!   shut); a drop onto a different item's pile is refused
 //!   (state unchanged, turn still consumed — the sim's
 //!   attempted-action rule); drops restore the pile exactly.
+//!   Lane M1 (2026-11-30): `g`/`d` are selector menus now, so
+//!   T8 drives open+Enter (`menu_delta`); the executed rule
+//!   is unchanged. One behaviour change is pinned in place:
+//!   confirming an EMPTY menu spends no turn (pre-M1 an
+//!   instant `g`/`d` with nothing to move was a no-op turn).
 //! - The 200-turn mirror invariant with bash/pickup/drop in
 //!   the script (turn_gate's mirror + a vehicle channel).
 
@@ -51,6 +56,18 @@ fn key_input(c: char) -> InputT {
     let mut input = InputT::default();
     input.kind = InputKind::Key;
     input.key_code = c as i32;
+    input.pressed = true;
+    input
+}
+
+/// The engine's Enter key code (ui-share `KEY_ENTER`): the
+/// selector menus' confirm key (Lane M1).
+const KEY_ENTER: i32 = 0x1002;
+
+fn enter_input() -> InputT {
+    let mut input = InputT::default();
+    input.kind = InputKind::Key;
+    input.key_code = KEY_ENTER;
     input.pressed = true;
     input
 }
@@ -135,6 +152,10 @@ impl Driver {
 
     fn delta(&mut self, c: char) -> Box<DeltaT> {
         let msgs = self.key(c);
+        Self::one_delta(msgs, &format!("key {c:?}"))
+    }
+
+    fn one_delta(msgs: Vec<MessageT>, what: &str) -> Box<DeltaT> {
         let mut deltas: Vec<Box<DeltaT>> = msgs
             .into_iter()
             .filter_map(|m| match m {
@@ -142,8 +163,44 @@ impl Driver {
                 _ => None,
             })
             .collect();
-        assert_eq!(deltas.len(), 1, "key {c:?}: expected exactly one Delta");
+        assert_eq!(deltas.len(), 1, "{what}: expected exactly one Delta");
         deltas.pop().expect("one delta")
+    }
+
+    /// Lane M1: drive a selector menu — `open` key (one
+    /// UiFrame, no Delta), then Enter to confirm — and return
+    /// the confirmation's Delta. (Pre-M1, `g`/`d` executed
+    /// instantly and `drv.delta('g')` was the whole drive;
+    /// the menus replaced the instant path, so T8 drives the
+    /// menus — the executed RULE is the same S6 rule.)
+    fn menu_delta(&mut self, open: char) -> Box<DeltaT> {
+        let msgs = self.key(open);
+        assert_eq!(
+            msgs.len(),
+            1,
+            "key {open:?}: opening a menu is one UiFrame: {msgs:?}"
+        );
+        assert!(
+            matches!(msgs[0], MessageT::UiFrame(_)),
+            "key {open:?}: opening a menu publishes a UiFrame, not a turn"
+        );
+        let msgs = self.input(&enter_input());
+        Self::one_delta(msgs, "menu Enter confirm")
+    }
+
+    /// Lane M1: open a selector menu and confirm it when the
+    /// menu is EMPTY — the confirmation closes the menu with
+    /// a UiFrame and spends no turn (no Delta at all).
+    fn menu_confirm_empty(&mut self, open: char) {
+        let msgs = self.key(open);
+        assert_eq!(msgs.len(), 1, "key {open:?}: one UiFrame");
+        let turn_before = self.world.game_turn;
+        let msgs = self.input(&enter_input());
+        assert!(
+            msgs.iter().all(|m| matches!(m, MessageT::UiFrame(_))),
+            "confirming an empty menu only closes it: {msgs:?}"
+        );
+        assert_eq!(self.world.game_turn, turn_before, "no turn spent");
     }
 
     /// Arm Bash with `s` (the game's smash binding) and strike
@@ -451,9 +508,10 @@ fn t8_pickup_and_drop_rock_pile() {
     assert_eq!(drv.tile_items([3, 3, 0]), ("rock".to_string(), 3));
 
     // Pickup x3: count 3 -> 2 -> 1 -> cleared; top_item stable
-    // until the last unit leaves.
+    // until the last unit leaves. (Lane M1: each pickup is
+    // menu-open + Enter-confirm — `menu_delta`.)
     for (step, want_count) in [(2u16, 1u16), (1, 2), (0, 3)] {
-        let d = drv.delta('g');
+        let d = drv.menu_delta('g');
         let tc = change_at(&d, [3, 3, 0]).expect("pickup emits a TileChange for the pile");
         assert_eq!(tc.item_count, step, "pile count after pickup");
         if step > 0 {
@@ -467,9 +525,12 @@ fn t8_pickup_and_drop_rock_pile() {
         }
         assert_eq!(drv.carried(), vec![("rock".to_string(), want_count)]);
     }
-    // Pickup on the now-empty tile: no-op turn, nothing changes.
-    let d = drv.delta('g');
-    assert!(change_at(&d, [3, 3, 0]).is_none(), "empty-tile pickup changes nothing");
+    // Pickup on the now-empty tile: the menu opens empty and
+    // confirming it changes nothing. (Lane M1 change, recorded:
+    // pre-M1 this was a no-op TURN — an instant `g` on an empty
+    // tile flushed an empty Delta. Confirming an EMPTY menu
+    // now spends no turn at all; `menu_confirm_empty` pins it.)
+    drv.menu_confirm_empty('g');
     assert_eq!(drv.carried(), vec![("rock".to_string(), 3)]);
 
     // The inventory UI lists the rocks (ties T2 shut): the
@@ -489,7 +550,7 @@ fn t8_pickup_and_drop_rock_pile() {
     drv.delta('j');
     assert_eq!(drv.player(), [3, 4, 0]);
     let turn_before = drv.world.game_turn;
-    let d = drv.delta('d');
+    let d = drv.menu_delta('d');
     assert!(
         change_at(&d, [3, 4, 0]).is_none(),
         "refused drop changes no tile"
@@ -506,16 +567,17 @@ fn t8_pickup_and_drop_rock_pile() {
     drv.delta('k');
     assert_eq!(drv.player(), [3, 3, 0]);
     for want in 1..=3u16 {
-        let d = drv.delta('d');
+        let d = drv.menu_delta('d');
         let tc = change_at(&d, [3, 3, 0]).expect("drop emits a TileChange for the pile");
         assert_eq!(tc.item_count, want);
         assert_eq!(drv.reg.string_of(Kind::Item, tc.top_item), Some("rock"));
     }
     assert_eq!(drv.tile_items([3, 3, 0]), ("rock".to_string(), 3));
     assert!(drv.carried().is_empty(), "all rocks dropped");
-    // Drop with empty hands: no-op turn.
-    let d = drv.delta('d');
-    assert!(change_at(&d, [3, 3, 0]).is_none(), "empty-hands drop changes nothing");
+    // Drop with empty hands: the menu opens empty; confirming
+    // it changes nothing and spends no turn (the same Lane M1
+    // empty-menu rule as the empty-tile pickup above).
+    drv.menu_confirm_empty('d');
 }
 
 // ---------------------------------------------------------------------
@@ -750,10 +812,19 @@ fn mirror_invariant_200_turns_with_destruction() {
 
     // A fixed script (no RNG): bash the table/board/door/
     // window, pick up and drop the rocks, wander the room —
-    // deterministic by construction.
-    const PATTERN: &[char] = &[
-        's', 'h', 's', 'l', 's', 'l', 'h', 'h', 'k', 'g', 'g', 'd', 'j', 'd', 'k', 'g', 'g', 'g',
-        'd', 'd', 'd', 'l', 'l', 'j', 's', 'j', 's', 'j', 'h', 'k', 's', 'k', 's', 'k', '.', '.',
+    // deterministic by construction. Key CODES, not chars:
+    // Lane M1 turned `g`/`d` into selector menus, so each
+    // pickup/drop in the script is the open key followed by
+    // KEY_ENTER (E) to confirm — the same count of executed
+    // pickups/drops as the pre-M1 instant-key script.
+    const E: i32 = KEY_ENTER;
+    const PATTERN: &[i32] = &[
+        's' as i32, 'h' as i32, 's' as i32, 'l' as i32, 's' as i32, 'l' as i32, 'h' as i32,
+        'h' as i32, 'k' as i32, 'g' as i32, E, 'g' as i32, E, 'd' as i32, E, 'j' as i32,
+        'd' as i32, E, 'k' as i32, 'g' as i32, E, 'g' as i32, E, 'g' as i32, E, 'd' as i32, E,
+        'd' as i32, E, 'd' as i32, E, 'l' as i32, 'l' as i32, 'j' as i32, 's' as i32, 'j' as i32,
+        's' as i32, 'j' as i32, 'h' as i32, 'k' as i32, 's' as i32, 'k' as i32, 's' as i32,
+        'k' as i32, '.' as i32, '.' as i32,
     ];
     let mut turns = 0usize;
     let mut inputs = 0usize;
@@ -761,7 +832,11 @@ fn mirror_invariant_200_turns_with_destruction() {
         let c = PATTERN[inputs % PATTERN.len()];
         inputs += 1;
         assert!(inputs < 20_000, "pattern stopped producing turns");
-        let msgs = drv.key(c);
+        let mut input = InputT::default();
+        input.kind = InputKind::Key;
+        input.key_code = c;
+        input.pressed = true;
+        let msgs = drv.input(&input);
         if msgs.is_empty() {
             continue; // arming key: not a turn
         }

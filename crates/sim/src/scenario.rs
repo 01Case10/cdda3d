@@ -403,16 +403,21 @@ fn opt_int(map: &[(String, Value)], key: &str) -> Option<i64> {
 
 /// Resolve a scenario `key` name to a protocol key code: a
 /// single character, or `"Esc"` (the engine's escape code,
-/// ui-share `KEY_ESCAPE`).
+/// ui-share `KEY_ESCAPE`), or `"Enter"` (ui-share
+/// `KEY_ENTER`; added 2026-11-30 with Lane M1 so scenarios
+/// can confirm the pickup/drop selector menus).
 fn key_code(name: &str, ctx: &str) -> Result<i32, String> {
     if name == "Esc" {
         return Ok(ui_share::input::KEY_ESCAPE);
+    }
+    if name == "Enter" {
+        return Ok(ui_share::input::KEY_ENTER);
     }
     let mut chars = name.chars();
     match (chars.next(), chars.next()) {
         (Some(c), None) => Ok(c as i32),
         _ => Err(format!(
-            "{ctx}: key must be a single character or \"Esc\", got '{name}'"
+            "{ctx}: key must be a single character, \"Esc\" or \"Enter\", got '{name}'"
         )),
     }
 }

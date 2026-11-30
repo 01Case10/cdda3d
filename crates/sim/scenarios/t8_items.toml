@@ -1,4 +1,8 @@
 # T8 — items (plan §6 T8; behaviour proved by the S6 gate).
+# Lane M1 (2026-11-30): pickup/drop are selector MENUS now, so
+# every `g`/`d` step below is followed by an `Enter` confirm
+# step; the executed rules (and this script's assertions) are
+# unchanged.
 # The rock pile drains one unit per pickup with the top item
 # stable until the last unit clears it; the inventory screen
 # shows the carried rocks; a drop onto a different item's pile
@@ -16,10 +20,13 @@ steps = [
   { assert_player = [3, 3, 0] },
   { assert_items = { pos = [3, 3, 0], top = "rock", count = 3 } },
   { do = "key", key = "g" },
+  { do = "key", key = "Enter" },
   { assert_items = { pos = [3, 3, 0], top = "rock", count = 2 } },
   { do = "key", key = "g" },
+  { do = "key", key = "Enter" },
   { assert_items = { pos = [3, 3, 0], top = "rock", count = 1 } },
   { do = "key", key = "g" },
+  { do = "key", key = "Enter" },
   { assert_items = { pos = [3, 3, 0], top = "none", count = 0 } },
   { assert_carried = { type = "rock", count = 3 } },
   # The inventory screen is where the carried list shows.
@@ -32,16 +39,20 @@ steps = [
   { assert_player = [3, 4, 0] },
   { assert_items = { pos = [3, 4, 0], top = "stick", count = 1 } },
   { do = "key", key = "d" },
+  { do = "key", key = "Enter" },
   { assert_items = { pos = [3, 4, 0], top = "stick", count = 1 } },
   { assert_carried = { type = "rock", count = 3 } },
   # Back home: the pile rebuilds one unit per drop.
   { do = "key", key = "k" },
   { assert_player = [3, 3, 0] },
   { do = "key", key = "d" },
+  { do = "key", key = "Enter" },
   { assert_items = { pos = [3, 3, 0], top = "rock", count = 1 } },
   { do = "key", key = "d" },
+  { do = "key", key = "Enter" },
   { assert_items = { pos = [3, 3, 0], count = 2 } },
   { do = "key", key = "d" },
+  { do = "key", key = "Enter" },
   { assert_items = { pos = [3, 3, 0], top = "rock", count = 3 } },
   { assert_carried = { type = "rock", count = 0 } },
   { assert_mirror = true },

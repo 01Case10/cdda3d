@@ -219,3 +219,82 @@ fn session_publishes_ui_frames_and_the_inventory_opens() {
         "the Down arrow moved the player south"
     );
 }
+
+/// Lane M1 (2026-11-30): a NEW menu — the message log (`P`) —
+/// opens over the same socket session: the handshake publishes
+/// MapInput, `P` publishes a UiInput frame with a newer seq,
+/// and Escape returns to MapInput. (The pickup/drop selector
+/// execution over the wire is covered in-process by the sim's
+/// ui_gate M1 tests plus this session's mode round-trip shape.)
+#[test]
+fn session_opens_the_message_log_over_the_socket() {
+    let dir = std::env::temp_dir().join(format!("wire-ui-gate-m1-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let socket = dir.join("sim.sock");
+
+    let server_cfg = sim::server::ServerConfig {
+        socket_path: socket.clone(),
+        defs_path: Some(defs_path()),
+        scene_path: scene_path("street_block"),
+        weather: None,
+        ui_shm_path: None,
+        ui_start: None,
+        seed: None,
+        record_path: None,
+    };
+    let server = std::thread::spawn(move || sim::server::run_server(&server_cfg));
+
+    let (tx, rx) = std::sync::mpsc::channel::<LiveInput>();
+    let ui_share: SharedUiScene = Arc::new(Mutex::new(None));
+    let client = spawn_connect(
+        &socket,
+        ConnectConfig {
+            input: ConnectInput::Channel(rx),
+            share: None,
+            ui_share: Some(ui_share.clone()),
+            captures: None,
+            models_dir: None,
+            billboards_dir: None,
+        },
+    );
+
+    let wait_mode = |want: proto::UiMode, what: &str| -> u64 {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(ui) = ui_share.lock().expect("ui share lock").as_ref() {
+                if ui.mode == want {
+                    return ui.seq;
+                }
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
+
+    let seq0 = wait_mode(proto::UiMode::MapInput, "the initial MapInput UI frame");
+    tx.send(LiveInput::Key(b'P' as i32)).expect("client input channel open");
+    let seq1 = wait_mode(proto::UiMode::UiInput, "the message log (UiInput) frame");
+    assert!(seq1 > seq0, "message log frame is newer ({seq1} > {seq0})");
+    // The published log frame is a full-frame takeover: no
+    // terrain rect rides it.
+    {
+        let ui = ui_share.lock().expect("ui share lock");
+        let ui = ui.as_ref().expect("a published frame");
+        assert!(ui.terrain_rect.is_none(), "message log frame carries no terrain rect");
+    }
+    tx.send(LiveInput::Key(ui_share::input::KEY_ESCAPE))
+        .expect("client input channel open");
+    let seq2 = wait_mode(proto::UiMode::MapInput, "the log closed back to MapInput");
+    assert!(seq2 > seq1, "close frame is newer ({seq2} > {seq1})");
+
+    drop(tx);
+    let report = client
+        .join()
+        .expect("client thread panicked")
+        .expect("connect session failed");
+    server
+        .join()
+        .expect("server thread panicked")
+        .expect("sim-server exited cleanly");
+    assert_eq!(report.inputs_sent, 2, "P + Esc were forwarded");
+}

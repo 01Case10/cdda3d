@@ -15,8 +15,12 @@
 //!   key cancels the pending action (and is then processed as
 //!   its own key). A direction key that applies a pending
 //!   action still consumes the turn.
-//! - `g` picks up one unit from the player's own tile, `d`
-//!   drops one unit onto it (S6; see below).
+//! - `g` / `d` / `D` open the Lane M1 pickup / drop /
+//!   drop-to-adjacent SELECTOR menus (S6 rules, M1 menus;
+//!   see below): Enter confirms and executes, one turn.
+//! - `P` opens the message log, `e` arms a pending Examine
+//!   whose direction key opens its panel (Lane M1); neither
+//!   opening is a turn.
 //! - `>` descends and `<` ascends (S8; see below).
 //! - Any other pressed key consumes a turn with no effect. Key
 //!   releases and non-Key inputs are not turns at all: no state
@@ -92,6 +96,16 @@
 //!   consumed, the sim's attempted-action rule, same as a
 //!   blocked step. Empty-tile pickup and empty-hands drop
 //!   are likewise no-op turns.
+//!   **Lane M1 amendment (2026-11-30):** `g`/`d` no longer
+//!   execute instantly — they open selector menus (ui.rs
+//!   Pickup / Drop), and Enter confirms the chosen stacks
+//!   under these same rules (`confirm_selector`: one unit
+//!   per chosen stack, one turn total, mark-based
+//!   multi-select as the named simplification). `D`
+//!   (drop_adj) runs the same selector, then a direction
+//!   prompt drops onto the adjacent tile. The S6-era gates
+//!   that drove `g`/`d` as instant keys (T8) were re-driven
+//!   through the menus with the change recorded in place.
 //!
 //! S8 additions:
 //! - **Stairs / z-move (`>` / `<`):** `>` descends, `<`
@@ -306,7 +320,10 @@
 //!   look cursor — never the player (gate T2).
 //! - In `MapInput` mode, the UI-open bindings (`i` Inventory,
 //!   `&` Crafting, `;` LookAround) are not turns either: they
-//!   publish one UiFrame and nothing else. All other pressed
+//!   publish one UiFrame and nothing else. Lane M1 adds the
+//!   same class: `P` MessageLog, `g`/`d`/`D` selectors, and
+//!   `e` Examine (which arms a direction prompt whose key
+//!   opens the panel — also not a turn). All other pressed
 //!   Keys follow the S2/S3 turn rules below.
 //! - Text inputs never drive the world: the Key channel
 //!   carries actions (the engine sends both for printable
@@ -481,6 +498,15 @@ pub enum PendingAction {
     Open,
     Close,
     Bash,
+    /// Examine (Lane M1): `e` arms, a direction key opens the
+    /// Examine panel for the adjacent tile (`.`/` ` = the
+    /// player's own tile). Opening the panel is NOT a turn.
+    Examine,
+    /// Drop-to-adjacent (Lane M1): armed by confirming the
+    /// `D` selector; a direction key drops the chosen stacks
+    /// (in `World::pending_drop`) onto the adjacent tile and
+    /// flushes the turn.
+    DropAdjacent,
 }
 
 /// Movement direction (dx, dy) for a key char, if it is one.
@@ -583,6 +609,14 @@ impl World {
         // UiInput: the state machine consumes the key; the
         // world does not change and no turn is consumed.
         if self.ui.mode() == UiMode::UiInput {
+            // Lane M1: Enter in a selector state CONFIRMS —
+            // confirmation executes world rules (pickup /
+            // drop), so the world intercepts it here, before
+            // the state machine (which treats Enter as a
+            // no-op). Every other key is pure UI.
+            if key_code == ui_share::input::KEY_ENTER && self.ui.state().is_selector() {
+                return self.confirm_selector(reg);
+            }
             let view = self.ui_view(reg);
             let bounds = self.look_bounds();
             if self.ui.apply_ui_key(key_code, &view, bounds) {
@@ -599,6 +633,7 @@ impl World {
         // because the window treated Esc as "quit".
         if key_code == ui_share::input::KEY_ESCAPE {
             self.pending = None;
+            self.pending_drop.clear();
             return Vec::new();
         }
 
@@ -617,17 +652,48 @@ impl World {
 
         // A pending Open/Close/Bash takes the next direction key.
         if let Some(action) = self.pending.take() {
+            // Examine of the player's OWN tile (Lane M1): the
+            // wait keys name the tile underfoot — upstream's
+            // choose_adjacent_highlight includes the avatar's
+            // own tile in its choices.
+            if action == PendingAction::Examine && matches!(key, '.' | ' ') {
+                if let Some(pos) = self.player_pos() {
+                    self.ui.open_examine(pos);
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
             if let Some(dir) = arrow_dir.or_else(|| direction_for_key(key)) {
                 match action {
                     PendingAction::Bash => self.apply_bash(reg, dir),
                     PendingAction::Open | PendingAction::Close => {
                         self.apply_open_close(reg, action, dir)
                     }
+                    // Examine (Lane M1): the direction names
+                    // the tile; opening its panel is not a
+                    // turn — one UiFrame, no flush.
+                    PendingAction::Examine => {
+                        let Some(pos) = self.player_pos() else {
+                            return Vec::new();
+                        };
+                        self.ui.open_examine([pos[0] + dir.0, pos[1] + dir.1, pos[2]]);
+                        return self.ui_flush(reg);
+                    }
+                    // Drop-to-adjacent (Lane M1): drop the
+                    // selector's chosen stacks onto the
+                    // adjacent tile; the turn flushes.
+                    PendingAction::DropAdjacent => {
+                        self.apply_drop_adjacent(reg, dir);
+                    }
                 }
                 return self.flush_turn(reg);
             }
             // Any other key cancels the pending action and is
-            // then processed as its own key below.
+            // then processed as its own key below. (A cancelled
+            // DropAdjacent forgets its chosen stacks.)
+            if action == PendingAction::DropAdjacent {
+                self.pending_drop.clear();
+            }
         }
 
         // S9 control ('^', CDDA's control_vehicle binding):
@@ -645,7 +711,7 @@ impl World {
         // UI-open keys (i/&/;) stay live under control — they
         // are not turns — so they bypass this block and reach
         // their match arms below.
-        if self.controlling_vehicle.is_some() && !matches!(key, 'i' | '&' | ';') {
+        if self.controlling_vehicle.is_some() && !matches!(key, 'i' | '&' | ';' | 'P') {
             if let Some(dir) = arrow_dir.or_else(|| direction_for_key(key)) {
                 self.pldrive(dir);
             }
@@ -669,6 +735,20 @@ impl World {
                 self.ui.open(UiState::LookAround, self.player_pos());
                 self.ui_flush(reg)
             }
+            // Message log (Lane M1; 0.I-1 keybindings:
+            // "messages" = 'P'): not a turn — one UiFrame.
+            'P' => {
+                self.ui.open(UiState::MessageLog, self.player_pos());
+                self.ui_flush(reg)
+            }
+            // Examine (Lane M1; "examine" = 'e'): arm the
+            // direction prompt, exactly like Open/Close/Bash.
+            // Arming replies nothing and spends no turn; the
+            // direction key opens the panel (also no turn).
+            'e' => {
+                self.pending = Some(PendingAction::Examine);
+                Vec::new()
+            }
             'o' => {
                 self.pending = Some(PendingAction::Open);
                 Vec::new()
@@ -683,17 +763,30 @@ impl World {
                 self.pending = Some(PendingAction::Bash);
                 Vec::new()
             }
-            // Pickup ("pickup" = 'g'): one unit from the
-            // player's own tile into the carried list.
+            // Pickup ("pickup" = 'g', Lane M1): opens the
+            // pickup SELECTOR over the player's tile stack —
+            // not a turn. Enter in the selector executes the
+            // S6 pickup rule (see `confirm_selector`); the
+            // pre-M1 instant pickup is gone, not a second path.
             'g' => {
-                self.pickup(reg);
-                self.flush_turn(reg)
+                self.ui.open(UiState::Pickup, self.player_pos());
+                self.ui_flush(reg)
             }
-            // Drop ("drop" = 'd'): one unit from the first
-            // carried stack onto the player's own tile.
+            // Drop ("drop" = 'd', Lane M1): opens the drop
+            // selector over the carried list — not a turn.
+            // Enter executes the S6 drop rule for the chosen
+            // stacks onto the player's own tile.
             'd' => {
-                self.drop_item(reg);
-                self.flush_turn(reg)
+                self.ui.open(UiState::Drop, self.player_pos());
+                self.ui_flush(reg)
+            }
+            // Drop-to-adjacent ("drop_adj" = 'D', Lane M1):
+            // the same selector; confirming arms a direction
+            // prompt (PendingAction::DropAdjacent) and the
+            // direction key executes the drops there.
+            'D' => {
+                self.ui.open(UiState::DropAdjacent, self.player_pos());
+                self.ui_flush(reg)
             }
             // Stairs (S8): '>' descends, '<' ascends, only
             // from a tile carrying the matching GOES_* flag.
@@ -860,9 +953,9 @@ impl World {
         let sid = match action {
             PendingAction::Open => transform(def, |d| &d.open_result),
             PendingAction::Close => transform(def, |d| &d.close_result),
-            // Bash never reaches here (apply_key routes it to
-            // apply_bash); no transform.
-            PendingAction::Bash => None,
+            // Bash / Examine / DropAdjacent never reach here
+            // (apply_key routes them elsewhere); no transform.
+            PendingAction::Bash | PendingAction::Examine | PendingAction::DropAdjacent => None,
         };
         let Some(sid) = sid else {
             return; // no such transform: no-op
@@ -879,6 +972,12 @@ impl World {
             PendingAction::Open => "You open the door.".to_string(),
             PendingAction::Close => "You close the door.".to_string(),
             PendingAction::Bash => "You smash it.".to_string(),
+            // Unreachable: Examine / DropAdjacent have no
+            // terrain transform (their sid is None above, so
+            // this function already returned).
+            PendingAction::Examine | PendingAction::DropAdjacent => {
+                "You look closely.".to_string()
+            }
         });
     }
 
@@ -978,18 +1077,20 @@ impl World {
         true
     }
 
-    /// Pickup (S6): take one unit from the pile on the
-    /// player's own tile into the carried list. An empty tile
-    /// is a no-op (the caller still flushes the turn).
-    fn pickup(&mut self, reg: &DefRegistry) {
+    /// Pickup (S6 rule, Lane M1 execution): take one unit
+    /// from the pile on the player's own tile into the
+    /// carried list. Returns true when a unit moved. An
+    /// empty tile is a no-op (the caller still flushes the
+    /// turn when a selection was confirmed).
+    fn pickup_one(&mut self, reg: &DefRegistry) -> bool {
         let Some(pos) = self.player_pos() else {
-            return;
+            return false;
         };
         let Some((top, count)) = self.tile_items(pos) else {
-            return;
+            return false;
         };
         if top == 0 || count == 0 {
-            return;
+            return false;
         }
         // top_item stays stable until the last unit, which
         // clears the pile entirely.
@@ -1002,31 +1103,111 @@ impl World {
         self.carried_add(top);
         let name = Self::item_display_name(reg, top);
         self.messages.push(format!("You pick up the {name}."));
+        true
     }
 
-    /// Drop (S6): place one unit from the FIRST carried stack
-    /// onto the player's own tile. A pile of a different kind
-    /// refuses the drop (state unchanged; the caller still
-    /// flushes the turn — see the module docs).
-    fn drop_item(&mut self, reg: &DefRegistry) {
+    /// Drop (S6 rule, Lane M1 execution): place one unit of
+    /// the carried stack `id` onto the tile `target`. A pile
+    /// of a different kind on the target refuses the drop
+    /// (state unchanged; the caller still flushes the turn —
+    /// see the module docs). Returns true when a unit moved.
+    fn drop_stack_at(&mut self, reg: &DefRegistry, id: u32, target: [i32; 3]) -> bool {
+        let Some((top, count)) = self.tile_items(target) else {
+            return false;
+        };
+        if top != 0 && top != id {
+            return false; // mixed pile: refused (documented rule)
+        }
+        if !self.carried_remove_one(id) {
+            return false;
+        }
+        self.set_tile_items(target, id, count + 1);
+        let name = Self::item_display_name(reg, id);
+        self.messages.push(format!("You drop the {name}."));
+        true
+    }
+
+    /// Confirm a Lane M1 selector with Enter: execute the
+    /// chosen rows under the EXISTING S6 rules, close the
+    /// menu, and flush exactly one turn (plus the MapInput
+    /// UiFrame that closes the menu on the client).
+    ///
+    /// Named simplifications (missing-menus plan, Lane M1.3):
+    /// (1) one unit per chosen stack per confirmation — the
+    /// S6 rules move one unit; CDDA's count prompts and
+    /// take-all are not modelled; (2) multi-select is
+    /// mark-based (Space/Right mark, Left unmarks; Enter
+    /// with no marks acts on the cursor row alone), not
+    /// CDDA's full multidrop count UI. A confirmation with
+    /// an empty selection (empty menu) closes the menu and
+    /// spends NO turn; a confirmation whose executions are
+    /// all refused (mixed-pile drop) still spends the turn —
+    /// the sim's attempted-action rule.
+    fn confirm_selector(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let state = self.ui.state();
+        let view = self.ui_view(reg);
+        let len = match state {
+            UiState::Pickup => view.ground_items.len(),
+            _ => view.carried.len(),
+        };
+        let selected = self.ui.selection(len);
+        // The chosen carried ids, resolved BEFORE any
+        // mutation (indices shift as stacks empty).
+        let chosen_ids: Vec<u32> = match state {
+            UiState::Pickup => Vec::new(),
+            _ => selected
+                .iter()
+                .filter_map(|&i| self.carried_items().get(i).map(|s| s.0))
+                .collect(),
+        };
+        let pos = self.player_pos();
+        // The menu closes whatever happens next.
+        self.ui.open(UiState::Gameplay, pos);
+        if selected.is_empty() {
+            return self.ui_flush(reg);
+        }
+        match state {
+            // One stack exists on the tile (the lossy ground
+            // model), so one S6 pickup executes.
+            UiState::Pickup => {
+                self.pickup_one(reg);
+            }
+            UiState::Drop => {
+                let Some(target) = pos else {
+                    return self.ui_flush(reg);
+                };
+                for id in chosen_ids {
+                    self.drop_stack_at(reg, id, target);
+                }
+            }
+            // DropAdjacent: the drops wait for the direction
+            // prompt — no turn yet, just the closing frame.
+            UiState::DropAdjacent => {
+                self.pending_drop = chosen_ids;
+                self.pending = Some(PendingAction::DropAdjacent);
+                return self.ui_flush(reg);
+            }
+            _ => return self.ui_flush(reg),
+        }
+        let mut msgs = self.flush_turn(reg);
+        msgs.extend(self.ui_flush(reg));
+        msgs
+    }
+
+    /// Execute a directed DropAdjacent (Lane M1): one unit
+    /// of each chosen stack onto the adjacent tile in `dir`,
+    /// under the S6 drop rule per stack (a stack whose kind
+    /// differs from the pile the earlier stacks just made is
+    /// refused, exactly as the own-tile rule refuses).
+    fn apply_drop_adjacent(&mut self, reg: &DefRegistry, dir: (i32, i32)) {
+        let ids = std::mem::take(&mut self.pending_drop);
         let Some(pos) = self.player_pos() else {
             return;
         };
-        let Some((id, _)) = self.carried_first() else {
-            return; // empty hands: no-op turn
-        };
-        let Some((top, count)) = self.tile_items(pos) else {
-            return;
-        };
-        if top != 0 && top != id {
-            return; // mixed pile: refused (documented rule)
+        let target = [pos[0] + dir.0, pos[1] + dir.1, pos[2]];
+        for id in ids {
+            self.drop_stack_at(reg, id, target);
         }
-        if !self.carried_remove_one(id) {
-            return;
-        }
-        self.set_tile_items(pos, id, count + 1);
-        let name = Self::item_display_name(reg, id);
-        self.messages.push(format!("You drop the {name}."));
     }
 
     /// The '^' control action (S9; module docs): release the

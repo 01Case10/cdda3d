@@ -684,6 +684,8 @@ fn t2_torn_frame_race() {
                 carried: vec![("rock".to_string(), 3), ("stick".to_string(), 1)],
                 messages: Vec::new(),
                 look_lines: Vec::new(),
+                ground_items: Vec::new(),
+                examine_lines: Vec::new(),
             };
             ui.publish(&view).expect("publish");
             if n % 3 == 0 {
@@ -741,6 +743,328 @@ fn t2_torn_frame_race() {
     );
     validate_frame(ui.store(), &note).expect("final frame validates");
     let _ = std::fs::remove_file(&path);
+}
+
+// ---------------------------------------------------------------------
+// Lane M1 (missing menus, 2026-11-30): MessageLog (`P`), Examine
+// (`e` + direction), Pickup (`g`) / Drop (`d`) / DropAdjacent
+// (`D`) selector menus. Written failing-first against the
+// pre-M1 code: there `P` is an unbound no-op turn (a Delta, no
+// UiFrame), `e` is an unbound no-op turn, and `g`/`d` execute
+// instantly with a Delta and no menu at all.
+// ---------------------------------------------------------------------
+
+const KEY_ENTER: i32 = 0x1002;
+const KEY_UP_CODE: i32 = 0x1012;
+
+fn enter_input() -> InputT {
+    let mut input = InputT::default();
+    input.kind = InputKind::Key;
+    input.key_code = KEY_ENTER;
+    input.pressed = true;
+    input
+}
+
+fn key_code_input(code: i32) -> InputT {
+    let mut input = InputT::default();
+    input.kind = InputKind::Key;
+    input.key_code = code;
+    input.pressed = true;
+    input
+}
+
+fn delta_of(msgs: &[MessageT]) -> &proto::DeltaT {
+    msgs.iter()
+        .find_map(|m| match m {
+            MessageT::Delta(d) => Some(&**d),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("expected a Delta in {msgs:?}"))
+}
+
+#[test]
+fn m1_message_log_opens_scrolls_and_is_not_a_turn() {
+    let (mut world, reg) = build("street_block");
+    // 60 lines: more than one page at the default size (the
+    // page is rows-5 ≈ 35), so scrolling genuinely pages.
+    for n in 0..60 {
+        world.messages.push(format!("log line {n}"));
+    }
+    let turn0 = world.game_turn;
+    // 'P' (0.I-1 keybindings: "messages" = 'P') opens the log:
+    // exactly one UiFrame, UiInput, NO Delta, clock unchanged.
+    let msgs = world.apply_input(&reg, &key_input('P'));
+    let frames = ui_frames(&msgs);
+    assert_eq!(frames.len(), 1, "'P' must publish one UiFrame: {msgs:?}");
+    assert_eq!(frames[0].mode, UiMode::UiInput);
+    assert!(!has_delta(&msgs), "opening the log is not a turn");
+    assert_eq!(world.game_turn, turn0, "opening the log spends no turn");
+    assert_eq!(world.ui_state(), UiState::MessageLog);
+    // Full-frame takeover (messages.cpp dialog: full height,
+    // width between the side panels) — no terrain rect.
+    assert_eq!(frames[0].terrain_rect_w, -1, "MessageLog frame: no terrain rect");
+    // The grid spells the world's ACTUAL messages, latest page
+    // first view: the newest line is visible on open.
+    let rows = world.ui_grid().row_strings();
+    assert!(
+        rows.iter().any(|r| r.contains("Message log")),
+        "log grid must spell its title:\n{}",
+        rows.join("\n")
+    );
+    assert!(
+        rows.iter().any(|r| r.contains("log line 59")),
+        "newest message visible on open:\n{}",
+        rows.join("\n")
+    );
+    assert!(
+        !rows.iter().any(|r| r.contains("log line 0")),
+        "oldest message is scrolled off the first page:\n{}",
+        rows.join("\n")
+    );
+    // Scroll up (arrow code): a new frame showing older lines,
+    // still no turn.
+    let msgs = world.apply_input(&reg, &key_code_input(KEY_UP_CODE));
+    assert_eq!(ui_frames(&msgs).len(), 1, "scroll publishes one UiFrame");
+    assert!(!has_delta(&msgs));
+    assert_eq!(world.game_turn, turn0);
+    // PgUp scrolls a page: the oldest line becomes visible.
+    let msgs = world.apply_input(&reg, &key_code_input(0x1016));
+    assert_eq!(ui_frames(&msgs).len(), 1);
+    let rows = world.ui_grid().row_strings();
+    assert!(
+        rows.iter().any(|r| r.contains("log line 0")),
+        "after paging up the oldest message is visible:\n{}",
+        rows.join("\n")
+    );
+    // Wheel scrolls too (menu-mouse parity): +1 = toward newer.
+    let msgs = world.apply_input(&reg, &wheel_input(1));
+    assert_eq!(ui_frames(&msgs).len(), 1, "wheel scroll publishes: {msgs:?}");
+    // Esc returns to Gameplay.
+    let msgs = world.apply_input(&reg, &esc_input());
+    assert_eq!(ui_frames(&msgs)[0].mode, UiMode::MapInput);
+    assert_eq!(world.ui_state(), UiState::Gameplay);
+    assert_eq!(world.game_turn, turn0, "the whole log visit spent no turn");
+}
+
+#[test]
+fn m1_examine_direction_prompt_then_sidebar_panel() {
+    let (mut world, reg) = build("street_block");
+    let start = world.player_pos().expect("player");
+    let turn0 = world.game_turn;
+    // 'e' arms the prompt: no reply, no turn, still Gameplay.
+    let msgs = world.apply_input(&reg, &key_input('e'));
+    assert!(msgs.is_empty(), "arming examine replies nothing: {msgs:?}");
+    assert_eq!(world.ui_state(), UiState::Gameplay);
+    // Esc cancels the prompt without a turn; a movement key
+    // then moves normally (the prompt is gone).
+    let msgs = world.apply_input(&reg, &esc_input());
+    assert!(msgs.is_empty(), "cancelling the prompt replies nothing: {msgs:?}");
+    assert_eq!(world.game_turn, turn0);
+    // Re-arm and examine NORTH-WEST: the table tile (4,4).
+    world.apply_input(&reg, &key_input('e'));
+    let msgs = world.apply_input(&reg, &key_input('y'));
+    let frames = ui_frames(&msgs);
+    assert_eq!(frames.len(), 1, "examine publishes one UiFrame: {msgs:?}");
+    assert_eq!(frames[0].mode, UiMode::UiInput);
+    assert!(!has_delta(&msgs), "examining is not a turn");
+    assert_eq!(world.game_turn, turn0);
+    assert_eq!(world.ui_state(), UiState::Examine);
+    assert_eq!(world.player_pos(), Some(start), "the player does not move");
+    // Sidebar geometry like LookAround: the SAME terrain rect
+    // as Gameplay rides the frame.
+    let t = synthetic_terrain_rect(1280, 720);
+    assert_eq!(
+        (frames[0].terrain_rect_x, frames[0].terrain_rect_w),
+        (t.x, t.w),
+        "Examine frame must carry the gameplay terrain rect"
+    );
+    // Panel text lives in the sidebar columns only and names
+    // the examined tile's defs: floor terrain + the table.
+    let layout = world.ui.layout();
+    let sb = layout.sidebar_col;
+    let grid = world.ui_grid();
+    for y in 0..grid.rows {
+        for x in 0..sb {
+            let c = grid.cells[y * grid.cols + x];
+            assert_eq!(c.ch, ' ', "cell ({x},{y}) left of the examine panel must be empty");
+            assert_eq!(c.bg, sim::ui::COL_CLEAR, "left of the panel must be transparent");
+        }
+    }
+    let rows = grid.row_strings();
+    assert!(
+        rows.iter().any(|r| r.contains("< Examine >")),
+        "examine panel spells its title:\n{}",
+        rows.join("\n")
+    );
+    assert!(
+        rows.iter().any(|r| r.contains("Terrain:")),
+        "examine panel names the terrain:\n{}",
+        rows.join("\n")
+    );
+    assert!(
+        rows.iter().any(|r| r.contains("Furniture:")),
+        "examining the table tile names the furniture:\n{}",
+        rows.join("\n")
+    );
+    // Esc closes back to Gameplay, still no turn spent.
+    let msgs = world.apply_input(&reg, &esc_input());
+    assert_eq!(ui_frames(&msgs)[0].mode, UiMode::MapInput);
+    assert_eq!(world.game_turn, turn0);
+}
+
+#[test]
+fn m1_pickup_menu_lists_stack_and_confirm_moves_one_unit() {
+    let (mut world, reg) = build("destructible_street");
+    // Walk to the rock pile at (3,3) (the T8 route).
+    world.apply_input(&reg, &key_input('h'));
+    world.apply_input(&reg, &key_input('h'));
+    world.apply_input(&reg, &key_input('k'));
+    assert_eq!(world.player_pos(), Some([3, 3, 0]));
+    assert_eq!(
+        world.tile_items([3, 3, 0]).map(|(id, n)| (sim::World::item_display_name(&reg, id), n)),
+        Some(("rock".to_string(), 3))
+    );
+    let turn0 = world.game_turn;
+    // 'g' opens the selector: one UiFrame, no Delta, no turn;
+    // the grid lists the tile's stack honestly (name × count).
+    let msgs = world.apply_input(&reg, &key_input('g'));
+    let frames = ui_frames(&msgs);
+    assert_eq!(frames.len(), 1, "'g' must open a menu, not execute: {msgs:?}");
+    assert_eq!(frames[0].mode, UiMode::UiInput);
+    assert!(!has_delta(&msgs), "opening the pickup menu is not a turn");
+    assert_eq!(world.game_turn, turn0);
+    assert_eq!(world.ui_state(), UiState::Pickup);
+    let rows = world.ui_grid().row_strings();
+    assert!(
+        rows.iter().any(|r| r.contains("rock") && r.contains("× 3")),
+        "pickup menu lists the tile stack:\n{}",
+        rows.join("\n")
+    );
+    // Cancel (Esc): nothing moves, no turn.
+    let msgs = world.apply_input(&reg, &esc_input());
+    assert_eq!(ui_frames(&msgs)[0].mode, UiMode::MapInput);
+    assert_eq!(world.tile_items([3, 3, 0]).map(|t| t.1), Some(3));
+    assert!(world.carried_items().is_empty());
+    assert_eq!(world.game_turn, turn0, "cancelling spends no turn");
+    // Re-open and confirm with Enter: the EXISTING S6 rule
+    // runs (one unit), exactly one turn is consumed, the menu
+    // closes (a MapInput UiFrame rides the flush), and the
+    // Delta carries the pile's TileChange.
+    world.apply_input(&reg, &key_input('g'));
+    let msgs = world.apply_input(&reg, &enter_input());
+    let d = delta_of(&msgs);
+    let tc = d
+        .tile_changes
+        .as_ref()
+        .expect("delta carries tile changes")
+        .iter()
+        .find(|c| c.pos.as_ref().is_some_and(|p| (p.x, p.y, p.z) == (3, 3, 0)))
+        .expect("pickup emits a TileChange for the pile");
+    assert_eq!(tc.item_count, 2, "one unit left the pile");
+    assert!(
+        ui_frames(&msgs).iter().any(|f| f.mode == UiMode::MapInput),
+        "confirm closes the menu (MapInput frame): {msgs:?}"
+    );
+    assert_eq!(world.ui_state(), UiState::Gameplay);
+    assert_eq!(world.game_turn, turn0 + 1, "confirm consumes exactly one turn");
+    assert_eq!(
+        world.tile_items([3, 3, 0]).map(|t| t.1),
+        Some(2),
+        "the Snapshot-visible pile shrank"
+    );
+    assert_eq!(world.carried_items().len(), 1, "the unit joined the carried list");
+    assert_eq!(world.carried_items()[0].1, 1);
+    // Scenario-level: a fresh Snapshot says the same thing.
+    let snap = world.build_snapshot(&reg, 99, 1);
+    let block = snap
+        .blocks
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|b| b.origin.as_ref().is_some_and(|o| (o.x, o.y, o.z) == (0, 0, 0)))
+        .expect("origin block");
+    let idx = 3 * 12 + 3;
+    assert_eq!(block.item_count.as_ref().unwrap()[idx], 2, "snapshot pile count");
+}
+
+#[test]
+fn m1_drop_menu_and_adjacent_drop_execute() {
+    let (mut world, reg) = build("street_block");
+    let start = world.player_pos().expect("player");
+    let turn0 = world.game_turn;
+    // 'd' opens the drop selector over the carried list.
+    let msgs = world.apply_input(&reg, &key_input('d'));
+    let frames = ui_frames(&msgs);
+    assert_eq!(frames.len(), 1, "'d' must open a menu, not execute: {msgs:?}");
+    assert!(!has_delta(&msgs));
+    assert_eq!(world.game_turn, turn0);
+    assert_eq!(world.ui_state(), UiState::Drop);
+    let rows = world.ui_grid().row_strings();
+    assert!(
+        rows.iter().any(|r| r.contains("rock")) && rows.iter().any(|r| r.contains("stick")),
+        "drop menu lists the carried stacks:\n{}",
+        rows.join("\n")
+    );
+    // Cursor to the stick (row 1), confirm: the stick lands on
+    // the player's tile, one turn, menu closed.
+    world.apply_input(&reg, &key_input('j'));
+    let msgs = world.apply_input(&reg, &enter_input());
+    let d = delta_of(&msgs);
+    assert!(
+        d.tile_changes.as_ref().unwrap().iter().any(|c| {
+            c.pos.as_ref().is_some_and(|p| (p.x, p.y, p.z) == (start[0], start[1], start[2]))
+                && c.item_count == 1
+        }),
+        "drop emits the tile change: {d:?}"
+    );
+    assert_eq!(world.game_turn, turn0 + 1, "confirm consumes exactly one turn");
+    assert_eq!(world.ui_state(), UiState::Gameplay);
+    assert_eq!(world.carried_items().len(), 1, "only the rocks remain carried");
+    assert_eq!(
+        world.tile_items(start).map(|(id, n)| (sim::World::item_display_name(&reg, id), n)),
+        Some(("stick".to_string(), 1))
+    );
+    // 'D' = drop to adjacent: selector, confirm, THEN a
+    // direction prompt; the drop lands on the adjacent tile.
+    let turn1 = world.game_turn;
+    let msgs = world.apply_input(&reg, &key_input('D'));
+    assert_eq!(ui_frames(&msgs).len(), 1, "'D' opens the selector: {msgs:?}");
+    assert_eq!(world.ui_state(), UiState::DropAdjacent);
+    let msgs = world.apply_input(&reg, &enter_input());
+    assert!(
+        !has_delta(&msgs),
+        "confirming an adjacent drop only arms the prompt: {msgs:?}"
+    );
+    assert_eq!(world.game_turn, turn1, "no turn until the direction lands");
+    assert_eq!(world.ui_state(), UiState::Gameplay);
+    let msgs = world.apply_input(&reg, &key_input('l'));
+    let _ = delta_of(&msgs);
+    assert_eq!(world.game_turn, turn1 + 1, "the directed drop consumes one turn");
+    assert_eq!(
+        world
+            .tile_items([start[0] + 1, start[1], start[2]])
+            .map(|(id, n)| (sim::World::item_display_name(&reg, id), n)),
+        Some(("rock".to_string(), 1)),
+        "the rock landed east of the player"
+    );
+    assert_eq!(world.player_pos(), Some(start), "dropping is not moving");
+}
+
+#[test]
+fn m1_new_states_parse_for_ui_start() {
+    for name in ["messages", "message-log", "log", "examine", "pickup", "drop", "drop_adjacent"] {
+        assert!(UiState::parse(name).is_some(), "ui_start name {name:?} must parse");
+    }
+    assert_eq!(UiState::parse("messages"), Some(UiState::MessageLog));
+    assert_eq!(UiState::parse("examine"), Some(UiState::Examine));
+    assert_eq!(UiState::parse("pickup"), Some(UiState::Pickup));
+    assert_eq!(UiState::parse("drop"), Some(UiState::Drop));
+    // A scene can also START in the pickup menu.
+    let reg = DefRegistry::load(&defs_path()).expect("registry loads");
+    let mut scene = Scene::load_file(&scene_path("street_block")).expect("scene loads");
+    scene.ui_start = Some("messages".to_string());
+    let world = World::from_scene(&reg, &scene).expect("world builds");
+    assert_eq!(world.ui_state(), UiState::MessageLog);
 }
 
 #[test]

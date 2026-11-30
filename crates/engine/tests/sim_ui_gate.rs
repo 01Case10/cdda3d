@@ -216,3 +216,68 @@ fn esc_input_helper() -> InputT {
     input.pressed = true;
     input
 }
+
+#[test]
+fn m1_engine_prepare_ui_consumes_new_menu_frames() {
+    // Lane M1, engine half: the new sim menus flow through
+    // prepare_ui with the right mode + terrain-rect shape —
+    // MessageLog is a full-frame takeover (no terrain rect),
+    // Examine is a sidebar panel OVER the terrain (the rect
+    // rides the frame and the masked pixels are transparent
+    // there, exactly like Gameplay/LookAround).
+    let (mut world, reg) = build("street_block");
+
+    // Message log.
+    let msgs = world.apply_input(&reg, &key_input('P'));
+    let note = match &msgs[0] {
+        MessageT::UiFrame(f) => (**f).clone(),
+        other => panic!("expected UiFrame, got {other:?}"),
+    };
+    let prepared = prepare_ui(world.ui_store(), &note).expect("prepare message log");
+    assert_eq!(prepared.mode, UiMode::UiInput);
+    assert!(prepared.terrain_rect.is_none(), "MessageLog masks nothing (full frame)");
+    let painted_px = prepared.tight.iter().skip(3).step_by(4).filter(|&&a| a > 0).count();
+    assert!(painted_px > 10_000, "message log frame carries rendered content ({painted_px} px)");
+    let msgs = world.apply_input(&reg, &esc_input_helper());
+    assert_eq!(msgs.len(), 1, "Esc closes the log");
+
+    // Examine: 'e' arms (no frame), 'l' opens the panel on
+    // the tile east of the player.
+    let msgs = world.apply_input(&reg, &key_input('e'));
+    assert!(msgs.is_empty(), "arming examine publishes nothing: {msgs:?}");
+    let msgs = world.apply_input(&reg, &key_input('l'));
+    let note = match &msgs[0] {
+        MessageT::UiFrame(f) => (**f).clone(),
+        other => panic!("expected UiFrame, got {other:?}"),
+    };
+    let prepared = prepare_ui(world.ui_store(), &note).expect("prepare examine");
+    assert_eq!(prepared.mode, UiMode::UiInput);
+    let rect = prepared
+        .terrain_rect
+        .expect("Examine frame must carry the gameplay terrain rect");
+    let expect = synthetic_terrain_rect(1280, 720);
+    assert_eq!((rect.x, rect.y, rect.w, rect.h), (expect.x, expect.y, expect.w, expect.h));
+    let stride = (prepared.size.0 * 4) as usize;
+    for y in rect.y..rect.y + rect.h {
+        for x in rect.x..rect.x + rect.w {
+            let a = prepared.tight[(y as usize * stride) + (x as usize * 4) + 3];
+            assert_eq!(a, 0, "examine terrain pixel ({x},{y}) must be masked/transparent");
+        }
+    }
+    // The router agrees: in this UiInput state no click is a
+    // world pick (the examine panel is not LookAround's
+    // terrain-click path).
+    let router = InputRouter::new(prepared.mode, prepared.terrain_rect);
+    assert!(!router.is_world_pick(rect.x + rect.w / 2, rect.y + rect.h / 2));
+
+    // Pickup selector: full-frame, UiInput, real content.
+    world.apply_input(&reg, &esc_input_helper());
+    let msgs = world.apply_input(&reg, &key_input('g'));
+    let note = match &msgs[0] {
+        MessageT::UiFrame(f) => (**f).clone(),
+        other => panic!("expected UiFrame, got {other:?}"),
+    };
+    let prepared = prepare_ui(world.ui_store(), &note).expect("prepare pickup");
+    assert_eq!(prepared.mode, UiMode::UiInput);
+    assert!(prepared.terrain_rect.is_none(), "Pickup selector is full-frame");
+}
