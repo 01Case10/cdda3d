@@ -22,6 +22,12 @@
 //!   shadows then sprites, depth-tested against the same depth,
 //!   projected with the *world* camera via
 //!   `prepare_with_view_proj`.
+//! - *look cursor*: `cursor::CursorPass` (2026-11-30) — the
+//!   look-around highlight box over the cursor's tile column,
+//!   drawn after billboards, before post, depth-tested against
+//!   the same depth. An overlay step, not a canonical
+//!   `FramePass`: `FRAME_ORDER` is unchanged and the draw is
+//!   recorded in `FrameStats::look_cursor`.
 //! - *post*: the fx HD-2D post stack (2g.1) — always the final
 //!   *world* pass.
 //! - *UI*: the resident `ui_share::UiPass` quad (Phase 4), drawn
@@ -1152,6 +1158,11 @@ pub struct UiPrepared {
     pub mode: proto::UiMode,
     pub terrain_rect: Option<ui_share::TerrainRect>,
     pub seq: u64,
+    /// Look-around cursor tile carried by the frame
+    /// (2026-11-30): `Some` only while the sim is in
+    /// LookAround. The frame args' `look_cursor` is seated
+    /// from this in the live loop.
+    pub look_cursor: Option<[i32; 3]>,
 }
 
 /// Build the stub UI store the gates and the windowed demo run
@@ -1183,7 +1194,7 @@ pub fn stub_ui_store(
         .write_frame_tight(&canvas.pixels, w, h, ui_share::DirtyRect::full(w, h))
         .map_err(|e| e.to_string())?;
     let snap = store.read_latest().map_err(|e| e.to_string())?;
-    let note = ui_share::frame::frame_notification(&snap, proto::UiMode::MapInput, Some(terrain));
+    let note = ui_share::frame::frame_notification(&snap, proto::UiMode::MapInput, Some(terrain), None);
     Ok((store, note))
 }
 
@@ -1205,6 +1216,7 @@ pub fn prepare_ui(
         mode: validated.mode,
         terrain_rect: validated.terrain_rect,
         seq: validated.seq,
+        look_cursor: validated.look_cursor,
     })
 }
 
@@ -1311,6 +1323,9 @@ pub struct FrameStats {
     /// Phase 8 wiring: transient emitters drawn in the fields
     /// pass.
     pub transients: usize,
+    /// Look-cursor overlay (2026-11-30): the marker was drawn
+    /// this frame (between billboards and post).
+    pub look_cursor: bool,
 }
 
 /// One composed frame: the final color texture (post-UI), ready
@@ -1626,7 +1641,10 @@ fn render_frame_inner(
         queue.submit([encoder.finish()]);
         stats.passes.push(FramePass::World);
 
-        let needs_depth = defs.is_some() || args.billboards.is_some() || args.transients.is_some();
+        let needs_depth = defs.is_some()
+            || args.billboards.is_some()
+            || args.transients.is_some()
+            || args.look_cursor.is_some();
         let depth = if needs_depth {
             let (depth_texture, depth_view) = render::create_depth_texture(device, (width, height));
             crate::fxwire::RtDepthConvert::new(device).draw(
@@ -1970,6 +1988,30 @@ fn composite_overlays(
         stats.billboards =
             draw_billboards(device, queue, scene, camera, &color_view, depth_view, size)?;
         stats.passes.push(FramePass::Billboards);
+    }
+
+    // -- Look cursor (translucent highlight box + edge outline
+    // around the cursor's tile column; world-depth tested) --
+    // CDDA draws its look cursor on the terrain; this is the
+    // voxel equivalent (2026-11-30, D1=A/D2=A). A per-frame
+    // overlay draw — never a voxel in the world, never a
+    // scene rebuild. Runs between billboards and post, so the
+    // post stack treats it like the rest of the world.
+    if let Some(tile) = args.look_cursor {
+        let (_, depth_view) = depth
+            .as_ref()
+            .expect("look cursor requires world depth (raster depth texture or converted RT depth)");
+        let color_view = current.create_view(&Default::default());
+        let pass = crate::cursor::CursorPass::new(device, CAPTURE_FORMAT, render::DEPTH_FORMAT);
+        pass.draw(
+            device,
+            queue,
+            tile,
+            camera.view_projection(aspect),
+            &color_view,
+            depth_view,
+        );
+        stats.look_cursor = true;
     }
 
     // -- Post (HD-2D stack; the final world pass) ----------------

@@ -780,6 +780,10 @@ pub fn all_sample_messages() -> Vec<MessageT> {
             terrain_rect_y: 0,
             terrain_rect_w: 800,
             terrain_rect_h: 800,
+            look_cursor_active: false,
+            look_cursor_x: 0,
+            look_cursor_y: 0,
+            look_cursor_z: 0,
         })),
         MessageT::Input(Box::new(sample_input())),
         MessageT::Resize(Box::new(ResizeT {

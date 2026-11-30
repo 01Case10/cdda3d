@@ -127,6 +127,13 @@ pub struct CaptureArgs {
     /// Phase 2h.4: prepared UI frame composited last, over the
     /// post-processed world. `None` = no UI pass.
     pub ui: Option<crate::frame::UiPrepared>,
+    /// Look-cursor marker (2026-11-30): the tile the sim's
+    /// look-around cursor sits on, drawn as a translucent
+    /// highlight box + edge outline between billboards and
+    /// post (`engine::cursor`). Seated in the live loop from
+    /// the prepared UI frame's `look_cursor`; `None` = no
+    /// marker, byte-for-byte the pre-cursor frame.
+    pub look_cursor: Option<[i32; 3]>,
     /// Phase 8 wiring: vehicles stamped into the world pass as
     /// blocks (their exported absolute part positions, verbatim).
     /// `None` = the pre-wiring render, byte-for-byte.
@@ -176,6 +183,7 @@ impl Default for CaptureArgs {
             emitters: None,
             billboards: None,
             ui: None,
+            look_cursor: None,
             vehicles: None,
             transients: None,
             fine_props: false,

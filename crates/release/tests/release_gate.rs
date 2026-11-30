@@ -54,7 +54,7 @@ fn gate_8_6_overmap_open_input_and_return() {
         [255, 255, 0, 255],
         "the UI texture carries the overmap"
     );
-    let note = frame_notification(&snap, UiMode::UiInput, None);
+    let note = frame_notification(&snap, UiMode::UiInput, None, None);
     let validated = validate_frame(&store, &note).unwrap();
     assert_eq!(validated.mode, UiMode::UiInput);
     assert_eq!(
@@ -88,7 +88,7 @@ fn gate_8_6_overmap_open_input_and_return() {
         w: 32,
         h: 24,
     };
-    let note = frame_notification(&snap, UiMode::MapInput, Some(rect));
+    let note = frame_notification(&snap, UiMode::MapInput, Some(rect), None);
     let validated = validate_frame(&store, &note).unwrap();
     assert_eq!(validated.mode, UiMode::MapInput);
     assert_eq!(validated.terrain_rect, Some(rect));

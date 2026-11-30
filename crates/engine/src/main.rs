@@ -721,6 +721,12 @@ impl App {
                 if prepared.seq != self.live_ui_seq {
                     self.live_ui_seq = prepared.seq;
                     self.live_mode = prepared.mode;
+                    // Look cursor (2026-11-30): seat the
+                    // marker tile from the same prepared
+                    // frame — Some while the sim is in
+                    // LookAround, None on the Esc/Gameplay
+                    // frame, which clears the marker.
+                    self.frame_args.look_cursor = prepared.look_cursor;
                     self.frame_args.ui = Some(prepared);
                 }
             }
@@ -1706,6 +1712,7 @@ mod app_wiring_tests {
             mode: proto::UiMode::UiInput,
             terrain_rect: None,
             seq: 7,
+            look_cursor: None,
         });
         assert!(app.poll_live(), "a lone UI publish wakes the window");
         assert_eq!(
@@ -1823,6 +1830,7 @@ mod app_wiring_tests {
             mode: proto::UiMode::UiInput,
             terrain_rect: None,
             seq: 42,
+            look_cursor: Some([5, 5, 0]),
         });
         app.sync_frame_args();
         let ui = app
@@ -1832,5 +1840,12 @@ mod app_wiring_tests {
             .expect("the published UI frame is seated for compositing");
         assert_eq!(ui.seq, 42);
         assert_eq!(ui.mode, proto::UiMode::UiInput, "the inventory-mode frame lands");
+        // Look cursor (2026-11-30): the seated frame's cursor
+        // tile lands in the frame args alongside the UI.
+        assert_eq!(
+            app.frame_args.look_cursor,
+            Some([5, 5, 0]),
+            "the published frame's look cursor is seated for drawing"
+        );
     }
 }
