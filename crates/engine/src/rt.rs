@@ -293,7 +293,9 @@ pub fn world_for_levels_svm(
     if let Some(v) = vehicles {
         crate::scene_prep::stamp_vehicles_mapped(&mut filtered, v, veh_mats);
     }
-    VoxelWorld::from_chunk_map(&filtered)
+    let mut world = VoxelWorld::from_chunk_map(&filtered);
+    stamp_top_open(&mut world, &map);
+    world
 }
 
 /// Phase 10 (§3.4): the RT sky-exposure feed — option (a),
@@ -349,6 +351,50 @@ impl SkyExposure {
             cell.sky_exposed = self.exposed(pos[0], pos[1], pos[2]);
             world.set(pos, cell);
         }
+    }
+}
+
+/// Top-face sun override (2026-11-30, Joey's call): stamp each
+/// cell's `top_open` from the UNFILTERED map — a cell is
+/// top-open iff it is the highest occupied cell of its (x, y)
+/// column there. Judged pre-cutaway on purpose: a roof the
+/// cutaway filter removed must not make the floor below "open"
+/// (and when the roof is in the world, the RT shader's sun
+/// shadow ray gates the light anyway). The shader reads the
+/// stamp as FLAG_TOP_OPEN and gives an up-facing face the full
+/// sky factor for the direct sun/moon term only, so a wall
+/// tile the game's outside cache stamped indoors no longer
+/// renders its sky-facing top in pure zenith light.
+pub fn stamp_top_open(world: &mut VoxelWorld, unfiltered: &mesher::chunk::ChunkMap) {
+    let mut col_max: std::collections::HashMap<(i32, i32), i32> =
+        std::collections::HashMap::new();
+    for chunk in unfiltered.chunks.values() {
+        let origin = chunk.origin();
+        for z in 0..chunk.grid.size[2] as i32 {
+            for y in 0..chunk.grid.size[1] as i32 {
+                for x in 0..chunk.grid.size[0] as i32 {
+                    if chunk.grid.get(x, y, z).is_air() {
+                        continue;
+                    }
+                    let wx = origin[0] + x;
+                    let wy = origin[1] + y;
+                    let wz = origin[2] + z;
+                    let e = col_max.entry((wx, wy)).or_insert(wz);
+                    if wz > *e {
+                        *e = wz;
+                    }
+                }
+            }
+        }
+    }
+    let cells: Vec<([i32; 3], treebuild::world::VoxelCell)> =
+        world.iter().map(|(p, c)| (*p, *c)).collect();
+    for (pos, mut cell) in cells {
+        cell.top_open = match col_max.get(&(pos[0], pos[1])) {
+            Some(&m) => pos[2] >= m,
+            None => true,
+        };
+        world.set(pos, cell);
     }
 }
 
@@ -469,7 +515,9 @@ pub fn world_from_wire(
     if let Some(v) = vehicles {
         crate::scene_prep::stamp_vehicles_mapped(&mut filtered, v, None);
     }
-    VoxelWorld::from_chunk_map(&filtered)
+    let mut world = VoxelWorld::from_chunk_map(&filtered);
+    stamp_top_open(&mut world, &wire.map);
+    world
 }
 
 /// Visible levels the capture path uses for a player z (same

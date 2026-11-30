@@ -13,7 +13,8 @@ use proptest::prelude::*;
 use treebuild::build::{build_tree, reconstruct_side_table, verify_side_table, BuildConfig, SideEntry};
 use treebuild::cpu::{cast_ray, dda_reference, occupied_at, point_node, TraceMode};
 use treebuild::world::{
-    VoxelCell, VoxelWorld, FLAG_EMISSIVE, FLAG_MEMORIZED, FLAG_SKY_EXPOSED, FLAG_TRANSPARENT,
+    VoxelCell, VoxelWorld, FLAG_EMISSIVE, FLAG_MEMORIZED, FLAG_SKY_EXPOSED, FLAG_TOP_OPEN,
+    FLAG_TRANSPARENT,
     LIT_BLANK, LIT_BRIGHT, LIT_LIT, LIT_MEMORIZED,
 };
 
@@ -228,13 +229,17 @@ fn gate_2c_2_side_table_indexing() {
             // Side flags = the cell's own flags plus the bits
             // from_cell derives from other cell fields:
             // FLAG_MEMORIZED from lit (Phase 7) and
-            // FLAG_SKY_EXPOSED from sky_exposed (Phase 10.4).
+            // FLAG_SKY_EXPOSED from sky_exposed (Phase 10.4),
+            // FLAG_TOP_OPEN from top_open (2026-11-30 top-sun).
             let mut want_flags = cell.flags;
             if cell.lit == LIT_MEMORIZED {
                 want_flags |= FLAG_MEMORIZED;
             }
             if cell.sky_exposed {
                 want_flags |= FLAG_SKY_EXPOSED;
+            }
+            if cell.top_open {
+                want_flags |= FLAG_TOP_OPEN;
             }
             assert_eq!(e.flags, want_flags);
         } else {
