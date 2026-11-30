@@ -68,6 +68,11 @@ pub struct ValidatedFrame {
     pub dirty: DirtyRect,
     pub mode: UiMode,
     pub terrain_rect: Option<TerrainRect>,
+    /// Look-around cursor tile, `Some` only when the frame's
+    /// `look_cursor_active` is set (the sim sets it only in
+    /// the LookAround state). The engine draws CDDA's
+    /// on-terrain cursor highlight at this tile.
+    pub look_cursor: Option<[i32; 3]>,
 }
 
 /// Validate a `UiFrame` notification against the store's current
@@ -98,15 +103,29 @@ pub fn validate_frame(store: &UiShmStore, frame: &UiFrameT) -> Result<ValidatedF
         dirty: DirtyRect { x: frame.dirty_x, y: frame.dirty_y, w: frame.dirty_w, h: frame.dirty_h },
         mode: frame.mode,
         terrain_rect: TerrainRect::from_frame(frame),
+        look_cursor: frame.look_cursor_active.then_some([
+            frame.look_cursor_x,
+            frame.look_cursor_y,
+            frame.look_cursor_z,
+        ]),
     })
 }
 
 /// Build the `UiFrameT` a writer would send for a snapshot (used by
 /// the harness and by the fork-side contract tests).
-pub fn frame_notification(snap: &FrameSnapshot, mode: UiMode, terrain: Option<TerrainRect>) -> UiFrameT {
+pub fn frame_notification(
+    snap: &FrameSnapshot,
+    mode: UiMode,
+    terrain: Option<TerrainRect>,
+    look_cursor: Option<[i32; 3]>,
+) -> UiFrameT {
     let (tx, ty, tw, th) = match terrain {
         Some(r) => (r.x, r.y, r.w, r.h),
         None => (-1, -1, -1, -1),
+    };
+    let (lc_active, lx, ly, lz) = match look_cursor {
+        Some(p) => (true, p[0], p[1], p[2]),
+        None => (false, 0, 0, 0),
     };
     let mut f = UiFrameT::default();
     f.buffer_index = snap.buffer_index;
@@ -123,6 +142,10 @@ pub fn frame_notification(snap: &FrameSnapshot, mode: UiMode, terrain: Option<Te
     f.terrain_rect_y = ty;
     f.terrain_rect_w = tw;
     f.terrain_rect_h = th;
+    f.look_cursor_active = lc_active;
+    f.look_cursor_x = lx;
+    f.look_cursor_y = ly;
+    f.look_cursor_z = lz;
     f}
 
 // --- masking (gate 4.2) ----------------------------------------------------

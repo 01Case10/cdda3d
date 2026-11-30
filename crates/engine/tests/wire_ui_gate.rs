@@ -111,10 +111,33 @@ fn session_publishes_ui_frames_and_the_inventory_opens() {
     tx.send(b';' as i32).expect("client input channel open");
     let seq3 = wait_mode(proto::UiMode::UiInput, "the look (UiInput) UI frame");
     assert!(seq3 > seq2, "look frame is newer ({seq3} > {seq2})");
+
+    // Look-cursor round-trip (2026-11-30): the client's
+    // prepared frame must carry the look cursor — on the
+    // player tile after ';' (the player moved Down above, so
+    // (5, 6, 0)), one tile east after 'l', and cleared after
+    // Esc. Before the fix the UiFrame had no cursor fields at
+    // all, so the prepared frame could never carry one.
+    let wait_cursor = |want: Option<[i32; 3]>, what: &str| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(ui) = ui_share.lock().expect("ui share lock").as_ref() {
+                if ui.look_cursor == want {
+                    return;
+                }
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
+    wait_cursor(Some([5, 6, 0]), "the look cursor on the player tile");
+    tx.send(b'l' as i32).expect("client input channel open");
+    wait_cursor(Some([6, 6, 0]), "the look cursor one tile east after 'l'");
     tx.send(ui_share::input::KEY_ESCAPE)
         .expect("client input channel open");
     let seq4 = wait_mode(proto::UiMode::MapInput, "the look closed back to MapInput");
     assert!(seq4 > seq3, "look-close frame is newer ({seq4} > {seq3})");
+    wait_cursor(None, "the look cursor cleared after Esc");
 
     drop(tx); // input close: drain + Shutdown.
     let report = client
@@ -125,7 +148,7 @@ fn session_publishes_ui_frames_and_the_inventory_opens() {
         .join()
         .expect("server thread panicked")
         .expect("sim-server exited cleanly");
-    assert_eq!(report.inputs_sent, 5, "i + Esc + Down + ; + Esc were forwarded");
+    assert_eq!(report.inputs_sent, 6, "i + Esc + Down + ; + l + Esc were forwarded");
     assert_eq!(
         report.player_pos,
         Some([5, 6, 0]),

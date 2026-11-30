@@ -577,7 +577,55 @@ fn t2_torn_frame_race() {
         &snap,
         UiMode::UiInput,
         None,
+        None,
     );
     validate_frame(ui.store(), &note).expect("final frame validates");
     let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn t2_lookaround_publishes_look_cursor() {
+    // Look-cursor gate (2026-11-30): the UiFrame must carry the
+    // look cursor tile, the way the terrain rect already rides
+    // it — the engine cannot draw CDDA's on-terrain cursor
+    // without it. ';' publishes active + the player tile; a
+    // look move publishes the NEW tile on the next frame; Esc
+    // publishes active=false.
+    let (mut world, reg) = build("street_block");
+    let start = world.player_pos().expect("player");
+
+    // Gameplay: no cursor.
+    let f = world.refresh_ui(&reg).expect("gameplay frame");
+    assert!(!f.look_cursor_active, "gameplay frame carries no look cursor");
+
+    // ';' opens LookAround on the player tile.
+    let msgs = world.apply_input(&reg, &key_input(';'));
+    let f = ui_frames(&msgs)[0];
+    assert!(f.look_cursor_active, "look frame must activate the cursor");
+    assert_eq!(
+        (f.look_cursor_x, f.look_cursor_y, f.look_cursor_z),
+        (start[0], start[1], start[2]),
+        "cursor starts on the player tile"
+    );
+
+    // 'l' moves the look cursor east; the NEXT frame carries it.
+    let msgs = world.apply_input(&reg, &key_input('l'));
+    let f = ui_frames(&msgs)[0];
+    assert!(f.look_cursor_active);
+    assert_eq!(
+        (f.look_cursor_x, f.look_cursor_y, f.look_cursor_z),
+        (start[0] + 1, start[1], start[2]),
+        "look move publishes the new cursor tile"
+    );
+
+    // validate_frame surfaces the same cursor to the engine.
+    let v = validate_frame(world.ui_store(), f).expect("look frame validates");
+    assert_eq!(v.look_cursor, Some([start[0] + 1, start[1], start[2]]));
+
+    // Esc closes look: the frame deactivates the cursor.
+    let msgs = world.apply_input(&reg, &esc_input());
+    let f = ui_frames(&msgs)[0];
+    assert!(!f.look_cursor_active, "Esc frame must deactivate the cursor");
+    let v = validate_frame(world.ui_store(), f).expect("close frame validates");
+    assert_eq!(v.look_cursor, None);
 }

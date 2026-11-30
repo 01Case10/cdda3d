@@ -851,8 +851,17 @@ impl Ui {
             UiState::Gameplay | UiState::LookAround => Some(self.layout().terrain),
             _ => None,
         };
+        // Look cursor (2026-11-30): CDDA draws the look
+        // cursor ON the terrain (game::draw_look_around_cursor),
+        // so while in LookAround the notification carries the
+        // cursor tile for the engine's highlight; every other
+        // state carries none.
+        let look_cursor = match self.state {
+            UiState::LookAround => Some(self.look_cursor),
+            _ => None,
+        };
         self.prev_grid = Some(self.grid.clone());
-        Ok(frame_notification(&snap, self.state.mode(), terrain))
+        Ok(frame_notification(&snap, self.state.mode(), terrain, look_cursor))
     }
 
     fn changed_rect(&self, prev: &CellGrid) -> DirtyRect {
