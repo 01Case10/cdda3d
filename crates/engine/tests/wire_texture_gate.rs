@@ -136,7 +136,7 @@ fn wire_texture_coverage() {
         return;
     }
     let (defs, snap) = sim_side("street_block");
-    let scene = WireScene::from_wire(&defs, &snap, &engine::wire::palette_resolver(&defs));
+    let scene = WireScene::from_wire(&defs, &snap, &engine::wire::palette_resolver(&defs), None);
     let ids = scene
         .material_ids
         .as_ref()
@@ -210,8 +210,8 @@ fn wire_textured_renders() {
     let table = engine::materials::MaterialTable::load(&ultica_dir())
         .expect("assets/ultica_run1 material table loads");
 
-    let base_scene = WireScene::from_wire(&defs, &snap, &engine::wire::palette_resolver(&defs));
-    let props_scene = WireScene::from_wire(&defs, &snap, &engine::wire::palette_resolver(&defs))
+    let base_scene = WireScene::from_wire(&defs, &snap, &engine::wire::palette_resolver(&defs), None);
+    let props_scene = WireScene::from_wire(&defs, &snap, &engine::wire::palette_resolver(&defs), None)
         .with_props(engine::wire::prop_scene_for_wire(&defs, &snap, &table));
     assert!(
         props_scene.props.is_some(),

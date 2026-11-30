@@ -171,6 +171,7 @@ fn wire_args(
         &side.defs,
         &side.snap,
         &block_for_side(side, palette),
+        None,
     ));
     args.renderer = renderer;
     args.size = (640, 360);

@@ -89,7 +89,7 @@ fn stamped_world(
     snap: &SnapshotT,
     levels: &[i32],
 ) -> treebuild::world::VoxelWorld {
-    let scene = WireScene::from_wire(defs, snap, &palette_resolver(defs));
+    let scene = WireScene::from_wire(defs, snap, &palette_resolver(defs), None);
     let mut world = world_from_wire(levels, &scene, None);
     let lit = LightingScene::from_snapshot(snap, min_z(snap));
     SkyExposure::from_grid(&lit.grid, lit.min_game_z).apply(&mut world);
@@ -181,7 +181,7 @@ fn roofed_house_floor_is_not_top_open() {
 #[test]
 fn street_block_wall_tops_are_not_zenith_blue() {
     let (defs, snap) = wire_for("street_block");
-    let scene = WireScene::from_wire(&defs, &snap, &palette_resolver(&defs));
+    let scene = WireScene::from_wire(&defs, &snap, &palette_resolver(&defs), None);
     let out = std::env::temp_dir().join(format!(
         "cdda-wire-top-sun-gate-{}.png",
         std::process::id()

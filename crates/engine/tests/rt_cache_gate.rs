@@ -93,7 +93,7 @@ fn demo_args(with_props: bool) -> CaptureArgs {
     let snap = world.snapshot(&reg);
     let defs = reg.tiledefs().clone();
     let table = engine::materials::MaterialTable::load_cached(&textures).expect("table loads");
-    let mut wire = WireScene::from_wire(&defs, &snap, &engine::wire::palette_resolver(&defs));
+    let mut wire = WireScene::from_wire(&defs, &snap, &engine::wire::palette_resolver(&defs), None);
     if with_props {
         wire = wire.with_props(engine::wire::prop_scene_for_wire(&defs, &snap, &table));
     }

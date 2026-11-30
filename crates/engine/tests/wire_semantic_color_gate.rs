@@ -264,7 +264,7 @@ fn colourless_and_unknown_defs_fall_back_to_the_hash_palette() {
 #[test]
 fn street_block_wire_capture_shows_semantic_grass() {
     let (defs, snap) = street_block_wire();
-    let scene = WireScene::from_wire(&defs, &snap, &palette_resolver(&defs));
+    let scene = WireScene::from_wire(&defs, &snap, &palette_resolver(&defs), None);
     let out = std::env::temp_dir().join(format!(
         "cdda-wire-semantic-gate-{}.png",
         std::process::id()

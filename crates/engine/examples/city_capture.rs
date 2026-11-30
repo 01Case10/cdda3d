@@ -49,7 +49,16 @@ fn build_args_centre(time_swap: Option<&str>) -> CaptureArgs {
     let snap = world.snapshot(&reg);
     let defs = reg.tiledefs().clone();
     let table = engine::materials::MaterialTable::load_cached(&textures).expect("table loads");
-    let mut wire = WireScene::from_wire(&defs, &snap, &engine::wire::palette_resolver(&defs));
+    // from_wire seats props+trees from the table itself
+    // (2026-11-30) — this site used to load the table and
+    // then discard it (`let _ = table`), which is exactly
+    // how the city captures lost their fine models.
+    let wire = WireScene::from_wire(
+        &defs,
+        &snap,
+        &engine::wire::palette_resolver(&defs),
+        Some(&*table),
+    );
     let lit = LightingScene::from_snapshot(&snap, wire.min_game_z);
     let sky = SkyScene::from_snapshot(&snap);
     let wire = wire.with_companions(None, Some(lit));
@@ -62,7 +71,6 @@ fn build_args_centre(time_swap: Option<&str>) -> CaptureArgs {
     args.lighting = wire.lighting.clone();
     args.sky = sky;
     args.wire = Some(wire);
-    let _ = table;
     args
 }
 
@@ -91,10 +99,15 @@ fn build_args_props(time_swap: Option<&str>, with_props: bool) -> CaptureArgs {
     let snap = world.snapshot(&reg);
     let defs = reg.tiledefs().clone();
     let table = engine::materials::MaterialTable::load_cached(&textures).expect("table loads");
-    let mut wire = WireScene::from_wire(&defs, &snap, &engine::wire::palette_resolver(&defs));
-    if with_props {
-        wire = wire.with_props(engine::wire::prop_scene_for_wire(&defs, &snap, &table));
-    }
+    // The with_props contrast is now fine-models-on vs off,
+    // chosen at the constructor (2026-11-30): the "on" scene
+    // carries props AND trees, both seated by from_wire.
+    let wire = WireScene::from_wire(
+        &defs,
+        &snap,
+        &engine::wire::palette_resolver(&defs),
+        with_props.then_some(&*table),
+    );
     let lit = LightingScene::from_snapshot(&snap, wire.min_game_z);
     let sky = SkyScene::from_snapshot(&snap);
     let wire = wire.with_companions(None, Some(lit));

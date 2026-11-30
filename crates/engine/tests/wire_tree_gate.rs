@@ -64,7 +64,7 @@ fn street_block_wire() -> (proto::TileDefsT, proto::SnapshotT, WireScene) {
     let snap = world.snapshot(&reg);
     let defs = reg.tiledefs().clone();
     let table = engine::materials::MaterialTable::load_cached(&ultica_dir()).expect("table loads");
-    let wire = WireScene::from_wire(&defs, &snap, &engine::wire::palette_resolver(&defs))
+    let wire = WireScene::from_wire(&defs, &snap, &engine::wire::palette_resolver(&defs), None)
         .with_props(prop_scene_for_wire(&defs, &snap, &table));
     (defs, snap, wire)
 }
@@ -87,7 +87,10 @@ fn tree_scene_derives_the_street_block_trees() {
         return;
     }
     let (defs, snap, wire) = street_block_wire();
-    assert!(wire.trees.is_none(), "from_wire alone derives no trees");
+    assert!(
+        wire.trees.is_none(),
+        "from_wire with no table (this helper's explicit choice) derives no trees"
+    );
     let table = engine::materials::MaterialTable::load_cached(&ultica_dir()).expect("table loads");
     let trees = tree_scene_for_wire(&defs, &snap, &table).expect("street_block has trees");
     assert_eq!(trees.placements.len(), TREES.len(), "one placement per tree tile");

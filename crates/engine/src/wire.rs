@@ -166,14 +166,32 @@ impl WireScene {
     /// resolves a terrain def id (in `defs`' per-kind id space)
     /// to the block stamped for it — the same resolver argument
     /// [`build_snapshot_world`] takes.
+    ///
+    /// `table` is the fine-model table: when it is given, the
+    /// furniture prop scene and the tree model scene are
+    /// derived from the snapshot and seated HERE, in the one
+    /// constructor every wire path funnels through
+    /// (2026-11-30, Joey's structural fix). Seating used to be
+    /// an opt-in per call site (`with_props` / `with_trees`),
+    /// and every path that forgot — the live window in
+    /// 2026-11-25, the city captures, the top-sun captures —
+    /// silently rendered trees as coarse columns and furniture
+    /// as blocks. Passing `None` is now the explicit,
+    /// visible-at-the-call-site choice to build a coarse-only
+    /// scene (fixture-style tests that contrast the two paths).
     pub fn from_wire(
         defs: &proto::TileDefsT,
         snapshot: &proto::SnapshotT,
         block_for: &dyn Fn(u32) -> Block,
+        table: Option<&crate::materials::MaterialTable>,
     ) -> Self {
         let map = build_snapshot_world(defs, snapshot, WorldScale::default(), block_for);
         let mut scene = Self::from_map(map, snapshot);
         scene.material_ids = Some(material_ids_for(defs, snapshot));
+        if let Some(table) = table {
+            scene.props = prop_scene_for_wire(defs, snapshot, table);
+            scene.trees = tree_scene_for_wire(defs, snapshot, table);
+        }
         scene
     }
 

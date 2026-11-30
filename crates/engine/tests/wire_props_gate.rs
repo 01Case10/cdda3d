@@ -314,7 +314,7 @@ fn live_wire_renders_include_the_furniture() {
     let (defs, snap) = street_block_wire();
     let table = model_table();
     let props = prop_scene_for_wire(&defs, &snap, table).expect("props derive");
-    let bare = WireScene::from_wire(&defs, &snap, &palette_resolver(&defs));
+    let bare = WireScene::from_wire(&defs, &snap, &palette_resolver(&defs), None);
     let with = bare.clone().with_props(Some(props));
 
     let capture = |scene: WireScene, renderer: RendererKind, tag: &str| -> (Vec<u8>, usize) {
