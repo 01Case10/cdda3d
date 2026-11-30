@@ -121,6 +121,106 @@
 //!   "snapshot window recentres", in the sim's no-culling
 //!   form (a Snapshot carries all scene submaps).
 //!
+//! S9 additions (driving, T13):
+//! - **Boarding:** upstream, stepping onto a tile whose
+//!   vehicle part carries `VPFLAG_BOARDABLE` boards the
+//!   avatar (`avatar_action::move` checks
+//!   `part_with_feature(VPFLAG_BOARDABLE)` at the destination
+//!   and calls `map::board_vehicle`, 0.I-1
+//!   src/avatar_action.cpp:653-672; stepping off unboards
+//!   first, :654-656). The real part flags (data/json/
+//!   vehicleparts): seat = [SEAT, BOARDABLE, CARGO, BELTABLE],
+//!   door = [..., OBSTACLE, OPENABLE, BOARDABLE, ...], trunk =
+//!   [CARGO, ..., BOARDABLE], controls = [CONTROLS, NEED_LEG,
+//!   ...] — the importer carries VehiclePart flag strings
+//!   since S9, and [`World::vehicle_part_with_flag_at`] reads
+//!   them. Named simplification: upstream passability is
+//!   per-part (OBSTACLE / CARGO_PASSABLE / aisle parts let you
+//!   walk through a vehicle); the sim's rule is
+//!   boardable-or-blocked for entering, plus free walking
+//!   between tiles of the SAME vehicle once boarded (the
+//!   player is inside it). Creature passability is unchanged:
+//!   `World::passable` still blocks every vehicle-part tile
+//!   for everyone, and `try_move` applies the boarding
+//!   exception for the player only, before consulting it.
+//! - **Control (`^`):** CDDA's `control_vehicle` action
+//!   (data/raw/keybindings.json: id "control_vehicle",
+//!   bindings "^" / Shift+6), handled by
+//!   `game::control_vehicle` (src/game.cpp:5931+): it
+//!   requires the avatar in a vehicle with a CONTROLS part
+//!   at their mount (`avail_part_with_feature(mount,
+//!   "CONTROLS")`); with the engine off the first press
+//!   starts the engines, and control proper is
+//!   `vehicle::player_in_control` (src/vehicle.cpp:279).
+//!   Named simplification: the sim folds engine-start +
+//!   taking control into ONE '^' press (engine_on = true and
+//!   controlling set together), and a second '^' releases
+//!   the controls (cruise/velocity untouched — the vehicle
+//!   rolls on and slows by drag, see motion below). Boarded
+//!   without a CONTROLS part at the player's tile, '^' is a
+//!   no-op turn with the message "You can't drive the
+//!   vehicle from here."; off-vehicle it is a silent no-op
+//!   turn.
+//! - **pldrive routing:** upstream, when the avatar has
+//!   vehicle control, movement actions call
+//!   `pldrive(get_delta_from_movement_action(act))` instead
+//!   of stepping (src/handle_action.cpp:2360-2367), and
+//!   `handle_action::pldrive` (src/handle_action.cpp:500-577)
+//!   re-checks CONTROLS at the player's part before
+//!   `veh->pldrive(p.x(), p.y(), p.z())`. The sim mirrors
+//!   that shape: while controlling, direction keys (vi-keys
+//!   and arrows) call [`World::pldrive`] and flush a turn;
+//!   '.'/' ' wait (the vehicle still rolls); '>'/'<' are
+//!   no-op turns (upstream only rotorcraft use them under
+//!   control); '^' releases; every other action key
+//!   (o/c/s/g/d) is a no-op turn — upstream blocks most
+//!   actions while driving, and the sim keeps the set closed
+//!   rather than modelling each. The UI-open keys (i/&/;) are
+//!   NOT turns and stay live while controlling, as do the
+//!   pending-action cancellation and Esc (Esc never releases
+//!   the controls).
+//! - **`vehicle::pldrive`** (src/vehicle_move.cpp:1427+):
+//!   steering sets `turn_dir` by `steer_increment` per unit
+//!   of trn (steer_increment = 15_degrees, src/vehicle.h:88;
+//!   trn = dx, so east/'l' = +15°); a nonzero acceleration
+//!   calls `cruise_thrust(-acceleration * 400)`
+//!   (src/vehicle_move.cpp:635+: cruise_velocity += amount,
+//!   clamped to the vehicle's max_vel / max_rev_vel). Screen
+//!   north is dy = -1, so 'k' gives acceleration -1 and
+//!   cruise += 400; 'j' gives -400. The sim's caps are the
+//!   named constants [`CRUISE_FORWARD_MAX`] /
+//!   [`CRUISE_REVERSE_MAX`] — stand-ins for engine-power
+//!   max_vel/max_rev_vel, which the def table does not carry.
+//!   NOT modelled (named non-goals): steering fumbles, the
+//!   driving skill, skidding — the sim has no driving
+//!   skill/stat model, the same family as the no-strength
+//!   bash simplification.
+//! - **Motion (`tick_vehicles`, once per elapsed second):**
+//!   upstream, `vehicle::gain_moves` (src/vehicle.cpp:6478+)
+//!   moves velocity toward cruise_velocity under thrust when
+//!   player-controlled, and drag slows an uncontrolled
+//!   vehicle; `vehicle::move` (src/vehicle_move.cpp:~1837+)
+//!   spends the second's travel budget: of_turn = 1 +
+//!   of_turn_carry, turn_cost = vmiph_per_tile / |velocity|
+//!   (vmiph_per_tile = 400.0, src/vehicle.h:86), displacing
+//!   one tile per turn_cost along the tileray of turn_dir
+//!   (face follows on displacement); |velocity| < 20 stops.
+//!   The sim compresses thrust and drag to one rate
+//!   ([`VEHICLE_SPEED_STEP`] vmiph per second toward the
+//!   target — cruise when this vehicle is the controlled one
+//!   with its engine on, else 0) and keeps the displacement
+//!   math exact. Collisions are checked tile-by-tile before
+//!   each step (tile exists, move cost > 0, no creature, no
+//!   part of a DIFFERENT vehicle); a collision zeroes
+//!   velocity + cruise, queues one HitFlash at the first
+//!   blocking part tile and the message "The {name}
+//!   crashes!" — part damage is NOT modelled (upstream
+//!   collision damage is its own system; named scope cut).
+//!   A boarded player rides the part they stand on: their
+//!   new position is recomputed from that part's mount at
+//!   the new origin/facing, NOT by the rigid delta (wrong
+//!   when the facing changes).
+//!
 //! Movecost time scaling (Phase 11 follow-up, 2026-11-24):
 //! - **Model.** Upstream runs on move points: 1 calendar
 //!   turn = 1 second = 100 points (`time_duration::
@@ -273,6 +373,32 @@ pub const FUEL_NONE: i32 = 8;
 pub const SMOKE_DECAY_EVERY: i32 = 12;
 /// HitFlash / melee Sound duration on the wire (ms).
 pub const HIT_EFFECT_MS: u32 = 100;
+
+/// Cruise ceiling in vmiph (S9): the sim's stand-in for a
+/// vehicle's engine-power `max_vel` in upstream's
+/// `cruise_thrust` clamp (vehicle_move.cpp:635+) — the def
+/// table carries no engine power, so the cap is a named sim
+/// constant: 8 throttle steps of 400.
+pub const CRUISE_FORWARD_MAX: i32 = 3200;
+/// Cruise reverse floor in vmiph (S9): the `max_rev_vel`
+/// stand-in, 2 throttle steps of 400.
+pub const CRUISE_REVERSE_MAX: i32 = -800;
+/// Throttle step in vmiph (S9): upstream's pldrive calls
+/// `cruise_thrust(-acceleration * 400)` per input
+/// (vehicle_move.cpp:1427+), so one key press is ±400.
+pub const CRUISE_STEP: i32 = 400;
+/// Steering step in degrees (S9): upstream's
+/// `steer_increment` (15_degrees, vehicle.h:88).
+pub const STEER_STEP_DEG: f32 = 15.0;
+/// Velocity approach rate in vmiph per second (S9):
+/// `gain_moves`' thrust and the uncontrolled slowdown drag
+/// compressed to one rate (see the module docs).
+pub const VEHICLE_SPEED_STEP: i32 = 400;
+/// Tiles-per-hour cost of one tile of travel (S9):
+/// upstream's `vmiph_per_tile` (400.0, vehicle.h:86) — a
+/// vehicle at velocity V vmiph crosses V / 400 tiles per
+/// second.
+pub const VMIPH_PER_TILE: f32 = 400.0;
 
 /// The 8 movement directions in fixed (row-major) order —
 /// every neighbour scan in the turn rules uses this order,
@@ -504,6 +630,30 @@ impl World {
             // then processed as its own key below.
         }
 
+        // S9 control ('^', CDDA's control_vehicle binding):
+        // take/release the controls of the boarded vehicle.
+        // Like every other action it flushes a turn.
+        if key == '^' {
+            self.control_vehicle(reg);
+            return self.flush_turn(reg);
+        }
+
+        // S9 pldrive routing: while controlling a vehicle,
+        // direction keys drive (pldrive) instead of stepping,
+        // and every other key that reaches here is a no-op
+        // turn (the vehicle still rolls in the flush). The
+        // UI-open keys (i/&/;) stay live under control — they
+        // are not turns — so they bypass this block and reach
+        // their match arms below.
+        if self.controlling_vehicle.is_some() && !matches!(key, 'i' | '&' | ';') {
+            if let Some(dir) = arrow_dir.or_else(|| direction_for_key(key)) {
+                self.pldrive(dir);
+            }
+            // '.'/' ' wait, '>'/'<' and the action keys are
+            // no-op turns under control (module docs).
+            return self.flush_turn(reg);
+        }
+
         match key {
             // UI-open bindings (§3.3): not turns — one UiFrame,
             // no Delta, the clock does not advance.
@@ -580,10 +730,52 @@ impl World {
             self.push_effect(hit_flash(target));
             return;
         }
+        // S9 boarding (module docs): the player's step onto a
+        // vehicle tile follows the boarding rule, not the
+        // generic vehicle-block in `passable` (which still
+        // governs creatures, and the player entering any
+        // non-boardable tile of a vehicle they are not in).
+        if let Some((vid, _)) = self.vehicle_part_at(target) {
+            let boarded = self.player_vehicle;
+            let enters = match boarded {
+                // Walking within the vehicle the player is in:
+                // any tile of the same vehicle is allowed.
+                Some(v) if v == vid => true,
+                // Entering from outside: only onto a BOARDABLE
+                // part's tile.
+                _ => self
+                    .vehicle_part_with_flag_at(reg, target, "BOARDABLE")
+                    .is_some_and(|(v, _)| v == vid),
+            };
+            if !enters {
+                return; // blocked step; the turn still flushes
+            }
+            // The ground under the vehicle tile must still be
+            // a real tile (a vehicle part over open air is not
+            // a floor the sim will board onto).
+            if self.tile_at(target).is_none() {
+                return;
+            }
+            self.set_player_pos(target);
+            self.player_vehicle = Some(vid);
+            // Boarding steps keep the flat 1 s turn: upstream
+            // charges the tile's movecost, but the tile under
+            // a vehicle part is the vehicle's floor, not the
+            // ground's — no move points are spent (the sim's
+            // attempted-action convention covers the timing).
+            return;
+        }
         // map::move_cost_ter_furn, mirrored exactly (see
         // module docs) — `World::passable`.
         if !self.passable(reg, target) {
             return;
+        }
+        // S9: a successful step off the vehicle (the target
+        // holds no part of it — handled above) unboards and
+        // releases the controls.
+        if self.player_vehicle.is_some() {
+            self.player_vehicle = None;
+            self.controlling_vehicle = None;
         }
         // Movecost time scaling (Phase 11 follow-up; model
         // in the module docs): the step spends its combined
@@ -835,6 +1027,69 @@ impl World {
         self.set_tile_items(pos, id, count + 1);
         let name = Self::item_display_name(reg, id);
         self.messages.push(format!("You drop the {name}."));
+    }
+
+    /// The '^' control action (S9; module docs): release the
+    /// controls when controlling; otherwise take control of
+    /// the boarded vehicle when a CONTROLS part sits at the
+    /// player's own tile (the mount test upstream performs —
+    /// controls and seat share mount (0,0) in the test cars,
+    /// so "a CONTROLS part on the player's tile" IS the mount
+    /// test here), starting the engine in the same press.
+    fn control_vehicle(&mut self, reg: &DefRegistry) {
+        if let Some(vid) = self.controlling_vehicle.take() {
+            let name = self
+                .vehicles
+                .iter()
+                .find(|v| v.id == vid)
+                .map(|v| v.name.clone())
+                .unwrap_or_default();
+            self.messages
+                .push(format!("You release the controls of the {name}."));
+            return;
+        }
+        let Some(vid) = self.player_vehicle else {
+            return; // off-vehicle: silent no-op turn
+        };
+        let Some(pos) = self.player_pos() else {
+            return;
+        };
+        let has_controls = self
+            .vehicle_part_with_flag_at(reg, pos, "CONTROLS")
+            .is_some_and(|(v, _)| v == vid);
+        if !has_controls {
+            self.messages
+                .push("You can't drive the vehicle from here.".to_string());
+            return;
+        }
+        if let Some(v) = self.vehicles.iter_mut().find(|v| v.id == vid) {
+            v.engine_on = true;
+            let name = v.name.clone();
+            self.controlling_vehicle = Some(vid);
+            self.messages
+                .push(format!("You take control of the {name}."));
+        }
+    }
+
+    /// One driving input (S9): upstream `vehicle::pldrive`
+    /// reduced to steering + cruise (module docs). `dir` is
+    /// the movement key's (dx, dy): dx steers, dy throttles
+    /// (screen north dy=-1 is acceleration -1, i.e. forward).
+    fn pldrive(&mut self, dir: (i32, i32)) {
+        let Some(vid) = self.controlling_vehicle else {
+            return;
+        };
+        let Some(v) = self.vehicles.iter_mut().find(|v| v.id == vid) else {
+            return;
+        };
+        let (trn, accel) = (dir.0, dir.1);
+        if trn != 0 {
+            v.turn_dir_deg = (v.turn_dir_deg + STEER_STEP_DEG * trn as f32).rem_euclid(360.0);
+        }
+        if accel != 0 {
+            v.cruise_velocity = (v.cruise_velocity - accel * CRUISE_STEP)
+                .clamp(CRUISE_REVERSE_MAX, CRUISE_FORWARD_MAX);
+        }
     }
 }
 
@@ -1126,6 +1381,140 @@ impl World {
         }
         for (id, dmg) in victims {
             self.damage_entity(reg, id, dmg);
+        }
+    }
+
+    /// One second of vehicle motion (S9), vehicles in id
+    /// order. Called from `World::flush_turn`'s per-second
+    /// loop between the field tick and the visibility
+    /// recompute. The rule set and its upstream grounding
+    /// (`gain_moves` / `vehicle::move`) are in the module
+    /// docs; the collision scope cut (no part damage) is
+    /// named there too.
+    pub fn tick_vehicles(&mut self, reg: &DefRegistry) {
+        let mut ids: Vec<u64> = self.vehicles.iter().map(|v| v.id).collect();
+        ids.sort_unstable();
+        for vid in ids {
+            // Velocity chases its target by at most
+            // VEHICLE_SPEED_STEP per second: the cruise value
+            // while this vehicle is the controlled one with
+            // its engine on, else 0 (drag).
+            let (target, velocity) = {
+                let v = self.vehicles.iter().find(|v| v.id == vid).expect("id from store");
+                let target = if self.controlling_vehicle == Some(vid) && v.engine_on {
+                    v.cruise_velocity
+                } else {
+                    0
+                };
+                (target, v.velocity)
+            };
+            let velocity = velocity + (target - velocity).clamp(-VEHICLE_SPEED_STEP, VEHICLE_SPEED_STEP);
+            {
+                let v = self.vehicles.iter_mut().find(|v| v.id == vid).expect("id from store");
+                v.velocity = velocity;
+                if velocity == 0 {
+                    v.of_turn_carry = 0.0;
+                    continue;
+                }
+            }
+            // Spend the second's travel budget: of_turn =
+            // 1 + carry, each tile costs VMIPH_PER_TILE /
+            // |velocity| of it. The budget math runs in f64
+            // (the carry field stays f32) so the pldrive
+            // velocities — always multiples of 400 — divide
+            // exactly: 400 -> 1 tile/s, 800 -> 2, 1200 -> 3,
+            // with no float residue eating a tile.
+            let turn_cost = VMIPH_PER_TILE as f64 / velocity.unsigned_abs() as f64;
+            let sgn = velocity.signum();
+            let mut of_turn = {
+                let v = self.vehicles.iter().find(|v| v.id == vid).expect("id from store");
+                1.0 + v.of_turn_carry as f64
+            };
+            let mut crashed = false;
+            while of_turn >= turn_cost {
+                let turn_dir = self
+                    .vehicles
+                    .iter()
+                    .find(|v| v.id == vid)
+                    .expect("id from store")
+                    .turn_dir_deg;
+                let rel = crate::world::vehicle_precalc(turn_dir, [sgn, 0, 0]);
+                let delta = [rel[0], rel[1], 0];
+                // The part the player stands on, if they ride
+                // this vehicle: its mount pins their post-move
+                // position (recomputed, not rigid-shifted).
+                let rider_mount = if self.player_vehicle == Some(vid) {
+                    self.player_pos().and_then(|pos| {
+                        let v = self.vehicles.iter().find(|v| v.id == vid).expect("id from store");
+                        v.parts
+                            .iter()
+                            .find(|p| v.part_abs(p) == pos)
+                            .map(|p| p.mount)
+                    })
+                } else {
+                    None
+                };
+                // Collision check over the candidate pose.
+                let (candidate, blocked_at) = {
+                    let v = self.vehicles.iter().find(|v| v.id == vid).expect("id from store");
+                    let candidate = [
+                        v.origin[0] + delta[0],
+                        v.origin[1] + delta[1],
+                        v.origin[2] + delta[2],
+                    ];
+                    let mut blocked_at = None;
+                    for p in &v.parts {
+                        let rel = crate::world::vehicle_precalc(turn_dir, p.mount);
+                        let abs = [candidate[0] + rel[0], candidate[1] + rel[1], candidate[2] + rel[2]];
+                        let blocked = self.tile_at(abs).is_none()
+                            || self.tile_move_cost(reg, abs) == 0
+                            || self.creature_id_at(abs).is_some()
+                            || self
+                                .vehicle_part_at(abs)
+                                .is_some_and(|(other, _)| other != vid);
+                        if blocked {
+                            blocked_at = Some(abs);
+                            break;
+                        }
+                    }
+                    (candidate, blocked_at)
+                };
+                if let Some(at) = blocked_at {
+                    let name = {
+                        let v = self.vehicles.iter_mut().find(|v| v.id == vid).expect("id from store");
+                        v.velocity = 0;
+                        v.cruise_velocity = 0;
+                        v.of_turn_carry = 0.0;
+                        v.name.clone()
+                    };
+                    // The driver keeps the controls (and the
+                    // engine) — only speed and cruise die;
+                    // releasing is '^'s job.
+                    self.push_effect(hit_flash(at));
+                    self.messages.push(format!("The {name} crashes!"));
+                    crashed = true;
+                    break;
+                }
+                // Displace: origin + facing follow turn_dir.
+                {
+                    let v = self.vehicles.iter_mut().find(|v| v.id == vid).expect("id from store");
+                    v.origin = candidate;
+                    v.face_deg = turn_dir;
+                }
+                of_turn -= turn_cost;
+                if let Some(mount) = rider_mount {
+                    let rel = crate::world::vehicle_precalc(turn_dir, mount);
+                    self.set_player_pos([
+                        candidate[0] + rel[0],
+                        candidate[1] + rel[1],
+                        candidate[2] + rel[2],
+                    ]);
+                }
+            }
+            if !crashed {
+                let v = self.vehicles.iter_mut().find(|v| v.id == vid).expect("id from store");
+                v.of_turn_carry = of_turn as f32;
+            }
         }
     }
 

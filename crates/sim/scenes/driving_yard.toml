@@ -1,0 +1,165 @@
+# driving_yard — S9/T13 driving scene: a pavement lot (x 3..34,
+# y 3..20) in grass, 36x24 = 3x2 submaps, with a wall segment
+# across the east end (x=34, gap at y 12..13 — NOT on the car's
+# row) as the crash target.
+#
+# The car (id 1) mirrors destructible_street's car PLUS a
+# controls part and an engine (engine_inline4, a real kind-6
+# def in the regenerated table): origin (7,6,0), face_deg 0.0
+# (east, +x). The player spawns at (5,6,0): step east onto the
+# trunk tile (6,6) [BOARDABLE] to board, east again onto the
+# seat/controls tile (7,6), '^' to take control, then 'k'
+# presses are THROTTLE (cruise +400 each), not northward
+# motion — the car rolls east along its facing.
+name = "driving_yard"
+seed = 1
+time = "noon"
+weather = "clear"
+player = [5, 6, 0]
+environment = true
+
+[z0]
+legend = { "#" = "t_wall", "," = "t_grass", "R" = "t_pavement" }
+map = [
+  ",,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,#,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,#,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,#,",
+  ",,,RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#,",
+  ",,,RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#,",
+  ",,,RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#,",
+  ",,,RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#,",
+  ",,,RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#,",
+  ",,,RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#,",
+  ",,,RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#,",
+  ",,,RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#,",
+  ",,,RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#,",
+  ",,,RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR,",
+  ",,,RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR,",
+  ",,,RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#,",
+  ",,,RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#,",
+  ",,,RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#,",
+  ",,,RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#,",
+  ",,,RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#,",
+  ",,,RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#,",
+  ",,,RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,#,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,#,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,#,"
+]
+
+[[spawn]]
+type = "player"
+pos = [5, 6, 0]
+hp_frac = 255
+facing = "NONE"
+
+[[vehicle]]
+id = 1
+name = "car"
+origin = [7, 6, 0]
+face_deg = 0.0
+
+[[vpart]]
+vehicle = 1
+type = "wheel"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 1
+type = "wheel"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 1
+type = "wheel"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 1
+type = "wheel"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 1
+type = "frame"
+mount = [1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 1
+type = "frame"
+mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 1
+type = "frame"
+mount = [0, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 1
+type = "headlight"
+mount = [1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 1
+type = "seat"
+mount = [0, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 1
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 1
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 1
+type = "trunk"
+mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 1
+type = "roof"
+mount = [0, 0, 0]
+hp_frac = 255
+flags = 4
+
+[[vpart]]
+vehicle = 1
+type = "controls"
+mount = [0, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 1
+type = "engine_inline4"
+mount = [1, 0, 0]
+hp_frac = 255
+flags = 0

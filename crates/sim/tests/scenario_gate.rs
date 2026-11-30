@@ -34,6 +34,7 @@ const GREEN_IN_PROCESS: &[&str] = &[
     "t10_resync",
     "t11_vehicles",
     "t12_soak",
+    "t13_driving",
 ];
 
 /// Scenarios green over a real socket (client-expressible
@@ -44,6 +45,7 @@ const GREEN_PROCESS: &[&str] = &[
     "t5_door_cycle",
     "t9_stairs",
     "t10_resync",
+    "t13_driving_process",
 ];
 
 /// Written but not runnable, deferred to a later slice; must
