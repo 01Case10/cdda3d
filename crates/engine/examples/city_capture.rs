@@ -1,0 +1,156 @@
+//! P4 city captures (city-scene plan 2026-11-30): textured
+//! renders of the wire-fed city at the three D5 poses, plus a
+//! midnight oblique. Run:
+//!   VK_ICD_FILENAMES=~/workspace/stage-a-debs/lvp_icd_local.json \
+//!     cargo run -p engine --example city_capture -- <out-dir>
+//! Writes city-vista-noon.png, city-grazing-noon.png,
+//! city-oblique-noon.png, city-oblique-midnight.png (RT path),
+//! and city-oblique-noon-raster.png for the raster path.
+
+use std::path::PathBuf;
+
+use engine::capture::{run_capture, CaptureArgs, RendererKind};
+use engine::frame::{LightingScene, SkyScene};
+use engine::wire::WireScene;
+use sim::{DefRegistry, Scene, World};
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn build_args(time_swap: Option<&str>) -> CaptureArgs {
+    build_args_props(time_swap, true)
+}
+
+/// Capture variant with the player + view origin at the city
+/// centre: the sim's 60-tile view bubble then covers the middle
+/// of the city, so an oblique frame shows a full disc of city
+/// instead of the spawn corner's quarter-disc.
+fn build_args_centre(time_swap: Option<&str>) -> CaptureArgs {
+    let root = root();
+    let textures = {
+        let local = root.join("assets/ultica_run1");
+        if local.join("materials.json").exists() {
+            local
+        } else {
+            PathBuf::from("/home/hatch/workspace/cdda-voxel/assets/ultica_run1")
+        }
+    };
+    let reg =
+        DefRegistry::load(&root.join("tools/sim-defs/generated/defs.json")).expect("defs load");
+    let text = std::fs::read_to_string(root.join("crates/sim/scenes/city.toml"))
+        .expect("city scene read");
+    let mut text = text.replace("[2, 141, 0]", "[72, 72, 0]");
+    if let Some(t) = time_swap {
+        text = text.replace("time = \"noon\"", &format!("time = \"{t}\""));
+    }
+    let scene = Scene::parse(&text).expect("centre scene parses");
+    let mut world = World::from_scene(&reg, &scene).expect("centre world builds");
+    let snap = world.snapshot(&reg);
+    let defs = reg.tiledefs().clone();
+    let table = engine::materials::MaterialTable::load_cached(&textures).expect("table loads");
+    let mut wire = WireScene::from_wire(&defs, &snap, &engine::wire::palette_resolver(&defs));
+    let lit = LightingScene::from_snapshot(&snap, wire.min_game_z);
+    let sky = SkyScene::from_snapshot(&snap);
+    let wire = wire.with_companions(None, Some(lit));
+    let mut args = CaptureArgs::default();
+    args.snapshot = "wire".into();
+    args.renderer = RendererKind::Rt;
+    args.size = (960, 540);
+    args.cutaway_z = 0;
+    args.textures = Some(textures);
+    args.lighting = wire.lighting.clone();
+    args.sky = sky;
+    args.wire = Some(wire);
+    let _ = table;
+    args
+}
+
+fn build_args_props(time_swap: Option<&str>, with_props: bool) -> CaptureArgs {
+    let root = root();
+    // The UltiCa asset pack is untracked, so a fresh worktree may
+    // not have it; fall back to the main tree's copy.
+    let textures = {
+        let local = root.join("assets/ultica_run1");
+        if local.join("materials.json").exists() {
+            local
+        } else {
+            PathBuf::from("/home/hatch/workspace/cdda-voxel/assets/ultica_run1")
+        }
+    };
+    let reg =
+        DefRegistry::load(&root.join("tools/sim-defs/generated/defs.json")).expect("defs load");
+    let text = std::fs::read_to_string(root.join("crates/sim/scenes/city.toml"))
+        .expect("city scene read");
+    let text = match time_swap {
+        Some(t) => text.replace("time = \"noon\"", &format!("time = \"{t}\"")),
+        None => text,
+    };
+    let scene = Scene::parse(&text).expect("city scene parses");
+    let mut world = World::from_scene(&reg, &scene).expect("city world builds");
+    let snap = world.snapshot(&reg);
+    let defs = reg.tiledefs().clone();
+    let table = engine::materials::MaterialTable::load_cached(&textures).expect("table loads");
+    let mut wire = WireScene::from_wire(&defs, &snap, &engine::wire::palette_resolver(&defs));
+    if with_props {
+        wire = wire.with_props(engine::wire::prop_scene_for_wire(&defs, &snap, &table));
+    }
+    let lit = LightingScene::from_snapshot(&snap, wire.min_game_z);
+    let sky = SkyScene::from_snapshot(&snap);
+    let wire = wire.with_companions(None, Some(lit));
+    let mut args = CaptureArgs::default();
+    args.snapshot = "wire".into();
+    args.renderer = RendererKind::Rt;
+    args.size = (960, 540);
+    args.cutaway_z = 0;
+    args.textures = Some(textures);
+    args.lighting = wire.lighting.clone();
+    args.sky = sky;
+    args.wire = Some(wire);
+    args
+}
+
+fn shot(args: &CaptureArgs, out: PathBuf, target: (f32, f32), yaw: f32, pitch: f32, dist: f32) {
+    let mut a = args.clone();
+    a.out = out.clone();
+    a.camera_target = target;
+    a.yaw_deg = yaw;
+    a.pitch_deg = pitch;
+    a.distance = dist;
+    match run_capture(&a) {
+        Ok(_) => println!("wrote {}", out.display()),
+        Err(e) => println!("FAILED {}: {e}", out.display()),
+    }
+}
+
+fn main() {
+    let out_dir = PathBuf::from(
+        std::env::args()
+            .nth(1)
+            .unwrap_or_else(|| "/home/hatch/workspace/your_files".into()),
+    );
+    let mode = std::env::args().nth(2).unwrap_or_else(|| "all".into());
+    if mode == "raster-props" {
+        let mut raster = build_args(None);
+        raster.renderer = RendererKind::Raster;
+        shot(&raster, out_dir.join("city-oblique-noon-raster.png"), (72.0, 72.0), 225.0, 52.0, 170.0);
+        return;
+    }
+    // RT captures run without the fine-prop scene: with props
+    // seated, the fine tree build rejects a prop cell at
+    // [12, 4362, 45] as outside the tree span on this scene
+    // (P4 finding, reported with this lane — not fixed here).
+    let noon = build_args_props(None, false);
+    // Vista: down the west street from the spawn corner.
+    shot(&noon, out_dir.join("city-vista-noon.png"), (2.0, 128.0), 180.0, 6.0, 16.0);
+    // Grazing: low over the road, looking north along it
+    // (close orbit distance so the road surface fills the frame).
+    shot(&noon, out_dir.join("city-grazing-noon.png"), (2.0, 110.0), 180.0, 2.0, 10.0);
+    // Rooftop oblique from the centre viewpoint (the view
+    // bubble is centred there, so the frame fills with city).
+    let centre = build_args_centre(None);
+    shot(&centre, out_dir.join("city-oblique-noon.png"), (72.0, 72.0), 225.0, 52.0, 150.0);
+    // Midnight oblique (sim time swapped; streetlights carry it).
+    let midnight = build_args_centre(Some("midnight"));
+    shot(&midnight, out_dir.join("city-oblique-midnight.png"), (72.0, 72.0), 225.0, 52.0, 150.0);
+}
