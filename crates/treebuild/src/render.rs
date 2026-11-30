@@ -880,6 +880,18 @@ fn shade(ro: vec3<f32>, rd: vec3<f32>, h: Hit) -> vec3<f32> {
     //   interior is no longer multiplied down by its own
     //   ceiling.
     let sky_factor = select(0.0, 1.0, (e.flags & 32u) != 0u);
+    // Top-face sun override (2026-11-30, Joey's call): a cell
+    // whose up face is open to the sky (FLAG_TOP_OPEN, bit 6 --
+    // the highest occupied cell of its column in the unfiltered
+    // world) takes the direct term at full factor on that face
+    // even when its tile's outside verdict is sheltered. The
+    // game's verdict describes the tile's own light level (a
+    // wall tile beside an indoor floor is stamped not-outside
+    // by build_outside_cache's Chebyshev-1 rule), not whether
+    // its top face sees the sky. The shadow ray below still
+    // gates real occlusion; every other term (hemisphere,
+    // interior floor, cap) keeps the tile verdict.
+    let face_sky = select(sky_factor, 1.0, n.z > 0.5 && (e.flags & 64u) != 0u);
     let hemi = mix(sky_u.ground_col.xyz, sky_u.zenith.xyz, n.z * 0.5 + 0.5);
     let cap = lit_factor(e.lit);
     // Cheap occupancy AO: the four cells just outside the face,
@@ -933,7 +945,7 @@ fn shade(ro: vec3<f32>, rd: vec3<f32>, h: Hit) -> vec3<f32> {
         let sun_vis = select(dom_vis, 1.0, moon_dom);
         let moon_vis = select(1.0, dom_vis, moon_dom);
         direct = direct + (sun_c * max(dot(n, sky_u.sun_dir.xyz), 0.0) * sun_vis
-            + moon_c * max(dot(n, sky_u.moon_dir.xyz), 0.0) * moon_vis) * sky_factor;
+            + moon_c * max(dot(n, sky_u.moon_dir.xyz), 0.0) * moon_vis) * face_sky;
     }
     // AO scopes to the indirect term only (Option B): occlusion
     // darkens crevices in the ambient contribution; it no

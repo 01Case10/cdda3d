@@ -40,6 +40,16 @@ pub const FLAG_WATER: u32 = 1 << 4;
 /// FLAG_WATER on main while 10.4 was in flight; the Wave 2
 /// merge moved sky exposure to bit 5.)
 pub const FLAG_SKY_EXPOSED: u32 = 1 << 5;
+/// Top-face sun override (2026-11-30, Joey's call): the cell is
+/// the highest occupied cell of its (x, y) column in the
+/// unfiltered world, so its up face is open to the sky even when
+/// its tile's `outside` verdict is sheltered (a wall tile stamped
+/// indoors by the game's build_outside_cache Chebyshev-1 rule).
+/// The RT shade gives an up-facing face of such a cell the full
+/// sky factor for the direct sun/moon term only; every other
+/// term keeps the tile verdict. The WGSL tests bit 6 (64u) --
+/// keep in sync.
+pub const FLAG_TOP_OPEN: u32 = 1 << 6;
 
 /// One occupied voxel.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -63,6 +73,18 @@ pub struct VoxelCell {
     /// (`engine::rt::world_for_levels_lit`) clears it for roofed
     /// cells via its column-scan feed.
     pub sky_exposed: bool,
+    /// Top-face sun override (2026-11-30): `true` when this cell
+    /// is the highest occupied cell of its (x, y) column in the
+    /// unfiltered world, i.e. its up face is open to the sky.
+    /// Defaults to `true` (fake/unlit data has no column truth,
+    /// and pre-fix the direct term was the only thing the tile
+    /// verdict gated); the engine stamps the real verdict on
+    /// coarse worlds built from a ChunkMap
+    /// (`engine::rt::stamp_top_open`), judged on the unfiltered
+    /// map so a roof the cutaway hides does not make the floor
+    /// below "open" — and when the roof is in the world, the
+    /// shader's sun shadow ray still gates the light.
+    pub top_open: bool,
 }
 
 impl VoxelCell {
@@ -74,6 +96,7 @@ impl VoxelCell {
             lit: LIT_LIT,
             flags: 0,
             sky_exposed: true,
+            top_open: true,
         }
     }
 
@@ -170,6 +193,7 @@ impl VoxelWorld {
                                 lit: LIT_LIT,
                                 flags,
                                 sky_exposed: true,
+                                top_open: true,
                             },
                         );
                     }
@@ -225,6 +249,7 @@ impl VoxelWorld {
                                     lit: LIT_LIT,
                                     flags,
                                     sky_exposed: true,
+                                    top_open: true,
                                 },
                             );
                         }
