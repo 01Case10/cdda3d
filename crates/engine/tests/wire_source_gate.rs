@@ -312,10 +312,13 @@ fn wire_fixture_world_diff_is_the_named_finding() {
                     // both sides fill standing tiles since Lane G, so pure wall
                     // tiles now MATCH; what remains here is the door/window
                     // placement divergence rising through z 1..=2
-                    || (!perimeter && (z == 1 || z == 2)) // Lane G interior fill: the
-                    // wire builder fills a floor tile's whole level (the coarse
-                    // column is the tile's full occupancy); the hand-authored
-                    // fixture keeps interior headroom (air) above its floors
+                    || (!perimeter && (z == 1 || z == 2)) // interior band: VACUOUS
+                    // since the 2026-11-30 fill-rule fix — Lane G filled a floor
+                    // tile's whole level here (200 cells); the wire floor now
+                    // stamps slab-only like the fixture, so interior cells match
+                    // and this arm classifies nothing. Kept so a regression to
+                    // full-fill floors still lands inside the named finding and
+                    // trips the count below rather than "unclassified".
                     || (z == 0 && authoring.contains(&(x, y)));
                 if !classified {
                     unclassified.push((x, y, z));
@@ -327,18 +330,20 @@ fn wire_fixture_world_diff_is_the_named_finding() {
         unclassified.is_empty(),
         "fixture/wire diff has unclassified cells (the named finding no longer covers it): {unclassified:?}"
     );
-    // 144 roof-band cells (z 3) + 100 interior tiles x 2
-    // (Lane G fill, z 1..=2) + 6 authoring tiles x 2
-    // (perimeter, z 1..=2) + 6 authoring cells (z 0) = 362.
-    // Was 238 before Lane G: the interior-fill class added
-    // 200, and the old 88-cell perimeter-height class
-    // collapsed to 12 (the authoring tiles only) because
-    // both sides now fill standing tiles — pure wall tiles
-    // match for the first time.
-    assert_eq!(diffs, 362, "fixture/wire world diff count changed");
+    // 144 roof-band cells (z 3) + 6 authoring tiles x 2
+    // (perimeter, z 1..=2) + 6 authoring cells (z 0) = 162.
+    // RE-DERIVED 2026-11-30 with the fill-rule fix (Joey's
+    // call): was 362 under Lane G — the 200-cell interior-
+    // fill class is GONE because the wire builder now stamps
+    // ground/floor tiles slab-only, matching the fixture's
+    // interior headroom exactly. (Pre-Lane-G the count was
+    // 238; Lane G's full fill added the 200 and collapsed
+    // the old 88-cell perimeter-height class to 12.)
+    assert_eq!(diffs, 162, "fixture/wire world diff count changed");
     println!(
         "fixture vs wire world diff: {diffs} cells, all inside the named finding \
-         (roof band 144, interior fill 200, authoring 6 + 12 upward)"
+         (roof band 144, authoring 6 + 12 upward; interior fill class closed \
+         by the 2026-11-30 fill-rule fix)"
     );
 }
 

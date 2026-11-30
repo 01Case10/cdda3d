@@ -134,6 +134,11 @@ inline TileDefsT BuildTileDefs() {
     td.protocol_version = kProtocolVersion;
     auto floor = Def(TER_FLOOR, "t_floor", "floor", TileKind_Terrain, -1, 100);
     floor->flags.clear();
+    // The real t_floor carries FLAT: hot_flags bit 45 in the
+    // pinned 0.I-1 ter_furn_flag order. Mirrors the Rust
+    // sample (proto::samples::HOT_FLAG_FLAT) so the engine's
+    // fill rule classifies this table like the real defs.
+    floor->hot_flags |= (uint64_t{1} << 45);
     td.defs.push_back(std::move(floor));
     auto wall = Def(TER_WALL, "t_wall", "wall", TileKind_Terrain, 101, -1);
     wall->connect_groups = {0};

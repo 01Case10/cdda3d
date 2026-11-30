@@ -150,13 +150,15 @@ fn explicit_roof_cutaway_at_player_z_shows_the_interior() {
     // Full build (no cutaway): the roof deck exists at z +1
     // over the whole 6x6 footprint, walls included; the room
     // floor is at z 0; open air over grass produces no slab
-    // at z +1. Counts: since Lane G a solid tile fills its
-    // whole level, so a material's block count is its tile
-    // count x blocks_per_z_level (the explicit roof is
-    // authored terrain at z +1, so it fills like any solid
-    // tile; the per-tile facts these counts pin are
-    // unchanged from the slab-era numbers / PER).
-    let per = scale.blocks_per_z_level as usize;
+    // at z +1. Counts RE-DERIVED 2026-11-30 with the fill-rule
+    // fix (Joey's call): the sample defs now carry the real
+    // data's FLAT hot_flag, so grass/floor/the roof materials
+    // classify as ground slabs and each tile contributes
+    // exactly ONE block (its slab), where Lane G's full-fill
+    // rule contributed blocks_per_z_level. The per-tile
+    // facts are unchanged — same tiles, same slab positions;
+    // only the above-slab fill is gone. (Walls, not counted
+    // here, still fill their whole level.)
     assert_eq!(id_at(&map, 5, 5, slab_z(1)), TER_ROOF_SHINGLE);
     assert_eq!(id_at(&map, 3, 3, slab_z(1)), TER_ROOF_SHINGLE);
     assert_eq!(id_at(&map, 5, 5, slab_z(0)), TER_FLOOR);
@@ -166,7 +168,7 @@ fn explicit_roof_cutaway_at_player_z_shows_the_interior() {
         0,
         "no fabricated roof over the yard"
     );
-    assert_eq!(count_id(&map, TER_ROOF_SHINGLE), 36 * per);
+    assert_eq!(count_id(&map, TER_ROOF_SHINGLE), 36);
 
     // Player inside (z 0), HideAbove(0): the roof level is
     // filtered out at data level; the interior floor remains.
@@ -175,16 +177,16 @@ fn explicit_roof_cutaway_at_player_z_shows_the_interior() {
     assert_eq!(count_id(&cut, TER_ROOF_SHINGLE), 0, "roof gone from inside");
     assert_eq!(
         count_id(&cut, TER_FLOOR),
-        16 * per,
+        16,
         "4x4 interior floor still drawn"
     );
-    assert_eq!(count_id(&cut, TER_GRASS), (144 - 36) * per, "yard still drawn");
+    assert_eq!(count_id(&cut, TER_GRASS), 144 - 36, "yard still drawn");
 
     // Exterior view (the windowed default HideAbove(1) at
     // player z 0): the roof level is kept whole.
     let outside = CutawayMode::HideAbove(1).visible_levels(pz);
     let full = filtered_map(&map, -1, &outside);
-    assert_eq!(count_id(&full, TER_ROOF_SHINGLE), 36 * per);
+    assert_eq!(count_id(&full, TER_ROOF_SHINGLE), 36);
 
     // Both world forms agree: the RT tree built from the cut
     // map has no roof cell over the room; from the full map it
@@ -234,14 +236,15 @@ fn implicit_roof_resolves_from_tiledef_roof_results() {
 
     // Same cutaway behaviour as the explicit form. (The
     // implicit roof slabs above stay one-per-column —
-    // RoofOf never fills; the FLOOR count is tiles x
-    // blocks_per_z_level since Lane G's standing fill.)
+    // RoofOf never fills; the FLOOR count is one slab per
+    // tile since the 2026-11-30 fill-rule fix — t_floor
+    // carries FLAT, so it stamps slab-only.)
     let inside = CutawayMode::HideAbove(0).visible_levels(pz);
     let cut = filtered_map(&map, -1, &inside);
     assert_eq!(count_id(&cut, TER_ROOF_WOOD_TREATED), 0);
     assert_eq!(count_id(&cut, TER_ROOF_FLAT), 0);
     assert_eq!(count_id(&cut, TER_ROOF_WOOD), 0);
-    assert_eq!(count_id(&cut, TER_FLOOR), 16 * scale.blocks_per_z_level as usize);
+    assert_eq!(count_id(&cut, TER_FLOOR), 16);
     let outside = CutawayMode::HideAbove(1).visible_levels(pz);
     let full = filtered_map(&map, -1, &outside);
     assert_eq!(

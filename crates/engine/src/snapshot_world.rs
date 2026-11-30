@@ -6,15 +6,22 @@
 //!
 //! The rule, per column:
 //! - a terrain id that emits a block (`Floor::Solid` in
-//!   `floor_at`'s classification) fills its WHOLE z-level with
-//!   its own block: the bottom block is the floor you stand
-//!   on, the blocks above are the tile's standing volume
-//!   (a wall, a tree, a floor tile's coarse body). Before
-//!   Phase 11 Lane G only the floor slab was stamped, which
-//!   left standing terrain invisible in the wire world —
-//!   the fill is what the mesher's scale contract already
-//!   assumes ("full-height tiles fill all
-//!   blocks_per_z_level", mesher::scale). A fine model that
+//!   `floor_at`'s classification) fills its z-level per the
+//!   FILL RULE (2026-11-30, Joey's decision): standing
+//!   terrain (walls, windows, doors, trees, fences) fills
+//!   the WHOLE level with its own block — the bottom block
+//!   is the floor you stand on, the blocks above are the
+//!   tile's standing volume; ground/floor terrain
+//!   (`hardcases::openair::is_ground_slab` — grass, floors,
+//!   pavement, water) stamps ONLY the floor slab, the
+//!   fixture path's `TileShape::FloorSlab` treatment. Before
+//!   Phase 11 Lane G only the floor slab was stamped for
+//!   everything, which left standing terrain invisible in
+//!   the wire world; Lane G then filled EVERYTHING, which
+//!   made wall columns exactly as tall as the neighbouring
+//!   ground columns and buildings rendered as flat tops
+//!   (Joey's 2026-11-25 screenshot) — the fill rule is the
+//!   classification Lane G lacked. A fine model that
 //!   replaces the tile (Ground terrain via [`stamp_terrain`],
 //!   furniture via [`stamp_furniture`]) airs the coarse
 //!   column it replaces, so the fill never pollutes a
@@ -119,12 +126,27 @@ pub fn build_columns(
             let z = c.z_min + i as i32;
             let base = scale.level_base_block(i as u32) as i32;
             if hardcases::openair::emits_block(table, ter) {
-                // Solid tile: fill the whole level (Lane G —
-                // see the module rule above). The slab-height
+                // Solid tile (Lane G, amended by the fill
+                // rule, 2026-11-30, Joey's decision): standing
+                // terrain fills the whole level — the slab-height
                 // prefix is the floor; the rest is the tile's
-                // standing volume.
+                // standing volume. GROUND/FLOOR terrain
+                // (`hardcases::openair::is_ground_slab`: grass,
+                // floors, pavement, water...) stamps ONLY its
+                // floor slab, exactly like the fixture path's
+                // `TileShape::FloorSlab`. Lane G's original
+                // fill-everything rule made wall columns exactly
+                // as tall as the grass/floor columns touching
+                // them, so walls had no exposed side faces and
+                // buildings rendered as flat tops (Joey's
+                // 2026-11-25 Launch-Sim screenshot).
                 let block = block_for(ter);
-                for bz in base..base + per.max(1) {
+                let height = if hardcases::openair::is_ground_slab(table, ter) {
+                    (scale.floor_slab_blocks.min(scale.blocks_per_z_level)).max(1) as i32
+                } else {
+                    per.max(1)
+                };
+                for bz in base..base + height {
                     map.set_global_block(c.x, c.y, bz, block);
                 }
             } else if let Floor::RoofOf(_, roof_id) = floor_at(table, &column, z) {
@@ -350,8 +372,10 @@ pub fn prop_block_for<'a>(
 ///
 /// SUPPRESSION contract (9.0): a modelled furniture gets NO
 /// coarse block of its own, and the prop exists only in the
-/// fine layer. Since Lane G, `build_columns` fills a solid
-/// tile's whole level with its TERRAIN block, so this
+/// fine layer. Since Lane G, `build_columns` fills a
+/// STANDING tile's whole level with its TERRAIN block (the
+/// fill rule, 2026-11-30: ground tiles stamp slab-only, so
+/// on a ground tile there is no fill to air), so this
 /// function airs that standing fill above the floor slab
 /// wherever a placement resolves to a model (furniture wins
 /// the tile's standing slot — the multi-object rule: standing
@@ -446,35 +470,40 @@ pub fn stamp_furniture<'m>(
     Ok(report)
 }
 
-/// Stamp Standing models that stand on a wire world's level
-/// TOP (the wire tree seating): a wire world's solid tiles
-/// fill their whole z-level (`build_columns`), so the
-/// surface a standing tile's model stands on is the TOP of
-/// its level — fine z `(level_base_block(level) +
-/// blocks_per_z_level) * FINE` — not the floor-slab top
-/// [`stamp_furniture`] seats at. (Seating a tree at the slab
-/// top of a full-height wire world puts it in a two-block
-/// pit below the surrounding ground surface and clips its
-/// canopy at the level boundary: the 2026-11-25 Launch-Sim
-/// tree fix's first attempt.)
+/// Stamp Standing models that stand on a wire world's floor
+/// SLAB (the wire tree seating): the model seats at the
+/// slab-top origin [`fine_z_origin`], the same surface
+/// [`stamp_furniture`] seats at, because the fill rule
+/// (2026-11-30) stamps the surrounding ground/floor tiles
+/// slab-only — the ground surface of a wire world is the
+/// slab top, not the level top. (This stamper's first form
+/// seated at the level top, fine z `(base + per) * FINE`:
+/// under Lane G's fill-everything rule the surrounding
+/// ground really did present its surface there, and slab-top
+/// seating put the tree in a two-block pit. That premise
+/// died with the fill rule; level-top seating would now
+/// stand the model on a three-block pedestal of its own
+/// aired-out column's replacement.)
 ///
 /// Per placement whose model resolves:
-/// - the tile's coarse column in the level band is replaced
-///   by `ground` (the caller's ground block — the scene's own
-///   grass block on the wire path), so the model stands on
-///   the same surface the surrounding ground presents; with
-///   `ground: None` the column is left as-is;
-/// - the model stamps at the level-top origin through
+/// - the tile's coarse column is replaced by its ground
+///   surface: with `ground: Some` (the scene's own grass
+///   block on the wire path) the slab block becomes `ground`
+///   and the standing fill above it is aired — the model
+///   replaces the tile's standing volume, like a modelled
+///   furniture tile; with `ground: None` the column is left
+///   as-is and the model stamps over it;
+/// - the model stamps at the slab-top origin through
 ///   `mesher::fine::stamp_model_rotated`.
 ///
-/// A placement whose level-top block is AIR in `map` is
-/// skipped and counted (the cutaway or the visibility mask
-/// removed that tile — its model must not float over the
-/// hole). A placement with no model is likewise skipped.
-/// Errors: any resolving model that exceeds the tile fails
-/// the whole batch BEFORE anything is stamped, as in
+/// A placement whose slab block is AIR in `map` is skipped
+/// and counted (the cutaway or the visibility mask removed
+/// that tile — its model must not float over the hole). A
+/// placement with no model is likewise skipped. Errors: any
+/// resolving model that exceeds the tile fails the whole
+/// batch BEFORE anything is stamped, as in
 /// [`stamp_furniture`].
-pub fn stamp_level_top_standing<'m>(
+pub fn stamp_slab_top_standing<'m>(
     map: &mut ChunkMap,
     layer: &mut FineLayer,
     placements: &[FurniturePlacement],
@@ -494,10 +523,10 @@ pub fn stamp_level_top_standing<'m>(
     let mut report = StampReport::default();
     let mut touched: BTreeSet<[i32; 2]> = BTreeSet::new();
     let per = scale.blocks_per_z_level.max(1) as i32;
+    let slab = (scale.floor_slab_blocks.min(scale.blocks_per_z_level)).max(1) as i32;
     for p in placements {
         let base = scale.level_base_block(p.level) as i32;
-        let top_bz = base + per - 1;
-        if map.block_at(p.x, p.y, top_bz).is_air() {
+        if map.block_at(p.x, p.y, base).is_air() {
             report.skipped += 1;
             continue;
         }
@@ -506,11 +535,14 @@ pub fn stamp_level_top_standing<'m>(
             continue;
         };
         if let Some(ground) = ground {
-            for bz in base..base + per {
+            for bz in base..base + slab {
                 map.set_global_block(p.x, p.y, bz, ground);
             }
+            for bz in base + slab..base + per {
+                map.set_global_block(p.x, p.y, bz, Block::AIR);
+            }
         }
-        let z0 = (base + per) * FINE;
+        let z0 = fine_z_origin(scale, p.level);
         let r = mesher::fine::stamp_model_rotated(layer, (p.x, p.y), z0, model, p.quarter_turns)?;
         report.stamped_cells += r.stamped_cells;
         report.volumes += r.volumes;
@@ -756,11 +788,13 @@ pub fn stamp_terrain<'m>(
                 report.memory_bytes += volume.memory_bytes();
                 layer.insert(volume);
                 // The model replaces the tile's coarse
-                // column: since Lane G, build_columns fills
-                // a solid tile's whole level (floor slab +
-                // standing fill), and the Ground model IS
-                // the tile's terrain — so the whole level
-                // band is aired, not just the slab prefix.
+                // column: build_columns fills a standing
+                // tile's whole level (floor slab + standing
+                // fill) and a ground tile's slab only (the
+                // fill rule, 2026-11-30), and the Ground
+                // model IS the tile's terrain — so the whole
+                // level band is aired either way, not just
+                // the slab prefix.
                 // (For a RoofOf floor the band holds only
                 // the roof slab; the rest is already air.)
                 let base = scale.level_base_block(job.level) as i32;

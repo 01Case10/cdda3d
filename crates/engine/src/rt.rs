@@ -1353,7 +1353,7 @@ fn build_rt_scene_props(
 /// its own snapshot-derived prop scene. The fixture-keyed
 /// steps of the fixture form do not exist here; the terrain
 /// models that do seat are the scene's trees
-/// (`WireScene::trees`), stamped on their tiles' level top
+/// (`WireScene::trees`), stamped on their tiles' floor slab
 /// into the same fine layer. Vehicles stamp through the wire path's mapped form,
 /// exactly as [`world_from_wire`] stamps them. Textures (Lane H): with
 /// a textures dir and the scene's material id map, the

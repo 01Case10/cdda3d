@@ -643,14 +643,15 @@ pub struct BillboardScene {
     /// item piles, decorations) so feet stand on the surface the
     /// scene's world actually renders: the fixture worlds stamp
     /// a 1-block floor slab, so their lift is
-    /// [`floor_surface_lift`]; a WIRE world fills every solid
-    /// tile's whole z-level (Lane G), so its rendered surface is
-    /// the level TOP and the lift is a full level height above
-    /// the level base (`wire::WireScene::billboard_scene` /
-    /// `billboard_base_lift`). With the fixture lift over a wire
-    /// world, every billboard — the player character included —
-    /// is buried inside the opaque level fill and depth-occluded
-    /// to invisibility.
+    /// [`floor_surface_lift`]; a WIRE world stamps its
+    /// ground/floor tiles slab-only too (the fill rule,
+    /// 2026-11-30), so its rendered ground surface is likewise
+    /// the slab top and the lift is the slab height above the
+    /// level base, plus the snapshot window's z offset
+    /// (`wire::WireScene::billboard_scene` /
+    /// `billboard_base_lift`). (Lane G's full-level lift was
+    /// correct only while wire ground filled its whole level;
+    /// at that lift a billboard now floats two blocks up.)
     pub base_lift: f32,
 }
 
@@ -2055,9 +2056,11 @@ fn composite_overlays(
 /// 2026-11-15 via the sample scene; gate 2h.2 asserted pixel
 /// deltas, which the sliver satisfied). Fixture billboard
 /// scenes therefore lift every anchor by the slab height
-/// (`BillboardScene::base_lift`); wire scenes lift by a full
-/// level instead — their solid tiles fill the whole level, so
-/// the rendered surface is the level top.
+/// (`BillboardScene::base_lift`); wire scenes lift by the
+/// slab height plus their snapshot window's z offset — their
+/// ground tiles stamp slab-only under the fill rule
+/// (2026-11-30), so the rendered surface is the slab top
+/// there too.
 fn floor_surface_lift() -> f32 {
     let s = mesher::scale::WorldScale::default();
     s.floor_slab_blocks as f32 * s.block_size

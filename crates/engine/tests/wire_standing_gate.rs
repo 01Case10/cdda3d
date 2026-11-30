@@ -23,7 +23,9 @@
 //!   pairwise-distinct colours;
 //! - the filled-block count and exposed-face count jump
 //!   vs the floors-only baseline (both numbers recorded
-//!   at the assertions);
+//!   at the assertions — the filled count was RE-DERIVED
+//!   2026-11-30 under the fill rule, see the volume section
+//!   below);
 //! - a raster capture of the wire scene is non-blank and
 //!   actually contains the resolver colours of the scene's
 //!   defs (the windowed app renders exactly this scene).
@@ -240,12 +242,30 @@ fn street_block_wire_world_has_standing_geometry_and_palette() {
     }
 
     // -- The geometry-volume assertions (numbers at the
-    // measurement above): every solid tile now fills its
-    // level, so the block count triples at the default
-    // scale, and the taller perimeter adds exposed faces.
-    assert!(
-        blocks >= BLOCKS_BASELINE * 2,
-        "standing fill must at least double the filled blocks: got {blocks}, baseline {BLOCKS_BASELINE}"
+    // measurement above).
+    //
+    // RE-DERIVED 2026-11-30 (fill rule, Joey's decision):
+    // Lane G's form of this assertion — `blocks >= baseline
+    // * 2`, from "every solid tile fills its level, so the
+    // count triples" — pinned the fill-everything rule Joey
+    // superseded after his 2026-11-25 screenshot showed the
+    // buildings as flat tops (wall columns exactly as tall
+    // as the grass/floor columns touching them). Under the
+    // fill rule the count is predicted exactly by the tile
+    // census: street_block carries 547 ground tiles (grass
+    // 469 + pavement 48 + floor 30) x slab 1 + 29 standing
+    // tiles (wall 24 + window 1 + door 1 + tree 3) x per 3
+    // = 634. The pin is exact, so the gate still fails if
+    // standing terrain stops filling (count drops toward
+    // the 576 baseline) AND if ground terrain fills again
+    // (count climbs back toward Lane G's 1,728). The
+    // exposed-face assertion below is unchanged from Lane G:
+    // the standing perimeter must still add faces over the
+    // floors-only baseline (measured 1,376 post-fix).
+    assert_eq!(
+        blocks, 634,
+        "filled blocks must match the fill-rule census prediction \
+         (547 ground x 1 + 29 standing x 3); baseline {BLOCKS_BASELINE}, Lane G 1728"
     );
     assert!(
         faces > FACES_BASELINE,

@@ -153,11 +153,11 @@ pub struct WireScene {
     /// (the coarse textured column remains — which renders
     /// as a small stump-like cutout, the tree symptom of the
     /// 2026-11-25 Launch-Sim screenshot). The scene-prep wire
-    /// paths stamp these on the level TOP (a wire world's
-    /// solid tiles fill their whole z-level, so the surface
-    /// a tree stands on is the level top, not the fixture
-    /// worlds' floor slab) through
-    /// `snapshot_world::stamp_level_top_standing`.
+    /// paths stamp these on their tiles' floor slab — the
+    /// surface a tree stands on, exactly as in the fixture
+    /// worlds (the fill rule, 2026-11-30, stamps wire ground
+    /// tiles slab-only too) — through
+    /// `snapshot_world::stamp_slab_top_standing`.
     pub trees: Option<crate::frame::PropScene>,
 }
 
@@ -204,18 +204,29 @@ impl WireScene {
         }
     }
 
-    /// The billboard anchor lift for this wire world: a wire
-    /// world's solid tiles fill their whole z-level (Lane G —
-    /// see `snapshot_world::build_columns`), so the surface a
-    /// character stands on is the TOP of the level fill, one
-    /// full level height above the level base the billboard
-    /// crate anchors at — plus the level offset of game z 0 in
-    /// this snapshot's window (`min_game_z` maps to world
-    /// level 0). At the fixture scenes' slab lift, a wire
-    /// billboard sits inside the opaque fill and never renders.
+    /// The billboard anchor lift for this wire world: the
+    /// surface a character stands on is the TOP of their
+    /// tile's floor slab — since the fill rule (2026-11-30)
+    /// a wire world's ground/floor tiles stamp slab-only,
+    /// exactly like the fixture worlds, so the lift is the
+    /// slab height above the level base of game z 0 in this
+    /// snapshot's window (`min_game_z` maps to world level
+    /// 0; the billboard crate anchors feet at `game_z *
+    /// Z_LEVEL_HEIGHT`, so the window offset is the whole
+    /// correction). Lane G's form lifted by a full level
+    /// (its fill made the level top the surface); at that
+    /// lift a billboard now floats two blocks over the slab.
+    ///
+    /// Limit (one scalar per scene): an entity whose tile is
+    /// a full-height standing tile (a creature spawned on a
+    /// wall/tree tile — not a standable tile in the game)
+    /// would sink into that column by the same two blocks.
+    /// Entities stand on ground/floor tiles in every scene
+    /// the sim authors, so the scalar follows the ground.
     pub fn billboard_base_lift(&self) -> f32 {
         let scale = mesher::scale::WorldScale::default();
-        (1 - self.min_game_z) as f32 * scale.blocks_per_z_level as f32 * scale.block_size
+        (-self.min_game_z) as f32 * scale.blocks_per_z_level as f32 * scale.block_size
+            + scale.floor_slab_blocks as f32 * scale.block_size
     }
 
     /// The billboard scene for this wire world over `atlas`:
