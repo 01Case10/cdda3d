@@ -7657,6 +7657,17 @@ pub fn terrain_model_for(
     }
     match id {
         "t_tree" => return Some((terrain_tree(sprite), TerrainModelKind::Standing, None)),
+        // Willows have no sprite anywhere: even when an
+        // id reaches a builder through a looks_like hop
+        // (t_tree's sprite), the model is the dedicated
+        // sprite-independent curtain build, never the
+        // generic vegetation read of another tree's art.
+        "t_tree_willow" => {
+            return Some((weeping_willow_model(false), TerrainModelKind::Standing, None))
+        }
+        "t_tree_willow_harvested" => {
+            return Some((weeping_willow_model(true), TerrainModelKind::Standing, None))
+        }
         "t_chainfence" => return Some((terrain_chainfence(sprite), TerrainModelKind::Fence, None)),
         _ if id.starts_with("t_chainfence_season") => {
             return Some((terrain_chainfence(sprite), TerrainModelKind::Fence, None))
@@ -9253,6 +9264,259 @@ fn is_bark(px: Rgba<u8>) -> bool {
         && px[1] >= px[2]
         && px[0] < 175
         && (px[0] as i32 - px[2] as i32) <= 70
+}
+
+/// Weeping willow (sprite-independent build, 2026-11-30).
+///
+/// Referent study (the "sprite" here is the game def +
+/// the real tree — UltiCa has NO entry for `t_tree_willow`
+/// or `t_tree_willow_harvested`, so there is no sprite to
+/// study; the study is `docs/willow-study-2026-11-30.md`):
+/// a stout trunk splitting into several arching limbs; a
+/// wide, spreading crown; and very long, thin pendant
+/// branchlets hanging in curtains nearly to the ground,
+/// clothed in narrow lanceolate light-green leaves (def:
+/// "long, thin, leafy branches that hang down like
+/// curtains", colours light_green x3 seasons / brown).
+/// The curtain silhouette is roughly radially symmetric,
+/// so front/back/left/right differ only by strand hash
+/// variation — there is no designed front or back.
+///
+/// Construction: trunk disc stack (tapered) + root flare;
+/// 7 arching limb tubes (quadratic arcs from the trunk
+/// top out and up to the crown rim); a crown mass at the
+/// top (ellipsoid shell + hash-thinned interior — a solid
+/// blob is the failure this replaces); and ~90 pendant
+/// strands anchored on the crown's underside, perimeter
+/// strands hanging most of the way to the ground,
+/// interior strands shorter, each strand hash-gapped so
+/// the curtain stays airy and see-through in places.
+/// Foliage palette: shades derived from the def's
+/// light_green; bark browns in line with `terrain_tree`'s
+/// trunk palette. Height 76 = the vegetation tree class
+/// (`vegetation_model` tree base_h), grid [32, 76, 32],
+/// in `t_tree`'s scale class (its model is [32, 80, 32]).
+///
+/// Harvested variant: the def's ONLY stated difference
+/// is stripped bark ("usable bark has been torn off") —
+/// same curtain form and foliage, with paler stripped
+/// patches on the trunk and limbs. NOT leafless: its
+/// description keeps the curtain verbatim.
+pub fn weeping_willow_model(harvested: bool) -> PropModel {
+    let h: i32 = 76;
+    let mut m = PropModel::new([32, h as u32, 32]);
+    let foliage: Vec<Rgba<u8>> = vec![
+        rgb(154, 216, 110),
+        rgb(128, 199, 82),
+        rgb(104, 178, 64),
+        rgb(170, 228, 130),
+        rgb(140, 210, 96),
+    ];
+    let dark_leaf = rgb(56, 112, 38);
+    let barks: Vec<Rgba<u8>> = vec![
+        rgb(104, 80, 54),
+        rgb(88, 66, 42),
+        rgb(120, 94, 64),
+        rgb(72, 54, 36),
+    ];
+    let stripped: Vec<Rgba<u8>> = vec![rgb(178, 152, 112), rgb(196, 172, 132)];
+    let bark_at = |x: i32, y: i32, z: i32| -> Rgba<u8> {
+        if harvested && hash01((x * 7 + z) as u32, (y * 13) as u32) < 0.30 {
+            pick(&stripped, hash01(x as u32, (y + z) as u32))
+        } else {
+            pick(&barks, hash01(x as u32, (y * 3 + z) as u32))
+        }
+    };
+    let leaf_at = |x: i32, y: i32, z: i32, interior: bool| -> Rgba<u8> {
+        if interior {
+            dark_leaf
+        } else {
+            pick(&foliage, hash01((x * 5 + z) as u32, (y * 11) as u32))
+        }
+    };
+    // Trunk: tapered disc stack to y=29, centre (16,16).
+    for y in 0..30i32 {
+        let rad = 3.4 - 1.6 * (y as f32 / 30.0);
+        let ri = rad.ceil() as i32;
+        for dz in -ri..=ri {
+            for dx in -ri..=ri {
+                let d = ((dx * dx + dz * dz) as f32).sqrt();
+                if d > rad + hash01((dx + ri) as u32, (y * 7) as u32) * 0.4 {
+                    continue;
+                }
+                m.set((16 + dx) as u32, y as u32, (16 + dz) as u32, Some(bark_at(16 + dx, y, 16 + dz)));
+            }
+        }
+    }
+    // Root flare, as in terrain_tree.
+    for (dx, dz) in [(2, 0), (-2, 0), (0, 2), (0, -2), (2, 2), (-2, -2), (2, -2), (-2, 2)] {
+        for y in 0..2 {
+            m.set((16 + dx) as u32, y as u32, (16 + dz) as u32, Some(bark_at(16 + dx, y, 16 + dz)));
+        }
+    }
+    // Arching limbs: 7 arcs from the trunk top (y=24)
+    // rising and spreading to the crown rim (r 10..13,
+    // y 56..62). Each step paints a horizontal disc of
+    // radius ~1.5 tapering to ~0.9.
+    for k in 0..7i32 {
+        let ang = (k as f32) * (std::f32::consts::TAU / 7.0) + 0.35;
+        let (ca, sa) = (ang.cos(), ang.sin());
+        let rim_r = 12.0 + hash01(k as u32, 0xA11) * 2.5;
+        let rim_y = 52.0 + hash01(k as u32, 0xBEEF) * 6.0;
+        for s in 0..=36i32 {
+            let t = s as f32 / 36.0;
+            // Quadratic arc: control point pulled up so
+            // the limb arches (rises steeply, then bends
+            // outward toward the rim).
+            let (p0, p1, p2) = ((0.0f32, 24.0f32), (2.5f32, 52.0f32), (rim_r, rim_y));
+            let r = (1.0 - t) * (1.0 - t) * p0.0 + 2.0 * (1.0 - t) * t * p1.0 + t * t * p2.0;
+            let y = (1.0 - t) * (1.0 - t) * p0.1 + 2.0 * (1.0 - t) * t * p1.1 + t * t * p2.1;
+            let (cx, cz, cy) = (16.0 + ca * r, 16.0 + sa * r, y);
+            let rad = 1.5 - 0.6 * t;
+            let ri = rad.ceil() as i32;
+            for dz in -ri..=ri {
+                for dx in -ri..=ri {
+                    let d = ((dx * dx + dz * dz) as f32).sqrt();
+                    if d > rad {
+                        continue;
+                    }
+                    let (x, z, yy) = (cx.round() as i32 + dx, cz.round() as i32 + dz, cy.round() as i32);
+                    if x < 0 || x >= 32 || z < 0 || z >= 32 || yy < 0 || yy >= h {
+                        continue;
+                    }
+                    m.set(x as u32, yy as u32, z as u32, Some(bark_at(x, yy, z)));
+                }
+            }
+        }
+    }
+    // Crown mass: a WIDE, FLAT dome — ellipsoid
+    // (centre y=62, radii 15 x 7 x 15), shell kept
+    // whole, interior hash-thinned to ~45% and dark —
+    // mass without a solid blob. (First pass had radii
+    // 14 x 11: it read as a tall capsule/jellyfish,
+    // not a spreading willow crown.)
+    for y in 50..h {
+        for z in 0..32i32 {
+            for x in 0..32i32 {
+                let e = (((x - 16) as f32 / 15.0).powi(2)
+                    + ((z - 16) as f32 / 15.0).powi(2)
+                    + ((y - 62) as f32 / 7.0).powi(2))
+                .sqrt();
+                if e > 1.0 {
+                    continue;
+                }
+                let interior = e <= 0.5;
+                if interior && hash01((x * 3 + z) as u32, (y * 7) as u32) >= 0.45 {
+                    continue;
+                }
+                m.set(x as u32, y as u32, z as u32, Some(leaf_at(x, y, z, interior)));
+            }
+        }
+    }
+    // Pendant strands: ~90 curtains anchored on the
+    // crown underside (golden-angle spiral, radius
+    // 3..14). Perimeter strands (r >= 10) hang to
+    // y 5..16; interior strands stop higher (y 22..40).
+    // Each strand sways outward slightly as it descends
+    // and drops ~38% of its cells by hash (50% below
+    // y=25 — airy gaps; see the strand loop).
+    for i in 0..90i32 {
+        let ang = i as f32 * 2.39996;
+        let (ca, sa) = (ang.cos(), ang.sin());
+        let r = 3.0 + 12.0 * hash01(i as u32, 0x57A1);
+        let ax = 16.0 + ca * r;
+        let az = 16.0 + sa * r;
+        // Underside of the crown ellipsoid at this radius.
+        let under = 62.0 - 7.0 * (1.0f32 - (r / 15.0).powi(2)).max(0.0).sqrt() + 2.0;
+        let anchor_y = under.round() as i32;
+        let len = if r >= 10.0 {
+            (anchor_y - 8 - (hash01(i as u32, 0x1EAF) * 10.0) as i32).max(8)
+        } else {
+            (anchor_y - 22 - (hash01(i as u32, 0x1EAF) * 18.0) as i32).max(8)
+        };
+        let bottom_y = (anchor_y - len).max(3);
+        for y in bottom_y..=anchor_y {
+            // Airy gaps: ~38% dropped, and below y=25
+            // half dropped — the lower curtain must
+            // read as separate strands with the trunk
+            // visible through it, not a green tube
+            // (first-pass failure).
+            let gap = if y < 25 { 0.50 } else { 0.38 };
+            if hash01((i * 131) as u32, (y * 17) as u32) < gap {
+                continue;
+            }
+            let drop = (anchor_y - y) as f32;
+            let sway = drop * 0.06;
+            let x = (ax + ca * sway).round() as i32;
+            let z = (az + sa * sway).round() as i32;
+            if x < 0 || x >= 32 || z < 0 || z >= 32 {
+                continue;
+            }
+            m.set(x as u32, y as u32, z as u32, Some(leaf_at(x, y, z, false)));
+            // Occasional second cell beside the strand
+            // (a leafy branchlet reads thicker than 1px
+            // in places, never a sheet).
+            if hash01((i * 57) as u32, (y * 29) as u32) < 0.15 {
+                let (x2, z2) = (x + if ca.abs() > sa.abs() { 0 } else { 1 }, z + if ca.abs() > sa.abs() { 1 } else { 0 });
+                if x2 < 32 && z2 < 32 {
+                    m.set(x2 as u32, y as u32, z2 as u32, Some(leaf_at(x2, y, z2, false)));
+                }
+            }
+        }
+    }
+    m
+}
+
+/// The sprite-independent terrain registry: ids with NO
+/// tileset entry anywhere (checked against UltiCa) whose
+/// models are built from the game def + the real-world
+/// referent instead of a sprite. Consulted by the
+/// voxelizer's Missing/Filler path (see `run` in lib.rs)
+/// — without it those ids materialize as placeholder
+/// checker materials and never reach model generation.
+/// Deliberately exactly the two willow ids; any other id
+/// returns None and the missing path is unchanged.
+pub fn sprite_independent_terrain(
+    id: &str,
+) -> Option<(PropModel, TerrainModelKind, (RgbaImage, RgbaImage, RgbaImage))> {
+    let harvested = match id {
+        "t_tree_willow" => false,
+        "t_tree_willow_harvested" => true,
+        _ => return None,
+    };
+    let model = weeping_willow_model(harvested);
+    // Face textures from the model's own palettes (the
+    // material's layers must be real palette colours,
+    // not the placeholder checker): top = foliage mosaic,
+    // side = hanging-strand pattern over dark interior
+    // with a bark band at the trunk rows, bottom = bark.
+    let foliage: Vec<Rgba<u8>> = vec![
+        rgb(154, 216, 110),
+        rgb(128, 199, 82),
+        rgb(104, 178, 64),
+        rgb(170, 228, 130),
+        rgb(140, 210, 96),
+    ];
+    let barks: Vec<Rgba<u8>> = vec![rgb(104, 80, 54), rgb(88, 66, 42), rgb(120, 94, 64)];
+    let mut top = RgbaImage::new(32, 32);
+    let mut side = RgbaImage::new(32, 32);
+    let mut bottom = RgbaImage::new(32, 32);
+    for y in 0..32u32 {
+        for x in 0..32u32 {
+            top.put_pixel(x, y, pick(&foliage, hash01(x * 5, y * 11)));
+            bottom.put_pixel(x, y, pick(&barks, hash01(x, y * 3)));
+            let strand = hash01(x * 3, 0x51DE) > 0.35;
+            let c = if y >= 26 {
+                pick(&barks, hash01(x, y))
+            } else if strand {
+                pick(&foliage, hash01(x * 5, y * 7))
+            } else {
+                rgb(56, 112, 38)
+            };
+            side.put_pixel(x, y, c);
+        }
+    }
+    Some((model, TerrainModelKind::Standing, (top, side, bottom)))
 }
 
 /// A tree: bark trunk and limbs under a solid crown whose
