@@ -39,7 +39,7 @@ use engine::overlay::{resize_action, DebugOverlay, FpsCounter, FramePacer, Resiz
 use engine::world;
 use glam::Vec3;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, WindowEvent};
+use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
@@ -69,7 +69,7 @@ fn main() -> ExitCode {
         None;
     let live_link = match value_after(&args, "--connect-window") {
         Some(socket) => {
-            let (tx, rx) = std::sync::mpsc::channel::<i32>();
+            let (tx, rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
             let share: engine::client::SharedWireScene =
                 std::sync::Arc::new(std::sync::Mutex::new(None));
             let ui_share: engine::client::SharedUiScene =
@@ -213,7 +213,7 @@ fn main() -> ExitCode {
 struct LiveWindowLink {
     share: engine::client::SharedWireScene,
     ui_share: engine::client::SharedUiScene,
-    input: std::sync::mpsc::Sender<i32>,
+    input: std::sync::mpsc::Sender<engine::client::LiveInput>,
 }
 
 /// Shared by the headless and windowed entry points: build the
@@ -507,7 +507,12 @@ struct App {
     /// frame seats, so the first key pressed after a menu
     /// opens already routes by the new mode.
     live_mode: proto::UiMode,
-    live_input: Option<std::sync::mpsc::Sender<i32>>,
+    live_input: Option<std::sync::mpsc::Sender<engine::client::LiveInput>>,
+    /// Request-id counter for live LookAround terrain picks
+    /// (menu-mouse): each terrain click in LookAround runs a
+    /// pick against the live wire scene and the PickResult
+    /// carries the next id.
+    pick_request_id: u64,
     cursor: (f64, f64),
     drag_from: Option<(f64, f64)>,
     started: Instant,
@@ -638,6 +643,7 @@ impl App {
             live_ui_seq: 0,
             live_mode: proto::UiMode::MapInput,
             live_input,
+            pick_request_id: 0,
             cursor: (0.0, 0.0),
             drag_from: None,
             started: Instant::now(),
@@ -1004,6 +1010,126 @@ impl App {
         }
     }
 
+    /// The freshest live UI frame available: the session's
+    /// latest publish when one is waiting, else the frame
+    /// already seated in the frame args. (Mouse routing must
+    /// not wait for a render to seat the frame a menu just
+    /// published — the same lesson as `poll_live` for keys.)
+    fn live_ui_prepared(&self) -> Option<engine::frame::UiPrepared> {
+        if let Some(share) = &self.live_ui_share {
+            if let Some(p) = share.lock().expect("ui share lock").clone() {
+                return Some(p);
+            }
+        }
+        self.frame_args.ui.clone()
+    }
+
+    /// Route one left-click press in a LIVE session
+    /// (menu-mouse): the pure [`live_click_action`] decides,
+    /// gated on the sim's current UI mode like the keys.
+    /// - UiInput + panel click: forward the MouseButton Input
+    ///   to the sim (it selects the clicked row). Crucially,
+    ///   NO camera drag starts — a menu click must not orbit
+    ///   the camera behind the menu.
+    /// - UiInput + terrain-rect click (LookAround is the one
+    ///   UiInput state whose frame carries a terrain rect):
+    ///   run the pick against the LIVE wire scene's occupancy
+    ///   and send the PickResult — the sim moves its look
+    ///   cursor to the picked tile.
+    /// - MapInput: today's behaviour exactly, via the stub
+    ///   path (`handle_click_press`: drag orbit / stub pick).
+    fn handle_live_click_press(&mut self) {
+        let Some(tx) = self.live_input.clone() else {
+            return;
+        };
+        // Fresh mode first: a menu may have opened since the
+        // last rendered frame (publishes do not wait for
+        // renders — `poll_live`).
+        self.poll_live();
+        let Some(prepared) = self.live_ui_prepared() else {
+            // No UI frame yet: mode is the MapInput default.
+            self.handle_click_press();
+            return;
+        };
+        let Some(gpu) = &self.gpu else { return };
+        let window = ui_share::Size2 {
+            w: gpu.size.0,
+            h: gpu.size.1,
+        };
+        let ui_size = ui_share::Size2 {
+            w: prepared.size.0,
+            h: prepared.size.1,
+        };
+        match live_click_action(
+            self.live_mode,
+            prepared.terrain_rect,
+            self.cursor,
+            window,
+            ui_size,
+        ) {
+            LiveClickAction::Forward(input) => {
+                let _ = tx.send(engine::client::LiveInput::Input(input));
+            }
+            LiveClickAction::Pick { ui_x, ui_y } => {
+                if let Some(pick) = self.live_look_pick(prepared.terrain_rect, ui_x, ui_y) {
+                    let _ = tx.send(engine::client::LiveInput::Pick(Box::new(pick)));
+                }
+            }
+            LiveClickAction::DragStart => self.handle_click_press(),
+            LiveClickAction::Ignore => {}
+        }
+    }
+
+    /// The LookAround terrain pick: a ray through the clicked
+    /// UI pixel (in terrain-rect space) against the live wire
+    /// scene's occupancy. This is deliberately NOT
+    /// `ui_share::picking::pick_from_ui_click`: that helper's
+    /// separation rule (gate 4.11) makes world picks
+    /// MapInput-only by design. The LookAround pick is a
+    /// distinct, mode-gated path — UiInput AND a frame that
+    /// carries a terrain rect, which only LookAround
+    /// publishes — built from the same ray/traversal pieces.
+    fn live_look_pick(
+        &mut self,
+        terrain_rect: Option<ui_share::TerrainRect>,
+        ui_x: i32,
+        ui_y: i32,
+    ) -> Option<proto::PickResultT> {
+        let rect = terrain_rect?;
+        let scene = self
+            .live_share
+            .as_ref()?
+            .lock()
+            .expect("wire share lock")
+            .clone()?;
+        self.pick_request_id += 1;
+        let ray = ui_share::picking::ray_from_pixel(
+            &engine::frame::pick_camera(&self.camera),
+            (ui_x - rect.x) as f32,
+            (ui_y - rect.y) as f32,
+            rect.w as f32,
+            rect.h as f32,
+        );
+        let occupied = live_wire_occupied(&scene);
+        let mut result = proto::PickResultT::default();
+        result.request_id = self.pick_request_id;
+        match ui_share::picking::traverse_to_tile(&ray, 300.0, occupied) {
+            Some((tile, _)) => {
+                result.hit = true;
+                result.pos = Some(proto::Vec3iT {
+                    x: tile.0,
+                    y: tile.1,
+                    z: tile.2,
+                });
+            }
+            None => {
+                result.hit = false;
+                result.pos = Some(proto::Vec3iT::default());
+            }
+        }
+        Some(result)
+    }
+
     /// Game keys that are not camera controls also produce
     /// protocol inputs in the stub sink (Phase 4 key mapping).
     fn handle_game_key(&mut self, key: ui_share::input::EngineKey) {
@@ -1141,8 +1267,48 @@ impl ApplicationHandler for App {
             WindowEvent::MouseInput { state, button, .. } => {
                 if button == winit::event::MouseButton::Left {
                     match state {
-                        ElementState::Pressed => self.handle_click_press(),
+                        ElementState::Pressed => {
+                            if self.live_input.is_some() {
+                                self.handle_live_click_press();
+                            } else {
+                                self.handle_click_press();
+                            }
+                        }
                         ElementState::Released => self.drag_from = None,
+                    }
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                // Menu-mouse: in a live session with a menu
+                // open, the wheel scrolls the sim's selection
+                // (the pure `live_wheel_input` decides + does
+                // the sign/coordinate conversion). In MapInput
+                // — and in the fixture app — the wheel does
+                // nothing: there was NO MouseWheel handler at
+                // all before this, so there is no existing
+                // wheel behaviour to preserve (verified: no
+                // MouseWheel arm existed in this match).
+                if let Some(tx) = self.live_input.clone() {
+                    self.poll_live();
+                    let prepared = self.live_ui_prepared();
+                    let window = self.gpu.as_ref().map(|g| ui_share::Size2 {
+                        w: g.size.0,
+                        h: g.size.1,
+                    });
+                    if let (Some(prepared), Some(window)) = (prepared, window) {
+                        let ui_size = ui_share::Size2 {
+                            w: prepared.size.0,
+                            h: prepared.size.1,
+                        };
+                        if let Some(input) = live_wheel_input(
+                            self.live_mode,
+                            delta,
+                            self.cursor,
+                            window,
+                            ui_size,
+                        ) {
+                            let _ = tx.send(engine::client::LiveInput::Input(input));
+                        }
                     }
                 }
             }
@@ -1189,7 +1355,9 @@ impl ApplicationHandler for App {
                     }
                     match action {
                         LiveKeyAction::Forward(code) => {
-                            if tx.send(code).is_err() && key_debug_enabled() {
+                            if tx.send(engine::client::LiveInput::Key(code)).is_err()
+                                && key_debug_enabled()
+                            {
                                 eprintln!("key-debug: forward of {code} failed: channel closed");
                             }
                         }
@@ -1398,6 +1566,188 @@ fn live_key_action(mode: proto::UiMode, physical: KeyCode, ch: Option<char>) -> 
     }
 }
 
+/// What one live-window left-click press should do — the
+/// mouse twin of [`LiveKeyAction`], extracted as a pure
+/// function for the same reason: the gates exercise the
+/// exact code the window handler runs.
+#[derive(Debug, Clone, PartialEq)]
+enum LiveClickAction {
+    /// Send this protocol Input to the sim (a menu click:
+    /// it selects the clicked row).
+    Forward(proto::InputT),
+    /// A LookAround terrain click, in UI/display-buffer
+    /// coordinates: the caller runs the pick against the
+    /// live wire scene and sends the PickResult.
+    Pick { ui_x: i32, ui_y: i32 },
+    /// MapInput: keep today's behaviour (the stub path —
+    /// camera drag / stub pick). NOT a menu outcome: a
+    /// UiInput click must never start a camera drag.
+    DragStart,
+    /// Nothing: a letterboxed click in a menu.
+    Ignore,
+}
+
+/// The live window's click routing, gated on the sim's UI
+/// mode (menu-mouse):
+/// - **MapInput**: `DragStart` — today's behaviour, exactly.
+/// - **UiInput**: the click belongs to the sim. Inside the
+///   frame's terrain rect — which only a LookAround frame
+///   carries among UiInput states — it is a terrain pick;
+///   anywhere else it forwards as a MouseButton Input in
+///   display-buffer coordinates (converted from window
+///   pixels through the REAL prepared UI size and the
+///   compositor's stretch viewport, never a hardcoded
+///   size). Never `DragStart`.
+fn live_click_action(
+    mode: proto::UiMode,
+    terrain_rect: Option<ui_share::TerrainRect>,
+    cursor_window: (f64, f64),
+    window: ui_share::Size2,
+    ui_size: ui_share::Size2,
+) -> LiveClickAction {
+    if mode != proto::UiMode::UiInput {
+        return LiveClickAction::DragStart;
+    }
+    let viewport = ui_share::scaling::compute_viewport(
+        window,
+        ui_size,
+        ui_share::ScalingMode::StretchNearest,
+    );
+    let (mx, my) = (cursor_window.0 as f32, cursor_window.1 as f32);
+    if let Some(rect) = terrain_rect {
+        if let Some((ux, uy)) = ui_share::scaling::window_click_to_ui(mx, my, &viewport, ui_size) {
+            if rect.contains(ux, uy) {
+                return LiveClickAction::Pick { ui_x: ux, ui_y: uy };
+            }
+        }
+    }
+    let router = ui_share::input::InputRouter::new(mode, terrain_rect);
+    match router.route_window_click(
+        mx,
+        my,
+        &viewport,
+        ui_size,
+        0,
+        true,
+        ui_share::input::Modifiers::default(),
+    ) {
+        ui_share::input::ClickRoute::UiClick(input) => LiveClickAction::Forward(input),
+        // WorldPick cannot occur in UiInput (the router's
+        // separation rule), and Ignored is a letterbox click:
+        // both are "not the sim's, not a drag".
+        _ => LiveClickAction::Ignore,
+    }
+}
+
+/// The UI cell height in display-buffer pixels the wheel's
+/// PixelDelta conversion divides by: the sim's bundled-font
+/// cell height (Liberation Mono at FONT_PX 16 —
+/// `sim::ui::FontSet::cell_h` = ceil(18.125) = 19). It only
+/// sets wheel sensitivity on pixel-reporting devices (one
+/// cell of travel = one list line); line-reporting wheels
+/// never consult it.
+const LIVE_UI_CELL_H_PX: f32 = 19.0;
+
+/// Convert a winit wheel delta to the sim's wheel-delta
+/// convention, in list lines. THE SIGN (pinned by
+/// `live_wheel_sign_and_conversion`):
+/// - winit (MouseScrollDelta docs): POSITIVE y means the
+///   content should move down — i.e. the user scrolled UP
+///   (wheel away from them; Windows sends a positive
+///   WHEEL_DELTA for wheel-away and winit preserves it).
+/// - sim (`Ui::apply_wheel` -> `move_cursor(delta)`):
+///   POSITIVE delta moves the selection DOWN the list.
+/// - Joey's requirement: scrolling DOWN moves the selection
+///   DOWN. A scroll-down gesture is NEGATIVE in winit, so
+///   the conversion negates: `wheel_delta = -(winit lines)`.
+/// One notch = one line. PixelDelta is first converted
+/// window px -> UI px (dividing by the viewport's scale_y)
+/// and then UI px -> lines (dividing by the UI cell
+/// height); a nonzero sub-line remainder still counts as
+/// one line, so slow trackpad scrolls register.
+fn live_wheel_lines(delta: MouseScrollDelta, scale_y: f32, cell_h_px: f32) -> i32 {
+    let lines = match delta {
+        MouseScrollDelta::LineDelta(_, y) => y,
+        MouseScrollDelta::PixelDelta(pos) => {
+            (pos.y as f32 / scale_y.max(1e-6)) / cell_h_px.max(1.0)
+        }
+    };
+    let lines = -lines;
+    let rounded = lines.round() as i32;
+    if rounded == 0 && lines != 0.0 {
+        lines.signum() as i32
+    } else {
+        rounded
+    }
+}
+
+/// The live window's wheel routing: in UiInput only, build
+/// the Wheel Input at the cursor's display-buffer position
+/// (converted through the real UI size + stretch viewport,
+/// like clicks). MapInput produces nothing — there is no
+/// map-mode wheel behaviour.
+fn live_wheel_input(
+    mode: proto::UiMode,
+    delta: MouseScrollDelta,
+    cursor_window: (f64, f64),
+    window: ui_share::Size2,
+    ui_size: ui_share::Size2,
+) -> Option<proto::InputT> {
+    if mode != proto::UiMode::UiInput {
+        return None;
+    }
+    let viewport = ui_share::scaling::compute_viewport(
+        window,
+        ui_size,
+        ui_share::ScalingMode::StretchNearest,
+    );
+    let lines = live_wheel_lines(delta, viewport.scale_y, LIVE_UI_CELL_H_PX);
+    if lines == 0 {
+        return None;
+    }
+    let (ux, uy) = ui_share::scaling::window_click_to_ui(
+        cursor_window.0 as f32,
+        cursor_window.1 as f32,
+        &viewport,
+        ui_size,
+    )?;
+    Some(ui_share::input::wheel_to_input(
+        ux,
+        uy,
+        lines,
+        ui_share::input::Modifiers::default(),
+    ))
+}
+
+/// Occupancy predicate over the LIVE wire scene, in tile
+/// coordinates — the wire twin of `frame::fake_house_occupied`:
+/// a tile is occupied when any block of its z-level segment
+/// (level = tile z - the scene's min game z) is non-air in
+/// the wire map. Used only by the LookAround terrain pick;
+/// the stub/demo path keeps using the fake-house predicate.
+fn live_wire_occupied(scene: &engine::wire::WireScene) -> impl Fn(i32, i32, i32) -> bool + '_ {
+    let per = mesher::scale::WorldScale::default().blocks_per_z_level as i32;
+    let min_z = scene.min_game_z;
+    move |x: i32, y: i32, z: i32| {
+        let level = z - min_z;
+        if level < 0 {
+            return false;
+        }
+        let coord = [
+            x.div_euclid(mesher::chunk::CHUNK_W as i32),
+            y.div_euclid(mesher::chunk::CHUNK_H as i32),
+        ];
+        let Some(chunk) = scene.map.chunks.get(&coord) else {
+            return false;
+        };
+        let (lx, ly) = (
+            x.rem_euclid(mesher::chunk::CHUNK_W as i32),
+            y.rem_euclid(mesher::chunk::CHUNK_H as i32),
+        );
+        (0..per).any(|b| !chunk.grid.get(lx, ly, level * per + b).is_air())
+    }
+}
+
 /// The first round's routing helper, kept as a thin
 /// MapInput-mode shim over [`live_key_action`] (its original
 /// callers/tests predate mode-aware routing).
@@ -1506,7 +1856,7 @@ mod app_wiring_tests {
             eprintln!("SKIP live billboard seating test: real UltiCa atlas absent");
             return;
         }
-        let (tx, _rx) = std::sync::mpsc::channel::<i32>();
+        let (tx, _rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
         let share: engine::client::SharedWireScene =
             std::sync::Arc::new(std::sync::Mutex::new(None));
         let mut app = App::new(WindowConfig {
@@ -1678,7 +2028,7 @@ mod app_wiring_tests {
     /// NEXT key routes by it.
     #[test]
     fn live_poll_surfaces_publishes_and_tracks_the_sim_mode() {
-        let (tx, _rx) = std::sync::mpsc::channel::<i32>();
+        let (tx, _rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
         let share: engine::client::SharedWireScene =
             std::sync::Arc::new(std::sync::Mutex::new(None));
         let ui_share: engine::client::SharedUiScene =
@@ -1746,7 +2096,7 @@ mod app_wiring_tests {
     /// frame (or was never in it).
     #[test]
     fn live_app_follows_the_player_and_syncs_cutaway() {
-        let (tx, _rx) = std::sync::mpsc::channel::<i32>();
+        let (tx, _rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
         let share: engine::client::SharedWireScene =
             std::sync::Arc::new(std::sync::Mutex::new(None));
         let mut app = App::new(WindowConfig {
@@ -1791,6 +2141,113 @@ mod app_wiring_tests {
         );
     }
 
+    /// Menu-mouse: the wheel sign, pinned. winit positive y
+    /// = the content moves down = the user scrolled UP; the
+    /// sim's positive wheel delta = the selection moves
+    /// DOWN. Scrolling down must move the selection down, so
+    /// the conversion negates (see `live_wheel_lines`).
+    #[test]
+    fn live_wheel_sign_and_conversion() {
+        let cell = LIVE_UI_CELL_H_PX;
+        // LineDelta: one notch DOWN (winit y = -1) -> +1.
+        assert_eq!(
+            live_wheel_lines(MouseScrollDelta::LineDelta(0.0, -1.0), 1.0, cell),
+            1,
+            "one notch down moves the selection down one"
+        );
+        // One notch UP (winit y = +1) -> -1.
+        assert_eq!(
+            live_wheel_lines(MouseScrollDelta::LineDelta(0.0, 1.0), 1.0, cell),
+            -1,
+            "one notch up moves the selection up one"
+        );
+        // Three notches down -> +3.
+        assert_eq!(
+            live_wheel_lines(MouseScrollDelta::LineDelta(0.0, -3.0), 1.0, cell),
+            3
+        );
+        assert_eq!(
+            live_wheel_lines(MouseScrollDelta::LineDelta(0.0, 0.0), 1.0, cell),
+            0
+        );
+        // PixelDelta at scale 1: one cell of downward travel
+        // (negative y = fingers/wheel moving down-content)
+        // -> +1 line; two cells up -> -2.
+        let px = |y: f64| MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, y));
+        assert_eq!(live_wheel_lines(px(-19.0), 1.0, cell), 1);
+        assert_eq!(live_wheel_lines(px(38.0), 1.0, cell), -2);
+        // A sub-cell pixel scroll still registers one line.
+        assert_eq!(live_wheel_lines(px(-9.0), 1.0, cell), 1);
+        // PixelDelta at a 2x viewport (window 2560x1440, UI
+        // 1280x720): -38 window px = -19 UI px = one cell.
+        assert_eq!(live_wheel_lines(px(-38.0), 2.0, cell), 1);
+    }
+
+    /// Menu-mouse: the wheel forwards ONLY in a menu, as a
+    /// Wheel Input at the cursor's converted position.
+    #[test]
+    fn live_wheel_forwards_only_in_menus() {
+        let window = ui_share::Size2 { w: 2560, h: 1440 };
+        let ui_size = ui_share::Size2 { w: 1280, h: 720 };
+        let down = MouseScrollDelta::LineDelta(0.0, -1.0);
+        // MapInput: nothing (no map-mode wheel behaviour).
+        assert_eq!(
+            live_wheel_input(proto::UiMode::MapInput, down, (200.0, 100.0), window, ui_size),
+            None
+        );
+        // UiInput: a Wheel Input, +1 (selection down), at the
+        // cursor converted through the 2x viewport.
+        let input = live_wheel_input(proto::UiMode::UiInput, down, (200.0, 100.0), window, ui_size)
+            .expect("menu wheel forwards");
+        assert_eq!(input.kind, proto::InputKind::Wheel);
+        assert_eq!(input.wheel_delta, 1, "scroll down = selection down");
+        assert_eq!((input.mouse_x, input.mouse_y), (100, 50));
+    }
+
+    /// Menu-mouse: click routing by mode, at a non-1:1
+    /// viewport (window 2560x1440 over a 1280x720 UI — every
+    /// coordinate halves).
+    #[test]
+    fn live_click_routes_by_mode_and_converts_coordinates() {
+        let window = ui_share::Size2 { w: 2560, h: 1440 };
+        let ui_size = ui_share::Size2 { w: 1280, h: 720 };
+        let ui = proto::UiMode::UiInput;
+        // UiInput, no terrain rect (inventory &c.): forward a
+        // MouseButton press in display-buffer coords — and
+        // NEVER a camera drag.
+        match live_click_action(ui, None, (200.0, 100.0), window, ui_size) {
+            LiveClickAction::Forward(input) => {
+                assert_eq!(input.kind, proto::InputKind::MouseButton);
+                assert_eq!((input.mouse_x, input.mouse_y), (100, 50));
+                assert_eq!(input.button, 0);
+                assert!(input.pressed);
+            }
+            other => panic!("menu click must forward to the sim, got {other:?}"),
+        }
+        // MapInput: today's behaviour — a drag start, nothing
+        // forwarded to the sim.
+        assert_eq!(
+            live_click_action(proto::UiMode::MapInput, None, (200.0, 100.0), window, ui_size),
+            LiveClickAction::DragStart,
+            "a map click must not forward to the sim"
+        );
+        // UiInput WITH a terrain rect (LookAround): a click
+        // inside the rect is a terrain pick in UI coords; a
+        // click on the panel forwards as a UI click.
+        let rect = ui_share::TerrainRect { x: 0, y: 0, w: 853, h: 720 };
+        assert_eq!(
+            live_click_action(ui, Some(rect), (200.0, 100.0), window, ui_size),
+            LiveClickAction::Pick { ui_x: 100, ui_y: 50 },
+            "a LookAround terrain click picks"
+        );
+        match live_click_action(ui, Some(rect), (2000.0, 100.0), window, ui_size) {
+            LiveClickAction::Forward(input) => {
+                assert_eq!((input.mouse_x, input.mouse_y), (1000, 50));
+            }
+            other => panic!("a LookAround panel click must forward, got {other:?}"),
+        }
+    }
+
     /// Regression (Launch-Sim symptom 4, display half): a UI
     /// frame the session publishes into the shared UI slot
     /// must land in the App's frame args — that slot is the
@@ -1801,7 +2258,7 @@ mod app_wiring_tests {
     /// fixture.
     #[test]
     fn live_app_seats_the_published_ui_frame() {
-        let (tx, _rx) = std::sync::mpsc::channel::<i32>();
+        let (tx, _rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
         let share: engine::client::SharedWireScene =
             std::sync::Arc::new(std::sync::Mutex::new(None));
         let ui_share: engine::client::SharedUiScene =

@@ -35,7 +35,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use engine::client::{spawn_connect, ConnectConfig, ConnectInput};
+use engine::client::{spawn_connect, ConnectConfig, ConnectInput, LiveInput};
 use proto::{decode_message, FrameDecoder, FrameEncoder, MessageT};
 
 fn defs_path() -> PathBuf {
@@ -59,7 +59,7 @@ fn start_server(socket: PathBuf) -> std::thread::JoinHandle<proto::Result<()>> {
     std::thread::spawn(move || sim::server::run_server(&server_cfg))
 }
 
-fn connect_config(rx: std::sync::mpsc::Receiver<i32>) -> ConnectConfig {
+fn connect_config(rx: std::sync::mpsc::Receiver<LiveInput>) -> ConnectConfig {
     ConnectConfig {
         input: ConnectInput::Channel(rx),
         share: None,
@@ -70,9 +70,9 @@ fn connect_config(rx: std::sync::mpsc::Receiver<i32>) -> ConnectConfig {
     }
 }
 
-fn send_keys(tx: &std::sync::mpsc::Sender<i32>, keys: &[i32]) {
+fn send_keys(tx: &std::sync::mpsc::Sender<LiveInput>, keys: &[i32]) {
     for k in keys {
-        tx.send(*k).expect("client input channel open");
+        tx.send(LiveInput::Key(*k)).expect("client input channel open");
         std::thread::sleep(Duration::from_millis(60));
     }
 }
@@ -84,7 +84,7 @@ fn smash_then_move_keeps_the_world_in_sync() {
     let socket = dir.join("sim.sock");
     let server = start_server(socket.clone());
 
-    let (tx, rx) = std::sync::mpsc::channel::<i32>();
+    let (tx, rx) = std::sync::mpsc::channel::<LiveInput>();
     let client = spawn_connect(&socket, connect_config(rx));
 
     // (5,5) -k-> (5,4); 's' arms Bash, 'h' smashes the
@@ -208,7 +208,7 @@ fn dropped_delta_recovers_via_resync() {
     let server = start_server(server_socket.clone());
     let (proxy, dropped) = start_drop_proxy(proxy_socket.clone(), server_socket);
 
-    let (tx, rx) = std::sync::mpsc::channel::<i32>();
+    let (tx, rx) = std::sync::mpsc::channel::<LiveInput>();
     let client = spawn_connect(&proxy_socket, connect_config(rx));
 
     // (5,5) -l-> (6,5) -l-> (7,5) -l-> (8,5). The proxy

@@ -742,20 +742,54 @@ impl Ui {
 
     /// Mouse click (UI pixels) while in UiInput: hit-test the
     /// list / menu rows. Returns true when the cursor moved.
+    ///
+    /// The hit-test geometry is PER STATE and must match what
+    /// that state's renderer draws (menu-mouse fix, 2026-11-30
+    /// — the pre-fix version used `list_top_row` for every
+    /// state and had no right bound at all):
+    /// - Inventory (`render_inventory`): rows start at
+    ///   `list_top_row`; the selection highlight spans the
+    ///   panel interior, up to the full-frame border column.
+    /// - Crafting (`render_crafting`): rows start at
+    ///   `list_top_row + 1` (the left pane's border row comes
+    ///   first); the list lives in the LEFT pane only — a
+    ///   click on the right detail pane at a row's height
+    ///   selects nothing.
+    /// - MainMenu (`render_menu`): entries start at
+    ///   `menu_box` + (2, 4) and end at the box's right border.
+    /// Clicking only ever SELECTS (moves the list cursor);
+    /// the menus have no activation semantics, so a click
+    /// never confirms anything.
     pub fn apply_click(&mut self, x: i32, y: i32, view: &UiView) -> bool {
         let len = self.list_len(view);
         if len == 0 {
             return false;
         }
         let layout = self.layout();
-        let (top_row, left_col) = match self.state {
+        // (first row, first column, first column NOT in the list)
+        let (top_row, left_col, right_col) = match self.state {
             UiState::MainMenu => {
-                let (bx, by, _, _) = menu_box(&layout);
-                (by + 4, bx + 2)
+                let (bx, by, bw, _) = menu_box(&layout);
+                (by + 4, bx + 2, bx + bw - 1)
             }
-            _ => (layout.list_top_row, layout.list_left_col),
+            UiState::Crafting => (
+                layout.list_top_row + 1,
+                layout.list_left_col,
+                // The left pane's border sits at column
+                // `cols / 3`; its interior ends one column
+                // before it.
+                (layout.cols / 3).saturating_sub(1).max(layout.list_left_col + 1),
+            ),
+            _ => (
+                layout.list_top_row,
+                layout.list_left_col,
+                layout.cols.saturating_sub(1).max(layout.list_left_col + 1),
+            ),
         };
-        if x < (left_col * layout.cell_w as usize) as i32 || y < (top_row * layout.cell_h as usize) as i32 {
+        if x < (left_col * layout.cell_w as usize) as i32
+            || x >= (right_col * layout.cell_w as usize) as i32
+            || y < (top_row * layout.cell_h as usize) as i32
+        {
             return false;
         }
         let idx = ((y as usize) / layout.cell_h as usize).saturating_sub(top_row);

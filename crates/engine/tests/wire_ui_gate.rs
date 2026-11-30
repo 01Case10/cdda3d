@@ -30,7 +30,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use engine::client::{spawn_connect, ConnectConfig, ConnectInput, SharedUiScene};
+use engine::client::{spawn_connect, ConnectConfig, ConnectInput, LiveInput, SharedUiScene};
 
 fn defs_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/sim-defs/generated/defs.json")
@@ -57,7 +57,7 @@ fn session_publishes_ui_frames_and_the_inventory_opens() {
     };
     let server = std::thread::spawn(move || sim::server::run_server(&server_cfg));
 
-    let (tx, rx) = std::sync::mpsc::channel::<i32>();
+    let (tx, rx) = std::sync::mpsc::channel::<LiveInput>();
     let ui_share: SharedUiScene = Arc::new(Mutex::new(None));
     let client = spawn_connect(
         &socket,
@@ -84,22 +84,79 @@ fn session_publishes_ui_frames_and_the_inventory_opens() {
         }
     };
 
+    // Wait for a UiInput frame NEWER than `after` and return
+    // its seq + pixels (menu-mouse: the wheel/click rounds
+    // below assert on the frame CHANGE — the selection
+    // highlight moving rows is the observable cursor move).
+    let wait_frame_after = |after: u64, what: &str| -> (u64, Vec<u8>) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(ui) = ui_share.lock().expect("ui share lock").as_ref() {
+                if ui.mode == proto::UiMode::UiInput && ui.seq > after {
+                    return (ui.seq, ui.tight.clone());
+                }
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
+
     // The handshake's UiFrame publishes in MapInput mode.
     let seq0 = wait_mode(proto::UiMode::MapInput, "the initial MapInput UI frame");
     // Open the inventory: the sim switches to UiInput and the
     // session must publish THAT frame too.
-    tx.send(b'i' as i32).expect("client input channel open");
+    tx.send(LiveInput::Key(b'i' as i32)).expect("client input channel open");
     let seq1 = wait_mode(proto::UiMode::UiInput, "the inventory (UiInput) UI frame");
     assert!(seq1 > seq0, "inventory frame is newer ({seq1} > {seq0})");
+
+    // Menu-mouse (2026-11-30): the widened lane carries full
+    // Inputs, not just key codes. A Wheel Input (+1 = the
+    // selection moves DOWN, the sim's convention) must move
+    // the inventory cursor: a newer UiInput frame whose
+    // pixels differ (the highlight left row 0). Pre-fix this
+    // send could not even be expressed — the channel was
+    // i32 key codes and the sim never saw a wheel.
+    let (_, tight1) = wait_frame_after(seq0, "the inventory frame's pixels");
+    tx.send(LiveInput::Input(ui_share::input::wheel_to_input(
+        100,
+        100,
+        1,
+        ui_share::input::Modifiers::default(),
+    )))
+    .expect("client input channel open");
+    let (seq1w, tight1w) = wait_frame_after(seq1, "the wheel-scrolled inventory frame");
+    assert_ne!(tight1w, tight1, "the wheel moved the selection (frame changed)");
+
+    // A MouseButton Input at row 0's coordinates (the sim's
+    // own layout geometry) selects row 0 again: another
+    // newer frame, pixels back to the pre-wheel frame.
+    let layout = sim::ui::Ui::new_memory(1280, 720)
+        .expect("sim UI for layout")
+        .layout();
+    let row0_x = (layout.list_left_col as u32 * layout.cell_w + 2) as i32;
+    let row0_y = (layout.list_top_row as u32 * layout.cell_h + 2) as i32;
+    tx.send(LiveInput::Input(ui_share::input::mouse_button_to_input(
+        row0_x,
+        row0_y,
+        0,
+        true,
+        ui_share::input::Modifiers::default(),
+    )))
+    .expect("client input channel open");
+    let (seq1c, tight1c) = wait_frame_after(seq1w, "the click-selected inventory frame");
+    assert_eq!(
+        tight1c, tight1,
+        "clicking row 0 selects row 0 (frame identical to the pre-wheel frame)"
+    );
 
     // Escape closes the menu (a special key code through the
     // channel), and the Down arrow then moves the player —
     // the two key classes the pre-fix window never delivered.
-    tx.send(ui_share::input::KEY_ESCAPE)
+    tx.send(LiveInput::Key(ui_share::input::KEY_ESCAPE))
         .expect("client input channel open");
     let seq2 = wait_mode(proto::UiMode::MapInput, "the menu closed back to MapInput");
-    assert!(seq2 > seq1, "close frame is newer ({seq2} > {seq1})");
-    tx.send(ui_share::input::KEY_DOWN)
+    assert!(seq2 > seq1c, "close frame is newer ({seq2} > {seq1c})");
+    tx.send(LiveInput::Key(ui_share::input::KEY_DOWN))
         .expect("client input channel open");
 
     // ';' (look): the sim opens LookAround (UiInput) and the
@@ -108,10 +165,9 @@ fn session_publishes_ui_frames_and_the_inventory_opens() {
     // (Wait for the Down turn's MapInput frame to settle
     // first is unnecessary: wait_mode keys on mode, and the
     // look frame's seq must exceed the inventory round's.)
-    tx.send(b';' as i32).expect("client input channel open");
+    tx.send(LiveInput::Key(b';' as i32)).expect("client input channel open");
     let seq3 = wait_mode(proto::UiMode::UiInput, "the look (UiInput) UI frame");
     assert!(seq3 > seq2, "look frame is newer ({seq3} > {seq2})");
-
     // Look-cursor round-trip (2026-11-30): the client's
     // prepared frame must carry the look cursor — on the
     // player tile after ';' (the player moved Down above, so
@@ -131,9 +187,10 @@ fn session_publishes_ui_frames_and_the_inventory_opens() {
         }
     };
     wait_cursor(Some([5, 6, 0]), "the look cursor on the player tile");
-    tx.send(b'l' as i32).expect("client input channel open");
+    tx.send(LiveInput::Key(b'l' as i32))
+        .expect("client input channel open");
     wait_cursor(Some([6, 6, 0]), "the look cursor one tile east after 'l'");
-    tx.send(ui_share::input::KEY_ESCAPE)
+    tx.send(LiveInput::Key(ui_share::input::KEY_ESCAPE))
         .expect("client input channel open");
     let seq4 = wait_mode(proto::UiMode::MapInput, "the look closed back to MapInput");
     assert!(seq4 > seq3, "look-close frame is newer ({seq4} > {seq3})");
@@ -148,7 +205,14 @@ fn session_publishes_ui_frames_and_the_inventory_opens() {
         .join()
         .expect("server thread panicked")
         .expect("sim-server exited cleanly");
-    assert_eq!(report.inputs_sent, 6, "i + Esc + Down + ; + l + Esc were forwarded");
+    // Count history: 5 originally (i + Esc + Down + ; + Esc);
+    // look-cursor added 'l' (6); menu-mouse added the wheel +
+    // click Inputs above (8) — the widened lane counts every
+    // Input message it forwards, keys included.
+    assert_eq!(
+        report.inputs_sent, 8,
+        "i + wheel + click + Esc + Down + ; + l + Esc were forwarded"
+    );
     assert_eq!(
         report.player_pos,
         Some([5, 6, 0]),

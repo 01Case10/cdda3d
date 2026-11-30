@@ -38,9 +38,12 @@
 //!   prepares them and publishes to [`SharedUiScene`]. A
 //!   world stall (a big snapshot build) cannot delay a menu
 //!   frame, and a UI stall cannot delay the world.
-//! - **input lane thread**: forwards key codes from the
-//!   input source to the socket as `Input` messages the
-//!   moment they arrive — never queued behind world ingest.
+//! - **input lane thread**: forwards inputs from the
+//!   input source to the socket as `Input` messages (and
+//!   PickResults as `PickResult` messages) the moment they
+//!   arrive — never queued behind world ingest. The
+//!   channel payload is [`LiveInput`]: key codes, full
+//!   mouse/wheel Inputs, and picks.
 //!   Socket writes from the world and input lanes are
 //!   serialised by one send lock so frames cannot interleave.
 //! Before this split, all three jobs ran on the session
@@ -61,8 +64,8 @@ use mesher::scale::WorldScale;
 use proto::samples::sample_hello_ack;
 use proto::sync::{DeltaDecision, HeartbeatTracker, SeqTracker};
 use proto::{
-    decode_message, encode_message, FrameDecoder, FrameEncoder, InputKind, InputT, MessageT, PingT,
-    ResyncRequestT, ShutdownT, SnapshotT, TileDefsT,
+    decode_message, encode_message, FrameDecoder, FrameEncoder, InputKind, InputT, MessageT,
+    PickResultT, PingT, ResyncRequestT, ShutdownT, SnapshotT, TileDefsT,
 };
 
 use crate::capture::{CaptureArgs, CaptureError};
@@ -259,19 +262,53 @@ pub type SharedUiScene = Arc<Mutex<Option<crate::frame::UiPrepared>>>;
 /// `KEY_*` constants — so -1 can never be a real key.
 pub const SESSION_END_KEY: i32 = -1;
 
+/// One value on the embedder's input channel — what the
+/// input lane forwards to the sim. The channel carried bare
+/// `i32` key codes until the menu-mouse work (2026-11-30):
+/// a key code was all a key-only window ever sent, but a
+/// mouse click or wheel scroll is a full protocol `Input`
+/// (kind + coordinates + delta), and a terrain pick is a
+/// `PickResult` — neither fits in an `i32`, so live mouse
+/// input had nowhere to travel. The lane's topology is
+/// unchanged (its own thread, one send lock); only the
+/// payload widened.
+pub enum LiveInput {
+    /// One key press, as a `ui_share::input` key code.
+    /// [`SESSION_END_KEY`] ends the session, as before.
+    Key(i32),
+    /// A full protocol Input, forwarded verbatim (mouse
+    /// button / wheel / any future kind).
+    Input(InputT),
+    /// A terrain PickResult (the LookAround click-to-inspect
+    /// answer: the window ran the ray against the live wire
+    /// scene and the sim moves its look cursor). Forwarded
+    /// as a `PickResult` message; NOT counted in
+    /// `inputs_sent` (that counter counts Input messages).
+    Pick(Box<PickResultT>),
+}
+
+impl From<i32> for LiveInput {
+    fn from(code: i32) -> Self {
+        LiveInput::Key(code)
+    }
+}
+
 /// Where the session's key presses come from.
 pub enum ConnectInput {
     /// The process's stdin, one byte per key press (the S7
     /// `--connect` behaviour): byte 0x1b becomes KEY_ESCAPE
     /// and `Q` ends the session, as always.
     Stdin,
-    /// An embedder's channel: each value is one key press,
-    /// as a `ui_share::input` key code (a byte-wide channel
-    /// could not carry the arrow/Escape codes at all — the
-    /// windowed app's arrows had nowhere to go). Sending
-    /// [`SESSION_END_KEY`] or dropping the sender ends the
-    /// session (the stdin-EOF rule).
-    Channel(mpsc::Receiver<i32>),
+    /// An embedder's channel: each value is one
+    /// [`LiveInput`] — a key press, a full mouse/wheel Input,
+    /// or a PickResult (a byte-wide channel could not carry
+    /// the arrow/Escape codes at all — the windowed app's
+    /// arrows had nowhere to go — and an `i32` channel could
+    /// not carry the mouse). Sending
+    /// [`SESSION_END_KEY`] (as a `LiveInput::Key`) or
+    /// dropping the sender ends the session (the stdin-EOF
+    /// rule).
+    Channel(mpsc::Receiver<LiveInput>),
 }
 
 /// Frames to capture from the live wire world during the
@@ -742,17 +779,19 @@ fn spawn_ui_lane(
     (tx, handle)
 }
 
-/// The input lane: a dedicated thread forwarding key codes
+/// The input lane: a dedicated thread forwarding inputs
 /// from the input source to the socket as `Input` messages
-/// the moment they arrive — never queued behind world
-/// ingest on the session thread. `SESSION_END_KEY` or a
-/// closed source sets `end_flag` (the session loop then
-/// drains + shuts down as before); `stop_flag` ends the
-/// lane when the session is over. Returns the lane handle
-/// and the shared inputs-sent counter.
+/// (and PickResults as `PickResult` messages) the moment
+/// they arrive — never queued behind world ingest on the
+/// session thread. `SESSION_END_KEY` or a closed source
+/// sets `end_flag` (the session loop then drains + shuts
+/// down as before); `stop_flag` ends the lane when the
+/// session is over. Returns the lane handle and the shared
+/// inputs-sent counter (Input messages only — a PickResult
+/// is a query answer, not an input).
 #[allow(clippy::too_many_arguments)]
 fn spawn_input_lane(
-    rx: mpsc::Receiver<i32>,
+    rx: mpsc::Receiver<LiveInput>,
     mut stream: UnixStream,
     send_lock: Arc<Mutex<()>>,
     end_flag: Arc<std::sync::atomic::AtomicBool>,
@@ -767,23 +806,31 @@ fn spawn_input_lane(
                 break;
             }
             match rx.recv_timeout(Duration::from_millis(25)) {
-                Ok(SESSION_END_KEY) => {
+                Ok(LiveInput::Key(SESSION_END_KEY)) => {
                     end_flag.store(true, Ordering::Relaxed);
                     break;
                 }
-                Ok(code) => {
-                    let mut input = InputT::default();
-                    input.kind = InputKind::Key;
-                    input.key_code = code;
-                    input.pressed = true;
-                    let framed =
-                        FrameEncoder::encode(&encode_message(&MessageT::Input(Box::new(input))));
+                Ok(value) => {
+                    let (msg, is_input) = match value {
+                        LiveInput::Key(code) => {
+                            let mut input = InputT::default();
+                            input.kind = InputKind::Key;
+                            input.key_code = code;
+                            input.pressed = true;
+                            (MessageT::Input(Box::new(input)), true)
+                        }
+                        LiveInput::Input(input) => (MessageT::Input(Box::new(input)), true),
+                        LiveInput::Pick(pick) => (MessageT::PickResult(pick), false),
+                    };
+                    let framed = FrameEncoder::encode(&encode_message(&msg));
                     let _guard = send_lock.lock().expect("send lock");
                     if stream.write_all(&framed).is_err() {
                         end_flag.store(true, Ordering::Relaxed);
                         break;
                     }
-                    sent_thread.fetch_add(1, Ordering::Relaxed);
+                    if is_input {
+                        sent_thread.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -945,7 +992,7 @@ pub fn run_connect_with(
     let source_rx = match config.input {
         ConnectInput::Channel(rx) => rx,
         ConnectInput::Stdin => {
-            let (tx, rx) = mpsc::channel::<i32>();
+            let (tx, rx) = mpsc::channel::<LiveInput>();
             std::thread::spawn(move || {
                 let stdin = std::io::stdin();
                 let mut lock = stdin.lock();
@@ -959,7 +1006,7 @@ pub fn run_connect_with(
                                 0x1b => ui_share::input::KEY_ESCAPE,
                                 b => b as i32,
                             };
-                            if tx.send(code).is_err() {
+                            if tx.send(LiveInput::Key(code)).is_err() {
                                 break;
                             }
                         }
