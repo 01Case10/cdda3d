@@ -9285,8 +9285,13 @@ fn is_bark(px: Rgba<u8>) -> bool {
 /// Construction: trunk disc stack (tapered) + root flare;
 /// 7 arching limb tubes (quadratic arcs from the trunk
 /// top out and up to the crown rim); a crown mass at the
-/// top (ellipsoid shell + hash-thinned interior — a solid
-/// blob is the failure this replaces); and ~90 pendant
+/// top made of irregular overlapping lobes cresting at
+/// the limb endpoints (varied heights/radii, hash-jittered
+/// and surface-eroded, hash-thinned dark interior — a
+/// single smooth ellipsoid read as a flat mushroom cap,
+/// Joey 2026-11-30, and a solid blob is the failure this
+/// replaces), with short tufts draped over the top; and
+/// ~90 pendant
 /// strands anchored on the crown's underside, perimeter
 /// strands hanging most of the way to the ground,
 /// interior strands shorter, each strand hash-gapped so
@@ -9358,11 +9363,13 @@ pub fn weeping_willow_model(harvested: bool) -> PropModel {
     // rising and spreading to the crown rim (r 10..13,
     // y 56..62). Each step paints a horizontal disc of
     // radius ~1.5 tapering to ~0.9.
+    let mut limb_ends: Vec<(f32, f32, f32)> = Vec::new();
     for k in 0..7i32 {
         let ang = (k as f32) * (std::f32::consts::TAU / 7.0) + 0.35;
         let (ca, sa) = (ang.cos(), ang.sin());
         let rim_r = 12.0 + hash01(k as u32, 0xA11) * 2.5;
         let rim_y = 52.0 + hash01(k as u32, 0xBEEF) * 6.0;
+        limb_ends.push((16.0 + ca * rim_r, 16.0 + sa * rim_r, rim_y));
         for s in 0..=36i32 {
             let t = s as f32 / 36.0;
             // Quadratic arc: control point pulled up so
@@ -9389,28 +9396,127 @@ pub fn weeping_willow_model(harvested: bool) -> PropModel {
             }
         }
     }
-    // Crown mass: a WIDE, FLAT dome — ellipsoid
-    // (centre y=62, radii 15 x 7 x 15), shell kept
-    // whole, interior hash-thinned to ~45% and dark —
-    // mass without a solid blob. (First pass had radii
-    // 14 x 11: it read as a tall capsule/jellyfish,
-    // not a spreading willow crown.)
-    for y in 50..h {
+    // Crown mass: an irregular cluster of overlapping
+    // LOBES, not a single ellipsoid. (The ellipsoid pass
+    // read as a smooth mushroom/jellyfish cap with
+    // concentric rings — Joey 2026-11-30: "weirdly flat
+    // on the top".) Each arching limb crests into its
+    // own lobe at its endpoint, at varied height and
+    // radius, so the top silhouette has peaks and
+    // saddles from every side; a lower central lobe and
+    // three secondary lobes fill the middle at other
+    // heights again. Cell membership is hash-jittered
+    // and the surface is hash-eroded (~28% dropped), so
+    // no smooth shell or ring stepping survives: the
+    // crown is tufted clumps with gaps and notches.
+    // (cx, cz, cy, rx, rz, ry)
+    let mut lobes: Vec<(f32, f32, f32, f32, f32, f32)> = Vec::new();
+    for (k, &(ex, ez, ey)) in limb_ends.iter().enumerate() {
+        let pull = 2.0;
+        let cx = 16.0 + (ex - 16.0) * (1.0 - pull / 14.0);
+        let cz = 16.0 + (ez - 16.0) * (1.0 - pull / 14.0);
+        let r = 6.5 + hash01(k as u32, 0x10BE) * 3.0;
+        lobes.push((
+            cx,
+            cz,
+            ey + 4.0 + hash01(k as u32, 0xC4E5) * 3.0,
+            r,
+            r * (0.85 + hash01(k as u32, 0x5ADD) * 0.3),
+            3.5 + hash01(k as u32, 0x9E57) * 2.5,
+        ));
+    }
+    // Central lobe: broad but LOWER than most limb
+    // crests, so the middle is a saddle, not a peak.
+    lobes.push((16.0, 16.0, 61.0, 8.5, 8.0, 4.5));
+    // Secondary lobes between limbs, mid-radius.
+    for j in 0..3i32 {
+        let ang = (j as f32) * (std::f32::consts::TAU / 3.0) + 1.05;
+        let r = 5.5 + hash01(j as u32, 0x2EC0) * 1.5;
+        lobes.push((
+            16.0 + ang.cos() * 7.0,
+            16.0 + ang.sin() * 7.0,
+            60.0 + hash01(j as u32, 0x3ADD) * 5.0,
+            r,
+            r,
+            3.0 + hash01(j as u32, 0x4A11) * 1.5,
+        ));
+    }
+    // Lobe field at a cell: smallest jittered ellipsoid
+    // distance over all lobes (<= 1.0 = inside).
+    let lobe_e = |x: i32, y: i32, z: i32| -> f32 {
+        let mut best = f32::MAX;
+        for &(cx, cz, cy, rx, rz, ry) in &lobes {
+            let e = (((x as f32 - cx) / rx).powi(2)
+                + ((z as f32 - cz) / rz).powi(2)
+                + ((y as f32 - cy) / ry).powi(2))
+            .sqrt();
+            best = best.min(e);
+        }
+        // Hash jitter roughens every lobe surface so
+        // layers never step in clean rings.
+        best + (hash01((x * 31 + z * 7) as u32, (y * 17 + x) as u32) - 0.5) * 0.22
+    };
+    // Crown underside at a ground-plane point: the
+    // lowest lobe bottom over lobes covering (x, z),
+    // for anchoring pendant strands.
+    let crown_bottom_at = |x: f32, z: f32| -> Option<f32> {
+        let mut bottom: Option<f32> = None;
+        for &(cx, cz, cy, rx, rz, ry) in &lobes {
+            let d2 = ((x - cx) / rx).powi(2) + ((z - cz) / rz).powi(2);
+            if d2 < 1.0 {
+                let b = cy - ry * (1.0 - d2).sqrt();
+                bottom = Some(bottom.map_or(b, |o: f32| o.min(b)));
+            }
+        }
+        bottom
+    };
+    for y in 46..h {
         for z in 0..32i32 {
             for x in 0..32i32 {
-                let e = (((x - 16) as f32 / 15.0).powi(2)
-                    + ((z - 16) as f32 / 15.0).powi(2)
-                    + ((y - 62) as f32 / 7.0).powi(2))
-                .sqrt();
+                let e = lobe_e(x, y, z);
                 if e > 1.0 {
                     continue;
                 }
-                let interior = e <= 0.5;
-                if interior && hash01((x * 3 + z) as u32, (y * 7) as u32) >= 0.45 {
+                let interior = e <= 0.55;
+                if interior {
+                    if hash01((x * 3 + z) as u32, (y * 7) as u32) >= 0.45 {
+                        continue;
+                    }
+                } else if hash01((x * 13 + z * 3) as u32, (y * 23) as u32) < 0.22 {
+                    // Surface erosion: gaps and notches
+                    // in the outline, no smooth shell.
                     continue;
                 }
                 m.set(x as u32, y as u32, z as u32, Some(leaf_at(x, y, z, interior)));
             }
+        }
+    }
+    // Short pendant tufts draped over the TOP and upper
+    // sides: anchors sampled across every lobe's upper
+    // surface (not just the crown rim), each hanging a
+    // few cells down the outside — the crown reads as
+    // branches hanging all over, densest at the crests.
+    for i in 0..80i32 {
+        let li = (i as usize) % lobes.len();
+        let (cx, cz, cy, rx, rz, ry) = lobes[li];
+        let ang = i as f32 * 2.39996;
+        let (ca, sa) = (ang.cos(), ang.sin());
+        let f = (hash01(i as u32, 0x7A11) * 0.95).sqrt();
+        let (ax, az) = (cx + ca * rx * f, cz + sa * rz * f);
+        let top = cy + ry * (1.0 - f * f).max(0.0).sqrt();
+        let anchor_y = (top - 1.0).round() as i32;
+        let len = 4 + (hash01(i as u32, 0x7A12) * 10.0) as i32;
+        for y in (anchor_y - len)..=anchor_y {
+            if y < 0 || hash01((i * 71) as u32, (y * 19) as u32) < 0.35 {
+                continue;
+            }
+            let drop = (anchor_y - y) as f32;
+            let x = (ax + ca * drop * 0.10).round() as i32;
+            let z = (az + sa * drop * 0.10).round() as i32;
+            if x < 0 || x >= 32 || z < 0 || z >= 32 {
+                continue;
+            }
+            m.set(x as u32, y as u32, z as u32, Some(leaf_at(x, y, z, false)));
         }
     }
     // Pendant strands: ~90 curtains anchored on the
@@ -9426,8 +9532,13 @@ pub fn weeping_willow_model(harvested: bool) -> PropModel {
         let r = 3.0 + 12.0 * hash01(i as u32, 0x57A1);
         let ax = 16.0 + ca * r;
         let az = 16.0 + sa * r;
-        // Underside of the crown ellipsoid at this radius.
-        let under = 62.0 - 7.0 * (1.0f32 - (r / 15.0).powi(2)).max(0.0).sqrt() + 2.0;
+        // Underside of the lobed crown at this anchor
+        // point (fallback: the old ellipsoid underside
+        // at this radius, for anchors outside every lobe).
+        let under = match crown_bottom_at(ax, az) {
+            Some(b) => b + 1.0,
+            None => 62.0 - 7.0 * (1.0f32 - (r / 15.0).powi(2)).max(0.0).sqrt() + 2.0,
+        };
         let anchor_y = under.round() as i32;
         let len = if r >= 10.0 {
             (anchor_y - 8 - (hash01(i as u32, 0x1EAF) * 10.0) as i32).max(8)

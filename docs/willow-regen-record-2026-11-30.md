@@ -74,3 +74,19 @@ Two comparisons:
   fine-tree segfault on city captures. No city validation is claimed;
   the 4-angle showcase sheet is the visual evidence.
 - Not merged, not pushed, no bundle — Joey signs off first.
+
+## Crown tweak (2026-11-30, Joey: "weirdly flat on the top")
+
+The ellipsoid crown was replaced by 11 overlapping lobes cresting
+at the arching-limb endpoints (varied height/radius, hash-jittered
+membership, 22% surface erosion) plus 80 short tufts draped over
+the top/upper sides; main curtain strands now anchor on the lobed
+crown's underside. Solid cells 9,639 -> 9,145 (occupancy 11.8%).
+Assets regenerated with the identical recipe above: 12,208
+materials / 39,878 layers / 14,450 sprites / 0 missing; willows
+still at material_index 10731/10732, resolution
+`sprite_independent`, [32,76,32] `standing`, 9,145 solid cells.
+`willow_gate` 2/2 (no assertion changes — no gate assertion
+encoded the dome). Full voxelizer suite: only the known
+`gate_5_1_fixture_golden` worktree-path failure. New sheet:
+willow-4angle-v2-2026-11-30.png.
