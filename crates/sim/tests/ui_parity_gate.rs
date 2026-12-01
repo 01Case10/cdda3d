@@ -27,11 +27,13 @@
 //! depend on tmux or the CDDA install. That half is
 //! tools/parity-diff (map §5.4), run on demand.
 //!
-//! Known un-gated parity item: the sidebar minimap (map S5,
-//! D5=A pulls it into P2) has no text-grid oracle yet — CDDA's
-//! minimap is glyph art whose content depends on overmap data
-//! the sim doesn't have; it gets a gate when P2 designs its
-//! rendering.
+//! The sidebar minimap (map S5, D5=A) still has no text-grid
+//! *parity* oracle — CDDA's minimap is glyph art whose content
+//! depends on overmap data the sim doesn't have. Lane P2 built
+//! the sim's minimap from its own tile memory and gates it
+//! *structurally* instead (see `sidebar_minimap_structure_and_
+//! tracking` below): rect, player marker, known glyphs from
+//! the pinned scene, unseen tiles blank, window tracking.
 
 use std::path::PathBuf;
 
@@ -317,12 +319,25 @@ fn message_log_records_the_pickup_line() {
 
 #[test]
 fn gameplay_sidebar_shows_the_pinned_status() {
+    // Lane P2 re-derivation: the pre-P2 sidebar (title line,
+    // single-pool "HP: %", "Pos:" line, invented key hints)
+    // is exactly what map S1/S9/S-title said to remove. The
+    // pinned status is now CDDA's panel content.
     let (mut world, reg) = build_lab(None);
     world.refresh_ui(&reg).expect("refresh publishes");
     let rows = world.ui_grid().row_strings();
-    assert!(contains(&rows, "Cataclysm: Sim"));
-    assert!(contains(&rows, "HP:"));
-    assert!(contains(&rows, "Pos: (8, 8, 0)"), "player starts at the pinned tile");
+    assert!(contains(&rows, "L ARM"), "S1 body-part grid");
+    assert!(contains(&rows, "Place: parity_lab"), "S4 place header (scene name)");
+    assert!(
+        !contains(&rows, "Cataclysm: Sim"),
+        "S-title: CDDA's sidebar has no title line"
+    );
+    assert!(!contains(&rows, "HP:"), "S1: the single-pool HP line is gone");
+    assert!(!contains(&rows, "Pos:"), "the invented Pos line is gone");
+    assert!(
+        !contains(&rows, "i: inventory"),
+        "S9: CDDA's sidebar carries no key-hint list"
+    );
 }
 
 #[test]
@@ -424,7 +439,6 @@ fn examine_plain_furniture_opens_no_panel() {
 /// Lane P2 (decision D1=A). CDDA's sidebar carries the body-part
 /// HP grid and the stat block (map S1/S2).
 #[test]
-#[ignore = "lane P2: sidebar body-part HP grid + stat block (D1=A)"]
 fn sidebar_body_parts_and_stats() {
     let (mut world, reg) = build_lab(None);
     world.refresh_ui(&reg).expect("refresh publishes");
@@ -436,7 +450,6 @@ fn sidebar_body_parts_and_stats() {
 
 /// Lane P2. CDDA's header shows the place name (map S4/K7).
 #[test]
-#[ignore = "lane P2: sidebar/look place-name header"]
 fn place_name_in_header() {
     let (mut world, reg) = build_lab(None);
     world.refresh_ui(&reg).expect("refresh publishes");
@@ -445,6 +458,150 @@ fn place_name_in_header() {
         rows.iter().any(|r| r.contains("parity_lab") || r.contains("Parity")),
         "S4: a place name heads the sidebar (scene-named, as scenes are authored)"
     );
+}
+
+// ---------------------------------------------------------------------
+// Lane P2 model gates: the sidebar's numbers are real sim
+// state (decision D1=A), so they are asserted at the World
+// level as well as on the grid.
+// ---------------------------------------------------------------------
+
+#[test]
+fn sidebar_damage_lands_on_one_part_and_aggregate_follows() {
+    use sim::world::{BP_HEAD, BP_TORSO};
+    let (mut world, reg) = build_lab(None);
+    let pid = world.player_id.expect("lab has a player");
+    assert_eq!(world.player_parts, [100; 6], "parts start full");
+    assert_eq!(world.player_speed(&reg), 100, "baseline avatar, light load");
+    // One 30-point hit: exactly one part loses 30 (the
+    // HIT_PART_WEIGHTS draw), the aggregate pool becomes the
+    // parts' mean, and the wire frac follows the aggregate.
+    assert!(!world.damage_entity(&reg, pid, 30), "the player never dies (no death state)");
+    let hurt: Vec<i32> = world.player_parts.iter().copied().filter(|&h| h != 100).collect();
+    assert_eq!(hurt, vec![70], "exactly one part took the hit: {:?}", world.player_parts);
+    assert_eq!(world.current_hp(pid), 95, "aggregate = mean of parts (570/6)");
+    // Head/torso at 0 is CDDA's death shape; the sim has no
+    // death path, so the aggregate simply follows the parts
+    // (and can never reach the floor while limbs are whole).
+    world.player_parts[BP_HEAD] = 0;
+    world.player_parts[BP_TORSO] = 0;
+    world.refresh_player_aggregate(&reg);
+    let sum: i32 = world.player_parts.iter().sum();
+    assert_eq!(
+        world.current_hp(pid),
+        ((sum + 3) / 6).clamp(sim::world::PLAYER_HP_FLOOR, sim::world::PLAYER_MAX_HP),
+        "aggregate = clamped mean of the parts"
+    );
+    assert!(world.current_hp(pid) > 0, "no death: the avatar persists");
+}
+
+#[test]
+fn sidebar_speed_derives_from_legs_and_load() {
+    use sim::world::{BP_L_LEG, BP_R_LEG};
+    let (mut world, reg) = build_lab(None);
+    // Legs: both at 0 -> (200 - 0)/8 = 25 penalty.
+    world.player_parts[BP_L_LEG] = 0;
+    world.player_parts[BP_R_LEG] = 0;
+    assert_eq!(world.player_speed(&reg), 75, "leg penalty from real part state");
+    world.player_parts[BP_L_LEG] = 100;
+    world.player_parts[BP_R_LEG] = 100;
+    assert_eq!(world.player_speed(&reg), 100, "healed legs restore baseline");
+    // Load: stack rocks (657 g each in the P1 data) past the
+    // Str-8 capacity (45 kg) and the speed must fall; the
+    // sidebar must spell the same derived number.
+    let rock = reg.id_of(Kind::Item, "rock");
+    assert_ne!(rock, 0);
+    for _ in 0..80 {
+        world.carried_add(rock);
+    }
+    assert!(
+        world.carried_weight_g(&reg) > world.weight_capacity_g(),
+        "the load is genuinely over capacity ({} > {})",
+        world.carried_weight_g(&reg),
+        world.weight_capacity_g()
+    );
+    let speed = world.player_speed(&reg);
+    assert!(speed < 100, "overweight slows the avatar: {speed}");
+    world.refresh_ui(&reg).expect("refresh publishes");
+    let rows = world.ui_grid().row_strings();
+    assert!(
+        contains(&rows, &format!("Speed: {speed}")),
+        "sidebar spells the derived speed"
+    );
+    assert!(contains(&rows, "Weight :"), "carried-weight line present");
+}
+
+#[test]
+fn scene_stats_and_place_keys_reach_the_sidebar() {
+    let reg = DefRegistry::load(&defs_path()).expect("registry loads");
+    let text = std::fs::read_to_string(scene_path("parity_lab")).expect("scene file reads");
+    let text = text.replacen(
+        "name = \"parity_lab\"",
+        "name = \"parity_lab\"\nplace = \"Parity Test Site\"\nstats = [10, 9, 8, 7]",
+        1,
+    );
+    let scene = Scene::parse(&text).expect("scene with place/stats parses");
+    let mut world = World::from_scene(&reg, &scene).expect("world builds");
+    world.refresh_ui(&reg).expect("refresh publishes");
+    let rows = world.ui_grid().row_strings();
+    assert!(contains(&rows, "Place: Parity Test Site"), "authored place name heads the sidebar");
+    assert!(contains(&rows, "Str: 10"), "scene stats reach the stat block");
+    assert!(contains(&rows, "Dex: 9"));
+    assert!(contains(&rows, "Per: 7"));
+    // Capacity follows Str (13 kg + 10 x 4 kg = 53 kg = 116.8
+    // lbs — CDDA's own sidebar number for a Str-10 survivor).
+    assert_eq!(world.weight_capacity_g(), 53_000);
+    assert!(contains(&rows, "116.8 lbs"), "capacity line spells CDDA's figure");
+}
+
+/// The minimap's structural gate (map S5): no text-grid
+/// parity oracle exists for glyph art, so this pins the
+/// panel's structure against the pinned scene instead —
+/// rect, centred `@`, glyphs for tiles the player can see,
+/// blank for the never-seen, and window tracking on a step.
+#[test]
+fn sidebar_minimap_structure_and_tracking() {
+    let (mut world, reg) = build_lab(None);
+    world.refresh_ui(&reg).expect("refresh publishes");
+    let rows = world.ui_grid().row_strings();
+    let char_at = |rows: &[String], x: usize, y: usize| -> char {
+        rows[y].chars().nth(x).unwrap_or(' ')
+    };
+    // Sidebar left edge from the Place line; the minimap
+    // block is cols sb+32..sb+46, rows 11..17 (CDDA's
+    // placement beside the header lines).
+    let place_row = row_of(&rows, "Place:").expect("place line");
+    let sb = rows[place_row].find("Place:").expect("place col");
+    assert_eq!(place_row, 11, "header block starts at the pinned row");
+    let (cx, cy) = (sb + 39, 14);
+    assert_eq!(char_at(&rows, cx, cy), '@', "player marker centred in the minimap");
+    // The closed door on the player's own tile row +2 south:
+    // tile (8,10) -> centre col, row 16.
+    assert_eq!(char_at(&rows, cx, 16), '+', "door glyph south of the player");
+    // The room's south wall (y=10) flanks the door: '#' at
+    // tile (5,10) -> col cx-3, row 16.
+    assert_eq!(char_at(&rows, cx - 3, 16), '#', "wall glyph in the minimap");
+    // The tree at (20,8) is outside the room and has never
+    // been seen: no forest glyph anywhere in the block.
+    let mut block = String::new();
+    for y in 11..=17 {
+        for x in sb + 32..=sb + 46 {
+            block.push(char_at(&rows, x, y));
+        }
+    }
+    assert!(!block.contains('F'), "unseen tiles stay blank (no tree glyph): {block:?}");
+    assert!(block.contains('@') && block.contains('#'), "minimap block is populated");
+    // Step east and republish (gameplay turns send Deltas;
+    // the UI frame republishes on refresh, the contract every
+    // gameplay-grid assertion here uses): the window tracks —
+    // the door glyph moves one column west relative to the
+    // (still centred) '@'.
+    drive(&mut world, &reg, "l");
+    assert_eq!(world.player_pos(), Some([9, 8, 0]), "the step landed");
+    world.refresh_ui(&reg).expect("refresh publishes");
+    let rows = world.ui_grid().row_strings();
+    assert_eq!(char_at(&rows, cx, cy), '@', "player marker stays centred after a step");
+    assert_eq!(char_at(&rows, cx - 1, 16), '+', "door glyph tracked one tile west");
 }
 
 /// Lane P6. CDDA log lines are timestamped and the dialog has a

@@ -280,10 +280,14 @@ fn t2_lookaround_panel_geometry() {
 fn t2_inventory_grid_spells_carried_items() {
     let (mut world, reg) = build("street_block");
     // The gameplay grid (initial publish) spells the sidebar.
+    // Lane P2 re-derivation: CDDA's sidebar has no title line
+    // (parity map S-title), so the old "Cataclysm: Sim"
+    // assertion is replaced by the body-part grid the sidebar
+    // now opens with.
     let rows = world.ui_grid().row_strings();
     assert!(
-        rows.iter().any(|r| r.contains("Cataclysm: Sim")),
-        "gameplay grid must spell the sidebar title:\n{}",
+        rows.iter().any(|r| r.contains("TORSO")),
+        "gameplay grid must spell the body-part sidebar:\n{}",
         rows.join("\n")
     );
     world.apply_input(&reg, &key_input('i'));
@@ -686,6 +690,19 @@ fn t2_torn_frame_race() {
                 look_lines: Vec::new(),
                 ground_items: Vec::new(),
                 examine_lines: Vec::new(),
+                // Lane P2 sidebar fields: inert values — this
+                // fixture drives the Inventory state, which
+                // never reads them.
+                place_name: "race".to_string(),
+                body_parts: Some([100; 6]),
+                stats: Default::default(),
+                speed: 100,
+                move_balance: 100,
+                in_vehicle: false,
+                carried_weight_g: 0,
+                weight_capacity_g: 45_000,
+                lighting: "very dark",
+                minimap: Vec::new(),
             };
             ui.publish(&view).expect("publish");
             if n % 3 == 0 {

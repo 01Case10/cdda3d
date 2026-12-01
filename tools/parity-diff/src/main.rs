@@ -515,30 +515,40 @@ fn cases() -> Vec<Case> {
             sim_keys: &[],
             sim_ui_start: None,
             cdda_steps: &[Step::WaitFor("L ARM", 5)],
-            title: "Cataclysm: Sim",
+            // Lane P2: the sim sidebar no longer has a title
+            // line (S-title resolved); the landmark token is
+            // the body-part grid both sidebars open with.
+            title: "L ARM",
             cdda_window: None,
             edge_tol: 0,
             cdda_fields: &["L ARM", "Str:", "Speed:", "Weariness:"],
-            expected_missing_fields: &[
-                ("L ARM", "S1"),
-                ("Str:", "S2"),
-                ("Speed:", "S2"),
-                ("Weariness:", "S3"),
-            ],
+            expected_missing_fields: &[],
             sim_row_pattern: any_text_row,
             cdda_row_pattern: any_text_row,
-            sim_tokens: &["HP:"],
+            sim_tokens: &["TORSO", "Speed:"],
             cdda_tokens: &[],
             mask_terrain: true,
             expect_sim_rows: false,
             expected_divergences: &[
                 (
-                    "S9",
-                    "sim sidebar carries an invented key-hint list; CDDA's sidebar has none (lane P2)",
+                    "S3",
+                    "weariness/morale/pain/hunger-class fields render 'not simulated' in the sim (D1=A: no such systems); labels match, values cannot (lane P2, declared)",
                 ),
                 (
-                    "S-title",
-                    "CDDA's gameplay sidebar has no title line; the sim's status panel is titled 'Cataclysm: Sim' (lane P2)",
+                    "S4-moon",
+                    "moon phase not simulated: the sim calendar has no lunar epoch (lane P2, declared)",
+                ),
+                (
+                    "S5",
+                    "minimap glyphs are the sim's own tile-memory art; CDDA's are overmap art — no text-grid oracle exists for either (lane P2, declared)",
+                ),
+                (
+                    "S6",
+                    "no wielded-weapon line in the sim sidebar (lands with missing-menus M2b)",
+                ),
+                (
+                    "S7",
+                    "sim sidebar messages are one colour; CDDA colour-codes by message type (types not stored per message — lane P6)",
                 ),
             ],
         },

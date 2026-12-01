@@ -347,6 +347,9 @@ pub fn vehicle_precalc(face_deg: f32, mount: [i32; 3]) -> [i32; 3] {
 #[derive(Debug)]
 pub struct World {
     pub name: String,
+    /// Authored place name for the sidebar header (Lane
+    /// P2): the scene's `place` key, if it declared one.
+    pub place_name: Option<String>,
     pub blocks: Vec<BlockState>,
     /// (origin x, y, z) of submaps changed since the last send.
     dirty: HashSet<(i32, i32, i32)>,
@@ -368,8 +371,9 @@ pub struct World {
     /// 0.I-1 src/creature.cpp:388) and 100 points = 1 second
     /// (src/calendar.h:216-222), so the balance carries the
     /// fractional cost of expensive steps across actions.
-    /// The sim's avatar is the unmodified baseline: speed
-    /// 100, balance starts at a full 100. Only successful
+    /// The balance starts at a full 100 and refills by the
+    /// player's derived speed (`player_speed`, Lane P2 —
+    /// 100 for the unmodified baseline). Only successful
     /// movement steps spend from it (`spend_move_points`);
     /// every other action leaves it untouched.
     pub move_balance: i32,
@@ -459,6 +463,18 @@ pub struct World {
     /// `sync_hp_frac`); max HP comes from the monster def's
     /// `hp` (the player's is `PLAYER_MAX_HP`).
     pub hp: HashMap<u64, i32>,
+    /// Per-body-part HP for the player only (Lane P2):
+    /// `[head, torso, l_arm, r_arm, l_leg, r_leg]`, each
+    /// 0..=`PLAYER_PART_MAX_HP`. Damage to the player lands
+    /// on one part (`HIT_PART_WEIGHTS`); the player's entry
+    /// in `hp` is the parts' mean, refreshed by
+    /// `refresh_player_aggregate` after every change, so the
+    /// wire `hp_frac` keeps its pre-P2 meaning (overall %).
+    pub player_parts: [i32; 6],
+    /// The player's stat block (Lane P2): scene-set or the
+    /// chargen baseline. Feeds the sidebar stat lines and the
+    /// derived speed / weight capacity.
+    pub player_stats: PlayerStats,
     /// Next entity id to allocate (runtime spawns, S5). Ids
     /// are never reused: a removed id stays removed, exactly
     /// like the game's creature tracker.
@@ -480,10 +496,117 @@ pub struct World {
 }
 
 /// The avatar's max HP (S5 sim constant). CDDA tracks HP per
-/// body part; the wire collapses it to one hp_frac, and the
-/// sim's single-pool avatar uses 100 — the game's nominal
+/// body part; the wire collapses it to one hp_frac. Since
+/// Lane P2 the sim tracks the six parts for real (below) and
+/// this pool is their mean — still 100, the game's nominal
 /// per-part scale — so 1 HP of damage is ~2.5 frac points.
 pub const PLAYER_MAX_HP: i32 = 100;
+
+/// Body-part indices (Lane P2, parity map S1 / decision
+/// D1=A): CDDA's six-part set, in `panels.cpp` reading order
+/// pairs — the sidebar draws (HEAD, TORSO) centre column with
+/// arms and legs flanking; the index order here is the HP
+/// bar grid's: head, torso, left arm, right arm, left leg,
+/// right leg.
+pub const BP_HEAD: usize = 0;
+pub const BP_TORSO: usize = 1;
+pub const BP_L_ARM: usize = 2;
+pub const BP_R_ARM: usize = 3;
+pub const BP_L_LEG: usize = 4;
+pub const BP_R_LEG: usize = 5;
+/// Sidebar labels per part, indexed as above.
+pub const BODY_PART_NAMES: [&str; 6] = ["HEAD", "TORSO", "L ARM", "R ARM", "L LEG", "R LEG"];
+/// Per-part max HP: CDDA's nominal part scale (the same 100
+/// the single pool used pre-P2).
+pub const PLAYER_PART_MAX_HP: i32 = 100;
+/// Hit-location weights for damage dealt TO the player
+/// (Lane P2): the sim's distribution table, drawn from the
+/// seeded RNG per hit — torso takes the bulk, head is rare,
+/// limbs split the rest (weights sum to 100). Documented
+/// sim rule, not a transcription: upstream picks the part
+/// inside `Creature::deal_damage` from the attack's own
+/// distribution, which the sim's flat damage numbers don't
+/// carry; a fixed table keeps one draw per hit so the RNG
+/// stream stays deterministic per input log.
+pub const HIT_PART_WEIGHTS: [i32; 6] = [10, 40, 10, 10, 15, 15];
+
+/// The player's stat block (Lane P2, parity map S2 /
+/// decision D1=A): real sim state, scene-settable via the
+/// `stats` key, defaulting to CDDA's chargen baseline
+/// (8/8/8/8 — the unmodified avatar every sim constant so
+/// far has assumed: speed 100, move balance 100).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerStats {
+    pub strength: i32,
+    pub dexterity: i32,
+    pub intelligence: i32,
+    pub perception: i32,
+}
+
+impl Default for PlayerStats {
+    fn default() -> Self {
+        PlayerStats {
+            strength: 8,
+            dexterity: 8,
+            intelligence: 8,
+            perception: 8,
+        }
+    }
+}
+
+/// Sidebar minimap window size in tiles (Lane P2): the
+/// block CDDA's sidebar reserves beside the Place/Lighting/
+/// Weather/Moon lines, at the sim's 47-column sidebar.
+pub const MINIMAP_W: usize = 15;
+pub const MINIMAP_H: usize = 7;
+
+/// CDDA's sidebar wording for a computed lit level
+/// (`panels.cpp`'s Lighting line: "very dark" in the
+/// capture). The sim's levels are the wire's `LitLevel`;
+/// the wording map is the sim's presentation choice.
+pub fn lighting_word(lit: Option<LitLevel>) -> &'static str {
+    match lit {
+        Some(LitLevel::BRIGHT) | Some(LitLevel::BRIGHT_ONLY) => "brightly lit",
+        Some(LitLevel::LIT) => "shaded",
+        Some(LitLevel::LOW) => "dark",
+        _ => "very dark",
+    }
+}
+
+/// Minimap glyph + colour for a terrain def (Lane P2):
+/// CDDA minimap style — one terrain-class glyph per tile,
+/// classified by the def's string id (the registry is the
+/// authority; an unknown id falls back to the generic
+/// ground dot). Colours echo the overmap palette family
+/// (green forest/grass, blue water, grey structures).
+fn minimap_glyph(reg: &DefRegistry, terrain: u32) -> (char, [u8; 4]) {
+    use crate::ui::{COL_DIM, COL_FG};
+    let id = reg
+        .def_by_id(Kind::Terrain, terrain)
+        .map(|d| d.string_id.as_str())
+        .unwrap_or("");
+    const GREEN: [u8; 4] = [110, 190, 90, 255];
+    const BLUE: [u8; 4] = [90, 140, 230, 255];
+    const TAN: [u8; 4] = [170, 140, 95, 255];
+    const BROWN: [u8; 4] = [150, 105, 65, 255];
+    if id.contains("tree") || id.contains("forest") {
+        ('F', GREEN)
+    } else if id.contains("water") || id.contains("swamp") {
+        ('~', BLUE)
+    } else if id.contains("wall") {
+        ('#', COL_FG)
+    } else if id.contains("door") {
+        ('+', BROWN)
+    } else if id.contains("window") {
+        ('|', COL_FG)
+    } else if id.contains("dirt") || id.contains("sand") {
+        ('.', TAN)
+    } else if id.contains("grass") || id.contains("field") {
+        ('.', GREEN)
+    } else {
+        ('.', COL_DIM)
+    }
+}
 /// Player HP floor (S5): the sim has no death/game-over
 /// state, so damage floors the avatar at 1 HP. Monster
 /// attacks and field burns still land (effects fire, frac
@@ -662,6 +785,7 @@ impl World {
         let mut entities = Vec::new();
         let mut entity_hp: HashMap<u64, i32> = HashMap::new();
         let mut player_id: Option<u64> = None;
+        let mut player_frac: u8 = 255;
         for (n, s) in scene.spawns.iter().enumerate() {
             let (type_def, sprite) = if s.type_id == "player" {
                 // The avatar's sprite is the tile-entry id the
@@ -693,6 +817,7 @@ impl World {
             };
             if s.type_id == "player" {
                 player_id = Some((n + 1) as u64);
+                player_frac = s.hp_frac;
             }
             // Generated table types are #[non_exhaustive] outside
             // the proto crate: Default + field assignment.
@@ -851,6 +976,7 @@ impl World {
             .collect();
         let mut world = World {
             name: scene.name.clone(),
+            place_name: scene.place.clone(),
             blocks,
             dirty,
             entities,
@@ -890,6 +1016,19 @@ impl World {
             last_pick: None,
             messages: Vec::new(),
             hp: entity_hp,
+            // Lane P2: every part starts at the spawn's
+            // authored fraction of the part scale (the same
+            // rounding the aggregate pool used pre-P2), so a
+            // scene spawning a hurt avatar hurts all parts
+            // evenly; the aggregate in `hp` is their mean,
+            // which equals that same value.
+            player_parts: [(PLAYER_PART_MAX_HP * player_frac as i32 + 127) / 255; 6],
+            player_stats: scene.stats.map_or_else(PlayerStats::default, |s| PlayerStats {
+                strength: s[0],
+                dexterity: s[1],
+                intelligence: s[2],
+                perception: s[3],
+            }),
             next_entity_id,
             rng: Rng::new(scene.seed),
             effects: Vec::new(),
@@ -1212,9 +1351,10 @@ impl World {
             }
             _ => Vec::new(),
         };
+        let player_pos = self.player_pos();
         UiView {
             scene_name: self.name.clone(),
-            player_pos: self.player_pos(),
+            player_pos,
             player_hp: self
                 .player_id
                 .and_then(|id| self.entities.iter().find(|e| e.id == id))
@@ -1230,7 +1370,78 @@ impl World {
             look_lines,
             ground_items,
             examine_lines,
+            // Lane P2 sidebar data: all real sim state (see
+            // the field docs in ui.rs). The place name is the
+            // scene's authored `place` or, failing that, the
+            // scene's own name — scenes are authored, so the
+            // name is authored data, not an invention.
+            place_name: self
+                .place_name
+                .clone()
+                .unwrap_or_else(|| self.name.clone()),
+            body_parts: if self.player_id.is_some() {
+                Some(self.player_parts)
+            } else {
+                None
+            },
+            stats: self.player_stats,
+            speed: self.player_speed(reg),
+            move_balance: self.move_balance,
+            in_vehicle: self.player_vehicle.is_some(),
+            carried_weight_g: self.carried_weight_g(reg),
+            weight_capacity_g: self.weight_capacity_g(),
+            lighting: player_pos.map_or("very dark", |p| lighting_word(self.lit_at(p))),
+            minimap: self.minimap_cells(reg),
         }
+    }
+
+    /// The sidebar minimap (Lane P2, map S5 / decision
+    /// D5=A): a `MINIMAP_W`×`MINIMAP_H` glyph window centred
+    /// on the player, built from the sim's own map knowledge
+    /// — the visibility cache's tile memory (`memory`: every
+    /// tile ever visible, as last seen) — in CDDA's minimap
+    /// style (one terrain-class glyph per tile). Currently
+    /// visible tiles render at full colour, memorised-only
+    /// tiles dimmed, never-seen tiles and tiles outside the
+    /// scene blank. The player's own cell is `@`. There is
+    /// no text-grid parity oracle for this panel (the gate
+    /// file's header records why); its gates are structural.
+    fn minimap_cells(&self, reg: &DefRegistry) -> Vec<Vec<(char, [u8; 4])>> {
+        let mut blank = vec![vec![(' ', crate::ui::COL_BG); MINIMAP_W]; MINIMAP_H];
+        let Some(p) = self.player_pos() else {
+            return blank;
+        };
+        for row in 0..MINIMAP_H {
+            for col in 0..MINIMAP_W {
+                let pos = [
+                    p[0] + col as i32 - MINIMAP_W as i32 / 2,
+                    p[1] + row as i32 - MINIMAP_H as i32 / 2,
+                    p[2],
+                ];
+                if pos == p {
+                    blank[row][col] = ('@', crate::ui::COL_FG);
+                    continue;
+                }
+                let Some(&(terrain, _furniture)) = self.memory.get(&pos) else {
+                    continue; // never seen: blank
+                };
+                let (ch, fg) = minimap_glyph(reg, terrain);
+                let fg = if self.visible.contains(&pos) {
+                    fg
+                } else {
+                    // Memorised but not currently visible:
+                    // same glyph, dimmed toward the panel bg.
+                    [
+                        (fg[0] / 2).max(24),
+                        (fg[1] / 2).max(24),
+                        (fg[2] / 2).max(32),
+                        255,
+                    ]
+                };
+                blank[row][col] = (ch, fg);
+            }
+        }
+        blank
     }
 
     /// Description lines for the Examine panel (Lane M1):
@@ -1821,20 +2032,118 @@ impl World {
             return false;
         }
         let is_player = Some(id) == self.player_id;
+        if is_player {
+            // Lane P2: player damage lands on ONE body part,
+            // picked from `HIT_PART_WEIGHTS` with the seeded
+            // RNG (one draw per hit — the draw order stays
+            // fixed per input log). The part floors at 0; the
+            // aggregate pool keeps the pre-P2 no-death floor
+            // (the sim has no game-over state — see
+            // `PLAYER_HP_FLOOR`), and the player never dies
+            // here, exactly as before.
+            let part = self.pick_hit_part();
+            self.player_parts[part] = (self.player_parts[part] - damage).max(0);
+            self.refresh_player_aggregate(reg);
+            return false;
+        }
         let new_hp = {
             let hp = self.hp.get_mut(&id).expect("checked above");
             *hp -= damage;
-            if is_player {
-                *hp = (*hp).max(PLAYER_HP_FLOOR);
-            }
             *hp
         };
-        if !is_player && new_hp <= 0 {
+        if new_hp <= 0 {
             self.kill_entity(reg, id);
             return true;
         }
         self.sync_hp_frac(reg, id);
         false
+    }
+
+    /// Pick the body part a hit on the player lands on
+    /// (Lane P2): one seeded-RNG draw against
+    /// `HIT_PART_WEIGHTS`.
+    fn pick_hit_part(&mut self) -> usize {
+        let mut roll = (self.rng.next_u64() % 100) as i32;
+        for (part, w) in HIT_PART_WEIGHTS.iter().enumerate() {
+            roll -= w;
+            if roll < 0 {
+                return part;
+            }
+        }
+        BP_TORSO
+    }
+
+    /// Recompute the player's aggregate `hp` entry from the
+    /// body parts (Lane P2): the mean of the six parts,
+    /// floored at `PLAYER_HP_FLOOR` (the no-death lie, kept
+    /// at the aggregate level) and capped at
+    /// `PLAYER_MAX_HP`; then re-sync the wire frac. Parts
+    /// themselves floor at 0 — a part can read empty in the
+    /// sidebar while the avatar walks, which is the honest
+    /// picture of a sim with part damage but no death state.
+    pub fn refresh_player_aggregate(&mut self, reg: &DefRegistry) {
+        let Some(pid) = self.player_id else {
+            return;
+        };
+        let sum: i32 = self.player_parts.iter().sum();
+        let agg = ((sum + 3) / 6).clamp(PLAYER_HP_FLOOR, PLAYER_MAX_HP);
+        self.hp.insert(pid, agg);
+        self.sync_hp_frac(reg, pid);
+    }
+
+    /// Total carried weight in grams (Lane P2): sum over the
+    /// carried stacks of the P1 item data's `weight_g` ×
+    /// count. An item whose def carries no weight counts 0
+    /// (the registry's data is the authority; nothing is
+    /// invented per item).
+    pub fn carried_weight_g(&self, reg: &DefRegistry) -> u64 {
+        self.carried
+            .iter()
+            .map(|&(id, n)| {
+                reg.def_by_id(Kind::Item, id)
+                    .and_then(|d| d.item.as_ref())
+                    .and_then(|it| it.weight_g)
+                    .unwrap_or(0)
+                    * n as u64
+            })
+            .sum()
+    }
+
+    /// Carrying capacity in grams (Lane P2), upstream's
+    /// formula: `Creature::weight_capacity` base 13 kg for a
+    /// medium creature (creature.cpp) +
+    /// `Character::weight_capacity`'s Str × 4 kg
+    /// (character.cpp, 0.I-1). Str 8 → 45 kg; the capture
+    /// session's Str 10 → 53 kg = 116.8 lbs, matching
+    /// CDDA's own sidebar line.
+    pub fn weight_capacity_g(&self) -> u64 {
+        13_000 + (self.player_stats.strength.max(0) as u64) * 4_000
+    }
+
+    /// The player's current speed (Lane P2): upstream's
+    /// baseline 100, minus two penalties computed from real
+    /// sim state — the sim's documented derivation, not a
+    /// transcription of `Character::calc_speed` (whose inputs
+    /// — worn encumbrance, stamina, pain — the sim does not
+    /// model):
+    /// - legs: (200 − (L leg + R leg HP)) / 8 → 0..25;
+    /// - overweight: carried weight over capacity scales
+    ///   50 × the excess ratio, capped at 50.
+    /// Floored at 10. At full legs and a light load this is
+    /// exactly 100 — the value every pre-P2 constant assumed
+    /// — and `spend_move_points` refills the move balance by
+    /// this much per elapsed second, so the derivation is
+    /// load-bearing, not display-only.
+    pub fn player_speed(&self, reg: &DefRegistry) -> i32 {
+        let legs = self.player_parts[BP_L_LEG] + self.player_parts[BP_R_LEG];
+        let leg_penalty = (2 * PLAYER_PART_MAX_HP - legs) / 8;
+        let (w, cap) = (self.carried_weight_g(reg), self.weight_capacity_g());
+        let over_penalty = if w > cap && cap > 0 {
+            (((w - cap) * 50) / cap).min(50) as i32
+        } else {
+            0
+        };
+        (100 - leg_penalty - over_penalty).clamp(10, 100)
     }
 
     /// Remove a creature and drop its corpse (see
@@ -1936,11 +2245,16 @@ impl World {
     /// max(refills, 1) — upstream's average timing is
     /// preserved exactly: cost-250 steps from a full
     /// balance take 2 s, then 3 s, alternating.
-    pub fn spend_move_points(&mut self, points: i32) {
+    pub fn spend_move_points(&mut self, reg: &DefRegistry, points: i32) {
         self.move_balance -= points;
+        // Lane P2: the refill per elapsed second is the
+        // player's derived speed (`player_speed`) — 100 for
+        // the unmodified baseline every pre-P2 test assumed,
+        // less with ruined legs or an overweight load.
+        let refill = self.player_speed(reg).max(1);
         let mut seconds = 0;
         while self.move_balance <= 0 {
-            self.move_balance += 100;
+            self.move_balance += refill;
             seconds += 1;
         }
         self.turn_seconds = seconds.max(1);
