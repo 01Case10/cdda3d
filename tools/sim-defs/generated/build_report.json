@@ -276,5 +276,18 @@
    "yellow_white": 6,
    "yellow_yellow": 3
   }
+ },
+ "parity_p1": {
+  "description_kind0": 1108,
+  "description_kind1": 659,
+  "description_kind4": 1123,
+  "description_kind5": 9912,
+  "description_kind6": 422,
+  "item_categories": 36,
+  "items_with_info": 9911,
+  "motd_chars": 4594,
+  "recipes_emitted": 5629,
+  "recipes_raw": 5632,
+  "tips": 138
  }
 }
