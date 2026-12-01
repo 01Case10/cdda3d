@@ -7175,3 +7175,952 @@ BUILDERS.update({
     "t_triffid_slope_down": (10, build_triffid_slope_down),
     "t_triffid_slope_up": (10, build_triffid_slope_up),
 })
+
+
+# ---------------------------------------------------------------- batch 11
+# THEMED TERRAIN SETS — the four themed families among the 53
+# terrain defs still unresolved after batch 10. Scope derived
+# from the entity table (entities.md) alone:
+#  (a) VITRIFIED TERRAIN (16): the t_vitrified_* terrain rows.
+#      They MUST share the signed-off batch-4 material
+#      language — the same GLASS_* tone ladder, _gbox/_gcyl
+#      facet fill and _glass_finish edge/glint pass — so a
+#      vitrified room reads as one event across its furniture
+#      (batch 4) and its terrain. All rows describe BLACK
+#      glass; the stairs' "pale-gray steps" are the worn
+#      tread surface, carried by the finish's EDGE tone on
+#      the tread rims, exactly as batch 4 handled pale
+#      highlights on black bodies.
+#  (b) NETHER set (8): t_nether_basalt, t_nether_glass_wall,
+#      the three t_nether_glass_floor* textures, t_nl_mist,
+#      t_nm_cartilage, t_nm_floor_bone. Obsidian-smooth black
+#      glass, perfect basalt geometry, luminous green mist,
+#      and the nm organic floors (cartilage webbing, magenta-
+#      white bone). OUT: t_nl_broken_metal_floor — already
+#      chain-resolves via looks_like to batch 10's generated
+#      t_broken_metal_floor; not this batch (per brief).
+#  (c) SUNKEN-HELICOPTER set (5): two floor textures, roof
+#      texture, rotor, windshield — one waterlogged Blackhawk
+#      material family: cyan-tinted corroded metal, algae
+#      film, silt.
+#  (d) WARPED set (5): t_floor_warped, t_warped_roof,
+#      t_folded_wall, t_unfolded_wall, t_wall_warped —
+#      magenta-violet non-Euclidean stone and impossible
+#      geometry patterns. The remaining PAPER rows the
+#      brief mentions do not exist: t_paper_brood and
+#      t_paper_hard both landed in batch 10, so this set is
+#      warped/folded only.
+#  OUT (per brief): the voids (t_floor_brood_fake,
+#  t_open_air, t_open_air_rooved, t_open_air_rooved_outside)
+#  — no surface exists to author; they get an explicit
+#  treatment decision in the final batch. OUT:
+#  t_gates_boom_barrier (machine single) and all other misc
+#  singles.
+#
+# Identical-row registrations (batch-10 barkfloor
+# precedent): the table rows for t_nether_glass_floor,
+# t_nether_glass_floor_basalt and
+# t_nether_glass_floor_clairvoyance are word-identical
+# ("a perfectly smooth, glossy black surface..."), as are
+# t_sunkenhelicopter_floor and
+# t_sunkenhelicopter_floor_rotator — the defs differ in
+# game data, not in described surface, so each group
+# registers one builder.
+
+import math as _math11
+import random as _random11
+
+_BASALT11 = [(46, 46, 50), (54, 54, 58), (40, 40, 44),
+             (62, 62, 66)]
+_BASALT11_EDGE = (94, 94, 100)
+_MIST11 = [(46, 168, 104), (66, 196, 124), (36, 138, 88),
+           (88, 216, 142)]
+_MIST11_CORE = (156, 242, 184)
+_MIST11_DEEP = (24, 104, 64)
+_HELI11 = [(96, 116, 120), (86, 106, 112), (106, 126, 128),
+           (76, 96, 100)]
+_HELI11_CORR = (118, 102, 70)
+_HELI11_ALGAE = (78, 118, 80)
+_SHIELD11 = [(158, 200, 206), (172, 210, 214), (146, 188, 196),
+             (186, 218, 220)]
+
+
+# --- (a) vitrified terrain: models --------------------------------
+
+def build_vitrified_bars():
+    # "Bars of black glass: thick vertical spars of glossy
+    # black glass extending from floor to ceiling in a row,
+    # like the bars of a cage."
+    b = Builder(32)
+    for i, cx in enumerate((3, 9, 15, 21, 27)):
+        _gbox(b, cx - 1, 0, 14, cx + 1, 31, 17, 1101 + i)
+    _glass_finish(b)
+    return b.build()
+
+
+def _glass_finish_sparse(b, seed):
+    """A restrained finish for thin glass geometry (twigs,
+    the column shaft): the full _glass_finish turns every
+    voxel of a thin form EDGE-pale and it leaves the black
+    family. Here only a sparse hash pick of top-exposed
+    voxels takes FACET; the body keeps the dark ladder."""
+    solid = set(b.cells)
+    for (x, y, z) in list(solid):
+        if b.cells[(x, y, z)] in _FINISH_SKIP:
+            continue
+        if (x, y + 1, z) not in solid and _h(seed, x, y, z) % 6 == 0:
+            b.cells[(x, y, z)] = GLASS_FACET
+
+
+def build_vitrified_bush():
+    # "A bush turned to black glass: each branch now twisting
+    # into delicate spirals of dark glass. The glass twigs
+    # curl in fine helixes, frozen mid-growth."
+    b = Builder(20)
+    _gdisc(b, 16, 16, 9, 0, 1110)
+    _gdisc(b, 16, 16, 7, 1, 1111)
+    _gdisc(b, 16, 16, 5, 2, 1112)
+    rng = _random11.Random(1113)
+    for t_i in range(7):
+        ang = t_i * 2.39996  # golden angle spread
+        cx = 16 + int(4.2 * _math11.cos(ang))
+        cz = 16 + int(4.2 * _math11.sin(ang))
+        hgt = 8 + rng.randrange(6)
+        turns = 2.0 + 0.5 * (t_i % 3)
+        phase = rng.random() * 6.28
+        steps = 90
+        prev = None
+        for s in range(steps + 1):
+            t = s / steps
+            th = phase + t * turns * 2 * _math11.pi
+            r = 3.0 * (1.0 - t) + 0.4
+            x = int(round(cx + r * _math11.cos(th)))
+            y = 1 + int(round(t * hgt))
+            z = int(round(cz + r * _math11.sin(th)))
+            b.set(x, y, z, _gtone(False, 1114, t_i, s))
+            b.set(x, y - 1, z, _gtone(False, 1115, t_i, s))
+            if prev is not None:
+                mx = (x + prev[0]) // 2
+                my = (y + prev[1]) // 2
+                mz = (z + prev[2]) // 2
+                b.set(mx, my, mz, _gtone(False, 1116, t_i, s))
+            prev = (x, y, z)
+        b.set(prev[0], prev[1] + 1, prev[2], GLASS_GLINT)
+    _glass_finish_sparse(b, 1117)
+    return b.build()
+
+
+def build_vitrified_column():
+    # "A tremendous column of black glass: a single massive
+    # spar of glossy black glass rising like a pillar."
+    # The full _glass_finish fluted the whole shaft EDGE-
+    # pale (every rim voxel of a cylinder is a "corner");
+    # instead the shaft keeps the dark ladder with a sparse
+    # finish, and only the base/capital rims and the top
+    # face take the pale edge language.
+    b = Builder(32)
+    _gcyl(b, 16, 16, 8.5, 0, 2, 1120)
+    _gcyl(b, 16, 16, 7, 3, 28, 1121)
+    _gcyl(b, 16, 16, 8.5, 29, 31, 1122)
+    _glass_finish_sparse(b, 1123)
+    solid = set(b.cells)
+    for (x, y, z) in list(solid):
+        rim = any((x + dx, y, z + dz) not in solid
+                  for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+        if rim and y in (0, 1, 30, 31):
+            b.cells[(x, y, z)] = GLASS_EDGE
+        elif y == 31 and _h(1124, x, z) % 23 == 0:
+            b.cells[(x, y, z)] = GLASS_GLINT
+    return b.build()
+
+
+def build_vitrified_curtains():
+    # "A window turned to black glass: the shape of a window
+    # and its trim, draped with curtains of solid dark glass
+    # hanging in frozen folds."
+    b = Builder(32)
+    _gbox(b, 2, 28, 13, 29, 31, 16, 1130)      # top beam / rod
+    _gbox(b, 2, 0, 13, 5, 31, 16, 1131)        # post L
+    _gbox(b, 26, 0, 13, 29, 31, 16, 1132)      # post R
+    _gbox(b, 2, 0, 13, 29, 4, 16, 1133)        # sill
+    for x in range(6, 26):
+        if 14 <= x <= 17:
+            _gbox(b, x, 5, 13, x, 27, 15, 1134)   # parted centre pane
+            continue
+        off = int(round(1.6 * _math11.sin((x - 6) * 2 * _math11.pi / 5.0)))
+        _gbox(b, x, 5, 13, x, 27, 16 + max(0, off), 1135 + x)
+    _glass_finish(b)
+    return b.build()
+
+
+def build_vitrified_edge():
+    # "The edge of a vastness: a sheer face of black glass,
+    # featureless and absolute." Deliberately NO facet
+    # variance and NO _glass_finish: the description demands
+    # a featureless expanse, so the face is near-uniform
+    # GLASS_DEEP with the faintest body-tone drift.
+    b = Builder(32)
+    for y in range(32):
+        for z in range(22, 32):
+            for x in range(32):
+                c = GLASS_BODY if _h(1140, x // 8, y // 8) % 5 == 0 \
+                    else GLASS_DEEP
+                b.set(x, y, z, c)
+    return b.build()
+
+
+def build_vitrified_fence_barbed():
+    # "A fence of spined glasswire: rolling coils of thin
+    # black glass wire covered in delicate barbs, looped like
+    # razor wire along a fence line."
+    b = Builder(24)
+    _gbox(b, 1, 0, 14, 3, 21, 17, 1150)        # post L
+    _gbox(b, 28, 0, 14, 30, 21, 17, 1151)      # post R
+    for x in range(3, 29):                     # strands (tie into posts)
+        b.set(x, 5, 15, GLASS_FACET)
+        b.set(x, 5, 16, GLASS_MID)
+        b.set(x, 19, 15, GLASS_FACET)
+        b.set(x, 19, 16, GLASS_MID)
+    steps = 700                                # the coil
+    prev = None
+    for s in range(steps + 1):
+        t = s / steps
+        th = t * 3.5 * 2 * _math11.pi
+        x = int(round(3 + t * 25))
+        y = int(round(12 + 4.6 * _math11.sin(th)))
+        z = int(round(15.5 + 4.6 * _math11.cos(th)))
+        col = _gtone(False, 1152, s)
+        b.set(x, y, z, col)
+        if prev is not None:
+            b.set((x + prev[0]) // 2, (y + prev[1]) // 2,
+                  (z + prev[2]) // 2, col)
+        if s % 55 == 20:                       # a delicate barb
+            by = y + (1 if _math11.sin(th) >= 0 else -1)
+            bz = z + (1 if _math11.cos(th) >= 0 else -1)
+            b.set(x, by, bz, GLASS_GLINT)
+        prev = (x, y, z)
+    _glass_finish(b)
+    return b.build()
+
+
+def _vitrified_stairs(ascending):
+    # "A staircase of black glass: smooth pale-gray glass
+    # steps worn by countless years of bare footprints,
+    # their treads subtly dished and polished by use. The
+    # glass is translucent at the step edges" — the finish
+    # pass puts the pale EDGE tone on every tread rim.
+    # Ascending rises toward the back (-z), batch-10 ramp
+    # convention; descending is the z-mirror.
+    b = Builder(32)
+    for i in range(8):
+        h = (i + 1) * 4
+        if ascending:
+            z0, z1 = 28 - 4 * i, 31 - 4 * i
+        else:
+            z0, z1 = 4 * i, 4 * i + 3
+        _gbox(b, 0, 0, z0, 31, h - 1, z1, 1160 + i)
+    _glass_finish(b)
+    return b.build()
+
+
+def build_vitrified_stairs_up():
+    return _vitrified_stairs(True)
+
+
+def build_vitrified_stairs_down():
+    return _vitrified_stairs(False)
+
+
+def build_vitrified_wall():
+    # "A heavy wall of black glass textured with the knots
+    # and whorls of old wood boards, as if a timber wall had
+    # been vitrified whole... the ghost of wood grain frozen
+    # inside it."
+    b = Builder(32)
+    _gbox(b, 0, 0, 12, 31, 31, 19, 1170)
+    for z in (12, 19):                          # grain on both faces
+        for x in range(32):
+            for y in range(32):
+                g = _math11.sin(y * 0.9 + _fbm(x, y, 1171) * 5.0)
+                if g > 0.86:
+                    b.set(x, y, z, GLASS_DEEP)  # grain streak
+        for (kx, ky) in ((8, 9), (21, 22), (15, 4)):
+            for dx in range(-2, 3):             # knot whorls
+                for dy in range(-2, 3):
+                    d2 = dx * dx + dy * dy
+                    if d2 in (2, 4, 5):
+                        b.set(kx + dx, ky + dy, z, GLASS_DEEP)
+                    elif d2 == 0:
+                        b.set(kx + dx, ky + dy, z, GLASS_MID)
+    _glass_finish(b)
+    return b.build()
+
+
+def build_vitrified_wall_glass():
+    # "A translucent wall of black glass: a barrier of pale,
+    # smoky glass just transparent enough that murky shapes
+    # can be seen moving through it." Voxels cannot be
+    # translucent; the pale ladder + cloudy silhouette
+    # patches carry the read against the black t_vitrified_
+    # wall.
+    b = Builder(32)
+    _gbox(b, 0, 0, 13, 31, 31, 18, 1180, pale=True)
+    rng = _random11.Random(1181)
+    for _ in range(9):                          # murky shapes inside
+        cx, cy = rng.randrange(3, 29), rng.randrange(3, 29)
+        r = rng.randrange(2, 5)
+        for dx in range(-r, r + 1):
+            for dy in range(-r, r + 1):
+                if dx * dx + dy * dy <= r * r:
+                    c = _lerp3(PALE_BODY, GLASS_MID,
+                               0.45 + 0.3 * rng.random())
+                    b.set(cx + dx, cy + dy, 18, c)
+                    b.set(cx + dx, cy + dy, 13,
+                          _lerp3(PALE_BODY, GLASS_MID, 0.3))
+    _glass_finish(b, pale=True)
+    return b.build()
+
+
+def build_vitrified_window_frame():
+    # "A jagged aperture in black glass: a ragged hole
+    # smashed through a thin section of black glass wall,
+    # ringed with sharp cracked shards and fracture lines
+    # radiating from the break."
+    b = Builder(32)
+    _gbox(b, 0, 0, 14, 31, 31, 17, 1190)
+    cx, cy = 16, 17
+    for x in range(32):                         # smash the hole
+        for y in range(32):
+            dx, dy = x - cx, y - cy
+            ang = _math11.atan2(dy, dx)
+            bucket = int((ang + _math11.pi) / (2 * _math11.pi) * 24)
+            r_edge = 5.2 + (_h(1191, bucket) % 100) / 100.0 * 2.2
+            d = _math11.sqrt((dx / 1.15) ** 2 + dy ** 2)
+            if d < r_edge:
+                for z in range(14, 18):
+                    b.cells.pop((x, y, z), None)
+    rim = [(x, y) for x in range(32) for y in range(32)
+           if (x, y, 16) in b.cells
+           and (x - cx) ** 2 + (y - cy) ** 2 < 110
+           and ((x, y + 1, 16) not in b.cells or (x, y - 1, 16) not in b.cells
+                or (x + 1, y, 16) not in b.cells
+                or (x - 1, y, 16) not in b.cells)]
+    rng = _random11.Random(1192)
+    for (x, y) in rng.sample(rim, 10):          # shards jutting inward
+        dx = (1 if x < cx else -1) if abs(x - cx) > abs(y - cy) \
+            else 0
+        dy = (1 if y < cy else -1) if abs(y - cy) >= abs(x - cx) \
+            else 0
+        for i in range(1, 3):
+            for z in (15, 16):
+                b.set(x + dx * i, y + dy * i, z,
+                      _gtone(False, 1193, x, y, i, z))
+    for k in range(6):                          # fracture lines
+        ang = k * 1.13 + 0.4
+        dx, dy = _math11.cos(ang), _math11.sin(ang)
+        for i in range(5, 13):
+            x = int(round(cx + dx * i + (rng.random() - 0.5)))
+            y = int(round(cy + dy * i + (rng.random() - 0.5)))
+            if (x, y, 17) in b.cells:
+                b.set(x, y, 17, GLASS_EDGE)
+    _glass_finish(b)
+    return b.build()
+
+
+# --- (b) nether set: models ---------------------------------------
+
+_HEX11 = [(dx, dz) for dz in range(-2, 3) for dx in range(-2, 3)
+          if not (abs(dz) == 2 and abs(dx) == 2)]
+
+
+def build_nether_basalt():
+    # "A wall of perfect basalt columns: tightly packed
+    # hexagonal pillars of dark gray-black volcanic rock,
+    # each column an identical copy of the next with crisp
+    # geometric faces."
+    # One rank of hex columns against a dark backing. The
+    # pillar read is carried by baked facet shading: each
+    # column's front strip (dz=+2) is lit, its shoulders
+    # fall off, and the seams between columns are shadow
+    # grooves — constant per column along y (a first build
+    # banded the tone every 6 rows and read as brickwork).
+    b = Builder(32)
+    for z in range(9, 15):                       # dark backing
+        for y in range(32):
+            for x in range(32):
+                b.set(x, y, z, (30, 30, 34))
+    for ci, cx in enumerate(range(2, 34, 5)):
+        base = _pick(_BASALT11, 1201, ci)
+        facet = {2: (88, 88, 94), 1: _shade3(base, 1.18),
+                 0: base, -1: _shade3(base, 0.8),
+                 -2: _shade3(base, 0.62)}
+        for (dx, dz) in _HEX11:
+            for y in range(32):
+                c = facet[dz]
+                if abs(dx) == 2 and dz <= 1:
+                    c = _shade3(c, 0.68)         # seam groove
+                if _h(1200, cx + dx, y, dz) % 7 == 0:
+                    c = _shade3(c, 1.1)          # stone fleck
+                if y == 31:
+                    c = _shade3(c, 1.25)         # lit hex top
+                b.set(cx + dx, y, 17 + dz, c)
+    return b.build()
+
+
+def build_nether_glass_wall():
+    # "A wall of black glass: a sheer, perfectly smooth
+    # black surface rising like a cliff of polished
+    # obsidian, reflecting only darkness." Smooth = low
+    # facet variance (deep-weighted pick) + one soft
+    # vertical sheen band; distinct from the grain-carrying
+    # t_vitrified_wall.
+    b = Builder(32)
+    ladder = (GLASS_DEEP, GLASS_DEEP, GLASS_DEEP, GLASS_DEEP,
+              GLASS_BODY, GLASS_BODY, GLASS_MID)
+    for y in range(32):
+        for z in range(12, 20):
+            for x in range(32):
+                c = _pick(ladder, 1210, x, y, z)
+                if (x + y // 3) % 32 in (9, 10, 11) and z in (12, 19):
+                    c = GLASS_BODY if c == GLASS_DEEP else GLASS_MID
+                b.set(x, y, z, c)
+    _glass_finish(b)
+    return b.build()
+
+
+def build_nl_mist():
+    # "A wall of swirling mist: a vertical volume of exotic
+    # green vapor in constantly shifting, ill-defined
+    # patterns... less a solid wall than a bank of luminous
+    # fog holding a wall's shape." Built by a growth rule —
+    # a voxel is placed only at y=0 or with a placed voxel
+    # in the 3x3 layer below — so every wisp is 26-connected
+    # to the ground bank by construction, however ragged
+    # the top gets.
+    b = Builder(32)
+
+    def n3(x, y, z):
+        return (_fbm(x, z, 1220) + _fbm(x, y, 1221)
+                + _fbm(z, y, 1222)) / 3.0
+
+    placed_below = set()
+    for y in range(32):
+        placed = set()
+        for x in range(32):
+            for z in range(9, 23):
+                edge = min(x, 31 - x, z - 9, 22 - z) / 7.0
+                thr = 0.60 - 0.14 * min(1.0, edge)
+                if y == 0:
+                    thr -= 0.10
+                v = n3(x, y, z)
+                supported = y == 0 or any(
+                    (x + dx, z + dz) in placed_below
+                    for dx in (-1, 0, 1) for dz in (-1, 0, 1))
+                if supported and v > thr:
+                    if v > 0.74:
+                        c = _MIST11_CORE
+                    elif v > thr + 0.07:
+                        c = _pick(_MIST11, 1223, x, y, z)
+                    else:
+                        c = _MIST11_DEEP
+                    b.set(x, y, z, c)
+                    placed.add((x, z))
+        placed_below = placed
+    return b.build()
+
+
+# --- (c) sunken-helicopter set: models -----------------------------
+
+def build_sunkenhelicopter_rotor():
+    # "A set of four heavy-duty military helicopter rotor
+    # blades from a Blackhawk, lying waterlogged and
+    # degraded: long, broad composite blades radiating from
+    # a central hub, their surfaces filmed and corroded."
+    b = Builder(12)
+    b.cyl_y(16, 16, 3.5, 0, 4, (64, 74, 78))
+    b.cyl_y(16, 16, 2.0, 5, 5, (52, 62, 66))
+    for (dx, dz) in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        for i in range(4, 15):                   # blade stations
+            along = 16 + dx * i if dx else 16
+            across_c = 16 + dz * i if dz else 16
+            top = 4 - i // 5                     # droop to ground
+            halfw = 2 if i < 11 else 1           # taper
+            for off in range(-halfw, halfw + 1):
+                x = along if dx else 16 + off
+                z = across_c if dz else 16 + off
+                for y in range(0, top + 1):
+                    c = _pick(_HELI11, 1230, i, off, y)
+                    if y == top:
+                        hsh = _h(1231, x, z) % 10
+                        if hsh < 3:
+                            c = _HELI11_ALGAE       # algae film
+                        elif hsh == 3:
+                            c = _HELI11_CORR        # corrosion
+                    b.set(x, y, z, c)
+    return b.build()
+
+
+def build_sunkenhelicopter_windshield_n():
+    # "A waterlogged helicopter windshield: a broad curved
+    # sheet of transparent glass, pale cyan-tinted, clouded
+    # and degraded after long submersion, set in the front
+    # of the cockpit frame and looking out over the nose."
+    b = Builder(30)
+    for x in (3, 4, 5, 26, 27, 28):              # frame posts
+        for y in range(28):
+            for z in (18, 19, 20):
+                b.set(x, y, z, _pick(_HELI11, 1240, x, y, z))
+    for x in range(3, 29):                       # rails
+        for z in (18, 19, 20):
+            for y in range(0, 4):
+                b.set(x, y, z, _pick(_HELI11, 1241, x, y))
+            for y in range(25, 28):
+                b.set(x, y, z, _pick(_HELI11, 1242, x, y))
+    for x in range(6, 26):                       # the curved sheet
+        zc = 17 + int(round(3 * _math11.sin(
+            _math11.pi * (x - 3) / 25.0)))
+        for y in range(4, 25):
+            c = _pick(_SHIELD11, 1243, x, y)
+            if _h(1244, x, y) % 13 == 0:
+                c = _HELI11_ALGAE               # algae streak
+            b.set(x, y, zc, c)
+            if x in (6, 25):
+                b.set(x, y, zc - 1, c)
+    for z in range(21, 28):                      # nose cowl below
+        top = 5 - (z - 21) // 2
+        for x in range(8, 24):
+            for y in range(0, top + 1):
+                c = _pick(_HELI11, 1245, x, z, y)
+                if _h(1246, x, z) % 9 == 0:
+                    c = _HELI11_CORR
+                b.set(x, y, z, c)
+    return b.build()
+
+
+# --- (d) warped set: models ----------------------------------------
+
+def build_folded_wall():
+    # "An impossible wall that seems to bend and fold in on
+    # itself at the edges of vision, while head-on it
+    # resolves into a repeating pattern of solid concrete
+    # hexagons... tinted an unnatural yellow-cyan, the
+    # geometry subtly wrong, curving where it should be
+    # flat." The wall bows (centre proud of the edges) and
+    # both faces carry a hexagonal-cell tessellation.
+    b = Builder(32)
+    tints = [(198, 192, 138), (150, 184, 182), (172, 178, 148),
+             (186, 200, 160), (164, 168, 170)]
+    grout = (94, 98, 86)
+    centers = []
+    for j, cy in enumerate(range(2, 34, 5)):
+        for i, cx in enumerate(range(2, 34, 6)):
+            centers.append((cx + (3 if j % 2 else 0), cy))
+
+    def face_tone(x, y):
+        dmin, cid = 1e9, (0, 0)
+        for c in centers:
+            d = (x - c[0]) ** 2 + (y - c[1]) ** 2
+            if d < dmin:
+                dmin, cid = d, c
+        if dmin > 8.5:
+            return grout
+        return _pick(tints, 1250, cid[0], cid[1])
+
+    for x in range(32):
+        zc = 15 + int(round(2.2 * _math11.sin(_math11.pi * x / 31.0)))
+        for y in range(32):
+            for z in range(zc - 2, zc + 3):
+                if z in (zc - 2, zc + 2):
+                    c = face_tone(x, y)
+                else:
+                    c = (168, 166, 144)
+                b.set(x, y, z, c)
+    return b.build()
+
+
+def build_unfolded_wall():
+    # "An unfolded wall: a wall surface that tessellates as
+    # you look at it, its pattern of cyan and red geometry
+    # repeating and shifting so the eye cannot settle on a
+    # single flat plane." Bold 4-voxel checker on both
+    # faces, phase-shifted half a period above y=16, with a
+    # dark diagonal fault line.
+    b = Builder(32)
+    cyan = [(52, 192, 202), (62, 202, 210), (44, 180, 192)]
+    red = [(196, 62, 58), (206, 72, 66), (184, 54, 52)]
+    for y in range(32):
+        for z in range(12, 20):
+            for x in range(32):
+                if z in (12, 19):
+                    xx = x + (2 if y >= 16 else 0)
+                    if abs((x - y) % 24) < 2:
+                        c = (56, 56, 62)
+                    elif ((xx // 4) + (y // 4)) % 2 == 0:
+                        c = _pick(cyan, 1260, x, y)
+                    else:
+                        c = _pick(red, 1261, x, y)
+                else:
+                    c = (148, 146, 140)
+                b.set(x, y, z, c)
+    return b.build()
+
+
+def build_wall_warped():
+    # "A warped stone wall: at first glance a simple stone
+    # wall in magenta-tinged rock, but the angles do not add
+    # up... stones that seem to lean in directions they
+    # should not." Masonry courses whose blocks carry a
+    # per-block z lean, so the faces never quite line up.
+    b = Builder(32)
+    stone = [(128, 84, 128), (116, 74, 118), (140, 94, 138),
+             (122, 80, 110)]
+    mortar = (72, 48, 78)
+    for y in range(32):
+        course = y // 4
+        off = 4 if course % 2 else 0
+        for x in range(32):
+            blk = (x + off) // 8
+            lean = (_h(1270, blk, course) % 3) - 1
+            for z in range(12 + lean, 19 + lean):
+                if y % 4 == 0 or (x + off) % 8 == 0:
+                    c = mortar
+                else:
+                    c = _pick(stone, 1271, blk, course, z)
+                b.set(x, y, z, c)
+    return b.build()
+
+
+# --- (a) vitrified terrain: textures -------------------------------
+
+def tex_vitrified_dirt():
+    # "A ground surface of black glass: roughly textured
+    # solid black glass, mostly opaque, with larger darker
+    # pebble-like forms faintly visible through the clearer
+    # patches near the surface. Coarse and uneven like
+    # frozen gravel."
+    base = (10, 10, 12)
+    p = _field(GLASS_DEEP, (32, 40, 48), 1301,
+               speckle=GLASS_MID, speckle_amt=0.25)
+    rng = _random11.Random(1302)
+    for _ in range(14):                          # pebble forms
+        cx, cz = rng.randrange(32), rng.randrange(32)
+        r = rng.randrange(2, 4)
+        p.disc(cx, cz, r, (8, 10, 12))
+        for a in range(10):                      # lit rim arc
+            th = 2.2 + a * 0.22
+            p.set(cx + int(r * _math11.cos(th)),
+                  cz + int(r * _math11.sin(th)), GLASS_FACET)
+    for _ in range(16):                          # sparse glints
+        p.set(rng.randrange(32), rng.randrange(32), GLASS_GLINT)
+    return p.rows(), base
+
+
+def tex_vitrified_floor():
+    # "A floor of black glass textured with the knots and
+    # whorls of old wood boards, as if a beloved wooden
+    # floor had been transformed mid-grain."
+    base = (12, 12, 13)
+    p = _TPaint()
+
+    def fn(x, z):
+        if x % 4 == 0:
+            return (8, 8, 10)                    # board seam
+        c = _lerp3(GLASS_DEEP, GLASS_BODY, _fbm(x, z, 1311))
+        g = _math11.sin(z * 0.7 + _fbm(x, z, 1312) * 4.0)
+        if g > 0.88:
+            c = GLASS_MID                        # grain streak
+        if _pnoise(x, z, 32, 1313) > 0.985:
+            c = GLASS_GLINT
+        return c
+    p.fill(fn)
+    for (kx, kz) in ((9, 8), (22, 24)):          # knots
+        for dx in range(-2, 3):
+            for dz in range(-2, 3):
+                d2 = dx * dx + dz * dz
+                if d2 in (2, 4, 5):
+                    p.set(kx + dx, kz + dz, GLASS_DEEP)
+                elif d2 == 0:
+                    p.set(kx + dx, kz + dz, GLASS_MID)
+    return p.rows(), base
+
+
+def tex_vitrified_grass():
+    # "A patch of black glass grass: thick, luxuriant grass
+    # made entirely of midnight-black glass, every blade a
+    # razor. The dark blades stand densely like real turf."
+    base = (13, 15, 17)
+    p = _field((14, 18, 22), (22, 28, 34), 1321)
+    rng = _random11.Random(1322)
+    for _ in range(750):                         # blade strokes
+        x, z = rng.randrange(32), rng.randrange(32)
+        ln = rng.randrange(2, 5)
+        tone = _pick((GLASS_MID, GLASS_FACET, GLASS_BODY), 1323, x, z)
+        for i in range(ln):
+            p.set(x, z + i, tone if i < ln - 1 else GLASS_EDGE)
+    return p.rows(), base
+
+
+def tex_vitrified_sand():
+    # "A ground surface of black glass dust: glass ground so
+    # finely it behaves like pale gray sand, piled softly
+    # underfoot. The grains are tiny glass shards, fine as
+    # powder."
+    base = (148, 150, 154)
+    p = _TPaint()
+
+    def fn(x, z):
+        n = _fbm(x, z, 1331)
+        c = _lerp3((166, 170, 174), (198, 202, 206),
+                   max(0.0, min(1.0, n * 1.5 - 0.2)))
+        drift = 0.97 + 0.03 * _math11.sin(z * 0.5 + n * 3.0)
+        c = _shade3(c, drift)
+        s = _pnoise(x, z, 32, 1332)
+        if s > 0.93:
+            c = (128, 132, 138)                  # darker grain
+        elif s < 0.05:
+            c = (226, 230, 232)                  # bright shard
+        return c
+    p.fill(fn)
+    return p.rows(), base
+
+
+def tex_vitrified_tile():
+    # "A floor of black glass tiles: tessellated octagonal
+    # tiles of glossy black glass in a regular geometric
+    # pattern, their grout lines forming a repeating
+    # octagon grid."
+    base = (58, 62, 68)
+    p = _TPaint()
+
+    def fn(x, z):
+        lx, lz = x % 8, z % 8
+        cut = min(lx + lz, (7 - lx) + lz, lx + (7 - lz),
+                  (7 - lx) + (7 - lz))
+        if cut < 2:
+            return (118, 126, 134)               # grout corner
+        c = _lerp3(GLASS_DEEP, GLASS_BODY, _fbm(x, z, 1341))
+        if cut == 2:
+            c = GLASS_FACET                      # tile rim light
+        if _pnoise(x, z, 32, 1342) > 0.98:
+            c = GLASS_GLINT
+        return c
+    p.fill(fn)
+    return p.rows(), base
+
+
+# --- (b) nether set: textures ---------------------------------------
+
+def tex_nether_glass_floor():
+    # "A floor of black glass: a perfectly smooth, glossy
+    # black surface that reflects the darkness around it
+    # like a dark mirror. No seams, no texture variation."
+    # Registered for all three word-identical table rows
+    # (floor / floor_basalt / floor_clairvoyance).
+    base = (8, 8, 10)
+    p = _TPaint()
+
+    def fn(x, z):
+        n = _fbm(x, z, 1351, periods=(4,))
+        c = _lerp3((10, 12, 16), (30, 38, 48),
+                   max(0.0, n - 0.52) * 1.6)
+        if _h(1352, x, z) % 997 == 0:
+            c = (120, 150, 170)                  # lone glint
+        return c
+    p.fill(fn)
+    return p.rows(), base
+
+
+def tex_nm_cartilage():
+    # "A floor covering of thin cartilage webbing: a
+    # translucent white membrane, slightly glossy and
+    # organic, with fine web-like strands and a faintly
+    # veined, flexible look."
+    base = (196, 188, 176)
+    p = _field((214, 208, 196), (230, 226, 216), 1361)
+    rng = _random11.Random(1362)
+    for w in range(26):                          # web strands
+        x, z = rng.randrange(32), rng.randrange(32)
+        dx, dz = rng.choice(((1, 0), (0, 1), (1, 1), (1, -1)))
+        for i in range(rng.randrange(12, 30)):
+            c = (244, 242, 236) if i % 5 else (206, 186, 182)
+            p.set(x, z, c)
+            x += dx + (rng.randrange(3) - 1 if rng.random() < 0.3
+                       else 0)
+            z += dz + (rng.randrange(3) - 1 if rng.random() < 0.3
+                       else 0)
+    return p.rows(), base
+
+
+def tex_nm_floor_bone():
+    # "A floor of impossibly hard bone: a smooth, dense bone
+    # surface in an unnatural magenta-white hue, polished
+    # and seamless... faint marrow-toned veining."
+    base = (198, 168, 188)
+    p = _TPaint()
+
+    def fn(x, z):
+        c = _lerp3((226, 196, 214), (238, 222, 230),
+                   _fbm(x, z, 1371))
+        if _fbm(x, z, 1372) > 0.60:              # magenta depth
+            c = _lerp3(c, (212, 156, 196), 0.5)
+        v = abs(_pnoise(x, z, 8, 1373) - 0.5)
+        if v < 0.035:                            # marrow veining
+            c = (186, 118, 166)
+        if _pnoise(x, z, 32, 1374) > 0.97:
+            c = (244, 238, 226)                  # polish sheen
+        return c
+    p.fill(fn)
+    return p.rows(), base
+
+
+# --- (c) sunken-helicopter set: textures -----------------------------
+
+def tex_sunkenhelicopter_floor():
+    # "A waterlogged helicopter aisle floor: a narrow metal
+    # deck plate, cyan-tinted by the water over it, degraded
+    # and corroded after long submersion, with algae film
+    # and silt settled into its tread pattern." Registered
+    # for both word-identical floor rows.
+    base = (50, 70, 72)
+    p = _TPaint()
+
+    def fn(x, z):
+        c = _lerp3((84, 116, 120), (104, 134, 136), _fbm(x, z, 1381))
+        if _fbm(x, z, 1382) > 0.62:              # corrosion
+            c = _lerp3(c, _HELI11_CORR, 0.6)
+        if _fbm(x, z, 1383) > 0.58:              # algae film
+            c = _lerp3(c, _HELI11_ALGAE, 0.45)
+        if (x % 4, z % 4) in ((1, 1), (3, 3)):   # tread studs
+            c = _shade3(c, 1.22)
+        elif (x % 4, z % 4) in ((2, 2), (0, 0)):
+            c = _shade3(c, 0.78)                 # silted lows
+        return c
+    p.fill(fn)
+    return p.rows(), base
+
+
+def tex_sunkenhelicopter_roof():
+    # "A waterlogged helicopter roof panel: a curved sheet
+    # of aircraft metal, cyan-tinted under the water, its
+    # paint degraded and surface filmed with algae. The
+    # metal skin is dented and corroding."
+    base = (50, 70, 72)
+    p = _TPaint()
+
+    def fn(x, z):
+        c = _lerp3((96, 128, 132), (116, 146, 148), _fbm(x, z, 1391))
+        dent = _fbm(x, z, 1392, periods=(4, 8))
+        if dent > 0.66:
+            c = _shade3(c, 0.8)                  # dent shading
+        if _fbm(x, z, 1393) > 0.60:
+            c = _lerp3(c, _HELI11_ALGAE, 0.4)    # algae film
+        if x % 16 == 0 or z % 16 == 0:
+            c = (56, 78, 82)                     # panel seams
+        elif (x % 4 == 0 and z % 16 == 8) or (z % 4 == 0 and x % 16 == 8):
+            c = (140, 164, 164)                  # rivets
+        if _fbm(x, z, 1394) > 0.70:
+            c = _lerp3(c, _HELI11_CORR, 0.5)
+        return c
+    p.fill(fn)
+    return p.rows(), base
+
+
+# --- (d) warped set: textures -----------------------------------------
+
+def tex_floor_warped():
+    # "A warped stone floor from an otherworldly place:
+    # rough stone slabs in an unsettling magenta-violet hue,
+    # their carved patterns seeming to shift and crawl...
+    # veins of brighter magenta running through darker
+    # stone."
+    base = (58, 38, 68)
+    p = _TPaint()
+
+    def fn(x, z):
+        if x % 8 == 0 or z % 8 == 0:
+            return (50, 32, 62)                  # slab grout
+        slab = (x // 8, z // 8)
+        c = _lerp3((104, 58, 116), (138, 82, 146),
+                   _fbm(x, z, 1401 + slab[0] * 7 + slab[1]))
+        d = _math11.sqrt((x % 8 - 3.5) ** 2 + (z % 8 - 3.5) ** 2)
+        if 2.4 < d < 3.4:                        # carved ring
+            c = (82, 42, 94)
+        v = abs(_pnoise(x, z, 8, 1402) - 0.5)
+        if v < 0.04:                             # bright veins
+            c = (208, 96, 196)
+        return c
+    p.fill(fn)
+    return p.rows(), base
+
+
+def tex_warped_roof():
+    # "A warped rooftop surface: flat, stone-like roofing in
+    # a magenta hue, patterned with grooves and lines that
+    # constantly shift and crawl."
+    base = (88, 48, 86)
+    p = _TPaint()
+
+    def fn(x, z):
+        c = _lerp3((136, 72, 130), (160, 92, 150), _fbm(x, z, 1411))
+        if x % 6 == 0 or z % 12 == 0:
+            c = (102, 50, 100)                   # grooves
+        if _pnoise(x, z, 32, 1412) > 0.90 and x % 3 == 0:
+            c = (216, 110, 200)                  # crawling vein dash
+        if _pnoise(x, z, 32, 1413) < 0.04:
+            c = (110, 58, 108)                   # stone speckle
+        return c
+    p.fill(fn)
+    return p.rows(), base
+
+
+# batch 11 registrations
+TEXTURE_BUILDERS.update({
+    # (a) vitrified terrain
+    "t_vitrified_dirt": (11, tex_vitrified_dirt),
+    "t_vitrified_floor": (11, tex_vitrified_floor),
+    "t_vitrified_grass": (11, tex_vitrified_grass),
+    "t_vitrified_sand": (11, tex_vitrified_sand),
+    "t_vitrified_tile": (11, tex_vitrified_tile),
+    # (b) nether set — the three glass-floor rows are
+    # word-identical in the table; one builder (see header).
+    "t_nether_glass_floor": (11, tex_nether_glass_floor),
+    "t_nether_glass_floor_basalt": (11, tex_nether_glass_floor),
+    "t_nether_glass_floor_clairvoyance": (11, tex_nether_glass_floor),
+    "t_nm_cartilage": (11, tex_nm_cartilage),
+    "t_nm_floor_bone": (11, tex_nm_floor_bone),
+    # (c) sunken helicopter — floor rows word-identical.
+    "t_sunkenhelicopter_floor": (11, tex_sunkenhelicopter_floor),
+    "t_sunkenhelicopter_floor_rotator": (11,
+                                         tex_sunkenhelicopter_floor),
+    "t_sunkenhelicopter_roof": (11, tex_sunkenhelicopter_roof),
+    # (d) warped set
+    "t_floor_warped": (11, tex_floor_warped),
+    "t_warped_roof": (11, tex_warped_roof),
+})
+
+BUILDERS.update({
+    # (a) vitrified terrain
+    "t_vitrified_bars": (11, build_vitrified_bars),
+    "t_vitrified_bush": (11, build_vitrified_bush),
+    "t_vitrified_column": (11, build_vitrified_column),
+    "t_vitrified_curtains": (11, build_vitrified_curtains),
+    "t_vitrified_edge": (11, build_vitrified_edge),
+    "t_vitrified_fence_barbed": (11, build_vitrified_fence_barbed),
+    "t_vitrified_stairs_down": (11, build_vitrified_stairs_down),
+    "t_vitrified_stairs_up": (11, build_vitrified_stairs_up),
+    "t_vitrified_wall": (11, build_vitrified_wall),
+    "t_vitrified_wall_glass": (11, build_vitrified_wall_glass),
+    "t_vitrified_window_frame": (11, build_vitrified_window_frame),
+    # (b) nether set
+    "t_nether_basalt": (11, build_nether_basalt),
+    "t_nether_glass_wall": (11, build_nether_glass_wall),
+    "t_nl_mist": (11, build_nl_mist),
+    # (c) sunken helicopter
+    "t_sunkenhelicopter_rotor": (11, build_sunkenhelicopter_rotor),
+    "t_sunkenhelicopter_windshield_n": (11,
+                                        build_sunkenhelicopter_windshield_n),
+    # (d) warped set
+    "t_folded_wall": (11, build_folded_wall),
+    "t_unfolded_wall": (11, build_unfolded_wall),
+    "t_wall_warped": (11, build_wall_warped),
+})
