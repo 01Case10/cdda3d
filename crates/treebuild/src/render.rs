@@ -141,7 +141,11 @@ struct Uniforms {
     /// raster mesher's grid coords are global), so `tex_albedo`
     /// adds this back before dividing by the macro span.
     tree_origin: [f32; 3],
-    _pad_origin: u32,
+    /// Pixel-row offset of the current dispatch band (see
+    /// `MAX_DISPATCH_WORKGROUPS`): `render_main` adds it to
+    /// `gid.y` so a frame can be rendered as several row-band
+    /// dispatches. Zero for a single-dispatch render.
+    row_offset: u32,
 }
 
 /// Phase 9 (9.5) fine-tree uniforms: per-scene constants for
@@ -156,6 +160,37 @@ struct FineUniforms {
     fine_lod_adjust: f32,
     _pad: u32,
 }
+
+/// Maximum workgroups in a single RT compute dispatch.
+///
+/// Root cause of the fine-tree RT segfault (hunted 2026-11-30):
+/// on Mesa 25.2.8 llvmpipe (the lavapipe software Vulkan driver),
+/// one large dispatch that executes the two-tree traversal
+/// corrupts the driver's per-dispatch resource context — as the
+/// dispatch nears completion, shader threads read the
+/// fine-uniforms (data pointer, length) pair through a pointer
+/// equal to the end of the JIT code mapping and the process
+/// segfaults inside the JIT-compiled shader (faulting instruction
+/// `cmp dword [ctx+648], 5`, the robust-access length check for
+/// `fine_depth`). The trigger needs the fine traversal actually
+/// executing (`fine_present = 1`) plus a large grid: renders at
+/// 576 workgroups crashed on the second dispatch, 920+ crashed
+/// reliably, while the identical work split into dispatches of
+/// 256 workgroups or fewer ran 80/80 clean (query pipeline, full
+/// city-camera ray set, both trace modes). The shader, the
+/// buffers and the dispatch are spec-legal — the CPU oracle
+/// (`crate::cpu`) validates the same traversal — so the defect
+/// is in the driver's large-dispatch handling, and the fix here
+/// is to never hand it one: renders go out as row-band
+/// dispatches (`Uniforms::row_offset`) and `trace_rays` chunks
+/// its rays. Splitting is result-neutral: invocations are
+/// independent and every pixel/ray is computed exactly once.
+///
+/// The cap is 128 workgroups — the render shader is heavier per
+/// invocation than the query shader the 256-workgroup measurement
+/// comes from, so keep a wide margin under the smallest observed
+/// failing dispatch (576). Gate: `rt_dispatch_gate`.
+const MAX_DISPATCH_WORKGROUPS: u32 = 128;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -214,7 +249,7 @@ struct Uniforms {
     ndotv_weight: f32,
     macro_debug_height: u32,
     tree_origin: vec3<f32>,
-    _pad_o: u32,
+    row_offset: u32,
 }
 @group(0) @binding(0) var<storage, read> nodes: array<GpuNode>;
 @group(1) @binding(0) var<storage, read> side: array<SideEntry>;
@@ -1078,10 +1113,14 @@ fn sky(rd: vec3<f32>) -> vec3<f32> {
 
 @compute @workgroup_size(8, 8)
 fn render_main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if gid.x >= u.viewport.x || gid.y >= u.viewport.y {
+    // `u.row_offset` shifts this dispatch's band into frame rows
+    // (see MAX_DISPATCH_WORKGROUPS in the Rust half): the band's
+    // local gid.y plus the offset is the frame pixel row.
+    let py = gid.y + u.row_offset;
+    if gid.x >= u.viewport.x || py >= u.viewport.y {
         return;
     }
-    let px = vec2<f32>(f32(gid.x) + 0.5, f32(gid.y) + 0.5);
+    let px = vec2<f32>(f32(gid.x) + 0.5, f32(py) + 0.5);
     let ndc = vec2<f32>(
         (px.x / f32(u.viewport.x)) * 2.0 - 1.0,
         1.0 - (px.y / f32(u.viewport.y)) * 2.0
@@ -1112,8 +1151,8 @@ fn render_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         col = mix(col, gcol, a);
         depth = first.dist;
     }
-    textureStore(color_out, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(col, 1.0));
-    depth_out[gid.y * u.viewport.x + gid.x] = depth;
+    textureStore(color_out, vec2<i32>(i32(gid.x), i32(py)), vec4<f32>(col, 1.0));
+    depth_out[py * u.viewport.x + gid.x] = depth;
 }
 "#;
 
@@ -1915,7 +1954,7 @@ impl RtRenderer {
                 scene.origin[1] as f32,
                 scene.origin[2] as f32,
             ],
-            _pad_origin: 0,
+            row_offset: 0,
         }
     }
 
@@ -2078,21 +2117,38 @@ impl RtRenderer {
                 },
             ],
         });
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("rt-render-encoder"),
-        });
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("rt-render-pass"),
-                timestamp_writes: None,
+        // Dispatch in row bands of at most MAX_DISPATCH_WORKGROUPS
+        // workgroups (see the constant for the llvmpipe segfault
+        // this avoids). Each band rewrites the shared uniform
+        // buffer with its `row_offset` and submits separately;
+        // queue ordering serialises write -> dispatch -> write,
+        // and the bands write disjoint pixel rows, so the frame
+        // is identical to a single full dispatch.
+        let wg_cols = width.div_ceil(8).max(1);
+        let wg_rows_total = height.div_ceil(8).max(1);
+        let band_rows = (MAX_DISPATCH_WORKGROUPS / wg_cols).max(1);
+        let mut band_start = 0u32;
+        while band_start < wg_rows_total {
+            let rows = band_rows.min(wg_rows_total - band_start);
+            uniforms.row_offset = band_start * 8;
+            self.write_uniforms(queue, scene, &uniforms);
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("rt-render-encoder"),
             });
-            pass.set_pipeline(&self.render_pipeline);
-            pass.set_bind_group(0, &scene.manager.contree_bind_group, &[]);
-            pass.set_bind_group(1, &bind_group, &[]);
-            pass.set_bind_group(2, &scene.fine_manager.contree_bind_group, &[]);
-            pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("rt-render-pass"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.render_pipeline);
+                pass.set_bind_group(0, &scene.manager.contree_bind_group, &[]);
+                pass.set_bind_group(1, &bind_group, &[]);
+                pass.set_bind_group(2, &scene.fine_manager.contree_bind_group, &[]);
+                pass.dispatch_workgroups(wg_cols, rows, 1);
+            }
+            queue.submit([encoder.finish()]);
+            band_start += rows;
         }
-        queue.submit([encoder.finish()]);
         RtFrame {
             color,
             depth,
@@ -2123,96 +2179,104 @@ impl RtRenderer {
         };
         self.write_uniforms(queue, scene, &uniforms);
 
-        let ray_data: Vec<RayIn> = rays
-            .iter()
-            .map(|(ro, rd)| RayIn {
-                ro: ro.to_array(),
-                _p0: 0.0,
-                rd: rd.to_array(),
-                _p1: 0.0,
-            })
-            .collect();
-        let rays_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("rt-rays"),
-            contents: bytemuck::cast_slice(&ray_data),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let results_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("rt-ray-results"),
-            size: (rays.len() * std::mem::size_of::<RayOut>()) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("rt-query-bg"),
-            layout: &self.query_group1_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: scene.side_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: scene.uniform_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: rays_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: results_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 9,
-                    resource: scene.fine_side_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 10,
-                    resource: scene.fine_uniform_buffer.as_entire_binding(),
-                },
-            ],
-        });
-        let staging = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("rt-ray-staging"),
-            size: (rays.len() * std::mem::size_of::<RayOut>()) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("rt-query-encoder"),
-        });
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("rt-query-pass"),
-                timestamp_writes: None,
+        // Chunked like the render dispatch (see
+        // MAX_DISPATCH_WORKGROUPS): one dispatch per
+        // MAX_DISPATCH_WORKGROUPS * 64 rays, read back per chunk.
+        let chunk_rays_max = (MAX_DISPATCH_WORKGROUPS * 64) as usize;
+        let mut all_out: Vec<RayOut> = Vec::with_capacity(rays.len());
+        for chunk_rays in rays.chunks(chunk_rays_max) {
+            let ray_data: Vec<RayIn> = chunk_rays
+                .iter()
+                .map(|(ro, rd)| RayIn {
+                    ro: ro.to_array(),
+                    _p0: 0.0,
+                    rd: rd.to_array(),
+                    _p1: 0.0,
+                })
+                .collect();
+            let rays_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("rt-rays"),
+                contents: bytemuck::cast_slice(&ray_data),
+                usage: wgpu::BufferUsages::STORAGE,
             });
-            pass.set_pipeline(&self.query_pipeline);
-            pass.set_bind_group(0, &scene.manager.contree_bind_group, &[]);
-            pass.set_bind_group(1, &bind_group, &[]);
-            pass.set_bind_group(2, &scene.fine_manager.contree_bind_group, &[]);
-            pass.dispatch_workgroups((rays.len() as u32).div_ceil(64), 1, 1);
+            let results_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("rt-ray-results"),
+                size: (chunk_rays.len() * std::mem::size_of::<RayOut>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("rt-query-bg"),
+                layout: &self.query_group1_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: scene.side_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: scene.uniform_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: rays_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: results_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 9,
+                        resource: scene.fine_side_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 10,
+                        resource: scene.fine_uniform_buffer.as_entire_binding(),
+                    },
+                ],
+            });
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("rt-ray-staging"),
+                size: (chunk_rays.len() * std::mem::size_of::<RayOut>()) as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("rt-query-encoder"),
+            });
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("rt-query-pass"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.query_pipeline);
+                pass.set_bind_group(0, &scene.manager.contree_bind_group, &[]);
+                pass.set_bind_group(1, &bind_group, &[]);
+                pass.set_bind_group(2, &scene.fine_manager.contree_bind_group, &[]);
+                pass.dispatch_workgroups((chunk_rays.len() as u32).div_ceil(64), 1, 1);
+            }
+            encoder.copy_buffer_to_buffer(
+                &results_buffer,
+                0,
+                &staging,
+                0,
+                (chunk_rays.len() * std::mem::size_of::<RayOut>()) as u64,
+            );
+            queue.submit([encoder.finish()]);
+            device.poll(wgpu::Maintain::Wait);
+            let slice = staging.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            device.poll(wgpu::Maintain::Wait);
+            rx.recv().expect("map channel").expect("map results");
+            let data = slice.get_mapped_range();
+            let out: Vec<RayOut> = bytemuck::cast_slice(&data).to_vec();
+            drop(data);
+            staging.unmap();
+            all_out.extend(out);
         }
-        encoder.copy_buffer_to_buffer(
-            &results_buffer,
-            0,
-            &staging,
-            0,
-            (rays.len() * std::mem::size_of::<RayOut>()) as u64,
-        );
-        queue.submit([encoder.finish()]);
-        device.poll(wgpu::Maintain::Wait);
-        let slice = staging.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        device.poll(wgpu::Maintain::Wait);
-        rx.recv().expect("map channel").expect("map results");
-        let data = slice.get_mapped_range();
-        let out: Vec<RayOut> = bytemuck::cast_slice(&data).to_vec();
-        drop(data);
-        staging.unmap();
-        out
+        all_out
     }
 }
