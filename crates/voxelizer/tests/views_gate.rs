@@ -468,3 +468,86 @@ fn slab_heights_follow_chamfer_rings() {
         }
     }
 }
+
+#[test]
+fn stand_models_carry_no_painted_shadow() {
+    // Joey, 2026-11-30: get rid of the black shadow, do not
+    // touch the model otherwise. UltiCa stand sprites paint
+    // a translucent black cast shadow (alpha 128, RGB
+    // (0,0,0)/(1,1,1)) running diagonally off the pole;
+    // stand_model keyed its geometry on `opaque`
+    // (alpha >= 128), so the shadow extruded into a black
+    // fin sticking out of the street light's base. No voxel
+    // of a stand model may carry shadow paint (translucent
+    // near-black at or above the old opaque threshold), and
+    // no voxel may be fully transparent either: the IV
+    // pole's base discs sampled the transparent gaps
+    // between its caster feet and stamped them as black
+    // cells, a black blob under the pole.
+    for id in [
+        "f_street_light",
+        "f_floor_lamp",
+        "f_IV_pole",
+        "f_dancing_pole",
+    ] {
+        let sprite = load(id);
+        let m = model_for(id, &sprite).unwrap_or_else(|| panic!("{id} model"));
+        let [w, h, d] = m.size;
+        for y in 0..h {
+            for z in 0..d {
+                for x in 0..w {
+                    if let Some(px) = m.get(x, y, z) {
+                        assert!(
+                            px[3] > 0,
+                            "{id}: transparent cell {px:?} at {x},{y},{z} \
+                             -- paint-less cell stamped into the model"
+                        );
+                        assert!(
+                            !(px[3] >= 100
+                                && px[3] < 254
+                                && px[0] <= 1
+                                && px[1] <= 1
+                                && px[2] <= 1),
+                            "{id}: shadow paint {px:?} at {x},{y},{z} \
+                             -- painted shadow baked into the model"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // The street light's painted shadow crosses sprite rows
+    // 35..=44 (model y 13..=22), running from the pole
+    // (solid x 14..=17) out to x 31. No voxel may sit
+    // outboard of x 19 on those rows.
+    let sprite = load("f_street_light");
+    let m = model_for("f_street_light", &sprite).expect("street light model");
+    for y in 13..=22 {
+        for z in 0..m.size[2] {
+            for x in 20..m.size[0] {
+                assert!(
+                    m.get(x, y, z).is_none(),
+                    "street light: shadow-fin voxel at {x},{y},{z}"
+                );
+            }
+        }
+    }
+    // The flattened base patch (Joey, 2026-11-30: strip it
+    // too): where the streak lands on the base, the sprite's
+    // paint is opaque (47,47,47)/(48,48,48) -- sprite rows
+    // 45..=50, x 18..=22, model rows y 7..=12. None of that
+    // darkened paint may survive in the model.
+    for y in 7..=12 {
+        for z in 0..m.size[2] {
+            for x in 18..=22 {
+                if let Some(px) = m.get(x, y, z) {
+                    assert!(
+                        !(px[3] == 255 && px[0] <= 48 && px[0] == px[1] && px[1] == px[2]),
+                        "street light: flattened shadow paint {px:?} at \
+                         {x},{y},{z} -- the base patch is still in the model"
+                    );
+                }
+            }
+        }
+    }
+}
