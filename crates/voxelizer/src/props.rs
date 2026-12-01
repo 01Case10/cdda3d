@@ -9290,7 +9290,13 @@ fn is_bark(px: Rgba<u8>) -> bool {
 /// and surface-eroded, hash-thinned dark interior — a
 /// single smooth ellipsoid read as a flat mushroom cap,
 /// Joey 2026-11-30, and a solid blob is the failure this
-/// replaces), with short tufts draped over the top; and
+/// replaces). V3 thinning (Joey on the lobed v2: "still
+/// too blocky — thin the crown mass out"): lobes shrunk
+/// ~25% into separate clumps, daylight shafts carved at
+/// the seams between them, interior thinned to 15% kept
+/// (mostly shell + strands, not a filled block), surface
+/// erosion patch-scale at 46%), with short tufts draped over
+/// the top; and
 /// ~90 pendant
 /// strands anchored on the crown's underside, perimeter
 /// strands hanging most of the way to the ground,
@@ -9406,40 +9412,57 @@ pub fn weeping_willow_model(harvested: bool) -> PropModel {
     // saddles from every side; a lower central lobe and
     // three secondary lobes fill the middle at other
     // heights again. Cell membership is hash-jittered
-    // and the surface is hash-eroded (~28% dropped), so
-    // no smooth shell or ring stepping survives: the
-    // crown is tufted clumps with gaps and notches.
+    // and (v3) the surface is patch-eroded and the
+    // interior hard-thinned, so no smooth shell or
+    // ring stepping survives and the mass is airy:
+    // the crown is tufted clumps with gaps and notches.
     // (cx, cz, cy, rx, rz, ry)
     let mut lobes: Vec<(f32, f32, f32, f32, f32, f32)> = Vec::new();
     for (k, &(ex, ez, ey)) in limb_ends.iter().enumerate() {
         let pull = 2.0;
         let cx = 16.0 + (ex - 16.0) * (1.0 - pull / 14.0);
         let cz = 16.0 + (ez - 16.0) * (1.0 - pull / 14.0);
-        let r = 6.5 + hash01(k as u32, 0x10BE) * 3.0;
+        // v3 thinning (Joey: v2 still read as one
+        // dense block): lobe radii shrunk ~25% so the
+        // lobes stand as separate clumps with deeper
+        // saddles and visible gaps between them instead
+        // of merging into a single mass.
+        let r = 5.4 + hash01(k as u32, 0x10BE) * 1.7;
         lobes.push((
             cx,
             cz,
             ey + 4.0 + hash01(k as u32, 0xC4E5) * 3.0,
             r,
             r * (0.85 + hash01(k as u32, 0x5ADD) * 0.3),
-            3.5 + hash01(k as u32, 0x9E57) * 2.5,
+            3.0 + hash01(k as u32, 0x9E57) * 2.0,
         ));
     }
     // Central lobe: broad but LOWER than most limb
     // crests, so the middle is a saddle, not a peak.
-    lobes.push((16.0, 16.0, 61.0, 8.5, 8.0, 4.5));
+    lobes.push((16.0, 16.0, 60.5, 6.5, 6.0, 3.5));
     // Secondary lobes between limbs, mid-radius.
     for j in 0..3i32 {
         let ang = (j as f32) * (std::f32::consts::TAU / 3.0) + 1.05;
-        let r = 5.5 + hash01(j as u32, 0x2EC0) * 1.5;
+        let r = 4.2 + hash01(j as u32, 0x2EC0) * 1.2;
         lobes.push((
             16.0 + ang.cos() * 7.0,
             16.0 + ang.sin() * 7.0,
             60.0 + hash01(j as u32, 0x3ADD) * 5.0,
             r,
             r,
-            3.0 + hash01(j as u32, 0x4A11) * 1.5,
+            2.6 + hash01(j as u32, 0x4A11) * 1.4,
         ));
+    }
+    // Daylight gap shafts: narrow vertical columns at
+    // mid-angles between the limbs, radius ~8.5 — the
+    // seams between lobe clumps. Crown foliage inside a
+    // shaft is (mostly) carved away through the crown's
+    // height, so light shows through the crown mass
+    // between clumps instead of the lobes fusing.
+    let mut gap_cols: Vec<(f32, f32)> = Vec::new();
+    for k in 0..7i32 {
+        let ang = (k as f32 + 0.5) * (std::f32::consts::TAU / 7.0) + 0.35;
+        gap_cols.push((16.0 + ang.cos() * 8.5, 16.0 + ang.sin() * 8.5));
     }
     // Lobe field at a cell: smallest jittered ellipsoid
     // distance over all lobes (<= 1.0 = inside).
@@ -9454,7 +9477,7 @@ pub fn weeping_willow_model(harvested: bool) -> PropModel {
         }
         // Hash jitter roughens every lobe surface so
         // layers never step in clean rings.
-        best + (hash01((x * 31 + z * 7) as u32, (y * 17 + x) as u32) - 0.5) * 0.22
+        best + (hash01((x * 31 + z * 7) as u32, (y * 17 + x) as u32) - 0.5) * 0.30
     };
     // Crown underside at a ground-plane point: the
     // lowest lobe bottom over lobes covering (x, z),
@@ -9477,14 +9500,40 @@ pub fn weeping_willow_model(harvested: bool) -> PropModel {
                 if e > 1.0 {
                     continue;
                 }
-                let interior = e <= 0.55;
+                // Daylight shafts between the clumps:
+                // carve the seams through the crown
+                // height (crests above y=68 keep their
+                // tufted tops).
+                if y < 70
+                    && gap_cols.iter().any(|&(gx, gz)| {
+                        ((x as f32 - gx).powi(2) + (z as f32 - gz).powi(2)).sqrt() < 2.4
+                    })
+                    && hash01((x * 41 + z * 3) as u32, (y * 29) as u32) < 0.95
+                {
+                    continue;
+                }
+                // v3: the crown is mostly SHELL, not a
+                // filled block — everything deeper than
+                // the surface band (e <= 0.70) is
+                // hash-thinned hard (15% kept), and the
+                // surface itself is patch-eroded 46% (v2: 22%),
+                // so air runs through the mass and the
+                // clumps read as draped foliage, not a
+                // hedge.
+                let interior = e <= 0.70;
                 if interior {
-                    if hash01((x * 3 + z) as u32, (y * 7) as u32) >= 0.45 {
+                    if hash01((x * 3 + z) as u32, (y * 7) as u32) >= 0.15 {
                         continue;
                     }
-                } else if hash01((x * 13 + z * 3) as u32, (y * 23) as u32) < 0.22 {
-                    // Surface erosion: gaps and notches
-                    // in the outline, no smooth shell.
+                } else if hash01(((x / 2) * 13 + (z / 2) * 3) as u32, ((y / 2) * 23) as u32) < 0.46 {
+                    // Surface erosion, PATCH-scale (2-cell
+                    // hash blocks, not per-cell salt-and-
+                    // pepper): single dropped cells backfill
+                    // from the layer behind in projection
+                    // and the mass still reads solid; patch
+                    // drops open real see-through holes
+                    // where the thinned interior can't
+                    // backfill them.
                     continue;
                 }
                 m.set(x as u32, y as u32, z as u32, Some(leaf_at(x, y, z, interior)));

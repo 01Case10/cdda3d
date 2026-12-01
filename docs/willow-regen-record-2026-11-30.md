@@ -90,3 +90,33 @@ still at material_index 10731/10732, resolution
 encoded the dome). Full voxelizer suite: only the known
 `gate_5_1_fixture_golden` worktree-path failure. New sheet:
 willow-4angle-v2-2026-11-30.png.
+
+## Crown thinning v3 (2026-11-30, Joey: "still too blocky — thin the crown mass out")
+
+Builder-only changes in `weeping_willow_model` (plumbing/registry/
+harvested-bark logic untouched), tuned over three renders:
+1. Lobes shrunk ~25% (limb lobes r 6.5–9.5 -> 5.4–7.1, central
+   8.5 -> 6.5, secondary 5.5–7 -> 4.2–5.4) so they stand as
+   separate clumps with deeper saddles; daylight gap shafts
+   (r 2.4, 95% carved, y < 70) cut at the 7 mid-angles between
+   limbs, radius 8.5. Interior (e <= 0.70) hash-thinned 45% ->
+   20% kept; surface erosion 22% per-cell. -> 6,010 cells.
+   Read: still solid in projection — single dropped cells
+   backfill from the layer behind.
+2. Interior keep 20% -> 15%; surface erosion made PATCH-scale
+   (2-cell hash blocks, 38% dropped) so holes can't backfill;
+   shafts widened. -> 5,838 cells. Read: dark through-patches
+   and notches appear, strands separate.
+3. Patch erosion 38% -> 46%. -> **5,627 cells (7.2% occupancy,
+   down from v2's 9,145 / 11.8%)**. Final: uneven crests in
+   every view, daylight patches through the crown mass, lobe
+   clumps distinguishable (esp. side views), curtain and
+   trunk-through-curtain unchanged, not skeletal.
+
+`willow_gate` 2/2, NO assertion changes (occupancy bound
+0.02–0.25 and the airy-ring assertion pass as-is). Assets
+regenerated with the identical recipe: 12,208 materials /
+39,878 layers / 14,450 sprites / 0 missing; willows at
+10731/10732 `sprite_independent`, [32,76,32] `standing`,
+5,627 solid cells each — matching the new builder exactly.
+New sheet: willow-4angle-v3-2026-11-30.png.
