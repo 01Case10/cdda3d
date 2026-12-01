@@ -2708,6 +2708,527 @@ def build_wild_rice():
                 b.set(x + s * (y // 5), y, z + s * (y // 7), LEAF)
     return b.build()
 
+
+# ---------------------------------------------------------------- batch 6
+# Three themed furniture sets: cardboard, dirt mounds, generators.
+
+# --- cardboard: one corrugated material language across the set --
+# "boxes filled with rags and junk stacked like bricks into a
+# brown corrugated wall... Tape seams and crushed corners show
+# everywhere." Box courses, tape strips, shipping labels, cut
+# corrugated edges on every flap.
+
+CB_TONES = [(176, 142, 96), (166, 132, 88), (184, 150, 104),
+            (158, 124, 82)]
+CB_DARK = (136, 106, 68)      # seams between boxes
+CB_EDGE = (200, 170, 124)     # cut corrugated edge
+CB_TAPE = (209, 201, 181)     # duct tape
+CB_LABEL = (233, 229, 216)    # shipping label
+CB_PRINT = (104, 96, 88)      # label print
+CB_CRUSH = (122, 94, 60)      # crushed corner
+CB_HOLE = (58, 46, 32)        # hand hole / dark gap
+
+
+def _cb_face(x, y, z, seed, front, back):
+    """Colour of one voxel of a stacked-box wall: per-box tone,
+    dark course/box seams on the faces, subtle corrugation
+    striping on the faces, tape + label dressing on the front."""
+    course = y // 6
+    c = _pick(CB_TONES, seed, (x + (course % 2) * 7) // 14, course,
+              z // 6)
+    if y % 6 == 5:
+        c = _shade(c, 0.8)                      # course seam
+    if front or back:
+        if (x + (course % 2) * 7) % 14 == 0:
+            c = CB_DARK                         # box seam
+        elif x % 2 == 0:
+            c = _shade(c, 1.05)                 # corrugation ridge
+    if front:
+        if y in (11, 12) and 4 <= x <= 27:
+            c = _pick([CB_TAPE, CB_TAPE], seed, x) \
+                if _h(seed, x) % 5 else CB_TAPE     # horizontal tape
+        if x in (8, 9, 22, 23) and y <= 17:
+            c = CB_TAPE                         # vertical tape
+        if 17 <= x <= 22 and 14 <= y <= 17:
+            c = CB_LABEL                        # shipping label
+            if (x * 3 + y) % 4 == 0:
+                c = CB_PRINT
+    return c
+
+
+def _cardboard_wall(door, seed):
+    """Stacked-box wall x2..29, z13..18, y0..25. door: None
+    (plain wall), 'closed' (flap shut in a central opening),
+    'open' (flap swung out toward +z, passage clear)."""
+    b = Builder(28)
+    OX0, OX1, OY1 = 12, 19, 19        # door opening x-range, top
+    for y in range(26):
+        for z in range(13, 19):
+            for x in range(2, 30):
+                if door and OX0 <= x <= OX1 and y <= OY1:
+                    continue          # the opening
+                c = _cb_face(x, y, z, seed, z == 18, z == 13)
+                if (x, y, z) in ((2, 0, 18), (2, 1, 18), (3, 0, 18)):
+                    c = CB_CRUSH      # crushed bottom corner
+                b.set(x, y, z, c)
+    if door == "closed":
+        # one big box flap, slightly recessed, cut-edge border,
+        # tape hinge on the left, hand hole near the top right
+        for y in range(20):
+            for z in range(15, 18):
+                for x in range(OX0, OX1 + 1):
+                    c = _pick(CB_TONES, seed, 77, y // 6)
+                    if x in (OX0, OX1) or y == OY1:
+                        c = CB_EDGE
+                    if x == OX0 and z == 17:
+                        c = CB_TAPE   # hinge strip
+                    if z == 17 and 17 <= x <= 18 and 13 <= y <= 14:
+                        c = CB_HOLE   # hand hole
+                    b.set(x, y, z, c)
+    elif door == "open":
+        # flap swung 90 degrees out toward +z, hinged on the
+        # wall's front-left jamb; far end sags one voxel
+        for y in range(20):
+            for z in range(19, 29):
+                for x in (10, 11):
+                    if z >= 26 and y == 19:
+                        continue      # sagging far corner
+                    c = _pick(CB_TONES, seed, 78, y // 6)
+                    if z == 28 or y == 19 or x == 10:
+                        c = CB_EDGE
+                    if z in (19, 20) and x == 11:
+                        c = CB_TAPE   # hinge
+                    if x == 10 and z in (25, 26) and 13 <= y <= 14:
+                        c = CB_HOLE   # hand hole
+                    b.set(x, y, z, c)
+    return b.build()
+
+
+def build_cardboard_wall():
+    return _cardboard_wall(None, 6102)
+
+
+def build_cardboard_door():
+    return _cardboard_wall("closed", 6103)
+
+
+def build_cardboard_door_o():
+    return _cardboard_wall("open", 6104)
+
+
+def build_cardboard_fort():
+    """A large box tipped on its side: crawl-in shelter, open
+    side facing +z with a sagging flap, blanket pile inside,
+    plastic sheet over the roof."""
+    b = Builder(24)
+    seed = 6105
+    PLASTIC = (198, 206, 210)
+    PLASTIC_D = (178, 188, 194)
+
+    def wall(x, y, z):
+        c = _cb_face(x, y, z, seed, z >= 25, z <= 6)
+        b.set(x, y, z, c)
+
+    for y in range(20):
+        for x in range(4, 28):                    # back wall
+            for z in (5, 6):
+                wall(x, y, z)
+        for z in range(5, 27):                    # side walls
+            for x in (4, 5, 26, 27):
+                wall(x, y, z)
+        for x in range(4, 28):                    # front wall
+            if 10 <= x <= 21 and y <= 13:
+                continue                          # crawl entrance
+            for z in (25, 26):
+                wall(x, y, z)
+    for y in (19, 20):                            # roof slab
+        for x in range(4, 28):
+            for z in range(5, 27):
+                c = _cb_face(x, y, z, seed, False, False)
+                if y == 20:
+                    c = _shade(c, 1.04)
+                b.set(x, y, z, c)
+    for x in range(3, 21):                        # plastic sheet
+        for z in range(8, 25):
+            c = PLASTIC if (x + z) % 7 < 5 else PLASTIC_D
+            b.set(x, 21, z, c)
+    for y in (18, 19, 20):                        # sheet drapes
+        for z in range(8, 25):                    # over the left
+            b.set(3, y, z, PLASTIC_D if y == 18 else PLASTIC)
+    for x in range(11, 21):                       # entrance flap,
+        for y in range(12, 16):                   # hanging + sag
+            if y == 12 and _h(seed, x) % 3 == 0:
+                continue
+            c = CB_EDGE if y == 15 else _pick(CB_TONES, seed, 79, x)
+            b.set(x, y, 27, c)
+    BLANKET_R = (148, 72, 62)
+    BLANKET_B = (74, 88, 128)
+    for x in range(8, 24):                        # blanket pile
+        for z in range(9, 23):
+            c = BLANKET_R if (x // 4 + z // 4) % 2 else BLANKET_B
+            b.set(x, 0, z, c)
+            if (x + z) % 5 == 0:
+                b.set(x, 1, z, _shade(c, 1.08))   # fold ridges
+    for x in range(8, 13):                        # pillow lump
+        for z in range(8, 12):
+            for y in range(2):
+                b.set(x, y, z, (216, 208, 192))
+    return b.build()
+
+
+def tex_cardboard_floor():
+    # "sheets of brown corrugated cardboard duct-taped together
+    # edge to edge, laid over a plastic sheet on the ground"
+    base = (116, 120, 124)          # the plastic under-sheet
+    p = _TPaint()
+
+    def fn(x, z):
+        panel = (x // 16, z // 16)
+        c = _pick(CB_TONES, 6111, panel[0], panel[1], (x + z) // 5)
+        if x % 2 == 0:
+            c = _shade3(c, 1.05)    # corrugation ridges
+        if x % 16 == 0 or z % 16 == 0:
+            c = tuple(CB_DARK)      # panel seams
+        if _pnoise(x, z, 32, 6118) > 0.93:
+            c = _shade3(c, 0.78)    # scuffs
+        if x >= 26 and z <= 5:
+            c = _lerp3(c, (190, 196, 200), 0.55)  # plastic peeks
+        return c
+    p.fill(fn)
+    for x in range(2, 14):          # tape along one seam
+        for z in (15, 16):
+            p.set(x, z, CB_TAPE if _h(6111, x) % 4 else CB_DARK)
+    for z in range(18, 30):         # tape along another
+        for x in (15, 16):
+            p.set(x, z, CB_TAPE if _h(6112, z) % 4 else CB_DARK)
+    return p.rows(), base
+
+
+def tex_cardboard_roof():
+    # "boxes stuffed with scrap cardboard and paper, layered in
+    # brown corrugated courses, plastic sheets on top to shed
+    # water" — lumpy, taped at the seams
+    base = (96, 74, 50)
+    p = _TPaint()
+
+    def fn(x, z):
+        band = z // 6
+        c = _pick(CB_TONES, 6121, band, (x + band * 5) // 11)
+        c = _lerp3(c, _shade3(c, 0.82),
+                   max(0.0, _fbm(x, z, 6122) - 0.35))  # lumpiness
+        if z % 6 == 0:
+            c = tuple(CB_DARK)                  # course seam
+        elif (x + band * 5) % 11 == 0:
+            c = _shade3(c, 0.85)                # box joint
+        if z % 6 == 3 and (x // 9) % 2 == 0:
+            c = CB_TAPE                         # taped seams
+        return c
+    p.fill(fn)
+    for (x0, z0, x1, z1) in ((3, 4, 13, 13), (17, 18, 28, 27)):
+        for x in range(x0, x1 + 1):             # plastic sheets
+            for z in range(z0, z1 + 1):
+                c = (216, 224, 228) if (x + z) % 7 < 2 \
+                    else (200, 208, 212)
+                if x in (x0, x1) or z in (z0, z1):
+                    c = _shade3(c, 0.9)
+                p.set(x, z, c)
+    return p.rows(), base
+
+
+# --- dirt mounds: farming heaps at four growth stages -----------
+# pile = "heaped to shoulder height", shallow = "knee height or
+# less". Stages per the table: seed (bare, planted spot),
+# seedling (tiny sprout), mature (nearly full-grown, green),
+# harvest (full-sized, PALE green — ripe, ready for harvest).
+
+SOIL_TONES = [(112, 86, 58), (102, 78, 52), (122, 96, 66),
+              (94, 70, 46)]
+SOIL_DARK = (82, 60, 38)
+SOIL_STONE = (140, 134, 126)
+CROP_STEM = (88, 116, 52)
+CROP_GREEN = [(74, 128, 52), (64, 116, 46), (88, 142, 60)]
+CROP_PALE = [(168, 176, 96), (182, 186, 108), (150, 160, 84)]
+CROP_GRAIN = (208, 198, 122)
+SPROUT_T = [(110, 180, 80), (126, 192, 92)]
+
+
+def _crop_plant(b, cx, cz, y0, h, tones, seed, grain=False):
+    """A crop plant: tapering stalk, leaf paddles at three
+    heights, leafy crown blob; optional pale grain dots."""
+    for i in range(h):
+        t = i / max(1, h - 1)
+        r2 = 1 if t < 0.55 else 0
+        for (dx, dz) in _doff(r2):
+            b.set(cx + dx, y0 + i, cz + dz,
+                  CROP_STEM if i % 3 else _shade(CROP_STEM, 0.85))
+    dirs = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+    for k, frac in enumerate((0.35, 0.6, 0.82)):
+        y = y0 + int(h * frac)
+        dx, dz = dirs[(seed + k) % 4]
+        _leaf_paddle(b, cx, y, cz, dx, dz, 5, 2,
+                     tones[k % len(tones)], dip=1)
+        dx, dz = dirs[(seed + k + 2) % 4]
+        _leaf_paddle(b, cx, y, cz, dx, dz, 4, 2,
+                     tones[(k + 1) % len(tones)], dip=1)
+    _fblob(b, cx, y0 + h + 1, cz, 3, 2, 3, tones, seed)
+    if grain:
+        placed = 0
+        for i in range(60):
+            if placed >= 14:
+                break
+            gx = cx + _h(seed, i, 1) % 7 - 3
+            gz = cz + _h(seed, i, 2) % 7 - 3
+            gy = y0 + h + _h(seed, i, 3) % 4
+            # grain only where it touches the plant (no floaters)
+            if any((gx + dx, gy + dy, gz + dz) in b.cells
+                   for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+                   for dz in (-1, 0, 1)):
+                b.set(gx, gy, gz, CROP_GRAIN)
+                placed += 1
+
+
+def _dirtmound(H, R, power, stage, seed):
+    grid_h = H + 20
+    b = Builder(grid_h)
+    heights = _mound_heights(H, R, seed, power=power, wobble=0.09)
+    tops = _tops(heights)
+
+    def soil(x, y, z, surface, tops_):
+        if not surface:
+            return _shade(_pick(SOIL_TONES, seed, x // 5, z // 5),
+                          0.78)
+        if _h(seed, x, z) % 25 == 0:
+            return SOIL_STONE                     # small stones
+        return _pick(SOIL_TONES, seed, x // 3, z // 3,
+                     _h(seed, x, z) % 3)
+    _fill_tops(b, tops, soil)
+    # crest: highest column nearest the centre
+    (cx, cz), top = max(
+        tops.items(),
+        key=lambda kv: (kv[1], -((kv[0][0] - 16) ** 2
+                                  + (kv[0][1] - 16) ** 2)))
+    if stage == "seed":
+        for (dx, dz) in _doff(9):                 # tilled spot
+            x, z = cx + dx, cz + dz
+            if (x, z) in tops:
+                b.set(x, tops[(x, z)] - 1, z, SOIL_DARK)
+        for i in range(5):                        # sown seeds
+            x = cx + _h(seed, i, 7) % 5 - 2
+            z = cz + _h(seed, i, 8) % 5 - 2
+            if (x, z) in tops:
+                b.set(x, tops[(x, z)] - 1, z, (198, 180, 132))
+    elif stage == "seedling":
+        for i in range(3):
+            b.set(cx, top + i, cz, CROP_STEM)
+        _leaf_paddle(b, cx, top + 3, cz, 1, 0, 3, 1,
+                     SPROUT_T[0], dip=1)
+        _leaf_paddle(b, cx, top + 3, cz, -1, 0, 3, 1,
+                     SPROUT_T[1], dip=1)
+        _leaf_paddle(b, cx, top + 2, cz, 0, 1, 2, 1,
+                     SPROUT_T[0], dip=1)
+    elif stage == "mature":
+        _crop_plant(b, cx, cz, top, 13, CROP_GREEN, seed)
+    elif stage == "harvest":
+        _crop_plant(b, cx, cz, top, 14, CROP_PALE, seed,
+                    grain=True)
+    return b.build()
+
+
+# --- generators: four genuinely different machines --------------
+# All four defs specify the CDDA green-and-white scheme; they
+# differ in size, housing, frame and fittings (and the military
+# unit wears it as camouflage).
+
+GEN_GREEN = (70, 108, 64)
+GEN_GREEN_D = (54, 86, 50)
+GEN_WHITE = (228, 230, 226)
+GEN_DARK = (48, 50, 52)
+GEN_STEEL = (148, 152, 156)
+GEN_STEEL_D = (108, 112, 116)
+GEN_RUBBER = (28, 28, 30)
+GEN_RED = (170, 54, 46)
+GEN_SOCKET = (22, 22, 24)
+GEN_PANEL = (216, 218, 214)
+GEN_VENT = (38, 42, 40)
+
+
+def _gen_frame(b, x0, x1, z0, z1, h, c):
+    """Rectangular tube frame: 2x2 corner posts, bottom and
+    top rails on all four sides."""
+    for (px, pz) in ((x0, z0), (x0, z1 - 1), (x1 - 1, z0),
+                     (x1 - 1, z1 - 1)):
+        b.box(px, 0, pz, px + 1, h - 1, pz + 1, c)
+    for pz in (z0, z1 - 1):
+        b.box(x0, 0, pz, x1, 1, pz + 1, c)
+        b.box(x0, h - 2, pz, x1, h - 1, pz + 1, c)
+    for px in (x0, x1 - 1):
+        b.box(px, 0, z0, px + 1, 1, z1, c)
+        b.box(px, h - 2, z0, px + 1, h - 1, z1, c)
+
+
+def _gen_outlets(b, x0, y0, z, n, seed):
+    """Outlet sockets on a panel face at z: dark 2x2 sockets
+    with pale centres, spaced along x from x0."""
+    for i in range(n):
+        ox = x0 + i * 4
+        for dx in range(2):
+            for dy in range(2):
+                b.set(ox + dx, y0 + dy, z, GEN_SOCKET)
+        b.set(ox, y0, z, GEN_PANEL)
+
+
+def _gen_block_fins(b, x0, x1, z0, z1, y0, y1, seed):
+    """Engine block with cooling-fin striping on both z faces."""
+    for y in range(y0, y1 + 1):
+        for z in (z0, z1):
+            for x in range(x0, x1 + 1):
+                c = GEN_GREEN_D if x % 3 == 0 else GEN_GREEN
+                b.set(x, y, z, c)
+    for y in range(y0, y1 + 1):
+        for z in range(z0, z1 + 1):
+            for x in (x0, x1):
+                b.set(x, y, z, GEN_GREEN)
+
+
+def build_portable_generator():
+    """Small camping generator in a tubular frame: small tank,
+    recoil starter, simple 2-outlet panel."""
+    b = Builder(24)
+    _gen_frame(b, 5, 26, 9, 22, 13, GEN_DARK)
+    _gen_block_fins(b, 9, 21, 12, 19, 2, 8, 6201)
+    for y in range(2, 9):                          # starter disc
+        for z in range(12, 20):                    # on the -x face
+            if (z - 15.5) ** 2 + (y - 5) ** 2 <= 7:
+                b.set(8, y, z, GEN_DARK)
+    b.set(8, 5, 15, GEN_STEEL)
+    b.set(8, 5, 16, GEN_STEEL)
+    b.box(10, 9, 13, 20, 11, 18, GEN_WHITE)        # fuel tank
+    b.box(10, 10, 13, 20, 10, 18, GEN_GREEN)       # tank stripe
+    b.cyl_y(15, 16, 1.5, 12, 12, GEN_RED)          # fuel cap
+    b.box(10, 0, 13, 12, 1, 18, GEN_DARK)          # engine mounts
+    b.box(18, 0, 13, 20, 1, 18, GEN_DARK)
+    b.box(17, 3, 21, 24, 8, 21, GEN_PANEL)         # outlet panel
+    b.box(17, 2, 21, 24, 2, 21, GEN_DARK)          # panel foot rail
+    _gen_outlets(b, 18, 4, 21, 2, 6201)
+    b.box(22, 7, 21, 23, 8, 21, GEN_RED)           # switch
+    return b.build()
+
+
+def build_gasoline_generator_12000():
+    """The big wheeled unit: wheels + pull handle, large tank,
+    muffler, 4-outlet breaker panel on the long side."""
+    b = Builder(30)
+    _gen_frame(b, 4, 27, 8, 23, 19, GEN_DARK)
+    for wz in (8, 22):                             # wheels, -x end
+        for x in range(4, 11):
+            for y in range(9):
+                if (x - 7) ** 2 + (y - 4) ** 2 <= 16:
+                    b.set(x, y, wz, GEN_RUBBER)
+                    b.set(x, y, wz + 1, GEN_RUBBER)
+        b.box(6, 3, wz, 8, 5, wz + 1, GEN_STEEL)   # hubs
+    _gen_block_fins(b, 8, 23, 11, 20, 2, 12, 6202)
+    b.box(9, 13, 12, 22, 16, 19, GEN_WHITE)        # big tank
+    b.cyl_y(12, 15, 1.5, 17, 17, GEN_RED)
+    b.box(16, 14, 9, 23, 16, 10, GEN_STEEL_D)      # muffler
+    for x in range(17, 23, 2):
+        b.set(x, 15, 9, GEN_DARK)                  # muffler holes
+    b.box(9, 0, 12, 11, 1, 19, GEN_DARK)           # engine mounts
+    b.box(20, 0, 12, 22, 1, 19, GEN_DARK)
+    b.box(10, 4, 23, 21, 10, 23, GEN_PANEL)        # breaker panel
+    for px in (11, 19):                            # panel posts
+        b.box(px, 0, 23, px + 1, 3, 23, GEN_DARK)
+    _gen_outlets(b, 11, 5, 23, 3, 6202)
+    for i in range(2):                             # breakers
+        b.box(12 + i * 3, 8, 23, 13 + i * 3, 9, 23, GEN_DARK)
+    b.box(19, 8, 23, 20, 9, 23, GEN_RED)           # main switch
+    for pz in (10, 21):                            # pull handle
+        b.box(27, 13, pz, 28, 18, pz, GEN_STEEL)
+    b.box(28, 18, 10, 28, 19, 21, GEN_STEEL)
+    return b.build()
+
+
+def _gen_housing(b, x0, x1, z0, z1, y0, y1, color_fn, seed):
+    for y in range(y0, y1 + 1):
+        for z in range(z0, z1 + 1):
+            for x in range(x0, x1 + 1):
+                if x in (x0, x1) or z in (z0, z1) \
+                        or y in (y0, y1):
+                    b.set(x, y, z, color_fn(x, y, z))
+
+
+def build_diesel_generator():
+    """Blocky industrial unit on skids: vented housing, control
+    panel with display, exhaust stack."""
+    b = Builder(30)
+    for pz in (10, 19):                            # skid rails
+        b.box(3, 0, pz, 28, 1, pz + 2, GEN_DARK)
+
+    def diesel_col(x, y, z):
+        if y >= 15:
+            return GEN_WHITE                       # top band
+        if z in (9, 22) and 6 <= y <= 13 and y % 3 == 1:
+            return GEN_VENT                        # cooling vents
+        return GEN_GREEN_D if (x + y) % 7 == 0 else GEN_GREEN
+    _gen_housing(b, 5, 26, 9, 22, 2, 17, diesel_col, 6203)
+    b.box(17, 4, 22, 25, 11, 23, GEN_PANEL)        # control panel
+    _gen_outlets(b, 18, 5, 23, 2, 6203)
+    b.box(18, 9, 23, 20, 10, 23, (150, 200, 160))  # display
+    b.box(22, 9, 23, 23, 10, 23, GEN_RED)
+    b.cyl_y(9, 12, 1.5, 18, 22, GEN_STEEL_D)       # exhaust stack
+    b.box(8, 22, 11, 10, 22, 13, GEN_DARK)         # stack cap
+    b.cyl_y(20, 15, 1.5, 18, 18, GEN_DARK)         # fuel cap
+    b.box(14, 18, 13, 17, 19, 16, GEN_STEEL_D)     # lifting eye
+    b.set(15, 19, 14, GEN_DARK)
+    b.set(16, 19, 15, GEN_DARK)
+    return b.build()
+
+
+def build_military_generator():
+    """Field unit: camouflage housing (the def's green-and-
+    white camo tones), skids, tow bar, weatherproof panel with
+    its cover open, lifting eyes, stencil plate."""
+    b = Builder(30)
+    for pz in (10, 19):
+        b.box(3, 0, pz, 28, 1, pz + 2, GEN_DARK)
+    b.box(0, 0, 11, 3, 1, 12, GEN_STEEL_D)         # tow bar
+    b.box(0, 0, 19, 3, 1, 20, GEN_STEEL_D)
+    b.box(0, 0, 11, 0, 1, 20, GEN_STEEL_D)
+    OLIVE = (88, 96, 60)
+    CAMO_G = (62, 76, 46)
+    CAMO_W = (198, 202, 188)
+
+    def camo(x, y, z):
+        n = _vnoise(x + y * 2, z + y, 7, 6204)
+        if z in (9, 22) and 6 <= y <= 12 and y % 3 == 1:
+            return GEN_VENT
+        if n < 0.38:
+            return OLIVE
+        if n < 0.74:
+            return CAMO_G
+        return CAMO_W
+    _gen_housing(b, 5, 26, 9, 22, 2, 16, camo, 6204)
+    b.box(17, 4, 22, 25, 8, 23, GEN_DARK)          # panel recess
+    _gen_outlets(b, 18, 5, 23, 2, 6204)
+    b.box(17, 12, 22, 25, 13, 25, CAMO_G)          # cover, open
+    b.box(17, 9, 23, 18, 11, 23, GEN_STEEL_D)      # cover hinge
+    for (ex, ez) in ((7, 11), (24, 11), (7, 20), (24, 20)):
+        b.box(ex, 17, ez, ex + 1, 19, ez + 1, GEN_STEEL_D)
+    b.box(7, 19, 11, 8, 19, 12, GEN_STEEL_D)
+    b.box(24, 19, 20, 25, 19, 21, GEN_STEEL_D)
+    for z in range(12, 18):                        # stencil plate
+        for y in range(8, 11):
+            b.set(26, y, z, CAMO_W if (z + y) % 3
+                    else GEN_DARK)
+    b.cyl_y(10, 18, 1.5, 17, 20, GEN_STEEL_D)      # exhaust
+    return b.build()
+
+
+# batch 6 texture rows (registered here: TEXTURE_BUILDERS is
+# defined above the batch-6 section in this file)
+TEXTURE_BUILDERS["f_cardboard_floor"] = (6, tex_cardboard_floor)
+TEXTURE_BUILDERS["f_cardboard_roof"] = (6, tex_cardboard_roof)
+
+
 BUILDERS = {
     "f_barber_chair": (1, build_barber_chair),
     "f_exam_chair": (1, build_exam_chair),
@@ -2806,4 +3327,32 @@ BUILDERS = {
     "f_sea_sponge": (5, build_sea_sponge),
     "f_sunflower": (5, build_sunflower),
     "f_wild_rice": (5, build_wild_rice),
+    # batch 6 — cardboard set (texture rows in TEXTURE_BUILDERS)
+    "f_cardboard_door": (6, build_cardboard_door),
+    "f_cardboard_door_o": (6, build_cardboard_door_o),
+    "f_cardboard_fort": (6, build_cardboard_fort),
+    "f_cardboard_wall": (6, build_cardboard_wall),
+    # batch 6 — dirt mounds: pile (shoulder-high) vs shallow
+    # (knee-high), four growth stages each
+    "f_dirtmound_pile_seed": (6, lambda: _dirtmound(23, 14, 1.7,
+                                                     "seed", 6303)),
+    "f_dirtmound_pile_seedling": (6, lambda: _dirtmound(
+        23, 14, 1.7, "seedling", 6304)),
+    "f_dirtmound_pile_mature": (6, lambda: _dirtmound(23, 14, 1.7,
+                                                      "mature", 6302)),
+    "f_dirtmound_pile_harvest": (6, lambda: _dirtmound(
+        23, 14, 1.7, "harvest", 6301)),
+    "f_dirtmound_shallow_seed": (6, lambda: _dirtmound(
+        8, 15, 2.4, "seed", 6313)),
+    "f_dirtmound_shallow_seedling": (6, lambda: _dirtmound(
+        8, 15, 2.4, "seedling", 6314)),
+    "f_dirtmound_shallow_mature": (6, lambda: _dirtmound(
+        8, 15, 2.4, "mature", 6312)),
+    "f_dirtmound_shallow_harvest": (6, lambda: _dirtmound(
+        8, 15, 2.4, "harvest", 6311)),
+    # batch 6 — generators
+    "f_12000_gasoline_generator": (6, build_gasoline_generator_12000),
+    "f_diesel_generator": (6, build_diesel_generator),
+    "f_military_generator": (6, build_military_generator),
+    "f_portable_generator": (6, build_portable_generator),
 }
