@@ -1,0 +1,14 @@
+[package]
+name = "parity-diff"
+version = "0.1.0"
+edition = "2021"
+
+# Lane P0 (parity map §5.4): the two-rig parity runner. Standalone
+# crate (its own workspace, like tools/sim-server's consumers) so
+# it never perturbs the main workspace lock; it depends on the
+# sim/proto crates by path only and changes no sim behaviour.
+[workspace]
+
+[dependencies]
+sim = { path = "../../crates/sim" }
+proto = { path = "../../crates/proto" }
