@@ -501,7 +501,7 @@ struct App {
     /// The sim's current UI mode, as last published on the
     /// UI share (MapInput = map focus; UiInput = a menu is
     /// open). Key routing is gated on it: while a menu is
-    /// open, every key belongs to the sim — Q/E yaw and
+    /// open, every key belongs to the sim — Q yaw and
     /// PgUp/PgDn cutaway are MapInput-only. Updated by
     /// `poll_live` straight from the share, not only when a
     /// frame seats, so the first key pressed after a menu
@@ -1319,10 +1319,10 @@ impl ApplicationHandler for App {
                 // Live session key routing: ONE decision
                 // function (`live_key_action`) decides, gated
                 // on the sim's current UI mode — in MapInput
-                // the game's keys go to the sim and only Q/E
+                // the game's keys go to the sim and only Q
                 // (camera yaw) and PgUp/PgDn (cutaway) stay
                 // local; in UiInput (a menu is open) EVERY key
-                // is the sim's, Q/E and PgUp/PgDn included, so
+                // is the sim's, Q and PgUp/PgDn included, so
                 // `q` backs out of the menu instead of yawing
                 // the camera behind it. The character comes
                 // from the event's LOGICAL key (`key_char`),
@@ -1488,8 +1488,8 @@ fn key_char(logical: &Key, text: Option<&str>) -> Option<char> {
 enum LiveKeyAction {
     /// Send this `ui_share::input` key code to the sim.
     Forward(i32),
-    /// Yaw the camera by this many degrees (Q/E, MapInput
-    /// only).
+    /// Yaw the camera by this many degrees (Q / Shift+Q,
+    /// MapInput only).
     CameraYaw(f32),
     /// Step the cutaway up/down (PgUp/PgDn, MapInput only).
     CutawayUp,
@@ -1504,8 +1504,10 @@ enum LiveKeyAction {
 ///   Escape (pending-action cancel), the arrows, Enter /
 ///   Tab / Backspace, and every printable character, WASD
 ///   included (`w`/`a` are movement aliases in the sim and
-///   `s`/`d` are its smash/drop keys). Only Q/E (camera
-///   yaw) and PgUp/PgDn (cutaway) stay local.
+///   `s`/`d` are its smash/drop keys). Only Q (camera yaw;
+///   Shift+Q yaws the other way) and PgUp/PgDn (cutaway)
+///   stay local. `e`/`E` forward: they are the game's
+///   examine/eat keys (E-key fix, 2026-11-30).
 /// - **UiInput** (a menu is open): EVERY key is the sim's.
 ///   `q` backs out of the menu (it must not also yaw the
 ///   camera), `e` is the menu's own key, PgUp/PgDn are the
@@ -1541,27 +1543,32 @@ fn live_key_action(mode: proto::UiMode, physical: KeyCode, ch: Option<char>) -> 
                 LiveKeyAction::CutawayDown
             };
         }
-        KeyCode::KeyQ | KeyCode::KeyE => {
+        KeyCode::KeyE => {
+            // `e`/`E` are the game's own keys (examine / eat,
+            // 0.I-1 DEFAULTMODE) in EVERY mode — the camera
+            // never owned them. (E-key fix, 2026-11-30: before
+            // this, MapInput kept E as camera yaw, so examine
+            // could not be armed from the live window at all.)
+            let c = ch.unwrap_or('e');
+            return LiveKeyAction::Forward(c as i32);
+        }
+        KeyCode::KeyQ => {
             if in_menu {
-                let c = ch.unwrap_or(if physical == KeyCode::KeyQ { 'q' } else { 'e' });
+                let c = ch.unwrap_or('q');
                 return LiveKeyAction::Forward(c as i32);
             }
-            return LiveKeyAction::CameraYaw(if physical == KeyCode::KeyQ {
-                -2.0
-            } else {
-                2.0
-            });
+            // Q is the one camera-yaw key left: plain Q yaws
+            // left, Shift+Q (char 'Q') yaws right — the right
+            // yaw E used to carry. `q` is not a game key in
+            // MapInput, so nothing is stolen from the sim.
+            return LiveKeyAction::CameraYaw(if ch == Some('Q') { 2.0 } else { -2.0 });
         }
         _ => {}
     }
     match ch {
-        Some(c) if (' '..='~').contains(&c) => {
-            if !in_menu && matches!(c, 'q' | 'Q' | 'e' | 'E') {
-                LiveKeyAction::Ignore
-            } else {
-                LiveKeyAction::Forward(c as i32)
-            }
-        }
+        // (Physical Q/E never reach here — the match above
+        // handles them in both modes.)
+        Some(c) if (' '..='~').contains(&c) => LiveKeyAction::Forward(c as i32),
         _ => LiveKeyAction::Ignore,
     }
 }
@@ -1907,7 +1914,7 @@ mod app_wiring_tests {
     /// the live key routing forwards the game's keys —
     /// including the WASD the old filter swallowed and the
     /// arrow/Escape codes the old byte channel could not
-    /// carry — and keeps only Q/E + PgUp/PgDn local.
+    /// carry — and keeps only Q (yaw) + PgUp/PgDn local.
     /// Round 2: these assertions run against
     /// `live_key_action`, the decision function the REAL
     /// window handler calls (round 1 tested a parallel
@@ -1933,9 +1940,14 @@ mod app_wiring_tests {
         // ';' (look) forwards — round 1 keyed it on
         // `event.text`, which winit does not guarantee.
         assert_eq!(fwd(KeyCode::Semicolon, Some(';')), LiveKeyAction::Forward(';' as i32));
-        // Local-only keys in MapInput: Q/E yaw, PgUp/PgDn cutaway.
+        // Local-only keys in MapInput: Q yaw (Shift+Q = the
+        // other way), PgUp/PgDn cutaway. E is NOT local: it
+        // is the game's examine key (E-key fix, 2026-11-30 —
+        // these two assertions fail on the pre-fix routing).
         assert_eq!(fwd(KeyCode::KeyQ, Some('q')), LiveKeyAction::CameraYaw(-2.0));
-        assert_eq!(fwd(KeyCode::KeyE, Some('e')), LiveKeyAction::CameraYaw(2.0));
+        assert_eq!(fwd(KeyCode::KeyQ, Some('Q')), LiveKeyAction::CameraYaw(2.0));
+        assert_eq!(fwd(KeyCode::KeyE, Some('e')), LiveKeyAction::Forward('e' as i32));
+        assert_eq!(fwd(KeyCode::KeyE, Some('E')), LiveKeyAction::Forward('E' as i32));
         assert_eq!(fwd(KeyCode::PageUp, None), LiveKeyAction::CutawayUp);
         assert_eq!(fwd(KeyCode::PageDown, None), LiveKeyAction::CutawayDown);
         // The round-1 shim still agrees in MapInput mode.
@@ -1990,13 +2002,11 @@ mod app_wiring_tests {
     /// confirm) and Space (selector mark) all forward to the
     /// sim, and Q/E never reach the camera. In MapInput the
     /// openers forward too (`P`, `g`, `d`, `D`).
-    /// Known limitation, NOT changed by M1: in MapInput the
-    /// window keeps E as camera yaw (the pre-existing
-    /// settlement pinned by
-    /// `live_key_routing_forwards_the_game_keys`), so the
-    /// sim's `e` examine prompt cannot be armed from the
-    /// live window's E key — it is reachable in-process and
-    /// over the socket. Flagged in the M1 report.
+    /// E-key fix (2026-11-30, Joey's call): `e` in MapInput
+    /// forwards too — it arms the sim's examine prompt.
+    /// Before the fix the window kept E as camera yaw in
+    /// MapInput, so examine could not be armed from the live
+    /// window at all (in-process and socket paths worked).
     #[test]
     fn live_key_routing_covers_the_m1_menus() {
         use ui_share::input::KEY_ENTER;
@@ -2025,6 +2035,11 @@ mod app_wiring_tests {
             "in a menu, e is the sim's, never camera yaw"
         );
         let map = proto::UiMode::MapInput;
+        assert_eq!(
+            live_key_action(map, KeyCode::KeyE, Some('e')),
+            LiveKeyAction::Forward('e' as i32),
+            "on the map, e arms examine — it is not camera yaw (E-key fix)"
+        );
         for (code, ch) in [(KeyCode::KeyP, 'P'), (KeyCode::KeyG, 'g'), (KeyCode::KeyD, 'd')] {
             assert_eq!(
                 live_key_action(map, code, Some(ch)),
