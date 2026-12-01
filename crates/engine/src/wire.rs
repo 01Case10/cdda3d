@@ -70,6 +70,7 @@ pub fn wire_entity_to_billboard(e: &proto::EntityT) -> FakeEntity {
         under_roof: false,
         bob_phase: e.id as f32 * 0.7,
         last_hit_s: -100.0,
+        lift: 0.0,
     }
 }
 
@@ -159,6 +160,28 @@ pub struct WireScene {
     /// tiles slab-only too) — through
     /// `snapshot_world::stamp_slab_top_standing`.
     pub trees: Option<crate::frame::PropScene>,
+    /// Vehicle models for this world (Lane V), derived
+    /// from the snapshot's vehicle list by
+    /// [`vehicle_scene_for_wire`]: one model per wire
+    /// vehicle, parts at their exported absolute positions,
+    /// with the TileDefs VehiclePart string ids for the
+    /// textured path. `None` = the snapshot carried no
+    /// vehicles. The frame paths stamp it through the same
+    /// `stamp_vehicles_mapped` pipeline the fixture vehicle
+    /// scenes take. Unlike props/trees this derivation is
+    /// NOT gated on the fine-model table: it needs only the
+    /// defs (for the vpart names), and gating it on the
+    /// table would re-create the invisible-car bug in any
+    /// table-less session — the table only decides whether
+    /// the stamped parts resolve to textured materials or
+    /// render flat.
+    ///
+    /// ROOF RULE (Joey, 2026-11-30): the vehicle the player
+    /// is in has its roof parts dropped at derivation time
+    /// (see [`vehicle_scene_for_wire`]); every other
+    /// vehicle keeps its roof, and stepping out re-seats
+    /// the full car on the next publish.
+    pub vehicles: Option<crate::frame::VehicleScene>,
 }
 
 impl WireScene {
@@ -188,6 +211,29 @@ impl WireScene {
         let map = build_snapshot_world(defs, snapshot, WorldScale::default(), block_for);
         let mut scene = Self::from_map(map, snapshot);
         scene.material_ids = Some(material_ids_for(defs, snapshot));
+        scene.vehicles = vehicle_scene_for_wire(defs, snapshot);
+        // Seated-player lift (Lane V, Joey's call 2026-11-30):
+        // while the player entity's tile is one of a vehicle's
+        // part tiles — boarded, by the same test the roof rule
+        // uses — raise their billboard so head and torso clear
+        // the car's solid body blocks; on foot the sprite would
+        // otherwise be swallowed by the blocks around the seat
+        // with only the top of the head visible in the roof
+        // opening. The lift rides the entity, so every consumer
+        // of `entities` (live sync, captures, picking) sees the
+        // same raised sprite that is drawn.
+        if let Some(vehicles) = &scene.vehicles {
+            for e in &mut scene.entities {
+                if matches!(e.sprite_id.as_str(), "player_male" | "player_female")
+                    && vehicles
+                        .models
+                        .iter()
+                        .any(|m| m.parts.iter().any(|p| p.abs_pos == e.pos))
+                {
+                    e.lift = SEATED_PLAYER_LIFT;
+                }
+            }
+        }
         if let Some(table) = table {
             scene.props = prop_scene_for_wire(defs, snapshot, table);
             scene.trees = tree_scene_for_wire(defs, snapshot, table);
@@ -219,6 +265,7 @@ impl WireScene {
             material_ids: None,
             entities: billboard_entities(snapshot),
             trees: None,
+            vehicles: None,
         }
     }
 
@@ -280,6 +327,16 @@ impl WireScene {
     /// own snapshot (see [`tree_scene_for_wire`]).
     pub fn with_trees(mut self, trees: Option<crate::frame::PropScene>) -> Self {
         self.trees = trees;
+        self
+    }
+
+    /// Attach the vehicle scene derived from this scene's
+    /// own snapshot (see [`vehicle_scene_for_wire`]).
+    pub fn with_vehicles(
+        mut self,
+        vehicles: Option<crate::frame::VehicleScene>,
+    ) -> Self {
+        self.vehicles = vehicles;
         self
     }
 
@@ -499,6 +556,91 @@ pub fn tree_scene_for_wire(
         })
         .collect();
     Some(crate::frame::PropScene { models, placements })
+}
+
+/// World-space height the seated player's billboard is
+/// raised by (Lane V): half a block — enough for head and
+/// torso to clear the car's body blocks while the legs stay
+/// inside the car, as a seated figure reads. Applied in
+/// [`WireScene::from_wire`] to the player entity alone,
+/// only while their tile is a vehicle part tile.
+pub const SEATED_PLAYER_LIFT: f32 = 0.5;
+
+/// Derive the vehicle scene for a wire world from its
+/// snapshot (Lane V): every wire vehicle becomes a
+/// `vehicles::VehicleModel` (absolute part positions
+/// verbatim, via `VehicleModel::from_proto`), and the
+/// scene's `vpart_names` map is filled from the TileDefs
+/// VehiclePart entries (wire vpart id -> string id), so
+/// `scene_prep::vehicle_materials` can resolve each part to
+/// its voxelizer material (`vp_<name>`, fallback `<name>`)
+/// on the textured path. Returns `None` when the snapshot
+/// carries no vehicles.
+///
+/// The roof rule (Joey's requirement, 2026-11-30; D3=A,
+/// client-derived): when the player entity's tile is one of
+/// a vehicle's part tiles, that vehicle is occupied — the
+/// sim only lets the player stand on a vehicle's tiles by
+/// boarding a BOARDABLE part and walking within it, so a
+/// player position inside a vehicle's footprint *is*
+/// boarded (creatures can never be on a vehicle tile; the
+/// sim blocks them). An occupied vehicle's roof parts
+/// (`PartModel::roof`, from the wire `FLAG_ROOF`) are
+/// dropped here, at scene-build time, so both renderers
+/// inherit the cut with no renderer changes; the next
+/// publish after the player steps off re-derives the full
+/// car, roof included. Only the player's vehicle loses its
+/// roof — every other vehicle keeps its roof.
+pub fn vehicle_scene_for_wire(
+    defs: &proto::TileDefsT,
+    snapshot: &proto::SnapshotT,
+) -> Option<crate::frame::VehicleScene> {
+    let wire_vehicles = snapshot.vehicles.as_ref().map(Vec::as_slice).unwrap_or(&[]);
+    if wire_vehicles.is_empty() {
+        return None;
+    }
+    let vpart_names: std::collections::HashMap<u32, String> = defs
+        .defs
+        .as_ref()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .filter(|d| d.kind == proto::TileKind::VehiclePart)
+        .filter_map(|d| d.string_id.clone().map(|s| (d.id, s)))
+        .collect();
+    // The player entity's tile (the avatar is emitted first
+    // with sprite_id player_male / player_female — the same
+    // identification the live session's player tracking uses).
+    let player_tile: Option<[i32; 3]> = snapshot
+        .entities
+        .as_ref()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .find(|e| {
+            matches!(
+                e.sprite_id.as_deref(),
+                Some("player_male") | Some("player_female")
+            )
+        })
+        .and_then(|e| e.pos.as_ref())
+        .map(|p| [p.x, p.y, p.z]);
+    let models = wire_vehicles
+        .iter()
+        .map(|v| {
+            let mut model = vehicles::VehicleModel::from_proto(v);
+            if let Some(tile) = player_tile {
+                if model.parts.iter().any(|p| p.abs_pos == tile) {
+                    model.parts.retain(|p| !p.roof);
+                }
+            }
+            model
+        })
+        .collect();
+    Some(crate::frame::VehicleScene {
+        models,
+        vpart_names,
+    })
 }
 
 /// The terrain material id map for a wire world (Lane H —

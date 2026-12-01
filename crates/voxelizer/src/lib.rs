@@ -427,6 +427,46 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
         // only reaches the generic filler has no real material, so it
         // gets the placeholder + a missing.log line (plan §8 fallback).
         if res.stage == Stage::Missing || res.stage == Stage::Filler {
+            // Sprite-independent registry (2026-11-30):
+            // a tiny set of terrain ids has NO tileset
+            // entry in any tileset (the willows in
+            // UltiCa) but a dedicated builder keyed by id
+            // (props::sprite_independent_terrain). Consult
+            // it BEFORE the placeholder: without this hook
+            // the `continue` below skips all model
+            // generation, so extra_ids alone could only
+            // ever give these ids placeholder materials.
+            // Any id not in the registry falls through to
+            // the placeholder path byte-identically.
+            if let Some((model, kind, (top_img, side_img, bottom_img))) =
+                crate::props::sprite_independent_terrain(id)
+            {
+                let top = push_layer(&mut layers, top_img);
+                let side = push_layer(&mut layers, side_img);
+                let bottom = push_layer(&mut layers, bottom_img);
+                materials.push(MaterialOut {
+                    id: id.clone(),
+                    resolved_id: id.clone(),
+                    resolution: "sprite_independent".into(),
+                    material_index: mat_idx,
+                    top_layer: top,
+                    side_layer: side,
+                    bottom_layer: bottom,
+                    sprite_layer: top,
+                    height_voxels: 1,
+                    transparency: "opaque".into(),
+                    cutout: false,
+                    transparent: false,
+                    tint: [255, 255, 255],
+                    sub_model: None,
+                    multitile: false,
+                    subtile_layers: BTreeMap::new(),
+                });
+                if cfg.emit_v2 {
+                    models.push((mat_idx, model, Some(kind), None));
+                }
+                continue;
+            }
             let note = format!("{id}\tmissing after exact/variant/season/looks_like (filler-only)");
             missing_lines.push(note.clone());
             report.missing.push((id.clone(), note));

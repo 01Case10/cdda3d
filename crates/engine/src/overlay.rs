@@ -115,13 +115,21 @@ impl FpsCounter {
     }
 }
 
-/// Frame pacing (plan Phase 2): the game is turn-based, so render only
-/// when something changed or the camera moved. The bin asks `should_render`
-/// and calls `rendered` after each presented frame.
+/// Frame pacing (plan Phase 2): by default render only when something
+/// changed or the camera moved. A LIVE session is the exception
+/// (Joey, 2026-11-30): frames must keep being produced between RPC
+/// updates, because the frame template is fed wall-clock time
+/// (`fx_time`, billboard `time_s`, sky cross-fades) — gating a live
+/// window on publishes alone freezes every animation between turns.
+/// In continuous mode `should_render` is always true; the surface's
+/// Fifo present mode paces the rate to the display's refresh rate.
+/// The bin asks `should_render` and calls `rendered` after each
+/// presented frame.
 #[derive(Debug, Clone, Default)]
 pub struct FramePacer {
     dirty: bool,
     camera_dirty: bool,
+    continuous: bool,
 }
 
 impl FramePacer {
@@ -129,7 +137,13 @@ impl FramePacer {
         Self {
             dirty: true, // first frame always renders
             camera_dirty: false,
+            continuous: false,
         }
+    }
+    /// Keep producing frames even when nothing is dirty (live
+    /// sessions: frames between RPC updates).
+    pub fn set_continuous(&mut self, continuous: bool) {
+        self.continuous = continuous;
     }
     pub fn mark_world_dirty(&mut self) {
         self.dirty = true;
@@ -138,7 +152,7 @@ impl FramePacer {
         self.camera_dirty = true;
     }
     pub fn should_render(&self) -> bool {
-        self.dirty || self.camera_dirty
+        self.continuous || self.dirty || self.camera_dirty
     }
     pub fn rendered(&mut self) {
         self.dirty = false;
@@ -235,6 +249,22 @@ mod tests {
         assert!(!p.should_render());
         p.mark_world_dirty();
         assert!(p.should_render());
+    }
+
+    #[test]
+    fn pacer_continuous_renders_between_updates() {
+        let mut p = FramePacer::new();
+        p.rendered();
+        assert!(!p.should_render(), "idle: no render before continuous");
+        p.set_continuous(true);
+        assert!(p.should_render(), "continuous: frame due immediately");
+        p.rendered();
+        assert!(
+            p.should_render(),
+            "continuous: still due after a presented frame, nothing dirty"
+        );
+        p.set_continuous(false);
+        assert!(!p.should_render(), "back to render-on-change pacing");
     }
 
     #[test]

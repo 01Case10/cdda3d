@@ -433,6 +433,11 @@ pub struct World {
     last_snapshot_player_submap: Option<(i32, i32, i32)>,
     /// A pending Open/Close awaiting its direction key (S2 rules).
     pub pending: Option<PendingAction>,
+    /// Item stacks chosen in the DropAdjacent selector
+    /// (Lane M1), awaiting the direction prompt's key: the
+    /// carried item wire ids to drop, one unit each, when
+    /// `pending` is `PendingAction::DropAdjacent`.
+    pub pending_drop: Vec<u32>,
     /// The UI state machine + shm store (S4). Owns its store
     /// (in-memory in-process; the server attaches a file store
     /// after the handshake).
@@ -833,7 +838,7 @@ impl World {
         if let Some(start) = &scene.ui_start {
             let state = UiState::parse(start).ok_or_else(|| {
                 format!(
-                    "scene '{}': unknown ui_start '{start}' (use gameplay/inventory/crafting/look/main-menu)",
+                    "scene '{}': unknown ui_start '{start}' (use gameplay/inventory/crafting/look/main-menu/messages/examine/pickup/drop/drop_adjacent)",
                     scene.name
                 )
             })?;
@@ -879,6 +884,7 @@ impl World {
             last_vehicles: Vec::new(),
             last_snapshot_player_submap: None,
             pending: None,
+            pending_drop: Vec::new(),
             ui,
             carried,
             last_pick: None,
@@ -1192,6 +1198,20 @@ impl World {
         } else {
             Vec::new()
         };
+        let examine_lines = if self.ui.state() == UiState::Examine {
+            self.examine_lines(reg, self.ui.examine_pos())
+        } else {
+            Vec::new()
+        };
+        // The Pickup selector's rows (Lane M1): the pile on
+        // the player's own tile, in the wire's lossy shape —
+        // at most one (name, count) stack.
+        let ground_items = match self.player_pos().and_then(|p| self.tile_items(p)) {
+            Some((top, count)) if top != 0 && count > 0 => {
+                vec![(Self::item_display_name(reg, top), count)]
+            }
+            _ => Vec::new(),
+        };
         UiView {
             scene_name: self.name.clone(),
             player_pos: self.player_pos(),
@@ -1208,7 +1228,40 @@ impl World {
                 .collect(),
             messages: self.messages.clone(),
             look_lines,
+            ground_items,
+            examine_lines,
         }
+    }
+
+    /// Description lines for the Examine panel (Lane M1):
+    /// the look-around tile lines for the examined tile,
+    /// plus the creature standing on it, if any (upstream
+    /// `game::examine` reports the creature first of all —
+    /// game.cpp: "There is a %s.").
+    fn examine_lines(&self, reg: &DefRegistry, pos: [i32; 3]) -> Vec<String> {
+        let mut lines = self.look_lines(reg, pos);
+        if let Some(cid) = self.creature_id_at(pos) {
+            let name = self
+                .entities
+                .iter()
+                .find(|e| e.id == cid)
+                .map(|e| {
+                    reg.def_by_id(Kind::Monster, e.type_def)
+                        .map(|d| {
+                            if d.name.is_empty() {
+                                d.string_id.clone()
+                            } else {
+                                d.name.clone()
+                            }
+                        })
+                        .unwrap_or_else(|| e.sprite_id.clone().unwrap_or_default())
+                })
+                .unwrap_or_default();
+            if !name.is_empty() {
+                lines.insert(1.min(lines.len()), format!("Creature: {name}"));
+            }
+        }
+        lines
     }
 
     /// Description lines for the look-around cursor tile:

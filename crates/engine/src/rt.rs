@@ -511,9 +511,26 @@ pub fn world_from_wire(
     wire: &crate::wire::WireScene,
     vehicles: Option<&crate::frame::VehicleScene>,
 ) -> VoxelWorld {
+    world_from_wire_mapped(visible_levels, wire, vehicles, None)
+}
+
+/// [`world_from_wire`] with per-vpart material block ids
+/// (Lane V): the stamped vehicle blocks carry their
+/// materials' allocated ids, so the texture attach shades
+/// them with the vpart sprites. `mats: None` (or a part the
+/// materials didn't resolve) stamps the flat vehicle id,
+/// exactly the pre-Lane-V wire path. Callers rendering a
+/// wire world pass the scene's OWN vehicles
+/// (`wire.vehicles`) — see `build_rt_scene`.
+pub fn world_from_wire_mapped(
+    visible_levels: &[i32],
+    wire: &crate::wire::WireScene,
+    vehicles: Option<&crate::frame::VehicleScene>,
+    mats: Option<&crate::scene_prep::VehicleMaterials>,
+) -> VoxelWorld {
     let mut filtered = world::filtered_map(&wire.map, wire.min_game_z, visible_levels);
     if let Some(v) = vehicles {
-        crate::scene_prep::stamp_vehicles_mapped(&mut filtered, v, None);
+        crate::scene_prep::stamp_vehicles_mapped(&mut filtered, v, mats);
     }
     let mut world = VoxelWorld::from_chunk_map(&filtered);
     stamp_top_open(&mut world, &wire.map);
@@ -791,7 +808,15 @@ impl RtCacheKey {
             }),
             props: args.props.as_ref().map(hash_prop_scene),
             lighting: args.lighting.as_ref().map(hash_lighting),
-            vehicles: args.vehicles.as_ref().map(hash_vehicles),
+            // Lane V: the effective vehicle scene — the wire
+            // scene's own vehicles when seated, else the
+            // caller's fixture scene.
+            vehicles: args
+                .wire
+                .as_ref()
+                .and_then(|w| w.vehicles.as_ref())
+                .or(args.vehicles.as_ref())
+                .map(hash_vehicles),
         }
     }
 }
@@ -981,8 +1006,14 @@ fn build_rt_scene(
     // seated; without the map it renders its resolver's flat
     // colours, exactly as in v1.
     let wire = args.wire.as_ref();
-    let veh_mats = match (wire, &args.textures, &args.vehicles) {
-        (None, Some(dir), Some(v)) => {
+    // Lane V: a wire world renders its OWN vehicle scene
+    // (derived from its snapshot) in preference to the
+    // caller's fixture scene.
+    let eff_vehicles = wire
+        .and_then(|w| w.vehicles.as_ref())
+        .or(args.vehicles.as_ref());
+    let veh_mats = match (&args.textures, eff_vehicles) {
+        (Some(dir), Some(v)) => {
             let table = crate::materials::MaterialTable::load_cached(dir)
                 .map_err(|e| CaptureError::Device(format!("materials: {e}")))?;
             Some(crate::scene_prep::vehicle_materials(v, &table))
@@ -990,10 +1021,11 @@ fn build_rt_scene(
         _ => None,
     };
     let mut voxel_world = match (wire, &args.lighting) {
-        (Some(w), Some(lit)) => {
-            apply_lit_contract(world_from_wire(&levels, w, args.vehicles.as_ref()), lit)
-        }
-        (Some(w), None) => world_from_wire(&levels, w, args.vehicles.as_ref()),
+        (Some(w), Some(lit)) => apply_lit_contract(
+            world_from_wire_mapped(&levels, w, eff_vehicles, veh_mats.as_ref()),
+            lit,
+        ),
+        (Some(w), None) => world_from_wire_mapped(&levels, w, eff_vehicles, veh_mats.as_ref()),
         (None, Some(lit)) => world_for_levels_lit_svm(
             &levels,
             lit,
@@ -1056,7 +1088,7 @@ fn build_rt_scene(
                 &assignments,
                 &shore_assignments,
                 &blend_assignments,
-                None,
+                veh_mats.as_ref(),
             )?),
             None => None,
         },
@@ -1420,8 +1452,20 @@ fn build_rt_scene_wire_props(
     let levels = capture_visible_levels(args.cutaway_z);
     let scale = mesher::scale::WorldScale::default();
     let mut filtered = world::filtered_map(&wire.map, wire.min_game_z, &levels);
-    if let Some(v) = &args.vehicles {
-        crate::scene_prep::stamp_vehicles_mapped(&mut filtered, v, None);
+    // Lane V: the wire scene's own vehicles, stamped with
+    // their per-vpart material ids when textures are seated
+    // (the materials join the texture spec below).
+    let eff_vehicles = wire.vehicles.as_ref().or(args.vehicles.as_ref());
+    let veh_mats = match (&args.textures, eff_vehicles) {
+        (Some(dir), Some(v)) => {
+            let table = crate::materials::MaterialTable::load_cached(dir)
+                .map_err(|e| CaptureError::Device(format!("materials: {e}")))?;
+            Some(crate::scene_prep::vehicle_materials(v, &table))
+        }
+        _ => None,
+    };
+    if let Some(v) = eff_vehicles {
+        crate::scene_prep::stamp_vehicles_mapped(&mut filtered, v, veh_mats.as_ref());
     }
     let empty_props = crate::frame::PropScene {
         models: Vec::new(),
@@ -1507,13 +1551,26 @@ fn build_rt_scene_wire_props(
         Some((dir, ids)) => {
             let table = crate::materials::MaterialTable::load_cached(dir)
                 .map_err(|e| CaptureError::Device(format!("materials: {e}")))?;
-            let (mut spec, stats) = crate::textures::build_texture_spec_variants(
+            // Lane V: the vehicle materials join the spec
+            // (merged id map + state assignments), as in the
+            // coarse wire path's attach.
+            let mut merged_map = ids.clone();
+            if let Some(vm) = &veh_mats {
+                merged_map.extend(vm.id_map.iter().map(|(k, v)| (*k, v.clone())));
+            }
+            let state_assignments: &[crate::textures::StateVariantAssignment] =
+                match &veh_mats {
+                    Some(vm) => &vm.state_assignments,
+                    None => &[],
+                };
+            let (mut spec, stats) = crate::textures::build_texture_spec_all(
                 &table,
                 dir,
-                ids,
+                &merged_map,
                 &assignments,
                 &shore_assignments,
                 &blend_assignments,
+                state_assignments,
             )
             .map_err(CaptureError::Device)?;
             texture_stats = Some(stats);

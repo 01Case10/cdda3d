@@ -501,7 +501,7 @@ struct App {
     /// The sim's current UI mode, as last published on the
     /// UI share (MapInput = map focus; UiInput = a menu is
     /// open). Key routing is gated on it: while a menu is
-    /// open, every key belongs to the sim — Q/E yaw and
+    /// open, every key belongs to the sim — Q yaw and
     /// PgUp/PgDn cutaway are MapInput-only. Updated by
     /// `poll_live` straight from the share, not only when a
     /// frame seats, so the first key pressed after a menu
@@ -558,10 +558,13 @@ impl App {
         // never reported. The wire world's OWN companions take
         // their place per publish in `sync_frame_args` (Lane
         // H: the published scene carries the snapshot-derived
-        // lighting scene + environment sample). Vehicles and
-        // transients stay unseated for live sessions. Until
-        // the first Snapshot publishes, `wire` stays None and
-        // the frame is the default fixture.
+        // lighting scene + environment sample). Transients
+        // stay unseated for live sessions; vehicles arrive
+        // inside the published wire scene itself (Lane V:
+        // `WireScene::vehicles`, derived from the snapshot —
+        // the fixture `vehicles` slot stays None live).
+        // Until the first Snapshot publishes, `wire` stays
+        // None and the frame is the default fixture.
         let (live_share, live_ui_share, live_input) = match cfg.live {
             Some(link) => {
                 frame_args.sky = None;
@@ -626,6 +629,18 @@ impl App {
         } else {
             (None, None)
         };
+        // Live session: keep producing frames between RPC updates
+        // (Joey, 2026-11-30) — the frame template runs on wall-clock
+        // time (fx, billboard animation, sky cross-fade), so a
+        // publish-gated pacer freezes all of it between turns. The
+        // loop in `about_to_wait` + the surface's Fifo present
+        // mode pace the continuous rate at the display's refresh
+        // rate (no fixed cap). Non-live fixtures keep
+        // render-on-change.
+        let mut pacer = FramePacer::new();
+        if live_share.is_some() {
+            pacer.set_continuous(true);
+        }
         Self {
             gpu: None,
             frame_args,
@@ -633,7 +648,7 @@ impl App {
             cutaway: CutawayState::default(),
             overlay: DebugOverlay::new(),
             fps_counter: FpsCounter::new(),
-            pacer: FramePacer::new(),
+            pacer,
             rt_cache: None,
             ui_store,
             router,
@@ -751,8 +766,9 @@ impl App {
                 // scene (seat fresh if none; `push` only on a
                 // newer sample — the §2.3 cadence joint — so
                 // the clock cross-fades instead of restarting
-                // on every flush). Vehicles/transients stay
-                // None for live sessions.
+                // on every flush). Transients stay None for
+                // live sessions; vehicles ride inside the
+                // wire scene (Lane V).
                 let fresh = match &self.frame_args.wire {
                     Some(old) => !Arc::ptr_eq(&old.map, &w.map),
                     None => true,
@@ -1212,25 +1228,42 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         // Live session: poll the session's shared slots and
         // dirty the pacer when the sim published anything —
-        // and keep a short wake deadline while a session is
-        // attached, because `ControlFlow::Wait` otherwise
-        // sleeps until the next OS event and a publish that
-        // lands while the loop sleeps would wait for one
-        // (see `poll_live`: the presentation-latency root
-        // cause). With the poll, a sim publish is presented
-        // within one poll interval + one frame.
+        // `ControlFlow::Wait` alone would sleep until the next
+        // OS event and a publish that lands while the loop
+        // sleeps would wait for one (see `poll_live`: the
+        // presentation-latency root cause).
+        //
+        // Pacing (Joey, 2026-11-30: no fixed frame-rate cap):
+        // while the window can present, the loop POLLS — every
+        // wake requests the next continuous frame and the
+        // surface's Fifo present mode throttles presentation
+        // to the display's refresh rate (120/144 Hz panels get
+        // their full rate; nothing here imposes 60 Hz). Only a
+        // window that cannot present (minimized / no GPU yet)
+        // falls back to a timed wake, purely so publishes are
+        // still polled with bounded latency; it presents
+        // nothing, so the interval caps nothing.
         if self.poll_live() {
             self.pacer.mark_world_dirty();
         }
+        let presenting = self.live_share.is_some()
+            && self.pacer.should_render()
+            && self
+                .gpu
+                .as_ref()
+                .is_some_and(|g| engine::overlay::renderable(g.size));
         if self.pacer.should_render() {
             if let Some(gpu) = &self.gpu {
                 gpu.window.request_redraw();
             }
         }
         if self.live_share.is_some() {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + LIVE_POLL_INTERVAL,
-            ));
+            match live_wake_delay(presenting) {
+                None => event_loop.set_control_flow(ControlFlow::Poll),
+                Some(delay) => {
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + delay));
+                }
+            }
         }
     }
 
@@ -1319,10 +1352,10 @@ impl ApplicationHandler for App {
                 // Live session key routing: ONE decision
                 // function (`live_key_action`) decides, gated
                 // on the sim's current UI mode — in MapInput
-                // the game's keys go to the sim and only Q/E
+                // the game's keys go to the sim and only Q
                 // (camera yaw) and PgUp/PgDn (cutaway) stay
                 // local; in UiInput (a menu is open) EVERY key
-                // is the sim's, Q/E and PgUp/PgDn included, so
+                // is the sim's, Q and PgUp/PgDn included, so
                 // `q` backs out of the menu instead of yawing
                 // the camera behind it. The character comes
                 // from the event's LOGICAL key (`key_char`),
@@ -1443,12 +1476,26 @@ impl ApplicationHandler for App {
     }
 }
 
-/// How often the live window wakes to poll the session's
-/// shared slots while a session is attached (see
-/// `App::poll_live`): the bound on publish -> present
-/// latency for sim-driven changes (movement results, menu
-/// frames) is one interval + one rendered frame.
-const LIVE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
+/// Fallback wake interval for a live window that CANNOT
+/// present (minimized / no GPU yet): the bound on publish ->
+/// present latency once it can (see `App::poll_live`). It is
+/// NOT a frame-rate cap — while the window is presenting,
+/// `live_wake_delay` returns `None` and the display's refresh
+/// rate (via the surface's Fifo present mode) is the only
+/// pacing (Joey, 2026-11-30).
+const LIVE_FALLBACK_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
+
+/// The live loop's wake delay after `about_to_wait`: `None`
+/// while presenting (poll immediately; vsync paces the frames
+/// to the display's refresh rate, however high that is), the
+/// fallback interval when the window cannot present.
+fn live_wake_delay(presenting: bool) -> Option<std::time::Duration> {
+    if presenting {
+        None
+    } else {
+        Some(LIVE_FALLBACK_POLL_INTERVAL)
+    }
+}
 
 /// Key-input debug logging (Joey's debug-logging rule):
 /// `CDDA_VOXEL_KEY_DEBUG=1` logs every live-window key
@@ -1488,8 +1535,8 @@ fn key_char(logical: &Key, text: Option<&str>) -> Option<char> {
 enum LiveKeyAction {
     /// Send this `ui_share::input` key code to the sim.
     Forward(i32),
-    /// Yaw the camera by this many degrees (Q/E, MapInput
-    /// only).
+    /// Yaw the camera by this many degrees (Q / Shift+Q,
+    /// MapInput only).
     CameraYaw(f32),
     /// Step the cutaway up/down (PgUp/PgDn, MapInput only).
     CutawayUp,
@@ -1504,8 +1551,10 @@ enum LiveKeyAction {
 ///   Escape (pending-action cancel), the arrows, Enter /
 ///   Tab / Backspace, and every printable character, WASD
 ///   included (`w`/`a` are movement aliases in the sim and
-///   `s`/`d` are its smash/drop keys). Only Q/E (camera
-///   yaw) and PgUp/PgDn (cutaway) stay local.
+///   `s`/`d` are its smash/drop keys). Only Q (camera yaw;
+///   Shift+Q yaws the other way) and PgUp/PgDn (cutaway)
+///   stay local. `e`/`E` forward: they are the game's
+///   examine/eat keys (E-key fix, 2026-11-30).
 /// - **UiInput** (a menu is open): EVERY key is the sim's.
 ///   `q` backs out of the menu (it must not also yaw the
 ///   camera), `e` is the menu's own key, PgUp/PgDn are the
@@ -1541,27 +1590,32 @@ fn live_key_action(mode: proto::UiMode, physical: KeyCode, ch: Option<char>) -> 
                 LiveKeyAction::CutawayDown
             };
         }
-        KeyCode::KeyQ | KeyCode::KeyE => {
+        KeyCode::KeyE => {
+            // `e`/`E` are the game's own keys (examine / eat,
+            // 0.I-1 DEFAULTMODE) in EVERY mode — the camera
+            // never owned them. (E-key fix, 2026-11-30: before
+            // this, MapInput kept E as camera yaw, so examine
+            // could not be armed from the live window at all.)
+            let c = ch.unwrap_or('e');
+            return LiveKeyAction::Forward(c as i32);
+        }
+        KeyCode::KeyQ => {
             if in_menu {
-                let c = ch.unwrap_or(if physical == KeyCode::KeyQ { 'q' } else { 'e' });
+                let c = ch.unwrap_or('q');
                 return LiveKeyAction::Forward(c as i32);
             }
-            return LiveKeyAction::CameraYaw(if physical == KeyCode::KeyQ {
-                -2.0
-            } else {
-                2.0
-            });
+            // Q is the one camera-yaw key left: plain Q yaws
+            // left, Shift+Q (char 'Q') yaws right — the right
+            // yaw E used to carry. `q` is not a game key in
+            // MapInput, so nothing is stolen from the sim.
+            return LiveKeyAction::CameraYaw(if ch == Some('Q') { 2.0 } else { -2.0 });
         }
         _ => {}
     }
     match ch {
-        Some(c) if (' '..='~').contains(&c) => {
-            if !in_menu && matches!(c, 'q' | 'Q' | 'e' | 'E') {
-                LiveKeyAction::Ignore
-            } else {
-                LiveKeyAction::Forward(c as i32)
-            }
-        }
+        // (Physical Q/E never reach here — the match above
+        // handles them in both modes.)
+        Some(c) if (' '..='~').contains(&c) => LiveKeyAction::Forward(c as i32),
         _ => LiveKeyAction::Ignore,
     }
 }
@@ -1907,7 +1961,7 @@ mod app_wiring_tests {
     /// the live key routing forwards the game's keys —
     /// including the WASD the old filter swallowed and the
     /// arrow/Escape codes the old byte channel could not
-    /// carry — and keeps only Q/E + PgUp/PgDn local.
+    /// carry — and keeps only Q (yaw) + PgUp/PgDn local.
     /// Round 2: these assertions run against
     /// `live_key_action`, the decision function the REAL
     /// window handler calls (round 1 tested a parallel
@@ -1933,9 +1987,14 @@ mod app_wiring_tests {
         // ';' (look) forwards — round 1 keyed it on
         // `event.text`, which winit does not guarantee.
         assert_eq!(fwd(KeyCode::Semicolon, Some(';')), LiveKeyAction::Forward(';' as i32));
-        // Local-only keys in MapInput: Q/E yaw, PgUp/PgDn cutaway.
+        // Local-only keys in MapInput: Q yaw (Shift+Q = the
+        // other way), PgUp/PgDn cutaway. E is NOT local: it
+        // is the game's examine key (E-key fix, 2026-11-30 —
+        // these two assertions fail on the pre-fix routing).
         assert_eq!(fwd(KeyCode::KeyQ, Some('q')), LiveKeyAction::CameraYaw(-2.0));
-        assert_eq!(fwd(KeyCode::KeyE, Some('e')), LiveKeyAction::CameraYaw(2.0));
+        assert_eq!(fwd(KeyCode::KeyQ, Some('Q')), LiveKeyAction::CameraYaw(2.0));
+        assert_eq!(fwd(KeyCode::KeyE, Some('e')), LiveKeyAction::Forward('e' as i32));
+        assert_eq!(fwd(KeyCode::KeyE, Some('E')), LiveKeyAction::Forward('E' as i32));
         assert_eq!(fwd(KeyCode::PageUp, None), LiveKeyAction::CutawayUp);
         assert_eq!(fwd(KeyCode::PageDown, None), LiveKeyAction::CutawayDown);
         // The round-1 shim still agrees in MapInput mode.
@@ -1981,6 +2040,60 @@ mod app_wiring_tests {
             LiveKeyAction::Forward('j' as i32),
             "menu cursor keys still forward"
         );
+    }
+
+    /// Lane M1 (2026-11-30): the NEW menus' keys route like
+    /// every other menu's — while any of them is open
+    /// (UiInput), the routing is mode-based, so `P` (message
+    /// log), `g`/`d`/`D` (selectors), Enter (selector
+    /// confirm) and Space (selector mark) all forward to the
+    /// sim, and Q/E never reach the camera. In MapInput the
+    /// openers forward too (`P`, `g`, `d`, `D`).
+    /// E-key fix (2026-11-30, Joey's call): `e` in MapInput
+    /// forwards too — it arms the sim's examine prompt.
+    /// Before the fix the window kept E as camera yaw in
+    /// MapInput, so examine could not be armed from the live
+    /// window at all (in-process and socket paths worked).
+    #[test]
+    fn live_key_routing_covers_the_m1_menus() {
+        use ui_share::input::KEY_ENTER;
+        let ui = proto::UiMode::UiInput;
+        for (code, ch) in [
+            (KeyCode::KeyP, 'P'),
+            (KeyCode::KeyG, 'g'),
+            (KeyCode::KeyD, 'd'),
+            (KeyCode::KeyD, 'D'),
+            (KeyCode::Space, ' '),
+        ] {
+            assert_eq!(
+                live_key_action(ui, code, Some(ch)),
+                LiveKeyAction::Forward(ch as i32),
+                "in a menu, {ch:?} belongs to the sim"
+            );
+        }
+        assert_eq!(
+            live_key_action(ui, KeyCode::Enter, None),
+            LiveKeyAction::Forward(KEY_ENTER),
+            "Enter confirms a selector in a menu"
+        );
+        assert_eq!(
+            live_key_action(ui, KeyCode::KeyE, Some('e')),
+            LiveKeyAction::Forward('e' as i32),
+            "in a menu, e is the sim's, never camera yaw"
+        );
+        let map = proto::UiMode::MapInput;
+        assert_eq!(
+            live_key_action(map, KeyCode::KeyE, Some('e')),
+            LiveKeyAction::Forward('e' as i32),
+            "on the map, e arms examine — it is not camera yaw (E-key fix)"
+        );
+        for (code, ch) in [(KeyCode::KeyP, 'P'), (KeyCode::KeyG, 'g'), (KeyCode::KeyD, 'd')] {
+            assert_eq!(
+                live_key_action(map, code, Some(ch)),
+                LiveKeyAction::Forward(ch as i32),
+                "on the map, {ch:?} forwards to open its menu"
+            );
+        }
     }
 
     /// Regression (input round 2, defect 1 half): the
@@ -2086,6 +2199,94 @@ mod app_wiring_tests {
         assert!(app.poll_live(), "a wire publish wakes the window");
         app.sync_frame_args();
         assert!(!app.poll_live(), "seated wire scene: no further wake");
+    }
+
+    /// Continuous frames between RPC updates (Joey, 2026-11-30):
+    /// a live session must keep presenting frames even when the
+    /// sim publishes nothing — `sync_frame_args` feeds wall-clock
+    /// time into `fx_time` and the billboard scene (`time_s`), and
+    /// the sky cross-fades on push, so a frame gated only on RPC
+    /// publishes freezes every animation between turns. The pacer
+    /// for a LIVE app must therefore still want a frame after one
+    /// has just been presented, with no publish in between; a
+    /// non-live (fixture) app keeps the old render-on-change
+    /// pacing.
+    #[test]
+    fn live_app_renders_continuously_between_publishes() {
+        let (tx, _rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
+        let mut app = App::new(WindowConfig {
+            renderer_kind: RendererKind::Rt,
+            textures_dir: None,
+            effects: None,
+            billboards: None,
+            ui_stub: false,
+            light_hour: None,
+            vehicle_fixture: false,
+            transient_fixture_ms: None,
+            render_scale: 1,
+            fine_props: false,
+            live: Some(LiveWindowLink {
+                share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                input: tx,
+            }),
+        });
+        assert!(app.pacer.should_render(), "first frame always renders");
+        app.pacer.rendered();
+        assert!(
+            app.pacer.should_render(),
+            "live: a frame is due even with no RPC publish since the last one"
+        );
+        app.pacer.rendered();
+        assert!(
+            app.pacer.should_render(),
+            "live: still due after another presented frame, still no publish"
+        );
+
+        let fixture = App::new(WindowConfig {
+            renderer_kind: RendererKind::Rt,
+            textures_dir: None,
+            effects: None,
+            billboards: None,
+            ui_stub: false,
+            light_hour: None,
+            vehicle_fixture: false,
+            transient_fixture_ms: None,
+            render_scale: 1,
+            fine_props: false,
+            live: None,
+        });
+        let mut fixture = fixture;
+        fixture.pacer.rendered();
+        assert!(
+            !fixture.pacer.should_render(),
+            "non-live fixture keeps render-on-change pacing"
+        );
+    }
+
+    /// No artificial frame-rate cap on a live window (Joey,
+    /// 2026-11-30): continuous frames must be paced by the
+    /// display, not by a fixed wake interval — the first
+    /// continuous build reused the 16 ms publish poll as its
+    /// cadence, which locked a 120/144 Hz display to ~60 fps.
+    /// While the window can present, the wake delay is NONE
+    /// (the loop polls and the surface's Fifo present mode
+    /// throttles presentation to the refresh rate); a fixed
+    /// delay remains only as the publish-poll fallback for a
+    /// window that cannot present (minimized / no GPU yet),
+    /// where it caps nothing because nothing is presented.
+    #[test]
+    fn live_wake_has_no_frame_rate_cap_while_presenting() {
+        assert_eq!(
+            live_wake_delay(true),
+            None,
+            "presenting: no fixed delay — vsync paces frames to the refresh rate"
+        );
+        assert_eq!(
+            live_wake_delay(false),
+            Some(LIVE_FALLBACK_POLL_INTERVAL),
+            "not presenting: the fallback poll still bounds publish latency"
+        );
     }
 
     /// Regression (Launch-Sim symptom 5, visibility half +
