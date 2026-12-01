@@ -153,6 +153,13 @@ EXAM_LAMP = (246, 244, 224)     # the lamp face
 
 
 def build_exam_chair():
+    # Reworked after Joey's batch-1 verdict ("looks wrong";
+    # barber chair signed off, this one looped back). Fixes:
+    # flat seat (the "commode pan" was the flat lamp slab's
+    # square shadow + the inset top pad's tray rim), a domed
+    # lamp head on an articulated arm, a 3-section padded back
+    # instead of the banded slab, and legrests carried at seat
+    # level on visible rails instead of hanging blocks.
     b = Builder(32)
     # Bolted base: heavy rectangular plate (NOT a round disc —
     # the fixed-vs-hydraulic tell against the barber chair).
@@ -166,33 +173,51 @@ def build_exam_chair():
     b.box(11, 1, 25, 20, 2, 29, EXAM_STEEL)
     b.box(11, 2, 26, 20, 2, 26, EXAM_STEEL_D)
     b.box(11, 2, 28, 20, 2, 28, EXAM_STEEL_D)
-    # Seat cushion.
+    # Seat cushion: FLAT pad — the top layer spans the full
+    # footprint, one level surface with no inset rim or pan.
     b.box(7, 11, 6, 24, 13, 23, EXAM_VIN)
-    b.box(8, 14, 7, 23, 14, 22, EXAM_VIN_L)
-    # Split leg supports extending forward — two separate pads
-    # with a gap between them, on steel brackets.
+    b.box(7, 14, 6, 24, 14, 23, EXAM_VIN_L)
+    # Split legrest: two padded supports extending forward AT
+    # SEAT LEVEL (tops flush with the seat top), a clear gap
+    # between them, each carried on a steel rail that runs
+    # from the pedestal front out under the pad.
     for x0 in (8, 18):
-        b.box(x0, 8, 23, x0 + 1, 10, 25, EXAM_STEEL_D)       # bracket
-        b.box(x0, 10, 24, x0 + 5, 12, 30, EXAM_VIN)          # pad
-        b.box(x0, 10, 24, x0 + 5, 10, 30, EXAM_VIN_D)        # pad underside
-    # Backrest: reclines 3 over its height, vinyl front, shaded
-    # rear; narrower headrest flap at the top.
-    for y in range(14, 27):
-        front = 7 - (y - 14) * 3 // 12
-        b.box(8, y, front - 3, 23, y, front, EXAM_VIN)
-        b.box(8, y, front - 3, 23, y, front - 3, EXAM_VIN_D)
-    top_front = 7 - 3
-    b.box(11, 27, top_front - 2, 20, 29, top_front, EXAM_VIN)
-    b.box(11, 27, top_front, 20, 29, top_front, EXAM_VIN_L)
-    # Exam light: slim pole rising behind the left of the chair,
-    # a swing arm across the top, and a stepped lamp head hanging
-    # over the seat with a bright underside.
-    b.box(5, 0, 4, 6, 29, 5, EXAM_STEEL_D)                    # pole
-    b.box(5, 29, 4, 16, 30, 5, EXAM_STEEL)                    # swing arm
-    b.box(15, 27, 4, 16, 29, 12, EXAM_STEEL)                  # drop link forward
-    b.box(14, 26, 9, 18, 26, 13, EXAM_SHADE)                  # shade top
-    b.box(13, 25, 8, 19, 25, 14, EXAM_SHADE)                  # shade skirt
-    b.box(14, 24, 9, 18, 24, 13, EXAM_LAMP)                   # lamp face
+        b.box(x0 + 1, 9, 19, x0 + 4, 10, 30, EXAM_STEEL_D)   # rail
+        b.box(x0, 11, 24, x0 + 5, 13, 31, EXAM_VIN)          # pad
+        b.box(x0, 14, 24, x0 + 5, 14, 31, EXAM_VIN_L)        # pad top
+    # Backrest: THREE thick padded sections, each stepping
+    # back 1 (a slight recline in 2 steps, not 13 per-row
+    # steps — no fine banding), shaded rear skin, a light
+    # crown row on each section's front top edge.
+    for (y0, front) in ((14, 7), (17, 6), (20, 5)):
+        b.box(8, y0, front - 3, 23, y0 + 2, front, EXAM_VIN)
+        b.box(8, y0, front - 3, 23, y0 + 2, front - 3, EXAM_VIN_D)
+        b.box(9, y0 + 2, front, 22, y0 + 2, front, EXAM_VIN_L)
+    # Headrest cushion on short posts above the back.
+    b.box(12, 23, 3, 13, 23, 4, EXAM_STEEL_D)
+    b.box(18, 23, 3, 19, 23, 4, EXAM_STEEL_D)
+    b.box(11, 24, 2, 20, 26, 5, EXAM_VIN)
+    b.box(11, 24, 5, 20, 26, 5, EXAM_VIN_L)
+    # Exam light: floor pole behind the chair's left rear, a
+    # chunky knuckle, and a stepped articulated arm arcing
+    # forward over the seat to a DOMED lamp head — flared rim,
+    # bright lens recessed under the dome — hovering over the
+    # rear-centre of the seat.
+    b.box(3, 0, 2, 6, 1, 5, EXAM_FRAME)                       # lamp foot
+    b.box(4, 2, 3, 5, 25, 4, EXAM_STEEL_D)                    # pole
+    b.box(3, 25, 2, 6, 27, 5, EXAM_STEEL_D)                   # knuckle
+    b.box(6, 27, 3, 10, 28, 4, EXAM_STEEL)                    # arm seg 1
+    b.box(10, 28, 4, 13, 29, 7, EXAM_STEEL)                   # arm seg 2
+    b.box(13, 27, 7, 15, 28, 11, EXAM_STEEL)                  # arm seg 3
+    b.box(15, 27, 11, 17, 27, 13, EXAM_STEEL_D)               # head joint
+    # Dome shade: ROUND in plan (disc layers) — a square-plan
+    # head casts a square shadow on the seat that reads as a
+    # hole; the round dome's shadow reads as a lamp shadow.
+    b.cyl_y(16, 12, 2, 26, 26, EXAM_SHADE)                    # dome cap
+    b.cyl_y(16, 12, 3, 25, 25, EXAM_SHADE)                    # dome flare
+    b.cyl_y(16, 12, 3, 24, 24, EXAM_SHADE)                    # rim
+    b.cyl_y(16, 12, 3, 23, 23, EXAM_SHADE)                    # lens ring
+    b.cyl_y(16, 12, 2, 23, 23, EXAM_LAMP)                     # lens underside
     return b.build()
 
 
