@@ -4803,3 +4803,351 @@ BUILDERS.update({
     "f_torah_ark": (7, build_torah_ark),
     "f_web_up": (7, build_web_up),
 })
+
+
+# ---------------------------------------------------------------- batch 8
+# PLACEHOLDERS — the last furniture defs. Every asset in this
+# batch is PLACEHOLDER-GRADE by construction and is flagged as
+# such (PLACEHOLDER_IDS below; generate.py mirrors the flag
+# into the manifest):
+#  * the ten f_region_* defs are region-setting pseudo-defs:
+#    they carry only meta descriptions ("a placeholder for
+#    whatever X the local biome provides"), no symbol, no
+#    colour. Each asset below is a SIMPLE representation of
+#    the named biome feature in exactly the terms its table
+#    description gives — no invented detail beyond that.
+#  * f_clear / f_no_item are internal bug markers; their
+#    table rows prescribe a featureless black cube, built
+#    exactly as prescribed.
+
+# --- texture rows -------------------------------------------------
+
+def tex_region_plain():
+    # "A flat patch of plain ground vegetation: coarse
+    # grasses and low plants in an even, unremarkable
+    # ground-level mix over soil." (First pass read as
+    # flat mud — the grass has to be visible as grass:
+    # an even scatter of short grass strokes over the
+    # grass/soil field.)
+    base = (62, 52, 34)
+    p = _field((88, 104, 46), (124, 128, 62), 8101,
+               speckle=(100, 86, 52), speckle_amt=0.35)
+    rng = _random.Random(8101)
+    for _ in range(210):  # even grass strokes
+        x, z = rng.randrange(32), rng.randrange(32)
+        c = rng.choice([(70, 118, 44), (84, 130, 50),
+                        (60, 104, 38), (104, 138, 62)])
+        p.set(x, z, c)
+        if rng.random() < 0.6:
+            p.set(x, z - 1, c)
+    for _ in range(26):  # low plant dots
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.set(x, z, (52, 92, 36))
+    return p.rows(), base
+
+
+def tex_region_weed():
+    # "A flat patch of weeds: scraggly ground-level weeds,
+    # mixed green stems and leaves in an untidy natural
+    # sprawl over soil." More bare soil and clumpier, more
+    # ragged strokes than f_region_plain's even mix.
+    base = (70, 58, 36)
+    p = _field((70, 62, 36), (92, 84, 44), 8102,
+               speckle=(104, 92, 54), speckle_amt=0.35)
+    rng = _random.Random(8102)
+    for _ in range(46):  # scraggly weed clumps: short strokes
+        x, z = rng.randrange(32), rng.randrange(32)
+        c = rng.choice([(58, 104, 40), (76, 122, 48),
+                        (48, 88, 36), (96, 128, 56)])
+        dx, dz = rng.choice([(1, 0), (0, 1), (1, 1), (1, -1)])
+        for i in range(rng.randrange(2, 5)):
+            p.set(x + dx * i, z + dz * i, c)
+    return p.rows(), base
+
+
+def tex_region_flower():
+    # "A flat patch of wildflowers: low flowering plants at
+    # ground level, small blooms scattered over green
+    # foliage in an even natural mix."
+    base = (34, 52, 26)
+    p = _field((40, 84, 34), (66, 116, 48), 8103,
+               speckle=(30, 66, 28), speckle_amt=0.4)
+    rng = _random.Random(8103)
+    blooms = [(238, 238, 230), (240, 200, 60), (196, 120, 200),
+              (240, 150, 170), (250, 160, 60)]
+    for _ in range(52):  # scattered single blooms, even mix
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.set(x, z, rng.choice(blooms))
+    return p.rows(), base
+
+
+def tex_region_flower_decorative():
+    # "A decorative flower bed: a tended flat planting of
+    # ornamental flowers in neat rows or clusters, blooms
+    # over trimmed green foliage." The tended counterpart
+    # of f_region_flower: blooms in straight rows over dark
+    # mulched soil, one colour per row.
+    base = (52, 40, 28)
+    p = _field((56, 44, 30), (74, 58, 38), 8104,
+               speckle=(44, 72, 32), speckle_amt=0.25)
+    row_cols = [(226, 60, 60), (240, 200, 70), (238, 238, 235),
+                (230, 130, 190), (240, 140, 50), (190, 110, 210)]
+    # Neat rows of 2x2 bloom clusters over trimmed foliage
+    # bands. (First pass used single-pixel dashes every 3px,
+    # which tiled into a barcode/stripe pattern; clusters
+    # read as planted flowers.)
+    for i, rz in enumerate((1, 6, 11, 16, 21, 26)):
+        c = row_cols[i]
+        for x in range(32):  # trimmed foliage band
+            for dz in (0, 1, 2):
+                p.set(x, rz + dz,
+                      (40, 76, 34) if (x + dz) % 2 else (46, 84, 38))
+        for x in range(0, 32, 4):  # bloom clusters along the band
+            for (dx, dz) in ((0, 0), (1, 0), (0, 1), (1, 1)):
+                p.set(x + dx, rz + dz, c)
+            p.set(x, rz, _shade3(c, 1.25))
+    return p.rows(), base
+
+
+def tex_region_lake_bed():
+    # "A lake bed surface: a submerged bed of sand and silt
+    # with aquatic plants rooted in it, seen through shallow
+    # water, flat and soft."
+    base = (96, 100, 74)
+    p = _field((150, 152, 116), (118, 128, 96), 8105,
+               speckle=(168, 170, 134), speckle_amt=0.35)
+    rng = _random.Random(8105)
+    for _ in range(22):  # sparse rooted plant tufts
+        x, z = rng.randrange(32), rng.randrange(32)
+        for (dx, dz) in ((0, 0), (1, 0), (0, 1), (-1, 0), (0, -1)):
+            p.set(x + dx, z + dz, (74, 116, 66))
+        p.set(x, z, (96, 140, 84))
+    # shallow-water tint over everything
+    rows = [[_lerp3(c, (120, 160, 150), 0.18) for c in row]
+            for row in p.rows()]
+    return rows, base
+
+
+def tex_region_ocean_bed():
+    # "An ocean bed surface: a submerged bed of sand with
+    # marine growth rooted in it, flat and silted under
+    # salt water." Deeper tint and darker marine growth
+    # than the lake bed, with shell speckle.
+    base = (88, 94, 70)
+    p = _field((138, 140, 106), (106, 114, 86), 8106,
+               speckle=(156, 156, 124), speckle_amt=0.3)
+    rng = _random.Random(8106)
+    for _ in range(9):  # dark seaweed patches
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.disc(x, z, rng.choice([1.6, 2.2, 2.8]), (52, 88, 58))
+        p.set(x, z, (70, 108, 72))
+    for _ in range(30):  # shell flecks
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.set(x, z, (216, 208, 186))
+    rows = [[_lerp3(c, (84, 138, 140), 0.30) for c in row]
+            for row in p.rows()]
+    return rows, base
+
+
+# --- model rows ---------------------------------------------------
+
+_REGION_BARK = [(96, 74, 52), (84, 64, 44), (106, 84, 58)]
+_REGION_LEAF = [(52, 98, 40), (64, 114, 46), (44, 84, 34),
+                (74, 126, 54)]
+
+
+def _region_floor(b, tones, seed):
+    rng = _random.Random(seed)
+    for z in range(32):
+        for x in range(32):
+            b.set(x, 0, z, rng.choice(tones))
+
+
+def _region_blob(b, cx, cy, cz, r, seed, squash=0.72):
+    """A noise-eroded canopy/undergrowth blob of leaf tones."""
+    rng = _random.Random(seed)
+    for dy in range(-r, r + 1):
+        for dz in range(-r, r + 1):
+            for dx in range(-r, r + 1):
+                d2 = dx * dx + dz * dz + (dy / squash) ** 2
+                if d2 > r * r:
+                    continue
+                if d2 > (r - 1) ** 2 and rng.random() < 0.35:
+                    continue  # ragged shell
+                b.set(cx + dx, cy + dy, cz + dz,
+                      rng.choice(_REGION_LEAF))
+
+
+def _region_tree(b, cx, cz, h, canopy_r, seed):
+    """Trunk (disc cross-section, slight taper) + canopy
+    blob. Stands on the y=0 floor, so the model stays one
+    connected component."""
+    rng = _random.Random(seed)
+    for y in range(1, h + 1):
+        r2 = 2 if y <= h - 3 else 1
+        for (dx, dz) in _doff(r2):
+            b.set(cx + dx, y, cz + dz, rng.choice(_REGION_BARK))
+    _region_blob(b, cx, h + canopy_r - 2, cz, canopy_r, seed + 1)
+
+
+def build_region_forest():
+    # "A cluster of forest vegetation: young trees,
+    # saplings, and undergrowth in a loose green mass."
+    b = Builder(32)
+    _region_floor(b, [(76, 62, 38), (86, 70, 44), (64, 74, 38),
+                      (70, 58, 34)], 8111)
+    _region_tree(b, 9, 10, 15, 5, 8112)
+    _region_tree(b, 22, 8, 18, 6, 8113)
+    _region_tree(b, 16, 22, 13, 5, 8114)
+    _region_tree(b, 26, 24, 9, 3, 8115)   # sapling
+    _region_tree(b, 6, 25, 8, 3, 8116)    # sapling
+    rng = _random.Random(8117)
+    for _ in range(7):  # loose undergrowth
+        _region_blob(b, rng.randrange(3, 29), 2, rng.randrange(3, 29),
+                     rng.choice([2, 3]), rng.randrange(1 << 30))
+    return b.build()
+
+
+def build_region_forest_dense():
+    # "A dense cluster of forest vegetation: closely packed
+    # saplings, young trees, and thick undergrowth forming
+    # an almost impassable green mass." Same language as
+    # f_region_forest, packed tighter and taller.
+    b = Builder(32)
+    _region_floor(b, [(66, 54, 34), (74, 62, 40), (56, 66, 34)], 8121)
+    _region_tree(b, 7, 7, 19, 6, 8122)
+    _region_tree(b, 16, 6, 21, 6, 8123)
+    _region_tree(b, 25, 8, 18, 6, 8124)
+    _region_tree(b, 8, 17, 20, 6, 8125)
+    _region_tree(b, 17, 16, 22, 7, 8126)
+    _region_tree(b, 26, 18, 19, 6, 8127)
+    _region_tree(b, 11, 26, 17, 5, 8128)
+    _region_tree(b, 22, 27, 18, 5, 8129)
+    rng = _random.Random(8130)
+    for _ in range(12):  # thick undergrowth filling the gaps
+        _region_blob(b, rng.randrange(2, 30), 3, rng.randrange(2, 30),
+                     rng.choice([3, 4]), rng.randrange(1 << 30))
+    return b.build()
+
+
+def build_region_forest_water():
+    # "A cluster of waterlogged forest vegetation: trees
+    # and undergrowth standing in shallow water, roots and
+    # trunks rising from a flooded floor with green canopy
+    # above."
+    b = Builder(32)
+    _region_floor(b, [(58, 50, 36), (66, 56, 40), (50, 46, 34)], 8141)
+    # flooded floor: a water sheet over the mud
+    rngw = _random.Random(8142)
+    for z in range(32):
+        for x in range(32):
+            b.set(x, 1, z, rngw.choice([(86, 128, 138),
+                                        (96, 138, 146),
+                                        (78, 118, 130)]))
+    for (cx, cz, h, cr, seed) in ((9, 9, 16, 5, 8143),
+                                  (23, 11, 18, 6, 8144),
+                                  (15, 23, 14, 5, 8145)):
+        rng = _random.Random(seed)
+        for y in range(2, 5):  # root flare rising from the water
+            for (dx, dz) in _doff(4 if y == 2 else 2):
+                b.set(cx + dx, y, cz + dz, rng.choice(_REGION_BARK))
+        for y in range(5, h + 1):
+            for (dx, dz) in _doff(2 if y <= h - 3 else 1):
+                b.set(cx + dx, y, cz + dz, rng.choice(_REGION_BARK))
+        _region_blob(b, cx, h + cr - 2, cz, cr, seed + 1)
+    rng = _random.Random(8146)
+    for _ in range(6):  # undergrowth poking through the water
+        _region_blob(b, rng.randrange(3, 29), 3, rng.randrange(3, 29),
+                     2, rng.randrange(1 << 30))
+    return b.build()
+
+
+def build_region_water_plant():
+    # "A generic water plant: green stems rising through
+    # the water with leaves spreading at the surface,
+    # rooted below." Built as a pond cutaway: bed, a water
+    # surface sheet held by a perimeter water rim, stems
+    # from the bed to the surface, leaf pads spread on it.
+    b = Builder(16)
+    _region_floor(b, [(120, 116, 84), (108, 104, 74),
+                      (130, 124, 92)], 8151)
+    water = [(92, 140, 146), (102, 148, 152), (84, 130, 138)]
+    rngw = _random.Random(8152)
+    for i in range(32):  # perimeter water rim, bed to surface
+        for y in range(1, 7):
+            c = rngw.choice(water)
+            b.set(i, y, 0, c)
+            b.set(i, y, 31, c)
+            b.set(0, y, i, c)
+            b.set(31, y, i, c)
+    for z in range(32):  # surface sheet
+        for x in range(32):
+            b.set(x, 6, z, rngw.choice(water))
+    rng = _random.Random(8153)
+    stems = [(7, 8), (15, 6), (24, 9), (9, 20), (19, 17),
+             (26, 24), (13, 27)]
+    for (cx, cz) in stems:
+        for y in range(1, 7):  # stem, rooted in the bed
+            b.set(cx, y, cz, (56, 104, 48))
+            b.set(cx + 1, y, cz, (64, 114, 54))
+        for (dx, dz) in _doff(5):  # leaf pad spread on the surface
+            if rng.random() < 0.12:
+                continue  # a notch / ragged edge
+            b.set(cx + dx, 7, cz + dz,
+                  rng.choice([(66, 128, 52), (76, 138, 58),
+                              (58, 116, 46)]))
+    # two emergent leaves on taller stems
+    for (cx, cz) in ((11, 13), (22, 21)):
+        for y in range(7, 10):
+            b.set(cx, y, cz, (56, 104, 48))
+        _region_blob(b, cx, 10, cz, 2, rng.randrange(1 << 30))
+    return b.build()
+
+
+def _black_cube():
+    # f_clear / f_no_item: "A plain solid black placeholder
+    # block with no features at all: this def is an internal
+    # bug marker that should never appear in play." Built
+    # exactly as prescribed — a featureless black cube.
+    b = Builder(32)
+    b.box(0, 0, 0, 31, 31, 31, (0, 0, 0))
+    return b.build()
+
+
+def build_clear():
+    return _black_cube()
+
+
+def build_no_item():
+    return _black_cube()
+
+
+# Every batch-8 asset is placeholder-grade (see the batch
+# header): generate.py mirrors this set into the manifest.
+PLACEHOLDER_IDS = {
+    "f_region_flower", "f_region_flower_decorative",
+    "f_region_forest", "f_region_forest_dense",
+    "f_region_forest_water", "f_region_lake_bed",
+    "f_region_ocean_bed", "f_region_plain",
+    "f_region_water_plant", "f_region_weed",
+    "f_clear", "f_no_item",
+}
+
+# batch 8 registrations
+TEXTURE_BUILDERS.update({
+    "f_region_flower": (8, tex_region_flower),
+    "f_region_flower_decorative": (8, tex_region_flower_decorative),
+    "f_region_lake_bed": (8, tex_region_lake_bed),
+    "f_region_ocean_bed": (8, tex_region_ocean_bed),
+    "f_region_plain": (8, tex_region_plain),
+    "f_region_weed": (8, tex_region_weed),
+})
+
+BUILDERS.update({
+    "f_region_forest": (8, build_region_forest),
+    "f_region_forest_dense": (8, build_region_forest_dense),
+    "f_region_forest_water": (8, build_region_forest_water),
+    "f_region_water_plant": (8, build_region_water_plant),
+    "f_clear": (8, build_clear),
+    "f_no_item": (8, build_no_item),
+})

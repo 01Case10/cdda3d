@@ -304,6 +304,14 @@ def main():
         entry = {"id": sid, "batch": batch, "material_index": mi,
                  "asset": asset, "solid_voxels": model.solid_count(),
                  "description": desc}
+        if sid in getattr(model_lib, "PLACEHOLDER_IDS", ()):
+            entry["placeholder"] = True
+            entry["placeholder_note"] = (
+                "placeholder-grade: the def carries no visual "
+                "data beyond a meta description (region "
+                "pseudo-def) or is an internal bug marker; "
+                "the asset is a simple representation in the "
+                "description's own terms, not finished art")
         if asset == "Texture":
             entry["mechanism"] = ("tileable texture layers + "
                                   "ground-slab model")
