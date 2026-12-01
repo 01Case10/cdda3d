@@ -221,7 +221,377 @@ def build_exam_chair():
     return b.build()
 
 
+# ---------------------------------------------------------------- batch 2
+# The STACK family: 24 furniture defs — 8 materials x 3 heights
+# (short / mid / tall). Each material gets a parametric builder
+# whose STRUCTURE differs per material (offset brick courses,
+# alternating log layers, hex-packed pipe bores, flat plank
+# layers, ribbed rebar bundles, parallel pole bundles, a
+# jumbled stick heap) — not one pile recoloured. Heights are
+# genuinely graduated against the chair scale (seat top ~14):
+# short ~knee (10-13), mid ~shoulders (22-25), tall well above
+# head (36-43). Deterministic hash variation only — the build
+# must be reproducible byte-for-byte.
+
+
+def _h(*nums):
+    """Small deterministic hash for per-piece colour variation."""
+    x = 0x811C9DC5
+    for n in nums:
+        x = ((x ^ (n & 0xFFFFFFFF)) * 0x01000193) & 0xFFFFFFFF
+        x ^= x >> 13
+    return x
+
+
+def _pick(palette, *seed):
+    return palette[_h(*seed) % len(palette)]
+
+
+def _disc(r2max):
+    """Offsets (a, b) with a^2 + b^2 <= r2max, sorted."""
+    r = int(r2max ** 0.5) + 1
+    return [(a, b) for b in range(-r, r + 1) for a in range(-r, r + 1)
+            if a * a + b * b <= r2max]
+
+
+def _hcyl(b, axis, c_cross, c_up, r2max, a0, a1, color_fn):
+    """Horizontal cylinder. axis 'x': cross-section in (z, y),
+    centred (c_cross=z, c_up=y), running x=a0..a1. axis 'z':
+    cross-section in (x, y), running z=a0..a1.
+    color_fn(along, r2, x, y, z) -> colour or None (skip)."""
+    for da, db in _disc(r2max):
+        r2 = da * da + db * db
+        for a in range(a0, a1 + 1):
+            if axis == "x":
+                x, y, z = a, c_up + db, c_cross + da
+            else:
+                x, y, z = c_cross + da, c_up + db, a
+            col = color_fn(a - a0, r2, x, y, z)
+            if col is not None:
+                b.set(x, y, z, col)
+
+
+# --- bricks: dry-stacked offset courses over a seam underlay ---
+
+def _brick_pile(courses, brick_len, brick_h, brick_dep, depth_rows,
+                tones, seam, seed, grid_h, fleck=None, fleck_pct=0,
+                burnt=None):
+    b = Builder(grid_h)
+    x_lo, x_hi = 2, 29
+    z_lo = 3
+    z_hi = z_lo + depth_rows * brick_dep - 1
+    pitch_x = brick_len + 1
+    for c in range(courses):
+        y0 = c * brick_h
+        # Seam underlay: any joint or jitter gap reads as shadow.
+        b.box(x_lo, y0, z_lo, x_hi, y0 + brick_h - 1, z_hi, seam)
+        offset = (pitch_x // 2) if c % 2 else 0
+        # Phase guard: if a vertical joint would land exactly on
+        # the +x end face, EVERY row's joint coincides there and
+        # the whole end face of the course reads as seam instead
+        # of brick headers. Shift the course phase by 1.
+        j = x_lo - offset + brick_len
+        while j < x_hi:
+            j += pitch_x
+        if j == x_hi:
+            offset = offset - 1 if offset > 0 else -1
+        for r in range(depth_rows):
+            z0 = z_lo + r * brick_dep
+            k = 0
+            x = x_lo - offset
+            while x <= x_hi:
+                bx0, bx1 = max(x, x_lo), min(x + brick_len - 1, x_hi)
+                if bx1 >= bx0:
+                    tone = _pick(tones, seed, c, r, k)
+                    if burnt is not None and _h(seed, c, r, k, 77) % 100 < 9:
+                        tone = burnt
+                    for bx in range(bx0, bx1 + 1):
+                        for by in range(y0, y0 + brick_h):
+                            for bz in range(z0, z0 + brick_dep):
+                                col = tone
+                                if fleck is not None and (
+                                        bx in (bx0, bx1) or bz in (z_lo, z_hi)
+                                        or by == y0 + brick_h - 1) \
+                                        and _h(seed, bx, by, bz) % 100 < fleck_pct:
+                                    col = fleck
+                                b.set(bx, by, bz, col)
+                x += pitch_x
+                k += 1
+    return b.build()
+
+
+# Adobe: big chunky mud bricks, earthy browns, straw flecks.
+ADOBE_TONES = [(146, 110, 72), (138, 102, 66), (154, 118, 78), (130, 96, 62)]
+ADOBE_SEAM = (94, 70, 45)
+ADOBE_STRAW = (198, 166, 94)
+
+
+def _adobe(courses, grid_h):
+    return _brick_pile(courses, 10, 4, 5, 5, ADOBE_TONES, ADOBE_SEAM,
+                       1101, grid_h, fleck=ADOBE_STRAW, fleck_pct=4)
+
+
+# Fired brick: smaller standard bricks, red-browns, kiln variation.
+BRICK_TONES = [(158, 74, 52), (150, 68, 48), (166, 82, 58), (144, 64, 44),
+               (158, 74, 52)]
+BRICK_SEAM = (96, 64, 52)
+BRICK_BURNT = (108, 54, 44)
+
+
+def _brick(courses, grid_h):
+    return _brick_pile(courses, 8, 3, 4, 5, BRICK_TONES, BRICK_SEAM,
+                       2202, grid_h, burnt=BRICK_BURNT)
+
+
+# --- logs: alternating-direction layers, bark sides, ringed ends ---
+
+LOG_BARK = [(106, 79, 51), (98, 72, 46), (114, 86, 56)]
+LOG_BARK_D = (84, 61, 38)
+# Diameter-7 disc as per-row halfwidths — genuinely round in
+# plan (a squared disc reads as a crate, not a log).
+LOG_ROWS = {-3: 1, -2: 2, -1: 3, 0: 3, 1: 3, 2: 2, 3: 1}
+
+
+def _hcyl_mask(b, axis, c_cross, c_up, rows, a0, a1, color_fn):
+    """Horizontal cylinder with an explicit disc mask.
+    rows: {d_up: halfwidth}. color_fn(along, da, db, rim, x, y, z)
+    where rim marks disc-boundary cells."""
+    cells = {(da, db) for db, hw in rows.items()
+             for da in range(-hw, hw + 1)}
+
+    def rim(da, db):
+        return any((da + dx, db + dy) not in cells
+                   for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+
+    for da, db in cells:
+        for a in range(a0, a1 + 1):
+            if axis == "x":
+                x, y, z = a, c_up + db, c_cross + da
+            else:
+                x, y, z = c_cross + da, c_up + db, a
+            col = color_fn(a - a0, da, db, rim(da, db), x, y, z)
+            if col is not None:
+                b.set(x, y, z, col)
+
+
+def _log_ends(r2, rim):
+    if rim:
+        return (96, 71, 45)  # bark ring at the rim
+    if r2 <= 2:
+        return (222, 200, 158)
+    if r2 <= 5:
+        return (207, 181, 138)
+    return (196, 166, 118)
+
+
+def _log_pile(layers, grid_h):
+    b = Builder(grid_h)
+    for layer in range(layers):
+        cy = 3 + layer * 6
+        along_x = layer % 2 == 0
+        for c in (6, 12, 18, 24):
+            def fn(along, da, db, rim, x, y, z, c=c, layer=layer):
+                if along in (0, 25):
+                    return _log_ends(da * da + db * db, rim)
+                if rim and _h(3303, layer, c, along // 3) % 7 == 0:
+                    return LOG_BARK_D
+                return _pick(LOG_BARK, 3303, layer, c)
+            _hcyl_mask(b, "x" if along_x else "z", c, cy, LOG_ROWS,
+                       3, 28, fn)
+    return b.build()
+
+
+# --- pipes: parallel tubes, hex-packed, open bores at the faces ---
+
+PIPE_WALL = [(168, 173, 179), (161, 166, 172), (175, 180, 186)]
+PIPE_INNER = (138, 143, 150)
+PIPE_CUT = (188, 193, 199)
+
+
+def _pipe_pile(rows, grid_h):
+    b = Builder(grid_h)
+    for r in range(rows):
+        cy = 3 + r * 6
+        xs = (5, 12, 19, 26) if r % 2 == 0 else (8, 15, 22)
+        for cx in xs:
+            def fn(along, r2, x, y, z, cx=cx, r=r):
+                if r2 <= 4:
+                    return None  # the open bore
+                if along in (0, 23):
+                    return PIPE_CUT
+                if r2 <= 6:
+                    return PIPE_INNER
+                return _pick(PIPE_WALL, 4404, r, cx)
+            _hcyl(b, "z", cx, cy, 10, 4, 27, fn)
+    return b.build()
+
+
+# --- planks: flat boards, aligned edges, grain on the top board ---
+
+PLANK_TONES = [(156, 118, 74), (146, 110, 68), (166, 128, 84), (138, 102, 62)]
+PLANK_GRAIN = (116, 84, 48)
+
+
+def _plank_pile(layers, grid_h):
+    b = Builder(grid_h)
+    for layer in range(layers):
+        y0 = layer * 2
+        for bi, z0 in enumerate((3, 8, 13, 18, 23)):
+            # Rotating tones: adjacent layers never share a tone,
+            # and each board is two-toned (dark underside row,
+            # lit top row) so the layer lines read as separate
+            # boards, not one solid box.
+            tone = PLANK_TONES[(layer + bi) % len(PLANK_TONES)]
+            dark = tuple(int(c * 0.7) for c in tone)
+            end = tuple(min(255, int(c * 1.12)) for c in tone)
+            end_d = tuple(int(c * 0.78) for c in end)
+            b.box(2, y0, z0, 29, y0, z0 + 4, dark)
+            b.box(2, y0 + 1, z0, 29, y0 + 1, z0 + 4, tone)
+            for z in range(z0, z0 + 5):
+                b.set(2, y0, z, end_d)
+                b.set(2, y0 + 1, z, end)
+                b.set(29, y0, z, end_d)
+                b.set(29, y0 + 1, z, end)
+    # Wood grain: broken darker streaks along the top board faces.
+    y_top = layers * 2 - 1
+    for bi, z0 in enumerate((3, 8, 13, 18, 23)):
+        for s in range(2):
+            gz = z0 + 1 + _h(5505, bi, s) % 3
+            for x in range(3, 29):
+                if _h(5505, bi, s, x // 5) % 5:
+                    b.set(x, y_top, gz, PLANK_GRAIN)
+    return b.build()
+
+
+# --- rebar: dense bundle of thin ribbed rods, ends bristling ---
+
+REBAR_ROD = [(158, 163, 169), (151, 156, 162), (165, 170, 176)]
+REBAR_RIB = (136, 141, 148)
+REBAR_CUT = (180, 185, 191)
+
+
+def _rebar_pile(rows, grid_h):
+    # Rods on a tight pitch-3 grid (3x3 cross-sections touching).
+    # Readability lessons from inspection: rod ends must sit
+    # FLUSH (per-rod end jitter read as notches bitten out of
+    # the face) with only a few rods bristling proud; the end
+    # slice gets a bright centre + darker perimeter per rod so
+    # the end grid reads; rib bands are phase-shifted per rod
+    # (synchronised bands corrugated the whole pile).
+    b = Builder(grid_h)
+    for ry in range(rows):
+        cy = 1 + ry * 3
+        for cx in (3, 6, 9, 12, 15, 18, 21, 24, 27):
+            zb = 1
+            zf = 28
+            if _h(6606, cx, cy, 7) % 100 < 15:
+                zf = 29 + _h(6606, cx, cy, 8) % 2  # bristling rods
+            rod = _pick(REBAR_ROD, 6606, cx, cy)
+            phase = _h(6606, cx, cy, 9) % 4
+            edge = tuple(int(v * 0.8) for v in rod)
+            back = tuple(int(v * 0.85) for v in rod)
+            for z in range(zb, zf + 1):
+                col = REBAR_RIB if (z + phase) % 4 == 3 else rod
+                for dx, dy in _disc(2):
+                    c = col
+                    if z == zf:
+                        c = REBAR_CUT if (dx == 0 and dy == 0) else edge
+                    elif z == zb:
+                        c = back
+                    b.set(cx + dx, cy + dy, z, c)
+    return b.build()
+
+
+# --- long sticks: neat parallel pole bundle, cut ends uneven ---
+
+POLE_BARK = [(112, 86, 54), (102, 78, 48), (122, 94, 60)]
+POLE_CUT = (202, 174, 130)
+
+
+# 4x4-minus-corners cross-section: roundish poles (a full 3x3
+# section read as square timber beams, not poles).
+POLE_MASK = {(da, db) for da in (-1, 0, 1, 2) for db in (-1, 0, 1, 2)} \
+    - {(-1, -1), (2, -1), (-1, 2), (2, 2)}
+
+
+def _pole_pile(rows, grid_h):
+    b = Builder(grid_h)
+    for ry in range(rows):
+        cy = 1 + ry * 5
+        for cx in (3, 8, 13, 18, 23, 28):
+            zb = _h(7707, cx, cy, 1) % 3
+            zf = 27 + _h(7707, cx, cy, 2) % 4
+            tone = _pick(POLE_BARK, 7707, cx, cy)
+            for z in range(zb, zf + 1):
+                end = z in (zb, zf)
+                for da, db in POLE_MASK:
+                    col = POLE_CUT if end else tone
+                    if not end and _h(7707, cx, cy, z // 4, da, db) % 13 == 0:
+                        col = (92, 70, 42)
+                    b.set(cx + da, cy + db, z, col)
+    return b.build()
+
+
+# --- sticks: a jumbled heap — drifting thin branches, tapered ---
+
+STICK_BARK = [(110, 84, 52), (100, 76, 47), (120, 92, 58), (94, 70, 43)]
+STICK_CUT = (198, 168, 124)
+
+
+def _stick_pile(rows, grid_h):
+    b = Builder(grid_h)
+    for ly in range(rows):
+        y0 = 1 + ly * 3
+        taper = ly * 1  # heap narrows as it rises
+        x_lo, x_hi = 3 + taper, 28 - taper
+        sx = x_lo
+        k = 0
+        while sx + 1 <= x_hi:
+            tone = _pick(STICK_BARK, 8808, ly, k)
+            zb = _h(8808, ly, k, 1) % 4
+            zf = 26 + _h(8808, ly, k, 2) % 5
+            drift = (_h(8808, ly, k, 3) % 3) - 1
+            rise = 1 if _h(8808, ly, k, 4) % 6 == 0 else 0
+            for z in range(zb, zf + 1):
+                seg = z // 7
+                ox = sx + drift * seg
+                oy = y0 + (rise if z > 18 else 0)
+                end = z in (zb, zf)
+                for dx in (0, 1):
+                    for dy in (0, 1):
+                        b.set(ox + dx, oy + dy, z,
+                              STICK_CUT if end else tone)
+            sx += 3 + _h(8808, ly, k, 5) % 2
+            k += 1
+    return b.build()
+
+
 BUILDERS = {
     "f_barber_chair": (1, build_barber_chair),
     "f_exam_chair": (1, build_exam_chair),
+    # batch 2 — stacks (short / mid / tall per material)
+    "f_adobe_stack_short": (2, lambda: _adobe(3, 16)),
+    "f_adobe_stack_mid": (2, lambda: _adobe(6, 28)),
+    "f_adobe_stack_tall": (2, lambda: _adobe(10, 44)),
+    "f_brick_stack_short": (2, lambda: _brick(4, 16)),
+    "f_brick_stack_mid": (2, lambda: _brick(8, 28)),
+    "f_brick_stack_tall": (2, lambda: _brick(13, 44)),
+    "f_log_stack_short": (2, lambda: _log_pile(2, 16)),
+    "f_log_stack_mid": (2, lambda: _log_pile(4, 28)),
+    "f_log_stack_tall": (2, lambda: _log_pile(7, 46)),
+    "f_pipe_stack_short": (2, lambda: _pipe_pile(2, 16)),
+    "f_pipe_stack_mid": (2, lambda: _pipe_pile(4, 28)),
+    "f_pipe_stack_tall": (2, lambda: _pipe_pile(7, 46)),
+    "f_plank_stack_short": (2, lambda: _plank_pile(5, 14)),
+    "f_plank_stack_mid": (2, lambda: _plank_pile(11, 26)),
+    "f_plank_stack_tall": (2, lambda: _plank_pile(18, 40)),
+    "f_rebar_stack_short": (2, lambda: _rebar_pile(4, 14)),
+    "f_rebar_stack_mid": (2, lambda: _rebar_pile(8, 26)),
+    "f_rebar_stack_tall": (2, lambda: _rebar_pile(15, 46)),
+    "f_stick_long_stack_short": (2, lambda: _pole_pile(3, 16)),
+    "f_stick_long_stack_mid": (2, lambda: _pole_pile(5, 26)),
+    "f_stick_long_stack_tall": (2, lambda: _pole_pile(9, 46)),
+    "f_stick_stack_short": (2, lambda: _stick_pile(3, 14)),
+    "f_stick_stack_mid": (2, lambda: _stick_pile(7, 26)),
+    "f_stick_stack_tall": (2, lambda: _stick_pile(12, 40)),
 }

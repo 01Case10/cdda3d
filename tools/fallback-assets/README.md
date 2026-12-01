@@ -24,6 +24,12 @@ consumes like any other run.
   f_chair): 32 voxels per tile, model faces +z (rear at low z),
   y up from the tile floor, flat albedo palette colours.
 - `generate.py` — the generator (below).
+- `voxrender.py` — a small software voxel renderer (painter's
+  algorithm over the generated set's model data, gallery yaws /
+  pitch) for QA inspection when no wgpu adapter is available
+  for the RT gallery. Batch 2's sheets were produced with it
+  after a runtime restart dropped the adapter; the models it
+  draws are the exact palette+voxel data the engine stamps.
 
 ## The mechanism
 
