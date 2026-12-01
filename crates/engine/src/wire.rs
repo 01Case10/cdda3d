@@ -70,6 +70,7 @@ pub fn wire_entity_to_billboard(e: &proto::EntityT) -> FakeEntity {
         under_roof: false,
         bob_phase: e.id as f32 * 0.7,
         last_hit_s: -100.0,
+        lift: 0.0,
     }
 }
 
@@ -211,6 +212,28 @@ impl WireScene {
         let mut scene = Self::from_map(map, snapshot);
         scene.material_ids = Some(material_ids_for(defs, snapshot));
         scene.vehicles = vehicle_scene_for_wire(defs, snapshot);
+        // Seated-player lift (Lane V, Joey's call 2026-11-30):
+        // while the player entity's tile is one of a vehicle's
+        // part tiles — boarded, by the same test the roof rule
+        // uses — raise their billboard so head and torso clear
+        // the car's solid body blocks; on foot the sprite would
+        // otherwise be swallowed by the blocks around the seat
+        // with only the top of the head visible in the roof
+        // opening. The lift rides the entity, so every consumer
+        // of `entities` (live sync, captures, picking) sees the
+        // same raised sprite that is drawn.
+        if let Some(vehicles) = &scene.vehicles {
+            for e in &mut scene.entities {
+                if matches!(e.sprite_id.as_str(), "player_male" | "player_female")
+                    && vehicles
+                        .models
+                        .iter()
+                        .any(|m| m.parts.iter().any(|p| p.abs_pos == e.pos))
+                {
+                    e.lift = SEATED_PLAYER_LIFT;
+                }
+            }
+        }
         if let Some(table) = table {
             scene.props = prop_scene_for_wire(defs, snapshot, table);
             scene.trees = tree_scene_for_wire(defs, snapshot, table);
@@ -534,6 +557,14 @@ pub fn tree_scene_for_wire(
         .collect();
     Some(crate::frame::PropScene { models, placements })
 }
+
+/// World-space height the seated player's billboard is
+/// raised by (Lane V): half a block — enough for head and
+/// torso to clear the car's body blocks while the legs stay
+/// inside the car, as a seated figure reads. Applied in
+/// [`WireScene::from_wire`] to the player entity alone,
+/// only while their tile is a vehicle part tile.
+pub const SEATED_PLAYER_LIFT: f32 = 0.5;
 
 /// Derive the vehicle scene for a wire world from its
 /// snapshot (Lane V): every wire vehicle becomes a

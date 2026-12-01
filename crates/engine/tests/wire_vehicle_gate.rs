@@ -32,7 +32,7 @@
 use std::path::PathBuf;
 
 use engine::scene_prep::{prepare_raster_wire, stamp_vehicles, stamp_vehicles_mapped, vehicle_materials};
-use engine::wire::{palette_resolver, WireScene};
+use engine::wire::{palette_resolver, WireScene, SEATED_PLAYER_LIFT};
 use mesher::VoxelSampler as _;
 use proto::{SnapshotT, TileDefsT};
 use sim::{DefRegistry, Scene, World};
@@ -350,5 +350,85 @@ fn no_vehicle_snapshot_yields_no_scene_and_the_same_world() {
         with_car.map.block_at(0, 0, 0).id,
         bare.map.block_at(0, 0, 0).id,
         "the seated map's terrain is unchanged by vehicle derivation"
+    );
+}
+
+/// The player entity of a seated wire scene.
+fn player_entity(wire: &WireScene) -> &billboard::instance::FakeEntity {
+    wire.entities
+        .iter()
+        .find(|e| matches!(e.sprite_id.as_str(), "player_male" | "player_female"))
+        .expect("wire scene has a player entity")
+}
+
+#[test]
+fn seated_player_billboard_is_lifted_so_head_and_torso_show() {
+    let (defs, snap) = street_block();
+    // Player in the seat: their billboard anchor is raised
+    // by SEATED_PLAYER_LIFT above the on-foot anchor for the
+    // same tile, so the sprite clears the car's body blocks.
+    let in_car = seat(&with_player_at(snap.clone(), SEAT_TILE), &defs);
+    let player = player_entity(&in_car);
+    assert_eq!(player.pos, SEAT_TILE, "the entity stays on the seat tile");
+    assert_eq!(
+        player.lift, SEATED_PLAYER_LIFT,
+        "the seated player's billboard is lifted"
+    );
+    // The drawn instance's anchor rises by exactly the lift
+    // (needs the real atlas to compose the player sprite).
+    if have_table() {
+        let atlas = billboard::atlas::SpriteAtlas::load(&ultica_dir()).expect("atlas loads");
+        let mut cache = billboard::composite::CompositeCache::new();
+        let (comp, _missing) = cache.get_or_compose(
+            &atlas,
+            &player.sprite_id,
+            &player.overlays,
+            player.facing,
+        );
+        let eye = glam::Vec3::new(20.5, 3.0, -10.0);
+        let lifted = billboard::instance::entity_instance(
+            player,
+            &comp,
+            [0.0, 0.0, 1.0, 1.0],
+            eye,
+            0.0,
+            billboard::instance::TILE_PIXEL_SIZE,
+        );
+        let mut on_foot = player.clone();
+        on_foot.lift = 0.0;
+        let plain = billboard::instance::entity_instance(
+            &on_foot,
+            &comp,
+            [0.0, 0.0, 1.0, 1.0],
+            eye,
+            0.0,
+            billboard::instance::TILE_PIXEL_SIZE,
+        );
+        assert!(
+            (lifted.anchor.y - plain.anchor.y - SEATED_PLAYER_LIFT).abs() < 1e-6,
+            "the instance anchor rises by exactly the lift ({} vs {})",
+            lifted.anchor.y,
+            plain.anchor.y
+        );
+    }
+    // Any vehicle tile lifts, not just the seat: boarding is
+    // standing on any BOARDABLE part.
+    let on_door = seat(&with_player_at(snap, [19, 16, 0]), &defs);
+    assert_eq!(
+        player_entity(&on_door).lift,
+        SEATED_PLAYER_LIFT,
+        "a player on any part tile of the car is lifted"
+    );
+}
+
+#[test]
+fn player_on_foot_has_no_lift() {
+    let (defs, snap) = street_block();
+    // Default snapshot: the player spawns in the house, on
+    // foot — no lift, and no other entity ever lifts.
+    let wire = seat(&snap, &defs);
+    assert!(
+        wire.entities.iter().all(|e| e.lift == 0.0),
+        "no entity is lifted while the player is on foot"
     );
 }
