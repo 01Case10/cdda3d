@@ -3424,6 +3424,39 @@ pub const STAND_PINS: &[(&str, u8)] = &[
     ("f_dancing_pole", 0),
 ];
 
+/// Sprite pixels (x, row) where a stand sprite's painted
+/// shadow lands ON the object itself and is pre-flattened
+/// into opaque paint in the PNG, so no alpha rule can see
+/// it: f_street_light's translucent streak falls on its
+/// base (the ellipse spans rows 45..=57), and the flattened
+/// result is (47,47,47)/(48,48,48) hugging the pole's right
+/// side, rows 45..=50, shifting left as the rows descend --
+/// the streak's own diagonal (the base fill around it is
+/// (84,84,84)/(85,85,85); 85 darkened by the 50% shadow
+/// lands at ~43..48). Joey, 2026-11-30: strip the base
+/// patch too. Listed per pixel -- the unshadowed fill
+/// pixels inside that band are NOT listed.
+pub const STAND_FLATTENED_SHADOW: &[(&str, &[(u32, u32)])] = &[(
+    "f_street_light",
+    &[
+        (20, 45),
+        (19, 46),
+        (20, 46),
+        (21, 46),
+        (22, 46),
+        (18, 47),
+        (19, 47),
+        (20, 47),
+        (21, 47),
+        (18, 48),
+        (19, 48),
+        (20, 48),
+        (18, 49),
+        (19, 49),
+        (18, 50),
+    ],
+)];
+
 /// Uniform-material pins: the whole model repaints in
 /// the sprite's modal structure tone (the anvil's black
 /// iron — Joey's instruction, 2026-11-17).
@@ -3920,7 +3953,31 @@ fn member_model(sprite: &RgbaImage) -> Option<PropModel> {
 /// angle -- and the head follows the pin: a cross for
 /// the IV stand's hook bar, discs for shades and dome
 /// heads (top rows at least 6 wide, up to 7).
-fn stand_model(sprite: &RgbaImage, head_mode: u8) -> Option<PropModel> {
+///
+/// One surgical exception to the `opaque` keying below:
+/// UltiCa stand sprites paint a translucent black cast
+/// shadow (alpha 128, RGB (0,0,0)/(1,1,1)) running
+/// diagonally off the pole, and at alpha >= 128 it passed
+/// the `opaque` test and extruded into a black fin
+/// sticking out of the base. Painted shadow is not part
+/// of the object (Joey, 2026-11-30: get rid of the black
+/// shadow, do not touch the model otherwise), so shadow
+/// pixels are never STAMPED -- the post loop skips them
+/// and a disc stamps nothing where its sampled pixel is
+/// shadow (or fully transparent: the gaps between the
+/// IV pole's caster feet, which stamped as black cells).
+/// Everything else, including every extent and radius
+/// computation, keys on `opaque` exactly as before, so
+/// every painted voxel is unchanged.
+fn stand_model(
+    sprite: &RgbaImage,
+    head_mode: u8,
+    flattened_shadow: &[(u32, u32)],
+) -> Option<PropModel> {
+    let shadow = |px: Rgba<u8>| {
+        px[3] >= 100 && px[3] < SOLID_ALPHA && px[0] <= 1 && px[1] <= 1 && px[2] <= 1
+    };
+    let paint = |px: Rgba<u8>| opaque(px) && !shadow(px);
     let (w, h) = (sprite.width(), sprite.height());
     let mut rows = (0..h).filter(|&y| (0..w).any(|x| opaque(*sprite.get_pixel(x, y))));
     let band = rows.next()?..rows.last()? + 1;
@@ -3977,7 +4034,20 @@ fn stand_model(sprite: &RgbaImage, head_mode: u8) -> Option<PropModel> {
                 } else {
                     (cx + dz.signum() * dz.abs()).round().clamp(a as f32, b as f32) as u32
                 };
-                m.set(x, y, z, Some(*sprite.get_pixel(sx, r)));
+                // The sampled pixel can itself be shadow
+                // paint lying inside the row's extent (the
+                // IV pole's base row): stamp nothing there
+                // rather than a shadow-coloured cell. The
+                // same goes for a fully transparent sample
+                // (the gaps between the IV pole's caster
+                // feet): it carries no paint at all, and
+                // stamping it filled the base with black
+                // cells the sprite leaves empty.
+                let px = *sprite.get_pixel(sx, r);
+                if shadow(px) || px[3] == 0 || flattened_shadow.contains(&(sx, r)) {
+                    continue;
+                }
+                m.set(x, y, z, Some(px));
             }
         }
     };
@@ -3990,7 +4060,7 @@ fn stand_model(sprite: &RgbaImage, head_mode: u8) -> Option<PropModel> {
         // Post rows: structure extrusion 3 deep.
         for x in 0..w {
             let px = *sprite.get_pixel(x, r);
-            if !opaque(px) {
+            if !paint(px) || flattened_shadow.contains(&(x, r)) {
                 continue;
             }
             if structure(px) {
@@ -4006,7 +4076,7 @@ fn stand_model(sprite: &RgbaImage, head_mode: u8) -> Option<PropModel> {
         // (cross slab over the head rows).
         if head_mode == 1 && y >= fh - head_rows {
             let xs: Vec<u32> = (0..w)
-                .filter(|&x| opaque(*sprite.get_pixel(x, r)))
+                .filter(|&x| paint(*sprite.get_pixel(x, r)))
                 .collect();
             if !xs.is_empty() {
                 let med = xs[xs.len() / 2] as i32;
@@ -6435,7 +6505,12 @@ pub fn coverage_model(id: &str, sprite: &RgbaImage) -> Option<PropModel> {
         }
     }
     if let Some(mode) = STAND_PINS.iter().find(|(k, _)| *k == id).map(|(_, m)| *m) {
-        if let Some(m) = stand_model(sprite, mode) {
+        let flattened = STAND_FLATTENED_SHADOW
+            .iter()
+            .find(|(k, _)| *k == id)
+            .map(|(_, px)| *px)
+            .unwrap_or(&[]);
+        if let Some(m) = stand_model(sprite, mode, flattened) {
             return Some(m);
         }
     }
@@ -7657,6 +7732,17 @@ pub fn terrain_model_for(
     }
     match id {
         "t_tree" => return Some((terrain_tree(sprite), TerrainModelKind::Standing, None)),
+        // Willows have no sprite anywhere: even when an
+        // id reaches a builder through a looks_like hop
+        // (t_tree's sprite), the model is the dedicated
+        // sprite-independent curtain build, never the
+        // generic vegetation read of another tree's art.
+        "t_tree_willow" => {
+            return Some((weeping_willow_model(false), TerrainModelKind::Standing, None))
+        }
+        "t_tree_willow_harvested" => {
+            return Some((weeping_willow_model(true), TerrainModelKind::Standing, None))
+        }
         "t_chainfence" => return Some((terrain_chainfence(sprite), TerrainModelKind::Fence, None)),
         _ if id.starts_with("t_chainfence_season") => {
             return Some((terrain_chainfence(sprite), TerrainModelKind::Fence, None))
@@ -9253,6 +9339,419 @@ fn is_bark(px: Rgba<u8>) -> bool {
         && px[1] >= px[2]
         && px[0] < 175
         && (px[0] as i32 - px[2] as i32) <= 70
+}
+
+/// Weeping willow (sprite-independent build, 2026-11-30).
+///
+/// Referent study (the "sprite" here is the game def +
+/// the real tree — UltiCa has NO entry for `t_tree_willow`
+/// or `t_tree_willow_harvested`, so there is no sprite to
+/// study; the study is `docs/willow-study-2026-11-30.md`):
+/// a stout trunk splitting into several arching limbs; a
+/// wide, spreading crown; and very long, thin pendant
+/// branchlets hanging in curtains nearly to the ground,
+/// clothed in narrow lanceolate light-green leaves (def:
+/// "long, thin, leafy branches that hang down like
+/// curtains", colours light_green x3 seasons / brown).
+/// The curtain silhouette is roughly radially symmetric,
+/// so front/back/left/right differ only by strand hash
+/// variation — there is no designed front or back.
+///
+/// Construction: trunk disc stack (tapered) + root flare;
+/// 7 arching limb tubes (quadratic arcs from the trunk
+/// top out and up to the crown rim); a crown mass at the
+/// top made of irregular overlapping lobes cresting at
+/// the limb endpoints (varied heights/radii, hash-jittered
+/// and surface-eroded, hash-thinned dark interior — a
+/// single smooth ellipsoid read as a flat mushroom cap,
+/// Joey 2026-11-30, and a solid blob is the failure this
+/// replaces). V3 thinning (Joey on the lobed v2: "still
+/// too blocky — thin the crown mass out"): lobes shrunk
+/// ~25% into separate clumps, daylight shafts carved at
+/// the seams between them, interior thinned to 15% kept
+/// (mostly shell + strands, not a filled block), surface
+/// erosion patch-scale at 46%), with short tufts draped over
+/// the top; and
+/// ~90 pendant
+/// strands anchored on the crown's underside, perimeter
+/// strands hanging most of the way to the ground,
+/// interior strands shorter, each strand hash-gapped so
+/// the curtain stays airy and see-through in places.
+/// Foliage palette: shades derived from the def's
+/// light_green; bark browns in line with `terrain_tree`'s
+/// trunk palette. Height 76 = the vegetation tree class
+/// (`vegetation_model` tree base_h), grid [32, 76, 32],
+/// in `t_tree`'s scale class (its model is [32, 80, 32]).
+///
+/// Harvested variant: the def's ONLY stated difference
+/// is stripped bark ("usable bark has been torn off") —
+/// same curtain form and foliage, with paler stripped
+/// patches on the trunk and limbs. NOT leafless: its
+/// description keeps the curtain verbatim.
+pub fn weeping_willow_model(harvested: bool) -> PropModel {
+    let h: i32 = 76;
+    let mut m = PropModel::new([32, h as u32, 32]);
+    let foliage: Vec<Rgba<u8>> = vec![
+        rgb(154, 216, 110),
+        rgb(128, 199, 82),
+        rgb(104, 178, 64),
+        rgb(170, 228, 130),
+        rgb(140, 210, 96),
+    ];
+    let dark_leaf = rgb(56, 112, 38);
+    let barks: Vec<Rgba<u8>> = vec![
+        rgb(104, 80, 54),
+        rgb(88, 66, 42),
+        rgb(120, 94, 64),
+        rgb(72, 54, 36),
+    ];
+    let stripped: Vec<Rgba<u8>> = vec![rgb(178, 152, 112), rgb(196, 172, 132)];
+    let bark_at = |x: i32, y: i32, z: i32| -> Rgba<u8> {
+        if harvested && hash01((x * 7 + z) as u32, (y * 13) as u32) < 0.30 {
+            pick(&stripped, hash01(x as u32, (y + z) as u32))
+        } else {
+            pick(&barks, hash01(x as u32, (y * 3 + z) as u32))
+        }
+    };
+    let leaf_at = |x: i32, y: i32, z: i32, interior: bool| -> Rgba<u8> {
+        if interior {
+            dark_leaf
+        } else {
+            pick(&foliage, hash01((x * 5 + z) as u32, (y * 11) as u32))
+        }
+    };
+    // Trunk: tapered disc stack to y=29, centre (16,16).
+    for y in 0..30i32 {
+        let rad = 3.4 - 1.6 * (y as f32 / 30.0);
+        let ri = rad.ceil() as i32;
+        for dz in -ri..=ri {
+            for dx in -ri..=ri {
+                let d = ((dx * dx + dz * dz) as f32).sqrt();
+                if d > rad + hash01((dx + ri) as u32, (y * 7) as u32) * 0.4 {
+                    continue;
+                }
+                m.set((16 + dx) as u32, y as u32, (16 + dz) as u32, Some(bark_at(16 + dx, y, 16 + dz)));
+            }
+        }
+    }
+    // Root flare, as in terrain_tree.
+    for (dx, dz) in [(2, 0), (-2, 0), (0, 2), (0, -2), (2, 2), (-2, -2), (2, -2), (-2, 2)] {
+        for y in 0..2 {
+            m.set((16 + dx) as u32, y as u32, (16 + dz) as u32, Some(bark_at(16 + dx, y, 16 + dz)));
+        }
+    }
+    // Arching limbs: 7 arcs from the trunk top (y=24)
+    // rising and spreading to the crown rim (r 10..13,
+    // y 56..62). Each step paints a horizontal disc of
+    // radius ~1.5 tapering to ~0.9.
+    let mut limb_ends: Vec<(f32, f32, f32)> = Vec::new();
+    for k in 0..7i32 {
+        let ang = (k as f32) * (std::f32::consts::TAU / 7.0) + 0.35;
+        let (ca, sa) = (ang.cos(), ang.sin());
+        let rim_r = 12.0 + hash01(k as u32, 0xA11) * 2.5;
+        let rim_y = 52.0 + hash01(k as u32, 0xBEEF) * 6.0;
+        limb_ends.push((16.0 + ca * rim_r, 16.0 + sa * rim_r, rim_y));
+        for s in 0..=36i32 {
+            let t = s as f32 / 36.0;
+            // Quadratic arc: control point pulled up so
+            // the limb arches (rises steeply, then bends
+            // outward toward the rim).
+            let (p0, p1, p2) = ((0.0f32, 24.0f32), (2.5f32, 52.0f32), (rim_r, rim_y));
+            let r = (1.0 - t) * (1.0 - t) * p0.0 + 2.0 * (1.0 - t) * t * p1.0 + t * t * p2.0;
+            let y = (1.0 - t) * (1.0 - t) * p0.1 + 2.0 * (1.0 - t) * t * p1.1 + t * t * p2.1;
+            let (cx, cz, cy) = (16.0 + ca * r, 16.0 + sa * r, y);
+            let rad = 1.5 - 0.6 * t;
+            let ri = rad.ceil() as i32;
+            for dz in -ri..=ri {
+                for dx in -ri..=ri {
+                    let d = ((dx * dx + dz * dz) as f32).sqrt();
+                    if d > rad {
+                        continue;
+                    }
+                    let (x, z, yy) = (cx.round() as i32 + dx, cz.round() as i32 + dz, cy.round() as i32);
+                    if x < 0 || x >= 32 || z < 0 || z >= 32 || yy < 0 || yy >= h {
+                        continue;
+                    }
+                    m.set(x as u32, yy as u32, z as u32, Some(bark_at(x, yy, z)));
+                }
+            }
+        }
+    }
+    // Crown mass: an irregular cluster of overlapping
+    // LOBES, not a single ellipsoid. (The ellipsoid pass
+    // read as a smooth mushroom/jellyfish cap with
+    // concentric rings — Joey 2026-11-30: "weirdly flat
+    // on the top".) Each arching limb crests into its
+    // own lobe at its endpoint, at varied height and
+    // radius, so the top silhouette has peaks and
+    // saddles from every side; a lower central lobe and
+    // three secondary lobes fill the middle at other
+    // heights again. Cell membership is hash-jittered
+    // and (v3) the surface is patch-eroded and the
+    // interior hard-thinned, so no smooth shell or
+    // ring stepping survives and the mass is airy:
+    // the crown is tufted clumps with gaps and notches.
+    // (cx, cz, cy, rx, rz, ry)
+    let mut lobes: Vec<(f32, f32, f32, f32, f32, f32)> = Vec::new();
+    for (k, &(ex, ez, ey)) in limb_ends.iter().enumerate() {
+        let pull = 2.0;
+        let cx = 16.0 + (ex - 16.0) * (1.0 - pull / 14.0);
+        let cz = 16.0 + (ez - 16.0) * (1.0 - pull / 14.0);
+        // v3 thinning (Joey: v2 still read as one
+        // dense block): lobe radii shrunk ~25% so the
+        // lobes stand as separate clumps with deeper
+        // saddles and visible gaps between them instead
+        // of merging into a single mass.
+        let r = 5.4 + hash01(k as u32, 0x10BE) * 1.7;
+        lobes.push((
+            cx,
+            cz,
+            ey + 4.0 + hash01(k as u32, 0xC4E5) * 3.0,
+            r,
+            r * (0.85 + hash01(k as u32, 0x5ADD) * 0.3),
+            3.0 + hash01(k as u32, 0x9E57) * 2.0,
+        ));
+    }
+    // Central lobe: broad but LOWER than most limb
+    // crests, so the middle is a saddle, not a peak.
+    lobes.push((16.0, 16.0, 60.5, 6.5, 6.0, 3.5));
+    // Secondary lobes between limbs, mid-radius.
+    for j in 0..3i32 {
+        let ang = (j as f32) * (std::f32::consts::TAU / 3.0) + 1.05;
+        let r = 4.2 + hash01(j as u32, 0x2EC0) * 1.2;
+        lobes.push((
+            16.0 + ang.cos() * 7.0,
+            16.0 + ang.sin() * 7.0,
+            60.0 + hash01(j as u32, 0x3ADD) * 5.0,
+            r,
+            r,
+            2.6 + hash01(j as u32, 0x4A11) * 1.4,
+        ));
+    }
+    // Daylight gap shafts: narrow vertical columns at
+    // mid-angles between the limbs, radius ~8.5 — the
+    // seams between lobe clumps. Crown foliage inside a
+    // shaft is (mostly) carved away through the crown's
+    // height, so light shows through the crown mass
+    // between clumps instead of the lobes fusing.
+    let mut gap_cols: Vec<(f32, f32)> = Vec::new();
+    for k in 0..7i32 {
+        let ang = (k as f32 + 0.5) * (std::f32::consts::TAU / 7.0) + 0.35;
+        gap_cols.push((16.0 + ang.cos() * 8.5, 16.0 + ang.sin() * 8.5));
+    }
+    // Lobe field at a cell: smallest jittered ellipsoid
+    // distance over all lobes (<= 1.0 = inside).
+    let lobe_e = |x: i32, y: i32, z: i32| -> f32 {
+        let mut best = f32::MAX;
+        for &(cx, cz, cy, rx, rz, ry) in &lobes {
+            let e = (((x as f32 - cx) / rx).powi(2)
+                + ((z as f32 - cz) / rz).powi(2)
+                + ((y as f32 - cy) / ry).powi(2))
+            .sqrt();
+            best = best.min(e);
+        }
+        // Hash jitter roughens every lobe surface so
+        // layers never step in clean rings.
+        best + (hash01((x * 31 + z * 7) as u32, (y * 17 + x) as u32) - 0.5) * 0.30
+    };
+    // Crown underside at a ground-plane point: the
+    // lowest lobe bottom over lobes covering (x, z),
+    // for anchoring pendant strands.
+    let crown_bottom_at = |x: f32, z: f32| -> Option<f32> {
+        let mut bottom: Option<f32> = None;
+        for &(cx, cz, cy, rx, rz, ry) in &lobes {
+            let d2 = ((x - cx) / rx).powi(2) + ((z - cz) / rz).powi(2);
+            if d2 < 1.0 {
+                let b = cy - ry * (1.0 - d2).sqrt();
+                bottom = Some(bottom.map_or(b, |o: f32| o.min(b)));
+            }
+        }
+        bottom
+    };
+    for y in 46..h {
+        for z in 0..32i32 {
+            for x in 0..32i32 {
+                let e = lobe_e(x, y, z);
+                if e > 1.0 {
+                    continue;
+                }
+                // Daylight shafts between the clumps:
+                // carve the seams through the crown
+                // height (crests above y=68 keep their
+                // tufted tops).
+                if y < 70
+                    && gap_cols.iter().any(|&(gx, gz)| {
+                        ((x as f32 - gx).powi(2) + (z as f32 - gz).powi(2)).sqrt() < 2.4
+                    })
+                    && hash01((x * 41 + z * 3) as u32, (y * 29) as u32) < 0.95
+                {
+                    continue;
+                }
+                // v3: the crown is mostly SHELL, not a
+                // filled block — everything deeper than
+                // the surface band (e <= 0.70) is
+                // hash-thinned hard (15% kept), and the
+                // surface itself is patch-eroded 46% (v2: 22%),
+                // so air runs through the mass and the
+                // clumps read as draped foliage, not a
+                // hedge.
+                let interior = e <= 0.70;
+                if interior {
+                    if hash01((x * 3 + z) as u32, (y * 7) as u32) >= 0.15 {
+                        continue;
+                    }
+                } else if hash01(((x / 2) * 13 + (z / 2) * 3) as u32, ((y / 2) * 23) as u32) < 0.46 {
+                    // Surface erosion, PATCH-scale (2-cell
+                    // hash blocks, not per-cell salt-and-
+                    // pepper): single dropped cells backfill
+                    // from the layer behind in projection
+                    // and the mass still reads solid; patch
+                    // drops open real see-through holes
+                    // where the thinned interior can't
+                    // backfill them.
+                    continue;
+                }
+                m.set(x as u32, y as u32, z as u32, Some(leaf_at(x, y, z, interior)));
+            }
+        }
+    }
+    // Short pendant tufts draped over the TOP and upper
+    // sides: anchors sampled across every lobe's upper
+    // surface (not just the crown rim), each hanging a
+    // few cells down the outside — the crown reads as
+    // branches hanging all over, densest at the crests.
+    for i in 0..80i32 {
+        let li = (i as usize) % lobes.len();
+        let (cx, cz, cy, rx, rz, ry) = lobes[li];
+        let ang = i as f32 * 2.39996;
+        let (ca, sa) = (ang.cos(), ang.sin());
+        let f = (hash01(i as u32, 0x7A11) * 0.95).sqrt();
+        let (ax, az) = (cx + ca * rx * f, cz + sa * rz * f);
+        let top = cy + ry * (1.0 - f * f).max(0.0).sqrt();
+        let anchor_y = (top - 1.0).round() as i32;
+        let len = 4 + (hash01(i as u32, 0x7A12) * 10.0) as i32;
+        for y in (anchor_y - len)..=anchor_y {
+            if y < 0 || hash01((i * 71) as u32, (y * 19) as u32) < 0.35 {
+                continue;
+            }
+            let drop = (anchor_y - y) as f32;
+            let x = (ax + ca * drop * 0.10).round() as i32;
+            let z = (az + sa * drop * 0.10).round() as i32;
+            if x < 0 || x >= 32 || z < 0 || z >= 32 {
+                continue;
+            }
+            m.set(x as u32, y as u32, z as u32, Some(leaf_at(x, y, z, false)));
+        }
+    }
+    // Pendant strands: ~90 curtains anchored on the
+    // crown underside (golden-angle spiral, radius
+    // 3..14). Perimeter strands (r >= 10) hang to
+    // y 5..16; interior strands stop higher (y 22..40).
+    // Each strand sways outward slightly as it descends
+    // and drops ~38% of its cells by hash (50% below
+    // y=25 — airy gaps; see the strand loop).
+    for i in 0..90i32 {
+        let ang = i as f32 * 2.39996;
+        let (ca, sa) = (ang.cos(), ang.sin());
+        let r = 3.0 + 12.0 * hash01(i as u32, 0x57A1);
+        let ax = 16.0 + ca * r;
+        let az = 16.0 + sa * r;
+        // Underside of the lobed crown at this anchor
+        // point (fallback: the old ellipsoid underside
+        // at this radius, for anchors outside every lobe).
+        let under = match crown_bottom_at(ax, az) {
+            Some(b) => b + 1.0,
+            None => 62.0 - 7.0 * (1.0f32 - (r / 15.0).powi(2)).max(0.0).sqrt() + 2.0,
+        };
+        let anchor_y = under.round() as i32;
+        let len = if r >= 10.0 {
+            (anchor_y - 8 - (hash01(i as u32, 0x1EAF) * 10.0) as i32).max(8)
+        } else {
+            (anchor_y - 22 - (hash01(i as u32, 0x1EAF) * 18.0) as i32).max(8)
+        };
+        let bottom_y = (anchor_y - len).max(3);
+        for y in bottom_y..=anchor_y {
+            // Airy gaps: ~38% dropped, and below y=25
+            // half dropped — the lower curtain must
+            // read as separate strands with the trunk
+            // visible through it, not a green tube
+            // (first-pass failure).
+            let gap = if y < 25 { 0.50 } else { 0.38 };
+            if hash01((i * 131) as u32, (y * 17) as u32) < gap {
+                continue;
+            }
+            let drop = (anchor_y - y) as f32;
+            let sway = drop * 0.06;
+            let x = (ax + ca * sway).round() as i32;
+            let z = (az + sa * sway).round() as i32;
+            if x < 0 || x >= 32 || z < 0 || z >= 32 {
+                continue;
+            }
+            m.set(x as u32, y as u32, z as u32, Some(leaf_at(x, y, z, false)));
+            // Occasional second cell beside the strand
+            // (a leafy branchlet reads thicker than 1px
+            // in places, never a sheet).
+            if hash01((i * 57) as u32, (y * 29) as u32) < 0.15 {
+                let (x2, z2) = (x + if ca.abs() > sa.abs() { 0 } else { 1 }, z + if ca.abs() > sa.abs() { 1 } else { 0 });
+                if x2 < 32 && z2 < 32 {
+                    m.set(x2 as u32, y as u32, z2 as u32, Some(leaf_at(x2, y, z2, false)));
+                }
+            }
+        }
+    }
+    m
+}
+
+/// The sprite-independent terrain registry: ids with NO
+/// tileset entry anywhere (checked against UltiCa) whose
+/// models are built from the game def + the real-world
+/// referent instead of a sprite. Consulted by the
+/// voxelizer's Missing/Filler path (see `run` in lib.rs)
+/// — without it those ids materialize as placeholder
+/// checker materials and never reach model generation.
+/// Deliberately exactly the two willow ids; any other id
+/// returns None and the missing path is unchanged.
+pub fn sprite_independent_terrain(
+    id: &str,
+) -> Option<(PropModel, TerrainModelKind, (RgbaImage, RgbaImage, RgbaImage))> {
+    let harvested = match id {
+        "t_tree_willow" => false,
+        "t_tree_willow_harvested" => true,
+        _ => return None,
+    };
+    let model = weeping_willow_model(harvested);
+    // Face textures from the model's own palettes (the
+    // material's layers must be real palette colours,
+    // not the placeholder checker): top = foliage mosaic,
+    // side = hanging-strand pattern over dark interior
+    // with a bark band at the trunk rows, bottom = bark.
+    let foliage: Vec<Rgba<u8>> = vec![
+        rgb(154, 216, 110),
+        rgb(128, 199, 82),
+        rgb(104, 178, 64),
+        rgb(170, 228, 130),
+        rgb(140, 210, 96),
+    ];
+    let barks: Vec<Rgba<u8>> = vec![rgb(104, 80, 54), rgb(88, 66, 42), rgb(120, 94, 64)];
+    let mut top = RgbaImage::new(32, 32);
+    let mut side = RgbaImage::new(32, 32);
+    let mut bottom = RgbaImage::new(32, 32);
+    for y in 0..32u32 {
+        for x in 0..32u32 {
+            top.put_pixel(x, y, pick(&foliage, hash01(x * 5, y * 11)));
+            bottom.put_pixel(x, y, pick(&barks, hash01(x, y * 3)));
+            let strand = hash01(x * 3, 0x51DE) > 0.35;
+            let c = if y >= 26 {
+                pick(&barks, hash01(x, y))
+            } else if strand {
+                pick(&foliage, hash01(x * 5, y * 7))
+            } else {
+                rgb(56, 112, 38)
+            };
+            side.put_pixel(x, y, c);
+        }
+    }
+    Some((model, TerrainModelKind::Standing, (top, side, bottom)))
 }
 
 /// A tree: bark trunk and limbs under a solid crown whose

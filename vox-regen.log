@@ -1,0 +1,357 @@
+warning: unused variable: `rcx`
+    --> crates/voxelizer/src/props.rs:2692:13
+     |
+2692 |         let rcx = (rx0 + rx1) as f32 / 2.0;
+     |             ^^^ help: if this is intentional, prefix it with an underscore: `_rcx`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `rhalf`
+    --> crates/voxelizer/src/props.rs:2693:13
+     |
+2693 |         let rhalf = ((rx1 - rx0 + 1) as f32 / 2.0).max(1.0);
+     |             ^^^^^ help: if this is intentional, prefix it with an underscore: `_rhalf`
+
+warning: unused variable: `h`
+    --> crates/voxelizer/src/props.rs:3537:13
+     |
+3537 |     let (w, h) = (sprite.width(), sprite.height());
+     |             ^ help: if this is intentional, prefix it with an underscore: `_h`
+
+warning: `voxelizer` (lib) generated 3 warnings (run `cargo fix --lib -p voxelizer` to apply 3 suggestions)
+warning: `voxelizer` (lib test) generated 3 warnings (3 duplicates)
+   Compiling voxelizer v0.1.0 (/home/hatch/workspace/cdda-voxel-brickface/crates/voxelizer)
+warning: variable does not need to be mutable
+  --> crates/voxelizer/src/bin/voxelizer.rs:40:13
+   |
+40 |         let mut take = |i: &mut usize| -> PathBuf {
+   |             ----^^^^
+   |             |
+   |             help: remove this `mut`
+   |
+   = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> crates/voxelizer/src/bin/voxelizer.rs:222:13
+    |
+222 |         let mut take = |i: &mut usize| -> PathBuf {
+    |             ----^^^^
+    |             |
+    |             help: remove this `mut`
+
+warning: `voxelizer` (bin "voxelizer" test) generated 2 warnings (2 duplicates)
+warning: `voxelizer` (bin "voxelizer") generated 2 warnings (run `cargo fix --bin "voxelizer" -p voxelizer` to apply 2 suggestions)
+warning: variable does not need to be mutable
+   --> crates/voxelizer/tests/terrain_coverage_gate.rs:164:9
+    |
+164 |     let mut hash_of = |id: &str| -> u64 {
+    |         ----^^^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `ROWS` is never used
+  --> crates/voxelizer/examples/terrain_strips.rs:41:7
+   |
+41 | const ROWS: [&str; 12] = [
+   |       ^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `CELL_H` is never used
+  --> crates/voxelizer/examples/terrain_strips.rs:56:7
+   |
+56 | const CELL_H: u32 = 300;
+   |       ^^^^^^
+
+warning: `voxelizer` (example "terrain_strips") generated 2 warnings
+warning: `voxelizer` (test "terrain_coverage_gate") generated 1 warning (run `cargo fix --test "terrain_coverage_gate" -p voxelizer` to apply 1 suggestion)
+warning: constant `ROWS` is never used
+  --> crates/voxelizer/examples/prop_strips.rs:41:7
+   |
+41 | const ROWS: [&str; 12] = [
+   |       ^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `voxelizer` (example "prop_strips") generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 36.58s
+     Running unittests src/lib.rs (target/debug/deps/voxelizer-eb1c4952d83115da)
+
+running 36 tests
+test analyze::tests::palette_two_colors ... ok
+test analyze::tests::shading_gradient_detected ... ok
+test analyze::tests::transparent_pixels_ignored ... ok
+test classify::tests::color_fallback_nearest_centroid ... ok
+test classify::tests::determinism_classify_twice ... ok
+test classify::tests::kind_gate_for_monsters ... ok
+test analyze::tests::orientation_horizontal_planks ... ok
+test classify::tests::override_wins_and_invalid_override_is_loud ... ok
+test classify::tests::pattern_table_core_families ... ok
+test classify::tests::rule_names_are_auditable ... ok
+test classify::tests::unknown_when_nothing_fires ... ok
+test color::tests::distance_properties ... ok
+test color::tests::oklab_known_values ... ok
+test color::tests::oklab_roundtrip_bound ... ok
+test color::tests::srgb_linear_roundtrip ... ok
+test color::tests::weighted_mean_midpoint ... ok
+test generate::tests::deshade_flattens_lightness_spread ... ok
+test generate::tests::metrics_on_flat_texture ... ok
+test props::tests::column_model_is_a_closed_shell ... ok
+test props::tests::depth_floor_only_for_floor_standing_props ... ok
+test analyze::tests::palette_solid_color_single_cluster_dominates ... ok
+test props::tests::flat_and_sparse_do_not_segment ... ok
+test props::tests::open_base_box_is_slab_and_legs ... ok
+test props::tests::solid_model_excludes_transparent_black_fringe ... ok
+test props::tests::solid_model_is_filled_and_projects_exactly ... ok
+test props::tests::synthetic_models_project_exactly ... ok
+test props::tests::synthetic_segments_with_sliver ... ok
+test quilt::tests::height_blend_endpoints_and_punch_through ... ok
+test quilt::tests::height_layer_tracks_lightness_and_varies ... ok
+test props::tests::solid_model_open_base_keeps_only_legs_under_the_slab ... ok
+test analyze::tests::determinism_same_input_same_palette ... ok
+test shore::tests::all_water_neighborhood_returns_water_input ... ok
+test shore::tests::no_water_neighborhood_returns_grass_input ... ok
+test shore::tests::depth_shade_orders_by_clearance ... ok
+test quilt::tests::quilt_is_deterministic_sized_and_opaque ... ok
+test generate::tests::generate_is_deterministic_and_opaque ... ok
+
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
+
+     Running unittests src/bin/voxelizer.rs (target/debug/deps/voxelizer-c0aee7d45bc1281e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/approved_models_gate.rs (target/debug/deps/approved_models_gate-42d65d74a0982161)
+
+running 2 tests
+test approved_shelf_unit_is_pinned ... ok
+test approved_solid_models_are_pinned ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.64s
+
+     Running tests/archetypes_gate.rs (target/debug/deps/archetypes_gate-8314a00e8befb8cd)
+
+running 6 tests
+test archetype_mapping_is_explicit ... ok
+test horizontal_barrel_lies_on_its_side ... ok
+test console_front_verbatim_recessed_terminal_open_base ... ok
+test closed_cylinder_has_a_flat_fitted_lid ... ok
+test hollow_cylinder_has_a_real_cavity ... ok
+test shelf_unit_opens_real_compartments ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.30s
+
+     Running tests/effects_gate.rs (target/debug/deps/effects_gate-9d9460c2daafa99d)
+
+running 4 tests
+test effects_overrides_apply ... ok
+test sample_sprite_premultiplied_clean ... ok
+test render_class_mapping_ultica_ids ... ok
+test gate_2b_1_extraction_fixture ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/g4_gate.rs (target/debug/deps/g4_gate-766441d4db3dd821)
+
+running 3 tests
+test g4_mapping_is_explicit ... ok
+test laundry_bands_fitted_closed_cabinet ... ok
+test vending_bay_open_fitted_front_verbatim ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.02s
+
+     Running tests/gate_tests.rs (target/debug/deps/gate_tests-dd2717916efbfdad)
+
+running 16 tests
+test composed_form_loads ... ok
+test gate_5_12_attribution ... ok
+test gate_5_3_top_face_fg_over_bg ... ok
+test gate_5_11_unknown_fallback ... ok
+test gate_5_1_fixture_golden ... ok
+test gate_5_4_side_face_rules ... ok
+test gate_5_7_mipmaps ... ok
+test gate_5_5b_resolution_chain ... ok
+test gate_5_5_multitile_mapping ... ok
+test gate_5_6_alpha_handling ... ok
+test gate_5_8_extrusion ... ok
+test gate_5_9_overrides ... ok
+test gate_fence_alpha_survives_bg ... ok
+test gate_5_8b_sprite_geometry ... ok
+test gate_tiling_door_picture_on_side_faces ... ok
+test gate_tiling_variant_layers_exported_in_order ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.32s
+
+     Running tests/hand_build_gate.rs (target/debug/deps/hand_build_gate-dd39d0fd14fec9c2)
+
+running 6 tests
+test hand_pump_shape ... ok
+test hand_monkey_bars_shape ... ok
+test hand_slide_shape ... ok
+test hand_column_shape ... ok
+test hand_vat_shape ... ok
+test hand_signal_shape ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.20s
+
+     Running tests/noise_gate.rs (target/debug/deps/noise_gate-f20fb7a8dfb614f4)
+
+running 8 tests
+test fbm_edges_bit_exact_for_every_octave_count ... ok
+test interior_period_shift_within_epsilon ... ok
+test determinism_same_seed_identical_different_seed_differs ... ok
+test sample_uv_wraps_at_tile_edges_bit_exact ... ok
+test seed_plumbing_deterministic ... ok
+test value_noise_edges_bit_exact ... ok
+test worley_edges_bit_exact ... ok
+test output_ranges_hold_on_dense_grid ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/prop_coverage_gate.rs (target/debug/deps/prop_coverage_gate-6a6ca17508427de5)
+
+running 11 tests
+test cylinder_footprint_is_round ... ok
+test blob_is_irregular_not_a_revolution ... ok
+test lathe_front_matches_back_and_sides_follow_profile ... ok
+test egg_sack_side_profile_is_rounded_not_rectangular ... ok
+test panel_slab_is_thin_and_front_verbatim ... ok
+test full_furniture_coverage ... ok
+test plan_slab_is_low_and_top_is_the_sprite ... ok
+test coverage_total_is_exact ... ok
+test seamless_solid_front_verbatim_back_closed ... ok
+test seamless_top_is_one_fitted_material ... ok
+test pre_drive_models_unchanged has been running for over 60 seconds
+test pre_drive_models_unchanged ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 158.39s
+
+     Running tests/props_gate.rs (target/debug/deps/props_gate-737cfd71f2bc5e2d)
+
+running 9 tests
+test stage_g_counter_back_is_two_panels ... ok
+test stage_g_minimum_depth ... ok
+test stage_g_construction_profiles ... ok
+test stage_g_solid_model_albedo_only ... ok
+test stage_g_locker_segments_via_override ... ok
+test stage_g_no_black_inferred_cells ... ok
+test stage_g_solid_model_inferred_faces ... ok
+test stage_g_props_segment_and_project_exactly ... ok
+test stage_g_unsegmentable_sprites_return_none ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.78s
+
+     Running tests/puddle_gate.rs (target/debug/deps/puddle_gate-5a0edcbadf722ca4)
+
+running 2 tests
+test puddle_without_underlay_still_models ... ok
+test puddle_is_flat_water_surface_on_its_bg_ground ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.78s
+
+     Running tests/stage_b_gate.rs (target/debug/deps/stage_b_gate-0aeec5b4d5efab32)
+
+running 2 tests
+test stage_b_fixture_classifications ... ok
+test stage_b_determinism_fixture_audit ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.10s
+
+     Running tests/stage_c_gate.rs (target/debug/deps/stage_c_gate-4b73519f36deb724)
+
+running 1 test
+test stage_c_recipes_meet_plan_metrics ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.92s
+
+     Running tests/stage_d_gate.rs (target/debug/deps/stage_d_gate-61eaa38ed753652a)
+
+running 2 tests
+test height_blend_reference_behavior ... ok
+test stage_d_quilted_and_macro_meet_targets ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.52s
+
+     Running tests/stage_e_gate.rs (target/debug/deps/stage_e_gate-8dde807ef96ef45d)
+
+running 3 tests
+test shore_waterlines_curve_and_stay_deterministic ... ok
+test pond_mosaic_water_region_is_roundish ... ok
+test stage_e_recipes_meet_plan_metrics ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.62s
+
+     Running tests/stage_f2_caps_gate.rs (target/debug/deps/stage_f2_caps_gate-20e66d703e9a3530)
+
+running 2 tests
+test fixture_only_wall_top_changes ... ok
+test wall_caps_are_generated_palette_true_and_tileable ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.91s
+
+     Running tests/terrain_coverage_gate.rs (target/debug/deps/terrain_coverage_gate-45d451d96e8ecd5a)
+
+running 2 tests
+test bamboo_dead_is_dense_and_live_is_unchanged ... ok
+test terrain_coverage ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.54s
+
+     Running tests/vehicle_color_gate.rs (target/debug/deps/vehicle_color_gate-7d0ada49655c129a)
+
+running 6 tests
+test glass_and_wheel_bypass_the_tables ... ok
+test chromatic_parts_keep_their_colour ... ok
+test panel_sides_use_the_unified_side_paint ... ok
+test panel_tops_unify_onto_the_vehicle_paint ... ok
+test vehicle_paint_is_the_median_achromatic_dominant ... ok
+test underbody_reads_as_shadow ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/vehicle_s4_gate.rs (target/debug/deps/vehicle_s4_gate-0e1948c9df14d409)
+
+running 2 tests
+test thin_vehicle_parts_stay_in_the_centre_band ... ok
+test bed_interior_is_floor_rims_are_walls ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/vehicle_tube_gate.rs (target/debug/deps/vehicle_tube_gate-1a26c4f4fe5b133a)
+
+running 3 tests
+test chainstay_tube_fills_the_gap_column ... ok
+test top_tube_fills_the_high_midpoint ... ok
+test tubes_stay_in_the_centre_plane ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/views_gate.rs (target/debug/deps/views_gate-064c6224bf34fcbf)
+
+running 5 tests
+test tank_is_a_horizontal_cylinder ... ok
+test bed_back_is_all_frame_and_top_is_verbatim ... ok
+test slab_heights_follow_chamfer_rings ... ok
+test stand_models_carry_no_painted_shadow ... ok
+test view_pins_are_the_ground_truth ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.94s
+
+     Running tests/willow_gate.rs (target/debug/deps/willow_gate-aeadcbd0b50ed197)
+
+running 2 tests
+test willow_builder_direct_curtain_properties ... ok
+test willow_missing_path_builds_curtain_model ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.29s
+
+   Doc-tests voxelizer
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

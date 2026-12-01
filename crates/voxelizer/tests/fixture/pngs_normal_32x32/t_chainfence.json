@@ -1,0 +1,11 @@
+[
+  {
+    "id": "t_chainfence",
+    "fg": "t_chainfence_unconnected",
+    "multitile": true,
+    "additional_tiles": [
+      { "id": "edge", "fg": ["t_chainfence_edge_ns", "t_chainfence_edge_ew"], "bg": "t_pavement" }
+    ],
+    "bg": "t_pavement"
+  }
+]

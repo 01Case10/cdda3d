@@ -4,6 +4,7 @@
   "f_table": "table",
   "filler": "filler",
   "mon_tall": "tall_thing",
+  "t_chainfence": "t_chainfence_unconnected",
   "t_dirt": "dirt",
   "t_dirt_lookalike": "dirt",
   "t_door_c": "door",

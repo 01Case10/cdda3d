@@ -255,6 +255,50 @@ fn gate_5_6_alpha_handling() {
     assert_eq!(ftop.get_pixel(4, 0)[3], 0);
 }
 
+/// Fence-alpha regression: a see-through fence whose tileset
+/// entry carries an opaque bg (the ground the 2D tile stands
+/// on — the real Ultica t_chainfence declares bg t_pavement)
+/// must still export its alpha. Compositing the fence over
+/// its ground bakes the ground into every face, fills the
+/// mesh holes, and classifies the material opaque, so the
+/// coarse renderer draws a solid black-banded wall. The
+/// fixture entry mirrors the real t_chainfence (real sprites,
+/// copied verbatim) — before the fix its layers had zero
+/// transparent pixels and transparency "opaque".
+#[test]
+fn gate_fence_alpha_survives_bg() {
+    let out = tmpdir("fencealpha");
+    let (_, _, mats) = run_fixture(&out);
+    let cf = mat(&mats, "t_chainfence");
+    assert!(
+        cf.cutout && !cf.transparent,
+        "chainfence must be cutout, got transparency={}",
+        cf.transparency
+    );
+    let side = layer_img(&out, cf.side_layer);
+    let transparent = side.pixels().filter(|p| p[3] == 0).count();
+    assert!(
+        transparent > 100,
+        "chainfence side layer must keep its holes, got {transparent} transparent px"
+    );
+    // Composed with the tiling branch: subtile layers are the
+    // full fg variant list ([ns, ew] for edge). EVERY variant
+    // must keep its holes — the alpha rule applies per variant.
+    let edge = &cf.subtile_layers["edge"];
+    assert_eq!(edge.len(), 2, "edge must export both fg variants");
+    for (i, layer) in edge.iter().enumerate() {
+        let eside = layer_img(&out, *layer);
+        let etransparent = eside.pixels().filter(|p| p[3] == 0).count();
+        assert!(
+            etransparent > 100,
+            "chainfence edge variant {i} must keep its holes, got {etransparent} transparent px"
+        );
+    }
+    // Control: an opaque wall stays opaque.
+    let wall = mat(&mats, "t_wall");
+    assert!(!wall.cutout && !wall.transparent, "t_wall must stay opaque");
+}
+
 /// 5.7 Mipmaps: alpha-aware downsample, no bleeding, edge clamping.
 #[test]
 fn gate_5_7_mipmaps() {

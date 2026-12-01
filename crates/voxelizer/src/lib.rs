@@ -246,6 +246,63 @@ pub fn terrain_fg_image(ts: &Tileset, entry: &TileEntry) -> Option<RgbaImage> {
     Some(img)
 }
 
+/// The image a material's block faces are generated from.
+/// A wall-like entry (the `is_wall_like` set: walls, fences,
+/// benches, conduits — sprites that are SIDE elevations)
+/// whose fg is genuinely see-through — alpha holes in the
+/// cutout band `alpha_flags` recognises, over a substantial
+/// opaque body (a fence: posts and mesh, with the holes and
+/// the sky above the mesh line transparent) — is used
+/// ALONE: the entry's bg is the ground the 2D tile stands
+/// on (t_chainfence's bg is t_pavement), and compositing
+/// over it bakes that ground into every face, fills the
+/// holes, and leaves `analyze_alpha` nothing to classify,
+/// so the material exports opaque and the coarse renderer
+/// draws a solid wall. Every other entry keeps the
+/// fg-over-bg composite: wall-like entries whose fg is
+/// fully opaque are byte-identical either way (alpha-over
+/// with an opaque fg returns the fg verbatim); ground and
+/// floor entries keep the composite because their bg
+/// showing through a sparse fg IS the tile (grass blades
+/// over dirt, gate 5.3); and overlay entries — fg a small
+/// status icon, the object itself in bg, the same
+/// <64-opaque-pixel shape `terrain_fg_image` guards — keep
+/// the composite because their fg alone is not the object.
+pub fn face_entry_image(
+    ts: &Tileset,
+    entry: &TileEntry,
+    wall_like: bool,
+) -> Option<RgbaImage> {
+    face_entry_image_fg(ts, entry, wall_like, entry.fg.as_ref())
+}
+
+/// [`face_entry_image`] for one SPECIFIC fg ref instead of the
+/// entry's primary fg (composed tiling-P2 × fence-alpha merge):
+/// the multitile variant export walks each fg-list item in
+/// turn, and the alpha-preservation rule must apply per
+/// variant — a see-through variant (the chainfence edge
+/// drawings) is used alone, exactly as the primary fg would
+/// be, while opaque variants keep the fg-over-bg composite
+/// (byte-identical either way).
+pub fn face_entry_image_fg(
+    ts: &Tileset,
+    entry: &TileEntry,
+    wall_like: bool,
+    fg_ref: Option<&tileset::SpriteRef>,
+) -> Option<RgbaImage> {
+    if wall_like {
+        let fg = fg_ref.and_then(|r| load_sprite_image(ts, entry, r));
+        if let Some(f) = fg {
+            let a = analyze_alpha(&f);
+            let opaque = f.pixels().filter(|px| px[3] >= 128).count();
+            if opaque >= 64 && a.has_holes && a.transparent_fraction > 0.02 {
+                return Some(f);
+            }
+        }
+    }
+    composite_entry_fg(ts, entry, fg_ref)
+}
+
 /// Composite an entry's fg over its bg (either may be absent).
 pub fn composite_entry(ts: &Tileset, entry: &TileEntry) -> Option<RgbaImage> {
     composite_entry_fg(ts, entry, entry.fg.as_ref())
@@ -441,6 +498,46 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
         // only reaches the generic filler has no real material, so it
         // gets the placeholder + a missing.log line (plan §8 fallback).
         if res.stage == Stage::Missing || res.stage == Stage::Filler {
+            // Sprite-independent registry (2026-11-30):
+            // a tiny set of terrain ids has NO tileset
+            // entry in any tileset (the willows in
+            // UltiCa) but a dedicated builder keyed by id
+            // (props::sprite_independent_terrain). Consult
+            // it BEFORE the placeholder: without this hook
+            // the `continue` below skips all model
+            // generation, so extra_ids alone could only
+            // ever give these ids placeholder materials.
+            // Any id not in the registry falls through to
+            // the placeholder path byte-identically.
+            if let Some((model, kind, (top_img, side_img, bottom_img))) =
+                crate::props::sprite_independent_terrain(id)
+            {
+                let top = push_layer(&mut layers, top_img);
+                let side = push_layer(&mut layers, side_img);
+                let bottom = push_layer(&mut layers, bottom_img);
+                materials.push(MaterialOut {
+                    id: id.clone(),
+                    resolved_id: id.clone(),
+                    resolution: "sprite_independent".into(),
+                    material_index: mat_idx,
+                    top_layer: top,
+                    side_layer: side,
+                    bottom_layer: bottom,
+                    sprite_layer: top,
+                    height_voxels: 1,
+                    transparency: "opaque".into(),
+                    cutout: false,
+                    transparent: false,
+                    tint: [255, 255, 255],
+                    sub_model: None,
+                    multitile: false,
+                    subtile_layers: BTreeMap::new(),
+                });
+                if cfg.emit_v2 {
+                    models.push((mat_idx, model, Some(kind), None));
+                }
+                continue;
+            }
             let note = format!("{id}\tmissing after exact/variant/season/looks_like (filler-only)");
             missing_lines.push(note.clone());
             report.missing.push((id.clone(), note));
@@ -469,8 +566,15 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
             continue;
         }
         let entry = res.entry.unwrap().clone();
+        let wall_like = is_wall_like(id, &entry);
         let sprite = composite_entry(ts, &entry);
-        let (sprite_top, alpha) = match &sprite {
+        // Faces come from the face image (see-through
+        // wall-like fg alone, everything else the composite);
+        // `sprite` stays the composite for colour sampling
+        // (palettes, macros, shores), where the bg is real
+        // content.
+        let face = face_entry_image(ts, &entry, wall_like);
+        let (sprite_top, alpha) = match &face {
             Some(img) => {
                 let t = make_top_face(img, ts, &entry, tile);
                 let a = analyze_alpha(&t);
@@ -481,7 +585,6 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
                 analyze_alpha(&placeholder_image(tile)),
             ),
         };
-        let wall_like = is_wall_like(id, &entry);
         let is_furniture = id.starts_with("f_");
         // Side: wall sides stay the sprite verbatim (its trim band
         // sits at the wall's top and its baseboard at its bottom —
@@ -525,7 +628,7 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
             }
         } else if entry.multitile && !wall_like && !is_furniture {
             match entry.additional_tiles.get("center").and_then(|sub| {
-                composite_entry(ts, sub).map(|img| make_top_face(&img, ts, sub, tile))
+                face_entry_image(ts, sub, wall_like).map(|img| make_top_face(&img, ts, sub, tile))
             }) {
                 Some(t) => {
                     let a = analyze_alpha(&t);
@@ -578,14 +681,16 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
                 match &sub.fg {
                     Some(fg) => {
                         for variant in fg.variants() {
-                            if let Some(img) = composite_entry_fg(ts, sub, Some(&variant)) {
+                            if let Some(img) =
+                                face_entry_image_fg(ts, sub, wall_like, Some(&variant))
+                            {
                                 let t = make_top_face(&img, ts, sub, tile);
                                 variant_layers.push(push_layer(&mut layers, t));
                             }
                         }
                     }
                     None => {
-                        if let Some(img) = composite_entry(ts, sub) {
+                        if let Some(img) = face_entry_image(ts, sub, wall_like) {
                             let t = make_top_face(&img, ts, sub, tile);
                             variant_layers.push(push_layer(&mut layers, t));
                         }
