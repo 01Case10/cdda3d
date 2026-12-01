@@ -60,6 +60,49 @@ future tileset pin ships real art for one of these ids, the
 base run gains the entry, the id leaves the fallback census,
 and the generator refuses to emit it (asserted in generate.py).
 
+## Texture rows
+
+Established in batch 5 (plants & flora) for the entity
+table's `Texture` rows — the ground-hugging patches (algae,
+dandelion, sea lettuce, …) — and the mechanism the terrain
+batches reuse (53 texture rows in the programme). A texture
+row's builder lives in `models.py`'s `TEXTURE_BUILDERS` and
+returns `(pixels, base)`: a 32×32 grid of RGB rows (the
+tileable top texture, `[z][x]`) plus the substrate RGB the
+patch lies on. Textures are authored tileable by
+construction — periodic-lattice value noise (periods
+dividing 32) and a toroidal painter for motifs — and are
+QA'd with a 3×3 tiled proof.
+
+`generate.py` emits a texture row as ONE material entry
+carrying BOTH render paths, marked `"generated": true`
+like every generated entry:
+
+- **Layers (coarse path):** `top_layer` = the authored
+  texture itself; `bottom_layer` = the texture darkened
+  ×0.55 (the projection convention); `side_layer` = a
+  substrate strip (texture-mean surface tone along the top
+  rows shading down into the darkened substrate, the way
+  grass-over-dirt reads on a block face); `sprite_layer`
+  = the top layer.
+- **Model (fine path):** the `models` entry is a 2-voxel
+  **ground slab** spanning the tile (`build_texture_slab`
+  in models.py): y=1 reproduces the texture pixel-for-pixel
+  as voxel colours, y=0 is the texture darkened toward the
+  substrate, visible only as the slab's thin edge. It has
+  no `kind` field, so it loads as `Standing` and
+  `prop_scene_for_wire` seats it like any furniture prop.
+
+The slab is what makes the marker honest: the gate counts
+a def as generated-resolved only when its own marked entry
+carries a model (`every_terrain_furniture_def_resolves`),
+and a layers-only entry would seat nothing on the fine
+path. A texture-row def therefore counts as generated only
+because it genuinely renders on both paths — the manifest
+records these entries with `"asset": "Texture"` and a
+`"mechanism"` note so they stay distinguishable from the
+3D-model entries.
+
 ## Landing a batch
 
 1. Add builders to `models.py` for the batch's ids, authored

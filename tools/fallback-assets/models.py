@@ -1895,6 +1895,819 @@ def build_vitrified_water_heater():
             b.set(21 + dx, 1, 20 + dz, SAND_BLACK)
     return b.build()
 
+# ---------------------------------------------------------------- batch 5
+# Plants & flora. Two asset kinds:
+#  * "3D model" rows -> voxel builders below (BUILDERS entries).
+#  * "Texture" rows -> TEXTURE_BUILDERS: each returns
+#    (pixels, base) where pixels is a 32x32 grid of RGB rows
+#    ([z][x], the tileable top texture) and base is the
+#    substrate RGB the patch lies on. generate.py turns that
+#    into texture layers + a ground-slab model whose top
+#    reproduces the texture (see README, "Texture rows").
+# Organic forms throughout: stems and leaves always carry a
+# real cross-section (never 1-voxel-wide vertical cutouts) —
+# Joey's no-flat-sides rule, plants especially.
+
+import math as _math
+import random as _random
+
+
+def _lerp3(c0, c1, t):
+    return tuple(int(round(a + (b - a) * t)) for a, b in zip(c0, c1))
+
+
+def _shade3(c, f):
+    return tuple(max(0, min(255, int(round(v * f)))) for v in c)
+
+
+def _pnoise(x, z, period, seed):
+    """Tileable value noise: lattice of the given period over
+    the 32-grid (period must divide 32), smooth-interpolated.
+    Periodic by construction, so textures wrap seamlessly.
+    Period 32 gives per-pixel hash speckle."""
+    def lat(ix, iz):
+        h = ((ix % period) * 374761393 + (iz % period) * 668265263
+             + seed * 974634)
+        h = (h ^ (h >> 13)) * 1274126177
+        return ((h ^ (h >> 16)) & 0xFFFF) / 65535.0
+    fx = x * period / 32.0
+    fz = z * period / 32.0
+    ix, iz = int(fx), int(fz)
+    tx, tz = fx - ix, fz - iz
+    sx = tx * tx * (3 - 2 * tx)
+    sz = tz * tz * (3 - 2 * tz)
+    v00, v10 = lat(ix, iz), lat(ix + 1, iz)
+    v01, v11 = lat(ix, iz + 1), lat(ix + 1, iz + 1)
+    return (v00 * (1 - sx) + v10 * sx) * (1 - sz) \
+        + (v01 * (1 - sx) + v11 * sx) * sz
+
+
+def _fbm(x, z, seed, periods=(4, 8, 16)):
+    v, amp = 0.0, 0.55
+    for i, p in enumerate(periods):
+        v += amp * _pnoise(x, z, p, seed + i * 131)
+        amp *= 0.55
+    return v  # ~0..1
+
+
+class _TPaint:
+    """Toroidal texture painter: writes wrap modulo 32, so
+    motifs drawn across an edge tile seamlessly."""
+    def __init__(self):
+        self.px = [[(0, 0, 0)] * 32 for _ in range(32)]
+
+    def set(self, x, z, c):
+        self.px[z % 32][x % 32] = c
+
+    def fill(self, fn):
+        for z in range(32):
+            for x in range(32):
+                self.px[z][x] = fn(x, z)
+
+    def disc(self, cx, cz, r, c):
+        rr = int(r) + 1
+        for dz in range(-rr, rr + 1):
+            for dx in range(-rr, rr + 1):
+                if dx * dx + dz * dz <= r * r:
+                    self.set(cx + dx, cz + dz, c)
+
+    def rows(self):
+        return self.px
+
+
+def _field(c0, c1, seed, speckle=None, speckle_amt=0.0):
+    """A noise-lerped ground field as a _TPaint."""
+    p = _TPaint()
+
+    def fn(x, z):
+        n = _fbm(x, z, seed)
+        c = _lerp3(c0, c1, max(0.0, min(1.0, n * 1.45 - 0.18)))
+        if speckle is not None:
+            s = _pnoise(x, z, 32, seed + 7)
+            c = _lerp3(c, speckle, speckle_amt * s)
+        return c
+    p.fill(fn)
+    return p
+
+
+# --- texture rows -------------------------------------------------
+
+def tex_algae_green():
+    # "A flat patch of green algae: a low mat of grassy green
+    # seaweed fronds over wet ground, fine leafy strands in
+    # mixed shades of green."
+    base = (26, 40, 26)
+    p = _field((22, 60, 28), (58, 116, 46), 5101,
+               speckle=(104, 158, 62), speckle_amt=0.5)
+    rng = _random.Random(5101)
+    for _ in range(90):  # bright strand tips + wet sheen dots
+        x, z = rng.randrange(32), rng.randrange(32)
+        if rng.random() < 0.6:
+            p.set(x, z, (128, 178, 78))
+        else:
+            p.set(x, z, (13, 36, 22))
+    return p.rows(), base
+
+
+def tex_algae_red():
+    # "A flat patch of red algae: reddish marine plants with
+    # rubbery little fronds over an intertidal surface, rusty
+    # red and burgundy, wet and slightly glossy."
+    base = (44, 34, 28)
+    p = _TPaint()
+
+    def fn(x, z):
+        m = _fbm(x, z, 5102)
+        if m > 0.36:  # frond mat
+            c = _lerp3((116, 38, 32), (172, 76, 52),
+                       _pnoise(x, z, 8, 5112))
+            if _pnoise(x, z, 32, 5122) > 0.93:
+                c = (206, 122, 96)  # glossy highlight
+            return c
+        c = _lerp3((54, 42, 34), (80, 64, 50), _fbm(x, z, 5132))
+        if _pnoise(x, z, 32, 5142) > 0.93:
+            c = (110, 96, 80)  # wet rock sheen
+        return c
+    p.fill(fn)
+    return p.rows(), base
+
+
+def tex_bladderwrack():
+    # "Leafy olive-green fronds over a wet shore, studded with
+    # small round air bladders like tiny paired balloons along
+    # the frond midribs. Rubbery and flat-lying."
+    base = (50, 46, 36)
+    p = _TPaint()
+
+    def fn(x, z):
+        m = _fbm(x, z, 5103)
+        if m > 0.33:
+            return _lerp3((88, 96, 38), (126, 134, 60),
+                          _pnoise(x, z, 8, 5113))
+        return _lerp3((56, 52, 40), (78, 72, 56), _fbm(x, z, 5133))
+    p.fill(fn)
+    rng = _random.Random(5103)
+    for _ in range(34):  # paired air bladders along the fronds
+        x, z = rng.randrange(32), rng.randrange(32)
+        for (dx, dz) in ((0, 0), (3, 1)):
+            p.disc(x + dx, z + dz, 1.3, (150, 144, 74))
+            p.set(x + dx, z + dz, (186, 180, 104))
+    return p.rows(), base
+
+
+def tex_dandelion():
+    # "Low green rosettes of jagged leaves at ground level
+    # dotted with bright yellow composite flowers, a few gone
+    # to fluffy gray seed heads. Nothing above ankle height."
+    base = (70, 62, 38)
+    p = _field((62, 56, 34), (88, 98, 46), 5104,
+               speckle=(52, 96, 40), speckle_amt=0.45)
+    rng = _random.Random(5104)
+    for _ in range(13):  # leaf rosettes: jagged star of blades
+        cx, cz = rng.randrange(32), rng.randrange(32)
+        for k in range(7):
+            a = k * 2 * _math.pi / 7 + rng.uniform(-0.2, 0.2)
+            for i in (1, 2, 3):
+                tone = (58, 118, 44) if i < 3 else (84, 148, 54)
+                p.set(cx + round(_math.cos(a) * i),
+                      cz + round(_math.sin(a) * i), tone)
+        p.disc(cx, cz, 1, (44, 96, 36))
+    for _ in range(8):  # yellow composite flowers
+        cx, cz = rng.randrange(32), rng.randrange(32)
+        p.disc(cx, cz, 1.4, (242, 206, 42))
+        p.set(cx, cz, (252, 234, 116))
+    for _ in range(3):  # gray seed heads
+        cx, cz = rng.randrange(32), rng.randrange(32)
+        p.disc(cx, cz, 1.4, (198, 198, 190))
+        p.set(cx + 1, cz, (226, 226, 218))
+    return p.rows(), base
+
+
+def tex_flower_marloss():
+    # "Low fungal-taken flowers at ground level, mostly
+    # ordinary blooms except for their brilliant cyan bulbs,
+    # vivid blue-green against the soil."
+    base = (56, 48, 38)
+    p = _TPaint()
+
+    def fn(x, z):
+        m = _fbm(x, z, 5105)
+        if m > 0.5:
+            return _lerp3((64, 98, 48), (92, 128, 60),
+                          _pnoise(x, z, 8, 5115))
+        return _lerp3((52, 44, 34), (74, 64, 48), _fbm(x, z, 5135))
+    p.fill(fn)
+    rng = _random.Random(5105)
+    for _ in range(11):  # blooms: muted petals, cyan bulb heart
+        cx, cz = rng.randrange(32), rng.randrange(32)
+        p.disc(cx, cz, 2.2, (204, 184, 184))
+        p.disc(cx, cz, 1.5, (36, 214, 228))
+        p.set(cx, cz, (158, 250, 252))
+    return p.rows(), base
+
+
+def tex_mustard():
+    # "Low ground-hugging plants with small bright yellow
+    # four-petaled flowers scattered over green foliage — a
+    # sprinkle of yellow over green."
+    base = (54, 92, 38)
+    p = _field((56, 102, 40), (90, 140, 56), 5106,
+               speckle=(44, 84, 32), speckle_amt=0.4)
+    rng = _random.Random(5106)
+    for _ in range(42):  # four-petaled flowers: plus of petals
+        cx, cz = rng.randrange(32), rng.randrange(32)
+        for (dx, dz) in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            p.set(cx + dx, cz + dz, (244, 206, 44))
+        p.set(cx, cz, (252, 226, 92))
+    return p.rows(), base
+
+
+def tex_mutant_tree_sprout():
+    # "A tiny green sprout that has just begun to grow, barely
+    # more than a pair of small leaves breaking the soil
+    # surface. Essentially flat, easy to miss."
+    base = (86, 68, 44)
+    p = _TPaint()
+
+    def fn(x, z):
+        c = _lerp3((88, 70, 46), (112, 90, 58), _fbm(x, z, 5107))
+        if z % 8 < 2:  # tilled furrow shading
+            c = _shade3(c, 0.78)
+        return c
+    p.fill(fn)
+    rng = _random.Random(5107)
+    for _ in range(4):  # sparse weed flecks, barely emerged
+        p.set(rng.randrange(32), rng.randrange(32), (108, 166, 78))
+    # THE sprout, centred: stem + two first leaves.
+    p.set(16, 15, (96, 148, 68))
+    p.set(16, 16, (104, 158, 74))
+    for (dx, dz) in ((-2, -1), (-1, -1), (-1, 0), (-2, 0), (0, -1)):
+        p.set(16 + dx, 16 + dz, (122, 194, 90))
+    for (dx, dz) in ((2, -1), (1, -1), (1, 0), (2, 0), (0, 0)):
+        p.set(16 + dx, 16 + dz, (134, 204, 98))
+    p.set(14, 14, (152, 216, 112))
+    p.set(18, 14, (152, 216, 112))
+    return p.rows(), base
+
+
+def tex_nm_nether_lichen():
+    # "A surface covering of orange flowering lichen spread
+    # over yellow ichor: a crusty, rough mat of green-orange
+    # growth dotted with small flowers, hugging the liquid."
+    base = (178, 148, 34)
+    p = _TPaint()
+
+    def fn(x, z):
+        m = _fbm(x, z, 5108)
+        if m > 0.46:  # crusty lichen mat
+            c = _lerp3((104, 136, 50), (224, 126, 34),
+                       _pnoise(x, z, 8, 5118))
+            j = _pnoise(x, z, 32, 5128)
+            return _shade3(c, 0.88 + 0.24 * j)
+        c = _lerp3((186, 156, 36), (220, 188, 66), _fbm(x, z, 5138))
+        if _pnoise(x, z, 32, 5148) > 0.94:
+            c = (242, 216, 124)  # ichor gloss
+        return c
+    p.fill(fn)
+    rng = _random.Random(5108)
+    for _ in range(30):  # tiny flowers on the crust
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.set(x, z, (250, 240, 208) if rng.random() < 0.5
+              else (255, 172, 62))
+    return p.rows(), base
+
+
+def tex_sea_lettuce():
+    # "Leafy green algae in small bright-green ruffled sheets
+    # over rocks and shallows, thin and leafy like lettuce."
+    base = (84, 92, 78)
+    p = _TPaint()
+
+    def fn(x, z):
+        m = _fbm(x, z, 5109)
+        if m > 0.43:  # lettuce sheets
+            c = _lerp3((108, 178, 60), (152, 216, 96),
+                       _pnoise(x, z, 8, 5119))
+            if 0.43 < m < 0.50:  # ruffled pale rim
+                c = (172, 232, 122)
+            if _pnoise(x, z, 32, 5129) > 0.9:
+                c = (82, 148, 48)  # fold shadow speckle
+            return c
+        return _lerp3((78, 86, 72), (104, 112, 96), _fbm(x, z, 5139))
+    p.fill(fn)
+    return p.rows(), base
+
+
+def build_texture_slab(pixels, base):
+    """The fine-path half of a Texture asset: a 2-voxel
+    ground slab spanning the tile. y=1 reproduces the
+    texture pixel-for-pixel; y=0 is the texture darkened
+    toward the substrate colour (visible only as the
+    slab's thin edge). Seats via prop_scene_for_wire like
+    any furniture model, so the gate's model requirement
+    is met by a model that genuinely renders."""
+    b = Builder(2)
+    for z in range(32):
+        for x in range(32):
+            c = pixels[z][x]
+            b.set(x, 1, z, c)
+            b.set(x, 0, z, _lerp3(_shade3(c, 0.5), base, 0.45))
+    return b.build()
+
+
+TEXTURE_BUILDERS = {
+    "f_algae_green": (5, tex_algae_green),
+    "f_algae_red": (5, tex_algae_red),
+    "f_bladderwrack": (5, tex_bladderwrack),
+    "f_dandelion": (5, tex_dandelion),
+    "f_flower_marloss": (5, tex_flower_marloss),
+    "f_mustard": (5, tex_mustard),
+    "f_mutant_tree_sprout": (5, tex_mutant_tree_sprout),
+    "f_nm_nether_lichen": (5, tex_nm_nether_lichen),
+    "f_sea_lettuce": (5, tex_sea_lettuce),
+}
+
+# --- model rows: shared plant helpers ------------------------------
+
+def _doff(r2):
+    """Disc offsets with dx*dx + dz*dz <= r2."""
+    r = int(r2 ** 0.5) + 1
+    return [(dx, dz) for dz in range(-r, r + 1)
+            for dx in range(-r, r + 1) if dx * dx + dz * dz <= r2]
+
+
+def _col(b, cx, cz, y0, y1, r2, color):
+    """Vertical column with a disc cross-section."""
+    for (dx, dz) in _doff(r2):
+        for y in range(y0, y1 + 1):
+            b.set(cx + dx, y, cz + dz, color)
+
+
+def _lean_col(b, x, z, y0, y1, lx, lz, r2, color_fn):
+    """Column leaning (lx, lz) voxels over its full height."""
+    span = max(1, y1 - y0)
+    for y in range(y0, y1 + 1):
+        t = (y - y0) / span
+        cx, cz = x + round(lx * t), z + round(lz * t)
+        for (dx, dz) in _doff(r2):
+            b.set(cx + dx, y, cz + dz, color_fn(y))
+
+
+def _leaf_paddle(b, x, y, z, dx, dz, length, width, color, dip=1):
+    """A leaf: a real paddle of voxels extending from
+    (x, y, z) toward (dx, dz) (unit steps), width tapering
+    to the tip, tip dipping by `dip`. The midrib row sits
+    one voxel proud underneath at the base half."""
+    for i in range(length + 1):
+        cx, cz = x + round(dx * i), z + round(dz * i)
+        cy = y - (dip if i == length else 0)
+        w = width if i < length - 1 else max(0, width - 1)
+        for ox in range(-w, w + 1):
+            for oz in range(-w, w + 1):
+                if abs(ox) + abs(oz) <= w:
+                    b.set(cx + ox, cy, cz + oz, color)
+        if i < length // 2:  # midrib under the base half
+            b.set(cx, cy - 1, cz, _shade3(color, 0.8))
+
+
+def _fblob(b, cx, cy, cz, rx, ry, rz, tones, seed):
+    """An organic foliage blob: jittered ellipsoid."""
+    rng = _random.Random(seed)
+    for y in range(cy - ry, cy + ry + 1):
+        for z in range(cz - rz, cz + rz + 1):
+            for x in range(cx - rx, cx + rx + 1):
+                d = (((x - cx) / max(rx, 1)) ** 2
+                     + ((y - cy) / max(ry, 1)) ** 2
+                     + ((z - cz) / max(rz, 1)) ** 2)
+                if d <= 1.0 and rng.random() > 0.16:
+                    b.set(x, y, z, tones[rng.randrange(len(tones))])
+
+
+def _branch(b, x, y, z, dx, dy, dz, length, r2, color):
+    """A stepped diagonal branch (26-connected throughout)."""
+    for i in range(length + 1):
+        cx = x + round(dx * i)
+        cy = y + round(dy * i)
+        cz = z + round(dz * i)
+        for (ox, oz) in _doff(r2 if i < length - 1 else max(0, r2 - 1)):
+            b.set(cx + ox, cy, cz + oz, color)
+
+
+# --- model rows -----------------------------------------------------
+
+def build_cattails():
+    # "Tall upright green stalks, each topped with the
+    # distinctive brown, hot-dog-shaped seed head, with long
+    # flat strap-like leaves arching between them."
+    b = Builder(32)
+    rng = _random.Random(5201)
+    STEM, STEM_D = (62, 108, 42), (47, 86, 33)
+    HEAD, HEAD_D = (114, 75, 37), (94, 60, 27)
+    TIP = (180, 152, 98)
+    LEAF, LEAF_D = (76, 126, 51), (57, 100, 39)
+    spots = [(9, 10), (15, 8), (21, 11), (11, 17), (18, 18),
+             (24, 17), (14, 24), (20, 25), (8, 22)]
+    for (x, z) in spots:
+        h = rng.randint(21, 26)
+        for s in (-1, 1):  # strap leaves: 2-wide ribbons leaning out
+            lh = h - rng.randint(7, 12)
+            for y in range(lh):
+                lx = x + s * (y // 5)
+                tone = LEAF if y % 3 else LEAF_D
+                b.set(lx, y, z, tone)
+                b.set(lx, y, z + s * (y // 8), tone)
+        _col(b, x, z, 0, h, 1,
+             STEM if rng.random() < 0.5 else STEM_D)
+        for y in range(0, h + 1):  # re-tone the stem in bands
+            for (dx, dz) in _doff(1):
+                b.set(x + dx, y, z + dz, STEM if y % 4 else STEM_D)
+        top = h + 8
+        for y in range(h - 1, top):  # hot-dog head, tapered ends
+            r2 = 1 if y in (h - 1, top - 1) else 2
+            for (dx, dz) in _doff(r2):
+                b.set(x + dx, y, z + dz, HEAD if y % 3 else HEAD_D)
+        b.set(x, top, z, TIP)
+        b.set(x, top + 1, z, TIP)
+    return b.build()
+
+
+def _sunflower_like(head_r, petal_len, stalk_h, seed, leaf_tone,
+                    petal_tone, centre_tones):
+    """Shared former for f_sunflower / f_jerusalem_artichoke:
+    sturdy stalk, rough leaves, a faced flower head (+z)."""
+    b = Builder(stalk_h + head_r + 6)
+    rng = _random.Random(seed)
+    cx, cz = 15, 13
+    STEM = (56, 102, 40)
+    for y in range(stalk_h + 3):  # stalk bends toward the head
+        zc = cz + (3 if y > stalk_h - 3 else 0)
+        for (dx, dz) in _doff(2):
+            b.set(cx + dx, y, zc + dz, STEM if y % 3 else (46, 86, 33))
+    for (ly, dx, dz) in ((8, -1, 0), (13, 1, 0), (18, 0, 1),
+                         (stalk_h - 6, -1, 1)):
+        _leaf_paddle(b, cx, ly, cz + 1, dx, dz, 6, 1, leaf_tone)
+    hy, hz = stalk_h + head_r + 1, cz + 4
+    # sepals: green disc behind the head
+    for dx in range(-head_r, head_r + 1):
+        for dy in range(-head_r, head_r + 1):
+            if dx * dx + dy * dy <= head_r * head_r:
+                b.set(cx + dx, hy + dy, hz - 1, (66, 112, 42))
+    # petals: rays in the head plane, 2 voxels thick
+    for k in range(16):
+        a = k * 2 * _math.pi / 16
+        for i in range(head_r, head_r + petal_len):
+            px = cx + round(_math.cos(a) * i)
+            py = hy + round(_math.sin(a) * i)
+            b.set(px, py, hz, petal_tone)
+            b.set(px, py, hz + 1, petal_tone)
+    # seed centre: speckled dark disc, 2 thick
+    for dx in range(-head_r, head_r + 1):
+        for dy in range(-head_r, head_r + 1):
+            if dx * dx + dy * dy <= head_r * head_r:
+                tone = centre_tones[(dx * 7 + dy * 13) % len(centre_tones)]
+                b.set(cx + dx, hy + dy, hz, tone)
+                b.set(cx + dx, hy + dy, hz + 1, _shade3(tone, 0.9))
+    return b.build()
+
+
+def build_sunflower():
+    # "A tall sturdy green stalk well above waist height,
+    # broad rough leaves, a huge flower head: bright yellow
+    # petals around a large dark brown centre full of seeds."
+    return _sunflower_like(4, 4, 25, 5202, (72, 128, 46),
+                           (246, 198, 34),
+                           [(94, 64, 30), (110, 78, 38), (78, 52, 24)])
+
+
+def build_jerusalem_artichoke():
+    # "Much like a sunflower: sturdy stalk well above waist
+    # height, rough leaves, a yellow sunflower-like head
+    # (smaller than a true sunflower's)."
+    return _sunflower_like(3, 3, 21, 5203, (66, 118, 44),
+                           (240, 200, 58),
+                           [(120, 84, 34), (104, 70, 28)])
+
+
+def build_brambles():
+    # "A dense tangle of roots and thorny stems woven into an
+    # impassable barrier, brown woody strands twisting over
+    # each other with no gaps big enough to squeeze through."
+    b = Builder(20)
+    rng = _random.Random(5204)
+    tones = [(96, 72, 44), (78, 58, 34), (112, 86, 52), (64, 48, 28)]
+    for i in range(30):  # arcs woven over the mass
+        cx, cz = rng.uniform(10, 22), rng.uniform(10, 22)
+        ang = rng.uniform(0, _math.pi)
+        dx, dz = _math.cos(ang), _math.sin(ang)
+        span = rng.uniform(11, 16)
+        peak = rng.uniform(9, 17)
+        tone = tones[i % len(tones)]
+        steps = 52
+        prev_py = 0
+        for s in range(steps + 1):
+            t = s / steps
+            px = cx + dx * (t - 0.5) * span
+            pz = cz + dz * (t - 0.5) * span
+            py = int(_math.sin(t * _math.pi) * peak)
+            # fill the vertical run from the previous step so
+            # steep arc sections stay 26-connected
+            for yy in range(min(py, prev_py), max(py, prev_py) + 1):
+                for (ox, oz) in ((0, 0), (1, 0), (0, 1)):
+                    b.set(round(px) + ox, yy, round(pz) + oz, tone)
+            prev_py = py
+            if s % 7 == 3:  # thorn, diagonally seated on the stem
+                b.set(round(px) + 1, py + 1, round(pz),
+                      (174, 154, 120))
+    for _ in range(9):  # root posts tying the tangle to ground
+        x, z = rng.randrange(6, 26), rng.randrange(6, 26)
+        _col(b, x, z, 0, rng.randint(4, 7), 1, tones[rng.randrange(4)])
+    return b.build()
+
+
+def build_japanese_knotweed():
+    # "A bushy thicket of tall bamboo-like stems, hollow and
+    # jointed, green and brown, with broad heart-shaped
+    # leaves; stems grow densely from the base."
+    b = Builder(30)
+    rng = _random.Random(5205)
+    STEM, STEM_D, NODE = (88, 128, 52), (74, 112, 44), (116, 100, 56)
+    LEAF, LEAF_D = (64, 136, 52), (50, 112, 42)
+    bases = [(16, 16), (12, 13), (20, 13), (13, 20), (19, 20),
+             (16, 11), (11, 16), (21, 17)]
+    for (x, z) in bases:
+        h = rng.randint(19, 26)
+        lx, lz = (x - 16) // 3, (z - 16) // 3
+        span = max(1, h)
+        for y in range(h + 1):
+            t = y / span
+            cx, cz = x + round(lx * t), z + round(lz * t)
+            if y % 4 == 3:  # jointed node ring, browner + wider
+                for (dx, dz) in _doff(2):
+                    b.set(cx + dx, y, cz + dz, NODE)
+            else:
+                for (dx, dz) in _doff(1):
+                    b.set(cx + dx, y, cz + dz,
+                          STEM if y % 2 else STEM_D)
+            if y >= 9 and y % 4 == 1:  # heart leaf at the node
+                d = rng.choice([(1, 0), (-1, 0), (0, 1), (0, -1)])
+                _leaf_paddle(b, cx, y, cz, d[0], d[1], 4, 2,
+                             LEAF if rng.random() < 0.6 else LEAF_D)
+    return b.build()
+
+
+def build_kelp_sugar():
+    # "A single long, leaflike brown blade of kelp rising
+    # from the water, rippled along its edges like a ribbon,
+    # more than twice a man's height; smooth, leathery,
+    # olive-brown." The blade TWISTS slowly as it rises, so
+    # it presents its broad face at some height from every
+    # viewing angle — a flat untwisted ribbon reads as a
+    # stick from half the compass.
+    b = Builder(64)
+    BODY, RIB, EDGE = (104, 88, 40), (130, 112, 56), (84, 68, 30)
+    ROCK = (62, 52, 38)
+    for y in range(3):  # holdfast: rocky root mass at the base
+        r = 4 - y
+        for (dx, dz) in _doff(r * r):
+            b.set(16 + dx, y, 16 + dz, ROCK if (dx + y) % 3 else (50, 42, 30))
+    for y in range(2, 61):
+        sway = round(2 * _math.sin(y / 11.0))
+        theta = y * 0.075  # slow twist, ~quarter turn per 21 rows
+        ct, st = _math.cos(theta), _math.sin(theta)
+        w = 4 + (1 if _math.sin(y / 2.3) > 0.35 else 0)  # edge ripple
+        if y > 52:  # frayed taper toward the tip
+            w = max(2, w - (y - 52) // 2)
+        for t in range(-w, w + 1):
+            x = 16 + round(t * ct)
+            z = 16 + sway + round(t * st)
+            if abs(t) <= 1:
+                tone = RIB
+            elif abs(t) == w:
+                tone = EDGE
+            else:
+                tone = BODY if (t * 3 + y) % 4 else _shade3(BODY, 0.9)
+            if y > 54 and abs(t) == w and (t + y) % 2:
+                continue  # frayed edge gaps near the tip
+            b.set(x, y, z, tone)
+            # thickness: one voxel perpendicular, core only
+            if abs(t) < w:
+                b.set(x + round(-st), y, z + round(ct),
+                      _shade3(tone, 0.92))
+    return b.build()
+
+
+def _mutant_trunk(b, path, bark_tones, seed):
+    """path: list of (cx, cz, half_r2) per y level."""
+    rng = _random.Random(seed)
+    for y, (cx, cz, r2) in enumerate(path):
+        for (dx, dz) in _doff(r2):
+            tone = bark_tones[(dx * 3 + dz * 5 + y) % len(bark_tones)]
+            b.set(cx + dx, y, cz + dz, tone)
+
+
+def build_mutant_tree_sapling():
+    # "A twisted and gnarled little tree, small and young,
+    # its few branches bending at unnatural angles — a
+    # miniature of the adult mutant tree."
+    b = Builder(24)
+    BARK = [(130, 140, 98), (120, 130, 90), (140, 150, 106)]
+    FOL = [(138, 180, 98), (122, 164, 84), (156, 194, 112)]
+    path = []
+    for y in range(15):
+        cx = 16 + (1 if y >= 6 else 0) + (1 if y >= 11 else 0)
+        cz = 16 - (1 if y >= 11 else 0)
+        path.append((cx, cz, 2 if y < 9 else 1))
+    _mutant_trunk(b, path, BARK, 5206)
+    top = path[-1]
+    _branch(b, top[0], 12, top[1], 0.8, 0.45, 0.2, 6, 1, BARK[0])
+    _branch(b, top[0], 13, top[1], -0.7, 0.5, 0.4, 5, 1, BARK[1])
+    _branch(b, top[0], 14, top[1], 0.1, 0.6, -0.8, 5, 1, BARK[2])
+    _fblob(b, top[0] + 5, 16, top[1] + 1, 3, 2, 3, FOL, 5216)
+    _fblob(b, top[0] - 4, 17, top[1] + 2, 3, 2, 2, FOL, 5226)
+    _fblob(b, top[0], 19, top[1] - 3, 2, 2, 2, FOL, 5236)
+    return b.build()
+
+
+def build_mutant_tree_adult():
+    # "A bizarre tree whose twisted branches spread at odd
+    # angles toward the sky, almost like a human figure with
+    # arms raised to catch the sun; bark and foliage pale
+    # green, gnarled, asymmetric."
+    b = Builder(48)
+    BARK = [(134, 146, 100), (124, 136, 92), (146, 158, 110)]
+    FOL = [(132, 178, 96), (116, 160, 80), (150, 192, 110)]
+    path = []
+    for y in range(35):
+        if y < 8:
+            cx, cz, r2 = 16, 16, 5
+        elif y < 16:
+            cx, cz, r2 = 15, 17, 2
+        elif y < 24:
+            cx, cz, r2 = 17, 16, 2
+        else:
+            cx, cz, r2 = 16, 15, 1
+        path.append((cx, cz, r2))
+    _mutant_trunk(b, path, BARK, 5207)
+    # raised-arm branches, deliberately asymmetric; each
+    # foliage blob is centred on its branch's twig end so
+    # the crown can never detach from the wood
+    arms = [  # (base y, dx, dy, dz, len, blob r)
+        (24, 0.75, 0.62, 0.15, 13, 5),
+        (26, -0.7, 0.66, -0.2, 12, 4),
+        (27, 0.15, 0.7, 0.75, 11, 4),
+        (23, -0.3, 0.6, -0.8, 9, 3),
+        (28, 0.5, 0.75, -0.5, 9, 3),
+    ]
+    for (by, dx, dy, dz, ln, br) in arms:
+        _branch(b, 16, by, 15, dx, dy, dz, ln, 1, BARK[0])
+        ex = 16 + round(dx * ln)
+        ey = by + round(dy * ln)
+        ez = 15 + round(dz * ln)
+        _branch(b, ex, ey, ez, dx * 0.6, 0.8, dz * 0.6, 3, 0, BARK[1])
+        tx = ex + round(dx * 0.6 * 3)
+        ty = ey + round(0.8 * 3)
+        tz = ez + round(dz * 0.6 * 3)
+        _fblob(b, tx, ty + 1, tz, br, br - 1, br, FOL, 5217 + by)
+    _fblob(b, 16, 36, 15, 4, 3, 4, FOL, 5247)  # sparse crown core
+    return b.build()
+
+
+def build_crystalline_flower():
+    # "A small structure of pale green crystal grown in the
+    # shape of a plant: faceted petal-like plates radiating
+    # from a central stem of translucent mineral."
+    b = Builder(14)
+    STEM = [(168, 220, 178), (150, 205, 165)]
+    PETAL = [(186, 232, 196), (206, 242, 214), (164, 216, 178)]
+    TIP = (234, 252, 238)
+    for y in range(8):  # 2x2 crystal stem, facet checker
+        for (dx, dz) in ((0, 0), (1, 0), (0, 1), (1, 1)):
+            b.set(15 + dx, y, 15 + dz, STEM[(dx + dz + y) % 2])
+    cx, cz = 15.5, 15.5
+    for k in range(6):  # petal plates radiating + tilting up
+        a = k * 2 * _math.pi / 6 + 0.3
+        dx, dz = _math.cos(a), _math.sin(a)
+        for i in range(1, 6):
+            px, pz = cx + dx * i, cz + dz * i
+            py = 8 + (i * 2) // 3
+            w = 1 if i < 4 else 0
+            for ox in range(-w, w + 1):
+                for oz in range(-w, w + 1):
+                    if abs(ox) + abs(oz) <= w:
+                        tone = PETAL[(i + k) % 3] if i < 5 else TIP
+                        b.set(round(px) + ox, py, round(pz) + oz, tone)
+                        if i <= 2:  # plate thickness at the base
+                            b.set(round(px) + ox, py - 1,
+                                  round(pz) + oz, PETAL[(i + k + 1) % 3])
+    for (dx, dz) in _doff(2):  # bud heart
+        b.set(15 + dx + (1 if dx > 0 else 0), 10, 15 + dz, TIP)
+    b.set(16, 11, 16, TIP)
+    return b.build()
+
+
+def build_sea_anemone():
+    # "A small sessile polyp: a short fleshy pink column
+    # topped with a crown of waving stinging tentacles."
+    b = Builder(14)
+    COL, COL_D = (216, 140, 150), (196, 120, 132)
+    TENT, TENT_T = (234, 164, 174), (248, 198, 206)
+    _col(b, 16, 16, 0, 0, 16, (150, 100, 105))       # anchored foot
+    _col(b, 16, 16, 1, 5, 9, COL)
+    for (dx, dz) in _doff(9):                        # banded shading
+        b.set(16 + dx, 2, 16 + dz, COL_D)
+    _col(b, 16, 16, 6, 6, 9, (228, 154, 162))        # oral disc
+    for (dx, dz) in _doff(1):                        # mouth
+        b.set(16 + dx, 6, 16 + dz, (178, 102, 112))
+    rng = _random.Random(5210)
+    ring = []
+    for k in range(14):
+        a = k * 2 * _math.pi / 14
+        ring.append((16 + round(3 * _math.cos(a)),
+                     16 + round(3 * _math.sin(a)),
+                     _math.cos(a), _math.sin(a)))
+    for k in range(8):
+        a = k * 2 * _math.pi / 8 + 0.4
+        ring.append((16 + round(1.8 * _math.cos(a)),
+                     16 + round(1.8 * _math.sin(a)),
+                     _math.cos(a), _math.sin(a)))
+    for (x, z, ox, oz) in ring:  # tentacles lean outward at tips
+        h = rng.randint(3, 5)
+        for y in range(7, 7 + h):
+            t = (y - 6) / h
+            b.set(x + round(ox * t * 1.6), y, z + round(oz * t * 1.6),
+                  TENT_T if y == 6 + h else TENT)
+    return b.build()
+
+
+def build_sea_sponge():
+    # "An immobile, lumpy little brown creature anchored to
+    # the sea floor, its irregular porous body full of holes
+    # and bumps — nothing like a square kitchen sponge."
+    b = Builder(12)
+    TONES = [(128, 96, 58), (114, 84, 48), (142, 108, 66)]
+    PORE = (64, 46, 27)
+    rng = _random.Random(5211)
+    radii = [6, 7, 7, 6, 6, 5, 4]
+    for y, r in enumerate(radii):
+        for (dx, dz) in _doff(r * r):
+            if rng.random() < 0.05 and y > 0:
+                continue  # surface roughness
+            tone = TONES[(dx * 5 + dz * 3 + y * 7) % 3]
+            b.set(16 + dx, y, 16 + dz, tone)
+    for _ in range(5):  # knobbly bumps
+        x, z = 16 + rng.randint(-5, 5), 16 + rng.randint(-5, 5)
+        b.set(x, rng.randint(2, 5), z, TONES[rng.randrange(3)])
+    for _ in range(16):  # pores: dark pits on the surface
+        x = 16 + rng.randint(-6, 6)
+        z = 16 + rng.randint(-6, 6)
+        y = rng.randint(1, 6)
+        if (x - 16) ** 2 + (z - 16) ** 2 <= 49:
+            b.set(x, y, z, PORE)
+    for (hx, hz) in ((13, 13), (19, 18)):  # top oscula (dark throats)
+        for (dx, dz) in _doff(1):
+            for y in (5, 6):
+                b.set(hx + dx, y, hz + dz, PORE)
+    return b.build()
+
+
+def build_wild_rice():
+    # "Tall grass-like stalks in green and brown rising from
+    # shallow water, with slender seed heads of grain at
+    # their tops — a loose thicket of upright stems."
+    b = Builder(32)
+    rng = _random.Random(5212)
+    STEM, STEM_D = (98, 122, 54), (116, 110, 58)
+    GRAIN, GRAIN_D = (198, 172, 102), (176, 148, 80)
+    LEAF = (84, 118, 48)
+    bases = [(10, 11), (15, 9), (21, 11), (12, 16), (18, 16),
+             (23, 18), (10, 22), (16, 22), (21, 24), (14, 26),
+             (19, 13)]
+    for (x, z) in bases:
+        h = rng.randint(23, 29)
+        lx = rng.randint(-2, 2)
+        for y in range(h):  # plus-section low, single file high
+            cx = x + round(lx * y / h)
+            if y < h // 2:
+                for (dx, dz) in _doff(1):
+                    b.set(cx + dx, y, z + dz,
+                          STEM if y % 3 else STEM_D)
+            else:
+                b.set(cx, y, z, STEM if y % 3 else STEM_D)
+        top_x = x + lx
+        for i in range(6):  # seed head: grains hugging the tip
+            y = h - 5 + i
+            b.set(top_x, y, z, GRAIN if i % 2 else GRAIN_D)
+            if i % 2 == 0:
+                b.set(top_x + 1, y, z, GRAIN)
+            else:
+                b.set(top_x - 1, y, z, GRAIN_D)
+        b.set(top_x, h + 1, z, GRAIN)  # awn tip
+        if rng.random() < 0.7:  # a strap leaf from the base
+            s = rng.choice([-1, 1])
+            for y in range(rng.randint(9, 14)):
+                b.set(x + s * (y // 5), y, z + s * (y // 7), LEAF)
+    return b.build()
+
 BUILDERS = {
     "f_barber_chair": (1, build_barber_chair),
     "f_exam_chair": (1, build_exam_chair),
@@ -1979,4 +2792,18 @@ BUILDERS = {
     "f_vitrified_toilet": (4, build_vitrified_toilet),
     "f_vitrified_washer": (4, build_vitrified_washer),
     "f_vitrified_water_heater": (4, build_vitrified_water_heater),
+    # batch 5 — plants & flora, model rows (texture rows live
+    # in TEXTURE_BUILDERS above)
+    "f_brambles": (5, build_brambles),
+    "f_cattails": (5, build_cattails),
+    "f_crystalline_flower": (5, build_crystalline_flower),
+    "f_japanese_knotweed": (5, build_japanese_knotweed),
+    "f_jerusalem_artichoke": (5, build_jerusalem_artichoke),
+    "f_kelp_sugar": (5, build_kelp_sugar),
+    "f_mutant_tree_adult": (5, build_mutant_tree_adult),
+    "f_mutant_tree_sapling": (5, build_mutant_tree_sapling),
+    "f_sea_anemone": (5, build_sea_anemone),
+    "f_sea_sponge": (5, build_sea_sponge),
+    "f_sunflower": (5, build_sunflower),
+    "f_wild_rice": (5, build_wild_rice),
 }

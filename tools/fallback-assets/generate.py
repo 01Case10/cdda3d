@@ -30,14 +30,25 @@ top layer, darkened top-down for the bottom — so the coarse
 path shows the same object the fine path stamps, in flat
 form. Nothing is invented beyond the model.
 
+Texture rows (the table's ground-hugging patches) emit
+differently — see README "Texture rows": the entry's layers
+carry the authored tileable 32x32 texture (top = the texture
+itself, bottom = darkened texture, side = substrate strip,
+sprite = top), and its models entry is a 2-voxel ground
+slab whose top reproduces the texture pixel-for-pixel, so
+the fine path seats it like any furniture prop and the
+gate's model requirement is met by a model that renders.
+
 Usage:
     python3 generate.py [--base DIR] [--out DIR] [--ids a,b,c]
 
 Default ids: every entity with a builder in models.py (i.e.
-every QA batch landed so far). An id is refused unless it is in
-the entity table, in the pinned fallback list, marked "3D
-model" there, has a builder, and has NO entry in the base run
-(a base entry would mean the def was never a fallback def).
+every QA batch landed so far). An id is refused unless it is
+in the entity table, in the pinned fallback list, has a
+builder for its table asset kind ("3D model" in BUILDERS,
+"Texture" in TEXTURE_BUILDERS), and has NO entry in the base
+run (a base entry would mean the def was never a fallback
+def).
 """
 
 import argparse
@@ -115,6 +126,47 @@ def project(model, view):
     return img
 
 
+def _shade(c, f):
+    return tuple(max(0, min(255, int(round(v * f)))) for v in c)
+
+
+def _mix(c0, c1, t):
+    return tuple(int(round(a + (b - a) * t)) for a, b in zip(c0, c1))
+
+
+def texture_layers(pixels, base):
+    """Layer images for a Texture row, as {view: PIL image}:
+    top = the authored tileable texture itself; bottom = the
+    texture darkened (the projection convention); side = a
+    substrate strip — texture-mean surface tone along the top
+    rows shading down into the darkened substrate, the way
+    grass-over-dirt reads on a block face; sprite = top."""
+    from PIL import Image
+
+    def to_img(rows, shade=1.0):
+        img = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
+        px = img.load()
+        for z in range(32):
+            for x in range(32):
+                c = _shade(rows[z][x], shade)
+                px[x, z] = (c[0], c[1], c[2], 255)
+        return img
+
+    mean = tuple(sum(px[i] for row in pixels for px in row) // (32 * 32)
+                 for i in range(3))
+    side = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
+    spx = side.load()
+    for r in range(32):
+        if r < 3:
+            c = _mix(mean, base, r / 6.0)
+        else:
+            c = _shade(base, 1.0 - 0.5 * (r - 3) / 29.0)
+        for x in range(32):
+            spx[x, r] = (c[0], c[1], c[2], 255)
+    return {"top": to_img(pixels), "bottom": to_img(pixels, 0.55),
+            "side": side}
+
+
 def link_or_copy(src, dst):
     try:
         os.link(src, dst)
@@ -140,7 +192,8 @@ def main():
     if args.ids:
         ids = [s.strip() for s in args.ids.split(",") if s.strip()]
     else:
-        ids = sorted(model_lib.BUILDERS)
+        ids = sorted(set(model_lib.BUILDERS)
+                     | set(model_lib.TEXTURE_BUILDERS))
 
     print(f"loading base materials.json from {base} ...")
     with open(os.path.join(base, "materials.json")) as f:
@@ -158,15 +211,21 @@ def main():
         asset, desc = table[sid]
         if sid not in pinned:
             sys.exit(f"{sid}: not in the pinned fallback list")
-        if asset != "3D model":
-            sys.exit(f"{sid}: table asset is {asset!r}; this generator "
-                     "currently emits 3D models only")
-        if sid not in model_lib.BUILDERS:
-            sys.exit(f"{sid}: no builder in models.py (batch not landed)")
         if sid in base_ids:
             sys.exit(f"{sid}: already has a base-run entry — not a fallback def")
-        batch, fn = model_lib.BUILDERS[sid]
-        jobs.append((sid, batch, desc, fn()))
+        if asset == "3D model":
+            if sid not in model_lib.BUILDERS:
+                sys.exit(f"{sid}: no builder in models.py (batch not landed)")
+            batch, fn = model_lib.BUILDERS[sid]
+            jobs.append((sid, batch, desc, asset, fn()))
+        elif asset == "Texture":
+            if sid not in model_lib.TEXTURE_BUILDERS:
+                sys.exit(f"{sid}: no texture builder in models.py "
+                         "(batch not landed)")
+            batch, fn = model_lib.TEXTURE_BUILDERS[sid]
+            jobs.append((sid, batch, desc, asset, fn()))
+        else:
+            sys.exit(f"{sid}: unknown table asset {asset!r}")
 
     # Prepare the output directory (ours alone: guarded by the
     # manifest we write into it).
@@ -193,12 +252,25 @@ def main():
     next_index = len(mats["materials"])
     next_layer = layer_count
     manifest = []
-    for sid, batch, desc, model in jobs:
+    for sid, batch, desc, asset, payload in jobs:
+        if asset == "Texture":
+            pixels, base_col = payload
+            model = model_lib.build_texture_slab(pixels, base_col)
+            imgs = texture_layers(pixels, base_col)
+            view_keys = (("side", "side"), ("top", "top"),
+                         ("bottom", "bottom"))
+            images = {key: imgs[key] for _, key in view_keys}
+            sprite_view = "top"
+        else:
+            model = payload
+            images = {key: project(model, view)
+                      for view, key in (("front", "side"), ("top", "top"),
+                                        ("bottom", "bottom"))}
+            sprite_view = "side"
         layers = {}
-        for view, key in (("front", "side"), ("top", "top"), ("bottom", "bottom")):
-            img = project(model, view)
+        for key in ("side", "top", "bottom"):
             path = os.path.join(out, "blocks", f"layer_{next_layer:04d}.png")
-            img.save(path)
+            images[key].save(path)
             layers[key] = next_layer
             next_layer += 1
         mi = next_index
@@ -215,7 +287,7 @@ def main():
             "resolution": "exact",
             "resolved_id": sid,
             "side_layer": layers["side"],
-            "sprite_layer": layers["side"],
+            "sprite_layer": layers[sprite_view],
             "sub_model": None,
             "subtile_layers": {},
             "tint": [255, 255, 255],
@@ -229,9 +301,13 @@ def main():
             "size": model.size,
             "voxels": "".join(f"{v:04x}" for v in model.voxels),
         })
-        manifest.append({"id": sid, "batch": batch, "material_index": mi,
-                         "asset": "3D model", "solid_voxels": model.solid_count(),
-                         "description": desc})
+        entry = {"id": sid, "batch": batch, "material_index": mi,
+                 "asset": asset, "solid_voxels": model.solid_count(),
+                 "description": desc}
+        if asset == "Texture":
+            entry["mechanism"] = ("tileable texture layers + "
+                                  "ground-slab model")
+        manifest.append(entry)
         print(f"generated {sid}: material_index {mi}, layers "
               f"{layers['side']}/{layers['top']}/{layers['bottom']}, "
               f"{model.solid_count()} solid voxels")
@@ -255,9 +331,10 @@ def main():
                 "re-running the generator; batches land by adding "
                 "builders to `tools/fallback-assets/models.py`.\n\n")
         for e in manifest:
-            f.write(f"- `{e['id']}` (batch {e['batch']}, material_index "
-                    f"{e['material_index']}, {e['solid_voxels']} solid "
-                    f"voxels) — {e['description']}\n")
+            f.write(f"- `{e['id']}` (batch {e['batch']}, {e['asset']}, "
+                    f"material_index {e['material_index']}, "
+                    f"{e['solid_voxels']} solid voxels) — "
+                    f"{e['description']}\n")
     print(f"done: {len(manifest)} generated entries -> {out}")
 
 
