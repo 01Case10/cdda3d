@@ -332,6 +332,28 @@ pub struct Recipe {
     pub flags: Vec<String>,
 }
 
+/// One entry of the crafting category table (P4): a
+/// `recipe_category` id (e.g. "CC_WEAPON") and its declared
+/// subcategory ids in the game's tab order ("CSC_ALL" first
+/// for real categories). The crafting GUI's tab organisation
+/// comes from here, not from the recipe corpus.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RecipeCategory {
+    pub id: String,
+    #[serde(default)]
+    pub subcategories: Vec<String>,
+}
+
+/// One tool quality (P4): id ("HAMMER") -> display name
+/// ("hammering"), for the crafting detail pane's
+/// "tool with <name> of <level> or more" lines.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Quality {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
 /// The defs file's `meta` section (P1): MOTD text and the
 /// tip-of-the-day corpus for the main menu (map M4/M5).
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -421,6 +443,11 @@ struct DefsFile {
     item_categories: Vec<ItemCategory>,
     #[serde(default)]
     recipes: Vec<Recipe>,
+    /// Parity P4 sections — defaulted like the P1 ones.
+    #[serde(default)]
+    recipe_categories: Vec<RecipeCategory>,
+    #[serde(default)]
+    qualities: Vec<Quality>,
     #[serde(default)]
     meta: MetaInfo,
 }
@@ -445,6 +472,10 @@ pub struct DefRegistry {
     recipes_by_id: HashMap<String, usize>,
     recipes_by_result: HashMap<String, Vec<usize>>,
     recipes_by_category: HashMap<String, Vec<usize>>,
+    /// Parity P4: the crafting category table (tab order) and
+    /// the tool-quality display names.
+    recipe_categories: Vec<RecipeCategory>,
+    qualities: Vec<Quality>,
     /// Parity P1: MOTD + tips.
     meta: MetaInfo,
 }
@@ -513,6 +544,8 @@ impl DefRegistry {
             recipes_by_id,
             recipes_by_result,
             recipes_by_category,
+            recipe_categories: file.recipe_categories,
+            qualities: file.qualities,
             meta: file.meta,
         })
     }
@@ -596,6 +629,21 @@ impl DefRegistry {
             .get(category)
             .map(|idxs| idxs.iter().map(|&i| &self.recipes[i]).collect())
             .unwrap_or_default()
+    }
+
+    /// The P4 crafting category table, in the game's tab
+    /// order (empty when the defs file predates P4).
+    pub fn recipe_categories(&self) -> &[RecipeCategory] {
+        &self.recipe_categories
+    }
+
+    /// Display name for a tool quality id ("HAMMER" ->
+    /// "hammering"), if the P4 qualities section knows it.
+    pub fn quality_name(&self, quality_id: &str) -> Option<&str> {
+        self.qualities
+            .iter()
+            .find(|q| q.id == quality_id)
+            .map(|q| q.name.as_str())
     }
 
     /// The MOTD text from the defs `meta` section, if imported.

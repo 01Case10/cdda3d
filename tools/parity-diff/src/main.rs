@@ -68,6 +68,7 @@ const COLS: usize = 142;
 const ROWS: usize = 45;
 const KEY_ENTER: i32 = 0x1002;
 const KEY_ESCAPE: i32 = 0x1001;
+const KEY_TAB: i32 = 0x1003;
 
 // ---------------------------------------------------------------------
 // Key scripts
@@ -79,6 +80,7 @@ enum K {
     Ch(char),
     Enter,
     Esc,
+    Tab,
 }
 
 fn key_input(k: K) -> InputT {
@@ -88,6 +90,7 @@ fn key_input(k: K) -> InputT {
         K::Ch(c) => c as i32,
         K::Enter => KEY_ENTER,
         K::Esc => KEY_ESCAPE,
+        K::Tab => KEY_TAB,
     };
     input.pressed = true;
     input
@@ -386,7 +389,11 @@ fn cases() -> Vec<Case> {
         },
         Case {
             name: "crafting",
-            sim_keys: &[K::Ch('&')],
+            // Both sides open on the wildcard FAVORITE tab
+            // (empty); Tab cycles to WEAPON, the populated
+            // category the golden was taken on (lane P4 made
+            // the sim's open state CDDA-faithful too).
+            sim_keys: &[K::Ch('&'), K::Tab],
             sim_ui_start: None,
             // The screen reopens on the save's last-used filter
             // (FAVORITE: an empty list, no detail pane). Tab
@@ -400,6 +407,7 @@ fn cases() -> Vec<Case> {
             title: "Crafting",
             // CDDA has no "Crafting" title and no single window:
             // tab boxes (rows 0..2) + main window rows 2..44.
+            // The sim matches since lane P4 (C-title below).
             cdda_window: Some((2, 0, 44, 141)),
             edge_tol: 0,
             cdda_fields: &[
@@ -410,29 +418,30 @@ fn cases() -> Vec<Case> {
                 "Components required:",
                 "Recipe Result",
             ],
-            expected_missing_fields: &[
-                ("WEAPON", "C1"),
-                ("Primary skill:", "C3"),
-                ("Time to complete:", "C3"),
-                ("Tools required:", "C3"),
-                ("Components required:", "C3"),
-                ("Recipe Result", "C3"),
-            ],
-            // Sim crafting rows are bare names in a nested list
-            // box (no letter prefixes), so the row tier uses the
-            // text-row pattern; the pinned token does the real
+            // Lane P4: every C1/C3 field is on the sim's screen
+            // now — nothing is expected missing.
+            expected_missing_fields: &[],
+            // Sim crafting rows are bare recipe names (no
+            // letter prefixes), so the row tier uses the
+            // text-row pattern; the pinned tokens do the real
             // binding. CDDA rows are recognised by NEW!.
             sim_row_pattern: any_text_row,
             cdda_row_pattern: cdda_craft_row,
-            sim_tokens: &["bandage"],
+            // The sim's WEAPON/ALL first page on parity_lab
+            // (availability-sorted; pinned scene, pinned
+            // inventory — re-derived in lane P4 after the
+            // importer's `using`/LIST expansion changed the
+            // availability order).
+            sim_tokens: &["kris", "sword bayonet"],
             cdda_tokens: &[],
             mask_terrain: false,
             expect_sim_rows: true,
             expected_divergences: &[
-                ("C1", "no category tabs in sim crafting (DATA, lane P1/P4)"),
-                ("C2", "sim recipe list is 8 hardcoded recipes; CDDA shows the full known corpus (lane P1/P4)"),
-                ("C-title", "CDDA's crafting screen has no 'Crafting' title; the sim panel is titled 'Crafting' (lane P4)"),
-                ("C-geo", "sim crafting is one full-frame window; CDDA's is tab boxes over a main window starting at row 2 (lane P4)"),
+                ("C-title", "neither side titles the crafting screen 'Crafting' (CDDA never had one; the sim's panel title was removed in lane P4)"),
+                ("C4", "selecting a recipe does not craft in the sim — display parity only per decision D2=A (crafting execution is the plan §3.2 non-goal)"),
+                ("C5", "availability colours + the head-row verdict are live from components/tools/light; skill-based greying is not — the sim has no skill model"),
+                ("C6", "the footer carries [f]ilter and [*] favourites; Describe [e], batch [b], related [L] and crafter choice [c] are not implemented"),
+                ("C7", "filter + favourites are live; NEW!/learned marking is not — the sim has no learned-recipe state and shows the full corpus"),
             ],
         },
         Case {

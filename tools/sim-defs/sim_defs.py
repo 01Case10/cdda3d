@@ -946,6 +946,127 @@ def _recipe_key(entry):
     return None
 
 
+def _nested_pairs_marked(value):
+    """Like `_nested_pairs` but keeps the third element's
+    LIST marker: groups of [id, count, is_list]. A LIST
+    alternative is not an item — it references a requirement
+    whose own alternatives splice into the group (CDDA's
+    requirement LIST semantics)."""
+    groups = []
+    if isinstance(value, list):
+        for group in value:
+            if not isinstance(group, list):
+                continue
+            alts = []
+            for alt in group:
+                if (isinstance(alt, list) and len(alt) >= 2
+                        and isinstance(alt[0], str)
+                        and isinstance(alt[1], (int, float))):
+                    alts.append([alt[0], int(alt[1]),
+                                 len(alt) >= 3 and alt[2] == "LIST"])
+                elif isinstance(alt, str):
+                    alts.append([alt, 1, False])
+            if alts:
+                groups.append(alts)
+    return groups
+
+
+def _expand_list_refs(groups, raw_reqs, field, stats, stack=()):
+    """Splice LIST alternatives out of parsed `groups`:
+    [req_id, n, LIST] is replaced by the referenced
+    requirement's own `field` alternatives (recursively
+    expanded), counts scaled by n. `raw_reqs` maps
+    requirement id -> its copy-from-resolved raw entry.
+    Every LIST target in the pinned corpus expands to a
+    single alternatives group (the `*_any` pattern and
+    single-group bundles like steel_standard); a target
+    with several groups is flattened into the group —
+    counted in stats so the approximation is visible, and
+    currently zero in the corpus."""
+    out = []
+    for group in groups:
+        alts = []
+        for item_id, count, is_list in group:
+            if is_list and item_id in raw_reqs and item_id not in stack:
+                sub = _expand_list_refs(
+                    _nested_pairs_marked(raw_reqs[item_id].get(field)),
+                    raw_reqs, field, stats, stack + (item_id,))
+                if len(sub) > 1:
+                    stats["list_multi_group_targets"] += 1
+                for sub_group in sub:
+                    for sub_id, sub_count in sub_group:
+                        alts.append([sub_id, sub_count * count])
+            else:
+                if is_list:
+                    stats["list_unresolved"] += 1
+                alts.append([item_id, count])
+        if alts:
+            out.append(alts)
+    return out
+
+
+def _quality_pairs(value):
+    """Recipe/requirement `qualities`: [{id, level}, ...] ->
+    [[id, level], ...]."""
+    out = []
+    if isinstance(value, list):
+        for q in value:
+            if isinstance(q, dict) and isinstance(q.get("id"), str):
+                level = _int_or_none(q.get("level"))
+                out.append([q["id"], level if level is not None else 0])
+    return out
+
+
+def build_requirements(by_type, stats):
+    """`requirement_data` by id (Parity P4): the named
+    component/tool/quality bundles recipes reference through
+    `using`. 3,034 of the pinned corpus's recipes use `using`
+    and P1 carried none of it — 1,018 recipes imported with
+    no components, tools or qualities at all (e.g.
+    knuckle_impact, whose blacksmithing requirements vanished,
+    leaving the crafting screen to call it craftable from
+    nothing). copy-from inheritance is resolved by field: a
+    child overrides the fields it names. LIST references
+    inside the groups are spliced (see `_expand_list_refs`).
+    Returns (expanded, raw): the expanded table for `using`,
+    plus the copy-from-resolved raw entries, which recipe
+    literal groups need for their own LIST refs (1,883
+    recipes carry those)."""
+    by_id = {}
+    for _rel, entry in by_type.get("requirement", []):
+        rid = entry.get("id")
+        if isinstance(rid, str) and rid and rid not in by_id:
+            by_id[rid] = entry
+
+    def resolve(rid, stack=()):
+        entry = by_id.get(rid)
+        if entry is None:
+            return {}
+        out = {}
+        parent_ref = entry.get("copy-from")
+        if isinstance(parent_ref, str) and parent_ref in by_id \
+                and parent_ref not in stack:
+            out.update(resolve(parent_ref, stack + (parent_ref,)))
+        for field in ("components", "tools", "qualities"):
+            if field in entry:
+                out[field] = entry[field]
+        return out
+
+    raw = {rid: resolve(rid) for rid in by_id}
+    reqs = {}
+    for rid, r in raw.items():
+        reqs[rid] = {
+            "components": _expand_list_refs(
+                _nested_pairs_marked(r.get("components")),
+                raw, "components", stats),
+            "tools": _expand_list_refs(
+                _nested_pairs_marked(r.get("tools")),
+                raw, "tools", stats),
+            "qualities": _quality_pairs(r.get("qualities")),
+        }
+    return reqs, raw
+
+
 def build_recipes(by_type, stats):
     """The full recipe corpus as a defs section. Recipes have
     no "id" in the JSON, so each concrete entry is keyed by
@@ -1012,6 +1133,7 @@ def build_recipes(by_type, stats):
         keyed["id"] = key
         prepared.append((rel, keyed))
     resolved, _report = resolve_entries(prepared)
+    reqs_cache = None
     out = []
     for key in sorted(resolved):
         entry = resolved[key]
@@ -1037,20 +1159,55 @@ def build_recipes(by_type, stats):
                                   recipe_moves=True)
         if time_s is not None:
             rec["time_seconds"] = time_s
-        components = _nested_pairs(entry.get("components"))
+        # Components/tools: parse with LIST markers kept,
+        # splice any LIST refs (Parity P4), then fold in the
+        # `using` requirements: each [requirement id,
+        # multiplier] appends the requirement's groups with
+        # counts scaled by the multiplier (quality levels are
+        # not scaled; a duplicated quality keeps the higher
+        # level) — the same merge the game does when it folds
+        # requirement_data into a recipe.
+        comp_groups = _nested_pairs_marked(entry.get("components"))
+        tool_groups = _nested_pairs_marked(entry.get("tools"))
+        qualities = _quality_pairs(entry.get("qualities"))
+        using = _pairs(entry.get("using"))
+        needs_reqs = bool(using) or any(
+            alt[2] for g in comp_groups + tool_groups for alt in g)
+        expanded_reqs, raw_reqs = {}, {}
+        if needs_reqs:
+            if reqs_cache is None:
+                reqs_cache = build_requirements(by_type, stats)
+            expanded_reqs, raw_reqs = reqs_cache
+
+        def plain(groups, field):
+            if any(alt[2] for g in groups for alt in g):
+                return _expand_list_refs(groups, raw_reqs, field, stats)
+            return [[[a[0], a[1]] for a in g] for g in groups]
+
+        components = plain(comp_groups, "components")
+        tools = plain(tool_groups, "tools")
+        if using:
+            reqs = expanded_reqs
+            for req_id, mult in using:
+                req = reqs.get(req_id)
+                if req is None:
+                    stats["recipes_using_unresolved"] += 1
+                    continue
+                for group in req["components"]:
+                    components.append([[i, c * mult] for i, c in group])
+                for group in req["tools"]:
+                    tools.append([[i, c * mult] for i, c in group])
+                for qid, lvl in req["qualities"]:
+                    for have_q in qualities:
+                        if have_q[0] == qid:
+                            have_q[1] = max(have_q[1], lvl)
+                            break
+                    else:
+                        qualities.append([qid, lvl])
         if components:
             rec["components"] = components
-        tools = _nested_pairs(entry.get("tools"))
         if tools:
             rec["tools"] = tools
-        qualities = []
-        raw_q = entry.get("qualities")
-        if isinstance(raw_q, list):
-            for q in raw_q:
-                if isinstance(q, dict) and isinstance(q.get("id"), str):
-                    level = _int_or_none(q.get("level"))
-                    qualities.append([q["id"],
-                                      level if level is not None else 0])
         if qualities:
             rec["qualities"] = qualities
         flags = as_str_list(entry.get("flags"))
@@ -1058,6 +1215,43 @@ def build_recipes(by_type, stats):
             rec["flags"] = flags
         out.append(rec)
     stats["recipes_emitted"] = len(out)
+    return out
+
+
+def build_recipe_categories(by_type):
+    """The crafting category table (Parity P4): CDDA's
+    `recipe_category` entries (data/json/recipes/recipes.json)
+    in file order — the crafting GUI's tab order — each with
+    its declared `recipe_subcategories` list (the subtab
+    order). The P1 recipe corpus carries only the per-recipe
+    category/subcategory ids; the tab organisation itself
+    lives here."""
+    out = []
+    for _rel, entry in by_type.get("recipe_category", []):
+        cid = entry.get("id")
+        if not isinstance(cid, str) or not cid:
+            continue
+        subs = as_str_list(entry.get("recipe_subcategories"))
+        out.append({"id": cid, "subcategories": subs})
+    return out
+
+
+def build_qualities(by_type):
+    """Tool quality id -> display name (Parity P4):
+    data/json/tool_qualities.json. The crafting detail pane
+    prints "tool with <name> of <level> or more"; the name is
+    a translation object ({"str": ...}) or a plain string."""
+    out = []
+    for _rel, entry in by_type.get("tool_quality", []):
+        qid = entry.get("id")
+        if not isinstance(qid, str) or not qid:
+            continue
+        name = entry.get("name")
+        if isinstance(name, dict):
+            name = name.get("str")
+        if not isinstance(name, str) or not name:
+            name = qid
+        out.append({"id": qid, "name": name})
     return out
 
 
@@ -1355,8 +1549,12 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
     # the per-def P1 fields — none of this reaches the wire.
     item_categories = build_item_categories(by_type)
     recipes = build_recipes(by_type, p1_stats)
+    recipe_categories = build_recipe_categories(by_type)
+    qualities = build_qualities(by_type)
     meta = build_meta(data_dir)
     p1_stats["item_categories"] = len(item_categories)
+    p1_stats["recipe_categories"] = len(recipe_categories)
+    p1_stats["qualities"] = len(qualities)
     p1_stats["tips"] = len(meta["tips"])
     p1_stats["motd_chars"] = len(meta["motd"] or "")
     build_report["parity_p1"] = dict(sorted(p1_stats.items()))
@@ -1367,6 +1565,8 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
         "defs": all_defs,
         "item_categories": item_categories,
         "recipes": recipes,
+        "recipe_categories": recipe_categories,
+        "qualities": qualities,
         "meta": meta,
     }
     return table, build_report
@@ -1764,6 +1964,38 @@ def run_validate(data_dir, defs_path, known_dangling_path, tile_config,
         failures.append(
             f"item category count mismatch: expected "
             f"{len(expected_cats)} from source, got {len(actual_cats)}")
+    # Parity P4 sections: same recomputation discipline.
+    expected_rcats = build_recipe_categories(by_type_v)
+    expected_quals = build_qualities(by_type_v)
+    actual_rcats = table.get("recipe_categories", [])
+    actual_quals = table.get("qualities", [])
+    p1_checks["recipe_categories_expected"] = len(expected_rcats)
+    p1_checks["recipe_categories_actual"] = len(actual_rcats)
+    p1_checks["qualities_expected"] = len(expected_quals)
+    p1_checks["qualities_actual"] = len(actual_quals)
+    if len(actual_rcats) != len(expected_rcats):
+        failures.append(
+            f"recipe category count mismatch: expected "
+            f"{len(expected_rcats)} from source, got {len(actual_rcats)}")
+    if len(actual_quals) != len(expected_quals):
+        failures.append(
+            f"quality count mismatch: expected {len(expected_quals)} "
+            f"from source, got {len(actual_quals)}")
+    weapon = next((c for c in actual_rcats if c.get("id") == "CC_WEAPON"),
+                  None)
+    weapon_ok = bool(weapon) and \
+        weapon.get("subcategories", [])[:1] == ["CSC_ALL"]
+    p1_checks["weapon_category_first_subcat_all"] = weapon_ok
+    if not weapon_ok:
+        failures.append("recipe category spot check failed: CC_WEAPON "
+                        "subcategories do not start with CSC_ALL")
+    hammer = next((q for q in actual_quals if q.get("id") == "HAMMER"),
+                  None)
+    hammer_ok = bool(hammer) and hammer.get("name") == "hammering"
+    p1_checks["hammer_quality_name"] = hammer_ok
+    if not hammer_ok:
+        failures.append("quality spot check failed: HAMMER name is not "
+                        "'hammering'")
     pebble = next((r for r in actual_recipes if r.get("id") == "pebble"),
                   None)
     pebble_ok = bool(pebble) and any(
@@ -1773,6 +2005,38 @@ def run_validate(data_dir, defs_path, known_dangling_path, tile_config,
     if not pebble_ok:
         failures.append("recipe spot check failed: pebble components "
                         "do not include rock")
+    # Parity P4 `using` expansion: knuckle_impact's source
+    # recipe carries ONLY `using` (blacksmithing_standard x4,
+    # steel_standard x1) — after expansion it must have
+    # components (steel via steel_standard) and qualities
+    # (HAMMER via blacksmithing_standard).
+    knuckle = next((r for r in actual_recipes
+                    if r.get("id") == "knuckle_impact"), None)
+    knuckle_ok = bool(knuckle) and bool(knuckle.get("components")) and any(
+        q[0] == "HAMMER" for q in knuckle.get("qualities", []))
+    p1_checks["knuckle_using_expanded"] = knuckle_ok
+    if not knuckle_ok:
+        failures.append("recipe spot check failed: knuckle_impact "
+                        "`using` was not expanded (no components / "
+                        "no HAMMER quality)")
+    # Parity P4 LIST expansion: no recipe alternative may
+    # still name a requirement-only id (a LIST pseudo-item
+    # like steel_lump_any) — every LIST ref must have been
+    # spliced into real item alternatives. Ids that are
+    # BOTH items and requirements (solar_panel, meat_cooked)
+    # are legitimate plain item references and excluded.
+    req_ids = {e.get("id") for _r, e in by_type_v.get("requirement", [])}
+    item_ids = {d.get("string_id") for d in table.get("defs", [])
+                if d.get("kind") == 5}
+    list_leftovers = sum(
+        1 for r in actual_recipes
+        for f in ("components", "tools")
+        for g in r.get(f, []) for alt in g
+        if alt[0] in req_ids and alt[0] not in item_ids)
+    p1_checks["list_refs_left_unexpanded"] = list_leftovers
+    if list_leftovers:
+        failures.append(f"{list_leftovers} recipe alternatives still "
+                        "reference requirement ids (LIST not expanded)")
     meta_actual = table.get("meta", {})
     p1_checks["tips_actual"] = len(meta_actual.get("tips", []))
     p1_checks["motd_present"] = bool(meta_actual.get("motd"))
