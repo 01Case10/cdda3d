@@ -92,6 +92,7 @@ pub const COL_HILITE_BG: [u8; 4] = [50, 70, 110, 255];
 pub const COL_CLEAR: [u8; 4] = [0, 0, 0, 0];
 pub const COL_GREEN: [u8; 4] = [120, 220, 120, 255];
 pub const COL_RED: [u8; 4] = [230, 110, 110, 255];
+pub const COL_YELLOW: [u8; 4] = [230, 200, 90, 255];
 
 /// Crafting screen contents: a fixed recipe list (the screen
 /// opens and navigates; crafting itself is a §3.2 non-goal).
@@ -519,6 +520,36 @@ pub struct UiView {
     /// Examine tile description lines (world-built for the
     /// examined tile; only read in the Examine state).
     pub examine_lines: Vec<String>,
+    // ---- Lane P2 sidebar data (parity map §2.1) -----------
+    /// Authored place name for the header (S4): the scene's
+    /// `place` key or its name.
+    pub place_name: String,
+    /// Per-body-part HP (S1), `[head, torso, l_arm, r_arm,
+    /// l_leg, r_leg]` on the 0..=100 part scale; `None` when
+    /// the world has no player.
+    pub body_parts: Option<[i32; 6]>,
+    /// The player's stat block (S2): (str, dex, int, per) —
+    /// carried as the sim's `PlayerStats` fields in order.
+    pub stats: crate::world::PlayerStats,
+    /// Derived speed (S2; `World::player_speed`).
+    pub speed: i32,
+    /// Move-point balance (S2's Move line).
+    pub move_balance: i32,
+    /// Whether the player is aboard a vehicle (the Move
+    /// line's `(W)` walk-mode suffix is only claimed on
+    /// foot).
+    pub in_vehicle: bool,
+    /// Carried weight / capacity in grams (the sidebar's
+    /// Weight line, rendered in lbs like the capture).
+    pub carried_weight_g: u64,
+    pub weight_capacity_g: u64,
+    /// Lighting word for the player's tile (S4), from the
+    /// computed lit level.
+    pub lighting: &'static str,
+    /// Minimap glyph window (S5): rows of (glyph, fg) cells,
+    /// player-centred, built by the world from its tile
+    /// memory. Empty = no minimap (no player).
+    pub minimap: Vec<Vec<(char, [u8; 4])>>,
 }
 
 /// Layout numbers shared by the renderer and the click
@@ -1243,6 +1274,15 @@ impl Ui {
         }
     }
 
+    /// The gameplay sidebar (Lane P2, parity map §2.1):
+    /// CDDA's panel stack from `panels.cpp`, borderless, in
+    /// CDDA's field order — body-part HP grid, stat block,
+    /// the not-simulated cluster (fields whose CDDA inputs
+    /// the sim does not model, decision D1=A: shown, honestly
+    /// labelled, never faked), place/weather header with the
+    /// minimap beside it, carried-weight line, and the recent
+    /// messages area. No title line and no key hints (map
+    /// S9/S-title: CDDA's sidebar has neither).
     fn render_gameplay(&mut self, view: &UiView, layout: &Layout) {
         let g = &mut self.grid;
         g.clear(COL_CLEAR);
@@ -1253,32 +1293,140 @@ impl Ui {
         // Sidebar background (the terrain rect stays unpainted,
         // alpha 0 — Route B's shape, as in draw_gameplay_sidebar).
         g.fill_bg(sb, 0, layout.cols - sb, layout.rows, COL_BG);
-        let w = layout.cols - sb;
-        // Status panel: top third (synthetic: border at h/3).
-        let top_h = (layout.rows / 3).max(6);
-        g.border(sb, 0, w, top_h, COL_FG, COL_BG);
-        let x = sb + 2;
-        g.text_bold(x, 1, "Cataclysm: Sim", COL_ACCENT, COL_BG);
-        let hp = view.player_hp.map_or(100, |h| h as u32 * 100 / 255);
-        let hp_col = if hp > 50 { COL_GREEN } else { COL_RED };
-        g.text(x, 2, &format!("HP: {hp}%"), hp_col, COL_BG);
-        if let Some(p) = view.player_pos {
-            g.text(x, 3, &format!("Pos: ({}, {}, {})", p[0], p[1], p[2]), COL_FG, COL_BG);
+        let x = sb;
+        // Sub-columns, CDDA's three-abreast stat layout.
+        let (ca, cb, cc) = (x, x + 16, x + 32);
+        let cb2 = x + 24;
+        const NS: &str = "not simulated";
+
+        // -- Body-part HP grid (S1) --------------------------
+        // CDDA's arrangement: arms/head row, legs/torso row.
+        if let Some(parts) = view.body_parts {
+            let grid: [[usize; 3]; 2] = [
+                [crate::world::BP_L_ARM, crate::world::BP_HEAD, crate::world::BP_R_ARM],
+                [crate::world::BP_L_LEG, crate::world::BP_TORSO, crate::world::BP_R_LEG],
+            ];
+            for (r, row) in grid.iter().enumerate() {
+                for (c, &part) in row.iter().enumerate() {
+                    let cx = [ca, cb, cc][c];
+                    let hp = parts[part];
+                    g.text(
+                        cx,
+                        r,
+                        &format!("{:<6}", crate::world::BODY_PART_NAMES[part]),
+                        COL_FG,
+                        COL_BG,
+                    );
+                    // The bar: 5 pipes; the lit count and the
+                    // colour both encode the part's fraction
+                    // (CDDA's hp-bar convention).
+                    let lit = ((hp.max(0) * 5 + 99) / 100).min(5) as usize;
+                    let col = if hp > 50 {
+                        COL_GREEN
+                    } else if hp > 25 {
+                        COL_YELLOW
+                    } else {
+                        COL_RED
+                    };
+                    for i in 0..5 {
+                        let c = if i < lit { col } else { COL_DIM };
+                        g.put(cx + 6 + i, r, '|', c, COL_BG);
+                    }
+                }
+            }
         }
-        g.text(x, 4, &view.clock, COL_FG, COL_BG);
-        g.text(x, 5, &format!("Weather: {}", view.weather), COL_FG, COL_BG);
-        g.text(x, 6, "i: inventory  &: craft", COL_DIM, COL_BG);
-        g.text(x, 7, ";: look around", COL_DIM, COL_BG);
-        g.text(x, 8, "P: log  e: examine", COL_DIM, COL_BG);
-        g.text(x, 9, "g: pickup  d: drop", COL_DIM, COL_BG);
-        // Message log panel: the rest of the sidebar.
-        let ly = top_h + 1;
-        if ly + 2 < layout.rows {
-            g.border(sb, ly, w, layout.rows - ly, COL_DIM, COL_BG);
-            let avail = layout.rows - ly - 1;
+
+        // -- Stat block (S2) ---------------------------------
+        let s = view.stats;
+        g.text(ca, 2, "Stam: n/s", COL_FG, COL_BG);
+        g.text(cb, 2, &format!("Speed: {}", view.speed), COL_FG, COL_BG);
+        let move_line = if view.in_vehicle {
+            format!("Move: {}", view.move_balance)
+        } else {
+            format!("Move: {}(W)", view.move_balance)
+        };
+        g.text(cc, 2, &move_line, COL_FG, COL_BG);
+        g.text(ca, 3, &format!("Str: {}", s.strength), COL_FG, COL_BG);
+        g.text(cb, 3, &format!("Dex: {}", s.dexterity), COL_FG, COL_BG);
+        g.text(cc, 3, "Power: --", COL_FG, COL_BG);
+        g.text(ca, 4, &format!("Int: {}", s.intelligence), COL_FG, COL_BG);
+        g.text(cb, 4, &format!("Per: {}", s.perception), COL_FG, COL_BG);
+        g.text(cc, 4, "Safe: n/s", COL_FG, COL_BG);
+
+        // -- Not-simulated cluster (S3, D1=A) ----------------
+        // CDDA's inputs for these — morale, weariness, pain,
+        // hunger/thirst, rest, focus — are systems the sim
+        // does not have. The fields render, labelled; no
+        // values are invented. (Activity is the exception:
+        // the sim has no activity system at all, so "None"
+        // is true by construction.)
+        g.text(ca, 5, &format!("Focus: {NS}"), COL_DIM, COL_BG);
+        g.text(cb2, 5, &format!("Mood: {NS}"), COL_DIM, COL_BG);
+        g.text(ca, 6, &format!("Weariness: {NS}"), COL_DIM, COL_BG);
+        g.text(x + 26, 6, "Activity: None", COL_FG, COL_BG);
+        g.text(ca, 7, &format!("Pain: {NS}"), COL_DIM, COL_BG);
+        g.text(cb2, 7, &format!("Thirst: {NS}"), COL_DIM, COL_BG);
+        g.text(ca, 8, &format!("Rest: {NS}"), COL_DIM, COL_BG);
+        g.text(cb2, 8, &format!("Hunger: {NS}"), COL_DIM, COL_BG);
+        g.text(ca, 9, &format!("Weary Malus: {NS}"), COL_DIM, COL_BG);
+
+        // -- Header (S4) + minimap (S5) ----------------------
+        g.text(ca, 11, &format!("Place: {}", view.place_name), COL_FG, COL_BG);
+        g.text(ca, 12, &format!("Lighting: {}", view.lighting), COL_FG, COL_BG);
+        let weather = {
+            let mut ch = view.weather.chars();
+            match ch.next() {
+                Some(f) => f.to_uppercase().collect::<String>() + ch.as_str(),
+                None => String::new(),
+            }
+        };
+        g.text(ca, 13, &format!("Weather: {weather}"), COL_FG, COL_BG);
+        // The sim's calendar is a plain seconds counter with
+        // no lunar epoch, so a moon phase would be invented:
+        // labelled, per D1=A.
+        g.text(ca, 14, &format!("Moon: {NS}"), COL_DIM, COL_BG);
+        // view.clock is "Day {n}  {hh}:{mm}" (world-formatted).
+        let (day, tod) = view
+            .clock
+            .split_once("  ")
+            .map_or((view.clock.as_str(), ""), |(d, t)| (d, t));
+        g.text(ca, 15, &format!("Date: {day}"), COL_FG, COL_BG);
+        g.text(ca, 16, &format!("Time: {tod}"), COL_FG, COL_BG);
+        // Minimap beside the header lines (CDDA's placement):
+        // glyph cells at the sidebar's right block.
+        for (r, row) in view.minimap.iter().enumerate() {
+            for (c, &(ch, fg)) in row.iter().enumerate() {
+                if ch != ' ' {
+                    g.put(cc + c, 11 + r, ch, fg, COL_BG);
+                }
+            }
+        }
+
+        // -- Carried weight (S2's weight line) ---------------
+        let lbs = |grams: u64| grams as f64 / 453.592;
+        g.text(
+            ca,
+            18,
+            &format!(
+                "Weight :  {:.1}/{:.1} lbs",
+                lbs(view.carried_weight_g),
+                lbs(view.weight_capacity_g)
+            ),
+            COL_FG,
+            COL_BG,
+        );
+
+        // -- Recent messages (S7) ----------------------------
+        // Borderless area under the panels, newest last;
+        // lines are one colour — message types are not stored
+        // per message (map L3, lane P6), so CDDA's per-type
+        // colour coding is not reproduced here.
+        let ly = 20;
+        if ly < layout.rows {
+            let avail = layout.rows - ly;
             let start = view.messages.len().saturating_sub(avail);
             for (i, line) in view.messages[start..].iter().enumerate() {
-                g.text(x, ly + 1 + i, line, COL_DIM, COL_BG);
+                g.text(x, ly + i, line, COL_DIM, COL_BG);
             }
         }
     }

@@ -322,6 +322,35 @@ hash. Add a state machine on top:
   as the named simplification in place of CDDA's count UI.
   Confirming an empty menu spends no turn. `ui_start` names:
   `messages`, `examine`, `pickup`, `drop`, `drop_adjacent`.
+  **Lane P2 addition (2026-12-01, parity map §2.1 / §6 D1=A,
+  D5=A):** the `Gameplay` sidebar is rebuilt to CDDA's
+  `panels.cpp` panel set. The player carries real per-body-part
+  HP (`World::player_parts`: head/torso/L/R arm/L/R leg on the
+  100-point part scale; damage to the player lands on one part
+  via the seeded `HIT_PART_WEIGHTS` draw, and the wire
+  `hp_frac` aggregate is the parts' mean, still floored by
+  `PLAYER_HP_FLOOR` — the sim has no death state) and a real
+  stat block (`World::player_stats`, scene key `stats =
+  [str, dex, int, per]`, default the 8/8/8/8 chargen baseline).
+  Speed is derived (baseline 100 − leg-damage and overweight
+  penalties; `World::player_speed`) and load-bearing:
+  `spend_move_points` refills the move balance by it.
+  Carrying capacity is upstream's formula (13 kg + Str × 4 kg).
+  The sidebar renders, in CDDA's order: the body-part bar
+  grid, Str/Dex/Int/Per + Speed + Move + Power lines, the
+  fields whose systems the sim does not model labelled
+  `not simulated` (focus, mood, weariness, pain, rest,
+  hunger, thirst — never invented values; `n/s` where the
+  column is narrow), a Place/Lighting/Weather/Moon/Date/Time
+  header (place = the scene's `place` key or its name; moon
+  has no lunar epoch in the sim calendar, so it too is
+  `not simulated`), a 15×7 minimap beside the header built
+  from the visibility cache's tile memory (visible tiles
+  full colour, memorised dimmed, unseen blank, `@` centred),
+  the carried-weight line in lbs, and the recent-messages
+  area (one colour — per-type colouring is Lane P6). The old
+  title line, single-pool `HP: %` line, `Pos:` line and
+  key-hint list are gone (map S9/S-title).
 - Transitions on the real key bindings the engine will send:
   `i` → Inventory, `&`/craft key → Crafting, `;` → LookAround,
   `Esc`/`q` → back to Gameplay. While in UiInput, movement keys are

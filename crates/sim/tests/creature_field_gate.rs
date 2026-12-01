@@ -731,6 +731,13 @@ fn t7_fire_light_and_player_damage() {
     // Standing in the fire burns the player: the step onto
     // the fire tile already costs one turn of burn, the two
     // waits cost two more (3 x 7 damage at intensity 1).
+    // Lane P2 re-derivation: player damage now lands on
+    // body parts (one part per hit), so the burn total is
+    // asserted on the parts themselves; the wire frac is by
+    // definition the parts' MEAN, so 21 points of burn move
+    // it by ~21/6 of the old single-pool drop — the old
+    // "frac drops >= 20" encoded the pool model and is
+    // replaced by the parts total plus frac==mean checks.
     let before = drv.player_hp_frac();
     assert_eq!(before, 255);
     drv.delta('l');
@@ -738,11 +745,20 @@ fn t7_fire_light_and_player_damage() {
     assert_eq!(drv.player(), fire_pos, "the player steps onto the fire tile");
     drv.delta('.');
     drv.delta('.');
-    let after = drv.player_hp_frac();
+    let parts_total: i32 = drv.world.player_parts.iter().sum();
     assert!(
-        after <= before - 20,
-        "three turns in intensity-1 fire costs hp (frac {before} -> {after})"
+        (600 - 42..=600 - 14).contains(&parts_total),
+        "three turns in intensity-1 fire burn the parts (total {parts_total} of 600)"
     );
+    let pid = drv.world.player_id.expect("player id");
+    let aggregate = drv.world.current_hp(pid);
+    let after = drv.player_hp_frac();
+    assert_eq!(
+        after,
+        ((aggregate * 255 + 50) / 100).clamp(0, 255) as u8,
+        "wire frac is the parts-mean aggregate's frac"
+    );
+    assert!(after < before, "burning still costs visible hp (frac {before} -> {after})");
 }
 
 // ---------------------------------------------------------------------

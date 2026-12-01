@@ -881,7 +881,7 @@ impl World {
             dir,
         );
         self.set_player_pos(target);
-        self.spend_move_points(points);
+        self.spend_move_points(reg, points);
     }
 
     /// Attempt a z-move (S8): `dz` -1 descends (`>`), +1
@@ -928,7 +928,7 @@ impl World {
         // -move_cost)` at :12621; the +500 climbing cases
         // are the fallback the sim does not model). From a
         // full balance that is the same 1 s as a floor step.
-        self.spend_move_points(100);
+        self.spend_move_points(reg, 100);
     }
 
     /// Apply an armed Open/Close to the tile adjacent to the

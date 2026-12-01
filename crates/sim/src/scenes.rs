@@ -199,6 +199,15 @@ pub struct Scene {
     /// Initial UI state name (S4; `crate::ui::UiState::parse`
     /// validates it at world build). `None` = gameplay.
     pub ui_start: Option<String>,
+    /// Place name for the sidebar header (Lane P2, parity map
+    /// S4): CDDA's header shows the overmap place name; the sim
+    /// has no overmap names, so a scene may author one with the
+    /// `place` key. `None` = the scene's own `name`.
+    pub place: Option<String>,
+    /// Player stat block (Lane P2, parity map S2 / decision
+    /// D1=A): `[str, dex, int, per]` from the scene's `stats`
+    /// key. `None` = the CDDA chargen baseline (8/8/8/8).
+    pub stats: Option<[i32; 4]>,
 }
 
 /// Parse a document that must consist of top-level key/value
@@ -761,6 +770,22 @@ pub(crate) fn opt_pos(map: &KvMap, key: &str, ctx: &str) -> Result<Option<[i32; 
     }
 }
 
+/// The scene `stats` key (Lane P2): `[str, dex, int, per]`,
+/// each a plain integer (range-checked at world build).
+pub(crate) fn opt_stats(map: &KvMap, key: &str, ctx: &str) -> Result<Option<[i32; 4]>, String> {
+    match get(map, key) {
+        Some(Value::Array(items)) if items.len() == 4 => {
+            let mut out = [0i32; 4];
+            for (i, item) in items.iter().enumerate() {
+                out[i] = as_int(item, &format!("{ctx}.{key}"))? as i32;
+            }
+            Ok(Some(out))
+        }
+        Some(_) => Err(format!("scene: {ctx}.{key} must be [str, dex, int, per]")),
+        None => Ok(None),
+    }
+}
+
 impl RawDoc {
     fn into_scene(self) -> Result<Scene, String> {
         let top = &self.top;
@@ -777,6 +802,8 @@ impl RawDoc {
         let environment = opt_bool(top, "environment", "scene")?.unwrap_or(false);
         let emit_outside = opt_bool(top, "emit_outside", "scene")?.unwrap_or(false);
         let ui_start = opt_string(top, "ui_start", "scene")?;
+        let place = opt_string(top, "place", "scene")?;
+        let stats = opt_stats(top, "stats", "scene")?;
 
         let mut zsections = Vec::new();
         for (z, map) in &self.zsections {
@@ -968,6 +995,8 @@ impl RawDoc {
             weather_script,
             carried,
             ui_start,
+            place,
+            stats,
         })
     }
 }
