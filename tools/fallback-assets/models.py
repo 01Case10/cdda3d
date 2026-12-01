@@ -1022,6 +1022,879 @@ def _glass(H, grid_h, seed, shard_n):
     return b.build()
 
 
+# ---------------------------------------------------------------- batch 4
+# The VITRIFIED set: 32 furniture defs — ordinary household
+# objects transformed into glass. The entity table's rows (from
+# the game defs' own descriptions) are explicit: this is BLACK
+# glass — "a <object> of black glass" for 28 of the 32. Four
+# defs are described as PALE glass (birdbath, floor_lamp,
+# mailbox, rack) and take the pale variant of the same language.
+# One def (f_vitrified_doll) is not glass at all in its
+# description — a dark gray plush torso — and is modelled as
+# described, fabric only.
+#
+# THE unified material language (batch-level acceptance point):
+#   body      facet-varied glass tones, per-voxel hash pick from
+#             a weighted tone ladder (deep / body / mid / facet)
+#   edges     every exposed top rim and vertical silhouette
+#             corner takes the bright EDGE tone (applied by
+#             _glass_finish to the whole model, so the language
+#             is mechanical, not per-builder taste)
+#   glints    sparse GLINT voxels on exposed top faces
+#   accents   only what a description demands: black sand
+#             (SAND_BLACK, matte — never edge-lit), frozen
+#             glass flames (FLAME_*), the lamp's glow core.
+# Form first, material second: each model is its object,
+# proportioned against the batch-1 chair scale and the base
+# set's exported counterparts (f_fridge h39, f_bookcase h36,
+# f_locker h36, f_shower h57, f_floor_lamp h44).
+
+GLASS_DEEP = (20, 26, 32)
+GLASS_BODY = (36, 45, 53)
+GLASS_MID = (53, 66, 77)
+GLASS_FACET = (71, 88, 101)
+GLASS_EDGE = (146, 176, 192)
+GLASS_GLINT = (206, 230, 238)
+PALE_DEEP = (118, 144, 158)
+PALE_BODY = (160, 184, 194)
+PALE_FACET = (184, 206, 214)
+PALE_EDGE = (222, 238, 243)
+PALE_GLINT = (244, 251, 252)
+SAND_BLACK = (14, 13, 12)
+FLAME_BODY = (96, 146, 164)
+FLAME_CORE = (170, 210, 220)
+GLOW_CORE = (240, 236, 214)
+FABRIC = (86, 84, 90)
+FABRIC_L = (106, 104, 110)
+FABRIC_D = (64, 62, 68)
+
+_DARK_LADDER = (GLASS_DEEP, GLASS_BODY, GLASS_BODY, GLASS_BODY,
+                GLASS_MID, GLASS_MID, GLASS_FACET)
+_PALE_LADDER = (PALE_DEEP, PALE_BODY, PALE_BODY, PALE_BODY,
+                PALE_FACET, PALE_FACET, PALE_EDGE)
+# Colours _glass_finish must never brighten: matte accents.
+_FINISH_SKIP = frozenset({SAND_BLACK, FLAME_BODY, FLAME_CORE,
+                          GLOW_CORE, FABRIC, FABRIC_L, FABRIC_D})
+
+
+def _gtone(pale, *seed):
+    return _pick(_PALE_LADDER if pale else _DARK_LADDER, *seed)
+
+
+def _gbox(b, x0, y0, z0, x1, y1, z1, seed, pale=False):
+    """Filled box in facet-varied glass."""
+    for y in range(y0, y1 + 1):
+        for z in range(z0, z1 + 1):
+            for x in range(x0, x1 + 1):
+                b.set(x, y, z, _gtone(pale, seed, x, y, z))
+
+
+def _gcyl(b, cx, cz, r, y0, y1, seed, pale=False):
+    """Vertical glass cylinder (disc stack), per-voxel tones."""
+    r2 = r * r
+    for z in range(int(cz - r), int(cz + r) + 1):
+        for x in range(int(cx - r), int(cx + r) + 1):
+            if (x - cx) ** 2 + (z - cz) ** 2 <= r2:
+                for y in range(y0, y1 + 1):
+                    b.set(x, y, z, _gtone(pale, seed, x, y, z))
+
+
+def _gdisc(b, cx, cz, r, y, seed, pale=False):
+    _gcyl(b, cx, cz, r, y, y, seed, pale)
+
+
+def _glass_finish(b, pale=False):
+    """Apply the batch's edge/glint language to a built model:
+    exposed top rims and convex vertical corners take EDGE;
+    sparse glints on exposed top faces. Matte accent colours
+    (sand, flame, fabric) are never touched."""
+    edge = PALE_EDGE if pale else GLASS_EDGE
+    glint = PALE_GLINT if pale else GLASS_GLINT
+    cells = b.cells
+    solid = set(cells)
+    for (x, y, z) in list(solid):
+        if cells[(x, y, z)] in _FINISH_SKIP:
+            continue
+        empty = {(dx, dz): (x + dx, y, z + dz) not in solid
+                 for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+        n_empty = sum(empty.values())
+        if (x, y + 1, z) not in solid:
+            if n_empty >= 1:
+                cells[(x, y, z)] = edge          # top rim
+            elif _h(x, y, z, 4099) % 29 == 0:
+                cells[(x, y, z)] = glint         # sparse top glint
+        elif n_empty >= 2:
+            # convex vertical corner (two adjacent sides open)
+            adj = ((empty[(1, 0)] and empty[(0, 1)]) or
+                   (empty[(0, 1)] and empty[(-1, 0)]) or
+                   (empty[(-1, 0)] and empty[(0, -1)]) or
+                   (empty[(0, -1)] and empty[(1, 0)]))
+            if adj:
+                cells[(x, y, z)] = edge
+
+
+def _shard(b, x, z, y0, h, seed, pale=False, tone=None):
+    """A single tapered glass shard: 2x2 base narrowing to a
+    point, slight hash lean. Sits on y0 (base voxel at y0)."""
+    lean_x = (_h(seed, 1) % 3) - 1
+    lean_z = (_h(seed, 2) % 3) - 1
+    for i in range(h):
+        cx = x + (lean_x * i) // max(2, h // 2)
+        cz = z + (lean_z * i) // max(2, h // 2)
+        w = 1 if i < h - 2 else 0
+        for dx in range(-w, w + 1):
+            for dz in range(-w, w + 1):
+                if w and abs(dx) == 1 and abs(dz) == 1:
+                    continue
+                col = tone or _gtone(pale, seed, i, dx, dz)
+                b.set(cx + dx, y0 + i, cz + dz, col)
+    b.set(x + lean_x, y0 + h, z + lean_z,
+          tone or (PALE_GLINT if pale else GLASS_GLINT))
+
+
+def _flame(b, x, z, y0, h, seed):
+    """A frozen glass flame tongue: stacked discs shrinking
+    with height, FLAME_BODY with a FLAME_CORE tip."""
+    for i in range(h):
+        r = max(0, 2 - (3 * i) // max(1, h))
+        col = FLAME_CORE if i >= h - 2 else FLAME_BODY
+        for dx in range(-r, r + 1):
+            for dz in range(-r, r + 1):
+                if dx * dx + dz * dz <= r * r + (1 if r else 0):
+                    b.set(x + dx + (i // 3 if seed % 2 else -(i // 3)),
+                          y0 + i, z + dz, col)
+
+
+def build_vitrified_armchair():
+    # "shape of a plush overstuffed armchair with rounded
+    # cushions, arms, and back, all in hard dark glass"
+    b = Builder(30)
+    _gbox(b, 7, 0, 10, 24, 3, 23, 101)                    # plinth
+    _gbox(b, 6, 4, 9, 9, 16, 24, 102)                     # arm L
+    _gbox(b, 22, 4, 9, 25, 16, 24, 103)                   # arm R
+    _gbox(b, 10, 6, 11, 21, 11, 23, 104)                  # seat cushion
+    _gbox(b, 11, 7, 24, 20, 10, 24, 105)                  # cushion front roll
+    _gbox(b, 6, 12, 9, 25, 27, 12, 106)                   # back
+    _gbox(b, 10, 13, 13, 21, 25, 14, 107)                 # back cushion pad
+    _glass_finish(b)
+    return b.build()
+
+
+def build_vitrified_sofa():
+    # "a long bench-sofa in dark glass, padded in form with
+    # cold glass cushions along seat and back"
+    b = Builder(28)
+    _gbox(b, 4, 0, 10, 27, 3, 23, 111)
+    _gbox(b, 3, 4, 9, 6, 15, 24, 112)
+    _gbox(b, 25, 4, 9, 28, 15, 24, 113)
+    for i, x0 in enumerate((7, 13, 19)):
+        _gbox(b, x0, 6, 11, x0 + 5, 11, 23, 114 + i)      # seat cushions
+    _gbox(b, 3, 12, 9, 28, 24, 12, 117)
+    for i, x0 in enumerate((7, 13, 19)):
+        _gbox(b, x0, 13, 13, x0 + 5, 23, 14, 118 + i)     # back cushions
+    _glass_finish(b)
+    return b.build()
+
+
+def build_vitrified_chair():
+    # "a simple chair in dark glass — thin seat, straight
+    # back, four legs — the seat plate very thin and fragile"
+    b = Builder(28)
+    for (x0, z0) in ((9, 10), (20, 10), (9, 20), (20, 20)):
+        _gbox(b, x0, 0, z0, x0 + 2, 11, z0 + 2, 121)
+    _gbox(b, 8, 12, 9, 23, 13, 23, 122)                   # thin seat plate
+    _gbox(b, 9, 14, 9, 11, 27, 10, 123)                   # back post L
+    _gbox(b, 20, 14, 9, 22, 27, 10, 124)                  # back post R
+    _gbox(b, 9, 19, 9, 22, 26, 10, 125)                   # back panel
+    _glass_finish(b)
+    return b.build()
+
+
+def build_vitrified_bed():
+    # "headboard, frame, and rumpled covers all frozen in
+    # glass, the cover's folds jagged and sharp"
+    b = Builder(24)
+    _gbox(b, 5, 0, 4, 26, 20, 6, 131)                     # headboard
+    _gbox(b, 5, 2, 7, 26, 6, 27, 132)                     # frame
+    _gbox(b, 6, 7, 7, 25, 10, 26, 133)                    # mattress
+    _gbox(b, 7, 11, 8, 24, 13, 12, 134)                   # pillow
+    # rumpled covers: lumpy jagged top over the lower 2/3
+    for z in range(13, 27):
+        for x in range(6, 26):
+            hh = 11 + (_h(x, z, 135) % 3)
+            for y in range(11, hh + 1):
+                b.set(x, y, z, _gtone(False, 136, x, y, z))
+    _glass_finish(b)
+    return b.build()
+
+
+def build_vitrified_bench():
+    # "a long, low slab of dark glass on short supports, its
+    # surface crossed by fine fissures" — legs, not panel
+    # supports, and a seat-height slab: panel supports at
+    # table height read as a table (first build's failure).
+    b = Builder(14)
+    for (x0, z0) in ((6, 12), (23, 12), (6, 17), (23, 17)):
+        _gbox(b, x0, 0, z0, x0 + 2, 7, z0 + 2, 141)
+    _gbox(b, 4, 8, 11, 27, 11, 20, 143)
+    _glass_finish(b)
+    # fissures: thin deep lines wandering across the top face
+    for x in range(6, 26):
+        z = 14 + (_h(x, 144) % 3)
+        b.set(x, 11, z, GLASS_DEEP)
+    for z in range(12, 20):
+        b.set(18 + (_h(z, 145) % 2), 11, z, GLASS_DEEP)
+    return b.build()
+
+
+def build_vitrified_table():
+    # "a slab of smooth dark glass on four stout legs, and on
+    # its surface a shallowly rounded mass, like liquid
+    # spilled and frozen"
+    b = Builder(16)
+    for (x0, z0) in ((6, 8), (22, 8), (6, 20), (22, 20)):
+        _gbox(b, x0, 0, z0, x0 + 3, 11, z0 + 3, 151)
+    _gbox(b, 5, 12, 7, 26, 14, 24, 152)
+    _glass_finish(b)
+    _gdisc(b, 13, 13, 3, 15, 153)                          # frozen spill
+    _gdisc(b, 20, 19, 2, 15, 154)
+    b.set(13, 16, 13, GLASS_FACET)
+    return b.build()
+
+
+def build_vitrified_desk():
+    # "flat-topped desk in dark glass with jagged shapes
+    # fused atop it suggesting pens, paper, knickknacks"
+    b = Builder(20)
+    _gbox(b, 5, 0, 7, 11, 11, 22, 161)                    # drawer pedestal
+    for y in (3, 7):
+        for x in range(5, 12):
+            b.set(x, y, 22, GLASS_DEEP)                   # drawer seams
+    _gbox(b, 24, 0, 8, 26, 11, 10, 162)                   # leg R rear
+    _gbox(b, 24, 0, 20, 26, 11, 22, 163)                  # leg R front
+    _gbox(b, 4, 12, 6, 27, 13, 23, 164)                   # top slab
+    _glass_finish(b)
+    _gbox(b, 8, 14, 10, 15, 14, 16, 165, pale=True)       # fused paper sheet
+    _shard(b, 20, 12, 14, 4, 166)                         # knickknack shards
+    _shard(b, 22, 15, 14, 3, 167)
+    _shard(b, 19, 18, 14, 5, 168)
+    b.box(10, 14, 19, 16, 14, 19, GLASS_FACET)            # fused pen row
+    return b.build()
+
+
+def build_vitrified_counter():
+    # "a thick cube-like counter of dark glass with a flat
+    # top, on whose surface stand fused statues of utensils"
+    b = Builder(20)
+    _gbox(b, 4, 0, 6, 27, 13, 25, 171)
+    _gbox(b, 3, 14, 5, 28, 15, 26, 172)
+    _glass_finish(b)
+    _gcyl(b, 10, 12, 3, 16, 20, 173)                      # fused pot
+    _gdisc(b, 10, 12, 4, 16, 174)
+    b.box(16, 16, 10, 17, 19, 20, GLASS_MID)              # fused board/knife mass
+    b.box(17, 20, 18, 17, 22, 21, GLASS_FACET)            # handle up
+    _gcyl(b, 23, 19, 2, 16, 18, 175)                      # fused jug
+    b.box(22, 16, 8, 26, 16, 9, GLASS_FACET)              # fused tray
+    return b.build()
+
+
+def build_vitrified_box():
+    # "a container of thin dark glass panels with glisteningly
+    # sharp edges" — thin-walled hollow box, lid on top
+    b = Builder(18)
+    _gbox(b, 8, 0, 8, 23, 0, 23, 181)                     # floor
+    _gbox(b, 8, 1, 8, 8, 13, 23, 182)                     # wall -x
+    _gbox(b, 23, 1, 8, 23, 13, 23, 183)                   # wall +x
+    _gbox(b, 8, 1, 8, 23, 13, 8, 184)                     # wall rear
+    _gbox(b, 8, 1, 23, 23, 13, 23, 185)                   # wall front
+    _gbox(b, 7, 14, 7, 24, 15, 24, 186)                   # lid
+    _glass_finish(b)
+    return b.build()
+
+
+def _bookcase(b, seed, gap):
+    _gbox(b, 5, 0, 6, 26, 2, 13, seed)                    # plinth
+    _gbox(b, 5, 0, 6, 6, 35, 13, seed + 1)                # side L
+    _gbox(b, 25, 0, 6, 26, 35, 13, seed + 2)              # side R
+    _gbox(b, 5, 0, 6, 26, 35, 7, seed + 3)                # back
+    _gbox(b, 5, 34, 6, 26, 35, 13, seed + 4)              # top
+    for si, sy in enumerate((3, 11, 19, 27)):
+        if sy > 3:
+            _gbox(b, 7, sy - 1, 7, 24, sy - 1, 13, seed + 5 + si)  # shelf
+        x = 7
+        row = 0
+        while x < 23:
+            w = 2 + (_h(seed, si, row) % 2)
+            hh = 6 + (_h(seed, si, row, 7) % 2)
+            if gap and si == 2 and 12 <= x <= 16:
+                x += w + 1
+                row += 1
+                continue                          # the talker's missing book
+            _gbox(b, x, sy, 8, min(x + w - 1, 24), sy + hh - 1, 12,
+                  seed + 20 + si * 7 + row)
+            x += w
+            row += 1
+
+
+def build_vitrified_bookcase():
+    # "several shelves laden with books, all fused into the
+    # shelves and each other"
+    b = Builder(38)
+    _bookcase(b, 190, gap=False)
+    _glass_finish(b)
+    return b.build()
+
+
+def build_vitrified_bookcase_talker():
+    # same bookcase "except for one gap where a single book
+    # is missing, an empty slot among the fused spines"
+    b = Builder(38)
+    _bookcase(b, 210, gap=True)
+    _glass_finish(b)
+    return b.build()
+
+
+def build_vitrified_cupboard():
+    # "kitchen cupboard with doors fused shut, the glass just
+    # translucent enough to suggest the glasses inside"
+    b = Builder(34)
+    _gbox(b, 5, 0, 6, 6, 31, 15, 221)
+    _gbox(b, 25, 0, 6, 26, 31, 15, 222)
+    _gbox(b, 5, 30, 6, 26, 31, 15, 223)
+    _gbox(b, 5, 0, 6, 26, 2, 15, 224)
+    _gbox(b, 5, 0, 6, 26, 31, 7, 225)                     # back
+    # door panels: lighter glass so the contents can ghost
+    for (x0, x1) in ((7, 15), (16, 24)):
+        for y in range(3, 30):
+            for x in range(x0, x1 + 1):
+                b.set(x, y, 15, _pick((GLASS_MID, GLASS_MID, GLASS_FACET),
+                                      226, x, y))
+    _glass_finish(b)
+    # glasses ghosting through the doors: dark cup silhouettes
+    for (cx, cy) in ((9, 20), (13, 20), (18, 20), (22, 20),
+                     (10, 8), (20, 8)):
+        for dy in range(0, 5):
+            w = 1 if dy < 4 else 2
+            for dx in range(-w, w + 1):
+                b.set(cx + dx, cy + dy, 15, GLASS_DEEP)
+    b.set(15, 16, 15, GLASS_GLINT)                        # knob L
+    b.set(16, 16, 15, GLASS_GLINT)                        # knob R
+    return b.build()
+
+
+def build_vitrified_dresser():
+    # "cabinet with its doors slightly ajar, revealing inside
+    # a row of hangers bearing neatly folded, rigid clothing"
+    b = Builder(24)
+    _gbox(b, 5, 0, 6, 6, 19, 16, 231)
+    _gbox(b, 25, 0, 6, 26, 19, 16, 232)
+    _gbox(b, 5, 18, 6, 26, 19, 16, 233)
+    _gbox(b, 5, 0, 6, 26, 19, 7, 234)                     # back
+    _gbox(b, 5, 0, 6, 26, 1, 16, 235)                     # floor
+    # doors ajar: stepped panels swinging out from the sides
+    _gbox(b, 5, 2, 16, 6, 17, 17, 236)                    # door L seg 1
+    _gbox(b, 4, 2, 18, 5, 17, 19, 237)                    # door L seg 2
+    _gbox(b, 25, 2, 16, 26, 17, 17, 238)                  # door R seg 1
+    _gbox(b, 26, 2, 18, 27, 17, 19, 239)                  # door R seg 2
+    _glass_finish(b)
+    # hanger rail + hangers with folded rigid clothing
+    for x in range(7, 25):
+        b.set(x, 16, 11, GLASS_EDGE)
+    for hx in (11, 15, 19):
+        b.set(hx, 15, 11, GLASS_FACET)
+        b.set(hx - 1, 14, 11, GLASS_FACET)
+        b.set(hx + 1, 14, 11, GLASS_FACET)
+        _gbox(b, hx - 2, 8, 10, hx + 2, 13, 12, 240 + hx)  # folded garment
+    return b.build()
+
+
+def build_vitrified_locker():
+    # "a tall dark-glass cabinet with a door seamless with
+    # its frame" — flush front, only a faint seam + vents
+    b = Builder(38)
+    _gbox(b, 9, 0, 7, 22, 35, 14, 251)
+    _glass_finish(b)
+    for x in range(10, 22):                               # faint door seam
+        b.set(x, 33, 14, GLASS_DEEP)
+        b.set(x, 3, 14, GLASS_DEEP)
+    for y in range(3, 34):
+        b.set(10, y, 14, GLASS_DEEP)
+        b.set(21, y, 14, GLASS_DEEP)
+    for i in range(3):                                    # vent louvers
+        for x in range(12, 20):
+            b.set(x, 30 - i * 3, 14, GLASS_DEEP)
+            b.set(x, 29 - i * 3, 14, GLASS_DEEP)
+    for y in range(15, 21):                               # handle plate
+        b.set(20, y, 14, GLASS_DEEP)
+    b.set(19, 17, 14, GLASS_GLINT)
+    b.set(19, 18, 14, GLASS_GLINT)
+    return b.build()
+
+
+def build_vitrified_rack():
+    # PALE glass "display rack: shelving unit with angled
+    # display shelves covered in jagged miscellany"
+    b = Builder(32)
+    for x0 in (6, 24):
+        _gbox(b, x0, 0, 8, x0 + 1, 29, 9, 261, pale=True)   # rear post
+        _gbox(b, x0, 0, 19, x0 + 1, 29, 20, 262, pale=True)  # front post
+    _gbox(b, 6, 29, 8, 25, 30, 20, 263, pale=True)          # top frame
+    _glass_finish(b, pale=True)
+    for si, y0 in enumerate((4, 12, 20)):
+        for i in range(11):                                # angled shelf
+            z = 9 + i
+            y = y0 + 3 - (3 * i) // 10
+            _gbox(b, 7, y, z, 24, y, z, 264 + si, pale=True)
+        for j in range(3):                                 # fused miscellany
+            mx = 9 + 5 * j + (si % 2)
+            mz = 11 + 3 * j
+            my = y0 + 3 - (3 * (mz - 9)) // 10 + 1
+            _shard(b, mx, mz, my, 3 + (j % 2), 270 + si * 3 + j)
+    return b.build()
+
+
+def build_vitrified_mailbox():
+    # PALE glass "mailbox on its post, the door open, and
+    # inside a pile of glass envelopes, all razor-edged"
+    b = Builder(28)
+    _gbox(b, 14, 0, 12, 17, 13, 15, 281, pale=True)         # post
+    _gbox(b, 11, 0, 10, 20, 1, 17, 282, pale=True)          # post foot
+    for z in range(8, 22):                                  # tunnel body
+        _gbox(b, 8, 14, z, 8, 20, z, 283, pale=True)
+        _gbox(b, 23, 14, z, 23, 20, z, 284, pale=True)
+        _gbox(b, 8, 14, z, 23, 14, z, 285, pale=True)       # floor of box
+        _gbox(b, 9, 21, z, 22, 21, z, 286, pale=True)       # arch rows
+        _gbox(b, 11, 22, z, 20, 22, z, 287, pale=True)
+        _gbox(b, 13, 23, z, 18, 23, z, 288, pale=True)
+    _gbox(b, 8, 14, 8, 23, 23, 8, 289, pale=True)           # rear cap
+    # door open: ONE tilted slab in three stepped bands,
+    # the top band widest (the arch) — three equal stacked
+    # slabs read as louvers in the first build
+    _gbox(b, 10, 12, 22, 21, 14, 22, 290, pale=True)
+    _gbox(b, 11, 9, 23, 20, 11, 23, 290, pale=True)
+    _gbox(b, 12, 6, 24, 19, 8, 24, 290, pale=True)
+    _glass_finish(b, pale=True)
+    for i in range(4):                                      # glass envelopes
+        _gbox(b, 11 + i, 15, 10 + i * 2, 17 + i, 15, 12 + i * 2,
+              291 + i, pale=True)
+        b.set(11 + i, 16, 10 + i * 2, PALE_GLINT)
+    return b.build()
+
+
+def build_vitrified_planter():
+    # "low dark-glass planter box filled with black soil,
+    # from which sharp, twisting glass sprouts emerge"
+    b = Builder(16)
+    _gbox(b, 5, 0, 9, 26, 7, 10, 301)
+    _gbox(b, 5, 0, 21, 26, 7, 22, 302)
+    _gbox(b, 5, 0, 9, 6, 7, 22, 303)
+    _gbox(b, 25, 0, 9, 26, 7, 22, 304)
+    _gbox(b, 5, 0, 9, 26, 1, 22, 305)
+    for y in range(5, 8):
+        for z in range(11, 21):
+            for x in range(7, 25):
+                b.set(x, y, z, SAND_BLACK)                  # black soil
+    _glass_finish(b)
+    for (sx, sz, sh) in ((9, 13, 8), (13, 17, 10), (17, 12, 7),
+                         (20, 18, 9), (23, 14, 8), (11, 19, 6),
+                         (22, 20, 6)):
+        _shard(b, sx, sz, 8, sh, 310 + sx, tone=GLASS_FACET)
+    return b.build()
+
+
+def build_vitrified_doll():
+    # NOT glass: "an incomplete plush doll: a soft plush
+    # torso in dark gray fabric, featureless and empty of
+    # any face or detail. It is only a torso." Modelled as
+    # an organic mass: horizontal ellipse layers with
+    # hash-jittered rims (rectangular terraces read as a
+    # stepped pyramid — first build's failure), a domed
+    # chest, and a short neck stub at the head end (low z).
+    b = Builder(12)
+    layers = [  # (y, rx, rz, centre z)
+        (0, 5.5, 10.0, 15.0), (1, 6.0, 10.5, 15.0),
+        (2, 6.0, 10.0, 15.0), (3, 5.5, 9.0, 15.0),
+        (4, 4.5, 7.5, 14.5),
+    ]
+    for (y, rx, rz, cz) in layers:
+        for x in range(8, 25):
+            for z in range(3, 28):
+                dx, dz = x - 16, z - cz
+                q = (dx / rx) ** 2 + (dz / rz) ** 2
+                jit = 0.3 * ((_h(x, y, z, 321) % 100) / 100.0 - 0.5)
+                if q <= 1.0 + jit:
+                    col = FABRIC_L if y >= 4 else FABRIC
+                    if _h(x, y, z, 322) % 7 == 0:
+                        col = FABRIC_D
+                    b.set(x, y, z, col)
+    for x in range(8, 25):                                  # domed chest
+        for z in range(3, 28):
+            dx, dz = x - 16, z - 14.0
+            if (dx / 3.0) ** 2 + (dz / 5.5) ** 2 <= 1.0:
+                b.set(x, 5, z, FABRIC_L)
+    for z in range(9, 12):                                  # neck stub
+        for x in range(14, 19):
+            b.set(x, 5, z, FABRIC)
+            b.set(x, 6, z, FABRIC)
+    return b.build()
+
+
+def build_vitrified_birdbath():
+    # PALE glass pedestal + bowl; inside, "frozen mid-wash
+    # in black sand, the delicate figure of a small bird"
+    b = Builder(24)
+    _gcyl(b, 16, 16, 6, 0, 1, 331, pale=True)               # base
+    _gcyl(b, 16, 16, 3, 2, 13, 332, pale=True)              # pedestal
+    _gdisc(b, 16, 16, 4, 3, 333, pale=True)                 # collar low
+    _gdisc(b, 16, 16, 4, 13, 334, pale=True)                # collar high
+    _gcyl(b, 16, 16, 10, 14, 16, 335, pale=True)            # bowl
+    _gcyl(b, 16, 16, 11, 17, 17, 336, pale=True)            # rim
+    _glass_finish(b, pale=True)
+    for (dx, dz) in _disc(36):                              # black sand bed
+        if _h(dx, dz, 337) % 3:
+            b.set(16 + dx, 17, 16 + dz, SAND_BLACK)
+    # the bird: tiny body + head + tail, glass like the bowl
+    b.box(15, 18, 15, 17, 19, 17, PALE_FACET)
+    b.set(16, 20, 15, PALE_EDGE)                            # head
+    b.set(16, 19, 14, PALE_GLINT)                           # beak
+    b.box(16, 18, 18, 16, 18, 20, PALE_FACET)               # tail
+    return b.build()
+
+
+def build_vitrified_floor_lamp():
+    # PALE glass "tall pale glass pole on a base, topped
+    # with a translucent glass shade like a lantern" that
+    # "seems to hold a soft glow"
+    b = Builder(46)
+    _gcyl(b, 16, 16, 5, 0, 1, 341, pale=True)               # base
+    _gbox(b, 15, 2, 15, 16, 33, 16, 342, pale=True)         # pole
+    for y in range(35, 43):                                 # lantern shade
+        r = 5 - (y - 35) // 3
+        for (dx, dz) in _disc(r * r):
+            if dx * dx + dz * dz > (r - 2) * (r - 2):
+                b.set(16 + dx, y, 16 + dz, _gtone(True, 343, y, dx, dz))
+    _gdisc(b, 16, 16, 3, 43, 344, pale=True)                # shade cap
+    _gbox(b, 15, 34, 15, 16, 34, 16, 345, pale=True)        # shade collar
+    _glass_finish(b, pale=True)
+    for y in range(35, 43):                                 # glow core
+        for z in range(15, 17):
+            for x in range(15, 17):
+                b.set(x, y, z, GLOW_CORE)
+    return b.build()
+
+
+def build_vitrified_fridge():
+    # "dark-glass fridge with its door hanging open, the
+    # interior a seamless glass surface with protrusions
+    # resembling fresh fruit and plastic bottles fused in"
+    b = Builder(40)
+    _gbox(b, 7, 0, 6, 8, 37, 16, 351)                     # side L
+    _gbox(b, 23, 0, 6, 24, 37, 16, 352)                   # side R
+    _gbox(b, 7, 0, 6, 24, 37, 7, 353)                     # back
+    _gbox(b, 7, 36, 6, 24, 37, 16, 354)                   # top
+    _gbox(b, 7, 0, 6, 24, 1, 16, 355)                     # floor
+    for sy in (12, 22):                                   # shelves
+        _gbox(b, 9, sy, 8, 22, sy, 15, 356 + sy)
+    # door swung open 90 degrees from the left hinge: a
+    # panel extending forward, ridges proud of its inner
+    # face, handle at the free edge. (Flat against the side
+    # it read as part of the carcass — first build.)
+    _gbox(b, 5, 1, 16, 6, 36, 25, 358)
+    for ry in (10, 20, 30):
+        _gbox(b, 7, ry, 19, 7, ry + 1, 22, 359)
+    _gbox(b, 5, 18, 26, 6, 24, 26, 366)
+    _glass_finish(b)
+    for (fx, fz, fs) in ((12, 11, 360), (16, 10, 361), (20, 12, 362)):
+        _gdisc(b, fx, fz, 2, 13, fs)                      # fused fruit
+        b.set(fx, 14, fz, GLASS_FACET)
+    for (bx, bz) in ((13, 10), (18, 11)):                 # fused bottles
+        _gcyl(b, bx, bz, 1, 23, 28, 363)
+        b.set(bx, 29, bz, GLASS_FACET)
+    return b.build()
+
+
+def build_vitrified_oven():
+    # "a glass sculpture of a gas oven, dark and glossy,
+    # with a crown of jagged shards bristling from one
+    # burner in the rough shape of an uncontrolled fire"
+    b = Builder(32)
+    _gbox(b, 7, 0, 7, 24, 25, 17, 371)
+    _glass_finish(b)
+    for x in range(10, 22):                               # door window
+        for y in range(9, 18):
+            b.set(x, y, 17, GLASS_DEEP)
+    _gbox(b, 9, 21, 17, 22, 22, 18, 372)                  # handle bar
+    for kx in (10, 14, 18, 21):                           # control knobs
+        b.set(kx, 24, 17, GLASS_GLINT)
+    for (bx, bz) in ((11, 10), (20, 10), (11, 15), (20, 15)):
+        _gdisc(b, bx, bz, 2, 26, 373)                     # burners
+    for (sx, sz, sh) in ((10, 9, 9), (12, 11, 11), (11, 12, 8),
+                         (13, 10, 10), (10, 12, 7), (12, 9, 8),
+                         (14, 11, 7), (9, 10, 6)):
+        _shard(b, sx, sz, 27, sh, 374 + sx, tone=FLAME_BODY)  # frozen burst
+    return b.build()
+
+
+def build_vitrified_dishwasher():
+    # "door hanging open, racks inside holding glass plates
+    # and utensils half-buried in black sand drifted in"
+    b = Builder(28)
+    _gbox(b, 7, 0, 8, 8, 25, 17, 381)
+    _gbox(b, 23, 0, 8, 24, 25, 17, 382)
+    _gbox(b, 7, 0, 8, 24, 25, 9, 383)                     # back
+    _gbox(b, 7, 24, 8, 24, 25, 17, 384)                   # top
+    _gbox(b, 7, 0, 8, 24, 1, 17, 388)                     # tub floor
+    _gbox(b, 9, 2, 10, 22, 2, 16, 389)                    # lower rack frame
+    _gbox(b, 7, 0, 18, 24, 1, 27, 385)                    # door, open flat
+    _glass_finish(b)
+    for z in range(10, 17):                               # sand drift in tub
+        for x in range(9, 23):
+            if _h(x, z, 386) % 4:
+                b.set(x, 1, z, SAND_BLACK)
+    for x in range(10, 22, 3):                            # lower rack plates
+        _gbox(b, x, 3, 10, x, 9, 15, 387 + x)
+    _gbox(b, 9, 12, 10, 22, 12, 16, 390)                  # upper rack frame
+    for x in range(11, 21, 4):                            # cups on upper rack
+        _gbox(b, x, 13, 11, x + 2, 15, 14, 391 + x)
+    for z in range(19, 26):                               # sand spill on door
+        for x in range(11, 20):
+            if _h(x, z, 392) % 3:
+                b.set(x, 2, z, SAND_BLACK)
+    return b.build()
+
+
+def build_vitrified_washer():
+    # "a glass washer with a round door, its interior
+    # completely filled with black sand, some spilled out
+    # onto the floor in front of it"
+    b = Builder(30)
+    _gbox(b, 7, 0, 8, 24, 26, 17, 401)
+    _glass_finish(b)
+    for (dx, dz) in _disc(30):                            # round door glass
+        b.set(15 + dx, 14 + dz, 17, GLASS_FACET)
+    for (dx, dz) in _disc(13):                            # sand behind glass
+        b.set(15 + dx, 14 + dz, 17, SAND_BLACK)
+    b.set(21, 24, 17, GLASS_GLINT)                        # knob
+    for z in range(18, 28):                               # sand spill fan
+        wdt = 3 + (z - 18) // 2
+        for x in range(15 - wdt, 16 + wdt):
+            if _h(x, z, 402) % 3:
+                b.set(x, 0, z, SAND_BLACK)
+    for (dx, dz) in _disc(12):                            # spill moundlet
+        b.set(15 + dx, 1, 20 + dz, SAND_BLACK)
+    return b.build()
+
+
+def build_vitrified_dryer():
+    # "a glass mechanical dryer with its round door hanging
+    # open, and inside the drum a jumble of glass pieces"
+    b = Builder(30)
+    _gbox(b, 7, 0, 8, 24, 26, 17, 411)
+    _glass_finish(b)
+    for (dx, dz) in _disc(26):                            # drum opening
+        b.set(15 + dx, 14 + dz, 17, GLASS_DEEP)
+    for (cx, cy, cz) in ((12, 8, 16), (16, 7, 16), (18, 9, 16),
+                         (14, 10, 16), (17, 11, 15)):
+        _gbox(b, cx, cy, cz, cx + 2, cy + 1, cz + 1, 412 + cx)  # glass jumble
+    # round door swung open against the left side (disc in
+    # the y-z plane at x=6, touching the carcass)
+    for (dy, dz) in _disc(30):
+        b.set(6, 14 + dy, 11 + dz, _gtone(False, 418, dy, dz))
+    b.set(21, 24, 17, GLASS_GLINT)
+    return b.build()
+
+
+def build_vitrified_sink():
+    # "a glass basin with a tap, the water inside frozen
+    # halfway down in a sheet of concentric ripples, with
+    # the tiny spire of a splashing droplet at the center"
+    b = Builder(24)
+    _gbox(b, 12, 0, 10, 19, 2, 15, 421)                   # pedestal foot
+    _gbox(b, 13, 3, 11, 18, 11, 14, 422)                  # pedestal
+    _gbox(b, 7, 12, 7, 24, 16, 20, 423)                   # basin block
+    for z in range(9, 19):                                # bowl cavity
+        for x in range(9, 23):
+            for y in range(15, 17):
+                b.cells.pop((x, y, z), None)
+    _glass_finish(b)
+    for z in range(9, 19):                                # frozen water sheet
+        for x in range(9, 23):
+            dx, dz = x - 16, z - 13
+            ring = int((dx * dx + dz * dz) ** 0.5)
+            b.set(x, 15, z, FLAME_CORE if ring % 2 else PALE_FACET)
+    for i, r in enumerate((1, 1, 0, 0)):                   # droplet spire
+        _gdisc(b, 16, 13, r, 16 + i, 424)
+    _gbox(b, 15, 17, 7, 16, 21, 8, 425)                   # tap riser
+    _gbox(b, 15, 21, 8, 16, 22, 12, 426)                  # tap spout
+    b.set(14, 20, 7, GLASS_GLINT)                         # handle
+    return b.build()
+
+
+def build_vitrified_bathtub():
+    # "a full tub form in dark glass with a faucet at one
+    # end, from which a frozen column of onyx pours down
+    # into the basin and stops, solid"
+    b = Builder(16)
+    _gbox(b, 4, 0, 7, 27, 2, 24, 431)                     # base
+    _gbox(b, 4, 3, 6, 27, 8, 8, 432)                      # rear wall
+    _gbox(b, 4, 3, 23, 27, 8, 25, 433)                    # front wall
+    _gbox(b, 4, 3, 6, 6, 8, 25, 434)                      # end wall (faucet)
+    _gbox(b, 25, 3, 6, 27, 8, 25, 435)                    # end wall far
+    _gbox(b, 4, 4, 6, 27, 4, 25, 436)                     # basin floor
+    _glass_finish(b)
+    _gbox(b, 5, 9, 13, 6, 12, 14, 437)                    # faucet riser
+    _gbox(b, 5, 12, 13, 9, 13, 14, 438)                   # faucet spout
+    b.set(4, 11, 13, GLASS_GLINT)                         # tap knobs
+    b.set(4, 11, 14, GLASS_GLINT)
+    for y in range(5, 12):                                # frozen onyx column
+        for z in range(13, 15):
+            b.set(8, y, z, GLASS_DEEP)
+            b.set(9, y, z, GLASS_DEEP)
+    _gdisc(b, 10, 13, 3, 5, 439)                          # frozen pool
+    for (dx, dz) in _disc(9):
+        b.set(10 + dx, 5, 13 + dz, GLASS_DEEP)
+    return b.build()
+
+
+def build_vitrified_shower():
+    # "a shower stall in dark glass with a shower head from
+    # which descend a dozen streams of thin black glass,
+    # frozen droplets strung along them like pearls"
+    b = Builder(48)
+    _gbox(b, 7, 0, 6, 24, 1, 21, 441)                     # tray
+    _gbox(b, 7, 2, 6, 24, 2, 6, 448)                      # tray curb (rear)
+    _gbox(b, 7, 2, 21, 24, 2, 21, 449)                    # tray curb (front)
+    _gbox(b, 7, 0, 6, 24, 40, 7, 442)                     # back wall
+    _gbox(b, 7, 0, 6, 8, 30, 16, 443)                     # side partition L
+    _gbox(b, 23, 0, 6, 24, 30, 16, 450)                   # side partition R
+    _gbox(b, 15, 20, 8, 16, 41, 9, 444)                   # riser pipe
+    _gbox(b, 15, 41, 9, 16, 42, 13, 445)                  # arm
+    _glass_finish(b)
+    _gdisc(b, 16, 13, 4, 41, 446)                         # shower head
+    _gdisc(b, 16, 13, 3, 40, 447)
+    pts = [(14, 11), (18, 11), (14, 15), (18, 15), (16, 13),
+           (13, 13), (19, 13), (16, 10), (16, 16), (15, 12),
+           (17, 14), (15, 15)]
+    # Frozen streams in MID glass with bright droplet beads:
+    # DEEP streams against the dark wall were invisible at
+    # every yaw in the first build — the stall read as a
+    # plain wall slab.
+    for (sx, sz) in pts:
+        for y in range(2, 40):
+            if y % 4 == 0:
+                col = GLASS_EDGE                          # droplet bead
+            elif (y + sx) % 6 == 0:
+                col = GLASS_FACET
+            else:
+                col = GLASS_MID
+            b.set(sx, y, sz, col)
+    return b.build()
+
+
+def build_vitrified_toilet():
+    # "a complete toilet form in dark glass — bowl, tank,
+    # and seat — with the lid, perhaps mercifully, fused
+    # shut"
+    b = Builder(30)
+    _gbox(b, 12, 0, 9, 19, 6, 17, 451)                    # pedestal
+    _gbox(b, 10, 6, 8, 21, 10, 20, 452)                   # bowl lower
+    _gbox(b, 9, 11, 7, 22, 13, 21, 453)                   # bowl upper
+    _gbox(b, 8, 14, 6, 23, 15, 22, 454)                   # seat + fused lid
+    _gbox(b, 9, 16, 5, 22, 27, 9, 455)                    # tank
+    _gbox(b, 8, 28, 4, 23, 28, 10, 456)                   # tank lid
+    _glass_finish(b)
+    b.set(16, 29, 7, GLASS_GLINT)                         # flush button
+    return b.build()
+
+
+def build_vitrified_fireplace():
+    # "a hearth built of pitted glass bricks in dark tones,
+    # with a fire frozen in glass inside it — glass flames
+    # locked mid-flicker"
+    b = Builder(38)
+    _gbox(b, 4, 0, 5, 27, 23, 13, 461)                    # breast
+    _gbox(b, 8, 24, 6, 23, 36, 12, 462)                   # chimney
+    _gbox(b, 3, 24, 4, 28, 25, 14, 463)                   # mantel shelf
+    for z in range(6, 14):                                # firebox cavity
+        for x in range(11, 21):
+            for y in range(3, 17):
+                b.cells.pop((x, y, z), None)
+    _glass_finish(b)
+    for y in range(0, 37, 4):                             # brick courses
+        for x in range(4, 28):
+            if (x, y, 13) in b.cells:
+                b.set(x, y, 13, GLASS_DEEP)
+    for i in range(40):                                   # pitting
+        px = 4 + (_h(i, 464) % 24)
+        py = _h(i, 465) % 24
+        if (px, py, 13) in b.cells:
+            b.set(px, py, 13, GLASS_DEEP)
+    _gbox(b, 11, 3, 8, 17, 4, 9, 466)                     # frozen logs
+    _gbox(b, 13, 3, 10, 19, 4, 11, 467)
+    _flame(b, 13, 9, 4, 11, 468)                          # glass flames
+    _flame(b, 17, 10, 4, 12, 469)
+    _flame(b, 15, 8, 4, 8, 470)
+    return b.build()
+
+
+def build_vitrified_firering():
+    # "a circle of smooth dark glass pebbles on the ground,
+    # and inside the ring, frozen tendrils of slightly
+    # translucent glass fire"
+    b = Builder(12)
+    for (dx, dz) in _disc(49):                            # scorched ground
+        b.set(16 + dx, 0, 16 + dz, SAND_BLACK)
+    _glass_finish(b)
+    import math
+    for i in range(14):                                   # pebble ring
+        a = 2 * math.pi * i / 14
+        px, pz = int(16 + 10.5 * math.cos(a)), int(16 + 10.5 * math.sin(a))
+        _gdisc(b, px, pz, 2, 0, 471 + i)
+        _gdisc(b, px, pz, 2, 1, 471 + i)
+        b.set(px, 2, pz, GLASS_FACET)
+    for (fx, fz, fh) in ((14, 15, 8), (18, 16, 9), (16, 13, 7),
+                         (13, 18, 6), (19, 19, 7), (16, 17, 10)):
+        _flame(b, fx, fz, 1, fh, 480 + fx)
+    return b.build()
+
+
+def build_vitrified_water_heater():
+    # "a tall cylinder of thick dark glass, its top burst
+    # apart in frozen shards, with rivulets of black sand
+    # running down its side from the rupture"
+    b = Builder(40)
+    _gcyl(b, 16, 15, 8, 0, 34, 491)
+    _gdisc(b, 16, 15, 7, 35, 492)
+    _glass_finish(b)
+    # heater cues to break the plain-cylinder read: a bright
+    # rim band, pipe stubs beside the burst, a drain valve
+    for (dx, dz) in _disc(64):
+        if dx * dx + dz * dz > 36:
+            b.set(16 + dx, 33, 15 + dz, GLASS_EDGE)
+    _gcyl(b, 12, 12, 1, 35, 38, 495)
+    _gcyl(b, 20, 18, 1, 35, 37, 496)
+    _gbox(b, 15, 5, 23, 16, 6, 24, 497)
+    b.set(16, 20, 23, GLASS_GLINT)                        # dial
+    for (dx, dz) in _disc(16):                            # ruptured core
+        b.set(16 + dx, 35, 15 + dz, SAND_BLACK)
+    import math
+    for i in range(9):                                    # burst shards
+        a = 2 * math.pi * i / 9
+        px, pz = int(16 + 7 * math.cos(a)), int(15 + 7 * math.sin(a))
+        _shard(b, px, pz, 35, 3 + (i % 3), 493 + i, tone=GLASS_FACET)
+    for (ax, az, ln) in ((23, 12, 20), (10, 19, 14), (20, 21, 24),
+                         (10, 10, 10)):
+        for y in range(35 - ln, 35):                      # sand rivulets
+            if (y // 3) % 2 == 0:                         # (broken runs)
+                b.set(ax, y, az, SAND_BLACK)
+    for (dx, dz) in _disc(9):                             # sand at base
+        if _h(dx, dz, 499) % 2:
+            b.set(21 + dx, 0, 20 + dz, SAND_BLACK)
+    for (dx, dz) in _disc(4):                             # second layer
+        if (21 + dx, 0, 20 + dz) in b.cells:
+            b.set(21 + dx, 1, 20 + dz, SAND_BLACK)
+    return b.build()
+
 BUILDERS = {
     "f_barber_chair": (1, build_barber_chair),
     "f_exam_chair": (1, build_exam_chair),
@@ -1072,4 +1945,38 @@ BUILDERS = {
     "f_glass_mound_short": (3, lambda: _glass(11, 20, 3701, 26)),
     "f_glass_mound_mid": (3, lambda: _glass(22, 32, 3702, 44)),
     "f_glass_mound_tall": (3, lambda: _glass(38, 48, 3703, 64)),
+    # batch 4 — the vitrified set (32): household objects in
+    # black glass (pale glass where the def says pale)
+    "f_vitrified_armchair": (4, build_vitrified_armchair),
+    "f_vitrified_bathtub": (4, build_vitrified_bathtub),
+    "f_vitrified_bed": (4, build_vitrified_bed),
+    "f_vitrified_bench": (4, build_vitrified_bench),
+    "f_vitrified_birdbath": (4, build_vitrified_birdbath),
+    "f_vitrified_bookcase": (4, build_vitrified_bookcase),
+    "f_vitrified_bookcase_talker": (4, build_vitrified_bookcase_talker),
+    "f_vitrified_box": (4, build_vitrified_box),
+    "f_vitrified_chair": (4, build_vitrified_chair),
+    "f_vitrified_counter": (4, build_vitrified_counter),
+    "f_vitrified_cupboard": (4, build_vitrified_cupboard),
+    "f_vitrified_desk": (4, build_vitrified_desk),
+    "f_vitrified_dishwasher": (4, build_vitrified_dishwasher),
+    "f_vitrified_doll": (4, build_vitrified_doll),
+    "f_vitrified_dresser": (4, build_vitrified_dresser),
+    "f_vitrified_dryer": (4, build_vitrified_dryer),
+    "f_vitrified_fireplace": (4, build_vitrified_fireplace),
+    "f_vitrified_firering": (4, build_vitrified_firering),
+    "f_vitrified_floor_lamp": (4, build_vitrified_floor_lamp),
+    "f_vitrified_fridge": (4, build_vitrified_fridge),
+    "f_vitrified_locker": (4, build_vitrified_locker),
+    "f_vitrified_mailbox": (4, build_vitrified_mailbox),
+    "f_vitrified_oven": (4, build_vitrified_oven),
+    "f_vitrified_planter": (4, build_vitrified_planter),
+    "f_vitrified_rack": (4, build_vitrified_rack),
+    "f_vitrified_shower": (4, build_vitrified_shower),
+    "f_vitrified_sink": (4, build_vitrified_sink),
+    "f_vitrified_sofa": (4, build_vitrified_sofa),
+    "f_vitrified_table": (4, build_vitrified_table),
+    "f_vitrified_toilet": (4, build_vitrified_toilet),
+    "f_vitrified_washer": (4, build_vitrified_washer),
+    "f_vitrified_water_heater": (4, build_vitrified_water_heater),
 }
