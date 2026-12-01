@@ -3356,3 +3356,1450 @@ BUILDERS = {
     "f_military_generator": (6, build_military_generator),
     "f_portable_generator": (6, build_portable_generator),
 }
+
+
+# ---------------------------------------------------------------- batch 7
+# Misc furniture singles: 37 one-off objects with no family to
+# lean on, each authored from its own entity-table row (the
+# real-world referent, per the prop-faithfulness rule).
+
+def _disc_xy(b, cx, cy, z, r, color):
+    """Disc in the x-y plane at fixed z (r may be fractional)."""
+    ri = int(r) + 1
+    for dy in range(-ri, ri + 1):
+        for dx in range(-ri, ri + 1):
+            if dx * dx + dy * dy <= r * r:
+                b.set(cx + dx, cy + dy, z, color)
+
+
+def _disc_zy(b, cz, cy, x, r, color):
+    """Disc in the z-y plane at fixed x."""
+    ri = int(r) + 1
+    for dy in range(-ri, ri + 1):
+        for dz in range(-ri, ri + 1):
+            if dz * dz + dy * dy <= r * r:
+                b.set(x, cy + dy, cz + dz, color)
+
+
+def _sphere(b, cx, cy, cz, r, color_fn):
+    """Filled sphere; color_fn(x, y, z) -> RGB."""
+    ri = int(r) + 1
+    for y in range(cy - ri, cy + ri + 1):
+        for z in range(cz - ri, cz + ri + 1):
+            for x in range(cx - ri, cx + ri + 1):
+                if ((x - cx) ** 2 + (y - cy) ** 2
+                        + (z - cz) ** 2 <= r * r):
+                    b.set(x, y, z, color_fn(x, y, z))
+
+
+def _grow_blob(b, cx, cy, cz, rx, ry, rz, tones, seed, density=0.55):
+    """An amorphous mass grown from a solid core: shell voxels
+    are only added when 26-adjacent to an existing voxel of
+    this blob, so the result is one connected component by
+    construction (fog, alien tissue)."""
+    rng = _random.Random(seed)
+    core = set()
+    for y in range(cy - ry, cy + ry + 1):
+        for z in range(cz - rz, cz + rz + 1):
+            for x in range(cx - rx, cx + rx + 1):
+                d = (((x - cx) / max(rx, 1)) ** 2
+                     + ((y - cy) / max(ry, 1)) ** 2
+                     + ((z - cz) / max(rz, 1)) ** 2)
+                if d <= 0.42:
+                    core.add((x, y, z))
+    cand = []
+    for y in range(cy - ry - 2, cy + ry + 3):
+        for z in range(cz - rz - 2, cz + rz + 3):
+            for x in range(cx - rx - 2, cx + rx + 3):
+                d = (((x - cx) / max(rx, 1)) ** 2
+                     + ((y - cy) / max(ry, 1)) ** 2
+                     + ((z - cz) / max(rz, 1)) ** 2)
+                if 0.42 < d <= 1.15:
+                    cand.append((x, y, z))
+    rng.shuffle(cand)
+    solid = set(core)
+    for (x, y, z) in cand:
+        if rng.random() > density:
+            continue
+        near = any((x + dx, y + dy, z + dz) in solid
+                   for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+                   for dz in (-1, 0, 1))
+        if near:
+            solid.add((x, y, z))
+    for (x, y, z) in solid:
+        b.set(x, y, z, tones[rng.randrange(len(tones))])
+
+
+def build_lixa_unfold_barrier():
+    # "A wall of flat space: what appears to be a flat
+    # light-gray wall painted in perfect detail with the
+    # tunnel behind it, but the surface ripples faintly like
+    # lazy water." A thin slab whose front face carries the
+    # PAINTED tunnel — flat colour work, no real depth — with
+    # faint horizontal ripple sheen bands across the paint.
+    b = Builder(28)
+    WALL = (198, 200, 202)
+    WALL_D = (172, 174, 178)
+    for y in range(0, 26):
+        for x in range(3, 29):
+            c = WALL if (x + y) % 7 else WALL_D
+            b.set(x, y, 15, c)
+            b.set(x, y, 16, c)
+    # The painted tunnel mouth: arch opening (rectangle with a
+    # semicircular top) in deep tunnel grays, a lighter back
+    # wall at its centre, a painted floor wedge with
+    # converging perspective lines.
+    for y in range(3, 20):
+        for x in range(10, 22):
+            dx = x - 15.5
+            dy = y - 14
+            if y >= 14 and dx * dx + dy * dy > 30:
+                continue  # outside the arch curve
+            d = max(abs(dx) / 6.0, abs(y - 11) / 9.0)
+            c = _lerp3((46, 48, 54), (104, 102, 98),
+                       max(0.0, 1.0 - d) * 0.55)
+            if 13 <= x <= 18 and 8 <= y <= 13:
+                c = (148, 146, 140)  # tunnel back wall
+            if y <= 6:  # painted floor wedge
+                c = _lerp3((88, 84, 76), (128, 124, 114),
+                           (6 - y) / 4.0)
+                if abs(dx) < (6 - y) * 0.9 + 0.4:
+                    c = (70, 66, 60)  # perspective seam
+            b.set(x, y, 16, c)
+    # Ripple sheen: faint light bands drifting across the
+    # whole face, paint and wall alike.
+    for y in range(0, 26):
+        for x in range(3, 29):
+            if _math.sin(y * 0.75 + x * 0.16) > 0.86:
+                cur = b.cells.get((x, y, 16))
+                if cur is not None:
+                    b.set(x, y, 16, _shade3(cur, 1.13))
+    for x in range(3, 29):  # contact shadow row at the foot
+        b.set(x, 0, 16, _shade3(b.cells[(x, 0, 16)], 0.8))
+    return b.build()
+
+
+def build_alien_scar():
+    # "A scarred lump of alien flesh: a low pile of
+    # nondescript green organic tissue, its surface puckered
+    # with injured orifices that twitch and belch strange
+    # gases. Mottled, moist, visibly not dead."
+    b = Builder(14)
+    rng = _random.Random(7102)
+    TONES = [(86, 122, 62), (102, 140, 70), (70, 104, 52),
+             (118, 152, 84)]
+    for z in range(4, 28):
+        for x in range(4, 28):
+            d = _math.hypot(x - 16, z - 16)
+            if d > 12.5:
+                continue
+            h = 1 + round(4.5 * (1 - (d / 12.5) ** 2)
+                          + _fbm(x, z, 7102) * 1.6)
+            for y in range(0, h + 1):
+                c = TONES[rng.randrange(len(TONES))]
+                if y == h and rng.random() < 0.14:
+                    c = (158, 196, 118)  # moist sheen
+                b.set(x, y, z, c)
+    # Puckered orifices: dark pits with a paler rim, one
+    # belching a small wisp of pale gas (kept attached).
+    for (ox, oz) in ((11, 12), (20, 11), (15, 20), (22, 19)):
+        top = max(y for (x, y, z) in list(b.cells)
+                  if x == ox and z == oz)
+        for dx in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                for (x, y, z) in list(b.cells):
+                    if x == ox + dx and z == oz + dz and y >= top - 1:
+                        b.set(x, y, z, (140, 168, 96))
+                b.set(ox + dx, top, oz + dz, (140, 168, 96))
+        b.set(ox, top, oz, (26, 34, 18))
+        b.set(ox, top - 1, oz, (26, 34, 18))
+    top = max(y for (x, y, z) in b.cells if x == 15 and z == 20)
+    b.set(15, top + 1, 20, (168, 188, 150))
+    b.set(16, top + 2, 20, (178, 198, 162))
+    return b.build()
+
+
+def build_ball_mach():
+    # "A ball launching machine: a dark-gray metal frame
+    # holding a pair of motorized spinning wheels angled to
+    # grip and fling a ball, with a feed chute above and a
+    # motor housing below. Tripod-steady."
+    # Reworked after the first inspection read as a dark
+    # camera-like blob: the wheels are now large, proud of
+    # the housing, with a white ball visibly gripped in the
+    # nip between them; no guard hides them.
+    b = Builder(32)
+    FRAME = (74, 76, 82)
+    FRAME_L = (106, 108, 114)
+    TIRE = (22, 22, 24)
+    HUB = (162, 164, 170)
+    # Tripod legs splayed from the hub.
+    _branch(b, 16, 10, 16, -0.66, -0.75, -0.5, 13, 2, FRAME)
+    _branch(b, 16, 10, 16, 0.66, -0.75, -0.5, 13, 2, FRAME)
+    _branch(b, 16, 10, 16, 0.0, -0.75, 0.8, 13, 2, FRAME)
+    for (fx, fz) in ((7, 9), (25, 9), (16, 26)):
+        b.box(fx - 1, 0, fz - 1, fx + 1, 1, fz + 1, FRAME)
+    # Motor housing below, reaching forward under the wheels.
+    b.box(12, 9, 11, 19, 15, 20, FRAME)
+    b.box(12, 11, 20, 19, 12, 20, FRAME_L)   # vent band, front
+    b.box(20, 10, 13, 21, 13, 16, FRAME_L)   # control box
+    b.set(21, 12, 14, (196, 52, 44))         # its red button
+    # Axle bar behind the wheels.
+    b.box(5, 18, 19, 26, 18, 20, FRAME)
+    # The pair of throwing wheels, proud at the front.
+    for cx in (10, 22):
+        for z in (20, 21):
+            _disc_xy(b, cx, 18, z, 5.2, TIRE)
+        _disc_xy(b, cx, 18, 21, 2.0, HUB)
+    # A ball gripped in the nip between the wheels.
+    _sphere(b, 16, 18, 21, 2.2,
+            lambda x, y, z: (240, 240, 236))
+    # Feed chute angling down from above-behind all the way
+    # into the nip, carried on a post off the housing, with
+    # another ball waiting in it.
+    b.box(15, 15, 12, 16, 24, 13, FRAME)     # chute post
+    _branch(b, 16, 29, 5, 0.0, -0.55, 0.85, 18, 2, FRAME_L)
+    _sphere(b, 16, 27, 8, 2.2,
+            lambda x, y, z: (240, 240, 236))
+    return b.build()
+
+
+def build_beanbag():
+    # "A bean bag chair: a large, slumped cushion filled with
+    # beads, its fabric shell sagging into a soft amorphous
+    # mound with a deep depression where a sitter would sink
+    # in. No frame, no legs."
+    b = Builder(16)
+    FAB = (156, 92, 74)
+    FAB_L = (176, 110, 88)
+    FAB_D = (128, 72, 56)
+    SEAM = (104, 56, 44)
+    rng = _random.Random(7104)
+    for z in range(3, 29):
+        for x in range(3, 29):
+            d = _math.hypot(x - 16, z - 16)
+            if d > 12.6:
+                continue
+            prof = 7.2 * _math.sqrt(max(0.0, 1 - (d / 12.6) ** 2))
+            dep = 3.6 * _math.exp(-(d / 5.2) ** 2)  # sitter's hollow
+            h = max(1, round(prof - dep + _fbm(x, z, 7104) * 0.9))
+            for y in range(0, h + 1):
+                c = FAB
+                if y == h:
+                    c = FAB_L if d > 4.5 else FAB_D
+                if abs(d - 11.4) < 0.8 and y <= 3:
+                    c = SEAM  # piping around the widest girth
+                if rng.random() < 0.05:
+                    c = FAB_D
+                b.set(x, y, z, c)
+    return b.build()
+
+
+def build_bed_down():
+    # "A bed with a down mattress: a sturdy wooden frame
+    # holding a thick, plump mattress in a deep magenta
+    # fabric, soft and overstuffed with down filling."
+    b = Builder(26)
+    WOOD = (122, 88, 54)
+    WOOD_D = (94, 64, 38)
+    MAG = (150, 40, 90)
+    MAG_L = (170, 58, 108)
+    MAG_D = (118, 28, 70)
+    for (px, pz) in ((7, 6), (24, 6), (7, 27), (24, 27)):
+        b.box(px, 0, pz, px + 1, 9, pz + 1, WOOD_D)
+    b.box(7, 4, 6, 25, 6, 7, WOOD)        # headboard low rail
+    b.box(7, 10, 6, 25, 23, 7, WOOD)      # headboard panel
+    b.box(8, 21, 6, 24, 22, 7, WOOD_D)    # headboard cap line
+    b.box(7, 4, 26, 25, 6, 28, WOOD)      # footboard
+    b.box(7, 10, 27, 25, 14, 28, WOOD)
+    b.box(7, 7, 8, 8, 8, 25, WOOD_D)      # side rails
+    b.box(23, 7, 8, 24, 8, 25, WOOD_D)
+    # Plump mattress: full slab + a bulged crown + tuft dots.
+    b.box(8, 9, 8, 23, 13, 25, MAG)
+    b.box(10, 14, 10, 21, 14, 23, MAG_L)
+    for tx in (11, 15, 19):
+        for tz in (12, 17, 22):
+            b.set(tx, 14, tz, MAG_D)
+            b.set(tx, 13, tz, MAG)
+    return b.build()
+
+
+def build_bunkbed_down():
+    # "A bunk bed with down mattresses: a sturdy wooden frame
+    # with two single bunks stacked, each holding a thick
+    # down mattress in deep magenta fabric, a ladder at one
+    # end, a safety rail on the upper bunk's open side."
+    b = Builder(32)
+    WOOD = (122, 88, 54)
+    WOOD_D = (94, 64, 38)
+    MAG = (150, 40, 90)
+    MAG_L = (170, 58, 108)
+    for (px, pz) in ((7, 6), (24, 6), (7, 27), (24, 27)):
+        b.box(px, 0, pz, px + 1, 30, pz + 1, WOOD_D)
+    b.box(7, 12, 6, 25, 13, 7, WOOD)      # head panels
+    b.box(7, 28, 6, 25, 29, 7, WOOD)
+    b.box(7, 12, 27, 25, 13, 28, WOOD)    # foot panels
+    b.box(7, 28, 27, 25, 29, 28, WOOD)
+    for fy in (8, 23):                    # bunk frames + slats
+        b.box(7, fy, 8, 8, fy + 1, 25, WOOD_D)
+        b.box(23, fy, 8, 24, fy + 1, 25, WOOD_D)
+        for sz in range(9, 25, 3):
+            b.box(9, fy, sz, 22, fy, sz + 1, WOOD_D)
+    b.box(8, 10, 8, 23, 13, 25, MAG)      # lower mattress
+    b.box(10, 14, 10, 21, 14, 23, MAG_L)
+    b.box(8, 25, 8, 23, 28, 25, MAG)      # upper mattress
+    b.box(10, 29, 10, 21, 29, 23, MAG_L)
+    # Safety rail along the upper bunk's open (front) side,
+    # with a gap at the ladder end.
+    b.box(8, 30, 26, 17, 31, 27, WOOD)
+    b.box(8, 29, 26, 8, 29, 27, WOOD_D)
+    b.box(17, 29, 26, 17, 29, 27, WOOD_D)
+    # Ladder at the front-right end: rails + rungs.
+    b.box(20, 0, 28, 20, 24, 29, WOOD_D)
+    b.box(23, 0, 28, 23, 24, 29, WOOD_D)
+    for ry in (5, 11, 17, 23):
+        b.box(20, ry, 28, 23, ry, 29, WOOD)
+    return b.build()
+
+
+def build_broken_boat():
+    # "A broken section of an old boat, half-buried: 
+    # sun-bleached white-painted wooden hull planking curved
+    # in the shape of a boat's side, cracked and weathered,
+    # ribs exposed where the hull is split."
+    b = Builder(14)
+    rng = _random.Random(7107)
+    PLANK = (214, 208, 194)
+    PLANK_D = (188, 180, 164)
+    BARE = (168, 148, 118)
+    RIB = (118, 94, 64)
+    EARTH = (96, 78, 56)
+    for z in range(4, 28):
+        for y in range(0, 12):
+            halfw = 3 + round(6.6 * ((y + 2) / 13.0) ** 0.8)
+            for side in (-1, 1):
+                x = 16 + side * halfw
+                # the split: a jagged breach on the +x side
+                if side > 0 and 17 <= z <= 21 and y >= 7:
+                    if (y + z) % 3:
+                        continue
+                c = PLANK if (y // 2 + z) % 3 else PLANK_D
+                if rng.random() < 0.16:
+                    c = BARE
+                if y <= 1:
+                    c = EARTH  # buried, earth-stained
+                b.set(x, y, z, c)
+                if y <= 3:  # hull bottom curving under
+                    b.set(16 + side * (halfw - 1), y, z,
+                          _shade3(c, 0.92))
+        if y == 0:
+            pass
+        for x in range(13, 20):  # bottom boards
+            b.set(x, 0, z, EARTH if rng.random() < 0.5 else PLANK_D)
+        # exposed ribs inside at three stations
+        if z in (9, 15, 22):
+            for y in range(1, 11):
+                halfw = 3 + round(6.6 * ((y + 2) / 13.0) ** 0.8)
+                b.set(16 - halfw + 1, y, z, RIB)
+                b.set(16 + halfw - 1, y, z, RIB)
+            for x in range(13, 20):
+                b.set(x, 1, z, RIB)
+    for z in range(4, 28):  # gunwale rail, weathered dark
+        for side in (-1, 1):
+            x = 16 + side * 10
+            if side > 0 and 17 <= z <= 21:
+                continue
+            b.set(x, 12, z, RIB)
+    return b.build()
+
+
+def build_butter_churn():
+    # "A pedal-driven butter churn: a tall cylindrical metal
+    # tube in pale cyan-tinted steel, sealed at the top with
+    # a built-in mixer shaft, and a pedal mechanism at its
+    # base like a bicycle drive. A small crank and dasher
+    # assembly complete the dairy-work look."
+    b = Builder(30)
+    STEEL = (168, 208, 214)
+    STEEL_D = (128, 172, 180)
+    IRON = (70, 72, 76)
+    b.cyl_y(16, 16, 7, 0, 1, IRON)          # stand ring
+    b.cyl_y(16, 16, 6, 2, 21, STEEL)        # the churn tube
+    for y in (6, 12, 18):                   # seam bands
+        b.cyl_y(16, 16, 6, y, y, STEEL_D)
+    b.cyl_y(16, 16, 6, 22, 22, STEEL_D)     # sealed lid
+    b.cyl_y(16, 16, 2, 23, 26, STEEL_D)     # mixer shaft housing
+    # Top crank: horizontal bar + drop handle.
+    b.box(16, 27, 15, 24, 27, 16, IRON)
+    b.box(23, 24, 15, 24, 27, 16, IRON)
+    b.box(22, 24, 15, 24, 24, 16, STEEL_D)
+    # Bicycle drive at the base: chainring disc on the right
+    # side, two pedal arms, a treadle bar at the front.
+    _disc_zy(b, 16, 6, 23, 3.4, IRON)
+    b.box(23, 6, 16, 25, 6, 16, IRON)
+    b.box(23, 2, 15, 23, 3, 17, IRON)       # pedal arm down
+    b.box(22, 1, 13, 24, 2, 19, STEEL_D)    # pedal pad
+    b.box(23, 10, 15, 23, 11, 17, IRON)     # pedal arm up
+    b.box(12, 1, 24, 19, 2, 26, IRON)       # front treadle bar
+    b.box(15, 2, 21, 16, 3, 24, IRON)       # treadle link
+    return b.build()
+
+
+def build_chest_minifreezer():
+    # "A chest minifreezer: a compact blue chest freezer with
+    # a top-opening hinged lid, slightly rounded corners, and
+    # a small compressor grille at the base."
+    b = Builder(20)
+    BLUE = (70, 110, 180)
+    BLUE_L = (96, 134, 196)
+    BLUE_D = (52, 86, 148)
+    DARK = (28, 32, 38)
+    b.box(6, 0, 8, 25, 1, 23, BLUE_D)       # plinth
+    b.box(6, 2, 8, 25, 15, 23, BLUE)
+    for (cx, cz) in ((6, 8), (25, 8), (6, 23), (25, 23)):
+        for y in range(2, 16):              # rounded corners
+            b.set(cx, y, cz, BLUE_L)
+    b.box(5, 16, 7, 26, 17, 24, BLUE_L)     # top lid
+    b.box(5, 17, 7, 26, 17, 9, BLUE_D)      # hinge strip
+    b.box(13, 16, 24, 18, 17, 25, DARK)     # lid handle
+    for gx in range(9, 15):                 # compressor grille
+        for gy in (2, 4):
+            b.set(gx, gy, 23, DARK)
+    b.box(9, 1, 23, 14, 1, 23, DARK)
+    return b.build()
+
+
+def build_minifreezer():
+    # "An upright minifreezer: a small blue upright freezer
+    # with a front-opening door, a recessed handle, and a
+    # compressor grille at the base."
+    b = Builder(24)
+    BLUE = (66, 104, 176)
+    BLUE_L = (88, 126, 192)
+    DARK = (30, 34, 40)
+    b.box(9, 0, 10, 22, 21, 21, BLUE)
+    b.box(9, 22, 10, 22, 22, 22, BLUE_L)    # top cap
+    b.box(9, 3, 22, 22, 21, 22, BLUE_L)     # front door slab
+    b.box(9, 3, 22, 22, 3, 22, BLUE)        # door foot seam
+    b.box(20, 10, 23, 21, 16, 23, DARK)     # recessed handle
+    for gx in range(11, 17):                # base grille
+        for gy in (0, 2):
+            b.set(gx, gy, 22, DARK)
+    b.box(11, 1, 22, 16, 1, 22, DARK)
+    return b.build()
+
+
+def build_empty_spike():
+    # "An empty otherworldly spike: a tall, slender spike of
+    # strange black material rising from the ground, its
+    # surface refracting light in odd ways so its edges seem
+    # to bend. Nothing rests on it now."
+    b = Builder(46)
+    BLACK = (16, 16, 22)
+    SHEEN = (74, 62, 116)
+    SHEEN2 = (44, 66, 96)
+    rng = _random.Random(7110)
+    b.cyl_y(16, 16, 5, 0, 1, (38, 32, 26))  # disturbed earth collar
+    b.cyl_y(16, 16, 3, 1, 2, (24, 22, 26))
+    for y in range(2, 44):
+        t = (y - 2) / 42.0
+        r = 2.3 * (1 - t) + 0.25
+        cx = 16 + round(1.6 * _math.sin(t * 2.4))  # the bend
+        cz = 16 + round(1.2 * _math.sin(t * 1.7 + 1.0))
+        ri = int(r) + 1
+        for dz in range(-ri, ri + 1):
+            for dx in range(-ri, ri + 1):
+                if dx * dx + dz * dz <= r * r:
+                    c = BLACK
+                    edge = dx * dx + dz * dz > (r - 0.9) ** 2
+                    if edge and rng.random() < 0.3:
+                        c = SHEEN if rng.random() < 0.6 else SHEEN2
+                    b.set(cx + dx, y, cz + dz, c)
+    return b.build()
+
+
+def build_exodii_locator_antenna():
+    # "A locator antenna: a tall, straight metal pole fixed
+    # solidly to the roof, light gray and utilitarian, rising
+    # well above head height. Near its base is a small set of
+    # empty sockets; the antenna itself looks inactive."
+    b = Builder(50)
+    STEEL = (176, 180, 186)
+    STEEL_D = (120, 124, 130)
+    DARK = (34, 36, 40)
+    b.box(11, 0, 11, 20, 1, 20, STEEL_D)    # roof mounting plate
+    for (bx, bz) in ((12, 12), (19, 12), (12, 19), (19, 19)):
+        b.set(bx, 2, bz, DARK)              # bolt heads
+    b.box(13, 2, 13, 18, 4, 18, STEEL)      # base block
+    b.box(13, 2, 19, 18, 4, 19, STEEL_D)    # socket plate, front
+    for sx in (14, 16, 18 - 1):
+        b.set(sx, 3, 19, DARK)              # empty sockets
+    b.set(15, 3, 19, DARK)
+    b.box(15, 5, 15, 16, 46, 16, STEEL)     # the pole
+    for y in (15, 25, 35):                  # segment bands
+        b.box(15, y, 15, 16, y, 16, STEEL_D)
+    b.box(14, 47, 14, 17, 47, 17, STEEL_D)  # tip cap
+    b.set(15, 48, 15, STEEL)
+    b.set(16, 48, 16, STEEL)
+    return b.build()
+
+
+def build_exodii_portal_enclosure():
+    # "A portal enclosure: a heavy metal ring standing
+    # upright, thick light-gray steel with dozens of wires
+    # and cables plugged around its circumference. The inner
+    # rim is charred with strange residue; scorch marks
+    # darken the metal."
+    b = Builder(38)
+    STEEL = (168, 172, 178)
+    STEEL_D = (118, 122, 128)
+    CHAR = (38, 34, 32)
+    DARK = (30, 30, 34)
+    rng = _random.Random(7112)
+    b.box(6, 0, 12, 26, 1, 20, STEEL_D)     # ground plate
+    b.box(8, 2, 13, 12, 6, 19, STEEL_D)     # feet / struts
+    b.box(20, 2, 13, 24, 6, 19, STEEL_D)
+    CX, CY, R = 16, 19, 11.0
+    for y in range(5, 34):
+        for x in range(2, 31):
+            rr = _math.hypot(x - CX, y - CY)
+            if abs(rr - R) > 2.6:
+                continue
+            for z in range(14, 19):
+                c = STEEL
+                if rr < R - 1.4:
+                    c = CHAR                # charred inner rim
+                elif rng.random() < 0.12:
+                    c = STEEL_D
+                if z == 18 and _fbm(x, y, 7112) > 0.78:
+                    c = CHAR                # scorch marks, front
+                b.set(x, y, z, c)
+    # Cables plugged around the circumference, drooping to
+    # the ground plate.
+    for i, ang in enumerate((0.5, 1.35, 2.2, 3.6, 4.45, 5.3)):
+        px = CX + round(13.2 * _math.cos(ang))
+        py = CY + round(13.2 * _math.sin(ang))
+        cc = DARK if i % 3 else (110, 52, 44)
+        b.box(px - 1, py - 1, 15, px, py, 17, cc)
+        tx = max(8, min(24, px + (4 if px < CX else -4)))
+        _branch(b, px, py, 16, (tx - px) / 9.0, -1.0, 0.0, 9, 1, cc)
+    return b.build()
+
+
+def build_firefly_terrarium():
+    # "A firefly terrarium: a large glass vivarium box with a
+    # framed lid, filled with soil and strange unrecognizable
+    # plants in pale green, and inside it one giant mutant
+    # firefly, its abdomen a glowing lantern among the
+    # leaves. The glass is clear with slight condensation."
+    b = Builder(20)
+    FRAME = (88, 76, 56)
+    GLASS = (186, 214, 216)
+    GLASS_L = (216, 238, 238)
+    SOIL = (52, 40, 28)
+    LEAF = (148, 196, 128)
+    LEAF_D = (108, 158, 96)
+    rng = _random.Random(7113)
+    b.box(5, 0, 7, 26, 2, 24, FRAME)        # tray
+    b.box(6, 3, 8, 25, 5, 23, SOIL)         # soil bed
+    for (px, pz) in ((5, 7), (25, 7), (5, 23), (25, 23)):
+        b.box(px, 3, pz, px + 1, 17, pz + 1, FRAME)  # corner posts
+    for z in range(8, 24):                  # glass walls
+        for y in range(3, 17):
+            for x in (5, 26):
+                b.set(x, y, z, GLASS_L if rng.random() < 0.1
+                      else GLASS)
+    for x in range(6, 26):
+        for y in range(3, 17):
+            for z in (7, 24):
+                b.set(x, y, z, GLASS_L if rng.random() < 0.1
+                      else GLASS)
+    # Lid: a rim (NOT a solid slab — the first rework's mesh
+    # was buried inside a filled lid box) with a mesh grid,
+    # so the glowing firefly shows through from above.
+    b.box(5, 17, 7, 26, 18, 8, FRAME)       # rim edges
+    b.box(5, 17, 23, 26, 18, 24, FRAME)
+    b.box(5, 17, 7, 6, 18, 24, FRAME)
+    b.box(25, 17, 7, 26, 18, 24, FRAME)
+    for gx in (10, 14, 18, 22):
+        b.box(gx, 18, 9, gx, 18, 22, FRAME)  # mesh bars
+    for gz in (12, 16, 20):
+        b.box(7, 18, gz, 24, 18, gz, FRAME)
+    # Strange pale plants: stems + jittered blobs.
+    for (lx, lz, s) in ((11, 12, 7114), (20, 18, 7115), (13, 19, 7116)):
+        _col(b, lx, lz, 6, 8, 1, LEAF_D)
+        _fblob(b, lx, 10, lz, 3, 2, 3, [LEAF, LEAF_D], s)
+    # The firefly, perched high on the middle plant: dark
+    # body, a glowing lantern abdomen.
+    b.box(18, 12, 14, 21, 13, 16, (36, 32, 26))
+    _sphere(b, 16, 12, 15, 2.2, lambda x, y, z: (216, 238, 130))
+    b.set(17, 13, 15, (240, 250, 170))
+    b.set(22, 13, 15, (20, 18, 16))         # head
+    return b.build()
+
+
+def build_fog_breather():
+    # "A cloud of fog: a soft, misty volume of pink-tinted
+    # water vapor hanging in the air as a loose, amorphous
+    # cloud. No hard edges — a translucent pinkish haze."
+    # INTERPRETATION: a voxel model cannot be translucent;
+    # the cloud is built as a sparse grown mass (solid core,
+    # ragged shell) in pale pink tones, floating clear of
+    # the ground so it reads as a hanging presence.
+    b = Builder(30)
+    TONES = [(226, 168, 182), (236, 188, 198), (216, 150, 168),
+             (242, 204, 212)]
+    _grow_blob(b, 16, 16, 16, 10, 5, 9, TONES, 7117, density=0.5)
+    _grow_blob(b, 11, 12, 12, 5, 3, 5, TONES, 7118, density=0.45)
+    _grow_blob(b, 22, 13, 20, 5, 3, 5, TONES, 7119, density=0.45)
+    return b.build()
+
+
+def build_gazing_ball():
+    # "A gazing ball: a perfectly spherical mirrored glass
+    # globe in white-silver, mounted on a short cement
+    # pedestal. The polished surface warps reflections."
+    b = Builder(26)
+    CONC = (148, 148, 146)
+    CONC_D = (118, 118, 116)
+    b.cyl_y(16, 16, 4, 0, 5, CONC)
+    b.cyl_y(16, 16, 5, 0, 0, CONC_D)
+    b.cyl_y(16, 16, 3, 6, 7, CONC_D)        # the cup
+    b.cyl_y(16, 16, 2, 8, 8, CONC_D)        # neck into the globe
+
+    def globe(x, y, z):
+        n = _fbm(x + z, y, 7120)
+        if n > 0.72:
+            return (118, 124, 132)          # warped dark smudge
+        if (x + 2 * y + z) % 9 < 1:
+            return (238, 242, 244)          # bright warp band
+        if y < 11:
+            return (178, 184, 188)
+        return (208, 212, 216)
+    _sphere(b, 16, 15, 16, 7.4, globe)
+    return b.build()
+
+
+def build_glowingbulb():
+    # "A small illuminating plant: a little plant growing
+    # among roots, bearing a green, onion-like bulb that
+    # glows with a soft light of its own."
+    b = Builder(16)
+    ROOT = (96, 72, 48)
+    SOIL = (48, 38, 26)
+    LEAF = (84, 140, 66)
+    b.cyl_y(16, 16, 7, 0, 0, SOIL)
+    _branch(b, 10, 1, 10, 0.8, 0.12, 0.55, 8, 1, ROOT)   # roots
+    _branch(b, 22, 1, 12, -0.7, 0.12, 0.6, 8, 1, ROOT)
+    _branch(b, 12, 1, 22, 0.6, 0.12, -0.7, 8, 1, ROOT)
+    for (dx, dz) in ((0.9, 0.3), (-0.8, 0.5), (0.2, -0.9),
+                     (-0.4, -0.8)):
+        _leaf_paddle(b, 16, 2, 16, dx, dz, 5, 1, LEAF)
+    _col(b, 16, 16, 1, 7, 1, (96, 128, 62))              # stem
+
+    def bulb(x, y, z):
+        if y >= 12:
+            return (206, 246, 164)          # brightest crown
+        if x == 16 and z == 16:
+            return (188, 238, 142)
+        return (150, 220, 108)
+    _sphere(b, 16, 10, 16, 3.2, bulb)                    # the bulb
+    b.set(16, 14, 16, (120, 180, 84))                    # sprout tip
+    return b.build()
+
+
+def build_grave_monument():
+    # "A grave obelisk monument: a tall carved stone obelisk
+    # in black-and-white stone, tapering to a point, on a
+    # stepped base with an engraved plaque on its front."
+    b = Builder(34)
+    BLACK = (36, 36, 40)
+    BLACK_L = (58, 58, 64)
+    WHITE = (216, 214, 208)
+    WHITE_D = (188, 186, 178)
+    rng = _random.Random(7122)
+    b.box(6, 0, 6, 26, 0, 26, BLACK)        # steps
+    b.box(8, 1, 8, 24, 1, 24, BLACK_L)
+    b.box(11, 2, 11, 21, 9, 21, BLACK)      # pedestal
+    for px in range(14, 19):                # engraved plaque
+        for py in range(4, 8):
+            c = (198, 198, 202)
+            if (px + py) % 3 == 0 and 5 <= py <= 6:
+                c = BLACK                   # engraving strokes
+            b.set(px, py, 21, c)
+    for y in range(10, 28):                 # tapering shaft
+        s = round(3.4 - (y - 10) * 2.0 / 17)
+        for z in range(16 - s, 16 + s):
+            for x in range(16 - s, 16 + s):
+                c = WHITE if rng.random() > 0.1 else WHITE_D
+                b.set(x, y, z, c)
+    for i, s in enumerate((2, 1)):          # pyramidion cap
+        y = 28 + i
+        for z in range(16 - s, 16 + s):
+            for x in range(16 - s, 16 + s):
+                b.set(x, y, z, BLACK)
+    b.set(16, 30, 16, BLACK)
+    b.set(15, 30, 16, BLACK)
+    b.set(16, 30, 15, BLACK)
+    return b.build()
+
+
+def build_hobo_stove():
+    # "A hobo stove: a small improvised wood stove made from
+    # a red-painted metal can, with air holes punched around
+    # its sides and an opening for feeding splintered wood.
+    # Soot-blackened around the holes."
+    b = Builder(16)
+    RED = (168, 52, 40)
+    RED_D = (138, 40, 30)
+    SOOT = (30, 24, 20)
+    CHAR = (26, 24, 22)
+    EMBER = (232, 122, 42)
+    rng = _random.Random(7123)
+    for y in range(0, 13):
+        r = 6.0 + y * 0.13
+        ri = int(r) + 1
+        for dz in range(-ri, ri + 1):
+            for dx in range(-ri, ri + 1):
+                d2 = dx * dx + dz * dz
+                if d2 <= r * r:
+                    c = RED if rng.random() > 0.12 else RED_D
+                    if y >= 11:
+                        c = SOOT if rng.random() > 0.3 else RED_D
+                    if y == 12:             # charcoal bed on top
+                        c = CHAR if d2 > 9 else (44, 38, 32)
+                    b.set(16 + dx, y, 16 + dz, c)
+    for ang in range(0, 360, 36):           # punched air holes
+        a = _math.radians(ang)
+        hx = 16 + round(6.9 * _math.cos(a))
+        hz = 16 + round(6.9 * _math.sin(a))
+        for hy in (4, 8):
+            b.set(hx, hy, hz, SOOT)
+            b.set(hx, hy + 1, hz, _shade3(RED_D, 0.7))
+    for fx in (14, 15, 16, 17):             # feed opening, front
+        for fy in (2, 3, 4, 5):
+            b.set(fx, fy, 22, CHAR)
+            b.set(fx, fy, 23, CHAR)
+    for (ex, ez) in ((13, 13), (19, 17), (15, 20)):
+        b.set(ex, 12, ez, EMBER)            # embers in the bed
+    return b.build()
+
+
+def build_makeshift_brazier():
+    # "A makeshift brazier: a red metal bucket punched with
+    # holes around its sides to hold a small fire safely,
+    # its rim blackened with soot. Small and squat."
+    b = Builder(14)
+    RED = (172, 44, 36)
+    RED_D = (140, 34, 28)
+    SOOT = (32, 26, 22)
+    CHAR = (28, 25, 22)
+    EMBER = (236, 128, 44)
+    rng = _random.Random(7124)
+    for y in range(0, 11):
+        r = 6.4 + y * 0.17
+        ri = int(r) + 1
+        for dz in range(-ri, ri + 1):
+            for dx in range(-ri, ri + 1):
+                d2 = dx * dx + dz * dz
+                if d2 <= r * r:
+                    c = RED if rng.random() > 0.12 else RED_D
+                    if y == 10:
+                        c = SOOT if d2 > 16 else CHAR
+                    b.set(16 + dx, y, 16 + dz, c)
+    for ang in range(0, 360, 30):           # punched holes
+        a = _math.radians(ang)
+        for hy in (3, 6):
+            hx = 16 + round((6.4 + hy * 0.17) * _math.cos(a))
+            hz = 16 + round((6.4 + hy * 0.17) * _math.sin(a))
+            b.set(hx, hy, hz, SOOT)
+    for sx in (7, 24):                      # handle stubs
+        b.box(sx, 8, 15, sx, 9, 17, RED_D)
+    for (ex, ez) in ((14, 15), (18, 18), (16, 13)):
+        b.set(ex, 10, ez, EMBER)
+    return b.build()
+
+
+def _impaled_crystal(b, seed):
+    """A jagged glowing red crystal erupting from the
+    ground: a tapered main shard with smaller side shards,
+    bright core, darker edges, glow cracks in the earth."""
+    CORE = (255, 128, 122)
+    MID = (228, 66, 86)
+    EDGE = (158, 36, 60)
+    rng = _random.Random(seed)
+    b.cyl_y(16, 16, 8, 0, 0, (44, 36, 30))  # cracked earth
+    for _ in range(7):
+        gx, gz = 16 + rng.randrange(-6, 7), 16 + rng.randrange(-6, 7)
+        b.set(gx, 0, gz, (198, 58, 58))
+    for y in range(0, 28):
+        t = y / 28.0
+        r = 2.5 * (1 - t) + 0.2
+        cz = 16 + round(t * 2)
+        ri = int(r) + 1
+        for dz in range(-ri, ri + 1):
+            for dx in range(-ri, ri + 1):
+                d2 = dx * dx + dz * dz
+                if d2 <= r * r:
+                    c = CORE if d2 <= 1 else (MID if d2 <= r * r - 1
+                                              else EDGE)
+                    b.set(16 + dx, y, cz + dz, c)
+    for (sx, sz, sh, lean) in ((11, 13, 9, -0.3), (21, 14, 7, 0.3),
+                               (14, 21, 6, 0.0)):
+        for y in range(0, sh):
+            r = 1.6 * (1 - y / sh) + 0.2
+            cxp = sx + round(lean * y)
+            ri = int(r) + 1
+            for dz in range(-ri, ri + 1):
+                for dx in range(-ri, ri + 1):
+                    if dx * dx + dz * dz <= r * r:
+                        b.set(cxp + dx, y, sz + dz,
+                              MID if dx == 0 and dz == 0 else EDGE)
+
+
+def _impaled_body(b, armor, armor_d, cloth, visor, bulk, seed):
+    """A dead armoured figure hanging slumped on the
+    crystal: torso leaning forward, head bowed, arms hanging
+    limp, legs dangling bent. Built around the crystal at
+    (16, 16); the crystal is drawn after and pierces the
+    torso. Plain, no gore — the crystal does the telling."""
+    x0, x1 = 16 - bulk, 15 + bulk
+    for y in range(16, 23):                 # torso, slumping fwd
+        cz = 16 + (20 - y) // 2 if y < 20 else 16
+        for z in range(cz - 2, cz + 3):
+            for x in range(x0, x1 + 1):
+                c = armor if z >= cz + 1 else armor_d
+                if x in (x0, x1):
+                    c = cloth
+                b.set(x, y, z, c)
+    b.box(x0 - 1, 21, 15, x0 - 1, 22, 17, armor)   # shoulders
+    b.box(x1 + 1, 21, 15, x1 + 1, 22, 17, armor)
+    # Bowed helmeted head, forward and down.
+    b.box(14, 22, 19, 17, 24, 22, armor_d)
+    b.box(14, 22, 22, 17, 23, 22, visor)           # visor, front
+    b.box(15, 25, 19, 16, 25, 21, armor)           # helmet crown
+    # Arms hanging limp from the shoulders.
+    _branch(b, x0 - 1, 21, 17, -0.25, -1.0, 0.3, 7, 1, cloth)
+    _branch(b, x1 + 1, 21, 17, 0.25, -1.0, 0.3, 7, 1, cloth)
+    b.set(x0 - 3, 14, 19, armor_d)                 # hands
+    b.set(x1 + 3, 14, 19, armor_d)
+    # Pelvis + dangling bent legs.
+    b.box(x0, 14, 14, x1, 15, 18, cloth)
+    _branch(b, x0 + 1, 14, 16, 0.0, -1.0, 0.42, 4, 2, armor_d)
+    _branch(b, x1 - 1, 14, 16, 0.0, -1.0, 0.42, 4, 2, armor_d)
+    _branch(b, x0 + 1, 10, 18, 0.0, -1.0, -0.3, 4, 1, cloth)
+    _branch(b, x1 - 1, 10, 18, 0.0, -1.0, -0.3, 4, 1, cloth)
+    b.box(x0, 6, 16, x0 + 2, 7, 18, (30, 30, 32))  # boots
+    b.box(x1 - 2, 6, 16, x1, 7, 18, (30, 30, 32))
+
+
+def build_impaled_officer():
+    # "An impaled officer: a dead body in high-tech armor
+    # hanging suspended in the air, impaled on a strange
+    # glowing crystal that has seeped up out of the ground
+    # through its torso. The armored form looks twisted and
+    # refracted by the crystal's red-tinted light."
+    b = Builder(30)
+    _impaled_body(b, (224, 227, 231), (148, 152, 160),
+                  (52, 54, 60), (24, 34, 40), 3, 7125)
+    _impaled_crystal(b, 7125)
+    return b.build()
+
+
+def build_impaled_soldier():
+    # "An impaled mercenary: a dead body in military armor
+    # hanging suspended in the air, impaled on a strange
+    # glowing crystal erupting from the ground through its
+    # body. The brown-toned armored form is twisted."
+    b = Builder(30)
+    _impaled_body(b, (112, 98, 70), (84, 72, 50),
+                  (58, 56, 44), (22, 26, 24), 4, 7126)
+    _impaled_crystal(b, 7126)
+    return b.build()
+
+
+def build_indoor_flagpole():
+    # "An indoor flagpole: a 2.5-meter tall light-gray metal
+    # pole on a heavy weighted floor stand, with a finial at
+    # the top and cleats for a halyard. No flag is hoisted;
+    # the stand is a broad, stable disc base."
+    b = Builder(48)
+    POLE = (178, 182, 186)
+    POLE_D = (128, 132, 136)
+    BASE = (66, 68, 72)
+    GOLD = (198, 164, 84)
+    b.cyl_y(16, 16, 8, 0, 1, BASE)          # weighted disc base
+    b.cyl_y(16, 16, 5, 2, 2, BASE)
+    b.box(15, 3, 15, 16, 42, 16, POLE)      # the pole
+    for y in (16, 29):                      # segment bands
+        b.box(15, y, 15, 16, y, 16, POLE_D)
+    for y in range(12, 42):                 # halyard down one side
+        b.set(17, y, 16, (212, 212, 206))
+    b.box(17, 10, 15, 17, 11, 16, POLE_D)   # cleat block
+    b.box(18, 10, 16, 18, 11, 16, POLE_D)   # cleat horn
+    _disc_xy(b, 15, 44, 16, 1.6, GOLD)      # finial ball
+    _disc_xy(b, 15, 45, 16, 1.1, GOLD)
+    b.set(15, 46, 16, GOLD)
+    b.set(16, 44, 15, GOLD)
+    b.set(16, 44, 17, GOLD)
+    return b.build()
+
+
+def build_lighthouse_light():
+    # "A modern lighthouse light: a very high-power LED
+    # light source in a light-gray housing, with banks of
+    # finned aluminum heatsinks around the lamp array and a
+    # thick lens at the front. Industrial and heavy."
+    b = Builder(22)
+    HOUSE = (172, 176, 180)
+    HOUSE_D = (128, 132, 136)
+    FIN = (150, 154, 158)
+    DARK = (38, 40, 44)
+    b.box(7, 0, 9, 24, 3, 22, DARK)         # heavy base
+    b.box(8, 4, 10, 23, 19, 21, HOUSE)      # housing
+    for fz in (11, 14, 17, 20):             # heatsink fins, sides
+        b.box(6, 6, fz, 7, 18, fz, FIN)
+        b.box(24, 6, fz, 25, 18, fz, FIN)
+    for fx in (11, 15, 19):                 # heatsink fins, top
+        b.box(fx, 20, 11, fx, 21, 20, FIN)
+    _disc_xy(b, 16, 12, 22, 6.2, DARK)      # lens gasket ring
+    _disc_xy(b, 16, 12, 22, 5.2, (226, 240, 244))
+    _disc_xy(b, 16, 12, 23, 5.2, (232, 244, 248))  # thick lens
+    _disc_xy(b, 16, 12, 23, 3.0, (248, 253, 255))  # lens core
+    for (bx, by) in ((9, 5), (22, 5), (9, 18), (22, 18)):
+        b.set(bx, by, 22, DARK)             # face bolts
+    b.box(10, 5, 10, 13, 7, 10, HOUSE_D)    # rear service panel
+    return b.build()
+
+
+def build_m224_mortar():
+    # "A deployed M224 60mm mortar: a smooth dark-gray
+    # barrel tube angled skyward, mounted on a bipod with a
+    # round baseplate dug into the ground, with a sight unit
+    # and firing tables clipped tightly to the weapon."
+    b = Builder(24)
+    # Reworked after the first inspection read as a dark
+    # tangle: lighter steel, a wider splayed bipod with clear
+    # feet, and the firing table clipped to the baseplate.
+    STEEL = (94, 96, 102)
+    STEEL_D = (52, 54, 60)
+    STEEL_L = (130, 132, 138)
+    b.cyl_y(16, 17, 7, 0, 0, STEEL_D)       # round baseplate
+    b.cyl_y(16, 17, 7, 1, 1, STEEL)         # its rim
+    b.cyl_y(16, 17, 5, 1, 1, STEEL_D)
+    b.cyl_y(16, 17, 2, 2, 3, STEEL)         # baseplate socket
+    # Barrel: from the socket up and toward the front.
+    _branch(b, 16, 3, 17, 0.0, 1.0, 0.42, 18, 4, STEEL)
+    _branch(b, 16, 20, 24, 0.0, 1.0, 0.42, 2, 6, STEEL_D)  # muzzle rim
+    b.set(16, 22, 25, (28, 28, 32))         # dark muzzle bore
+    # Bipod legs splaying wide and forward from the collar.
+    b.box(14, 10, 19, 18, 12, 21, STEEL_D)  # bipod collar
+    _branch(b, 16, 11, 20, -0.62, -0.85, 0.5, 13, 1, STEEL_L)
+    _branch(b, 16, 11, 20, 0.62, -0.85, 0.5, 13, 1, STEEL_L)
+    b.box(6, 0, 25, 9, 1, 28, STEEL_D)      # feet
+    b.box(23, 0, 25, 26, 1, 28, STEEL_D)
+    # Sight unit on the barrel's left.
+    b.box(12, 13, 20, 13, 15, 22, STEEL_D)
+    b.set(12, 15, 21, (190, 220, 200))
+    # Firing tables clipped to the baseplate's edge.
+    b.box(22, 0, 20, 22, 2, 20, STEEL_D)    # stand post
+    b.box(19, 2, 18, 20, 2, 19, STEEL_D)    # clip to the plate
+    b.box(20, 3, 18, 25, 3, 22, (216, 208, 182))
+    for tx in (21, 23):
+        b.set(tx, 3, 20, STEEL_D)
+    return b.build()
+
+
+def build_metal_detector():
+    # "A walk-through metal detector: an airport-style
+    # security arch in pale blue-gray, two upright panels
+    # joined by a top crossbar, with a small status panel on
+    # one side. This one is dark and no longer functioning."
+    b = Builder(32)
+    PANEL = (168, 182, 192)
+    PANEL_D = (128, 144, 156)
+    DARK = (40, 44, 48)
+    b.box(2, 0, 12, 7, 1, 19, PANEL_D)      # feet
+    b.box(24, 0, 12, 29, 1, 19, PANEL_D)
+    b.box(3, 2, 13, 6, 29, 18, PANEL)       # upright panels
+    b.box(25, 2, 13, 28, 29, 18, PANEL)
+    b.box(4, 2, 13, 4, 29, 18, PANEL_D)     # inner sensor strips
+    b.box(27, 2, 13, 27, 29, 18, PANEL_D)
+    b.box(3, 28, 13, 28, 31, 18, PANEL)     # top crossbar
+    b.box(3, 28, 15, 28, 28, 16, PANEL_D)   # crossbar sensor strip
+    b.box(24, 14, 14, 24, 20, 17, DARK)     # status panel (dead)
+    b.set(24, 18, 15, (110, 42, 38))        # one dull red dot
+    b.set(24, 16, 15, (70, 74, 78))
+    return b.build()
+
+
+def build_midden():
+    # "A composting midden: a hole dug into the roots,
+    # ringed by a low rim of dug earth and root matter, the
+    # dark pit in the middle filled with composting waste."
+    b = Builder(8)
+    rng = _random.Random(7131)
+    EARTH = (104, 82, 56)
+    EARTH_D = (82, 62, 42)
+    ROOT = (88, 66, 40)
+    COMPOST = (44, 36, 26)
+    COMPOST_L = (66, 54, 36)
+    for z in range(2, 30):
+        for x in range(2, 30):
+            d = _math.hypot(x - 16, z - 16)
+            if d > 14:
+                continue
+            if d < 8:                       # the pit
+                h = 0
+            else:                           # dug-earth rim
+                h = round(2.4 * _math.exp(-((d - 11.6) / 2.6) ** 2)
+                          + _fbm(x, z, 7131) * 0.8)
+            for y in range(0, h + 1):
+                c = EARTH if rng.random() > 0.2 else EARTH_D
+                if y == h:
+                    if d < 8:
+                        c = COMPOST if rng.random() > 0.25 \
+                            else COMPOST_L
+                    elif rng.random() < 0.2:
+                        c = ROOT
+                b.set(x, y, z, c)
+    for (lx, lz) in ((11, 10), (21, 13), (13, 22), (20, 21)):
+        b.box(lx, 1, lz, lx + 1, 1, lz + 1,
+              COMPOST_L)                    # compost lumps in the pit
+    return b.build()
+
+
+def build_roulette_table():
+    # "A roulette table: a huge casino table with a green
+    # felt top printed with the betting grid in white and
+    # red/black markings, a polished wooden rim, and at one
+    # end the roulette wheel — a spinning bowl with numbered
+    # red and black pockets around its rim."
+    b = Builder(18)
+    WOOD = (116, 74, 44)
+    WOOD_L = (142, 94, 56)
+    FELT = (30, 102, 54)
+    LINE = (222, 226, 212)
+    RED = (152, 36, 36)
+    BLK = (26, 26, 30)
+    b.box(6, 0, 11, 9, 11, 20, WOOD)        # panel legs
+    b.box(22, 0, 11, 25, 11, 20, WOOD)
+    b.box(5, 9, 10, 26, 11, 21, WOOD)       # apron
+    # Tabletop: wooden rim around a felt inset (rounded
+    # rectangle footprint).
+    for z in range(7, 25):
+        for x in range(3, 29):
+            if (x in (3, 28) and z in (7, 24)) or \
+               (x in (3, 4, 27, 28) and z in (7, 8, 23, 24)):
+                continue                    # rounded corners
+            b.set(x, 12, z, WOOD)
+            b.set(x, 13, z, WOOD_L)
+    for z in range(9, 23):
+        for x in range(5, 27):
+            b.set(x, 13, z, FELT)
+    # Betting grid on the felt, left two-thirds.
+    for gz in (12, 16, 20):
+        for gx in range(7, 20):
+            b.set(gx, 13, gz, LINE)
+    for gx in (10, 14, 18):
+        for gz in range(10, 22):
+            b.set(gx, 13, gz, LINE)
+    cells = [(8, 10), (12, 10), (16, 10), (8, 14), (12, 14),
+             (16, 14), (8, 18), (12, 18), (16, 18)]
+    for i, (cx, cz) in enumerate(cells):
+        cc = RED if i % 2 == 0 else BLK
+        b.set(cx, 13, cz, cc)
+        b.set(cx + 1, 13, cz, cc)
+        b.set(cx, 13, cz + 1, cc)
+    b.set(6, 13, 15, (24, 92, 44))          # the green zero
+    # The wheel: bowl at the right end, red/black pockets
+    # around the rim, brass spindle.
+    for dz in range(-5, 6):
+        for dx in range(-5, 6):
+            d2 = dx * dx + dz * dz
+            if d2 <= 25:
+                b.set(23 + dx, 13, 15 + dz, WOOD)
+            if d2 <= 16:
+                b.set(23 + dx, 14, 15 + dz, WOOD_L)
+    for i in range(16):
+        a = i * _math.pi / 8
+        px = 23 + round(3.4 * _math.cos(a))
+        pz = 15 + round(3.4 * _math.sin(a))
+        b.set(px, 14, pz, RED if i % 2 == 0 else BLK)
+    b.cyl_y(23, 15, 1, 14, 16, (176, 148, 84))
+    b.set(20, 14, 12, (240, 240, 238))      # the ball, at rest
+    return b.build()
+
+
+def build_screw_press():
+    # "A large screw press: a heavy frame in pale red-painted
+    # iron holding a massive vertical screw with a long
+    # horizontal handle bar, above a pressing plate and a
+    # stack of wetted bags for fruit or seed paste."
+    b = Builder(32)
+    IRON = (178, 84, 74)
+    IRON_D = (146, 62, 54)
+    STEEL = (70, 72, 78)
+    STEEL_L = (102, 104, 110)
+    STEEL_D = (48, 50, 54)
+    b.box(8, 0, 13, 23, 2, 18, IRON_D)      # base beam
+    b.box(8, 3, 14, 10, 28, 17, IRON)       # posts
+    b.box(21, 3, 14, 23, 28, 17, IRON)
+    b.box(8, 27, 14, 23, 29, 17, IRON)      # top crossbeam
+    for (rx, ry) in ((9, 5), (22, 5), (9, 25), (22, 25)):
+        b.set(rx, ry, 17, IRON_D)           # rivets
+    _col(b, 16, 16, 6, 26, 4, STEEL)        # the massive screw
+    for y in range(6, 26):                  # its helical thread
+        a = y * 0.95
+        b.set(16 + round(2.6 * _math.cos(a)), y,
+              16 + round(2.6 * _math.sin(a)), STEEL_L)
+    b.box(4, 24, 15, 27, 24, 16, STEEL)     # long handle bar
+    _disc_zy(b, 16, 24, 3, 1.6, STEEL_D)    # handle ball ends
+    _disc_zy(b, 16, 24, 28, 1.6, STEEL_D)
+    b.cyl_y(16, 16, 5, 5, 5, STEEL_L)       # pressing plate
+    for i, inset in enumerate((0, 1, 0)):   # wetted bag stack
+        y = 2 + i
+        tone = (196, 178, 140) if i % 2 == 0 else (172, 152, 112)
+        b.box(11 + inset, y, 11 + inset, 20 - inset, y,
+              20 - inset, tone)
+    b.box(10, 1, 10, 21, 1, 21, STEEL)      # drip plate under bags
+    return b.build()
+
+
+def build_shackle():
+    # "A pair of manacles: two light-gray iron shackles
+    # joined by a length of heavy chain, mounted with a
+    # stout anchor plate. The cuffs are thick hinged rings
+    # with a locking bar."
+    b = Builder(12)
+    IRON = (150, 154, 160)
+    IRON_D = (96, 100, 106)
+    PLATE = (56, 58, 62)
+    b.box(8, 0, 12, 23, 1, 19, PLATE)       # anchor plate
+    b.box(14, 2, 14, 17, 3, 17, IRON_D)     # anchor lug
+    # Chain: two sagging runs from the lug to the cuffs,
+    # drawn as thick links (alternating tones).
+    for (ex, ez) in ((9, 20), (23, 11)):
+        for i in range(9):
+            t = i / 8.0
+            px = round(15.5 + (ex - 15.5) * t)
+            pz = round(15.5 + (ez - 15.5) * t)
+            py = 3 - round(1.4 * _math.sin(t * _math.pi)) + 1
+            c = IRON if i % 2 else IRON_D
+            b.set(px, py, pz, c)
+            b.set(px, py + 1, pz, c)
+    # The cuffs: thick rings standing on the plate, each
+    # with a locking bar across its top.
+    for (cx, cz) in ((8, 21), (24, 10)):
+        for dy in range(-4, 5):
+            for dx in range(-4, 5):
+                d = _math.hypot(dx, dy)
+                if 2.1 <= d <= 3.5:
+                    b.set(cx + dx, 5 + dy, cz, IRON)
+                    b.set(cx + dx, 5 + dy, cz + 1, IRON_D)
+        b.box(cx - 3, 9, cz, cx + 3, 10, cz + 1, IRON_D)  # locking bar
+        b.set(cx, 8, cz, PLATE)                          # hinge pin
+    return b.build()
+
+
+def build_sink_gravity():
+    # "A sink with a gravity-feed tank: a white water basin
+    # on a stand, with a water tank suspended on a frame
+    # above it feeding the faucet by gravity, and a hand
+    # pump beside the basin for refilling."
+    b = Builder(32)
+    WHITE = (232, 234, 236)
+    WHITE_D = (198, 202, 206)
+    CHROME = (170, 176, 182)
+    IRON = (70, 72, 76)
+    for (lx, lz) in ((10, 12), (21, 12), (10, 19), (21, 19)):
+        b.box(lx, 0, lz, lx, 10, lz, IRON)  # stand legs
+    b.box(9, 9, 11, 22, 10, 20, IRON)       # stand shelf
+    b.box(8, 11, 10, 23, 14, 21, WHITE)     # basin block
+    for z in range(12, 20):                 # basin hollow (top)
+        for x in range(10, 22):
+            b.set(x, 14, z, (192, 200, 204))
+    b.set(16, 14, 16, IRON)                 # drain
+    b.box(15, 15, 11, 16, 19, 11, CHROME)   # faucet riser
+    b.box(15, 19, 11, 16, 19, 15, CHROME)   # spout over the basin
+    b.set(15, 18, 15, CHROME)
+    # Gravity tank on its frame above the basin.
+    for (lx, lz) in ((9, 10), (22, 10)):
+        b.box(lx, 15, lz, lx, 24, lz, IRON)
+    b.box(8, 25, 9, 23, 30, 14, (206, 220, 228))   # the tank
+    b.box(8, 30, 9, 23, 30, 14, WHITE_D)           # tank lid line
+    b.box(15, 20, 11, 16, 24, 12, CHROME)          # feed pipe
+    # Hand pump beside the basin.
+    b.box(23, 9, 13, 27, 10, 18, IRON)
+    b.cyl_y(25, 15, 2, 11, 16, IRON)
+    b.box(25, 17, 12, 25, 18, 18, CHROME)          # pump handle
+    b.set(25, 18, 11, (30, 30, 32))
+    return b.build()
+
+
+def build_solar_unit_v2():
+    # "A mounted monocrystalline solar panel unit: pale blue
+    # photovoltaic panels in aluminum frames, tilted on a
+    # mounting rack toward the sun, the panel faces a grid of
+    # dark blue monocrystalline cells under glass."
+    b = Builder(16)
+    FRAME = (168, 172, 176)
+    CELL = (38, 66, 142)
+    CELL_L = (52, 84, 164)
+    RACK = (96, 98, 104)
+    b.box(5, 0, 20, 26, 1, 21, RACK)        # ground rails
+    b.box(5, 0, 9, 26, 1, 10, RACK)
+    for px in (7, 24):                      # rear posts (tall)
+        b.box(px, 0, 10, px + 1, 11, 11, RACK)
+    for px in (7, 24):                      # front posts (short)
+        b.box(px, 0, 20, px + 1, 4, 21, RACK)
+    # Two tilted panels: front edge low (z=22, y=6), back
+    # edge high (z=11, y=13); face = dark blue cell grid.
+    rng = _random.Random(7136)
+    for (px0, px1) in ((4, 14), (17, 27)):
+        for x in range(px0, px1 + 1):
+            for s in range(0, 12):
+                z = 22 - s
+                y = 6 + round(s * 7 / 11)
+                edge = x in (px0, px1) or s in (0, 11)
+                grid = (x - px0) % 4 == 0 or s % 3 == 0
+                if edge or grid:
+                    c = FRAME
+                else:
+                    c = CELL_L if rng.random() < 0.3 else CELL
+                b.set(x, y, z, c)
+                if edge:                    # frame thickness below
+                    b.set(x, y - 1, z, FRAME)
+    b.box(19, 7, 13, 22, 10, 15, RACK)      # junction box under panel
+    return b.build()
+
+
+def build_styling_station():
+    # "A hair styling station: a white countertop with a
+    # large rectangular mirror mounted on the wall above it,
+    # and cubbies and small shelves in the counter holding
+    # the space for a stylist's tools, dryers, and bottles."
+    b = Builder(32)
+    WHITE = (228, 230, 232)
+    WHITE_D = (192, 194, 198)
+    DARK = (42, 44, 48)
+    MIRROR = (176, 206, 220)
+    MIRROR_L = (216, 238, 244)
+    b.box(5, 0, 16, 26, 11, 24, WHITE)      # counter cabinet
+    b.box(4, 12, 15, 27, 12, 25, (240, 242, 244))  # countertop
+    for (cx0, cx1) in ((7, 11), (14, 18)):  # open cubbies, front
+        for cy in range(3, 9):
+            for cx in range(cx0, cx1 + 1):
+                b.set(cx, cy, 24, DARK)
+        b.box(cx0, 6, 24, cx1, 6, 24, WHITE_D)     # cubby shelf
+    b.box(21, 3, 24, 24, 8, 24, WHITE_D)    # drawer front
+    b.set(22, 6, 24, DARK)                  # drawer pull
+    # Mirror on its back board above the counter.
+    b.box(6, 13, 15, 6, 30, 16, WHITE_D)    # posts
+    b.box(25, 13, 15, 25, 30, 16, WHITE_D)
+    for y in range(15, 30):
+        for x in range(7, 25):
+            edge = x in (7, 24) or y in (15, 29)
+            c = WHITE if edge else (
+                MIRROR_L if (x + y) % 9 < 2 else MIRROR)
+            b.set(x, y, 16, c)
+            b.set(x, y, 15, WHITE_D)
+    # Bottles and a dryer on the counter.
+    b.cyl_y(9, 20, 1, 13, 16, (176, 120, 52))
+    b.cyl_y(12, 21, 1, 13, 15, (64, 128, 120))
+    b.box(20, 13, 19, 22, 14, 21, (52, 52, 56))    # hair dryer body
+    b.box(22, 13, 20, 24, 13, 20, (52, 52, 56))    # dryer nozzle
+    return b.build()
+
+
+def build_sunkenhelicopter_seat_rotating():
+    # "A waterlogged bucket seat: a soft upholstered vehicle
+    # seat in green fabric, contoured to hold one person with
+    # a shaped backrest and headrest, degraded and slimy
+    # after long submersion. The frame is corroded."
+    b = Builder(26)
+    rng = _random.Random(7138)
+    FAB = (74, 110, 66)
+    FAB_D = (52, 82, 48)
+    SLIME = (38, 62, 36)
+    ROT = (126, 138, 104)
+    RUST = (110, 78, 54)
+
+    def fab(x, y, z):
+        n = _fbm(x, z + y, 7138)
+        if n > 0.74:
+            return SLIME                    # slimy patches
+        if rng.random() < 0.05:
+            return ROT                      # rot spots
+        return FAB if (x + z) % 3 else FAB_D
+    b.cyl_y(16, 16, 4, 0, 2, RUST)          # corroded swivel base
+    b.cyl_y(16, 16, 2, 3, 5, RUST)
+    for z in range(12, 24):                 # seat cushion
+        for x in range(9, 23):
+            for y in range(6, 10):
+                b.set(x, y, z, fab(x, y, z))
+    for x in (8, 23):                       # seat bolsters
+        b.box(x, 9, 13, x, 11, 22, FAB_D)
+    for y in range(10, 23):                 # contoured backrest
+        w = 7 if y < 14 else (6 if y < 20 else 4)
+        for z in (11, 12):
+            for x in range(16 - w, 16 + w):
+                b.set(x, y, z, fab(x, y, z))
+    for x in (9, 22):                       # backrest bolsters
+        b.box(x, 12, 12, x, 19, 13, FAB_D)
+    b.box(12, 21, 11, 19, 24, 13, FAB_D)    # headrest (worn)
+    for z in range(12, 23):                 # slime streak, front
+        if z % 4 == 0:
+            b.set(15, 9, z, SLIME)
+    return b.build()
+
+
+def build_torah_ark():
+    # "A Torah Ark: an ornately carved wooden cabinet, warm
+    # brown, with double doors decorated with a carved tree
+    # motif referencing the Tree of Life, standing on a base
+    # with a small platform before it."
+    b = Builder(32)
+    WOOD = (128, 88, 52)
+    WOOD_L = (148, 104, 62)
+    WOOD_D = (96, 62, 34)
+    DARK = (72, 46, 24)
+    b.box(7, 0, 10, 24, 2, 21, DARK)        # plinth
+    b.box(9, 0, 22, 22, 1, 26, WOOD_D)      # platform step, front
+    b.box(8, 3, 11, 23, 26, 20, WOOD)       # cabinet body
+    for x in range(9, 23):                  # door faces + trim
+        for y in range(4, 26):
+            b.set(x, y, 21, WOOD_L)
+    for y in range(4, 26):                  # centre door groove
+        b.set(15, y, 21, DARK)
+        b.set(16, y, 21, DARK)
+    for x in range(9, 23):                  # door frame lines
+        b.set(x, 4, 21, WOOD_D)
+        b.set(x, 25, 21, WOOD_D)
+    for y in range(4, 26):
+        b.set(9, y, 21, WOOD_D)
+        b.set(22, y, 21, WOOD_D)
+    # The carved Tree of Life across both doors: trunk,
+    # branches, canopy — drawn in carved dark lines.
+    for y in range(7, 15):
+        b.set(15, y, 21, WOOD_D)
+        b.set(16, y, 21, WOOD_D)
+    for i in range(5):
+        b.set(14 - i, 14 + i, 21, WOOD_D)   # branches
+        b.set(17 + i, 14 + i, 21, WOOD_D)
+        b.set(14 - i, 13 + i, 21, WOOD_D)
+        b.set(17 + i, 13 + i, 21, WOOD_D)
+    rng = _random.Random(7139)
+    for _ in range(46):                     # canopy leaf dots
+        cx = 15 + rng.randrange(-6, 7)
+        cy = 19 + rng.randrange(0, 6)
+        if 10 <= cx <= 21 and cy <= 24:
+            b.set(cx, cy, 21, WOOD_D)
+    b.box(7, 27, 10, 24, 28, 21, WOOD_D)    # crown molding
+    b.box(9, 29, 12, 22, 29, 19, WOOD)
+    _sphere(b, 9, 30, 15, 1.4, lambda x, y, z: WOOD_D)   # finials
+    _sphere(b, 22, 30, 15, 1.4, lambda x, y, z: WOOD_D)
+    return b.build()
+
+
+def build_web_up():
+    # "A thick strand of spider web leading up: a single
+    # heavy, slightly sticky strand of white web dangling
+    # from something securely above, hanging straight down
+    # like a rope. Thick enough to climb, faintly glossy."
+    # INTERPRETATION: the strand fills the tile vertically —
+    # anchored at the tile's top edge (whatever it hangs
+    # from is in the tile above), fraying slightly at its
+    # free lower end.
+    b = Builder(50)
+    SILK = (238, 238, 240)
+    SILK_D = (198, 198, 204)
+    for y in range(6, 48):
+        cx = 16 + round(1.1 * _math.sin(y * 0.32))
+        cz = 16 + round(1.1 * _math.cos(y * 0.27))
+        node = (y % 6 == 0)
+        r2 = 2 if node else 1
+        for (dx, dz) in _doff(r2):
+            c = SILK if (dx + y) % 3 else SILK_D
+            b.set(cx + dx, y, cz + dz, c)
+    # Frayed free end: two short strands splitting off.
+    _branch(b, 16, 6, 16, -0.5, -1.0, 0.2, 3, 0, SILK)
+    _branch(b, 17, 6, 16, 0.5, -1.0, -0.2, 3, 0, SILK_D)
+    return b.build()
+
+
+def tex_ground_crafting_spot():
+    # "A cleared crafting spot on the ground: a flat patch of
+    # ground swept clear of debris and vegetation, bare
+    # packed earth in a rough working area, lighter and
+    # cleaner than the ground around it. Nothing stands on
+    # it — it is simply a prepared place to work."
+    base = (74, 58, 40)                     # surrounding dirt
+    p = _field((146, 120, 86), (172, 144, 104), 7140,
+               speckle=(188, 166, 128), speckle_amt=0.35)
+    rng = _random.Random(7140)
+    # Faint broom-sweep arcs across the packed earth:
+    # PARTIAL arcs around off-centre points (concentric full
+    # circles tiled into a decorative medallion pattern at
+    # first inspection — a broom sweeps arcs, not targets).
+    for (cx, cz, r, a0, span) in ((6, 8, 9.0, 0.3, 3.6),
+                                   (26, 24, 11.0, 2.2, 2.8),
+                                   (20, 3, 7.0, 1.2, 4.2),
+                                   (2, 26, 8.0, 4.0, 2.6)):
+        steps = int(span * r)
+        for i in range(steps):
+            if i % 4 == 3:
+                continue                    # broken, hand-swept
+            a = a0 + span * i / max(1, steps)
+            p.set(cx + round(r * _math.cos(a)),
+                  cz + round(r * _math.sin(a)), (128, 104, 72))
+    for _ in range(26):                     # a few pebbles / scuffs
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.set(x, z, (192, 170, 138) if rng.random() < 0.5
+              else (112, 92, 62))
+    return p.rows(), base
+
+
+# batch 7 registrations (BUILDERS / TEXTURE_BUILDERS are
+# defined above; update them here, after every builder).
+TEXTURE_BUILDERS["f_ground_crafting_spot"] = (7, tex_ground_crafting_spot)
+
+BUILDERS.update({
+    "f_LIXA_unfold_barrier": (7, build_lixa_unfold_barrier),
+    "f_alien_scar": (7, build_alien_scar),
+    "f_ball_mach": (7, build_ball_mach),
+    "f_beanbag": (7, build_beanbag),
+    "f_bed_down": (7, build_bed_down),
+    "f_broken_boat": (7, build_broken_boat),
+    "f_bunkbed_down": (7, build_bunkbed_down),
+    "f_butter_churn": (7, build_butter_churn),
+    "f_chest_minifreezer": (7, build_chest_minifreezer),
+    "f_empty_spike": (7, build_empty_spike),
+    "f_exodii_locator_antenna": (7, build_exodii_locator_antenna),
+    "f_exodii_portal_enclosure": (7, build_exodii_portal_enclosure),
+    "f_firefly_terrarium": (7, build_firefly_terrarium),
+    "f_fog_breather": (7, build_fog_breather),
+    "f_gazing_ball": (7, build_gazing_ball),
+    "f_glowingbulb": (7, build_glowingbulb),
+    "f_grave_monument": (7, build_grave_monument),
+    "f_hobo_stove": (7, build_hobo_stove),
+    "f_impaled_officer": (7, build_impaled_officer),
+    "f_impaled_soldier": (7, build_impaled_soldier),
+    "f_indoor_flagpole": (7, build_indoor_flagpole),
+    "f_lighthouse_light": (7, build_lighthouse_light),
+    "f_m224_mortar": (7, build_m224_mortar),
+    "f_makeshift_brazier": (7, build_makeshift_brazier),
+    "f_metal_detector": (7, build_metal_detector),
+    "f_midden": (7, build_midden),
+    "f_minifreezer": (7, build_minifreezer),
+    "f_roulette_table": (7, build_roulette_table),
+    "f_screw_press": (7, build_screw_press),
+    "f_shackle": (7, build_shackle),
+    "f_sink_gravity": (7, build_sink_gravity),
+    "f_solar_unit_v2": (7, build_solar_unit_v2),
+    "f_styling_station": (7, build_styling_station),
+    "f_sunkenhelicopter_seat_rotating": (7,
+        build_sunkenhelicopter_seat_rotating),
+    "f_torah_ark": (7, build_torah_ark),
+    "f_web_up": (7, build_web_up),
+})
