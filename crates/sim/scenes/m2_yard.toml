@@ -1,0 +1,136 @@
+# m2_yard — the Lane M2 gate scene (executing item actions).
+#
+# A flat 24x24 grass field, no walls, no furniture: nothing
+# blocks the targeting cursor or the zombie's approach, and
+# every assertion in tests/m2_gate.rs is about carried /
+# wielded / worn / ground / clock state, never about terrain.
+#
+#   Player at (5,10,0); one mon_zombie at (9,10,0) — four
+#   tiles east, inside the M2 targeting range (12). The
+#   zombie is live: it moves on world turns, so drives read
+#   its position fresh before aiming (menu opens are not
+#   turns and do not move it).
+#
+# Carried set ([[carried]], file order = inventory order) —
+# one stack per M2 verb's eligibility class:
+#   glock_19    x 1   gun (ammo: 9mm) — Wield / Fire
+#   9mm         x 12  ammo (ammo_type 9mm) — Fire feeds
+#   tshirt      x 1   armor portions — Wear / Take off /
+#                     Disassemble (a sewing recipe produces
+#                     it: components sheet_cotton + thread)
+#   crackers    x 2   comestible (280 kcal, FOOD) — Consume
+#   baking_book x 1   book (time_seconds 900) — Read
+#   hammer      x 1   use_actions [CROWBAR], unpowered tool
+#                     — Apply (not consumed)
+#   lighter     x 2   use_actions [firestarter], tool with
+#                     charges_per_use 1 — Apply (consumed)
+#   rock        x 2   plain item — Throw; also the
+#                     no-verb refusal stack (not wearable,
+#                     not comestible, not a book, no use
+#                     action, no recipe)
+name = "m2_yard"
+seed = 1
+time = "noon"
+weather = "clear"
+player = [5, 10, 0]
+environment = true
+emit_outside = true
+
+[z0]
+legend = { "," = "t_grass" }
+map = [
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+]
+furn = [
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+]
+
+[[spawn]]
+type = "player"
+pos = [5, 10, 0]
+hp_frac = 255
+facing = "NONE"
+
+[[spawn]]
+type = "mon_zombie"
+pos = [9, 10, 0]
+hp_frac = 255
+facing = "NONE"
+
+[[carried]]
+type = "glock_19"
+count = 1
+
+[[carried]]
+type = "9mm"
+count = 12
+
+[[carried]]
+type = "tshirt"
+count = 1
+
+[[carried]]
+type = "crackers"
+count = 2
+
+[[carried]]
+type = "baking_book"
+count = 1
+
+[[carried]]
+type = "hammer"
+count = 1
+
+[[carried]]
+type = "lighter"
+count = 2
+
+[[carried]]
+type = "rock"
+count = 2

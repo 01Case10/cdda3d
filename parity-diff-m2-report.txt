@@ -1,0 +1,171 @@
+parity-diff report — Lane P0 (map §5)
+grid 142x45, sim scene parity_lab, CDDA 0.I-1 (official terminal release, commit 7b2efa5) via tmux
+
+== CASE look ==
+T1 GEOMETRY
+  PASS  CDDA live window rows 0..44, cols 98..141 re-matches the reviewed golden
+  PASS  window rect: sim rows 0..44, cols 95..141 vs CDDA golden rows 0..44, cols 98..141 (edge tolerance 4)
+  PASS  title "< Look around >" present both sides (sim row 0 col 111, CDDA row 0 col 112)
+T2 FIELD
+  PASS  field "Concealment:" present both sides
+  PASS  field "Move cost:" present both sides
+  PASS  field "Lighting:" present both sides
+T3 DATA-ROW
+  INFO  data rows inside window: sim 15, CDDA 14 (counts are structural, not equality — map §5.3)
+  PASS  sim pinned token "Concealment:" present
+  PASS  sim pinned token "Move cost:" present
+DECLARED DIVERGENCES (map §2)
+  [K8-hint] CDDA's monster nickname hint row (getmaxy-4, only when a seen monster is at the cursor) is absent — the sim has no monster nickname feature
+  [K-panel-minor] the furniture block's workbench pseudo-item quality lines and the items overflow ellipsis ('More items here…') are not modelled — the P1 data carries no workbench qualities, and the sim renderer truncates instead
+  VERDICT: 0 unexpected divergence(s), 2 expected/declared
+
+== CASE inventory ==
+T1 GEOMETRY
+  PASS  CDDA live window rows 10..34, cols 10..130 re-matches the reviewed golden
+  PASS  window rect: sim rows 10..34, cols 10..130 vs CDDA golden rows 10..34, cols 10..130 (edge tolerance 0)
+  PASS  title "Inventory" present both sides (sim row 11 col 12, CDDA row 11 col 12)
+T2 FIELD
+  PASS  field "Weight (lbs):" present both sides
+  PASS  field "Volume (L):" present both sides
+  PASS  field "Longest Length (in.):" present both sides
+  PASS  field "Item hotkeys assigned:" present both sides
+  PASS  field "Items worn" present both sides
+  PASS  field "[/] Filter" present both sides
+T3 DATA-ROW
+  INFO  data rows inside window: sim 8, CDDA 11 (counts are structural, not equality — map §5.3)
+  PASS  sim pinned token "rock" present
+  PASS  sim pinned token "× 3" present
+DECLARED DIVERGENCES (map §2)
+  [I3-cap] header prints no volume capacity / free volume: CDDA's derives from worn containers' pockets, which the sim does not model (SYSTEM; Lane M2 added the worn set but no pocket-capacity model)
+  [I4] no item info/compare pane on selection (DATA/UI, unlaned follow-up)
+  [I5] charges and container contents are not shown inline in rows (the defs carry the data; display unimplemented)
+  [I6-cyc] ';' category cycling not implemented (the '/' filter is); the footer advertises it as CDDA does
+  VERDICT: 0 unexpected divergence(s), 4 expected/declared
+
+== CASE pickup ==
+T1 GEOMETRY
+  PASS  CDDA live window rows 10..34, cols 0..141 re-matches the reviewed golden
+  PASS  window rect: sim rows 10..34, cols 0..141 vs CDDA golden rows 10..34, cols 0..141 (edge tolerance 0)
+  PASS  title "Pickup" present both sides (sim row 11 col 2, CDDA row 11 col 2)
+T2 FIELD
+  PASS  field "ITEMS TO PICK UP" present both sides
+  PASS  field "Weight (lbs):" present both sides
+  PASS  field "[/] Filter" present both sides
+T3 DATA-ROW
+  INFO  data rows inside window: sim 1, CDDA 2 (counts are structural, not equality — map §5.3)
+  PASS  sim pinned token "hammer" present
+DECLARED DIVERGENCES (map §2)
+  [P4] no quantity prompt: one unit per chosen stack per confirmation (Lane M1 simplification, stands per the map)
+  [P5] pickup never refuses: no container-capacity model to refuse with (SYSTEM; the weight capacity that exists drives the sidebar/speed only)
+  [P3-worn] no worn section at the pickup window's foot (SYSTEM, lane M2b)
+  VERDICT: 0 unexpected divergence(s), 3 expected/declared
+
+== CASE drop ==
+T1 GEOMETRY
+  NOTE  CDDA live window rows 9..35, cols 0..141 differs from the reviewed golden rows 8..36, cols 0..141 (golden drift is a reviewed event, map §5.3 — not failed here)
+  PASS  window rect: sim rows 8..36, cols 0..141 vs CDDA golden rows 8..36, cols 0..141 (edge tolerance 0)
+  PASS  title "Multidrop" present both sides (sim row 9 col 2, CDDA row 10 col 2)
+T2 FIELD
+  PASS  field "ITEMS TO DROP" present both sides
+  PASS  field "Items worn" present both sides
+  PASS  field "Weight (lbs):" present both sides
+T3 DATA-ROW
+  INFO  data rows inside window: sim 8, CDDA 14 (counts are structural, not equality — map §5.3)
+  PASS  sim pinned token "rock" present
+DECLARED DIVERGENCES (map §2)
+  [Dp2] no quantity prompt: one unit per chosen stack per confirmation (Lane M1 simplification, stands per the map)
+  [Dp5] DropAdjacent's direction prompt does not list the destination tile's contents (the per-item data exists since D4=A; the prompt display is unbuilt)
+  VERDICT: 0 unexpected divergence(s), 2 expected/declared
+
+== CASE crafting ==
+T1 GEOMETRY
+  PASS  CDDA live window rows 2..44, cols 0..141 re-matches the reviewed golden
+  PASS  window rect: sim rows 2..44, cols 0..141 vs CDDA golden rows 2..44, cols 0..141 (edge tolerance 0)
+  DIVERGE (expected)  title "Crafting" absent on BOTH sides
+T2 FIELD
+  PASS  field "WEAPON" present both sides
+  PASS  field "Primary skill:" present both sides
+  PASS  field "Time to complete:" present both sides
+  PASS  field "Tools required:" present both sides
+  PASS  field "Components required:" present both sides
+  PASS  field "Recipe Result" present both sides
+T3 DATA-ROW
+  INFO  data rows inside window: sim 41, CDDA 36 (counts are structural, not equality — map §5.3)
+  PASS  sim pinned token "kris" present
+  PASS  sim pinned token "sword bayonet" present
+DECLARED DIVERGENCES (map §2)
+  [C-title] neither side titles the crafting screen 'Crafting' (CDDA never had one; the sim's panel title was removed in lane P4)
+  [C4] selecting a recipe does not craft in the sim — display parity only per decision D2=A (crafting execution is the plan §3.2 non-goal)
+  [C5] availability colours + the head-row verdict are live from components/tools/light; skill-based greying is not — the sim has no skill model
+  [C6] the footer carries [f]ilter and [*] favourites; Describe [e], batch [b], related [L] and crafter choice [c] are not implemented
+  [C7] filter + favourites are live; NEW!/learned marking is not — the sim has no learned-recipe state and shows the full corpus
+  VERDICT: 0 unexpected divergence(s), 6 expected/declared
+
+== CASE message-log ==
+T1 GEOMETRY
+  PASS  CDDA live window rows 0..44, cols 0..97 re-matches the reviewed golden
+  PASS  window rect: sim rows 0..44, cols 0..94 vs CDDA golden rows 0..44, cols 0..97 (edge tolerance 4)
+  PASS  title "filter" present both sides (sim row 44 col 23, CDDA row 44 col 23)
+T2 FIELD
+  PASS  field "to filter" present both sides
+T3 DATA-ROW
+  INFO  data rows inside window: sim 1, CDDA 40 (counts are structural, not equality — map §5.3)
+  VERDICT: 0 unexpected divergence(s), 0 expected/declared
+
+== CASE examine ==
+T1 GEOMETRY
+  NOTE  no CDDA window rect for this case
+  NOTE  sim grid has no border rect
+  PASS  title "[t] Terrain" present both sides (sim row 0 col 29, CDDA row 0 col 35)
+T2 FIELD
+  PASS  field "Concealment:" present both sides
+  PASS  field "would yield:" present both sides
+T3 DATA-ROW
+  INFO  data rows inside window: sim 8, CDDA 8 (counts are structural, not equality — map §5.3)
+  PASS  sim pinned token "Origin:" present
+  PASS  CDDA pinned token "Origin:" present
+DECLARED DIVERGENCES (map §2)
+  [E4-ranges] yield lines name the items only; CDDA prints count ranges (e.g. '- 0-1 small lock and key') — the P1 import carries item ids, not ranges (DATA)
+  VERDICT: 0 unexpected divergence(s), 1 expected/declared
+
+== CASE gameplay ==
+T1 GEOMETRY
+  NOTE  no CDDA window rect for this case
+  NOTE  sim grid has no border rect
+  PASS  title "L ARM" present both sides (sim row 0 col 95, CDDA row 0 col 99)
+T2 FIELD
+  PASS  field "L ARM" present both sides
+  PASS  field "Str:" present both sides
+  PASS  field "Speed:" present both sides
+  PASS  field "Weariness:" present both sides
+T3 DATA-ROW
+  INFO  data rows inside window: sim 16, CDDA 40 (counts are structural, not equality — map §5.3)
+  PASS  sim pinned token "TORSO" present
+  PASS  sim pinned token "Speed:" present
+DECLARED DIVERGENCES (map §2)
+  [S3] weariness/morale/pain/hunger-class fields render 'not simulated' in the sim (D1=A: no such systems); labels match, values cannot (lane P2, declared)
+  [S4-moon] moon phase not simulated: the sim calendar has no lunar epoch (lane P2, declared)
+  [S5] minimap glyphs are the sim's own tile-memory art; CDDA's are overmap art — no text-grid oracle exists for either (lane P2, declared)
+  [S7] sim sidebar messages are one colour; CDDA colour-codes by message type (types not stored per message — lane P6)
+  VERDICT: 0 unexpected divergence(s), 4 expected/declared
+
+== CASE main-menu ==
+T1 GEOMETRY
+  NOTE  no CDDA window rect for this case
+  NOTE  sim window rect rows 6..29, cols 31..110 (no CDDA golden rect for this case)
+  PASS  title "Tip of the day:" present both sides (sim row 38 col 33, CDDA row 38 col 34)
+T2 FIELD
+  PASS  field "[MOTD]" present both sides
+  PASS  field "[New Game]" present both sides
+  PASS  field "Tip of the day:" present both sides
+  DIVERGE (expected)  field "Version:" absent in sim [map M3]
+T3 DATA-ROW
+  INFO  data rows inside window: sim 12, CDDA 1 (counts are structural, not equality — map §5.3)
+  PASS  sim pinned token "New Game" present
+  PASS  CDDA pinned token "[Load]" present
+DECLARED DIVERGENCES (map §2)
+  [M2] menu entries are display-only in the sim; CDDA's start and load worlds (SYSTEM, by design — the sim's start is scene-based)
+  [M6] Settings/Help open functional sub-UIs in CDDA; inert in the sim (SYSTEM, missing-menus M3 territory)
+  VERDICT: 0 unexpected divergence(s), 3 expected/declared
+
+OVERALL: PASS (all divergences within declared tolerances)

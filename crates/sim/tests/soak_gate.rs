@@ -48,7 +48,8 @@ const SEEDS: std::ops::RangeInclusive<i64> = 1..=10;
 /// most turns in MapInput.
 const KEYS: &[i32] = &[
     'h' as i32, 'j' as i32, 'k' as i32, 'l' as i32, 'y' as i32, 'u' as i32, 'b' as i32,
-    'n' as i32, 'w' as i32, 'a' as i32, // movement
+    'n' as i32, // movement (vi-keys)
+    'w' as i32, 'a' as i32, // Lane M2: wield / apply verb opens (the WASD aliases are gone)
     '.' as i32, ' ' as i32, // wait
     'o' as i32, 'c' as i32, 's' as i32, // arm open / close / bash
     'g' as i32, 'd' as i32, // pickup / drop

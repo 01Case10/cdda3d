@@ -278,8 +278,9 @@ fn t1_outside_then_back_inside() {
         .expect("snapshot carries the player");
     assert_eq!(pe.pos.as_ref().map(|p| [p.x, p.y, p.z]), Some([12, 9, 0]));
 
-    // Walk back west: crossing back is another shift.
-    let snap = drv.snapshot('a');
+    // Walk back west: crossing back is another shift. (West
+    // is 'h' since Lane M2 removed the 'a' WASD alias.)
+    let snap = drv.snapshot('h');
     assert_eq!(drv.player(), [11, 9, 0]);
     assert_eq!(snap.epoch, 3);
     assert_eq!(
@@ -288,7 +289,7 @@ fn t1_outside_then_back_inside() {
         "westward step faces LEFT"
     );
     for x in (5..11).rev() {
-        drv.delta('a');
+        drv.delta('h');
         assert_eq!(drv.player(), [x, 9, 0]);
     }
 
@@ -329,8 +330,9 @@ fn movecost_passability() {
     drv.delta('j');
     assert_eq!(drv.player(), [5, 5, 0], "closed window blocks");
 
-    // West: t_chainfence, move_cost 0 — blocked.
-    drv.delta('a');
+    // West: t_chainfence, move_cost 0 — blocked. ('h': the
+    // 'a' WASD alias was removed by Lane M2.)
+    drv.delta('h');
     assert_eq!(drv.player(), [5, 5, 0], "chain fence blocks");
 
     // Northeast: t_floor (2) + f_bookcase (mod -1) — a negative
@@ -343,7 +345,7 @@ fn movecost_passability() {
     assert_eq!(drv.player(), [6, 5, 0], "table tile is passable");
 
     // And back west onto the grass.
-    drv.delta('a');
+    drv.delta('h');
     assert_eq!(drv.player(), [5, 5, 0]);
 }
 
@@ -650,10 +652,13 @@ fn mirror_invariant_200_turns() {
 
     // A fixed patrol pattern (no RNG): walks the house, bumps
     // walls, opens the door once per cycle, waits — deterministic
-    // by construction.
+    // by construction. (North/west steps are 'k'/'h': Lane M2
+    // removed the 'w'/'a' WASD aliases — those keys are the
+    // game's wield/apply bindings now, per the keymap
+    // settlement's own rule.)
     const PATTERN: &[char] = &[
-        'j', 'j', 'o', 'j', 'l', 'l', 'w', 'w', 'a', 'a', 'k', 'j', 'j', 'h', 'h', 'l', '.', 'l',
-        'a', 'j', 'w',
+        'j', 'j', 'o', 'j', 'l', 'l', 'k', 'k', 'h', 'h', 'k', 'j', 'j', 'h', 'h', 'l', '.', 'l',
+        'h', 'j', 'k',
     ];
     let mut turns = 0usize;
     let mut inputs = 0usize;

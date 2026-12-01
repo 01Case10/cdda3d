@@ -524,6 +524,26 @@ pub struct World {
     /// inventory-list order. Seeded from the scene's
     /// `[[carried]]` tables; pickup/drop (S6) will mutate it.
     carried: Vec<(u32, u16)>,
+    /// The wielded stack (Lane M2b): a DESIGNATION over
+    /// `carried`, not separate storage — the item wire id of
+    /// the carried stack in the player's hands, or None for
+    /// empty hands. Designations are by stack identity (the
+    /// carried list holds at most one stack per item id), so
+    /// P2's weight/capacity accounting — which sums `carried`
+    /// — keeps counting the wielded item, as CDDA's does.
+    /// The designation lives exactly as long as its stack
+    /// stays in `carried`: dropping / consuming / throwing
+    /// the stack's LAST unit unwields (see
+    /// `prune_designations`, called after every carried
+    /// mutation in rules.rs); a partial drop leaves the
+    /// designation on the remaining units.
+    wielded: Option<u32>,
+    /// The worn set (Lane M2b): item wire ids of carried
+    /// stacks currently worn. Same designation model as
+    /// `wielded` — a worn stack is still carried (its weight
+    /// still counts), and the designation prunes when the
+    /// stack leaves `carried` entirely.
+    worn: Vec<u32>,
     /// The most recent PickResult the engine sent (S4): a pick
     /// is a query answer, recorded for the gates — it never
     /// mutates the world.
@@ -1303,6 +1323,8 @@ impl World {
             pending_drop: Vec::new(),
             ui,
             carried,
+            wielded: None,
+            worn: Vec::new(),
             last_pick: None,
             messages: Vec::new(),
             hp: entity_hp,
@@ -1397,6 +1419,224 @@ impl World {
     /// The items the player carries: (item wire id, count).
     pub fn carried_items(&self) -> &[(u32, u16)] {
         &self.carried
+    }
+
+    // -----------------------------------------------------------------
+    // Lane M2: verb eligibility, the item-action menu's
+    // entries, disassembly resolution, the wait picker.
+    // Eligibility is computed HERE, from the def data, once
+    // — the view build (selector rows) and the confirm path
+    // (rules.rs) both call these, so what the menu shows is
+    // exactly what the confirm can execute.
+    // -----------------------------------------------------------------
+
+    /// The recipe a disassembly of `item_id` resolves
+    /// through (Lane M2b), or None when the item cannot be
+    /// disassembled. CDDA's disassembly is its own recipe
+    /// class (the uncraft corpus), which the P1 importer did
+    /// NOT import; the imported corpus supports disassembly
+    /// only as the reverse of a crafting recipe, so this is
+    /// a reverse lookup by result (`recipes_for_result`)
+    /// over the crafting corpus, taking the first recipe in
+    /// corpus order with a non-empty component list. The
+    /// named simplification is pinned in docs/test-sim-
+    /// engine.md §3.2 and in the m2 gate.
+    pub fn disassemble_recipe(&self, reg: &DefRegistry, item_id: u32) -> Option<crate::defs::Recipe> {
+        let sid = reg.string_of(crate::defs::Kind::Item, item_id)?;
+        reg.recipes_for_result(sid)
+            .into_iter()
+            .find(|r| !r.components.is_empty())
+            .cloned()
+    }
+
+    /// The carried SOURCE indices eligible for `verb`
+    /// (Lane M2a), in carried order — the verb selector's
+    /// row set. The Wield selector's list leads with the
+    /// pseudo-index -1: CDDA's "Nothing" entry (wielding
+    /// nothing unwields). Eligibility sources, all from the
+    /// P1 item summaries on `Def.item`:
+    ///  - Wield: every carried stack (CDDA can wield any
+    ///    item).
+    ///  - Wear: the def carries armor portions and the
+    ///    stack is not already worn.
+    ///  - TakeOff: the stack is in the worn set.
+    ///  - Consume: the def carries a comestible summary.
+    ///  - Apply: the def's `use_actions` list is non-empty
+    ///    (CDDA's use menu is exactly the item's use
+    ///    actions).
+    ///  - Read: the def carries a book summary.
+    ///  - Disassemble: `disassemble_recipe` resolves.
+    ///  - Throw: every carried stack.
+    pub fn verb_eligible(&self, reg: &DefRegistry, verb: crate::ui::ItemVerb) -> Vec<i32> {
+        use crate::ui::ItemVerb as V;
+        let mut out: Vec<i32> = Vec::new();
+        if verb == V::Wield {
+            out.push(-1);
+        }
+        for (i, &(id, _)) in self.carried.iter().enumerate() {
+            let info = reg
+                .def_by_id(crate::defs::Kind::Item, id)
+                .and_then(|d| d.item.as_ref());
+            let ok = match verb {
+                V::Wield | V::Throw | V::Drop => true,
+                V::Wear => {
+                    info.is_some_and(|it| !it.armor.is_empty()) && !self.is_worn(id)
+                }
+                V::TakeOff => self.is_worn(id),
+                V::Consume => info.is_some_and(|it| it.comestible.is_some()),
+                V::Apply => info.is_some_and(|it| !it.use_actions.is_empty()),
+                V::Read => info.is_some_and(|it| it.book.is_some()),
+                V::Disassemble => self.disassemble_recipe(reg, id).is_some(),
+            };
+            if ok {
+                out.push(i as i32);
+            }
+        }
+        out
+    }
+
+    /// The item-action menu's entries for the carried stack
+    /// with SOURCE index `source` (Lane M2a): exactly the
+    /// verbs the item's def supports, in CDDA's
+    /// `inventory_item_menu` addentry order (activate, read,
+    /// eat, wear, wield, throw, take off, drop,
+    /// disassemble), each gated on the same def data as
+    /// `verb_eligible` — plus state gates CDDA applies in
+    /// the menu itself (no Wear for an already-worn item, no
+    /// Wield for the wielded item, Take off only for a worn
+    /// one). Verbs the sim does not model (change ammo,
+    /// unload, reload, favorite, container and repair
+    /// entries) never appear.
+    pub fn item_action_entries(
+        &self,
+        reg: &DefRegistry,
+        source: usize,
+    ) -> Vec<crate::ui::ActionEntry> {
+        use crate::ui::ItemVerb as V;
+        let Some(&(id, _)) = self.carried.get(source) else {
+            return Vec::new();
+        };
+        let info = reg
+            .def_by_id(crate::defs::Kind::Item, id)
+            .and_then(|d| d.item.as_ref());
+        let wearable = info.is_some_and(|it| !it.armor.is_empty());
+        let worn = self.is_worn(id);
+        let mut out = Vec::new();
+        let mut push = |verb: V, ok: bool| {
+            if ok {
+                out.push(crate::ui::ActionEntry {
+                    verb,
+                    key: verb.menu_key(),
+                });
+            }
+        };
+        push(V::Apply, info.is_some_and(|it| !it.use_actions.is_empty()));
+        push(V::Read, info.is_some_and(|it| it.book.is_some()));
+        push(V::Consume, info.is_some_and(|it| it.comestible.is_some()));
+        push(V::Wear, wearable && !worn);
+        push(V::Wield, self.wielded_item() != Some(id));
+        push(V::Throw, true);
+        push(V::TakeOff, worn);
+        push(V::Drop, true);
+        push(V::Disassemble, self.disassemble_recipe(reg, id).is_some());
+        out
+    }
+
+    /// The wait/sleep picker's entries (Lane M2): CDDA's
+    /// `wait` popup (handle_action.cpp) — the fixed
+    /// durations ('1'..'8') and the diurnal entries resolved
+    /// against the sim's clock and sun model
+    /// (`sunrise_sunset_sec`, the same model the environment
+    /// uses): 'd' till daylight (next sunrise), 'n' till
+    /// noon, 'k' till night (next sunset), 'm' till
+    /// midnight. Upstream's weather-change and stamina
+    /// entries are NOT offered: the sim has no weather-change
+    /// forecast or stamina model to wait on honestly
+    /// (declared in docs §3.2).
+    pub fn wait_entry_list(&self) -> Vec<crate::ui::WaitEntry> {
+        let e = |key: char, label: &str, seconds: i64| crate::ui::WaitEntry {
+            key,
+            label: label.to_string(),
+            seconds,
+        };
+        let mut out = vec![
+            e('1', "Wait 20 seconds", 20),
+            e('2', "Wait 1 minute", 60),
+            e('3', "Wait 5 minutes", 300),
+            e('4', "Wait 30 minutes", 1800),
+            e('5', "Wait 1 hour", 3600),
+            e('6', "Wait 2 hours", 7200),
+            e('7', "Wait 3 hours", 10_800),
+            e('8', "Wait 6 hours", 21_600),
+        ];
+        const DAY: i64 = 86_400;
+        let sod = self.game_turn.rem_euclid(DAY);
+        let until = |target: i64| {
+            if target > sod {
+                target - sod
+            } else {
+                target - sod + DAY
+            }
+        };
+        let (sunrise, sunset) = crate::environment::sunrise_sunset_sec(self.game_turn);
+        out.push(e('d', "Wait till daylight", until(sunrise.round() as i64)));
+        out.push(e('n', "Wait till noon", until(DAY / 2)));
+        out.push(e('k', "Wait till night", until(sunset.round() as i64)));
+        out.push(e('m', "Wait till midnight", until(0)));
+        out
+    }
+
+    /// The wielded stack's item wire id (Lane M2b), or None
+    /// for empty hands. A designation over `carried` — see
+    /// the field docs.
+    pub fn wielded_item(&self) -> Option<u32> {
+        self.wielded
+    }
+
+    /// The worn set's item wire ids (Lane M2b), in the order
+    /// the stacks were worn. Designations over `carried`.
+    pub fn worn_items(&self) -> &[u32] {
+        &self.worn
+    }
+
+    /// Whether the carried stack `id` is currently worn.
+    pub fn is_worn(&self, id: u32) -> bool {
+        self.worn.contains(&id)
+    }
+
+    /// Designate the carried stack `id` as wielded (Lane
+    /// M2b). Any previously wielded stack simply loses the
+    /// designation — it never left `carried`, so "swaps back
+    /// to plain carried" is automatic in this model.
+    pub fn set_wielded(&mut self, id: Option<u32>) {
+        self.wielded = id;
+    }
+
+    /// Add the carried stack `id` to the worn set (Lane
+    /// M2b); a no-op when it is already worn.
+    pub fn set_worn(&mut self, id: u32, on: bool) {
+        if on {
+            if !self.worn.contains(&id) {
+                self.worn.push(id);
+            }
+        } else {
+            self.worn.retain(|&w| w != id);
+        }
+    }
+
+    /// Drop designations whose stack has left `carried`
+    /// (Lane M2b): a designation lives exactly as long as
+    /// its stack. Called after every carried mutation in
+    /// rules.rs (drop / consume / apply / throw /
+    /// disassemble funnels), so dropping the wielded stack's
+    /// last unit unwields and emptying a worn stack unwears.
+    pub fn prune_designations(&mut self) {
+        if let Some(id) = self.wielded {
+            if !self.carried.iter().any(|(s, _)| *s == id) {
+                self.wielded = None;
+            }
+        }
+        self.worn.retain(|id| self.carried.iter().any(|(s, _)| s == id));
     }
 
     /// The first carried stack in list order (S6 drop rule:
@@ -1690,10 +1930,13 @@ impl World {
         // extended-description tab texts for the look
         // cursor's tile, built in both look states (the
         // description's default tab is chosen from them at
-        // open time, while still in LookAround).
+        // open time, while still in LookAround). Lane M2:
+        // Targeting aims with the same panel (its tile lines
+        // tell the player what they are aiming at), so it
+        // builds them too.
         let in_look = matches!(
             self.ui.state(),
-            UiState::LookAround | UiState::ExtendedDesc
+            UiState::LookAround | UiState::ExtendedDesc | UiState::Targeting
         );
         let look_lines = if in_look {
             self.look_panel_lines(reg, self.ui.look_cursor())
@@ -1725,6 +1968,59 @@ impl World {
             .iter()
             .map(|&(id, n)| Self::item_row(reg, id, n))
             .collect();
+        // Lane M2 view data: the wielded/worn display names
+        // (sidebar wield line, worn panes), the verb
+        // selector's rows (from the same eligibility
+        // computation the confirm path re-runs), the
+        // item-action menu's entries, and the wait picker's
+        // entries.
+        let wielded_name = self
+            .wielded_item()
+            .map(|id| Self::item_display_name(reg, id));
+        let worn_names: Vec<String> = self
+            .worn_items()
+            .iter()
+            .map(|&id| Self::item_display_name(reg, id))
+            .collect();
+        let verb_rows: Vec<crate::ui::UiItemRow> = if self.ui.state() == UiState::VerbSelect {
+            self.verb_eligible(reg, self.ui.verb())
+                .iter()
+                .map(|&m| {
+                    if m < 0 {
+                        // The Wield selector's empty-hands
+                        // entry: no category (ungrouped lead
+                        // row), no measures.
+                        crate::ui::UiItemRow {
+                            name: "Nothing".to_string(),
+                            count: 1,
+                            category: String::new(),
+                            weight_g: 0,
+                            volume_ml: 0,
+                            length_mm: 0,
+                        }
+                    } else {
+                        let (id, n) = self.carried[m as usize];
+                        Self::item_row(reg, id, n)
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let action_entries: Vec<crate::ui::ActionEntry> =
+            if self.ui.state() == UiState::ItemAction {
+                match self.ui.action_source() {
+                    Some(src) => self.item_action_entries(reg, src),
+                    None => Vec::new(),
+                }
+            } else {
+                Vec::new()
+            };
+        let wait_entries: Vec<crate::ui::WaitEntry> = if self.ui.state() == UiState::WaitMenu {
+            self.wait_entry_list()
+        } else {
+            Vec::new()
+        };
         let player_pos = self.player_pos();
         // Crafting availability inputs (Parity P4), only
         // while the Crafting state is up: item counts by
@@ -1781,6 +2077,11 @@ impl World {
             ground_items,
             ground_rows,
             carried_rows,
+            wielded_name,
+            worn_names,
+            verb_rows,
+            action_entries,
+            wait_entries,
             item_categories: reg
                 .item_categories()
                 .iter()
@@ -2156,6 +2457,27 @@ impl World {
                     BODY_PART_NAMES[part],
                     hp_bar_5(self.player_parts[part], PLAYER_PART_MAX_HP, false),
                 ));
+            }
+            // Lane M2: CDDA's player description parts
+            // (`Character::short_description_parts`) — the
+            // Wielding line when armed, the Wearing line
+            // (comma-joined names) when anything is worn;
+            // both absent for empty hands / nothing worn, as
+            // upstream omits them.
+            if let Some(wid) = self.wielded_item() {
+                v.push("--".to_string());
+                v.push(format!(
+                    "Wielding: {}",
+                    Self::item_display_name(reg, wid)
+                ));
+            }
+            if !self.worn_items().is_empty() {
+                let names: Vec<String> = self
+                    .worn_items()
+                    .iter()
+                    .map(|&id| Self::item_display_name(reg, id))
+                    .collect();
+                v.push(format!("Wearing: {}", names.join(", ")));
             }
             tabs.creature = v;
         } else if let Some(cid) = self.creature_id_at(pos) {
@@ -2982,6 +3304,14 @@ impl World {
             self.move_balance += refill;
             seconds += 1;
         }
+        self.turn_seconds = seconds.max(1);
+    }
+
+    /// Set the pending turn's length in seconds (Lane M2:
+    /// reading a book and the wait/sleep picker make the
+    /// confirming turn last the chosen duration; the next
+    /// `flush_turn` consumes it and resets to 1).
+    pub fn set_turn_seconds(&mut self, seconds: i32) {
         self.turn_seconds = seconds.max(1);
     }
 

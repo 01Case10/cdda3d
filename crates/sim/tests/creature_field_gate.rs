@@ -309,7 +309,10 @@ fn t3_bump_attack_kill_and_corpse() {
         (-1, -1) => 'y',
         (0, -1) => 'k',
         (1, -1) => 'u',
-        (-1, 0) => 'a',
+        // West is 'h': the 'a' WASD alias was removed by
+        // Lane M2 (the keymap settlement's rule — 'a' is the
+        // game's apply binding, which the sim now models).
+        (-1, 0) => 'h',
         (1, 0) => 'l',
         (-1, 1) => 'b',
         (0, 1) => 'j',
@@ -790,7 +793,9 @@ fn mirror_invariant_creatures_and_fire_200_turns() {
     // A small patrol inside the cabin + waits; the zombie
     // chases through the cabin (across the fire row), the fire
     // grows and spreads meanwhile.
-    const PATTERN: &[char] = &['.', '.', 'j', '.', 'l', '.', 'k', '.', 'a', '.', '.', '.'];
+    // The west step is 'h' (Lane M2 removed the 'a' WASD
+    // alias — 'a' is the game's apply binding now).
+    const PATTERN: &[char] = &['.', '.', 'j', '.', 'l', '.', 'k', '.', 'h', '.', '.', '.'];
     let mut turns = 0usize;
     let mut inputs = 0usize;
     while turns < 200 {

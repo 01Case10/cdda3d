@@ -767,6 +767,16 @@ fn t2_torn_frame_race() {
                 // renderer's.
                 ground_rows: Vec::new(),
                 carried_rows: Vec::new(),
+                // Lane M2 view fields: inert values — the
+                // fixture's states (Inventory) read only the
+                // wield/worn names (empty here), and the verb
+                // / action / wait lists only in their own
+                // states.
+                wielded_name: None,
+                worn_names: Vec::new(),
+                verb_rows: Vec::new(),
+                action_entries: Vec::new(),
+                wait_entries: Vec::new(),
                 item_categories: Vec::new(),
                 // Lane P2 sidebar fields: inert values — this
                 // fixture drives the Inventory state, which

@@ -39,6 +39,19 @@
 //! apply). Gates written against the old aliases were amended
 //! with the reason recorded in place.
 //!
+//! **Lane M2 amendment (2026-12-01):** the sim now models
+//! wear and apply, so the settlement's condition for keeping
+//! `w`/`a` no longer holds: `w` is the game's `wield` binding
+//! and `a` its `activate` (apply) binding, and both aliases
+//! are REMOVED the same way (north is `k`, west is `h`). The
+//! full M2 verb keyset — `w` wield, `W` wear, `T` take off,
+//! `E` consume, `a` apply, `R` read, `(` disassemble, `t`
+//! throw, `f` fire, `|` wait, `$` sleep — is the DEFAULTMODE
+//! keybindings.json set; execution rules are docs/test-sim-
+//! engine.md §3.2's M2b section. Gates written against the
+//! `w`/`a` aliases were amended with the reason recorded in
+//! place, per the S6 precedent.
+//!
 //! Passability: CDDA's own rule, `map::move_cost_ter_furn`
 //! (src/map.cpp at the pinned commit): terrain `move_cost` == 0
 //! blocks; furniture `move_cost_mod` < 0 blocks; otherwise the
@@ -344,7 +357,7 @@
 use proto::{EffectEventT, EffectKind, InputKind, InputT, LitLevel, MessageT, UiMode, Vec3iT};
 
 use crate::defs::{Def, DefRegistry, Kind};
-use crate::ui::{MsgClass, UiState};
+use crate::ui::{ItemVerb, MsgClass, UiState};
 use crate::visibility;
 use crate::world::World;
 
@@ -355,6 +368,14 @@ use crate::world::World;
 /// so gates can do exact HP arithmetic (mon_zombie: 80 HP =
 /// 10 bumps).
 pub const PLAYER_MELEE_DAMAGE: i32 = 8;
+
+/// The throw/fire targeting range cap, in tiles (Euclidean)
+/// — Lane M2b's named simplification: the imported gun
+/// summary carries no range field and upstream's thrown
+/// range is a strength formula the sim has no stats for, so
+/// both verbs share one flat cap rather than an invented
+/// per-item model. Targets beyond it refuse, no turn.
+pub const TARGET_MAX_RANGE: i32 = 12;
 
 /// Fire damage per turn to a creature (or the player)
 /// standing in fd_fire, by intensity 1..=3 (S5): upstream
@@ -534,9 +555,14 @@ pub enum PendingAction {
 }
 
 /// Movement direction (dx, dy) for a key char, if it is one.
-/// The vi-keys are the full set; `w`/`a` are the surviving
-/// WASD aliases — `s` and `d` are the game's smash/drop keys
-/// since S6 (see the module docs' keymap settlement).
+/// The vi-keys are the full set. The WASD aliases are GONE
+/// (Lane M2 amendment to the S6 keymap settlement — see the
+/// module docs): `s` and `d` became the game's smash/drop
+/// keys in S6, and `w` (wield) and `a` (apply) are real
+/// DEFAULTMODE bindings the sim now models, so per the
+/// settlement's own rule — "where a real binding collides
+/// with a movement alias, the real binding wins" — the
+/// aliases yield. North/west remain on `k`/`h`.
 /// Move points a step from one tile to the next costs
 /// (movecost time scaling): upstream's `map::
 /// combined_movecost` (0.I-1 src/map.cpp:2466-2488) over
@@ -558,9 +584,9 @@ fn step_move_points(cost_from: i32, cost_to: i32, dir: (i32, i32)) -> i32 {
 
 pub fn direction_for_key(key: char) -> Option<(i32, i32)> {
     Some(match key {
-        'h' | 'a' => (-1, 0),
+        'h' => (-1, 0),
         'j' => (0, 1),
-        'k' | 'w' => (0, -1),
+        'k' => (0, -1),
         'l' => (1, 0),
         'y' => (-1, -1),
         'u' => (1, -1),
@@ -640,6 +666,53 @@ impl World {
             // no-op). Every other key is pure UI.
             if key_code == ui_share::input::KEY_ENTER && self.ui.state().is_selector() {
                 return self.confirm_selector(reg);
+            }
+            // Lane M2 intercepts, same shape: keys that
+            // EXECUTE world rules are the world's, not the
+            // state machine's.
+            // - Enter in the verb selector confirms the
+            //   cursor's verb on the cursor's stack.
+            if key_code == ui_share::input::KEY_ENTER
+                && self.ui.state() == UiState::VerbSelect
+            {
+                return self.confirm_verb(reg);
+            }
+            // - Enter in Inventory opens the item-action menu
+            //   for the cursor's stack (CDDA's
+            //   inventory_item_menu).
+            if key_code == ui_share::input::KEY_ENTER
+                && self.ui.state() == UiState::Inventory
+            {
+                return self.open_action_menu(reg);
+            }
+            // - Enter in the item-action menu, and any of the
+            //   menu entries' hotkey chars, execute the verb.
+            if self.ui.state() == UiState::ItemAction {
+                let src = self.ui.action_source();
+                let entries = src.map_or(Vec::new(), |s| self.item_action_entries(reg, s));
+                let ch = char::from_u32(key_code as u32);
+                if key_code == ui_share::input::KEY_ENTER
+                    || ch.is_some_and(|c| entries.iter().any(|e| e.key == c))
+                {
+                    return self.confirm_action_menu(reg, key_code);
+                }
+            }
+            // - Enter in Targeting confirms the throw/shot.
+            if key_code == ui_share::input::KEY_ENTER
+                && self.ui.state() == UiState::Targeting
+            {
+                return self.confirm_targeting(reg);
+            }
+            // - Enter in the wait picker, and any of its
+            //   entries' hotkey chars, start the wait.
+            if self.ui.state() == UiState::WaitMenu {
+                let entries = self.wait_entry_list();
+                let ch = char::from_u32(key_code as u32);
+                if key_code == ui_share::input::KEY_ENTER
+                    || ch.is_some_and(|c| entries.iter().any(|e| e.key == c))
+                {
+                    return self.confirm_wait(reg, key_code);
+                }
             }
             let view = self.ui_view(reg);
             let bounds = self.look_bounds();
@@ -843,6 +916,39 @@ impl World {
             // direction key executes the drops there.
             'D' => {
                 self.ui.open(UiState::DropAdjacent, self.player_pos());
+                self.ui_flush(reg)
+            }
+            // Item verbs (Lane M2; 0.I-1 keybindings:
+            // "wield" = 'w', "wear" = 'W', "take_off" = 'T',
+            // "eat" = 'E', "activate" = 'a', "read" = 'R',
+            // "disassemble" = '(', "throw" = 't'): each opens
+            // the shared verb selector over its eligible
+            // stacks — or, when the eligibility set is empty,
+            // logs CDDA's refusal and opens nothing. Neither
+            // path is a turn (execution, on confirm, is).
+            'w' => self.open_verb(reg, crate::ui::ItemVerb::Wield),
+            'W' => self.open_verb(reg, crate::ui::ItemVerb::Wear),
+            'T' => self.open_verb(reg, crate::ui::ItemVerb::TakeOff),
+            'E' => self.open_verb(reg, crate::ui::ItemVerb::Consume),
+            'a' => self.open_verb(reg, crate::ui::ItemVerb::Apply),
+            'R' => self.open_verb(reg, crate::ui::ItemVerb::Read),
+            '(' => self.open_verb(reg, crate::ui::ItemVerb::Disassemble),
+            't' => self.open_verb(reg, crate::ui::ItemVerb::Throw),
+            // Fire ("fire" = 'f'): straight to targeting with
+            // the wielded gun — CDDA's flow (the fire menu's
+            // weapon choice is the wielded weapon in the
+            // sim's one-weapon model). The gun/ammo gates run
+            // here, with CDDA-class refusals.
+            'f' => self.open_fire_targeting(reg),
+            // Wait ("wait" = '|' and '\' in 0.I-1's bindings)
+            // and sleep ("sleep" = '$'): the duration picker.
+            // Not turns — the chosen duration, on confirm, is.
+            '|' | '\\' => {
+                self.ui.open_wait(false);
+                self.ui_flush(reg)
+            }
+            '$' => {
+                self.ui.open_wait(true);
                 self.ui_flush(reg)
             }
             // Stairs (S8): '>' descends, '<' ascends, only
@@ -1317,6 +1423,10 @@ impl World {
             self.carried_add(id);
             return false;
         }
+        // Lane M2: dropping the last unit of a designated
+        // stack clears the designation (dropping the wielded
+        // item unwields it — the M2a carried-model rule).
+        self.prune_designations();
         let name = Self::item_display_name(reg, id);
         self.log(format!("You drop the {name}."));
         true
@@ -1402,6 +1512,490 @@ impl World {
         let mut msgs = self.flush_turn(reg);
         msgs.extend(self.ui_flush(reg));
         msgs
+    }
+
+    // -------------------------------------------------------------
+    // Lane M2: verb selectors, the item-action menu, targeting,
+    // the wait picker — openers, confirms, and the M2b execution
+    // rules. The pattern is uniform: an execution closes its
+    // menu, mutates the world, logs one message line, and
+    // flushes exactly one turn (Delta + the closing UiFrame);
+    // a refusal logs its line and publishes the frame only —
+    // no turn, no Delta.
+    // -------------------------------------------------------------
+
+    /// Open a verb selector (Lane M2a), or log CDDA's
+    /// refusal when the verb's eligibility set is empty (the
+    /// selector never opens — `game_menus::inv::*`'s
+    /// none-messages). Wield's set always contains the
+    /// "Nothing" row, so its emptiness test is the carried
+    /// list itself.
+    fn open_verb(&mut self, reg: &DefRegistry, verb: ItemVerb) -> Vec<MessageT> {
+        let empty = if verb == ItemVerb::Wield {
+            self.carried_items().is_empty()
+        } else {
+            self.verb_eligible(reg, verb).is_empty()
+        };
+        if empty {
+            self.log(verb.empty_message());
+            return self.ui_flush(reg);
+        }
+        self.ui.open_verb(verb, self.player_pos());
+        self.ui_flush(reg)
+    }
+
+    /// The fire gate, shared by the `f` opener and the
+    /// targeting confirm: Ok((wielded gun id, ammo stack's
+    /// carried index)) when the wielded item is a gun (its
+    /// def's gun summary) AND a carried stack's ammo type is
+    /// one of the gun's; Err with the CDDA-class refusal
+    /// otherwise (avatar_action.cpp's fire refusals: not
+    /// wielding a ranged weapon / no ammunition).
+    fn wielded_gun_ammo(&self, reg: &DefRegistry) -> Result<(u32, usize), String> {
+        let Some(wid) = self.wielded_item() else {
+            return Err("You are not wielding a gun.".to_string());
+        };
+        let name = Self::item_display_name(reg, wid);
+        let info = reg
+            .def_by_id(Kind::Item, wid)
+            .and_then(|d| d.item.as_ref());
+        let Some(gun) = info.and_then(|i| i.gun.as_ref()) else {
+            return Err(format!("The {name} is not a ranged weapon."));
+        };
+        let ammo_idx = self.carried_items().iter().position(|&(aid, _)| {
+            reg.def_by_id(Kind::Item, aid)
+                .and_then(|d| d.item.as_ref())
+                .is_some_and(|ai| {
+                    let t = ai
+                        .ammo
+                        .as_ref()
+                        .and_then(|a| a.ammo_type.as_deref())
+                        .or(ai.ammo_type.as_deref());
+                    t.is_some_and(|t| gun.ammo.iter().any(|g| g == t))
+                })
+        });
+        match ammo_idx {
+            Some(i) => Ok((wid, i)),
+            None => Err(format!("You have no ammunition for the {name}.")),
+        }
+    }
+
+    /// Open fire targeting (Lane M2a): the gun/ammo gates
+    /// run first — a refusal logs and opens nothing.
+    fn open_fire_targeting(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        match self.wielded_gun_ammo(reg) {
+            Ok(_) => {
+                self.ui.open_targeting(None, self.player_pos());
+                self.ui_flush(reg)
+            }
+            Err(msg) => {
+                self.log(msg);
+                self.ui_flush(reg)
+            }
+        }
+    }
+
+    /// Confirm the verb selector with Enter (Lane M2a):
+    /// execute the verb on the CURSOR row's stack (the
+    /// selector is single-choice — marks play no part, as in
+    /// CDDA's per-verb menus). Throw defers to targeting.
+    fn confirm_verb(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let verb = self.ui.verb();
+        let view = self.ui_view(reg);
+        self.ui.sel_ensure(&view);
+        let rows = self.ui.selection_sources();
+        let elig = self.verb_eligible(reg, verb);
+        let pos = self.player_pos();
+        let Some(&mapped) = rows.first().and_then(|r| elig.get(*r)) else {
+            self.ui.open(UiState::Gameplay, pos);
+            return self.ui_flush(reg);
+        };
+        if verb == ItemVerb::Throw {
+            self.ui.open_targeting(Some(mapped as usize), pos);
+            return self.ui_flush(reg);
+        }
+        self.ui.open(UiState::Gameplay, pos);
+        let executed = if mapped < 0 {
+            // The Wield selector's "Nothing" row.
+            self.exec_unwield(reg)
+        } else {
+            let id = self.carried_items()[mapped as usize].0;
+            self.exec_verb(reg, verb, id)
+        };
+        if executed {
+            let mut msgs = self.flush_turn(reg);
+            msgs.extend(self.ui_flush(reg));
+            msgs
+        } else {
+            self.ui_flush(reg)
+        }
+    }
+
+    /// Open the item-action menu (Lane M2a) for the
+    /// inventory cursor's stack.
+    fn open_action_menu(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let view = self.ui_view(reg);
+        self.ui.sel_ensure(&view);
+        let Some(src) = self.ui.cursor_source() else {
+            return Vec::new();
+        };
+        self.ui.open_action_menu(src);
+        self.ui_flush(reg)
+    }
+
+    /// Confirm the item-action menu (Lane M2a): Enter acts
+    /// on the menu cursor's entry, a hotkey char on its own
+    /// entry (CDDA's uilist semantics — the hotkey IS the
+    /// confirm). Throw hands off to targeting; Drop runs the
+    /// shared one-unit drop rule; every other verb runs
+    /// `exec_verb`.
+    fn confirm_action_menu(&mut self, reg: &DefRegistry, key_code: i32) -> Vec<MessageT> {
+        let Some(src) = self.ui.action_source() else {
+            return Vec::new();
+        };
+        let entries = self.item_action_entries(reg, src);
+        let chosen = if key_code == ui_share::input::KEY_ENTER {
+            entries.get(self.ui.action_cursor()).copied()
+        } else {
+            let ch = char::from_u32(key_code as u32);
+            entries.iter().find(|e| Some(e.key) == ch).copied()
+        };
+        let Some(entry) = chosen else {
+            return Vec::new();
+        };
+        let pos = self.player_pos();
+        let Some(&(id, _)) = self.carried_items().get(src) else {
+            self.ui.open(UiState::Inventory, pos);
+            return self.ui_flush(reg);
+        };
+        match entry.verb {
+            ItemVerb::Throw => {
+                self.ui.open_targeting(Some(src), pos);
+                self.ui_flush(reg)
+            }
+            ItemVerb::Drop => {
+                self.ui.open(UiState::Gameplay, pos);
+                let Some(target) = pos else {
+                    return self.ui_flush(reg);
+                };
+                if self.drop_stack_at(reg, id, target) {
+                    let mut msgs = self.flush_turn(reg);
+                    msgs.extend(self.ui_flush(reg));
+                    msgs
+                } else {
+                    self.ui_flush(reg)
+                }
+            }
+            verb => {
+                self.ui.open(UiState::Gameplay, pos);
+                if self.exec_verb(reg, verb, id) {
+                    let mut msgs = self.flush_turn(reg);
+                    msgs.extend(self.ui_flush(reg));
+                    msgs
+                } else {
+                    self.ui_flush(reg)
+                }
+            }
+        }
+    }
+
+    /// Confirm targeting with Enter (Lane M2a): execute the
+    /// throw or the shot at the look cursor's tile.
+    fn confirm_targeting(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let target = self.ui.look_cursor();
+        let throw_src = self.ui.target_throw();
+        let pos = self.player_pos();
+        self.ui.open(UiState::Gameplay, pos);
+        let executed = match throw_src {
+            Some(src) => match self.carried_items().get(src).map(|s| s.0) {
+                Some(id) => self.exec_throw(reg, id, target),
+                None => false,
+            },
+            None => self.exec_fire(reg, target),
+        };
+        if executed {
+            let mut msgs = self.flush_turn(reg);
+            msgs.extend(self.ui_flush(reg));
+            msgs
+        } else {
+            self.ui_flush(reg)
+        }
+    }
+
+    /// Confirm the wait/sleep picker (Lane M2): the chosen
+    /// duration becomes the turn's length, so the clock
+    /// advances through the ordinary turn engine (fields,
+    /// vehicles, visibility, creatures all tick per elapsed
+    /// second, as for any long turn). Sleep is the same
+    /// mechanism with its own opening line — the named
+    /// simplification: nothing interrupts it (the sim's
+    /// creature AI has no wake-up rule; docs §3.2).
+    fn confirm_wait(&mut self, reg: &DefRegistry, key_code: i32) -> Vec<MessageT> {
+        let entries = self.wait_entry_list();
+        let chosen = if key_code == ui_share::input::KEY_ENTER {
+            entries.get(self.ui.cursor()).cloned()
+        } else {
+            let ch = char::from_u32(key_code as u32);
+            entries.iter().find(|e| Some(e.key) == ch).cloned()
+        };
+        let Some(entry) = chosen else {
+            return Vec::new();
+        };
+        let sleep = self.ui.wait_sleep();
+        let pos = self.player_pos();
+        self.ui.open(UiState::Gameplay, pos);
+        if sleep {
+            self.log("You fall asleep.");
+        }
+        self.set_turn_seconds(entry.seconds.clamp(1, 86_400) as i32);
+        let mut msgs = self.flush_turn(reg);
+        msgs.extend(self.ui_flush(reg));
+        msgs
+    }
+
+    /// Unwield (the Wield selector's "Nothing" row): the
+    /// wielded stack returns to plain carried. No-op (no
+    /// turn) when the hands are already empty.
+    fn exec_unwield(&mut self, reg: &DefRegistry) -> bool {
+        let Some(wid) = self.wielded_item() else {
+            return false;
+        };
+        self.set_wielded(None);
+        let name = Self::item_display_name(reg, wid);
+        self.log(format!("You unwield the {name}."));
+        true
+    }
+
+    /// Execute one verb on one carried stack (Lane M2b).
+    /// Returns true when the execution happened (the caller
+    /// flushes the one turn); a gated verb logs CDDA's
+    /// refusal and returns false (no turn). The per-verb
+    /// rules and their named simplifications are docs/test-
+    /// sim-engine.md §3.2's M2b section; in brief:
+    ///  - Wield: the designation moves to this stack (the
+    ///    old wielded stack is plain carried again — a swap
+    ///    is just the designation moving).
+    ///  - Wear / TakeOff: gated on the def's armor portions
+    ///    and the worn set.
+    ///  - Consume: one unit leaves carried. The comestible
+    ///    summary's calories are REPORTED in the log line
+    ///    from the def data — the sim has no hunger/thirst/
+    ///    morale model, so nothing else is applied (fun and
+    ///    health effects likewise unmodelled, declared).
+    ///  - Apply: gated on `use_actions`. The effect is the
+    ///    message + turn; a charges-bearing tool (per-use
+    ///    charge cost on its tool summary, or charges on the
+    ///    item) is consumed by the use, an unpowered tool is
+    ///    not.
+    ///  - Read: gated on the book summary; the turn lasts
+    ///    the book's `time_seconds` (60 s fallback when the
+    ///    summary carries none); the book is not consumed.
+    ///  - Disassemble: resolves through `disassemble_recipe`
+    ///    (reverse crafting lookup — the uncraft corpus was
+    ///    never imported); yields are the first alternative
+    ///    of each component group, joining carried as new
+    ///    stacks.
+    /// Throw and Drop never reach here (targeting / the
+    /// shared drop rule own them).
+    fn exec_verb(&mut self, reg: &DefRegistry, verb: ItemVerb, id: u32) -> bool {
+        let name = Self::item_display_name(reg, id);
+        let info = reg
+            .def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref());
+        match verb {
+            ItemVerb::Wield => {
+                if self.wielded_item() == Some(id) {
+                    return false;
+                }
+                self.set_wielded(Some(id));
+                self.log(format!("You wield the {name}."));
+                true
+            }
+            ItemVerb::Wear => {
+                if !info.is_some_and(|it| !it.armor.is_empty()) {
+                    self.log(format!("You cannot wear the {name}."));
+                    return false;
+                }
+                if self.is_worn(id) {
+                    return false;
+                }
+                self.set_worn(id, true);
+                self.log(format!("You wear the {name}."));
+                true
+            }
+            ItemVerb::TakeOff => {
+                if !self.is_worn(id) {
+                    return false;
+                }
+                self.set_worn(id, false);
+                self.log(format!("You take off the {name}."));
+                true
+            }
+            ItemVerb::Consume => {
+                let Some(com) = info.and_then(|it| it.comestible.as_ref()) else {
+                    self.log(format!("You cannot consume the {name}."));
+                    return false;
+                };
+                let word = match com.comestible_type.as_deref() {
+                    Some("DRINK") => "drink",
+                    Some("FOOD") => "eat",
+                    _ => "consume",
+                };
+                let kcal = com.calories;
+                if !self.carried_remove_one(id) {
+                    return false;
+                }
+                self.prune_designations();
+                match kcal {
+                    Some(k) => self.log(format!("You {word} the {name} ({k} kcal).")),
+                    None => self.log(format!("You {word} the {name}.")),
+                }
+                true
+            }
+            ItemVerb::Apply => {
+                let Some(it) = info else {
+                    return false;
+                };
+                if it.use_actions.is_empty() {
+                    return false;
+                }
+                let charged = it
+                    .tool
+                    .as_ref()
+                    .is_some_and(|t| t.charges_per_use.is_some())
+                    || it.charges.is_some();
+                if charged {
+                    if !self.carried_remove_one(id) {
+                        return false;
+                    }
+                    self.prune_designations();
+                }
+                self.log(format!("You use the {name}."));
+                true
+            }
+            ItemVerb::Read => {
+                let Some(book) = info.and_then(|it| it.book.as_ref()) else {
+                    self.log(format!("You cannot read the {name}."));
+                    return false;
+                };
+                let secs = book.time_seconds.unwrap_or(60);
+                self.log(format!("You read the {name}."));
+                self.set_turn_seconds(secs.clamp(1, 86_400) as i32);
+                true
+            }
+            ItemVerb::Disassemble => {
+                let Some(recipe) = self.disassemble_recipe(reg, id) else {
+                    // CDDA's own refusal (crafting.cpp
+                    // can_disassemble).
+                    self.log("You cannot disassemble this.");
+                    return false;
+                };
+                // Yields resolve BEFORE the unit is removed:
+                // the first alternative of each component
+                // group, at its listed count.
+                let mut yields: Vec<(u32, i64)> = Vec::new();
+                for group in &recipe.components {
+                    if let Some((sid, n)) = group.first() {
+                        let yid = reg.id_of(Kind::Item, sid);
+                        if yid != 0 {
+                            yields.push((yid, *n));
+                        }
+                    }
+                }
+                if !self.carried_remove_one(id) {
+                    return false;
+                }
+                for (yid, n) in yields {
+                    for _ in 0..n.max(0) {
+                        self.carried_add(yid);
+                    }
+                }
+                self.prune_designations();
+                self.log(format!("You disassemble the {name}."));
+                true
+            }
+            ItemVerb::Throw | ItemVerb::Drop => false,
+        }
+    }
+
+    /// The throw rule (Lane M2b): one unit of the stack
+    /// leaves carried and lands as a ground stack on the
+    /// target tile (the P3 ground model); a creature on the
+    /// tile takes the sim's fixed player-attack damage
+    /// (`PLAYER_MELEE_DAMAGE`, the bump attack's constant)
+    /// with a HitFlash — no new ballistics model. Refusals
+    /// (no turn): beyond `TARGET_MAX_RANGE`, or a target
+    /// tile that is not passable and holds no creature
+    /// ("something in the way" — the item cannot land
+    /// there).
+    fn exec_throw(&mut self, reg: &DefRegistry, id: u32, target: [i32; 3]) -> bool {
+        let name = Self::item_display_name(reg, id);
+        let Some(pos) = self.player_pos() else {
+            return false;
+        };
+        let (dx, dy) = (target[0] - pos[0], target[1] - pos[1]);
+        if dx * dx + dy * dy > TARGET_MAX_RANGE * TARGET_MAX_RANGE {
+            self.log("That is too far away to throw.");
+            return false;
+        }
+        let creature = self.creature_id_at(target);
+        if creature.is_none() && !self.passable(reg, target) {
+            self.log("There is something in the way.");
+            return false;
+        }
+        if !self.carried_remove_one(id) {
+            return false;
+        }
+        if let Some(zid) = creature {
+            self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
+            self.push_effect(hit_flash(target));
+        }
+        // The thrown item lands on the target tile — on a
+        // hit, the creature's tile keeps it (CDDA drops the
+        // projectile at the impact point).
+        if !self.add_tile_item(target, id, 1) {
+            self.carried_add(id);
+        }
+        self.prune_designations();
+        self.log(format!("You throw the {name}."));
+        true
+    }
+
+    /// The fire rule (Lane M2b): re-run the gun/ammo gate
+    /// (a refusal here spends no turn and no round), then
+    /// consume ONE round of the ammo stack and apply the
+    /// throw rule's hit to a creature on the target tile.
+    /// A shot at an empty tile still spends the round and
+    /// the turn (a miss). Range is the shared
+    /// `TARGET_MAX_RANGE` cap.
+    fn exec_fire(&mut self, reg: &DefRegistry, target: [i32; 3]) -> bool {
+        let (wid, ammo_idx) = match self.wielded_gun_ammo(reg) {
+            Ok(v) => v,
+            Err(msg) => {
+                self.log(msg);
+                return false;
+            }
+        };
+        let Some(pos) = self.player_pos() else {
+            return false;
+        };
+        let (dx, dy) = (target[0] - pos[0], target[1] - pos[1]);
+        if dx * dx + dy * dy > TARGET_MAX_RANGE * TARGET_MAX_RANGE {
+            self.log("That is too far away to shoot.");
+            return false;
+        }
+        let ammo_id = self.carried_items()[ammo_idx].0;
+        if !self.carried_remove_one(ammo_id) {
+            return false;
+        }
+        self.prune_designations();
+        if let Some(zid) = self.creature_id_at(target) {
+            self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
+            self.push_effect(hit_flash(target));
+        }
+        let name = Self::item_display_name(reg, wid);
+        self.log(format!("You fire the {name}."));
+        true
     }
 
     /// Execute a directed DropAdjacent (Lane M1): one unit

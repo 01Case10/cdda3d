@@ -1,0 +1,61 @@
+# m2_refusals — the Lane M2 refusal-path scene.
+#
+# The player stands on open grass carrying exactly one
+# Glock: a stack that is not wearable, not comestible, not
+# a book, has no use action, and — checked against the
+# imported corpus — is produced by NO crafting recipe (a
+# rock would not do: the corpus has a field_stone -> rock
+# recipe, so a rock is honestly disassemblable under the
+# lane's reverse-lookup rule). Every verb selector's
+# eligibility set is therefore empty, so each verb key must
+# produce CDDA's refusal message and spend NO turn (tests/
+# m2_gate.rs). No creatures: nothing moves or attacks while
+# the refusals are checked.
+name = "m2_refusals"
+seed = 1
+time = "noon"
+weather = "clear"
+player = [5, 5, 0]
+environment = true
+emit_outside = true
+
+[z0]
+legend = { "," = "t_grass" }
+map = [
+  ",,,,,,,,,,,,",
+  ",,,,,,,,,,,,",
+  ",,,,,,,,,,,,",
+  ",,,,,,,,,,,,",
+  ",,,,,,,,,,,,",
+  ",,,,,,,,,,,,",
+  ",,,,,,,,,,,,",
+  ",,,,,,,,,,,,",
+  ",,,,,,,,,,,,",
+  ",,,,,,,,,,,,",
+  ",,,,,,,,,,,,",
+  ",,,,,,,,,,,,",
+]
+furn = [
+  "............",
+  "............",
+  "............",
+  "............",
+  "............",
+  "............",
+  "............",
+  "............",
+  "............",
+  "............",
+  "............",
+  "............",
+]
+
+[[spawn]]
+type = "player"
+pos = [5, 5, 0]
+hp_frac = 255
+facing = "NONE"
+
+[[carried]]
+type = "glock_19"
+count = 1
