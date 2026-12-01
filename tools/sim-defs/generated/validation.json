@@ -548,6 +548,8 @@
   "categories_actual": 36,
   "pebble_recipe_components_rock": true,
   "tips_actual": 138,
-  "motd_present": true
+  "motd_present": true,
+  "title_lines": 18,
+  "credits_present": true
  }
 }

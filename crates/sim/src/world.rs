@@ -71,7 +71,7 @@ use crate::defs::{DefRegistry, Kind};
 use crate::environment::{self, WeatherState};
 use crate::rules::PendingAction;
 use crate::scenes::{LightSpec, Scene, WeatherStep, SUBMAP};
-use crate::ui::{CellGrid, Ui, UiState, UiView, DEFAULT_UI_SIZE};
+use crate::ui::{CellGrid, MsgClass, Ui, UiMessage, UiState, UiView, DEFAULT_UI_SIZE};
 use crate::visibility::{self, BlockVis};
 
 pub const TILES: usize = SUBMAP * SUBMAP;
@@ -344,6 +344,34 @@ pub fn vehicle_precalc(face_deg: f32, mount: [i32; 3]) -> [i32; 3] {
     [fwd[0] + ortho[0], fwd[1] + ortho[1], mount[2]]
 }
 
+/// One message-log record (Lane P6): CDDA's `game_message`
+/// shape — the bare text, the game turn it was logged at
+/// (calendar turns, 1 s each), its class, and the repeat
+/// count from CDDA's coalescing (a repeat of the last
+/// message within 3 turns bumps the count instead of
+/// appending). Plain-text consumers (the sidebar tail,
+/// gates) read `text` / `with_count()`; the timestamp is
+/// rendered by the log dialog from `turn`.
+#[derive(Debug, Clone)]
+pub struct LogMessage {
+    pub turn: i64,
+    pub class: MsgClass,
+    pub text: String,
+    pub count: u32,
+}
+
+impl LogMessage {
+    /// The displayed text: bare text plus CDDA's repeat
+    /// suffix when count > 1 (`get_with_count`: "%s x %d").
+    pub fn with_count(&self) -> String {
+        if self.count <= 1 {
+            self.text.clone()
+        } else {
+            format!("{} x {}", self.text, self.count)
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct World {
     pub name: String,
@@ -450,9 +478,10 @@ pub struct World {
     /// is a query answer, recorded for the gates — it never
     /// mutates the world.
     last_pick: Option<PickResultT>,
-    /// Message-log lines for the gameplay sidebar (oldest
-    /// first). Fed by the turn rules (door open/close today).
-    pub messages: Vec<String>,
+    /// Message-log records for the gameplay sidebar and
+    /// the log dialog (oldest first). Fed by the turn rules
+    /// through `log` / `log_class` (Lane P6).
+    pub messages: Vec<LogMessage>,
     /// Sim hit points per entity id (S5): the player and every
     /// monster. The wire carries only the derived `hp_frac`
     /// (0-255 of the entity's max, kept in sync by
@@ -1183,6 +1212,49 @@ impl World {
         self.last_pick.as_ref()
     }
 
+    /// Append a neutral message to the log (Lane P6).
+    pub fn log(&mut self, text: impl Into<String>) {
+        self.log_class(text, MsgClass::Neutral);
+    }
+
+    /// Append a classed message to the log, with CDDA's
+    /// coalescing (0.I-1 Messages::add_msg: the same text
+    /// and type as the previous message, arriving within
+    /// 3 turns, increments its count and refreshes its
+    /// timestamp instead of appending a new record).
+    pub fn log_class(&mut self, text: impl Into<String>, class: MsgClass) {
+        let text = text.into();
+        let turn = self.game_turn;
+        if let Some(last) = self.messages.last_mut() {
+            if last.text == text && last.class == class && turn - last.turn <= 3 {
+                last.count += 1;
+                last.turn = turn;
+                return;
+            }
+        }
+        self.messages.push(LogMessage {
+            turn,
+            class,
+            text,
+            count: 1,
+        });
+    }
+
+    /// CDDA's time-of-day stamp for a calendar turn
+    /// (calendar::to_string_time_of_day: 12-hour clock,
+    /// "8:01:03AM"). The log dialog's timestamp column.
+    pub fn time_of_day(turn: i64) -> String {
+        let secs = turn.rem_euclid(86_400);
+        let (h24, min, sec) = (secs / 3600, (secs % 3600) / 60, secs % 60);
+        let (h12, ampm) = match h24 {
+            0 => (12, "AM"),
+            1..=11 => (h24, "AM"),
+            12 => (12, "PM"),
+            _ => (h24 - 12, "PM"),
+        };
+        format!("{h12}:{min:02}:{sec:02}{ampm}")
+    }
+
     /// Assemble the render view from world state (plain data —
     /// `crate::ui` never touches the world).
     pub fn ui_view(&self, reg: &DefRegistry) -> UiView {
@@ -1226,7 +1298,28 @@ impl World {
                 .iter()
                 .map(|&(id, n)| (Self::item_display_name(reg, id), n))
                 .collect(),
-            messages: self.messages.clone(),
+            messages: self
+                .messages
+                .iter()
+                .map(|m| UiMessage {
+                    time: Self::time_of_day(m.turn),
+                    class: m.class,
+                    text: m.text.clone(),
+                    count: m.count,
+                })
+                .collect(),
+            motd: reg.motd().map(str::to_string),
+            credits: reg.credits().map(str::to_string),
+            title_art: reg.title_art().to_vec(),
+            tip: {
+                let tips = reg.tips();
+                if tips.is_empty() {
+                    None
+                } else {
+                    let day = self.game_turn.div_euclid(86_400).max(0) as usize;
+                    Some(tips[day % tips.len()].clone())
+                }
+            },
             look_lines,
             ground_items,
             examine_lines,

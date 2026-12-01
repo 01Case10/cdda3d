@@ -569,29 +569,32 @@ fn t2_click_crafting_right_pane_selects_nothing() {
     assert_eq!(world.ui.cursor(), 0, "right-pane click changes no selection");
 }
 
-/// Menu-mouse: clicking a main-menu entry selects it (the
-/// menu's list geometry comes from `menu_box`, not the
-/// full-frame list rows).
+/// Menu-mouse (Lane P6 re-derivation): clicking a main-menu
+/// TAB selects it — the menu's geometry is CDDA's tab bar
+/// (`menu_geom`), not the retired centred entry box. The
+/// click target is read off the rendered grid itself, so
+/// the test pins behaviour, not the layout arithmetic.
 #[test]
-fn t2_click_main_menu_entry_selects_it() {
+fn t2_click_main_menu_tab_selects_it() {
     let reg = DefRegistry::load(&defs_path()).expect("registry loads");
     let mut scene = Scene::load_file(&scene_path("street_block")).expect("scene loads");
     scene.ui_start = Some("main-menu".to_string());
     let mut world = World::from_scene(&reg, &scene).expect("world builds");
     world.snapshot(&reg);
     assert_eq!(world.ui_state(), UiState::MainMenu);
+    world.refresh_ui(&reg).expect("menu frame");
     let layout = world.ui.layout();
-    // menu_box (ui.rs): bw = cols/2, bh = rows/2, origin
-    // centered; entries start at (bx + 2, by + 4).
-    let bw = (layout.cols / 2).max(10).min(layout.cols);
-    let bh = (layout.rows / 2).max(10).min(layout.rows);
-    let bx = (layout.cols - bw) / 2;
-    let by = (layout.rows - bh) / 2;
-    let x = ((bx + 2) as u32 * layout.cell_w + 2) as i32;
-    let y = ((by + 4 + 2) as u32 * layout.cell_h + 2) as i32;
+    let rows = world.ui_grid().row_strings();
+    let (ty, tx) = rows
+        .iter()
+        .enumerate()
+        .find_map(|(y, r)| r.find("[World]").map(|x| (y, x)))
+        .expect("tab bar renders [World]");
+    let x = (tx as u32 * layout.cell_w + 2) as i32;
+    let y = (ty as u32 * layout.cell_h + 2) as i32;
     let msgs = world.apply_input(&reg, &mouse_input(x, y));
-    assert_eq!(ui_frames(&msgs).len(), 1, "menu click publishes: {msgs:?}");
-    assert_eq!(world.ui.cursor(), 2, "clicking entry 2 selects entry 2");
+    assert_eq!(ui_frames(&msgs).len(), 1, "tab click publishes: {msgs:?}");
+    assert_eq!(world.ui.cursor(), 3, "clicking the [World] tab selects tab 3");
 }
 
 /// Menu-mouse, LookAround: a PickResult hit (the engine ran
@@ -644,12 +647,25 @@ fn t2_main_menu_entry_via_ui_start() {
     let f = world.refresh_ui(&reg).expect("menu frame");
     assert_eq!(f.mode, UiMode::UiInput, "menu is a UiInput state");
     let rows = world.ui_grid().row_strings();
+    // Lane P6: the title is CDDA's ASCII art (block glyphs,
+    // no literal "CATACLYSM" — the art IS the title); the
+    // pins are the tab bar, the version line, and the tip.
     assert!(
-        rows.iter().any(|r| r.contains("CATACLYSM")),
-        "menu grid spells the title:\n{}",
+        rows.iter().any(|r| r.contains("[MOTD]")),
+        "menu grid shows the tab bar:\n{}",
         rows.join("\n")
     );
-    assert!(rows.iter().any(|r| r.contains("New Game")));
+    assert!(rows.iter().any(|r| r.contains("[New Game]")));
+    assert!(rows.iter().any(|r| r.contains("Tip of the day:")));
+    // The version line sits under the MOTD pane on the
+    // default tab (CDDA's pane likewise covers it); it
+    // shows on a pane-less tab — switch to New Game by its
+    // hotkey and check it there, with the sub-menu open.
+    world.apply_input(&reg, &key_input('n'));
+    let rows = world.ui_grid().row_strings();
+    assert!(rows.iter().any(|r| r.contains("Version: 0.I-1")));
+    assert!(rows.iter().any(|r| r.contains("Custom Character")));
+    world.apply_input(&reg, &key_input('m'));
     // Esc in the menu is a no-op (no game behind it yet).
     let msgs = world.apply_input(&reg, &esc_input());
     assert!(msgs.is_empty(), "Esc in MainMenu publishes nothing: {msgs:?}");
@@ -683,6 +699,10 @@ fn t2_torn_frame_race() {
                 weather: "clear".to_string(),
                 carried: vec![("rock".to_string(), 3), ("stick".to_string(), 1)],
                 messages: Vec::new(),
+                motd: None,
+                credits: None,
+                title_art: Vec::new(),
+                tip: None,
                 look_lines: Vec::new(),
                 ground_items: Vec::new(),
                 examine_lines: Vec::new(),
@@ -786,9 +806,9 @@ fn delta_of(msgs: &[MessageT]) -> &proto::DeltaT {
 fn m1_message_log_opens_scrolls_and_is_not_a_turn() {
     let (mut world, reg) = build("street_block");
     // 60 lines: more than one page at the default size (the
-    // page is rows-5 ≈ 35), so scrolling genuinely pages.
+    // page is rows-2 = 43), so scrolling genuinely pages.
     for n in 0..60 {
-        world.messages.push(format!("log line {n}"));
+        world.log(format!("log line {n}"));
     }
     let turn0 = world.game_turn;
     // 'P' (0.I-1 keybindings: "messages" = 'P') opens the log:
@@ -806,9 +826,11 @@ fn m1_message_log_opens_scrolls_and_is_not_a_turn() {
     // The grid spells the world's ACTUAL messages, latest page
     // first view: the newest line is visible on open.
     let rows = world.ui_grid().row_strings();
+    // Lane P6: CDDA's dialog is untitled — its identity is
+    // the filter footer on the bottom border row.
     assert!(
-        rows.iter().any(|r| r.contains("Message log")),
-        "log grid must spell its title:\n{}",
+        rows.iter().any(|r| r.contains("to filter")),
+        "log grid must show the filter footer:\n{}",
         rows.join("\n")
     );
     assert!(

@@ -440,26 +440,26 @@ fn cases() -> Vec<Case> {
             sim_keys: &[K::Ch('h'), K::Ch('g'), K::Enter, K::Ch('P')],
             sim_ui_start: None,
             cdda_steps: &[Step::Keys("P"), Step::WaitFor("filter", 30)],
-            title: "Message log",
+            title: "filter",
             // Golden: dialog rows 0..44, cols 0..97 (spans the
             // width between the side panels, messages.cpp).
-            // CDDA's dialog carries no "Message log" title —
-            // declared divergence below.
+            // Neither side titles the dialog (lane P6 removed
+            // the sim's panel title to match); the case's
+            // anchor token is the shared footer word. The
+            // sim's dialog right edge sits at its sidebar
+            // column, 3 cells inside CDDA's — the sidebar
+            // width delta (lane P2), inside edge_tol.
             cdda_window: Some((0, 0, 44, 97)),
-            edge_tol: 0,
+            edge_tol: 4,
             cdda_fields: &["to filter"],
-            expected_missing_fields: &[("to filter", "L3")],
+            expected_missing_fields: &[],
             sim_row_pattern: any_text_row,
             cdda_row_pattern: any_text_row,
             sim_tokens: &[],
             cdda_tokens: &[],
             mask_terrain: false,
             expect_sim_rows: true,
-            expected_divergences: &[
-                ("L1", "sim log lines carry no game-time timestamps (lane P6)"),
-                ("L-title", "CDDA's message dialog has no title; the sim panel is titled 'Message log' (lane P6)"),
-                ("L-geo", "sim log is full-frame; CDDA's dialog spans cols 0..97 with the sidebar drawn beside it (lane P6)"),
-            ],
+            expected_divergences: &[],
         },
         Case {
             name: "examine",
@@ -549,16 +549,11 @@ fn cases() -> Vec<Case> {
             // Captured at boot, before loading the save (the
             // runner handles this case specially).
             cdda_steps: &[],
-            title: "CATACLYSM",
+            title: "Tip of the day:",
             cdda_window: None,
             edge_tol: 0,
             cdda_fields: &["[MOTD]", "[New Game]", "Tip of the day:", "Version:"],
-            expected_missing_fields: &[
-                ("[MOTD]", "M1"),
-                ("[New Game]", "M1"),
-                ("Tip of the day:", "M5"),
-                ("Version:", "M3"),
-            ],
+            expected_missing_fields: &[("Version:", "M3")],
             sim_row_pattern: any_text_row,
             cdda_row_pattern: any_text_row,
             sim_tokens: &["New Game"],
@@ -566,12 +561,8 @@ fn cases() -> Vec<Case> {
             mask_terrain: false,
             expect_sim_rows: true,
             expected_divergences: &[
-                ("M1", "CDDA main menu is a 9-tab bar; the sim's is a 5-entry list in a centred box (lane P6)"),
-                ("M3", "CDDA title is multi-line ASCII art; the sim's is one line (lane P6)"),
-                (
-                    "M-title",
-                    "the literal token 'CATACLYSM' appears only on the sim side; CDDA's title is ASCII art with no such text row (lane P6)",
-                ),
+                ("M2", "menu entries are display-only in the sim; CDDA's start and load worlds (SYSTEM, by design — the sim's start is scene-based)"),
+                ("M6", "Settings/Help open functional sub-UIs in CDDA; inert in the sim (SYSTEM, missing-menus M3 territory)"),
             ],
         },
     ]

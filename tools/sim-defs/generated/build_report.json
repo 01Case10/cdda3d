@@ -278,6 +278,7 @@
   }
  },
  "parity_p1": {
+  "credits_chars": 15578,
   "description_kind0": 1108,
   "description_kind1": 659,
   "description_kind4": 1123,
@@ -288,6 +289,7 @@
   "motd_chars": 4594,
   "recipes_emitted": 5629,
   "recipes_raw": 5632,
-  "tips": 138
+  "tips": 138,
+  "title_lines": 18
  }
 }

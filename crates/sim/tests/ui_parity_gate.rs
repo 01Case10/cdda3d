@@ -308,7 +308,9 @@ fn message_log_records_the_pickup_line() {
     drive(&mut world, &reg, "hg");
     world.apply_input(&reg, &enter_input());
     let rows = drive(&mut world, &reg, "P");
-    assert!(contains(&rows, "Message log"), "log title present");
+    // Lane P6: CDDA's dialog is untitled; its footer carries
+    // the filter affordance instead.
+    assert!(contains(&rows, "to filter"), "log footer present");
     assert!(
         contains(&rows, "You pick up the hammer."),
         "the pickup the drive just made is in the log"
@@ -326,18 +328,28 @@ fn gameplay_sidebar_shows_the_pinned_status() {
 }
 
 #[test]
-fn main_menu_lists_the_five_entries() {
+fn main_menu_shows_the_nine_tabs() {
     let (mut world, reg) = build_lab(Some("main-menu"));
     world.refresh_ui(&reg).expect("refresh publishes");
     let rows = world.ui_grid().row_strings();
-    assert!(contains(&rows, "CATACLYSM"));
-    for entry in ["New Game", "Load Game", "Options", "Help", "Quit"] {
-        assert!(contains(&rows, entry), "main-menu entry {entry}");
+    // Lane P6: the five-entry list is now CDDA's 9-tab bar.
+    for tab in [
+        "[MOTD]",
+        "[New Game]",
+        "[Load]",
+        "[World]",
+        "[Tutorial Game]",
+        "[Settings]",
+        "[Help]",
+        "[Credits]",
+        "[Quit]",
+    ] {
+        assert!(contains(&rows, tab), "main-menu tab {tab}");
     }
-    // The menu box is centred, not full-frame (its parity with
-    // CDDA's tab bar is P6, gated below).
-    let rect = primary_rect(&rows).expect("menu box rect");
-    assert!(rect.1 > 0 && rect.3 < 141, "menu box is inset: {rect:?}");
+    // The default tab's MOTD pane is a centred box, not
+    // full-frame.
+    let rect = primary_rect(&rows).expect("MOTD pane rect");
+    assert!(rect.1 > 0 && rect.3 < 141, "MOTD pane is inset: {rect:?}");
 }
 
 // ---------------------------------------------------------------------
@@ -450,7 +462,6 @@ fn place_name_in_header() {
 /// Lane P6. CDDA log lines are timestamped and the dialog has a
 /// filter (map L1/L3).
 #[test]
-#[ignore = "lane P6: message-log timestamps + filter"]
 fn message_log_timestamps_and_filter() {
     let (mut world, reg) = build_lab(None);
     drive(&mut world, &reg, "hg");
@@ -466,7 +477,6 @@ fn message_log_timestamps_and_filter() {
 /// Lane P6. CDDA's main menu is a 9-tab bar with MOTD and a tip
 /// of the day (map M1/M4/M5).
 #[test]
-#[ignore = "lane P6: main-menu tab bar, MOTD, tip of the day"]
 fn main_menu_tab_bar_motd_and_tip() {
     let (mut world, reg) = build_lab(Some("main-menu"));
     world.refresh_ui(&reg).expect("refresh publishes");

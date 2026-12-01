@@ -334,12 +334,18 @@ pub struct Recipe {
 
 /// The defs file's `meta` section (P1): MOTD text and the
 /// tip-of-the-day corpus for the main menu (map M4/M5).
+/// Lane P6 adds the ASCII title art (line list, colour tags
+/// kept) and the credits text on the same import path.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct MetaInfo {
     #[serde(default)]
     pub motd: Option<String>,
     #[serde(default)]
     pub tips: Vec<String>,
+    #[serde(default)]
+    pub title: Vec<String>,
+    #[serde(default)]
+    pub credits: Option<String>,
 }
 
 fn minus_one() -> i32 {
@@ -606,6 +612,19 @@ impl DefRegistry {
     /// The tip-of-the-day corpus from the `meta` section.
     pub fn tips(&self) -> &[String] {
         &self.meta.tips
+    }
+
+    /// The main menu's ASCII title art (Lane P6): the lines
+    /// of `data/title/en.title`, colour tags kept for the
+    /// renderer. Empty when the defs predate the import.
+    pub fn title_art(&self) -> &[String] {
+        &self.meta.title
+    }
+
+    /// The credits text from the `meta` section (Lane P6),
+    /// if imported.
+    pub fn credits(&self) -> Option<&str> {
+        self.meta.credits.as_deref()
     }
 }
 

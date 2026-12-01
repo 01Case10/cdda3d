@@ -391,6 +391,80 @@ hash. Add a state machine on top:
   = the def's `name` when present, else its string id. Pickup
   and drop remain S6 (T8).
 
+**Lane P6 settlements (2026-12-01, parity map §2/§6 — message
+log + main menu):**
+
+- **MessageLog:** `World.messages` are now records
+  (`LogMessage { turn, class, text, count }`), not strings.
+  `World::log` / `log_class` stamp the game turn and class at
+  log time and coalesce exactly as 0.I-1 `Messages::add_msg`
+  (same text + class as the last record within 3 turns bumps
+  its count). Classes are carried only where a call site
+  honestly has one — today the vehicle crash logs `Bad`;
+  door/smash/pickup/drop/vehicle-control lines are `Neutral`.
+  Plain-text consumers keep the bare text: the sidebar tail
+  prints `text` plus the ` x N` repeat suffix, no timestamp.
+  The dialog renders `messages.cpp`'s shape at 142×45: full
+  height, width up to the sidebar's first column (CDDA's is
+  3 cells wider — the sidebar-width delta, P2's row), untitled
+  border, an 11-wide time field right-aligned to column 12 in
+  light blue, text folded at width−14 coloured by class
+  (`msgtype_to_color`), and the same-time bracket spine
+  (┌/│ in column 11, the time stamped on the group's LAST
+  line — the new_bottom print loop). **Named deviation:** the
+  stamp is the game time-of-day (`calendar::to_string_time_of_day`,
+  e.g. `8:01:03AM` — the stamp CDDA's own sidebar uses), not
+  the dialog's clipped relative duration (`12 seconds`); the
+  parity gate pins a coloned timestamp on the message row.
+  The footer prints on the bottom border row at column 1
+  (`< Press f, F, or / to filter, r or R to reset >`, or
+  `< filter >` with the filter text in light green). `f`/`F`/`/`
+  opens the filter input (help window across the dialog's full
+  width at its bottom, the input line on its bottom border);
+  Enter applies `dialog::do_filter` verbatim — split at the
+  first `:`, a parseable type prefix restricts the class (an
+  unparseable one still leaves the post-colon text as the
+  filter text), case-insensitive substring over the counted
+  line; `r`/`R` resets. M1's scroll set (arrows/vi-keys/
+  PgUp/PgDn/wheel) is unchanged, over folded display lines.
+- **MainMenu:** rebuilt to `main_menu.cpp`'s opening screen.
+  The window is FULL_SCREEN (80×24) grown by half the surplus
+  per axis (110×33 at (16,6) on the 142×45 grid); the title
+  art is **data-driven** — `data/title/en.title` imported
+  through the defs `meta` section (P1's path, extended by P6
+  with `title` + `credits`), colour tags interpreted, drawn
+  from the window top at the centred 80-wide offset; fallback
+  when absent is CDDA's own alt text line. Then the literal
+  version line (`Version: 0.I-1 (Ito-1) Stable Release`,
+  light blue, centred — on the MOTD tab the pane covers it,
+  exactly as upstream's pane covers `w_open`). The 9-tab bar
+  (`[MOTD] [New Game] [Load] [World] [Tutorial Game]
+  [Settings] [Help] [Credits] [Quit]`) sits 3 rows above the
+  window bottom, spread by `print_menu`'s spacing arithmetic,
+  hotkey letters in yellow, selected tab hilite-filled; a rule
+  runs above it; below it the red bugs line — replaced by the
+  selected New Game item's yellow hint on that tab — and the
+  light-cyan `Tip of the day: …` (the world picks the tip from
+  the registry corpus by game day). MOTD (default tab) and
+  Credits render `display_text` panes: 80×24, grid-centred,
+  top at the window top, title on the border, text folded at
+  78 (MOTD base colour light red — upstream colorizes it;
+  Credits light gray), Up/Down/PgUp/PgDn scroll. New Game /
+  Load / World / Settings open the sub-menu box above the tab
+  bar at the tab's left edge (items per `main_menu.cpp`;
+  Load/World list the sim's one scene as its one world,
+  `Name (1)`; World leads with `Create World`). Tutorial /
+  Help / Quit have no pane upstream (action tabs). Navigation:
+  Left/Right/Tab cycle with wrap, hotkey chars select tabs
+  (`?` = Help), mouse clicks select tabs and sub-menu rows.
+  Everything remains display-only (map M2/M6): Enter/Esc do
+  nothing, no entry starts or loads a game, and the Settings
+  sub-items open nothing. Not carried: the MOTD/Credits pane
+  scrollbar glyphs, and sub-item hotkeys (several collide
+  with tab hotkeys — `u` is both Tutorial and Custom
+  Character — and the two sets' precedence is not pinned
+  here).
+
 ### 3.4 Scene format
 One text file per scene, loadable by both the sim and (for fixture
 parity) the engine gates:
