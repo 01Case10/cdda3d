@@ -1255,13 +1255,30 @@ def build_qualities(by_type):
     return out
 
 
+def _read_tagged_text(path):
+    """A CDDA plain-text data file (MOTD / title / credits):
+    comment lines (leading '#') stripped, as the game's
+    load_file does; colour tags kept verbatim for the sim's
+    renderer to interpret. Missing file -> None."""
+    if not path.is_file():
+        return None
+    lines = path.read_text(encoding="utf-8").splitlines()
+    body = [ln for ln in lines if not ln.lstrip().startswith("#")]
+    text = "\n".join(body).strip()
+    return text or None
+
+
 def build_meta(data_dir):
     """MOTD text + tip-of-the-day strings. These live OUTSIDE
     data/json (data/motd/en.motd, data/core/tips.json), so
     they are read relative to the data dir's parent; missing
     files yield empty meta, never an error. MOTD comment
-    lines (leading '#') are stripped, as the game does."""
-    meta = {"motd": None, "tips": []}
+    lines (leading '#') are stripped, as the game does.
+    Lane P6 adds the main menu's other two text assets on
+    the same path: the ASCII title art (data/title/en.title,
+    kept as a line list — the renderer centres it as a
+    block) and the credits text (data/credits/en.credits)."""
+    meta = {"motd": None, "tips": [], "title": [], "credits": None}
     data_root = Path(data_dir).parent
     motd_path = data_root / "motd" / "en.motd"
     if motd_path.is_file():
@@ -1270,6 +1287,11 @@ def build_meta(data_dir):
         text = "\n".join(body).strip()
         if text:
             meta["motd"] = text
+    title_text = _read_tagged_text(data_root / "title" / "en.title")
+    if title_text:
+        meta["title"] = title_text.split("\n")
+    meta["credits"] = _read_tagged_text(
+        data_root / "credits" / "en.credits")
     tips_path = data_root / "core" / "tips.json"
     if tips_path.is_file():
         try:
@@ -1557,6 +1579,8 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
     p1_stats["qualities"] = len(qualities)
     p1_stats["tips"] = len(meta["tips"])
     p1_stats["motd_chars"] = len(meta["motd"] or "")
+    p1_stats["title_lines"] = len(meta["title"])
+    p1_stats["credits_chars"] = len(meta["credits"] or "")
     build_report["parity_p1"] = dict(sorted(p1_stats.items()))
     table = {
         "protocol_version": 1,
@@ -2040,6 +2064,8 @@ def run_validate(data_dir, defs_path, known_dangling_path, tile_config,
     meta_actual = table.get("meta", {})
     p1_checks["tips_actual"] = len(meta_actual.get("tips", []))
     p1_checks["motd_present"] = bool(meta_actual.get("motd"))
+    p1_checks["title_lines"] = len(meta_actual.get("title", []))
+    p1_checks["credits_present"] = bool(meta_actual.get("credits"))
     if not meta_actual.get("tips"):
         failures.append("meta.tips empty (data/core/tips.json unread?)")
     if not meta_actual.get("motd"):

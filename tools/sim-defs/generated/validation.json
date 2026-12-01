@@ -556,6 +556,8 @@
   "knuckle_using_expanded": true,
   "list_refs_left_unexpanded": 0,
   "tips_actual": 138,
-  "motd_present": true
+  "motd_present": true,
+  "title_lines": 18,
+  "credits_present": true
  }
 }
