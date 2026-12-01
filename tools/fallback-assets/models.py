@@ -6085,3 +6085,1093 @@ PLACEHOLDER_IDS.update({
     "t_region_tree_fruit", "t_region_tree_nut",
     "t_region_tree_shade",
 })
+
+
+# ---------------------------------------------------------------- batch 10
+# STRUCTURAL TERRAIN — walls & floors, fences & gates, ramps
+# & stairs. Scope derived from the entity table (entities.md)
+# alone: of the 85 terrain defs still unresolved after batch
+# 9, this batch takes the wall/floor/window/door rows, the
+# fence/gate rows, and the slope/stair rows.
+#
+# Borderline calls (recorded here, per the standing rule):
+#  IN (a): t_paper_hard — the sibling wasp-paper wall of
+#    t_paper_brood (named in the batch brief); t_canvas_roof
+#    and t_dirt_isherwood_player_spawnpoint — horizontal
+#    surface coverings (roof / bare ground) with no themed
+#    set claiming them, so they land with the floors.
+#  IN (b): t_portcullis — a gateway grate is a gate.
+#  OUT: t_gates_boom_barrier — despite the id, its
+#    description is a control PEDESTAL (a machine single,
+#    later batch), not a fence/gate structure.
+#  OUT (themed sets stay whole — the same rule that keeps
+#    t_vitrified_floor out of the floors): the vitrified set
+#    (wall/floor/fence/stairs rows included), the nether set
+#    (t_nether_glass_wall/floors, t_nether_basalt),
+#    t_nl_broken_metal_floor + t_nl_mist (nl set),
+#    t_nm_cartilage + t_nm_floor_bone (nm floors), the
+#    warped/folded set (t_wall_warped, t_floor_warped,
+#    t_warped_roof, t_folded_wall, t_unfolded_wall), and
+#    the sunken-helicopter set (floor/roof rows included).
+#  OUT: t_floor_brood_fake + t_open_air* — voids: no
+#    surface exists to author; not floors in any
+#    renderable sense.
+#
+# Geometry conventions: walls run along x with the front
+# face at high z (the model's facing), full storey height
+# (32). Fences/gates are waist-high lines along x at z~15.
+# Ramps ascend toward the back (-z) for the "up" defs; the
+# "down" defs are the mirror (descending toward the back),
+# with the high/low band and the flat lip position
+# carrying the rest of the distinction.
+
+import math as _math10
+import random as _random10
+
+_BARK10_RIDGE = [(128, 106, 80), (138, 116, 88), (120, 98, 74)]
+_BARK10_MID = [(104, 82, 58), (96, 76, 54), (112, 90, 64)]
+_BARK10_FURROW = [(62, 46, 32), (70, 52, 36), (56, 42, 28)]
+_BARK10_FRESH = [(198, 166, 122), (188, 156, 112), (208, 176, 132)]
+_WOOD10 = [(124, 98, 66), (114, 88, 58), (134, 106, 72)]
+_WOOD10_DARK = [(100, 78, 52), (92, 70, 46), (108, 84, 56)]
+_STEEL10 = [(140, 146, 152), (150, 156, 162), (130, 136, 142)]
+_STEEL10_DARK = [(84, 88, 94), (74, 78, 84), (94, 98, 104)]
+_EARTH10 = [(116, 92, 62), (108, 84, 56), (124, 100, 68)]
+_EARTH10_DARK = [(88, 68, 46), (80, 62, 42), (96, 74, 50)]
+
+
+def _bark10_tone(x, y, seed):
+    """Vertical bark furrows: a sine ridge pattern across x,
+    warped by fbm so the furrows wander as they climb."""
+    warp = _fbm(x, y, seed) * 4.0
+    v = _math10.sin((x + warp) * 2 * _math10.pi / 5.0)
+    if v > 0.3:
+        pal = _BARK10_RIDGE
+    elif v < -0.3:
+        pal = _BARK10_FURROW
+    else:
+        pal = _BARK10_MID
+    return _pick(pal, seed, x, y)
+
+
+def _wall10(b, z0, z1, tone_fn, top_jitter=0, seed=0):
+    """A full-height wall slab along x between z0..z1.
+    tone_fn(x, y, z, is_face) -> colour."""
+    rng = _random10.Random(seed)
+    tops = {}
+    for x in range(32):
+        tops[x] = 31 - (rng.randrange(top_jitter + 1)
+                        if top_jitter else 0)
+    for x in range(32):
+        for y in range(0, tops[x] + 1):
+            for z in range(z0, z1 + 1):
+                face = z in (z0, z1)
+                b.set(x, y, z, tone_fn(x, y, z, face))
+
+
+def build_bark_wall_chipped():
+    # "A solid wall formed from the bark of a massive tree
+    # trunk: vertical sheets of rough brown bark with deep
+    # ridges and furrows... Chunks have been broken away in
+    # places, exposing paler fresh wood and leaving chipped,
+    # splintered notches along its face."
+    b = Builder(32)
+
+    def tone(x, y, z, face):
+        if face:
+            return _bark10_tone(x, y, 10101)
+        return _pick(_BARK10_FURROW, 10102, x, y, z)
+    _wall10(b, 12, 19, tone, top_jitter=1, seed=10103)
+    # Chips: bite shallow notches out of the faces; the cell
+    # behind each removed face cell becomes pale fresh wood.
+    rng = _random10.Random(10104)
+    chips = [(5, 9, 19), (13, 22, 19), (21, 5, 19), (27, 16, 19),
+             (9, 14, 12), (24, 26, 12), (17, 29, 19)]
+    for (cx, cy, fz) in chips:
+        r = rng.choice([1, 1, 2])
+        for dy in range(-r, r + 1):
+            for dx in range(-r, r + 1):
+                if dx * dx + dy * dy > r * r + 1:
+                    continue
+                x, y = cx + dx, cy + dy
+                if not (0 <= x < 32 and 0 <= y < 32):
+                    continue
+                b.cells.pop((x, y, fz), None)
+                behind = fz - 1 if fz == 19 else fz + 1
+                if (x, y, behind) in b.cells:
+                    b.cells[(x, y, behind)] = _pick(
+                        _BARK10_FRESH, 10105, x, y)
+    # Two splintered notches bitten out of the top edge.
+    for (x0, depth) in ((11, 3), (25, 2)):
+        for x in range(x0, x0 + 2):
+            for y in range(32 - depth, 32):
+                for z in range(12, 20):
+                    b.cells.pop((x, y, z), None)
+    return b.build()
+
+
+def build_bark_wall_broken():
+    # "A wall of thick tree bark... now almost completely
+    # destroyed: most of the span has collapsed away, leaving
+    # jagged torn edges, splintered bark slabs leaning at
+    # angles, and gaps you can see through. Only a crumbling
+    # stub of the original solid wall remains standing."
+    b = Builder(32)
+    rng = _random10.Random(10111)
+    # A continuous rubble bed along the wall line (y=0, with
+    # y=1 chunks) — debris where the wall fell; it also keeps
+    # every piece of the ruin in one connected component.
+    for x in range(32):
+        for z in range(12, 20):
+            if z in (14, 15, 16, 17) or rng.random() < 0.55:
+                b.set(x, 0, z, _bark10_tone(x, 0, 10112))
+        if rng.random() < 0.4:
+            z = rng.randrange(13, 19)
+            b.set(x, 1, z, _bark10_tone(x, 1, 10112))
+    # The standing stub (left end), jagged torn top and edge.
+    for x in range(0, 9):
+        h = [11, 12, 10, 9, 10, 8, 7, 5, 3][x]
+        for y in range(0, h):
+            for z in range(12, 20):
+                face = z in (12, 19)
+                c = (_bark10_tone(x, y, 10113) if face else
+                     _pick(_BARK10_FURROW, 10114, x, y, z))
+                b.set(x, y, z, c)
+    # A splintered slab leaning against the stub: a stepped
+    # diagonal plane from the ground at x~15 up to the stub.
+    for t in range(0, 9):
+        x = 15 - t
+        y = t
+        for z in range(13, 19):
+            for k in range(0, 2):
+                b.set(x - k, y, z, _bark10_tone(x, y, 10115))
+                b.set(x - k, y + 1, z, _bark10_tone(x, y, 10115))
+    # A fallen slab lying tilted on the rubble at the right:
+    # near edge on the bed, far edge propped two voxels up.
+    for x in range(19, 29):
+        for z in range(12, 20):
+            lift = 2 if z >= 17 else (1 if z >= 15 else 0)
+            b.set(x, 1 + lift, z, _bark10_tone(x, z, 10116))
+            if lift:
+                b.set(x, lift, z, _pick(_BARK10_MID, 10117, x, z))
+    # Splinters: thin bark shards lying on the bed.
+    for (sx, sz, ln) in ((11, 14, 4), (17, 17, 3), (26, 13, 4)):
+        for i in range(ln):
+            b.set(sx + i, 1, sz, _pick(_BARK10_MID, 10118, sx, i))
+    return b.build()
+
+
+def build_fungus_wall_transformed():
+    # "A solid wall grown entirely from fungus: fungal
+    # matter packed thickly and tightly into a rigid, stiff
+    # barrier with a dark gray, leathery surface. Fused
+    # mycelium strands and flattened fruiting growths
+    # texture the face."
+    b = Builder(32)
+    base = [(74, 72, 68), (66, 64, 60), (82, 80, 74), (70, 68, 62)]
+
+    def tone(x, y, z, face):
+        return _pick(base, 10121, x, y, z if not face else 0)
+    _wall10(b, 12, 19, tone, top_jitter=1, seed=10122)
+    # Fused mycelium strands: pale wandering verticals down
+    # both faces.
+    rng = _random10.Random(10123)
+    for fz in (19, 12):
+        for s in range(7):
+            x = rng.randrange(2, 30)
+            for y in range(31, -1, -1):
+                b.set(x, y, fz, (148, 144, 134))
+                if rng.random() < 0.3:
+                    b.set(x + rng.choice([-1, 1]), y, fz,
+                          (138, 134, 124))
+                x += rng.choice([-1, 0, 0, 1])
+                x = max(0, min(31, x))
+    # Flattened fruiting growths: shelf discs proud of the
+    # faces.
+    for (cx, cy, fz, dz) in ((8, 12, 20, 1), (19, 21, 20, 1),
+                             (26, 7, 20, 1), (13, 17, 11, -1),
+                             (24, 27, 11, -1)):
+        for dx in range(-3, 4):
+            w = 3 - abs(dx)
+            for dy in range(0, w + 1):
+                b.set(cx + dx, cy + dy, fz,
+                      _pick([(112, 102, 90), (104, 94, 82)],
+                            10124, cx + dx, cy + dy))
+    return b.build()
+
+
+def build_paper_brood():
+    # "A wasp-nest paper wall: a huge wall of ambiguous
+    # pulpy matter in off-white, its surface lumpy and
+    # fibrous like chewed wood pulp, coated in patches of
+    # sticky, glossy wasp saliva. Fragile and soft."
+    b = Builder(32)
+    pulp = [(206, 196, 176), (196, 184, 160), (216, 206, 188),
+            (188, 176, 152)]
+    gloss = [(234, 226, 202), (228, 218, 192)]
+    patches = [(7, 10), (20, 22), (27, 6)]
+    for x in range(32):
+        for y in range(32):
+            bump_f = 1 if _fbm(x, y, 10131) > 0.60 else 0
+            bump_b = 1 if _fbm(x, y, 10132) > 0.62 else 0
+            zf, zb = 19 + bump_f, 13 - bump_b
+            for z in range(zb, zf + 1):
+                c = _pick(pulp, 10133, x, y, z)
+                if z in (zb, zf):
+                    for (px, py) in patches:
+                        if (x - px) ** 2 + (y - py) ** 2 <= 10:
+                            c = _pick(gloss, 10134, x, y)
+                b.set(x, y, z, c)
+    # Two shallow dents where the soft wall has been pushed.
+    for (cx, cy, fz) in ((14, 26, 20), (24, 14, 12)):
+        for dy in range(-1, 2):
+            for dx in range(-1, 2):
+                b.cells.pop((cx + dx, cy + dy, fz), None)
+    return b.build()
+
+
+def build_paper_hard():
+    # "A layered paper wall hardened against the elements:
+    # thick strata of tree pulp and wasp saliva compressed
+    # into a tough dark-gray barrier, its face showing
+    # laminated fibrous layers like coarse papier-mache
+    # concrete."
+    b = Builder(32)
+    bands = [(98, 96, 94), (84, 82, 80)]
+
+    def tone(x, y, z, face):
+        c = bands[(y // 3) % 2]
+        if _h(10141, x, y, z) % 11 == 0:
+            c = (122, 118, 112)  # fibrous fleck
+        elif _h(10142, x, y, z) % 7 == 0:
+            c = _shade3(c, 0.88)
+        return c
+    _wall10(b, 12, 20, tone, top_jitter=0, seed=10143)
+    return b.build()
+
+
+_ROOT10 = [(104, 80, 52), (92, 70, 44), (116, 92, 60),
+           (98, 74, 48)]
+_ROOT10_TIP = [(130, 118, 66), (122, 110, 60)]
+
+
+def _root_row(b, cy, seed, r2=4):
+    """A thick horizontal root across the tile at height cy,
+    in the z 14..17 plane."""
+    for x in range(32):
+        for (dy, dz) in _disc(r2):
+            b.set(x, cy + dy, 15 + dz,
+                  _pick(_ROOT10, seed, x, cy + dy))
+
+
+def _root_col(b, cx, seed, r2=4):
+    """A thick vertical root up the tile at column cx."""
+    for y in range(32):
+        for (dx, dz) in _disc(r2):
+            b.set(cx + dx, y, 15 + dz,
+                  _pick(_ROOT10, seed, cx + dx, y))
+
+
+def build_bramble_door_c():
+    # "A dense tangle of thick brown roots woven across a
+    # large hole, forming a closed barrier door. The roots
+    # twist over and under each other like a wicker mat of
+    # living wood, with small gaps between them and fresh
+    # root tips curling at the edges."
+    b = Builder(32)
+    for i, cy in enumerate((2, 7, 12, 17, 22, 27, 30)):
+        _root_row(b, cy, 10151 + i)
+    for i, cx in enumerate((3, 9, 15, 21, 27)):
+        _root_col(b, cx, 10161 + i)
+    # Fresh tips curling at the rim: pale hooks reaching
+    # inward from the top and side edges.
+    rng = _random10.Random(10171)
+    for (x, y, dx, dy) in ((1, 30, 1, -1), (30, 29, -1, -1),
+                           (2, 4, 1, 1), (29, 8, -1, 1),
+                           (15, 31, 0, -1), (22, 1, 0, 1)):
+        for t in range(3):
+            b.set(x + dx * t, y + dy * t, 15,
+                  _pick(_ROOT10_TIP, 10172, x, t))
+            b.set(x + dx * t, y + dy * t, 16,
+                  _pick(_ROOT10, 10173, x, t))
+    return b.build()
+
+
+def build_bramble_door_o():
+    # "A tangle of thick brown roots pulled apart to either
+    # side of a large dark hole, like curtains of living
+    # wood drawn open. The twisted roots bunch up along the
+    # rim of the opening, leaving the passage clear."
+    b = Builder(32)
+    rng = _random10.Random(10181)
+    # Bunched curtains at both sides: dense root tangles.
+    for side in (0, 1):
+        x0 = 0 if side == 0 else 25
+        for x in range(x0, x0 + 7):
+            for y in range(32):
+                for z in range(13, 19):
+                    if rng.random() < 0.72:
+                        b.set(x, y, z, _pick(_ROOT10, 10182,
+                                             x, y, z))
+        # solid core strands so the bunch is one mass
+        for cx in (x0 + 1, x0 + 3, x0 + 5):
+            _root_col(b, cx, 10183 + cx, r2=3)
+        for cy in (5, 13, 21, 28):
+            for x in range(x0, x0 + 7):
+                for (dy, dz) in _disc(3):
+                    b.set(x, cy + dy, 15 + dz,
+                          _pick(_ROOT10, 10184, x, cy))
+    # The rim bunch across the top, sagging over the hole.
+    for x in range(32):
+        sag = 1 if 9 <= x <= 22 else 0
+        for y in range(28 - sag, 32):
+            for z in range(13, 19):
+                if z in (14, 15, 16, 17) or rng.random() < 0.6:
+                    b.set(x, y, z, _pick(_ROOT10, 10185, x, y, z))
+    # Root tips curling at the bottom corners of the bunches.
+    for (x, dx) in ((7, 1), (24, -1)):
+        for t in range(3):
+            b.set(x + dx * t, t, 15, _pick(_ROOT10_TIP, 10186, x, t))
+            b.set(x + dx * t, t, 16, _pick(_ROOT10, 10187, x, t))
+    return b.build()
+
+
+def build_reinforced_glass_lab():
+    # "A reinforced glass wall panel: a thick pane of clear
+    # glass with a grid of thin metal wires embedded
+    # throughout it, visible as a fine mesh inside the
+    # glass. The pane sits in a laboratory wall frame."
+    b = Builder(32)
+    frame = [(168, 172, 176), (158, 162, 166), (178, 182, 186)]
+    # Frame: posts and rails, z 13..18.
+    for x in list(range(0, 3)) + list(range(29, 32)):
+        for y in range(32):
+            for z in range(13, 19):
+                b.set(x, y, z, _pick(frame, 10191, x, y, z))
+    for y in list(range(0, 3)) + list(range(29, 32)):
+        for x in range(32):
+            for z in range(13, 19):
+                b.set(x, y, z, _pick(frame, 10192, x, y, z))
+    # Pane with the embedded wire grid showing through.
+    glass = [(176, 208, 218), (168, 200, 212)]
+    wire = (108, 126, 136)
+    for x in range(3, 29):
+        for y in range(3, 29):
+            for z in (15, 16):
+                if x % 5 == 3 or y % 5 == 3:
+                    b.set(x, y, z, wire)
+                else:
+                    b.set(x, y, z, _pick(glass, 10193, x, y))
+    return b.build()
+
+
+def build_window_boarded_shutters_closed():
+    # "A window with makeshift shutters, closed: a glass
+    # window in a frame, covered by a heavy shutter of
+    # brown wooden planks bolted into the frame, with a
+    # thick wooden bar across the inside holding it shut."
+    b = Builder(32)
+    # Wooden window frame in a shallow wall reveal.
+    for x in list(range(0, 4)) + list(range(28, 32)):
+        for y in range(32):
+            for z in range(12, 20):
+                b.set(x, y, z, _pick(_WOOD10_DARK, 10201, x, y, z))
+    for y in list(range(0, 4)) + list(range(28, 32)):
+        for x in range(32):
+            for z in range(12, 20):
+                b.set(x, y, z, _pick(_WOOD10_DARK, 10202, x, y, z))
+    # A sill protruding at the front bottom.
+    for x in range(2, 30):
+        for z in range(20, 22):
+            b.set(x, 2, z, _pick(_WOOD10_DARK, 10203, x, z))
+    # The glass, dark behind the shutter.
+    for x in range(4, 28):
+        for y in range(4, 28):
+            c = (58, 72, 84)
+            if _h(10204, x, y) % 13 == 0:
+                c = (84, 100, 112)
+            b.set(x, y, 14, c)
+    # The shutter: vertical planks bolted over the glass.
+    for x in range(5, 27):
+        if (x - 5) % 5 == 4:
+            continue  # hairline gap between planks
+        tone = _WOOD10[(x // 5) % len(_WOOD10)]
+        for y in range(3, 29):
+            for z in (17, 18):
+                b.set(x, y, z, _shade3(tone, 0.92 + 0.08 *
+                                       ((_h(10205, x, y) % 5) / 4)))
+    # Bolts: dark heads proud of the shutter face.
+    for (bx, by) in ((7, 6), (7, 25), (15, 6), (15, 25),
+                     (23, 6), (23, 25), (11, 15), (19, 15)):
+        b.set(bx, by, 19, (42, 38, 34))
+    # The thick bar across the inside (back face), its
+    # ends socketed into the frame posts.
+    for x in range(3, 29):
+        for y in range(14, 17):
+            for z in (10, 11):
+                b.set(x, y, z, _pick(_WOOD10_DARK, 10206, x, y))
+    for x in (8, 23):
+        for y in range(11, 20):
+            b.set(x, y, 11, _pick(_WOOD10_DARK, 10207, x, y))
+    return b.build()
+
+
+# --- texture rows (a): floors and floor-like surfaces ---------
+
+def tex_barkfloor():
+    # "A floor surface of solid tree bark: overlapping
+    # plates of rough brown bark with deep longitudinal
+    # furrows, cracks, and ridges... dark umber in the
+    # crevices to weathered gray-brown on the raised
+    # ridges." (t_barkfloor_noroof's row is word-identical;
+    # both ids register this builder.)
+    base = (56, 42, 30)
+    p = _TPaint()
+
+    def fn(x, z):
+        warp = _fbm(x, z, 10211) * 4.0
+        v = _math10.sin((x + warp) * 2 * _math10.pi / 6.0)
+        if v > 0.3:
+            c = _pick(_BARK10_RIDGE, 10212, x, z)
+        elif v < -0.3:
+            c = _pick(_BARK10_FURROW, 10212, x, z)
+        else:
+            c = _pick(_BARK10_MID, 10212, x, z)
+        # plate-end cracks across the furrows
+        crack = (z + (_h(10213, x // 8) % 5)) % 11
+        if crack == 0:
+            c = _shade3(c, 0.55)
+        return c
+    p.fill(fn)
+    return p.rows(), base
+
+
+def tex_brick_floor():
+    # "A floor of tightly placed fired-clay bricks in a
+    # regular running bond, pale reddish terracotta tones
+    # (light_red) with gray mortar lines... slight per-brick
+    # height variation, worn edges, minor color variation."
+    base = (118, 114, 106)
+    mortar = (168, 164, 156)
+    bricks = [(188, 120, 96), (178, 110, 88), (196, 128, 104),
+              (170, 104, 84), (184, 116, 92)]
+    p = _TPaint()
+
+    def fn(x, z):
+        course = z // 4
+        if z % 4 == 3:
+            return _shade3(mortar, 0.92 + 0.08 *
+                           ((_h(10221, x, z) % 5) / 4))
+        off = 4 if course % 2 else 0
+        if (x + off) % 8 == 7:
+            return _shade3(mortar, 0.92 + 0.08 *
+                           ((_h(10221, x, z) % 5) / 4))
+        bid = (x + off) // 8 + course * 4
+        c = bricks[_h(10222, bid) % len(bricks)]
+        n = _pnoise(x, z, 32, 10223)
+        return _shade3(c, 0.94 + 0.10 * n)
+    p.fill(fn)
+    return p.rows(), base
+
+
+def tex_broken_metal_floor():
+    # "A metal floor plate surface, pale cyan-gray steel,
+    # cratered and ruptured by a heavy impact: the center
+    # is dished inward with torn, curled metal edges, radial
+    # cracks, scorch-darkened patches, and scattered dents.
+    # The surrounding plating is buckled and uneven."
+    base = (96, 106, 110)
+    plate = [(158, 172, 176), (150, 164, 168), (166, 180, 184)]
+    p = _field((150, 164, 168), (166, 180, 184), 10231,
+               speckle=(138, 152, 156), speckle_amt=0.35)
+    # panel seams + rivets
+    for i in range(32):
+        for s in (0, 16):
+            p.set(s, i, (110, 122, 126))
+            p.set(i, s, (110, 122, 126))
+    for (rx, rz) in ((2, 2), (14, 2), (18, 2), (30, 2), (2, 14),
+                     (2, 18), (2, 30), (14, 30), (30, 30),
+                     (30, 14), (18, 30), (30, 18)):
+        p.set(rx, rz, (96, 108, 112))
+    rng = _random10.Random(10232)
+    for _ in range(90):  # dents and scuffs
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.set(x, z, (128, 140, 144))
+
+    # One irregular rupture, not a circular target: the
+    # radius varies with angle, the bowl is deep gray-blue
+    # rather than a black disc, and a torn gash runs from
+    # the crater to one corner. (Round 1's neat circular
+    # crater + second mini-crater tiled into a polka-dot
+    # grid at 3x3 — batch-10 QA round 1.)
+    cx, cz = 12, 10
+    for dz in range(-11, 12):
+        for dx in range(-11, 12):
+            d = _math10.sqrt(dx * dx + dz * dz)
+            a = _math10.atan2(dz, dx)
+            r = 6.0 + 1.8 * _math10.sin(3 * a + 1.7) \
+                + 1.2 * _math10.sin(7 * a + 0.4)
+            if d > r + 0.5:
+                continue
+            x, z = cx + dx, cz + dz
+            if d < r - 1.2:  # dished, scorched bowl
+                t = 1.0 - d / max(1.0, r)
+                c = _lerp3((110, 118, 122), (56, 58, 62),
+                           0.30 + 0.55 * t)
+                if _h(10233, x, z) % 5 == 0:
+                    c = (40, 38, 40)  # scorch blotch
+                p.set(x, z, c)
+            else:  # torn bright rim
+                if _h(10234, x, z) % 3:
+                    p.set(x, z, (198, 208, 212))
+    for a in (0.4, 1.5, 2.6, 3.8, 5.3):  # radial cracks
+        for t in range(1, 12):
+            x = int(round(cx + t * _math10.cos(a)))
+            z = int(round(cz + t * _math10.sin(a)))
+            p.set(x, z, (58, 60, 64))
+    # the torn gash, running off toward the corner
+    for t in range(0, 15):
+        x, z = 16 + t, 15 + t
+        if x > 30 or z > 30:
+            break
+        p.set(x, z, (52, 54, 58))
+        p.set(x + 1, z, (188, 198, 202))
+        if t % 3 == 0:
+            p.set(x, z + 1, (70, 74, 78))
+    # a soft dented scorch patch instead of a second hole
+    p.disc(28, 4, 2.6, (104, 110, 114))
+    p.disc(28, 4, 1.4, (88, 94, 98))
+    return p.rows(), base
+
+
+def tex_canvas_roof():
+    # "A roof surface of stretched blue canvas fabric: taut
+    # cloth panels with visible seams and stitching, slight
+    # sag between supports, and a matte woven texture with
+    # faded patches."
+    base = (52, 74, 110)
+    p = _TPaint()
+
+    def fn(x, z):
+        c = _lerp3((86, 118, 168), (96, 128, 176),
+                   _fbm(x, z, 10241))
+        faded = _fbm(x, z, 10242)
+        if faded > 0.58:  # sun-faded patches
+            c = _lerp3(c, (148, 166, 192),
+                       min(0.6, (faded - 0.58) * 2.2))
+        sag = 1.0 - 0.10 * _math10.sin(
+            _math10.pi * (x % 8) / 8.0)  # sag between seams
+        c = _shade3(c, sag)
+        if (x + z) % 2:  # woven checker
+            c = _shade3(c, 0.97)
+        if x % 8 == 0:  # seam
+            c = (60, 88, 130)
+        elif x % 8 == 1 and z % 2 == 0:  # stitching dashes
+            c = (156, 176, 204)
+        return c
+    p.fill(fn)
+    return p.rows(), base
+
+
+def tex_dirt_isherwood():
+    # "Bare dirt ground: fine brown soil, loose and slightly
+    # clumpy, with small stones, root fragments, and faint
+    # darker patches of moisture."
+    base = (92, 70, 46)
+    p = _field((124, 98, 64), (102, 80, 50), 10251,
+               speckle=(136, 110, 74), speckle_amt=0.3)
+    rng = _random10.Random(10252)
+    for _ in range(4):  # moisture patches
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.disc(x, z, rng.choice([2.4, 3.2]), (84, 64, 42))
+    for _ in range(42):  # small stones
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.set(x, z, _pick([(142, 136, 126), (128, 122, 112)],
+                          10253, x, z))
+    for _ in range(14):  # root fragments: short dark dashes
+        x, z = rng.randrange(30), rng.randrange(30)
+        dx, dz = rng.choice([(1, 0), (0, 1)])
+        for t in range(rng.choice([2, 3])):
+            p.set(x + dx * t, z + dz * t, (70, 54, 36))
+    return p.rows(), base
+
+
+# --- fences & gates --------------------------------------------
+
+def _fence_posts(b, seed):
+    """End posts for a fence/gate line along x at z 14..16."""
+    for x in list(range(1, 4)) + list(range(28, 31)):
+        for y in range(16):
+            for z in range(14, 17):
+                b.set(x, y, z, _pick(_WOOD10_DARK, seed, x, y, z))
+
+
+def build_fence():
+    # "A wooden picket fence: vertical brown wooden slats
+    # with pointed tops, evenly spaced and nailed to two
+    # horizontal rails, standing about waist height."
+    b = Builder(20)
+    # rails on the back of the line
+    for y in (5, 6, 11, 12):
+        for x in range(32):
+            b.set(x, y, 14, _pick(_WOOD10, 10261, x, y))
+    # slats: 3-wide pickets with 2-wide gaps, pointed tops
+    for x in range(32):
+        if x % 5 > 2:
+            continue
+        tone = _WOOD10[(x // 5) % len(_WOOD10)]
+        for y in range(15):
+            b.set(x, y, 15, _shade3(tone, 0.94 + 0.06 *
+                                    ((_h(10262, x, y) % 5) / 4)))
+        if x % 5 == 1:  # the point of the picket
+            b.set(x, 15, 15, tone)
+    return b.build()
+
+
+def build_fence_wire():
+    # "A plain wire fence: posts strung with several strands
+    # of smooth taut wire, dull steel-blue in color, forming
+    # a light waist-high barrier."
+    b = Builder(20)
+    _fence_posts(b, 10271)
+    for y in (4, 7, 10, 13):
+        for x in range(32):
+            b.set(x, y, 15, _pick([(128, 140, 152),
+                                   (120, 132, 144)], 10272, x, y))
+    return b.build()
+
+
+def build_fence_barbed():
+    # "A barbed wire fence: posts strung with several
+    # strands of taut wire studded with sharp four-point
+    # barbs at regular intervals. The wire is dull steel
+    # with a bluish tint, the barbs visibly sharp."
+    b = Builder(20)
+    _fence_posts(b, 10281)
+    # Barbs are SPARSE two-point ticks, not crosses: a cross
+    # every 4 voxels on 3 strands merged into a chain-link
+    # blanket at render scale (batch-10 QA round 1). A tick
+    # every 6 voxels reads as strands studded with barbs.
+    barb = (176, 188, 198)
+    for si, y in enumerate((5, 9, 13)):
+        for x in range(32):
+            b.set(x, y, 15, _pick([(120, 132, 144),
+                                   (112, 124, 136)], 10282, x, y))
+            if x % 6 == si * 2:  # a twisted-pair barb tick
+                if (x // 6) % 2:
+                    b.set(x, y + 1, 15, barb)
+                    b.set(x, y, 16, barb)
+                else:
+                    b.set(x, y - 1, 15, barb)
+                    b.set(x, y, 14, barb)
+    return b.build()
+
+
+def build_fencegate_c():
+    # "A closed wooden gate in a fence line: a sturdy
+    # commercial-made gate of vertical brown wooden boards
+    # on a framed brace, hung on hinges with a metal latch
+    # system holding it shut. It fills the fence opening."
+    b = Builder(20)
+    for x in list(range(0, 4)) + list(range(28, 32)):
+        for y in range(18):
+            for z in range(13, 18):
+                b.set(x, y, z, _pick(_WOOD10_DARK, 10291, x, y, z))
+    # the leaf: vertical boards with hairline gaps
+    for x in range(4, 28):
+        if (x - 4) % 5 == 4:
+            continue
+        tone = _WOOD10[((x - 4) // 5) % len(_WOOD10)]
+        for y in range(1, 16):
+            for z in (15, 16):
+                b.set(x, y, z, _shade3(tone, 0.94 + 0.06 *
+                                       ((_h(10292, x, y) % 5) / 4)))
+    # framed brace on the back: two rails + a diagonal
+    for y in (3, 4, 12, 13):
+        for x in range(4, 28):
+            b.set(x, y, 14, _pick(_WOOD10_DARK, 10293, x, y))
+    for x in range(4, 28):
+        y = 3 + (x - 4) * 10 // 23
+        b.set(x, y, 14, _pick(_WOOD10_DARK, 10294, x))
+        b.set(x, y + 1, 14, _pick(_WOOD10_DARK, 10294, x))
+    # hinges (hinge side, left) and the latch (right)
+    for y in (4, 12):
+        for x in (3, 4):
+            for z in (15, 16, 17):
+                b.set(x, y, z, (70, 70, 74))
+    for x in (26, 27):
+        for y in (9, 10):
+            b.set(x, y, 17, (70, 70, 74))
+    b.set(26, 8, 17, (52, 52, 56))
+    return b.build()
+
+
+def build_fencegate_o():
+    # "A wooden gate of vertical brown boards on a braced
+    # frame, swung wide open on its hinges so the fence
+    # opening is completely clear. The gate leaf rests
+    # against the fence line beside the gap, its metal
+    # latch hanging loose."
+    b = Builder(20)
+    for x in list(range(0, 4)) + list(range(28, 32)):
+        for y in range(18):
+            for z in range(13, 18):
+                b.set(x, y, z, _pick(_WOOD10_DARK, 10301, x, y, z))
+    # the leaf, swung 90 degrees: boards running along z
+    # beside the hinge post, the opening left clear
+    for z in range(17, 31):
+        if (z - 17) % 5 == 4:
+            continue
+        tone = _WOOD10[((z - 17) // 5) % len(_WOOD10)]
+        for y in range(1, 16):
+            for x in (4, 5):
+                b.set(x, y, z, _shade3(tone, 0.94 + 0.06 *
+                                       ((_h(10302, z, y) % 5) / 4)))
+    # brace rails on the leaf's inner face
+    for y in (3, 4, 12, 13):
+        for z in range(17, 31):
+            b.set(3, y, z, _pick(_WOOD10_DARK, 10303, z, y))
+    # hinges joining post to leaf
+    for y in (4, 12):
+        for x in (3, 4):
+            b.set(x, y, 17, (70, 70, 74))
+            b.set(x, y, 16, (70, 70, 74))
+    # the latch, hanging loose off the leaf's free edge
+    b.set(4, 9, 30, (70, 70, 74))
+    b.set(5, 9, 30, (70, 70, 74))
+    b.set(4, 8, 30, (58, 58, 62))
+    b.set(4, 7, 30, (58, 58, 62))
+    return b.build()
+
+
+def build_gate_metal_c():
+    # "A closed metal gate: a frame of light-gray steel
+    # bars and mesh filling a gateway, shut and latched.
+    # Vertical bars with cross-bracing, slightly weathered."
+    b = Builder(20)
+    for x in list(range(0, 3)) + list(range(29, 32)):
+        for y in range(18):
+            for z in range(14, 18):
+                b.set(x, y, z, _pick(_STEEL10_DARK, 10311, x, y, z))
+    # leaf frame: rails and stiles
+    for y in (1, 2, 15, 16, 8):
+        for x in range(3, 29):
+            for z in (15, 16):
+                b.set(x, y, z, _pick(_STEEL10, 10312, x, y))
+    for x in (3, 28):
+        for y in range(1, 17):
+            for z in (15, 16):
+                b.set(x, y, z, _pick(_STEEL10, 10313, x, y))
+    # vertical bars
+    for x in range(5, 29, 4):
+        for y in range(2, 16):
+            for z in (15, 16):
+                b.set(x, y, z, _pick(_STEEL10, 10314, x, y))
+    # mesh wires between the bars
+    for y in (5, 11):
+        for x in range(3, 29):
+            b.set(x, y, 15, (172, 178, 184))
+    # diagonal cross-brace
+    for x in range(4, 28):
+        y = 3 + (x - 4) * 11 // 23
+        b.set(x, y, 16, _pick(_STEEL10_DARK, 10315, x))
+    # latch box
+    for x in (26, 27, 28):
+        for y in (9, 10):
+            b.set(x, y, 17, (80, 84, 88))
+    return b.build()
+
+
+def build_gate_metal_o():
+    # "A metal gate of light-gray steel bars and mesh, swung
+    # fully open so the gateway is clear. The gate leaf
+    # stands folded back against the fence or wall beside
+    # the opening."
+    b = Builder(20)
+    for x in list(range(0, 3)) + list(range(29, 32)):
+        for y in range(18):
+            for z in range(14, 18):
+                b.set(x, y, z, _pick(_STEEL10_DARK, 10321, x, y, z))
+    # the leaf folded back along z beside the hinge post
+    for y in (1, 2, 15, 16, 8):
+        for z in range(16, 31):
+            for x in (3, 4):
+                b.set(x, y, z, _pick(_STEEL10, 10322, z, y))
+    for z in (16, 30):
+        for y in range(1, 17):
+            for x in (3, 4):
+                b.set(x, y, z, _pick(_STEEL10, 10323, z, y))
+    for z in range(18, 31, 4):
+        for y in range(2, 16):
+            for x in (3, 4):
+                b.set(x, y, z, _pick(_STEEL10, 10324, z, y))
+    for y in (5, 11):
+        for z in range(16, 31):
+            b.set(3, y, z, (172, 178, 184))
+    # hinges
+    for y in (4, 12):
+        b.set(2, y, 16, (80, 84, 88))
+        b.set(3, y, 16, (80, 84, 88))
+    return b.build()
+
+
+def build_portcullis():
+    # "A makeshift portcullis: an immense gateway grate
+    # cobbled together from assorted steel pieces and metal
+    # scraps — mismatched bars, plates, and beams welded
+    # into a heavy lattice that fills the gateway. The
+    # metal has a cyan-tinted steel sheen and the
+    # construction is crude but massive."
+    b = Builder(32)
+    scrap = [(128, 150, 158), (110, 132, 142), (142, 162, 168),
+             (96, 116, 126), (120, 140, 148)]
+    # heavy side posts
+    for x in list(range(0, 4)) + list(range(28, 32)):
+        for y in range(32):
+            for z in range(13, 19):
+                b.set(x, y, z, _pick(_STEEL10_DARK, 10331, x, y, z))
+    # top beam
+    for x in range(32):
+        for y in range(29, 32):
+            for z in range(13, 19):
+                b.set(x, y, z, _pick(_STEEL10_DARK, 10332, x, y, z))
+    # vertical bars, each a different scrap tone/thickness
+    for i, bx in enumerate((5, 9, 13, 17, 21, 25)):
+        tone = scrap[i % len(scrap)]
+        w = 2 if i % 2 == 0 else 3
+        for x in range(bx, bx + w):
+            for y in range(0, 29):
+                for z in range(14, 18):
+                    b.set(x, y, z, _shade3(tone, 0.92 + 0.08 *
+                                           ((_h(10333, x, y) % 5) / 4)))
+    # horizontal beams tying the lattice
+    for y0 in (6, 14, 22):
+        for x in range(4, 28):
+            for y in range(y0, y0 + 2):
+                for z in range(14, 18):
+                    b.set(x, y, z, _pick(_STEEL10_DARK, 10334, x, y))
+    # welded-on scrap plates
+    for (px, py, pz, pw, ph) in ((10, 17, 18, 5, 5),
+                                 (20, 8, 13, 4, 4), (6, 24, 18, 4, 3)):
+        for x in range(px, px + pw):
+            for y in range(py, py + ph):
+                b.set(x, y, pz, _pick(scrap, 10335, x, y))
+    # lumpy welds at bar/beam crossings
+    for bx in (5, 13, 21):
+        for y0 in (6, 14, 22):
+            b.set(bx, y0, 18, (172, 180, 184))
+            b.set(bx + 1, y0 + 1, 12 + 6, (172, 180, 184))
+    return b.build()
+
+
+# --- ramps & stairs ----------------------------------------------
+
+def _wedge10(b, h_at, seed, tones, dark_tones, track=True,
+             roots=False):
+    """A solid stepped earth wedge. h_at(z) gives the
+    column height (in voxels) for each depth row; the mass
+    is filled from y=0 up. The top voxel of each column is
+    the surface: a worn track down the centre, embedded
+    stones, and — for the triffid slopes — root ridges
+    crossing the slope."""
+    root_tones = [(88, 60, 38), (76, 52, 32), (98, 70, 44)]
+    for z in range(32):
+        h = h_at(z)
+        for x in range(32):
+            for y in range(h):
+                if y == h - 1:
+                    if track and 12 <= x <= 19:
+                        c = _pick([(150, 122, 84), (142, 114, 78)],
+                                  seed, x, z)
+                    elif _h(seed + 1, x, z) % 23 == 0:
+                        c = (138, 132, 122)  # embedded stone
+                    else:
+                        c = _pick(tones, seed, x, z)
+                else:
+                    c = _pick(dark_tones, seed + 2, x, y, z)
+                b.set(x, y, z, c)
+    if roots:
+        # root ridges crossing the slope, following its
+        # surface, plus two diagonal strands
+        for z in (4, 9, 14, 19, 24, 29):
+            h = h_at(z)
+            for x in range(32):
+                b.set(x, h, z, _pick(root_tones, seed + 3, x, z))
+                if _h(seed + 4, x, z) % 9 == 0:
+                    b.set(x, h + 1, z, _pick(root_tones,
+                                             seed + 5, x, z))
+        for (x0, z0, dx) in ((6, 2, 1), (24, 30, -1), (16, 6, 1)):
+            for t in range(14):
+                x, z = x0 + dx * t, z0 + t
+                if 0 <= x < 32 and 0 <= z < 32:
+                    b.set(x, h_at(z), z,
+                          _pick(root_tones, seed + 6, x, z))
+
+
+def _ramp_h(h_lo, h_hi, lip_lo=0, lip_hi=0):
+    """Height profile along z: flat lip at the low-z end
+    (lip_lo rows at the z=0 height), flat lip at the high-z
+    end, linear steps between. Heights are given at z=0
+    (h_lo) and z=31 (h_hi)."""
+    def h_at(z):
+        if z < lip_lo:
+            return h_lo
+        if z > 31 - lip_hi:
+            return h_hi
+        t = (z - lip_lo) / max(1, 31 - lip_lo - lip_hi)
+        return round(h_lo + (h_hi - h_lo) * t)
+    return h_at
+
+
+def build_earth_ramp_up_low():
+    # "The low end of a ramp made of packed brown earth,
+    # beginning at ground level and rising in a smooth
+    # incline... small embedded stones and edges that
+    # crumble slightly."
+    b = Builder(24)
+    _wedge10(b, _ramp_h(11, 1, lip_hi=2), 10341,
+             _EARTH10, _EARTH10_DARK)
+    return b.build()
+
+
+def build_earth_ramp_up_high():
+    # "The high end of a ramp made of packed brown earth,
+    # where the upward slope levels off onto the higher
+    # floor."
+    b = Builder(24)
+    _wedge10(b, _ramp_h(21, 11, lip_lo=4), 10342,
+             _EARTH10, _EARTH10_DARK)
+    return b.build()
+
+
+def build_earth_ramp_down_high():
+    # "The high end of a ramp made of packed brown earth,
+    # sloping downward" — the mirror wedge: the high floor
+    # edge is at the front, the slope descends to the back.
+    b = Builder(24)
+    _wedge10(b, _ramp_h(11, 21, lip_hi=4), 10343,
+             _EARTH10, _EARTH10_DARK)
+    return b.build()
+
+
+def build_earth_ramp_down_low():
+    # "The low end of a ramp made of packed brown earth,
+    # where the slope levels out into flat ground."
+    b = Builder(24)
+    _wedge10(b, _ramp_h(1, 11, lip_lo=5), 10344,
+             _EARTH10, _EARTH10_DARK)
+    return b.build()
+
+
+def _stairs10(b, bands, seed):
+    """Stepped mass: bands = [(z_from, height), ...] in
+    ascending z order; each band fills from its z to the
+    next band's z (or 32). Dark gray worn stone."""
+    stone = [(106, 106, 110), (98, 98, 102), (114, 114, 118)]
+    dark = [(80, 80, 84), (74, 74, 78)]
+    for i, (z0, h) in enumerate(bands):
+        z1 = bands[i + 1][0] if i + 1 < len(bands) else 32
+        for z in range(z0, z1):
+            for x in range(32):
+                for y in range(h):
+                    if y == h - 1:
+                        # worn tread, lighter at the nosing
+                        c = _pick([(130, 130, 134), (122, 122, 126)],
+                                  seed, x, z)
+                        if z == z0:
+                            c = (142, 142, 146)
+                    else:
+                        c = _pick(dark if y < h - 2 else stone,
+                                  seed + 1, x, y, z)
+                    b.set(x, y, z, c)
+
+
+def build_low_stairs_begin():
+    # "The beginning section of a low flight of stairs
+    # leading up: a short run of broad, shallow steps in
+    # dark gray, more like a stepped ramp than a full
+    # staircase... rising gently from the floor."
+    b = Builder(24)
+    _stairs10(b, [(0, 11), (8, 8), (16, 5), (24, 2)], 10351)
+    return b.build()
+
+
+def build_low_stairs_end():
+    # "The end section of a low flight of stairs: the final
+    # shallow steps in dark gray reaching the upper level,
+    # broad treads leveling out onto the floor above."
+    b = Builder(24)
+    _stairs10(b, [(0, 17), (10, 17), (17, 14), (24, 11)], 10352)
+    return b.build()
+
+
+def build_triffid_slope_up():
+    # "An upward slope of root-covered dirt: an incline of
+    # brown earth densely threaded with exposed roots,
+    # rising like a natural ramp. The roots cross the slope
+    # in ridges, giving the surface a ribbed, organic
+    # texture."
+    b = Builder(24)
+    _wedge10(b, _ramp_h(15, 1), 10361,
+             [(112, 86, 58), (104, 78, 52), (120, 94, 64)],
+             _EARTH10_DARK, track=False, roots=True)
+    return b.build()
+
+
+def build_triffid_slope_down():
+    # "A downward slope of root-covered dirt: an incline of
+    # brown earth densely threaded with exposed roots,
+    # descending like a natural ramp into the triffid
+    # grove's depths."
+    b = Builder(24)
+    _wedge10(b, _ramp_h(1, 15), 10362,
+             [(112, 86, 58), (104, 78, 52), (120, 94, 64)],
+             _EARTH10_DARK, track=False, roots=True)
+    return b.build()
+
+
+# batch 10 registrations
+TEXTURE_BUILDERS.update({
+    "t_barkfloor": (10, tex_barkfloor),
+    # t_barkfloor_noroof's table row is word-identical to
+    # t_barkfloor's (the defs differ only by a roof flag in
+    # game data, not by surface), so it registers the same
+    # builder.
+    "t_barkfloor_noroof": (10, tex_barkfloor),
+    "t_brick_floor": (10, tex_brick_floor),
+    "t_broken_metal_floor": (10, tex_broken_metal_floor),
+    "t_canvas_roof": (10, tex_canvas_roof),
+    "t_dirt_isherwood_player_spawnpoint": (10, tex_dirt_isherwood),
+})
+
+BUILDERS.update({
+    # (a) walls & doors & windows
+    "t_bark_wall_broken": (10, build_bark_wall_broken),
+    "t_bark_wall_chipped": (10, build_bark_wall_chipped),
+    "t_bramble_door_c": (10, build_bramble_door_c),
+    "t_bramble_door_o": (10, build_bramble_door_o),
+    "t_fungus_wall_transformed": (10, build_fungus_wall_transformed),
+    "t_paper_brood": (10, build_paper_brood),
+    "t_paper_hard": (10, build_paper_hard),
+    "t_reinforced_glass_lab": (10, build_reinforced_glass_lab),
+    "t_window_boarded_shutters_closed": (10,
+                                        build_window_boarded_shutters_closed),
+    # (b) fences & gates
+    "t_fence": (10, build_fence),
+    "t_fence_barbed": (10, build_fence_barbed),
+    "t_fence_wire": (10, build_fence_wire),
+    "t_fencegate_c": (10, build_fencegate_c),
+    "t_fencegate_o": (10, build_fencegate_o),
+    "t_gate_metal_c": (10, build_gate_metal_c),
+    "t_gate_metal_o": (10, build_gate_metal_o),
+    "t_portcullis": (10, build_portcullis),
+    # (c) ramps & stairs
+    "t_earth_ramp_down_high": (10, build_earth_ramp_down_high),
+    "t_earth_ramp_down_low": (10, build_earth_ramp_down_low),
+    "t_earth_ramp_up_high": (10, build_earth_ramp_up_high),
+    "t_earth_ramp_up_low": (10, build_earth_ramp_up_low),
+    "t_low_stairs_begin": (10, build_low_stairs_begin),
+    "t_low_stairs_end": (10, build_low_stairs_end),
+    "t_triffid_slope_down": (10, build_triffid_slope_down),
+    "t_triffid_slope_up": (10, build_triffid_slope_up),
+})
