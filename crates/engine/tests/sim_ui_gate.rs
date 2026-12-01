@@ -227,10 +227,13 @@ fn esc_input_helper() -> InputT {
 fn m1_engine_prepare_ui_consumes_new_menu_frames() {
     // Lane M1, engine half: the new sim menus flow through
     // prepare_ui with the right mode + terrain-rect shape —
-    // MessageLog is a full-frame takeover (no terrain rect),
-    // Examine is a sidebar panel OVER the terrain (the rect
-    // rides the frame and the masked pixels are transparent
-    // there, exactly like Gameplay/LookAround).
+    // MessageLog is a full-frame takeover (no terrain rect).
+    // Lane P5 re-derivation: Examine is no longer a state —
+    // `e` auto-selects street_block's sole adjacent target
+    // (the table) and the reply is a Gameplay frame
+    // (MapInput, the terrain rect riding it, masked pixels
+    // transparent — the engine needs no examine-specific
+    // handling at all).
     let (mut world, reg) = build("street_block");
 
     // Message log.
@@ -247,20 +250,18 @@ fn m1_engine_prepare_ui_consumes_new_menu_frames() {
     let msgs = world.apply_input(&reg, &esc_input_helper());
     assert_eq!(msgs.len(), 1, "Esc closes the log");
 
-    // Examine: 'e' arms (no frame), 'l' opens the panel on
-    // the tile east of the player.
+    // Examine (Lane P5): 'e' auto-examines the table — the
+    // reply is a Gameplay frame, not a panel.
     let msgs = world.apply_input(&reg, &key_input('e'));
-    assert!(msgs.is_empty(), "arming examine publishes nothing: {msgs:?}");
-    let msgs = world.apply_input(&reg, &key_input('l'));
     let note = match &msgs[0] {
         MessageT::UiFrame(f) => (**f).clone(),
         other => panic!("expected UiFrame, got {other:?}"),
     };
     let prepared = prepare_ui(world.ui_store(), &note).expect("prepare examine");
-    assert_eq!(prepared.mode, UiMode::UiInput);
+    assert_eq!(prepared.mode, UiMode::MapInput, "examine replies in MapInput (no panel state)");
     let rect = prepared
         .terrain_rect
-        .expect("Examine frame must carry the gameplay terrain rect");
+        .expect("examine (Gameplay) frame must carry the gameplay terrain rect");
     let expect = synthetic_terrain_rect(1280, 720);
     assert_eq!((rect.x, rect.y, rect.w, rect.h), (expect.x, expect.y, expect.w, expect.h));
     let stride = (prepared.size.0 * 4) as usize;
@@ -270,11 +271,11 @@ fn m1_engine_prepare_ui_consumes_new_menu_frames() {
             assert_eq!(a, 0, "examine terrain pixel ({x},{y}) must be masked/transparent");
         }
     }
-    // The router agrees: in this UiInput state no click is a
-    // world pick (the examine panel is not LookAround's
-    // terrain-click path).
+    // The router agrees: this is a MapInput frame, so a
+    // click inside the terrain rect is a world pick, as in
+    // Gameplay.
     let router = InputRouter::new(prepared.mode, prepared.terrain_rect);
-    assert!(!router.is_world_pick(rect.x + rect.w / 2, rect.y + rect.h / 2));
+    assert!(router.is_world_pick(rect.x + rect.w / 2, rect.y + rect.h / 2));
 
     // Pickup selector: UiInput, real content, no terrain
     // rect (Parity P3: inset in the grid like the inventory

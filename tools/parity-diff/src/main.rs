@@ -259,20 +259,20 @@ fn cases() -> Vec<Case> {
             cdda_window: Some((0, 98, 44, 141)),
             edge_tol: 4,
             cdda_fields: &["Concealment:", "Move cost:", "Lighting:"],
-            expected_missing_fields: &[
-                ("Concealment:", "K3"),
-                ("Move cost:", "K4"),
-                ("Lighting:", "K5"),
-            ],
+            // Lane P5 landed: the panel prints CDDA's
+            // print_all_tile_info content — prose (K1),
+            // concealment (K3), move cost (K4), lighting
+            // (K5) and the footer hint pair (K8) all render.
+            expected_missing_fields: &[],
             sim_row_pattern: any_text_row,
             cdda_row_pattern: any_text_row,
-            sim_tokens: &["Terrain:"],
+            sim_tokens: &["Concealment:", "Move cost:"],
             cdda_tokens: &[],
             mask_terrain: true,
             expect_sim_rows: true,
             expected_divergences: &[
-                ("K1", "no description prose in sim look panel (DATA, lane P1/P5)"),
-                ("K8", "CDDA footer hints 'e - Show extended description' / 'f - Toggle fast scroll' absent in sim"),
+                ("K8-hint", "CDDA's monster nickname hint row (getmaxy-4, only when a seen monster is at the cursor) is absent — the sim has no monster nickname feature"),
+                ("K-panel-minor", "the furniture block's workbench pseudo-item quality lines and the items overflow ellipsis ('More items here…') are not modelled — the P1 data carries no workbench qualities, and the sim renderer truncates instead"),
             ],
         },
         Case {
@@ -495,6 +495,15 @@ fn cases() -> Vec<Case> {
         },
         Case {
             name: "examine",
+            // Lane P5 (decision D3=A): the M1 examine panel is
+            // retired — examine is a MapInput action now, and
+            // tile inspection is the look-mode extended
+            // description on BOTH sides. The drives mirror:
+            // walk to (5,5), open look, open the extended
+            // description, switch to the [t] Terrain tab (the
+            // cursor sits on the player's own tile, so both
+            // sides open on the [c] Creature tab — "This is
+            // you" — exactly as the P0 rig found upstream).
             sim_keys: &[
                 K::Ch('h'),
                 K::Ch('h'),
@@ -502,19 +511,11 @@ fn cases() -> Vec<Case> {
                 K::Ch('k'),
                 K::Ch('k'),
                 K::Ch('k'),
+                K::Ch(';'),
                 K::Ch('e'),
-                K::Ch('k'),
+                K::Ch('t'),
             ],
             sim_ui_start: None,
-            // CDDA has NO examine menu for plain furniture
-            // (map §2.7): its tile inspection is look-mode
-            // extended description. The CDDA drive is therefore
-            // look + `e`, and the case measures the sim panel
-            // against that screen, labelled as such.
-            // Extended description opens on the [c] Creature
-            // tab ("This is you"); the golden's content is the
-            // [t] Terrain tab, so switch to it before waiting
-            // for the description fields.
             cdda_steps: &[
                 Step::Keys("x"),
                 Step::WaitFor("Look around", 30),
@@ -523,23 +524,25 @@ fn cases() -> Vec<Case> {
                 Step::Keys("t"),
                 Step::WaitFor("Origin:", 30),
             ],
-            title: "< Examine >",
+            title: "[t] Terrain",
             // CDDA extended description is a full-screen text
             // page (no border): no window rect.
             cdda_window: None,
             edge_tol: 0,
             cdda_fields: &["Concealment:", "would yield:"],
-            expected_missing_fields: &[("Concealment:", "E4"), ("would yield:", "E4")],
+            // Lane P5 landed: the terrain tab prints the
+            // def's concealment and its bash yields (E4).
+            // E1/E2 are examine-model rows — their receipt is
+            // the ui_gate P5 tests, not this screen diff.
+            expected_missing_fields: &[],
             sim_row_pattern: any_text_row,
             cdda_row_pattern: any_text_row,
-            sim_tokens: &["Furniture:"],
+            sim_tokens: &["Origin:"],
             cdda_tokens: &["Origin:"],
             mask_terrain: true,
             expect_sim_rows: true,
             expected_divergences: &[
-                ("E1", "CDDA auto-selects the sole examine target; the sim prompts for a direction (lane P5)"),
-                ("E2", "plain furniture has no examine action in CDDA; the sim panel describes any tile (lane P5)"),
-                ("E-title", "CDDA's inspection screen is the extended description (tabbed, untitled); the sim shows a '< Examine >' sidebar panel (lane P5)"),
+                ("E4-ranges", "yield lines name the items only; CDDA prints count ranges (e.g. '- 0-1 small lock and key') — the P1 import carries item ids, not ranges (DATA)"),
             ],
         },
         Case {

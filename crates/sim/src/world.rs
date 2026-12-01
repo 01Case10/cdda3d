@@ -71,7 +71,10 @@ use crate::defs::{DefRegistry, Kind};
 use crate::environment::{self, WeatherState};
 use crate::rules::PendingAction;
 use crate::scenes::{LightSpec, Scene, WeatherStep, SUBMAP};
-use crate::ui::{CellGrid, MsgClass, Ui, UiMessage, UiState, UiView, DEFAULT_UI_SIZE};
+use crate::ui::{
+    CellGrid, LookLine, MsgClass, Ui, UiDescTabs, UiMessage, UiState, UiView,
+    DEFAULT_UI_SIZE,
+};
 use crate::visibility::{self, BlockVis};
 
 pub const TILES: usize = SUBMAP * SUBMAP;
@@ -645,6 +648,218 @@ pub fn lighting_word(lit: Option<LitLevel>) -> &'static str {
     }
 }
 
+/// Lane P5 look helpers: display names, coverage, feature
+/// words and HP bars for the look panel and the extended
+/// description, all from CDDA 0.I-1's shapes (game.cpp's
+/// print_*_info, map.cpp's features, output.cpp's bars).
+
+/// A def's display name: its `name`, else its string id,
+/// else a placeholder for an unresolved id.
+fn def_display_name(def: Option<&crate::defs::Def>, id: u32) -> String {
+    match def {
+        Some(d) if !d.name.is_empty() => d.name.clone(),
+        Some(d) => d.string_id.clone(),
+        None => format!("<def {id}>"),
+    }
+}
+
+/// CDDA capitalises the first letter of the area / tile
+/// names it prints (print_terrain_info).
+fn uppercase_first(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+/// A def's concealment contribution (map::coverage): the
+/// def's `coverage`, 0 when the data carries none.
+fn coverage_of(def: &crate::defs::Def) -> i32 {
+    def.coverage.unwrap_or(0)
+}
+
+/// Whether a def carries a flag (mapdata flag lookup).
+fn has_flag(def: Option<&crate::defs::Def>, flag: &str) -> bool {
+    def.is_some_and(|d| d.flags.iter().any(|f| f == flag))
+}
+
+/// Whether a def can be bashed (map::is_bashable): the
+/// P1 import records a bash spec as `bash_result` and/or
+/// resolved `bash_items`, so either marks it.
+fn def_is_bashable(def: &crate::defs::Def) -> bool {
+    def.bash_result.is_some() || !def.bash_items.is_empty()
+}
+
+/// The feature words for a tile / def (map::features, in
+/// its order): "Smashable." (only when `include_smashable`
+/// — the look panel's tile version; the extended
+/// description's per-def version omits it), then Diggable,
+/// Plowable, Rough, Unstable, Sharp, Flat, Simple
+/// (EASY_DECONSTRUCT), Mountable, Flammable — space-joined,
+/// empty when none apply. The panel version reads both
+/// defs (terrain + furniture), the description version
+/// passes the one def as `ter`.
+fn features_string(
+    ter: Option<&crate::defs::Def>,
+    furn: Option<&crate::defs::Def>,
+    include_smashable: bool,
+) -> String {
+    let any = |flag: &str| has_flag(ter, flag) || has_flag(furn, flag);
+    let mut words: Vec<&str> = Vec::new();
+    if include_smashable
+        && (ter.is_some_and(def_is_bashable) || furn.is_some_and(def_is_bashable))
+    {
+        words.push("Smashable.");
+    }
+    if any("DIGGABLE") {
+        words.push("Diggable.");
+    }
+    if any("PLOWABLE") {
+        words.push("Plowable.");
+    }
+    if any("ROUGH") {
+        words.push("Rough.");
+    }
+    if any("UNSTABLE") {
+        words.push("Unstable.");
+    }
+    if any("SHARP") {
+        words.push("Sharp.");
+    }
+    if any("FLAT") {
+        words.push("Flat.");
+    }
+    if any("EASY_DECONSTRUCT") {
+        words.push("Simple.");
+    }
+    if any("MOUNTABLE") {
+        words.push("Mountable.");
+    }
+    if any("FLAMMABLE") || any("FLAMMABLE_ASH") || any("FLAMMABLE_HARD") {
+        words.push("Flammable.");
+    }
+    words.join(" ")
+}
+
+/// CDDA's 5-cell HP bar (output.cpp get_bar / get_hp_bar),
+/// padded with '.' to width 5 as the info printers do:
+/// `-----` at zero, '|' per fifth of health, a ':' when
+/// alive but under a fifth, and — for non-monsters only —
+/// a '\' when the remainder past the last pipe reaches
+/// half a cell.
+fn hp_bar_5(cur: i32, max: i32, is_monster: bool) -> String {
+    if cur <= 0 || max <= 0 {
+        return "-----".to_string();
+    }
+    let frac = (cur as f32 / max as f32).clamp(0.0, 1.0);
+    let sw = frac * 5.0;
+    let pipes = sw.floor() as usize;
+    let mut bar = String::new();
+    if pipes > 0 {
+        bar.push_str(&"|".repeat(pipes));
+        if !is_monster && sw - pipes as f32 >= 0.5 {
+            bar.push('\\');
+        }
+    } else {
+        bar.push(':');
+    }
+    while bar.chars().count() < 5 {
+        bar.push('.');
+    }
+    bar
+}
+
+/// A monster entity's display name (its def name, else
+/// the def's string id, else the entity's sprite id).
+fn monster_name(reg: &DefRegistry, e: &EntityT) -> String {
+    reg.def_by_id(Kind::Monster, e.type_def)
+        .map(|d| {
+            if d.name.is_empty() {
+                d.string_id.clone()
+            } else {
+                d.name.clone()
+            }
+        })
+        .unwrap_or_else(|| e.sprite_id.clone().unwrap_or_default())
+}
+
+/// CDDA's monster injury sentence (monster::hp_
+/// description), from the entity's health fraction.
+fn monster_hp_description(hp_frac: u8) -> &'static str {
+    let r = hp_frac as f32 / 255.0;
+    if r >= 1.0 {
+        "It is uninjured."
+    } else if r >= 0.8 {
+        "It is lightly injured."
+    } else if r >= 0.6 {
+        "It is moderately injured."
+    } else if r >= 0.3 {
+        "It is heavily injured."
+    } else if r >= 0.1 {
+        "It is severely injured."
+    } else {
+        "It is nearly dead!"
+    }
+}
+
+/// One def's extended-description text (map_data_common_t
+/// ::extended_description, shared by the terrain and
+/// furniture tabs): origin, "That is a %s.", the prose,
+/// concealment, the tree line, the feature words, then
+/// the deconstruct / bash yield blocks from the P1 data.
+/// Yield entries name the item only — the import carries
+/// item ids, not CDDA's count ranges (declared).
+fn def_extended_description(reg: &DefRegistry, d: &crate::defs::Def) -> Vec<String> {
+    let name = def_display_name(Some(d), d.id);
+    let mut v = vec![
+        "Origin: 'Dark Days Ahead'".to_string(),
+        "--".to_string(),
+        format!("That is a {name}."),
+    ];
+    if let Some(desc) = &d.description {
+        v.push(desc.clone());
+    }
+    v.push("--".to_string());
+    v.push(format!("Concealment: {}%", coverage_of(d)));
+    if has_flag(Some(d), "TREE") {
+        v.push("Can be cut down with the right tools.".to_string());
+    }
+    let features = features_string(Some(d), None, false);
+    if !features.is_empty() {
+        v.push(features);
+    }
+    if !d.deconstruct_items.is_empty() {
+        v.push("--".to_string());
+        v.push(format!("Deconstructing the {name} would yield:"));
+        for sid in &d.deconstruct_items {
+            v.push(format!("- {}", item_name_by_string(reg, sid)));
+        }
+    }
+    if def_is_bashable(d) {
+        v.push("--".to_string());
+        v.push(format!("Bashing the {name} would yield:"));
+        for sid in &d.bash_items {
+            v.push(format!("- {}", item_name_by_string(reg, sid)));
+        }
+    }
+    v
+}
+
+/// An item def's display name from its string id (the
+/// yield lists' entries).
+fn item_name_by_string(reg: &DefRegistry, sid: &str) -> String {
+    reg.def_by_string(Kind::Item, sid)
+        .map(|d| {
+            if d.name.is_empty() {
+                d.string_id.clone()
+            } else {
+                d.name.clone()
+            }
+        })
+        .unwrap_or_else(|| sid.to_string())
+}
+
 /// Minimap glyph + colour for a terrain def (Lane P2):
 /// CDDA minimap style — one terrain-class glyph per tile,
 /// classified by the def's string id (the registry is the
@@ -1038,7 +1253,7 @@ impl World {
         if let Some(start) = &scene.ui_start {
             let state = UiState::parse(start).ok_or_else(|| {
                 format!(
-                    "scene '{}': unknown ui_start '{start}' (use gameplay/inventory/crafting/look/main-menu/messages/examine/pickup/drop/drop_adjacent)",
+                    "scene '{}': unknown ui_start '{start}' (use gameplay/inventory/crafting/look/main-menu/messages/extended_desc/pickup/drop/drop_adjacent)",
                     scene.name
                 )
             })?;
@@ -1471,15 +1686,24 @@ impl World {
             secs / 3600,
             (secs % 3600) / 60
         );
-        let look_lines = if self.ui.state() == UiState::LookAround {
-            self.look_lines(reg, self.ui.look_cursor())
+        // Look data (Lane P5): the tile panel lines and the
+        // extended-description tab texts for the look
+        // cursor's tile, built in both look states (the
+        // description's default tab is chosen from them at
+        // open time, while still in LookAround).
+        let in_look = matches!(
+            self.ui.state(),
+            UiState::LookAround | UiState::ExtendedDesc
+        );
+        let look_lines = if in_look {
+            self.look_panel_lines(reg, self.ui.look_cursor())
         } else {
             Vec::new()
         };
-        let examine_lines = if self.ui.state() == UiState::Examine {
-            self.examine_lines(reg, self.ui.examine_pos())
+        let look_desc = if in_look {
+            self.look_descriptions(reg, self.ui.look_cursor())
         } else {
-            Vec::new()
+            UiDescTabs::default()
         };
         // The Pickup selector's rows: the FULL stack list of
         // the pile on the player's own tile (Parity P3,
@@ -1553,6 +1777,7 @@ impl World {
                 }
             },
             look_lines,
+            look_desc,
             ground_items,
             ground_rows,
             carried_rows,
@@ -1561,7 +1786,6 @@ impl World {
                 .iter()
                 .map(|c| (c.id.clone(), c.name.clone(), c.sort_rank))
                 .collect(),
-            examine_lines,
             // Lane P2 sidebar data: all real sim state (see
             // the field docs in ui.rs). The place name is the
             // scene's authored `place` or, failing that, the
@@ -1685,92 +1909,308 @@ impl World {
         (have, qualities, too_dark)
     }
 
-    /// Description lines for the Examine panel (Lane M1):
-    /// the look-around tile lines for the examined tile,
-    /// plus the creature standing on it, if any (upstream
-    /// `game::examine` reports the creature first of all —
-    /// game.cpp: "There is a %s.").
-    fn examine_lines(&self, reg: &DefRegistry, pos: [i32; 3]) -> Vec<String> {
-        let mut lines = self.look_lines(reg, pos);
-        if let Some(cid) = self.creature_id_at(pos) {
-            let name = self
-                .entities
-                .iter()
-                .find(|e| e.id == cid)
-                .map(|e| {
-                    reg.def_by_id(Kind::Monster, e.type_def)
-                        .map(|d| {
-                            if d.name.is_empty() {
-                                d.string_id.clone()
-                            } else {
-                                d.name.clone()
-                            }
-                        })
-                        .unwrap_or_else(|| e.sprite_id.clone().unwrap_or_default())
-                })
-                .unwrap_or_default();
-            if !name.is_empty() {
-                lines.insert(1.min(lines.len()), format!("Creature: {name}"));
+    /// The look panel's lines for the cursor tile (Lane
+    /// P5): CDDA's `print_all_tile_info` (game.cpp), in its
+    /// order — visibility gate, terrain block (area name,
+    /// terrain name, prose, furniture name + prose,
+    /// concealment, tree line, features, move cost /
+    /// impassable, lighting), fields, trap, creature,
+    /// vehicle, items. Every datum is real: prose from the
+    /// P1 def descriptions, concealment from the defs'
+    /// `coverage` (map::coverage: furniture wins), move
+    /// cost from `tile_move_cost` × 50 (print_terrain_info),
+    /// lighting from the visibility cache's lit level at
+    /// the tile (the P2 word set), items grouped from the
+    /// per-item ground stacks (print_items_info: sorted by
+    /// name, "name [N]" for N > 1). Declared gaps (see the
+    /// docs' Lane P5 settlements): the workbench pseudo-
+    /// item quality lines and signage (not in the P1
+    /// data), the vehicle-obstacle coverage case, the
+    /// items overflow ellipsis, and the creature block's
+    /// origin/senses/speed lines.
+    fn look_panel_lines(&self, reg: &DefRegistry, pos: [i32; 3]) -> Vec<LookLine> {
+        use crate::ui::LookLineKind as K;
+        let line = |text: String, kind: K| LookLine { text, kind };
+        let Some((b, i)) = self.tile_at(pos) else {
+            return vec![line("(outside the scene)".to_string(), K::Body)];
+        };
+        // print_all_tile_info's switch on visibility:
+        // anything but CLEAR gets only the visibility line.
+        // The sim's cache knows visible / memorised / never
+        // seen: memorised reads as darkness, unseen as
+        // unseen.
+        if !self.visible.contains(&pos) {
+            let text = if self.memory.contains_key(&pos) {
+                "Darkness."
+            } else {
+                "Unseen."
+            };
+            return vec![line(text.to_string(), K::Body)];
+        }
+        // Copy the tile's def ids / piles out first: the
+        // builders below call &self methods (move cost,
+        // creature / vehicle lookups).
+        let (terrain_id, furniture_id, trap_id, items, fields) = {
+            let t = &self.blocks[b].tiles[i];
+            (
+                t.terrain,
+                t.furniture,
+                t.trap,
+                t.items.clone(),
+                t.fields.clone(),
+            )
+        };
+        let ter_def = reg.def_by_id(Kind::Terrain, terrain_id);
+        let furn_def = if furniture_id != 0 {
+            reg.def_by_id(Kind::Furniture, furniture_id)
+        } else {
+            None
+        };
+        let mut lines = Vec::new();
+        // Terrain block (print_terrain_info).
+        let place = self
+            .place_name
+            .clone()
+            .unwrap_or_else(|| self.name.clone());
+        lines.push(line(uppercase_first(&place), K::Area));
+        lines.push(line(
+            uppercase_first(&def_display_name(ter_def, terrain_id)),
+            K::Name,
+        ));
+        // An empty description still emits its (blank)
+        // folded line upstream.
+        lines.push(line(
+            ter_def
+                .and_then(|d| d.description.clone())
+                .unwrap_or_default(),
+            K::Body,
+        ));
+        if let Some(fd) = furn_def {
+            lines.push(line(
+                uppercase_first(&def_display_name(Some(fd), furniture_id)),
+                K::Name,
+            ));
+            lines.push(line(fd.description.clone().unwrap_or_default(), K::Body));
+        }
+        // Concealment (map::coverage: the furniture's
+        // coverage when furniture stands here, else the
+        // terrain's; the vehicle-obstacle case is declared).
+        let coverage = match furn_def {
+            Some(d) => coverage_of(d),
+            None => ter_def.map_or(0, coverage_of),
+        };
+        lines.push(line(String::new(), K::Body));
+        lines.push(line(format!("Concealment: {coverage}%"), K::Body));
+        if has_flag(ter_def, "TREE") || has_flag(furn_def, "TREE") {
+            lines.push(line(
+                "Can be cut down with the right tools.".to_string(),
+                K::Body,
+            ));
+        }
+        let features = features_string(ter_def, furn_def, true);
+        if !features.is_empty() {
+            lines.push(line(features, K::Body));
+        }
+        // Move cost: CDDA prints move_cost(p) * 50, or
+        // "Impassable" in red when the tile costs 0.
+        let cost = self.tile_move_cost(reg, pos);
+        if cost == 0 {
+            lines.push(line("Impassable".to_string(), K::Warn));
+        } else {
+            lines.push(line(format!("Move cost: {}", cost * 50), K::Body));
+        }
+        lines.push(line(
+            format!("Lighting: {}", lighting_word(self.lit_at(pos))),
+            K::Body,
+        ));
+        lines.push(line(String::new(), K::Body));
+        // Fields (print_fields_info: def names, then a
+        // blank line when any are present).
+        if !fields.is_empty() {
+            for &(type_, _intensity) in &fields {
+                lines.push(line(
+                    def_display_name(reg.def_by_id(Kind::Field, type_), type_),
+                    K::Body,
+                ));
+            }
+            lines.push(line(String::new(), K::Body));
+        }
+        // Trap (print_trap_info: the name, then a blank
+        // line either way).
+        if trap_id != 0 {
+            lines.push(line(
+                def_display_name(reg.def_by_id(Kind::Trap, trap_id), trap_id),
+                K::Body,
+            ));
+        }
+        lines.push(line(String::new(), K::Body));
+        // Creature (print_creature_info): the player reads
+        // as "You"; a monster as its HP bar + name, its
+        // attitude, and its description prose (monster::
+        // print_info minus the origin/senses/speed lines,
+        // which need data the sim does not carry — declared).
+        if self.player_pos() == Some(pos) {
+            lines.push(line("You".to_string(), K::Body));
+        } else if let Some(cid) = self.creature_id_at(pos) {
+            if let Some(e) = self.entities.iter().find(|e| e.id == cid) {
+                lines.push(line(
+                    format!(
+                        "{} {}",
+                        hp_bar_5(e.hp_frac as i32, 255, true),
+                        monster_name(reg, e)
+                    ),
+                    K::Body,
+                ));
+                lines.push(line("Hostile!".to_string(), K::Body));
+                if let Some(desc) = reg
+                    .def_by_id(Kind::Monster, e.type_def)
+                    .and_then(|d| d.description.clone())
+                {
+                    lines.push(line(desc, K::Body));
+                }
+            }
+        }
+        // Vehicle (print_vehicle_info): the vehicle's name,
+        // then the parts mounted at this tile.
+        if let Some((vid, _)) = self.vehicle_part_at(pos) {
+            if let Some(v) = self.vehicles.iter().find(|v| v.id == vid) {
+                lines.push(line(format!("Vehicle: {}", v.name), K::Body));
+                for p in &v.parts {
+                    if v.part_abs(p) == pos {
+                        lines.push(line(
+                            def_display_name(
+                                reg.def_by_id(Kind::VehiclePart, p.vpart),
+                                p.vpart,
+                            ),
+                            K::Body,
+                        ));
+                    }
+                }
+            }
+        }
+        // Items (print_items_info): grouped by display
+        // name over EVERY stack on the tile (Parity P3's
+        // per-item ground model), sorted by name.
+        if !items.is_empty() {
+            let mut counts: std::collections::BTreeMap<String, u32> =
+                Default::default();
+            for &(id, n) in &items {
+                *counts.entry(Self::item_display_name(reg, id)).or_default() +=
+                    n as u32;
+            }
+            for (name, n) in counts {
+                if n > 1 {
+                    lines.push(line(format!("{name} [{n}]"), K::Body));
+                } else {
+                    lines.push(line(name, K::Body));
+                }
             }
         }
         lines
     }
 
-    /// Description lines for the look-around cursor tile:
-    /// terrain / furniture / trap / items / fields by def name,
-    /// plus the computed light + outside verdicts.
-    fn look_lines(&self, reg: &DefRegistry, pos: [i32; 3]) -> Vec<String> {
-        let name_of = |kind: Kind, id: u32| -> String {
-            if id == 0 {
-                return String::new();
-            }
-            match reg.def_by_id(kind, id) {
-                Some(d) if !d.name.is_empty() => d.name.clone(),
-                Some(d) => d.string_id.clone(),
-                None => format!("<def {id}>"),
-            }
-        };
+    /// The extended description's four tab texts for the
+    /// cursor tile (Lane P5): CDDA's per-target description
+    /// shapes — `map_data_common_t::extended_description`
+    /// for terrain/furniture (origin, "That is a %s.", the
+    /// prose, concealment, tree line, features, then the
+    /// deconstruct/bash yields from the P1 def data),
+    /// `monster::extended_description` (origin, the HP bar
+    /// + name + attitude, the injury state, the prose),
+    /// `Character::extended_description` for the player
+    /// (the body-part HP lines — the wield/wearing lines
+    /// are M2b, declared), and `vehicle::extended_
+    /// description` (origin, the vehicle name, its parts
+    /// at the tile; the owner name is not modelled,
+    /// declared). A tab with nothing visible at the tile
+    /// stays empty and the renderer shows CDDA's own
+    /// "You do not see…" sentence. Yield lines name the
+    /// items only: the P1 import carries item ids, not
+    /// CDDA's count ranges (declared).
+    fn look_descriptions(&self, reg: &DefRegistry, pos: [i32; 3]) -> UiDescTabs {
+        let mut tabs = UiDescTabs::default();
         let Some((b, i)) = self.tile_at(pos) else {
-            return vec!["(outside the scene)".to_string()];
+            return tabs;
         };
-        let t = &self.blocks[b].tiles[i];
-        let mut lines = Vec::new();
-        lines.push(format!("Terrain: {}", name_of(Kind::Terrain, t.terrain)));
-        let furn = name_of(Kind::Furniture, t.furniture);
-        if !furn.is_empty() {
-            lines.push(format!("Furniture: {furn}"));
+        // Every tab's text is built only for a tile the
+        // player currently sees (the upstream constructor's
+        // `sees` gate).
+        if !self.visible.contains(&pos) {
+            return tabs;
         }
-        let trap = name_of(Kind::Trap, t.trap);
-        if !trap.is_empty() {
-            lines.push(format!("Trap: {trap}"));
-        }
-        // Parity P3 (D4=A): the tile line names EVERY stack
-        // on the tile, in pile order — the pre-P3 line named
-        // only the top stack.
-        if !t.items.is_empty() {
-            let parts: Vec<String> = t
-                .items
+        let (terrain_id, furniture_id) = {
+            let t = &self.blocks[b].tiles[i];
+            (t.terrain, t.furniture)
+        };
+        // Creature tab.
+        if self.player_pos() == Some(pos) {
+            let mut v = vec!["This is you.".to_string(), "--".to_string()];
+            let longest = BODY_PART_NAMES
                 .iter()
-                .map(|&(id, n)| {
-                    let name = Self::item_display_name(reg, id);
-                    if n > 1 {
-                        format!("{name} × {n}")
-                    } else {
-                        name
+                .map(|n| n.chars().count())
+                .max()
+                .unwrap_or(0);
+            for part in 0..6 {
+                v.push(format!(
+                    "{:<longest$}{}",
+                    BODY_PART_NAMES[part],
+                    hp_bar_5(self.player_parts[part], PLAYER_PART_MAX_HP, false),
+                ));
+            }
+            tabs.creature = v;
+        } else if let Some(cid) = self.creature_id_at(pos) {
+            if let Some(e) = self.entities.iter().find(|e| e.id == cid) {
+                let mut v = vec![
+                    "Origin: 'Dark Days Ahead'".to_string(),
+                    "--".to_string(),
+                    format!(
+                        "This is a {} {}. Hostile!",
+                        hp_bar_5(e.hp_frac as i32, 255, true),
+                        monster_name(reg, e)
+                    ),
+                    "--".to_string(),
+                    monster_hp_description(e.hp_frac).to_string(),
+                ];
+                if let Some(desc) = reg
+                    .def_by_id(Kind::Monster, e.type_def)
+                    .and_then(|d| d.description.clone())
+                {
+                    v.push("--".to_string());
+                    v.push(desc);
+                }
+                tabs.creature = v;
+            }
+        }
+        // Furniture + terrain tabs (the shared shape).
+        if furniture_id != 0 {
+            if let Some(fd) = reg.def_by_id(Kind::Furniture, furniture_id) {
+                tabs.furniture = def_extended_description(reg, fd);
+            }
+        }
+        if let Some(td) = reg.def_by_id(Kind::Terrain, terrain_id) {
+            tabs.terrain = def_extended_description(reg, td);
+        }
+        // Vehicle tab.
+        if let Some((vid, _)) = self.vehicle_part_at(pos) {
+            if let Some(v) = self.vehicles.iter().find(|v| v.id == vid) {
+                let mut lines = vec![
+                    "Origin: 'Dark Days Ahead'".to_string(),
+                    "--".to_string(),
+                    v.name.clone(),
+                    "--".to_string(),
+                ];
+                for p in &v.parts {
+                    if v.part_abs(p) == pos {
+                        lines.push(def_display_name(
+                            reg.def_by_id(Kind::VehiclePart, p.vpart),
+                            p.vpart,
+                        ));
                     }
-                })
-                .collect();
-            lines.push(format!("Items: {}", parts.join(", ")));
+                }
+                tabs.vehicle = lines;
+            }
         }
-        for &(type_, intensity) in &t.fields {
-            lines.push(format!("Field: {} (intensity {intensity})", name_of(Kind::Field, type_)));
-        }
-        let vis = &self.vis[b];
-        lines.push(format!(
-            "Light: {:?}   Outside: {}",
-            vis.lit[i], vis.outside[i]
-        ));
-        lines
+        tabs
     }
 
     /// Clamp bounds for the look cursor: the scene's tile

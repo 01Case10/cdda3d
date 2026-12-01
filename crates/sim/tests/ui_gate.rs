@@ -263,12 +263,16 @@ fn t2_lookaround_panel_geometry() {
     );
 
     // Tile-info lines (the panel's actual content in CDDA,
-    // pre_print_all_tile_info from row 1) appear inside the
+    // print_all_tile_info from row 1) appear inside the
     // panel only — row_strings are already proven text-free
     // left of sb above; here the content must exist at all.
+    // Lane P5 re-derivation: the content is CDDA's line
+    // shape now (bare names + labelled values), not the
+    // pre-P5 "Terrain: X" format — the pin moves to the
+    // concealment line every visible tile prints.
     assert!(
         rows.iter().any(|r| {
-            char_col(r, "Terrain:").is_some_and(|c| c >= sb)
+            char_col(r, "Concealment:").is_some_and(|c| c >= sb)
         }),
         "look panel must spell the tile info inside the panel:\n{}",
         rows.join("\n")
@@ -754,6 +758,7 @@ fn t2_torn_frame_race() {
                 title_art: Vec::new(),
                 tip: None,
                 look_lines: Vec::new(),
+                look_desc: Default::default(),
                 ground_items: Vec::new(),
                 // Parity P3 rich rows: empty here — the
                 // fixture's carried names are plain strings
@@ -763,7 +768,6 @@ fn t2_torn_frame_race() {
                 ground_rows: Vec::new(),
                 carried_rows: Vec::new(),
                 item_categories: Vec::new(),
-                examine_lines: Vec::new(),
                 // Lane P2 sidebar fields: inert values — this
                 // fixture drives the Inventory state, which
                 // never reads them.
@@ -942,70 +946,213 @@ fn m1_message_log_opens_scrolls_and_is_not_a_turn() {
     assert_eq!(world.game_turn, turn0, "the whole log visit spent no turn");
 }
 
+/// Lane P5 (decision D3=A) re-derivation of the M1 examine
+/// test: the M1 panel model (arm prompt → sidebar panel) is
+/// retired; examine is CDDA's target-set model now. Case 1:
+/// exactly one valid target adjacent (street_block's table,
+/// examine_action "workbench") — `e` acts immediately, no
+/// prompt, no panel: one MapInput UiFrame carrying the
+/// generic outcome line in the message tail, no turn.
 #[test]
-fn m1_examine_direction_prompt_then_sidebar_panel() {
+fn p5_examine_autoselects_sole_adjacent_target() {
     let (mut world, reg) = build("street_block");
     let start = world.player_pos().expect("player");
     let turn0 = world.game_turn;
-    // 'e' arms the prompt: no reply, no turn, still Gameplay.
     let msgs = world.apply_input(&reg, &key_input('e'));
-    assert!(msgs.is_empty(), "arming examine replies nothing: {msgs:?}");
-    assert_eq!(world.ui_state(), UiState::Gameplay);
-    // Esc cancels the prompt without a turn; a movement key
-    // then moves normally (the prompt is gone).
-    let msgs = world.apply_input(&reg, &esc_input());
-    assert!(msgs.is_empty(), "cancelling the prompt replies nothing: {msgs:?}");
-    assert_eq!(world.game_turn, turn0);
-    // Re-arm and examine NORTH-WEST: the table tile (4,4).
-    world.apply_input(&reg, &key_input('e'));
-    let msgs = world.apply_input(&reg, &key_input('y'));
     let frames = ui_frames(&msgs);
-    assert_eq!(frames.len(), 1, "examine publishes one UiFrame: {msgs:?}");
-    assert_eq!(frames[0].mode, UiMode::UiInput);
+    assert_eq!(frames.len(), 1, "auto-examine publishes one UiFrame: {msgs:?}");
+    assert_eq!(frames[0].mode, UiMode::MapInput, "examine stays in MapInput (no panel state)");
     assert!(!has_delta(&msgs), "examining is not a turn");
     assert_eq!(world.game_turn, turn0);
-    assert_eq!(world.ui_state(), UiState::Examine);
+    assert_eq!(world.ui_state(), UiState::Gameplay);
     assert_eq!(world.player_pos(), Some(start), "the player does not move");
-    // Sidebar geometry like LookAround: the SAME terrain rect
-    // as Gameplay rides the frame.
+    // The frame is a Gameplay frame: it carries the gameplay
+    // terrain rect, like every MapInput frame.
     let t = synthetic_terrain_rect(1280, 720);
     assert_eq!(
         (frames[0].terrain_rect_x, frames[0].terrain_rect_w),
         (t.x, t.w),
-        "Examine frame must carry the gameplay terrain rect"
+        "examine frame must carry the gameplay terrain rect"
     );
-    // Panel text lives in the sidebar columns only and names
-    // the examined tile's defs: floor terrain + the table.
-    let layout = world.ui.layout();
-    let sb = layout.sidebar_col;
-    let grid = world.ui_grid();
-    for y in 0..grid.rows {
-        for x in 0..sb {
-            let c = grid.cells[y * grid.cols + x];
-            assert_eq!(c.ch, ' ', "cell ({x},{y}) left of the examine panel must be empty");
-            assert_eq!(c.bg, sim::ui::COL_CLEAR, "left of the panel must be transparent");
-        }
+    let rows = world.ui_grid().row_strings();
+    assert!(
+        rows.iter().any(|r| r.contains("That is a table.")),
+        "the generic outcome names the table (iexamine::none's line):\n{}",
+        rows.join("\n")
+    );
+    assert!(
+        !rows.iter().any(|r| r.contains("< Examine >")),
+        "no examine panel exists anymore:\n{}",
+        rows.join("\n")
+    );
+}
+
+/// Lane P5: the extended description — `e` inside look
+/// mode opens CDDA's tabbed full-screen page on the
+/// cursor tile; the default tab follows the upstream
+/// constructor (creature, else furniture, else vehicle,
+/// else terrain); tab keys switch; Esc returns to
+/// LookAround with the cursor unmoved. Plus fast scroll:
+/// `f` in look mode makes cursor steps ×5.
+#[test]
+fn p5_extended_description_tabs_and_fast_scroll() {
+    let (mut world, reg) = build("parity_lab");
+    // Walk to (5,5), open look, cursor onto the table (5,4).
+    for c in "hhhkkk".chars() {
+        world.apply_input(&reg, &key_input(c));
     }
-    let rows = grid.row_strings();
+    world.apply_input(&reg, &key_input(';'));
+    world.apply_input(&reg, &key_input('k'));
+    assert_eq!(world.ui_state(), UiState::LookAround);
+    assert_eq!(world.ui.look_cursor(), [5, 4, 0]);
+    // 'e' opens the description: the table tile has
+    // furniture and no creature, so the Furniture tab is
+    // the default.
+    let msgs = world.apply_input(&reg, &key_input('e'));
+    assert_eq!(ui_frames(&msgs).len(), 1);
+    assert_eq!(world.ui_state(), UiState::ExtendedDesc);
+    assert_eq!(world.ui.desc_tab(), sim::ui::DescTab::Furniture);
+    let rows = world.ui_grid().row_strings();
     assert!(
-        rows.iter().any(|r| r.contains("< Examine >")),
-        "examine panel spells its title:\n{}",
+        rows[0].contains("[c] Creature") && rows[0].contains("[t] Terrain"),
+        "the tab bar rides row 0:\n{}",
         rows.join("\n")
     );
     assert!(
-        rows.iter().any(|r| r.contains("Terrain:")),
-        "examine panel names the terrain:\n{}",
+        rows.iter().any(|r| r.contains("That is a table.")),
+        "the furniture tab names the table:\n{}",
         rows.join("\n")
     );
     assert!(
-        rows.iter().any(|r| r.contains("Furniture:")),
-        "examining the table tile names the furniture:\n{}",
+        rows.iter().any(|r| r.contains("Concealment: 50%")),
+        "the furniture tab carries the def's coverage:\n{}",
         rows.join("\n")
     );
-    // Esc closes back to Gameplay, still no turn spent.
+    assert!(
+        rows.iter().any(|r| r.contains("Deconstructing the table would yield:")),
+        "the furniture tab lists deconstruct yields:\n{}",
+        rows.join("\n")
+    );
+    // 't' switches to the terrain tab (the floor under the
+    // table).
+    world.apply_input(&reg, &key_input('t'));
+    assert_eq!(world.ui.desc_tab(), sim::ui::DescTab::Terrain);
+    let rows = world.ui_grid().row_strings();
+    assert!(
+        rows.iter().any(|r| r.contains("That is a floor.")),
+        "the terrain tab names the floor:\n{}",
+        rows.join("\n")
+    );
+    assert!(
+        rows.iter().any(|r| r.contains("Bashing the floor would yield:")),
+        "the terrain tab lists bash yields:\n{}",
+        rows.join("\n")
+    );
+    // Esc returns to LookAround, cursor unmoved; fast
+    // scroll then steps the cursor ×5 (clamped at the
+    // scene's north edge here).
+    let msgs = world.apply_input(&reg, &esc_input());
+    assert_eq!(ui_frames(&msgs)[0].mode, UiMode::UiInput);
+    assert_eq!(world.ui_state(), UiState::LookAround);
+    assert_eq!(world.ui.look_cursor(), [5, 4, 0], "the cursor survives the description");
+    world.apply_input(&reg, &key_input('f'));
+    world.apply_input(&reg, &key_input('k'));
+    assert_eq!(world.ui.look_cursor(), [5, 0, 0], "fast scroll steps ×5, clamped at the edge");
+    // Esc closes look mode entirely.
     let msgs = world.apply_input(&reg, &esc_input());
     assert_eq!(ui_frames(&msgs)[0].mode, UiMode::MapInput);
+    assert_eq!(world.ui_state(), UiState::Gameplay);
+}
+
+/// Lane P5, case 2: no valid target adjacent (beside
+/// parity_lab's locker — plain furniture carries no
+/// examine_action) — `e` answers with CDDA's "nothing
+/// nearby" message and nothing else.
+#[test]
+fn p5_examine_no_target_message() {
+    let (mut world, reg) = build("parity_lab");
+    // Beside the locker at (10,3): (8,8) -> (10,4).
+    for c in "kkkkll".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    assert_eq!(world.player_pos(), Some([10, 4, 0]));
+    let turn0 = world.game_turn;
+    let msgs = world.apply_input(&reg, &key_input('e'));
+    let frames = ui_frames(&msgs);
+    assert_eq!(frames.len(), 1, "the message publishes one UiFrame: {msgs:?}");
+    assert_eq!(frames[0].mode, UiMode::MapInput);
+    assert!(!has_delta(&msgs), "examining is not a turn");
     assert_eq!(world.game_turn, turn0);
+    let rows = world.ui_grid().row_strings();
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("There is nothing that can be examined nearby.")),
+        "CDDA's no-target message:\n{}",
+        rows.join("\n")
+    );
+}
+
+/// Lane P5, case 3: several valid targets (at the west
+/// edge of parity_lab's pond — the water tiles carry
+/// examine_action "water_source") — `e` arms the direction
+/// prompt; a direction with no valid target ends it
+/// silently (CDDA returns nullopt); a valid direction
+/// examines. No path spends a turn.
+#[test]
+fn p5_examine_prompt_invalid_direction_then_valid() {
+    let (mut world, reg) = build("parity_lab");
+    // Route to the pond's west edge (16,4): south through
+    // the (opened) door, east along y=11, north up the
+    // x=16 column. (The pond itself is x17..19 × y4..5.)
+    for c in "j".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &key_input('o'));
+    // Three souths: the first applies the pending Open to
+    // the door, the second steps onto the door tile, the
+    // third steps off it (east of the door tile is wall).
+    for c in "jjj".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    for _ in 0..8 {
+        world.apply_input(&reg, &key_input('l'));
+    }
+    for _ in 0..7 {
+        world.apply_input(&reg, &key_input('k'));
+    }
+    assert_eq!(world.player_pos(), Some([16, 4, 0]), "at the pond's west edge");
+    // Premises (so a future scene/RNG change fails HERE,
+    // loudly, not mysteriously below): the water tile east
+    // is a valid target; the grass tile south is not.
+    let targets = world.examine_targets(&reg);
+    assert!(targets.len() >= 2, "several targets arm the prompt: {targets:?}");
+    assert!(targets.contains(&[17, 4, 0]), "the water tile is a target: {targets:?}");
+    assert!(!targets.contains(&[16, 5, 0]), "the grass tile is not: {targets:?}");
+    let turn0 = world.game_turn;
+    // 'e' arms the prompt: no reply, no turn.
+    let msgs = world.apply_input(&reg, &key_input('e'));
+    assert!(msgs.is_empty(), "arming the prompt replies nothing: {msgs:?}");
+    assert_eq!(world.game_turn, turn0);
+    // South is plain grass — no valid target: the prompt
+    // ends silently (no frame, no message, no turn).
+    let msgs = world.apply_input(&reg, &key_input('j'));
+    assert!(msgs.is_empty(), "an invalid direction is silent: {msgs:?}");
+    assert_eq!(world.game_turn, turn0);
+    // Re-arm and examine east: the water tile (17,4).
+    let msgs = world.apply_input(&reg, &key_input('e'));
+    assert!(msgs.is_empty(), "re-arming replies nothing: {msgs:?}");
+    let msgs = world.apply_input(&reg, &key_input('l'));
+    let frames = ui_frames(&msgs);
+    assert_eq!(frames.len(), 1, "examining publishes one UiFrame: {msgs:?}");
+    assert_eq!(frames[0].mode, UiMode::MapInput);
+    assert!(!has_delta(&msgs), "examining is not a turn");
+    assert_eq!(world.game_turn, turn0);
+    let rows = world.ui_grid().row_strings();
+    assert!(
+        rows.iter().any(|r| r.contains("That is a shallow water.")),
+        "the water tile's generic outcome:\n{}",
+        rows.join("\n")
+    );
 }
 
 #[test]
@@ -1214,11 +1361,15 @@ fn p3_invlet_selects_and_filter_keeps_source_identity() {
 
 #[test]
 fn m1_new_states_parse_for_ui_start() {
-    for name in ["messages", "message-log", "log", "examine", "pickup", "drop", "drop_adjacent"] {
+    for name in ["messages", "message-log", "log", "pickup", "drop", "drop_adjacent"] {
         assert!(UiState::parse(name).is_some(), "ui_start name {name:?} must parse");
     }
     assert_eq!(UiState::parse("messages"), Some(UiState::MessageLog));
-    assert_eq!(UiState::parse("examine"), Some(UiState::Examine));
+    // Lane P5: "examine" no longer names a state (examine is
+    // a MapInput action under D3=A); the extended
+    // description is the new look-side state.
+    assert_eq!(UiState::parse("examine"), None);
+    assert_eq!(UiState::parse("extended_desc"), Some(UiState::ExtendedDesc));
     assert_eq!(UiState::parse("pickup"), Some(UiState::Pickup));
     assert_eq!(UiState::parse("drop"), Some(UiState::Drop));
     // A scene can also START in the pickup menu.
