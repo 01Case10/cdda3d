@@ -1,0 +1,207 @@
+# parity_lab — the pinned parity scene (Lane P0, parity map §5.3).
+#
+# One authored scene whose contents are FULLY listed here; the
+# parity drives (crates/sim/tests/ui_parity_gate.rs and
+# tools/parity-diff) assert against this list and nothing else.
+# If you change anything below, update this header and the two
+# consumers in the same commit — a golden regeneration is a
+# reviewed event (map §5.3), never a silent refresh.
+#
+# Layout (24x24, z0 only): a roofed room in the north-west on a
+# grass field, a shallow-water pond and a dirt patch outdoors.
+#
+#   Room: walls x 2..13 / y 2..10, floor interior x 3..12 /
+#   y 3..9, window (t_window) at (5,2), closed door (t_door_c)
+#   at (8,10) in the south wall.
+#   Outdoors: grass (t_grass) everywhere else, dirt (t_dirt)
+#   patch x 16..18 / y 14..16, shallow water (t_water_sh)
+#   x 17..19 / y 4..5, one tree (t_tree) at (20,8).
+#
+# Furniture (furn layer):
+#   f_table    at (5,4)  — CDDA examine_action "workbench"
+#                          (data/json furniture: f_table carries
+#                          an examine action in 0.I-1)
+#   f_locker   at (10,3) — plain furniture, NO examine action
+#                          in CDDA (the E1/E2 divergence target)
+#   f_bookcase at (11,3) — plain furniture, no examine action
+#   f_crate_c  at (12,3) — CDDA examine_action "locked_object"
+#   f_chair    at (6,4)  — plain furniture beside the table
+#
+# Ground item stacks ([[items]]; the sim's ground model is one
+# stack per tile — top item + count, map §1.3):
+#   (7,8)  hammer   x 1   (tile the pickup drive steps onto)
+#   (6,8)  9mm      x 20
+#   (5,8)  apple    x 2
+#   (4,8)  rock     x 5
+#   (16,8) stick    x 3   (outdoors, east of the door)
+#
+# Carried set ([[carried]], inventory row order = file order;
+# one stack per CDDA category the pinned set covers):
+#   glock_19    x 1   (Guns)
+#   9mm         x 12  (Ammo)
+#   screwdriver x 1   (Tools)
+#   baking_book x 1   (Books)
+#   crackers    x 2   (Comestible)
+#   tshirt      x 1   (Armor / wearable)
+#   backpack    x 1   (Containers)
+#   rock        x 3   (stack with count > 1)
+#
+# Creatures: the player at (8,8,0) (inside the room, on the
+# item row's east end) and one mon_zombie at (18,12,0) outdoors
+# to the south-east. The zombie's position is its SPAWN
+# position: it is a live creature and moves on world turns, so
+# drives must not assert its later position (menu opens are not
+# turns; the standard drives below spend at most a few turns).
+#
+# Standard drives (used identically by ui_parity_gate and
+# tools/parity-diff):
+#   gameplay    — no keys, refresh
+#   inventory   — `i`
+#   crafting    — `&`
+#   look        — walk h h h k k k to (5,5), then `;`, then `k`
+#                 (cursor onto the f_table tile (5,4))
+#   examine     — same walk, then `e`, then `k` (table tile)
+#   pickup      — `h` (step west onto the hammer tile (7,8)),
+#                 then `g`
+#   drop        — `d`
+#   drop_adj    — `D`
+#   message_log — `h`, `g`, Enter (pick the hammer up), `P`
+#   main_menu   — ui_start = "main-menu" (scene variant at build
+#                 time; this file's default start is gameplay)
+name = "parity_lab"
+seed = 1
+time = "noon"
+weather = "clear"
+player = [8, 8, 0]
+environment = true
+emit_outside = true
+
+[z0]
+legend = { "#" = "t_wall", "." = "t_floor", "D" = "t_door_c", "W" = "t_window", "," = "t_grass", "d" = "t_dirt", "~" = "t_water_sh", "Y" = "t_tree", "T" = "f_table", "C" = "f_crate_c", "L" = "f_locker", "B" = "f_bookcase", "H" = "f_chair" }
+map = [
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,###W########,,,,,,,,,,",
+  ",,#..........#,,,,,,,,,,",
+  ",,#..........#,,,~~~,,,,",
+  ",,#..........#,,,~~~,,,,",
+  ",,#..........#,,,,,,,,,,",
+  ",,#..........#,,,,,,,,,,",
+  ",,#..........#,,,,,,Y,,,",
+  ",,#..........#,,,,,,,,,,",
+  ",,######D#####,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,ddd,,,,,",
+  ",,,,,,,,,,,,,,,,ddd,,,,,",
+  ",,,,,,,,,,,,,,,,ddd,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+]
+furn = [
+  "........................",
+  "........................",
+  "........................",
+  "..........LBC...........",
+  ".....TH.................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+  "........................",
+]
+
+[[spawn]]
+type = "player"
+pos = [8, 8, 0]
+hp_frac = 255
+facing = "NONE"
+
+# The one creature: a zombie outdoors, south-east of the room.
+[[spawn]]
+type = "mon_zombie"
+pos = [18, 12, 0]
+hp_frac = 255
+facing = "NONE"
+
+# Ground stacks inside the room, on the player's row (see the
+# header for the full list; west -> east: rock, apple, 9mm,
+# hammer — the player starts east of all four).
+[[items]]
+pos = [4, 8, 0]
+top = "rock"
+count = 5
+
+[[items]]
+pos = [5, 8, 0]
+top = "apple"
+count = 2
+
+[[items]]
+pos = [6, 8, 0]
+top = "9mm"
+count = 20
+
+[[items]]
+pos = [7, 8, 0]
+top = "hammer"
+count = 1
+
+# One outdoor stack, east of the door.
+[[items]]
+pos = [16, 8, 0]
+top = "stick"
+count = 3
+
+# The carried set (see header; file order = inventory order).
+[[carried]]
+type = "glock_19"
+count = 1
+
+[[carried]]
+type = "9mm"
+count = 12
+
+[[carried]]
+type = "screwdriver"
+count = 1
+
+[[carried]]
+type = "baking_book"
+count = 1
+
+[[carried]]
+type = "crackers"
+count = 2
+
+[[carried]]
+type = "tshirt"
+count = 1
+
+[[carried]]
+type = "backpack"
+count = 1
+
+[[carried]]
+type = "rock"
+count = 3
