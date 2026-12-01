@@ -242,6 +242,49 @@ pub fn terrain_fg_image(ts: &Tileset, entry: &TileEntry) -> Option<RgbaImage> {
     Some(img)
 }
 
+/// The image a material's block faces are generated from.
+/// A wall-like entry (the `is_wall_like` set: walls, fences,
+/// benches, conduits — sprites that are SIDE elevations)
+/// whose fg is genuinely see-through — alpha holes in the
+/// cutout band `alpha_flags` recognises, over a substantial
+/// opaque body (a fence: posts and mesh, with the holes and
+/// the sky above the mesh line transparent) — is used
+/// ALONE: the entry's bg is the ground the 2D tile stands
+/// on (t_chainfence's bg is t_pavement), and compositing
+/// over it bakes that ground into every face, fills the
+/// holes, and leaves `analyze_alpha` nothing to classify,
+/// so the material exports opaque and the coarse renderer
+/// draws a solid wall. Every other entry keeps the
+/// fg-over-bg composite: wall-like entries whose fg is
+/// fully opaque are byte-identical either way (alpha-over
+/// with an opaque fg returns the fg verbatim); ground and
+/// floor entries keep the composite because their bg
+/// showing through a sparse fg IS the tile (grass blades
+/// over dirt, gate 5.3); and overlay entries — fg a small
+/// status icon, the object itself in bg, the same
+/// <64-opaque-pixel shape `terrain_fg_image` guards — keep
+/// the composite because their fg alone is not the object.
+pub fn face_entry_image(
+    ts: &Tileset,
+    entry: &TileEntry,
+    wall_like: bool,
+) -> Option<RgbaImage> {
+    if wall_like {
+        let fg = entry
+            .fg
+            .as_ref()
+            .and_then(|r| load_sprite_image(ts, entry, r));
+        if let Some(f) = fg {
+            let a = analyze_alpha(&f);
+            let opaque = f.pixels().filter(|px| px[3] >= 128).count();
+            if opaque >= 64 && a.has_holes && a.transparent_fraction > 0.02 {
+                return Some(f);
+            }
+        }
+    }
+    composite_entry(ts, entry)
+}
+
 /// Composite an entry's fg over its bg (either may be absent).
 pub fn composite_entry(ts: &Tileset, entry: &TileEntry) -> Option<RgbaImage> {
     let bg = entry
@@ -495,8 +538,15 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
             continue;
         }
         let entry = res.entry.unwrap().clone();
+        let wall_like = is_wall_like(id, &entry);
         let sprite = composite_entry(ts, &entry);
-        let (sprite_top, alpha) = match &sprite {
+        // Faces come from the face image (see-through
+        // wall-like fg alone, everything else the composite);
+        // `sprite` stays the composite for colour sampling
+        // (palettes, macros, shores), where the bg is real
+        // content.
+        let face = face_entry_image(ts, &entry, wall_like);
+        let (sprite_top, alpha) = match &face {
             Some(img) => {
                 let t = make_top_face(img, ts, &entry, tile);
                 let a = analyze_alpha(&t);
@@ -507,7 +557,6 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
                 analyze_alpha(&placeholder_image(tile)),
             ),
         };
-        let wall_like = is_wall_like(id, &entry);
         let is_furniture = id.starts_with("f_");
         // Side: wall sides stay the sprite verbatim (its trim band
         // sits at the wall's top and its baseboard at its bottom —
@@ -551,7 +600,7 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
             }
         } else if entry.multitile && !wall_like && !is_furniture {
             match entry.additional_tiles.get("center").and_then(|sub| {
-                composite_entry(ts, sub).map(|img| make_top_face(&img, ts, sub, tile))
+                face_entry_image(ts, sub, wall_like).map(|img| make_top_face(&img, ts, sub, tile))
             }) {
                 Some(t) => {
                     let a = analyze_alpha(&t);
@@ -574,7 +623,7 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
         let mut subtile_layers = BTreeMap::new();
         if entry.multitile {
             for (sub_id, sub) in &entry.additional_tiles {
-                if let Some(img) = composite_entry(ts, sub) {
+                if let Some(img) = face_entry_image(ts, sub, wall_like) {
                     let t = make_top_face(&img, ts, sub, tile);
                     let l = push_layer(&mut layers, t);
                     subtile_layers.insert(sub_id.clone(), l);
