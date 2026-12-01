@@ -630,8 +630,9 @@ impl App {
         // (Joey, 2026-11-30) — the frame template runs on wall-clock
         // time (fx, billboard animation, sky cross-fade), so a
         // publish-gated pacer freezes all of it between turns. The
-        // 16 ms live poll in `about_to_wait` + Fifo present pace
-        // the continuous rate. Non-live fixtures keep
+        // loop in `about_to_wait` + the surface's Fifo present
+        // mode pace the continuous rate at the display's refresh
+        // rate (no fixed cap). Non-live fixtures keep
         // render-on-change.
         let mut pacer = FramePacer::new();
         if live_share.is_some() {
@@ -1223,29 +1224,42 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         // Live session: poll the session's shared slots and
         // dirty the pacer when the sim published anything —
-        // and keep a short wake deadline while a session is
-        // attached, because `ControlFlow::Wait` otherwise
-        // sleeps until the next OS event and a publish that
-        // lands while the loop sleeps would wait for one
-        // (see `poll_live`: the presentation-latency root
-        // cause). With the poll, a sim publish is presented
-        // within one poll interval + one frame. The same wake
-        // drives continuous rendering: a live pacer always
-        // wants a frame (see `App::new`), so each wake also
-        // presents the next time-advanced frame between RPC
-        // updates, at most one per poll interval.
+        // `ControlFlow::Wait` alone would sleep until the next
+        // OS event and a publish that lands while the loop
+        // sleeps would wait for one (see `poll_live`: the
+        // presentation-latency root cause).
+        //
+        // Pacing (Joey, 2026-11-30: no fixed frame-rate cap):
+        // while the window can present, the loop POLLS — every
+        // wake requests the next continuous frame and the
+        // surface's Fifo present mode throttles presentation
+        // to the display's refresh rate (120/144 Hz panels get
+        // their full rate; nothing here imposes 60 Hz). Only a
+        // window that cannot present (minimized / no GPU yet)
+        // falls back to a timed wake, purely so publishes are
+        // still polled with bounded latency; it presents
+        // nothing, so the interval caps nothing.
         if self.poll_live() {
             self.pacer.mark_world_dirty();
         }
+        let presenting = self.live_share.is_some()
+            && self.pacer.should_render()
+            && self
+                .gpu
+                .as_ref()
+                .is_some_and(|g| engine::overlay::renderable(g.size));
         if self.pacer.should_render() {
             if let Some(gpu) = &self.gpu {
                 gpu.window.request_redraw();
             }
         }
         if self.live_share.is_some() {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + LIVE_POLL_INTERVAL,
-            ));
+            match live_wake_delay(presenting) {
+                None => event_loop.set_control_flow(ControlFlow::Poll),
+                Some(delay) => {
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + delay));
+                }
+            }
         }
     }
 
@@ -1458,14 +1472,26 @@ impl ApplicationHandler for App {
     }
 }
 
-/// How often the live window wakes to poll the session's
-/// shared slots while a session is attached (see
-/// `App::poll_live`): the bound on publish -> present
-/// latency for sim-driven changes (movement results, menu
-/// frames) is one interval + one rendered frame. It is also
-/// the cadence of continuous frames between RPC updates, so
-/// the live window presents at up to ~60 fps.
-const LIVE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
+/// Fallback wake interval for a live window that CANNOT
+/// present (minimized / no GPU yet): the bound on publish ->
+/// present latency once it can (see `App::poll_live`). It is
+/// NOT a frame-rate cap — while the window is presenting,
+/// `live_wake_delay` returns `None` and the display's refresh
+/// rate (via the surface's Fifo present mode) is the only
+/// pacing (Joey, 2026-11-30).
+const LIVE_FALLBACK_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
+
+/// The live loop's wake delay after `about_to_wait`: `None`
+/// while presenting (poll immediately; vsync paces the frames
+/// to the display's refresh rate, however high that is), the
+/// fallback interval when the window cannot present.
+fn live_wake_delay(presenting: bool) -> Option<std::time::Duration> {
+    if presenting {
+        None
+    } else {
+        Some(LIVE_FALLBACK_POLL_INTERVAL)
+    }
+}
 
 /// Key-input debug logging (Joey's debug-logging rule):
 /// `CDDA_VOXEL_KEY_DEBUG=1` logs every live-window key
@@ -2231,6 +2257,31 @@ mod app_wiring_tests {
         assert!(
             !fixture.pacer.should_render(),
             "non-live fixture keeps render-on-change pacing"
+        );
+    }
+
+    /// No artificial frame-rate cap on a live window (Joey,
+    /// 2026-11-30): continuous frames must be paced by the
+    /// display, not by a fixed wake interval — the first
+    /// continuous build reused the 16 ms publish poll as its
+    /// cadence, which locked a 120/144 Hz display to ~60 fps.
+    /// While the window can present, the wake delay is NONE
+    /// (the loop polls and the surface's Fifo present mode
+    /// throttles presentation to the refresh rate); a fixed
+    /// delay remains only as the publish-poll fallback for a
+    /// window that cannot present (minimized / no GPU yet),
+    /// where it caps nothing because nothing is presented.
+    #[test]
+    fn live_wake_has_no_frame_rate_cap_while_presenting() {
+        assert_eq!(
+            live_wake_delay(true),
+            None,
+            "presenting: no fixed delay — vsync paces frames to the refresh rate"
+        );
+        assert_eq!(
+            live_wake_delay(false),
+            Some(LIVE_FALLBACK_POLL_INTERVAL),
+            "not presenting: the fallback poll still bounds publish latency"
         );
     }
 

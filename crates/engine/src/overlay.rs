@@ -121,8 +121,8 @@ impl FpsCounter {
 /// updates, because the frame template is fed wall-clock time
 /// (`fx_time`, billboard `time_s`, sky cross-fades) — gating a live
 /// window on publishes alone freezes every animation between turns.
-/// In continuous mode `should_render` is always true; the bin's
-/// 16 ms live poll + the surface's Fifo present mode pace the rate.
+/// In continuous mode `should_render` is always true; the surface's
+/// Fifo present mode paces the rate to the display's refresh rate.
 /// The bin asks `should_render` and calls `rendered` after each
 /// presented frame.
 #[derive(Debug, Clone, Default)]
