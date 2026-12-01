@@ -143,12 +143,17 @@ pub struct CaptureArgs {
     /// pass through the fx shader classes. `None` = no emitters.
     pub transients: Option<crate::frame::TransientScene>,
     /// Phase 9 slice 2 rollout (9.10): enable fine prop
-    /// stamping (`--fine-props`, default OFF). When true and
-    /// `props` is `None`, the frame uses
-    /// `frame::PropScene::fixture` for the snapshot. When
-    /// `props` is `Some`, that scene is used regardless of
-    /// this flag. OFF + no props = the pre-Phase-9 render,
-    /// byte-for-byte.
+    /// stamping (`--fine-props`). When true and `props` is
+    /// `None`, the frame uses `frame::PropScene::fixture`
+    /// for the snapshot. When `props` is `Some`, that scene
+    /// is used regardless of this flag.
+    /// D3-A (2026-12-01, Joey: "Fine props should always be
+    /// on"): for TEXTURED captures the fixture scene seats
+    /// whether or not this flag is set — the flag is a
+    /// no-op there and remains accepted by the CLI. It
+    /// keeps its old meaning only for untextured (palette)
+    /// captures, whose named gate scenes select props
+    /// explicitly through it.
     pub fine_props: bool,
     /// Phase 9 slice 2: an explicit prop scene (models +
     /// placements) to stamp into the raster world pass.

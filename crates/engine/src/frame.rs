@@ -1723,11 +1723,17 @@ fn render_frame_inner(
     // only `--fine-props` set, the snapshot's fixture scene is
     // used. With neither, `effective_props` is `None` and the
     // dispatch below is exactly the pre-Phase-9 one.
-    let fixture_props: Option<PropScene> = if args.props.is_none() && args.fine_props {
-        PropScene::fixture(&args.snapshot)
-    } else {
-        None
-    };
+    // D3-A (2026-12-01, Joey: "Fine props should always be
+    // on"): for a TEXTURED capture the fixture scene seats
+    // unconditionally — `fine_props` survives only as the
+    // opt-in for untextured (palette) captures, where the
+    // named gate scenes depend on the flag's old meaning.
+    let fixture_props: Option<PropScene> =
+        if args.props.is_none() && (args.fine_props || args.textures.is_some()) {
+            PropScene::fixture(&args.snapshot)
+        } else {
+            None
+        };
     let effective_props: Option<&PropScene> = args.props.as_ref().or(fixture_props.as_ref());
     let (meshes, mstats, spec) = match wire_prepared {
         Some(prepared) => prepared,

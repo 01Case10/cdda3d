@@ -619,55 +619,14 @@ pub(crate) fn extend_prop_scene_with_terrain(
             .and_then(|gid| table.get(gid))
             .and_then(|m| m.model.clone())
         {
-            // Direction bits: W=1 (turns 0), N=2 (1),
-            // E=4 (2), S=8 (3).
-            let mut by_mask: std::collections::HashMap<u8, u32> = Default::default();
-            for &(x, y, level) in &fence {
-                let mut mask = 0u8;
-                if fence.contains(&(x - 1, y, level)) {
-                    mask |= 1;
-                }
-                if fence.contains(&(x, y - 1, level)) {
-                    mask |= 2;
-                }
-                if fence.contains(&(x + 1, y, level)) {
-                    mask |= 4;
-                }
-                if fence.contains(&(x, y + 1, level)) {
-                    mask |= 8;
-                }
-                if mask == 0 {
-                    continue;
-                }
-                let id = match by_mask.get(&mask) {
-                    Some(id) => *id,
-                    None => {
-                        let mut composed = materials::PropModelData {
-                            size: half.size,
-                            palette: half.palette.clone(),
-                            voxels: vec![materials::PropModelData::EMPTY; half.voxels.len()],
-                        };
-                        for (bit, turns) in [(1u8, 0u8), (2, 1), (4, 2), (8, 3)] {
-                            if mask & bit != 0 {
-                                composed.union_from(&half.rotated(turns));
-                            }
-                        }
-                        let id = next_id;
-                        next_id += 1;
-                        out.models.push((id, composed));
-                        by_mask.insert(mask, id);
-                        id
-                    }
-                };
-                out.placements.push(FurniturePlacement {
-                    x,
-                    y,
-                    level: level as u32,
-                    furn_id: id,
-                    quarter_turns: 0,
-                });
-                suppress.push((x, y, level));
-            }
+            compose_fence_models(
+                &half,
+                &fence,
+                &mut next_id,
+                &mut out.models,
+                &mut out.placements,
+                &mut suppress,
+            );
         }
     }
     // Suppression replaces the tile with the ground slab:
@@ -679,6 +638,196 @@ pub(crate) fn extend_prop_scene_with_terrain(
         for b in 0..per {
             let block = if b == 0 {
                 ground
+            } else {
+                mesher::block::Block::AIR
+            };
+            map.set_global_block(x, y, level * per + b, block);
+        }
+    }
+    Ok(out)
+}
+
+/// Compose the fine models for one fence material's tiles
+/// from its half model: each tile's connection mask over
+/// the tile set decides which rotated halves union into
+/// its model, so a composed panel meets its neighbours on
+/// every connected side. Direction bits: W=1 (turns 0),
+/// N=2 (1), E=4 (2), S=8 (3) — one
+/// [`PropModelData::rotated`] turn maps the unrotated
+/// (west-running) half onto each direction. Isolated
+/// tiles (mask 0) are skipped: no placement, no
+/// suppression — a lone fence tile keeps its coarse
+/// block. Composed models are shared per mask within the
+/// call. Appends to `out_models` / `out_placements` /
+/// `suppress`, allocating model ids from `next_id`.
+fn compose_fence_models(
+    half: &materials::PropModelData,
+    tiles: &std::collections::BTreeSet<(i32, i32, i32)>,
+    next_id: &mut u32,
+    out_models: &mut Vec<(u32, materials::PropModelData)>,
+    out_placements: &mut Vec<FurniturePlacement>,
+    suppress: &mut Vec<(i32, i32, i32)>,
+) {
+    let mut by_mask: std::collections::HashMap<u8, u32> = Default::default();
+    for &(x, y, level) in tiles {
+        let mut mask = 0u8;
+        if tiles.contains(&(x - 1, y, level)) {
+            mask |= 1;
+        }
+        if tiles.contains(&(x, y - 1, level)) {
+            mask |= 2;
+        }
+        if tiles.contains(&(x + 1, y, level)) {
+            mask |= 4;
+        }
+        if tiles.contains(&(x, y + 1, level)) {
+            mask |= 8;
+        }
+        if mask == 0 {
+            continue;
+        }
+        let id = match by_mask.get(&mask) {
+            Some(id) => *id,
+            None => {
+                let mut composed = materials::PropModelData {
+                    size: half.size,
+                    palette: half.palette.clone(),
+                    voxels: vec![materials::PropModelData::EMPTY; half.voxels.len()],
+                };
+                for (bit, turns) in [(1u8, 0u8), (2, 1), (4, 2), (8, 3)] {
+                    if mask & bit != 0 {
+                        composed.union_from(&half.rotated(turns));
+                    }
+                }
+                let id = *next_id;
+                *next_id += 1;
+                out_models.push((id, composed));
+                by_mask.insert(mask, id);
+                id
+            }
+        };
+        out_placements.push(FurniturePlacement {
+            x,
+            y,
+            level: level as u32,
+            furn_id: id,
+            quarter_turns: 0,
+        });
+        suppress.push((x, y, level));
+    }
+}
+
+/// The wire world's form of
+/// [`extend_prop_scene_with_terrain`] (D3-A: fine props
+/// always on): fence terrain in a wire map seats as fine
+/// models composed by connection mask, exactly as the
+/// fixture path seats `TILE_FENCE`. A tile is a fence
+/// tile when any block in its level column resolves
+/// (wire terrain id -> def string id -> material) to a
+/// material whose recorded model kind is
+/// [`materials::ModelKind::Fence`] with a model — the
+/// voxelizer builds those models as halves for this
+/// composition (`terrain_chainfence` /
+/// `terrain_fence_panel`). Each fence material composes
+/// from its OWN half. Suppression replaces the tile's
+/// column with the scene's own grass block (copied
+/// verbatim, the wire tree seating's rule) under the
+/// model; a world with no grass block — or no material
+/// id map — keeps its coarse fences rather than
+/// fabricating ground. Before this, the wire prepares
+/// never seated fence models at all: wire fences
+/// rendered as coarse blocks while the fixture path
+/// showed the lattice.
+pub(crate) fn extend_prop_scene_with_wire_terrain(
+    map: &mut mesher::chunk::ChunkMap,
+    wire: &crate::wire::WireScene,
+    textures_dir: &Path,
+    scale: mesher::scale::WorldScale,
+    props: &crate::frame::PropScene,
+) -> Result<crate::frame::PropScene, String> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let Some(ids) = &wire.material_ids else {
+        return Ok(props.clone());
+    };
+    let table =
+        materials::MaterialTable::load_cached(textures_dir).map_err(|e| format!("materials: {e}"))?;
+    let per = scale.blocks_per_z_level as i32;
+    let mut groups: BTreeMap<String, BTreeSet<(i32, i32, i32)>> = BTreeMap::new();
+    for (coord, chunk) in &map.chunks {
+        for level in 0..chunk.levels as i32 {
+            for b in 0..per {
+                let bz = level * per + b;
+                for ly in 0..mesher::chunk::CHUNK_H as i32 {
+                    for lx in 0..mesher::chunk::CHUNK_W as i32 {
+                        let id = chunk.grid.get(lx, ly, bz).id;
+                        let Some(name) = ids.get(&id) else { continue };
+                        let Some(mat) = table.get(name) else { continue };
+                        if matches!(mat.model_kind, materials::ModelKind::Fence)
+                            && mat.model.is_some()
+                        {
+                            let x = coord[0] * mesher::chunk::CHUNK_W as i32 + lx;
+                            let y = coord[1] * mesher::chunk::CHUNK_H as i32 + ly;
+                            groups.entry(name.clone()).or_default().insert((x, y, level));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if groups.is_empty() {
+        return Ok(props.clone());
+    }
+    // The scene's own grass block, copied verbatim (the
+    // same search `stamp_wire_trees_into` performs).
+    let grass_block = ids
+        .iter()
+        .find(|(_, s)| s.as_str() == "t_grass")
+        .map(|(id, _)| *id)
+        .and_then(|grass_id| {
+            for chunk in map.chunks.values() {
+                let size = chunk.grid.size;
+                for bz in 0..size[2] as i32 {
+                    for by in 0..size[1] as i32 {
+                        for bx in 0..size[0] as i32 {
+                            let b = chunk.grid.get(bx, by, bz);
+                            if b.id == grass_id && !b.is_air() {
+                                return Some(b);
+                            }
+                        }
+                    }
+                }
+            }
+            None
+        });
+    let Some(grass_block) = grass_block else {
+        return Ok(props.clone());
+    };
+    let mut out = props.clone();
+    let mut next_id = props
+        .models
+        .iter()
+        .map(|(id, _)| *id)
+        .max()
+        .map_or(0, |m| m + 1);
+    let mut suppress: Vec<(i32, i32, i32)> = Vec::new();
+    for (name, tiles) in &groups {
+        let half = table
+            .get(name)
+            .and_then(|m| m.model.clone())
+            .expect("fence group resolved to a model above");
+        compose_fence_models(
+            &half,
+            tiles,
+            &mut next_id,
+            &mut out.models,
+            &mut out.placements,
+            &mut suppress,
+        );
+    }
+    for (x, y, level) in suppress {
+        for b in 0..per {
+            let block = if b == 0 {
+                grass_block
             } else {
                 mesher::block::Block::AIR
             };
@@ -1463,7 +1612,11 @@ pub fn prepare_raster_house_lit_vp(
 /// from the snapshot's TREE-flagged terrain), the trees
 /// stamp into the same fine layer on their tiles' floor
 /// slab — since the fill rule (2026-11-30) the surrounding
-/// ground presents its surface at the slab top. Other
+/// ground presents its surface at the slab top. Fence-kind
+/// terrain (the table's `ModelKind::Fence` materials)
+/// composes by connection mask into the same fine layer
+/// when textures are seated
+/// ([`extend_prop_scene_with_wire_terrain`], D3-A). Other
 /// terrain keeps its coarse fill (standing full-height,
 /// ground slab-only)
 /// — a general wire terrain-model seating for walls/doors
@@ -1491,7 +1644,18 @@ pub fn prepare_raster_wire(
     };
     // Fine seating dispatch: the props arms run when the
     // scene carries furniture props, tree models, or both.
-    if wire.props.is_none() && wire.trees.is_none() {
+    // D3-A (2026-12-01): a TEXTURED wire world always
+    // takes the props route, even when the snapshot
+    // derived no furniture/tree scenes — fence-kind
+    // terrain seats there (extend_prop_scene_with_wire_
+    // terrain), and `prop_scene_for_wire` returns None
+    // for furniture-free snapshots, so keying the route
+    // on props/trees alone left fence-only worlds (and
+    // any furniture-free view) on the coarse arm with
+    // their fences unseated. The no-props arms below
+    // survive for UNTEXURED wire worlds only (the
+    // palette/gate posture: no table, no models exist).
+    if tex_ids.is_none() && wire.props.is_none() && wire.trees.is_none() {
         // No-props arms: the full textured spec (shore +
         // blend assignments over the filtered map).
         let mut spec_opt = None;
@@ -1553,32 +1717,48 @@ pub fn prepare_raster_wire(
         models: Vec::new(),
         placements: Vec::new(),
     };
-    let props = wire.props.as_ref().unwrap_or(&empty_props);
-    let color_scene = wire_color_scene(wire.props.as_ref(), wire.trees.as_ref());
+    // D3-A fence seating: with textures seated, the wire
+    // map's fence-kind terrain composes into fine models
+    // (extend_prop_scene_with_wire_terrain) BEFORE the
+    // colour scene and texture stamping, so the
+    // suppressed tiles dress as ground and the fence
+    // placements flow through the same stamping (and, in
+    // the lit arm, the same slab kept-filter) as the
+    // furniture placements. Untextured wire worlds have
+    // no table and therefore no models to seat.
+    let extended_props;
+    let props = match tex_ids {
+        Some((dir, _)) => {
+            extended_props = extend_prop_scene_with_wire_terrain(
+                &mut filtered,
+                wire,
+                dir,
+                scale,
+                wire.props.as_ref().unwrap_or(&empty_props),
+            )?;
+            &extended_props
+        }
+        None => wire.props.as_ref().unwrap_or(&empty_props),
+    };
+    let color_scene = wire_color_scene(Some(props), wire.trees.as_ref());
     // Lane V: with textures seated, the vehicle scene's
     // vpart materials join the base spec (merged id map +
-    // state assignments, the wire_textured_spec shape) and
-    // the resolved materials stamp the car below.
+    // state assignments) and the resolved materials stamp
+    // the car below. The spec is `wire_textured_spec` —
+    // the same builder the no-props arm uses — so the
+    // props route also carries the shore + blend
+    // assignments (D3-A made textured wire worlds always
+    // take this route; the assignments must not be lost
+    // with the old arm).
     let mut veh_mats = VehicleMaterials::default();
+    let mut shore_assignments: Vec<crate::shore::ShoreAssignment> = Vec::new();
+    let mut blend_assignments: Vec<crate::blend::BlendAssignment> = Vec::new();
     let mut spec_opt = match tex_ids {
         Some((dir, ids)) => {
-            let table =
-                materials::MaterialTable::load_cached(dir).map_err(|e| format!("materials: {e}"))?;
-            if let Some(v) = vehicles {
-                veh_mats = vehicle_materials(v, &table);
-            }
-            let mut merged_map = ids.clone();
-            merged_map.extend(veh_mats.id_map.iter().map(|(k, v)| (*k, v.clone())));
-            let (spec, _stats) = textures::build_texture_spec_all(
-                &table,
-                dir,
-                &merged_map,
-                &[],
-                &[],
-                &[],
-                &veh_mats.state_assignments,
-                true,
-            )?;
+            let (spec, shore, blend, vm) = wire_textured_spec(dir, &filtered, ids, vehicles)?;
+            shore_assignments = shore;
+            blend_assignments = blend;
+            veh_mats = vm;
             Some(spec)
         }
         None => None,
@@ -1601,6 +1781,8 @@ pub fn prepare_raster_wire(
         }
         if let Some(spec) = &spec_opt {
             stamp_tex_layers(&mut filtered, spec);
+            stamp_shore_tops(&mut filtered, spec, &shore_assignments);
+            stamp_blend_tops(&mut filtered, spec, &blend_assignments);
         }
     } else if let Some(v) = vehicles {
         stamp_vehicles(&mut filtered, v);
@@ -1996,3 +2178,348 @@ pub fn apply_visibility_mask(map: &mut mesher::chunk::ChunkMap, lit: &crate::fra
         chunk.dirty = true;
     }
 }
+
+#[cfg(test)]
+mod fence_composition_gate {
+    //! P0b/P2 regression gate (plan brick-face-fence-gap):
+    //! for every connection mask, the fence model composed
+    //! by `compose_fence_models` (through BOTH seating
+    //! paths — the fixture `extend_prop_scene_with_terrain`
+    //! and the wire `extend_prop_scene_with_wire_terrain`)
+    //! is continuous across the tile's connected edges: no
+    //! bare span on a connected side, and a full-height
+    //! post at the shared edge. This is the property the
+    //! plan's H1/H2/H3 hypotheses denied; the diagnosis
+    //! (2026-12-01) proved it holds for the shipped
+    //! t_chainfence half, and this gate pins it against a
+    //! hermetic half with the same shape (posts at both
+    //! ends of a 17-wide span, mesh between, top rail).
+    //!
+    //! Half-model geometry the assertions key on (the
+    //! unrotated half runs west): panel planes z in
+    //! {15, 16}; posts at x in {0, 1, 15, 16} (full
+    //! height); mesh x in 2..=14, rows 2..=24; rails at
+    //! rows 25..=26. Rotated halves map per
+    //! `PropModelData::rotated`: E -> panel z in {15, 16},
+    //! span x 15..=31, edge x in {30, 31}; N -> panel x in
+    //! {15, 16}, span z 0..=16, edge z in {0, 1}; S ->
+    //! panel x in {15, 16}, span z 15..=31, edge z in
+    //! {30, 31}.
+
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    /// The fence yard: (tile, connected directions).
+    /// Directions: 'W' | 'N' | 'E' | 'S'. The isolated
+    /// tile (60, 2) expects NO placement.
+    fn yard() -> Vec<((i32, i32), &'static str)> {
+        vec![
+            // E-W straight run.
+            ((2, 2), "E"),
+            ((3, 2), "WE"),
+            ((4, 2), "W"),
+            // N-S straight run.
+            ((10, 2), "S"),
+            ((10, 3), "NS"),
+            ((10, 4), "N"),
+            // L corner.
+            ((20, 2), "E"),
+            ((21, 2), "WS"),
+            ((21, 3), "N"),
+            // T junction (bar E-W, stem south).
+            ((30, 3), "E"),
+            ((31, 3), "WES"),
+            ((32, 3), "W"),
+            ((31, 4), "N"),
+            // Cross.
+            ((39, 3), "E"),
+            ((40, 3), "WENS"),
+            ((41, 3), "W"),
+            ((40, 2), "S"),
+            ((40, 4), "N"),
+            // Two-cell stub.
+            ((50, 2), "E"),
+            ((51, 2), "W"),
+            // Isolated: no connections, no placement.
+            ((60, 2), ""),
+        ]
+    }
+
+    /// Hex voxels for the hermetic half (see module docs
+    /// for the shape). Index order: ((y * d + z) * w + x).
+    fn half_voxels_hex() -> String {
+        let (w, h, d) = (32usize, 28usize, 32usize);
+        let mut cells = vec![u16::MAX; w * h * d];
+        let mut set = |x: usize, y: usize, z: usize| {
+            cells[(y * d + z) * w + x] = 0;
+        };
+        for y in 0..h {
+            for x in [0usize, 1, 15, 16] {
+                for z in [15usize, 16] {
+                    set(x, y, z); // posts, full height
+                }
+            }
+        }
+        for y in 2..=24usize {
+            for x in 2..=14usize {
+                if (x + y) % 2 == 0 {
+                    for z in [15usize, 16] {
+                        set(x, y, z); // mesh (checker)
+                    }
+                }
+            }
+        }
+        for y in [25usize, 26] {
+            for x in 0..=16usize {
+                for z in [15usize, 16] {
+                    set(x, y, z); // top rail
+                }
+            }
+        }
+        cells.iter().map(|c| format!("{c:04x}")).collect()
+    }
+
+    fn fixture_table() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "engine_fence_gate_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("blocks.json"),
+            r#"{"format":"png-layers","tile_size":32,"layer_count":3}"#,
+        )
+        .unwrap();
+        let mat = |id: &str, mi: usize| {
+            format!(
+                r#"{{"id":"{id}","resolved_id":"{id}","resolution":"exact","material_index":{mi},"top_layer":0,"side_layer":1,"bottom_layer":2,"height_voxels":1,"transparency":"opaque","cutout":false,"transparent":false,"tint":[255,255,255],"sub_model":null,"multitile":false,"subtile_layers":{{}}}}"#
+            )
+        };
+        let json = format!(
+            r#"{{"version":2,"materials":[{},{}],"macros":[],"models":[{{"material_index":1,"kind":"fence","size":[32,28,32],"palette":[[158,164,166]],"voxels":"{}"}}]}}"#,
+            mat("t_grass", 0),
+            mat("t_chainfence", 1),
+            half_voxels_hex(),
+        );
+        std::fs::write(dir.join("materials.json"), json).unwrap();
+        dir
+    }
+
+    /// Assert one connected direction of a composed
+    /// model: no bare span along the panel, full-height
+    /// post at the shared edge.
+    fn assert_direction(
+        model: &materials::PropModelData,
+        dir: char,
+        tile: (i32, i32),
+        failures: &mut Vec<String>,
+    ) {
+        // (column range along the run axis, edge strip,
+        // probe mapping column/row/plane-offset -> (x,y,z))
+        let (cols, strip): (Vec<u32>, Vec<u32>) = match dir {
+            'W' => ((0..=16).collect(), vec![0, 1]),
+            'E' => ((15..=31).collect(), vec![30, 31]),
+            'N' => ((0..=16).collect(), vec![0, 1]),
+            'S' => ((15..=31).collect(), vec![30, 31]),
+            _ => unreachable!(),
+        };
+        let probe = |col: u32, y: u32, off: u32| -> (u32, u32, u32) {
+            match dir {
+                'W' | 'E' => (col, y, 15 + off),
+                _ => (15 + off, y, col),
+            }
+        };
+        for &col in &cols {
+            let any = (2..=24u32).any(|y| {
+                (0..2u32).any(|off| {
+                    let (x, yy, z) = probe(col, y, off);
+                    model.get(x, yy, z).is_some()
+                })
+            });
+            if !any {
+                failures.push(format!(
+                    "tile {tile:?} dir {dir}: bare span at column {col} (no mesh-band solid)"
+                ));
+            }
+        }
+        for y in 0..28u32 {
+            let any = strip.iter().any(|&col| {
+                (0..2u32).any(|off| {
+                    let (x, yy, z) = probe(col, y, off);
+                    model.get(x, yy, z).is_some()
+                })
+            });
+            if !any {
+                failures.push(format!(
+                    "tile {tile:?} dir {dir}: shared-edge post missing at row {y}"
+                ));
+            }
+        }
+    }
+
+    fn check_scene(
+        scene: &crate::frame::PropScene,
+        path: &str,
+        failures: &mut Vec<String>,
+    ) -> BTreeMap<(i32, i32), materials::PropModelData> {
+        let models: BTreeMap<u32, &materials::PropModelData> =
+            scene.models.iter().map(|(id, m)| (*id, m)).collect();
+        let mut by_tile: BTreeMap<(i32, i32), materials::PropModelData> = BTreeMap::new();
+        for ((x, y), dirs) in yard() {
+            let placement = scene
+                .placements
+                .iter()
+                .find(|p| p.x == x && p.y == y);
+            if dirs.is_empty() {
+                if placement.is_some() {
+                    failures.push(format!(
+                        "{path}: isolated tile ({x}, {y}) got a placement (must keep its coarse block)"
+                    ));
+                }
+                continue;
+            }
+            let Some(p) = placement else {
+                failures.push(format!(
+                    "{path}: connected tile ({x}, {y}) has no fence placement"
+                ));
+                continue;
+            };
+            let model = models[&p.furn_id].clone();
+            for dir in dirs.chars() {
+                assert_direction(&model, dir, (x, y), failures);
+            }
+            by_tile.insert((x, y), model);
+        }
+        by_tile
+    }
+
+    #[test]
+    fn fence_compositions_are_continuous_across_connected_edges() {
+        let dir = fixture_table();
+        let scale = mesher::scale::WorldScale::default();
+        let empty = crate::frame::PropScene {
+            models: Vec::new(),
+            placements: Vec::new(),
+        };
+        let mut failures: Vec<String> = Vec::new();
+
+        // Fixture path: TILE_FENCE / TILE_GROUND fake ids.
+        let mut map = mesher::chunk::ChunkMap::new(scale);
+        for cx in 0..6 {
+            map.add_chunk([cx, 0], 1);
+        }
+        for ((x, y), _) in yard() {
+            map.set_global_block(
+                x,
+                y,
+                0,
+                mesher::block::block_for_tile(mesher::block::TILE_FENCE),
+            );
+        }
+        for x in 0..64 {
+            for y in 0..8 {
+                if map.block_at(x, y, 0).is_air() {
+                    map.set_global_block(
+                        x,
+                        y,
+                        0,
+                        mesher::block::block_for_tile(mesher::block::TILE_GROUND),
+                    );
+                }
+            }
+        }
+        let fixture_scene =
+            extend_prop_scene_with_terrain(&mut map, &dir, scale, &empty)
+                .expect("fixture extend");
+        let fixture_models = check_scene(&fixture_scene, "fixture", &mut failures);
+        for ((x, y), dirs) in yard() {
+            let want = if dirs.is_empty() {
+                mesher::block::block_for_tile(mesher::block::TILE_FENCE).id
+            } else {
+                mesher::block::block_for_tile(mesher::block::TILE_GROUND).id
+            };
+            assert_eq!(
+                map.block_at(x, y, 0).id, want,
+                "fixture suppression at ({x}, {y})"
+            );
+        }
+
+        // Wire path: wire ids 1000 = t_grass, 1001 =
+        // t_chainfence, resolved through material_ids.
+        let grass = mesher::block::Block {
+            id: 1000,
+            ..mesher::block::block_for_tile(mesher::block::TILE_GROUND)
+        };
+        let fence = mesher::block::Block {
+            id: 1001,
+            ..grass
+        };
+        let build_wire_map = || {
+            let mut m = mesher::chunk::ChunkMap::new(scale);
+            for cx in 0..6 {
+                m.add_chunk([cx, 0], 1);
+            }
+            for x in 0..64 {
+                for y in 0..8 {
+                    m.set_global_block(x, y, 0, grass);
+                }
+            }
+            for ((x, y), _) in yard() {
+                m.set_global_block(x, y, 0, fence);
+            }
+            m
+        };
+        let wire = crate::wire::WireScene {
+            map: std::sync::Arc::new(build_wire_map()),
+            min_game_z: 0,
+            props: Some(empty.clone()),
+            environment: None,
+            lighting: None,
+            material_ids: Some(
+                [(1000u32, "t_grass".to_string()), (1001, "t_chainfence".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+            entities: Vec::new(),
+            trees: None,
+            vehicles: None,
+        };
+        let mut wmap2 = build_wire_map();
+        let wire_scene =
+            extend_prop_scene_with_wire_terrain(&mut wmap2, &wire, &dir, scale, &empty)
+                .expect("wire extend");
+        let wire_models = check_scene(&wire_scene, "wire", &mut failures);
+        for ((x, y), dirs) in yard() {
+            let want = if dirs.is_empty() { 1001 } else { 1000 };
+            assert_eq!(
+                wmap2.block_at(x, y, 0).id, want,
+                "wire suppression at ({x}, {y})"
+            );
+        }
+
+        // Both paths compose the SAME models per tile.
+        assert_eq!(
+            fixture_models.len(),
+            wire_models.len(),
+            "fixture/wire placement counts differ"
+        );
+        for (tile, m) in &fixture_models {
+            let w = &wire_models[tile];
+            assert!(
+                m.size == w.size && m.voxels == w.voxels && m.palette == w.palette,
+                "tile {tile:?}: fixture and wire compositions differ"
+            );
+        }
+
+        assert!(
+            failures.is_empty(),
+            "fence continuity failures ({}):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+

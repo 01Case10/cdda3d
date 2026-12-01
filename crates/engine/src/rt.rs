@@ -956,8 +956,10 @@ fn build_rt_scene(
     // `--fine-props` set, the snapshot's fixture scene is used
     // (the same rule as the raster dispatch in frame.rs). With
     // neither, the coarse-only path below runs untouched.
+    // D3-A (2026-12-01): textured captures seat the fixture
+    // scene unconditionally, the same rule as frame.rs.
     let fixture_props: Option<crate::frame::PropScene> =
-        if args.props.is_none() && args.fine_props {
+        if args.props.is_none() && (args.fine_props || args.textures.is_some()) {
             crate::frame::PropScene::fixture(&args.snapshot)
         } else {
             None
@@ -973,7 +975,16 @@ fn build_rt_scene(
         // The wire props path also seats the scene's tree
         // models (WireScene::trees), so a wire world with
         // trees but no furniture props takes it too.
-        if wire.props.is_some() || wire.trees.is_some() {
+        // D3-A (2026-12-01): a TEXTURED wire world always
+        // takes the props route — `prop_scene_for_wire`
+        // returns None for furniture-free snapshots, so a
+        // fence-only world otherwise fell to the coarse
+        // builder and its fences never seated (the raster
+        // twin is prepare_raster_wire's dispatch).
+        if wire.props.is_some()
+            || wire.trees.is_some()
+            || (args.textures.is_some() && wire.material_ids.is_some())
+        {
             return build_rt_scene_wire_props(device, queue, args, wire);
         }
     }
@@ -1474,6 +1485,31 @@ fn build_rt_scene_wire_props(
     let levels = capture_visible_levels(args.cutaway_z);
     let scale = mesher::scale::WorldScale::default();
     let mut filtered = world::filtered_map(&wire.map, wire.min_game_z, &levels);
+    let empty_props = crate::frame::PropScene {
+        models: Vec::new(),
+        placements: Vec::new(),
+    };
+    // D3-A fence seating (the raster wire path's twin):
+    // with textures seated, fence-kind terrain composes
+    // into fine models BEFORE the visibility mask, so the
+    // fence placements take the same slab kept-filter as
+    // the furniture placements below — previously the
+    // wire paths never seated fence models at all.
+    let extended_props;
+    let props: &crate::frame::PropScene = match (&args.textures, &wire.material_ids) {
+        (Some(dir), Some(_)) => {
+            extended_props = crate::scene_prep::extend_prop_scene_with_wire_terrain(
+                &mut filtered,
+                wire,
+                dir,
+                scale,
+                wire.props.as_ref().unwrap_or(&empty_props),
+            )
+            .map_err(CaptureError::Device)?;
+            &extended_props
+        }
+        _ => wire.props.as_ref().unwrap_or(&empty_props),
+    };
     // Lane V: the wire scene's own vehicles, stamped with
     // their per-vpart material ids when textures are seated
     // (the materials join the texture spec below).
@@ -1489,13 +1525,7 @@ fn build_rt_scene_wire_props(
     if let Some(v) = eff_vehicles {
         crate::scene_prep::stamp_vehicles_mapped(&mut filtered, v, veh_mats.as_ref());
     }
-    let empty_props = crate::frame::PropScene {
-        models: Vec::new(),
-        placements: Vec::new(),
-    };
-    let props: &crate::frame::PropScene = wire.props.as_ref().unwrap_or(&empty_props);
-    let color_scene =
-        crate::scene_prep::wire_color_scene(wire.props.as_ref(), wire.trees.as_ref());
+    let color_scene = crate::scene_prep::wire_color_scene(Some(props), wire.trees.as_ref());
     let kept: Vec<crate::snapshot_world::FurniturePlacement>;
     let placements: &[crate::snapshot_world::FurniturePlacement] = match &args.lighting {
         Some(lit) => {
