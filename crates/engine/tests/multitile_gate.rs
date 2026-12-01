@@ -154,11 +154,26 @@ fn gate_2d_2_real_ultica_wall_variants_differ_from_base() {
         assert_eq!(v[3], 1, "variant {} present", a.virtual_id);
         assert_eq!(v[0], base[0], "top layer never varies (mask {})", a.mask);
         assert_eq!(v[2], base[2], "bottom layer never varies (mask {})", a.mask);
-        let want_global = wall.side_layer_for_mask(a.mask);
+        // Re-derived for the brick-face plan (2026-12-01,
+        // D1-A/D2-A): a variant entry's side slot holds the
+        // mask's X-FACE layer under per-face depiction
+        // selection (`side_layers_for_mask(mask).0`) — for
+        // corner/tee masks that is the material's facade,
+        // not the per-cell subtile layer this assertion
+        // originally expected (`side_layer_for_mask`). The
+        // old expectation passed vacuously against the
+        // pre-2026-12-01 run1 table, where t_wall's corner
+        // and facade layers happened to have identical
+        // bytes; the regenerated table's differ, exposing
+        // the stale expectation (it fails identically at
+        // the P1 commit against the new table). The full
+        // axis split is pinned by the textures.rs unit
+        // tests and the brickface_gate renders.
+        let want_global = wall.side_layers_for_mask(a.mask).0;
         assert_eq!(
             spec.layers[v[1] as usize],
             layer_bytes(want_global),
-            "mask {} must select the voxelizer's layer {want_global} for its subtile",
+            "mask {} must select the voxelizer's layer {want_global} for its x faces",
             a.mask
         );
         if want_global != wall.side_layer {
