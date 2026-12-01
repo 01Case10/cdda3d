@@ -27,8 +27,9 @@
 #   f_crate_c  at (12,3) — CDDA examine_action "locked_object"
 #   f_chair    at (6,4)  — plain furniture beside the table
 #
-# Ground item stacks ([[items]]; the sim's ground model is one
-# stack per tile — top item + count, map §1.3):
+# Ground item stacks ([[items]]; since Parity P3 / D4=A the
+# ground model is a per-tile LIST of stacks — this scene
+# authors one stack per tile, which loads identically):
 #   (7,8)  hammer   x 1   (tile the pickup drive steps onto)
 #   (6,8)  9mm      x 20
 #   (5,8)  apple    x 2

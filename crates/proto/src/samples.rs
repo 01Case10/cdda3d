@@ -281,6 +281,7 @@ pub fn sample_house_block() -> SubmapBlockT {
         // reads as absent (= derive frac from lit/seen, tint white).
         light_frac: None,
         light_tint: None,
+        item_stacks: None,
     }
 }
 
@@ -514,6 +515,7 @@ fn roofed_house_block(z: i32, explicit_roof: bool) -> SubmapBlockT {
         // Phase 11 S3 frac/tint likewise absent in these fixtures.
         light_frac: None,
         light_tint: None,
+        item_stacks: None,
     }
 }
 
@@ -627,6 +629,7 @@ fn terrain_block(z: i32, terrain: Vec<u32>) -> SubmapBlockT {
         outside: None,
         light_frac: None,
         light_tint: None,
+        item_stacks: None,
     }
 }
 
@@ -692,6 +695,7 @@ pub fn sample_delta() -> DeltaT {
             light_tint_r: 255,
             light_tint_g: 255,
             light_tint_b: 255,
+            items: None,
         }]),
         entity_updates: Some(vec![sample_entity()]),
         entity_removed: Some(vec![99]),

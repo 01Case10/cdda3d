@@ -1254,6 +1254,17 @@ impl UiState {
     pub fn is_selector(&self) -> bool {
         matches!(self, UiState::Pickup | UiState::Drop | UiState::DropAdjacent)
     }
+
+    /// Parity P3: the inventory-selector family — the four
+    /// states sharing CDDA's `inventory_selector` window
+    /// shape (inset window, category grouping, `/` filter,
+    /// invlets): Inventory plus the three M1 selectors.
+    pub fn is_selector_family(&self) -> bool {
+        matches!(
+            self,
+            UiState::Inventory | UiState::Pickup | UiState::Drop | UiState::DropAdjacent
+        )
+    }
 }
 
 /// Where the UI store lives. In-process gates use memory; the
@@ -1263,6 +1274,21 @@ impl UiState {
 pub enum StoreKind {
     Memory,
     File(PathBuf),
+}
+
+/// One item stack's display data for the inventory-family
+/// windows (Parity P3): the stack's name and unit count, the
+/// def's per-unit weight / volume / longest length from the
+/// P1 item summary (0 when the def carries none), and its
+/// CDDA category id (`Def::item_category_id`).
+#[derive(Debug, Clone, Default)]
+pub struct UiItemRow {
+    pub name: String,
+    pub count: u16,
+    pub weight_g: u64,
+    pub volume_ml: u64,
+    pub length_mm: u64,
+    pub category: String,
 }
 
 /// Everything the renderer needs from the world, as plain data
@@ -1298,12 +1324,24 @@ pub struct UiView {
     /// read in the LookAround state).
     pub look_lines: Vec<String>,
     /// Item stacks on the player's own tile as (display name,
-    /// count) — the Pickup selector's rows (Lane M1). The
-    /// sim's ground model is the wire's lossy pile (top item
-    /// + count), so this holds at most one stack; the menu
-    /// lists it honestly rather than inventing a per-item
-    /// ground list (missing-menus plan §4, Lane M1.3).
+    /// count) — the Pickup selector's plain rows (Lane M1).
+    /// Since Parity P3 (decision D4=A) the ground model is a
+    /// per-tile list of stacks, so this holds EVERY stack on
+    /// the tile, in pile order (last = top); the pre-P3
+    /// one-stack honesty note is retired with the lossy model
+    /// it described.
     pub ground_items: Vec<(String, u16)>,
+    /// Parity P3: rich rows parallel to `ground_items` (same
+    /// order) — per-unit weight/volume/length + category id,
+    /// for the Pickup window's columns and grouping.
+    pub ground_rows: Vec<UiItemRow>,
+    /// Parity P3: rich rows parallel to `carried` (same
+    /// order) — the Inventory / Drop windows' data.
+    pub carried_rows: Vec<UiItemRow>,
+    /// Parity P3: the item-category table as (id, display
+    /// name, sort_rank) — CDDA's grouping order for the
+    /// inventory-family windows (ascending sort_rank).
+    pub item_categories: Vec<(String, String, i32)>,
     /// Examine tile description lines (world-built for the
     /// examined tile; only read in the Examine state).
     pub examine_lines: Vec<String>,
@@ -1342,8 +1380,8 @@ pub struct UiView {
     /// otherwise). `craft_have` counts item stacks by item
     /// string id over the player's carried items plus ground
     /// piles within the crafting radius (CDDA's
-    /// `PICKUP_RANGE` = 6, square, same level — the ground
-    /// model is the sim's per-tile top stack; see
+    /// `PICKUP_RANGE` = 6, square, same level — since Parity
+    /// P3 every stack on each tile counts; see
     /// `World::ui_view`).
     pub craft_have: HashMap<String, u32>,
     /// Parity P4: best available level per tool quality id,
@@ -1370,8 +1408,11 @@ pub struct Layout {
     /// First sidebar column (gameplay): the first cell column
     /// fully right of the terrain rect.
     pub sidebar_col: usize,
-    /// Full-frame list geometry: first list row (grid row) and
-    /// the panel's inner left column.
+    /// Legacy full-frame list geometry: first list row (grid
+    /// row) and the panel's inner left column. Since Parity
+    /// P3 every list state has its own geometry (the family
+    /// windows, crafting, the main menu); these remain as
+    /// the generic click fallback's numbers.
     pub list_top_row: usize,
     pub list_left_col: usize,
 }
@@ -1395,6 +1436,39 @@ impl Layout {
     }
 }
 
+/// One display line of an inventory-family window (Parity
+/// P3): a category heading, or an item row carrying its
+/// SOURCE index (position in the carried / ground list).
+/// Headings are display furniture — the cursor walks item
+/// rows only.
+#[derive(Debug, Clone, PartialEq)]
+enum SelRow {
+    Heading(String),
+    Item(usize),
+}
+
+/// The invlet letter for item-row ordinal `n` (Parity P3):
+/// a..z then A..Z — CDDA's invlet assignment order. Rows
+/// past 52 get no letter.
+fn invlet_char(n: usize) -> Option<char> {
+    match n {
+        0..=25 => char::from_u32('a' as u32 + n as u32),
+        26..=51 => char::from_u32('A' as u32 + (n - 26) as u32),
+        _ => None,
+    }
+}
+
+/// Grams → pounds, the unit CDDA's inventory-family headers
+/// and row columns display (`units::mass_in_lbs`-style).
+fn lbs(grams: u64) -> f64 {
+    grams as f64 / 453.59237
+}
+
+/// Millilitres → litres, the header/column volume unit.
+fn litres(ml: u64) -> f64 {
+    ml as f64 / 1000.0
+}
+
 pub struct Ui {
     state: UiState,
     store: UiShmStore,
@@ -1408,11 +1482,34 @@ pub struct Ui {
     cursor: usize,
     /// Look-around cursor tile (absolute world pos).
     look_cursor: [i32; 3],
-    /// Selector marks (Lane M1: Pickup / Drop / DropAdjacent),
-    /// parallel to the state's list rows. CDDA's PICKUP
-    /// context marks/unmarks rows (Right/Left) and confirms
-    /// the marked set; the sim also toggles with Space.
-    marked: Vec<bool>,
+    /// Selector marks (Lane M1: Pickup / Drop / DropAdjacent).
+    /// CDDA's PICKUP context marks/unmarks rows (Right/Left)
+    /// and confirms the marked set; the sim also toggles
+    /// with Space. Parity P3: marks are keyed by SOURCE row
+    /// index (the row's position in the carried / ground
+    /// list), not by display position — the P3 windows group
+    /// rows by category and filter them, and a mark must
+    /// stay attached to its stack across both.
+    marked: std::collections::HashSet<usize>,
+    /// Parity P3: the inventory-family display model — the
+    /// current window's display lines (category headings +
+    /// item rows in display order), rebuilt by `sel_ensure`
+    /// whenever its key changes. The cursor indexes ITEM
+    /// rows only (headings are not cursor rows).
+    sel_rows: Vec<SelRow>,
+    /// The `sel_rows` build key: (state, effective filter,
+    /// source-rows fingerprint).
+    sel_cache_key: Option<(UiState, String, u64)>,
+    /// Parity P3: the selector-family `/` filter — the
+    /// committed filter text ("" = none) and, while filter
+    /// entry is open, the edit buffer (the list filters live
+    /// on the buffer, as crafting's does).
+    sel_filter: String,
+    sel_edit: Option<String>,
+    /// Parity P3: first visible display line of the
+    /// selector-family list (scroll offset, in display
+    /// lines — headings included).
+    sel_top: usize,
     /// MessageLog scroll: lines scrolled UP from the newest
     /// page (0 = the latest messages fill the view). The
     /// reusable scrollable-text state (Lane M1).
@@ -1499,7 +1596,12 @@ impl Ui {
             font,
             cursor: 0,
             look_cursor: [0, 0, 0],
-            marked: Vec::new(),
+            marked: std::collections::HashSet::new(),
+            sel_rows: Vec::new(),
+            sel_cache_key: None,
+            sel_filter: String::new(),
+            sel_edit: None,
+            sel_top: 0,
             scroll_up: 0,
             log_filter: String::new(),
             log_filter_edit: None,
@@ -1561,6 +1663,11 @@ impl Ui {
         self.state = state;
         self.cursor = 0;
         self.marked.clear();
+        self.sel_rows.clear();
+        self.sel_cache_key = None;
+        self.sel_filter.clear();
+        self.sel_edit = None;
+        self.sel_top = 0;
         self.scroll_up = 0;
         // A half-typed crafting filter never survives a
         // screen change (the committed filter does — CDDA
@@ -1583,57 +1690,257 @@ impl Ui {
         self.examine_pos
     }
 
-    /// The selector's chosen row indices (Lane M1): the
-    /// marked rows when any row is marked, else the cursor
-    /// row alone; empty when the list is empty. The world
-    /// executes exactly these on Enter.
-    pub fn selection(&self, len: usize) -> Vec<usize> {
-        if len == 0 {
+    /// The selector's chosen rows as SOURCE indices (Lane
+    /// M1 semantics, Parity P3 addressing): the marked rows
+    /// when any visible row is marked, else the cursor row
+    /// alone; empty when the list is empty. The world
+    /// executes exactly these on Enter. (Replaces the M1-era
+    /// `selection(len)`, whose indices were display
+    /// positions — meaningless once P3 groups and filters
+    /// the display.)
+    pub fn selection_sources(&self) -> Vec<usize> {
+        let items: Vec<usize> = self
+            .sel_rows
+            .iter()
+            .filter_map(|r| match r {
+                SelRow::Item(i) => Some(*i),
+                SelRow::Heading(_) => None,
+            })
+            .collect();
+        if items.is_empty() {
             return Vec::new();
         }
-        let marked: Vec<usize> = self
-            .marked
+        let marked: Vec<usize> = items
             .iter()
-            .enumerate()
-            .filter(|(_, m)| **m)
-            .map(|(i, _)| i)
-            .filter(|i| *i < len)
+            .copied()
+            .filter(|i| self.marked.contains(i))
             .collect();
         if !marked.is_empty() {
             return marked;
         }
-        if self.cursor < len {
-            vec![self.cursor]
-        } else {
-            Vec::new()
-        }
+        items.get(self.cursor).copied().into_iter().collect()
     }
 
-    /// Whether row `i` is marked (selector rendering).
+    /// Whether the stack with SOURCE index `i` is marked
+    /// (selector rendering).
     pub fn is_marked(&self, i: usize) -> bool {
-        self.marked.get(i).copied().unwrap_or(false)
+        self.marked.contains(&i)
     }
 
-    /// Keep the mark list parallel to a list of `len` rows.
-    fn sync_marks(&mut self, len: usize) {
-        if self.marked.len() != len {
-            self.marked.resize(len, false);
-        }
-    }
-
-    /// Mark/unmark/toggle a selector row. Returns true when
-    /// the mark actually changed (a frame must publish).
-    fn set_mark(&mut self, idx: usize, len: usize, value: Option<bool>) -> bool {
-        if idx >= len {
+    /// Mark/unmark/toggle the stack with SOURCE index `idx`.
+    /// Returns true when the mark actually changed (a frame
+    /// must publish).
+    fn set_mark(&mut self, idx: usize, value: Option<bool>) -> bool {
+        let next = value.unwrap_or(!self.marked.contains(&idx));
+        if next == self.marked.contains(&idx) {
             return false;
         }
-        self.sync_marks(len);
-        let next = value.unwrap_or(!self.marked[idx]);
-        if next == self.marked[idx] {
-            return false;
+        if next {
+            self.marked.insert(idx);
+        } else {
+            self.marked.remove(&idx);
         }
-        self.marked[idx] = next;
         true
+    }
+
+    /// The source index under the cursor (selector states).
+    fn cursor_source(&self) -> Option<usize> {
+        self.sel_rows
+            .iter()
+            .filter_map(|r| match r {
+                SelRow::Item(i) => Some(*i),
+                SelRow::Heading(_) => None,
+            })
+            .nth(self.cursor)
+    }
+
+    /// The effective selector filter: the edit buffer while
+    /// filter entry is open (the list filters live on it,
+    /// crafting-style), else the committed filter.
+    fn sel_effective_filter(&self) -> &str {
+        self.sel_edit.as_deref().unwrap_or(&self.sel_filter)
+    }
+
+    /// (Re)build the inventory-family display model
+    /// (`sel_rows`) when its key changed: the state's source
+    /// rows (carried for Inventory/Drop/DropAdjacent, the
+    /// player's-tile stacks for Pickup), filtered by the
+    /// active filter (case-insensitive name substring), then
+    /// grouped by category — groups in the category table's
+    /// sort_rank order, source order within a group (CDDA's
+    /// inventory_selector grouping). Called by every entry
+    /// point that reads the model (keys, click, wheel,
+    /// render, world confirm); a no-op outside the family
+    /// and when the key is unchanged.
+    pub fn sel_ensure(&mut self, view: &UiView) {
+        if !self.state.is_selector_family() {
+            return;
+        }
+        let src: &[UiItemRow] = match self.state {
+            UiState::Pickup => &view.ground_rows,
+            _ => &view.carried_rows,
+        };
+        // Fingerprint the source rows (names, counts,
+        // categories, measures) so a world change rebuilds.
+        let mut fp: u64 = 0xcbf29ce484222325;
+        for r in src {
+            for b in r.name.bytes().chain([0]) {
+                fp = (fp ^ b as u64).wrapping_mul(0x100000001b3);
+            }
+            fp = (fp ^ r.count as u64).wrapping_mul(0x100000001b3);
+            for b in r.category.bytes().chain([0]) {
+                fp = (fp ^ b as u64).wrapping_mul(0x100000001b3);
+            }
+            fp = (fp ^ r.weight_g).wrapping_mul(0x100000001b3);
+            fp = (fp ^ r.volume_ml).wrapping_mul(0x100000001b3);
+        }
+        let key = (self.state, self.sel_effective_filter().to_string(), fp);
+        if self.sel_cache_key.as_ref() == Some(&key) {
+            return;
+        }
+        self.sel_cache_key = Some(key);
+        let filter = self.sel_effective_filter().to_lowercase();
+        let mut idx: Vec<usize> = (0..src.len())
+            .filter(|&i| filter.is_empty() || src[i].name.to_lowercase().contains(&filter))
+            .collect();
+        let rank_of = |cat: &str| {
+            view.item_categories
+                .iter()
+                .find(|(id, _, _)| id == cat)
+                .map(|c| c.2)
+                .unwrap_or(i32::MAX)
+        };
+        // Stable sort by category rank: source order survives
+        // within a group.
+        idx.sort_by_key(|&i| rank_of(&src[i].category));
+        let mut rows: Vec<SelRow> = Vec::new();
+        let mut current: Option<&str> = None;
+        for i in idx {
+            let cat = src[i].category.as_str();
+            if current != Some(cat) {
+                let name = view
+                    .item_categories
+                    .iter()
+                    .find(|(id, _, _)| id == cat)
+                    .map(|c| c.1.clone())
+                    .unwrap_or_else(|| cat.to_string());
+                rows.push(SelRow::Heading(name));
+                current = Some(cat);
+            }
+            rows.push(SelRow::Item(i));
+        }
+        self.sel_rows = rows;
+        let items = self.sel_item_count();
+        if items == 0 {
+            self.cursor = 0;
+        } else if self.cursor >= items {
+            self.cursor = items - 1;
+        }
+        if self.sel_top > self.cursor {
+            self.sel_top = self.cursor;
+        }
+    }
+
+    /// Item-row count of the current display model (the
+    /// cursor's range; headings excluded).
+    fn sel_item_count(&self) -> usize {
+        self.sel_rows
+            .iter()
+            .filter(|r| matches!(r, SelRow::Item(_)))
+            .count()
+    }
+
+    /// Parity P3: the inventory-family window rect in grid
+    /// cells — (top, left, bottom, right), borders inclusive.
+    /// CDDA's inventory_selector windows are sized from the
+    /// terminal; the P0 harness measured them on the 142×45
+    /// grid (inventory rows 10..34 cols 10..130; pickup rows
+    /// 10..34 full width; multidrop rows 8..36 full width),
+    /// so the rects are those fractions of the grid and hit
+    /// the goldens exactly at 142×45.
+    fn sel_window(&self, layout: &Layout) -> (usize, usize, usize, usize) {
+        let (rows, cols) = (layout.rows, layout.cols);
+        match self.state {
+            UiState::Inventory => (rows * 10 / 45, cols * 10 / 142, rows * 34 / 45, cols * 130 / 142),
+            UiState::Pickup => (rows * 10 / 45, 0, rows * 34 / 45, cols - 1),
+            // Drop / DropAdjacent (multidrop geometry).
+            _ => (rows * 8 / 45, 0, rows * 36 / 45, cols - 1),
+        }
+    }
+
+    /// The list area of the current family window in grid
+    /// rows: (first list row, last list row). The six rows
+    /// above the list carry the title, hint/subtitle lines,
+    /// the three-line capacity header, the divider, and the
+    /// section-heading row (see the renderers); the bottom
+    /// border row carries the footer.
+    fn sel_list_area(&self, win: (usize, usize, usize, usize)) -> (usize, usize) {
+        (win.0 + 6, win.2.saturating_sub(1))
+    }
+
+    /// Keep the cursor's display line inside the visible
+    /// page (renderer + click share the scroll state).
+    fn sel_fit(&mut self, page: usize) {
+        if page == 0 || self.sel_rows.is_empty() {
+            return;
+        }
+        let mut cursor_line = 0usize;
+        let mut ordinal = 0usize;
+        for (line, row) in self.sel_rows.iter().enumerate() {
+            if matches!(row, SelRow::Item(_)) {
+                if ordinal == self.cursor {
+                    cursor_line = line;
+                    break;
+                }
+                ordinal += 1;
+            }
+        }
+        if cursor_line < self.sel_top {
+            self.sel_top = cursor_line;
+        }
+        if cursor_line >= self.sel_top + page {
+            self.sel_top = cursor_line + 1 - page;
+        }
+        let max_top = self.sel_rows.len().saturating_sub(page);
+        if self.sel_top > max_top {
+            self.sel_top = max_top;
+        }
+    }
+
+    /// Parity P3 click hit-test for the inventory family:
+    /// the SAME display lines the renderer draws (window
+    /// rect + list area + scroll offset). A click on an item
+    /// line selects it; headings and the header/footer rows
+    /// select nothing. Clicking only ever selects.
+    fn apply_sel_click(&mut self, x: i32, y: i32) -> bool {
+        let layout = self.layout();
+        let win = self.sel_window(&layout);
+        let col = (x.max(0) as usize) / layout.cell_w.max(1) as usize;
+        let row = (y.max(0) as usize) / layout.cell_h.max(1) as usize;
+        if col < win.1 || col > win.3 || row < win.0 || row > win.2 {
+            return false;
+        }
+        let (lt, lb) = self.sel_list_area(win);
+        if row < lt || row > lb {
+            return false;
+        }
+        let line_idx = self.sel_top + (row - lt);
+        match self.sel_rows.get(line_idx) {
+            Some(SelRow::Item(_)) => {
+                let ordinal = self.sel_rows[..=line_idx]
+                    .iter()
+                    .filter(|r| matches!(r, SelRow::Item(_)))
+                    .count()
+                    - 1;
+                if ordinal == self.cursor {
+                    false
+                } else {
+                    self.cursor = ordinal;
+                    true
+                }
+            }
+            _ => false,
+        }
     }
 
     /// Force the state (entry-state selection: scene `ui_start`
@@ -1654,13 +1961,16 @@ impl Ui {
         self.craft_index.is_some()
     }
 
-    fn list_len(&self, view: &UiView) -> usize {
+    fn list_len(&self, _view: &UiView) -> usize {
         match self.state {
-            UiState::Inventory => view.carried.len(),
+            // Parity P3: the inventory family's cursor range
+            // is the display model's item rows (callers run
+            // `sel_ensure` first).
+            UiState::Inventory | UiState::Pickup | UiState::Drop | UiState::DropAdjacent => {
+                self.sel_item_count()
+            }
             UiState::Crafting => self.craft_list_len(),
             UiState::MainMenu => MENU_TABS.len(),
-            UiState::Pickup => view.ground_items.len(),
-            UiState::Drop | UiState::DropAdjacent => view.carried.len(),
             _ => 0,
         }
     }
@@ -1809,6 +2119,17 @@ impl Ui {
         if self.state == UiState::MainMenu {
             return self.apply_menu_key(key_code, view);
         }
+        // Parity P3: the inventory family shares one display
+        // model — build it before any key reads it, and route
+        // filter-entry keystrokes to the edit handler (while
+        // the input is open, printable keys edit the filter,
+        // including `q` and the movement letters).
+        if self.state.is_selector_family() {
+            self.sel_ensure(view);
+            if self.sel_edit.is_some() {
+                return self.apply_sel_edit_key(key_code);
+            }
+        }
         let len = self.list_len(view);
         match key_code {
             k if k == KEY_ESCAPE => {
@@ -1843,8 +2164,10 @@ impl Ui {
                 return if self.state == UiState::LookAround {
                     self.move_look(-1, 0, look_bounds)
                 } else if self.state.is_selector() {
-                    let cur = self.cursor;
-                    self.set_mark(cur, len, Some(false))
+                    match self.cursor_source() {
+                        Some(src) => self.set_mark(src, Some(false)),
+                        None => false,
+                    }
                 } else {
                     self.move_cursor(-1, len)
                 };
@@ -1853,8 +2176,10 @@ impl Ui {
                 return if self.state == UiState::LookAround {
                     self.move_look(1, 0, look_bounds)
                 } else if self.state.is_selector() {
-                    let cur = self.cursor;
-                    self.set_mark(cur, len, Some(true))
+                    match self.cursor_source() {
+                        Some(src) => self.set_mark(src, Some(true)),
+                        None => false,
+                    }
                 } else {
                     self.move_cursor(1, len)
                 };
@@ -1883,10 +2208,22 @@ impl Ui {
             // Space toggles the mark on the cursor row in a
             // selector state (Lane M1; CDDA's PICKUP context
             // marks with Right, toggles are the same idea).
-            ' ' if self.state.is_selector() => {
-                let cur = self.cursor;
-                self.set_mark(cur, len, None)
+            ' ' if self.state.is_selector() => match self.cursor_source() {
+                Some(src) => self.set_mark(src, None),
+                None => false,
+            },
+            // Parity P3: `/` opens the inventory family's
+            // filter entry (CDDA's inventory_selector FILTER
+            // binding; the footer advertises it).
+            '/' if self.state.is_selector_family() => {
+                self.sel_edit = Some(self.sel_filter.clone());
+                true
             }
+            // Parity P3: an invlet letter selects its row
+            // (CDDA's persistent item hotkeys). The movement
+            // aliases are excluded inside `sel_goto_invlet`
+            // and fall through to the movement arms below.
+            c if self.state.is_selector_family() && self.sel_goto_invlet(c) => true,
             // Cursor keys follow the world keymap settlement
             // (S6): `s`/`d` are smash/drop in MapInput, so the
             // UI drops those movement aliases too — vi-keys
@@ -1909,6 +2246,71 @@ impl Ui {
             }
             _ => false,
         }
+    }
+
+    /// Inventory-family filter-entry keys (Parity P3):
+    /// while the `/` input is open, printable keys edit the
+    /// filter text (the list filters live on the buffer),
+    /// Enter commits it, Esc cancels back to the committed
+    /// filter (string_input_popup semantics, as the log's
+    /// filter). Returns true when anything visible changed.
+    fn apply_sel_edit_key(&mut self, key_code: i32) -> bool {
+        match key_code {
+            k if k == KEY_ENTER => {
+                self.sel_filter = self.sel_edit.take().unwrap_or_default();
+                self.sel_cache_key = None;
+                self.cursor = 0;
+                self.sel_top = 0;
+                true
+            }
+            k if k == KEY_ESCAPE => {
+                self.sel_edit = None;
+                self.sel_cache_key = None;
+                true
+            }
+            k if k == KEY_BACKSPACE => {
+                if let Some(edit) = &mut self.sel_edit {
+                    edit.pop();
+                }
+                true
+            }
+            k if (32..127).contains(&k) => {
+                if let (Some(edit), Some(ch)) =
+                    (&mut self.sel_edit, char::from_u32(k as u32))
+                {
+                    edit.push(ch);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Parity P3: move the cursor to the row whose invlet is
+    /// `ch`. Returns false when no row carries that letter,
+    /// when the cursor is already there, and for the
+    /// movement-alias letters (j/k/w/h/l) — those keep their
+    /// cursor meaning in the generic key path (a documented
+    /// carve-out: with the S6 alias set live, an invlet on
+    /// those letters could never be typed anyway).
+    fn sel_goto_invlet(&mut self, ch: char) -> bool {
+        if matches!(ch, 'j' | 'k' | 'w' | 'h' | 'l') {
+            return false;
+        }
+        let mut ordinal = 0usize;
+        for row in &self.sel_rows {
+            if matches!(row, SelRow::Item(_)) {
+                if invlet_char(ordinal) == Some(ch) {
+                    if ordinal == self.cursor {
+                        return false;
+                    }
+                    self.cursor = ordinal;
+                    return true;
+                }
+                ordinal += 1;
+            }
+        }
+        false
     }
 
     /// MessageLog keys (Lane M1 scroll set + Lane P6
@@ -2043,22 +2445,19 @@ impl Ui {
     /// that state's renderer draws (menu-mouse fix, 2026-11-30
     /// — the pre-fix version used `list_top_row` for every
     /// state and had no right bound at all):
-    /// - Inventory (`render_inventory`): rows start at
-    ///   `list_top_row`; the selection highlight spans the
-    ///   panel interior, up to the full-frame border column.
+    /// - Inventory family (`render_inventory` /
+    ///   `render_selector`, Parity P3): dispatched to
+    ///   `apply_sel_click` — the inset window's list area,
+    ///   the same display lines (headings included) and
+    ///   scroll offset the renderer uses.
     /// - Crafting (`render_crafting`, Parity P4): dispatched
     ///   to `apply_craft_click` — category tab boxes (label
     ///   row 1), the subtab row (row 3), and list rows from
     ///   `CRAFT_LIST_TOP` in the columns left of the detail
     ///   pane; a click on the detail pane selects nothing.
-    /// - MainMenu (`render_menu`): entries start at
-    ///   `menu_box` + (2, 4) and end at the box's right border.
     /// - MainMenu (`render_menu`, Lane P6): tabs and
     ///   sub-menu rows hit-test against `menu_geom` /
     ///   `menu_sub_box` in `apply_menu_click`.
-    /// - Pickup / Drop / DropAdjacent (`render_selector`,
-    ///   Lane M1): rows start at `list_top_row` over the
-    ///   carried / ground list, like Inventory.
     /// - MessageLog / Examine: no clickable rows (their
     ///   `list_len` is 0) — a click changes nothing; the log's
     ///   mouse parity is the wheel (`apply_wheel`), and the
@@ -2076,6 +2475,14 @@ impl Ui {
         }
         if self.state == UiState::MainMenu {
             return self.apply_menu_click(x, y, view);
+        }
+        // Parity P3: the inventory family's inset windows.
+        if self.state.is_selector_family() {
+            self.sel_ensure(view);
+            if self.sel_item_count() == 0 {
+                return false;
+            }
+            return self.apply_sel_click(x, y);
         }
         let len = self.list_len(view);
         if len == 0 {
@@ -2145,6 +2552,11 @@ impl Ui {
         // LookAround's wheel belongs to the world cursor.
         if matches!(self.state, UiState::LookAround | UiState::Examine) {
             return false;
+        }
+        // Parity P3: the inventory family's cursor range is
+        // its display model's item rows.
+        if self.state.is_selector_family() {
+            self.sel_ensure(view);
         }
         let len = self.list_len(view);
         if len == 0 {
@@ -2216,9 +2628,21 @@ impl Ui {
         //   draw_look_around_cursor on the terrain), so the
         //   engine must mask the terrain rect exactly as in
         //   Gameplay, or the panel covers the whole world.
-        // - Inventory: none. inventory_selector's window snaps
-        //   to TERMX x TERMY (inventory_ui.cpp prepare_layout /
-        //   resize_window) — a full-screen takeover.
+        // - Inventory: none — but NOT because the window is
+        //   full-screen (the 2026-11-25 audit's claim, which
+        //   Parity P3's grid rendering supersedes: the P0
+        //   harness measured the real window inset at rows
+        //   10..34, cols 10..130 over the still-drawn map).
+        //   The terrain rect's protocol meaning is "this
+        //   region is transparent AND clicks there are world
+        //   picks": the engine masks the rect to alpha 0 and
+        //   routes its clicks to picking. The inventory
+        //   window is OPAQUE over the map, so it must not
+        //   carry the rect — the world shows around the
+        //   window through the frame's own alpha (the grid
+        //   outside the window is COL_CLEAR, and the UI pass
+        //   alpha-blends), and window clicks must reach the
+        //   UI, not the picker.
         // - Crafting: none. crafting_gui builds its windows
         //   across FULL_SCREEN_WIDTH..TERMX x TERMY
         //   (crafting_gui.cpp) — a full-screen takeover.
@@ -2238,10 +2662,14 @@ impl Ui {
         //   panel is a sidebar info panel over the
         //   still-visible terrain (see render_examine for the
         //   named divergence from upstream's popups).
-        // - Pickup / Drop / DropAdjacent (Lane M1): none.
-        //   game_inventory's selectors (game_inventory.cpp,
-        //   inventory_selector) snap to the full screen like
-        //   the inventory selector proper.
+        // - Pickup / Drop / DropAdjacent (Lane M1): none,
+        //   for the Inventory reason above — Parity P3 made
+        //   the windows inset in the grid (pickup rows
+        //   10..34, multidrop rows 8..36 on the 142×45 grid)
+        //   but they are opaque over the map, so no terrain
+        //   rect: the mask would erase the window's overlap
+        //   with the terrain area and the router would send
+        //   its clicks to the world picker.
         let terrain = match self.state {
             UiState::Gameplay | UiState::LookAround | UiState::Examine => {
                 Some(self.layout().terrain)
@@ -2307,22 +2735,8 @@ impl Ui {
             UiState::MainMenu => self.render_menu(view, &layout),
             UiState::MessageLog => self.render_messages(view, &layout),
             UiState::Examine => self.render_examine(view, &layout),
-            UiState::Pickup => {
-                let rows = view.ground_items.clone();
-                self.render_selector(&layout, "Pick up", &rows, "(nothing here to pick up)")
-            }
-            UiState::Drop => {
-                let rows = view.carried.clone();
-                self.render_selector(&layout, "Drop", &rows, "(nothing carried)")
-            }
-            UiState::DropAdjacent => {
-                let rows = view.carried.clone();
-                self.render_selector(
-                    &layout,
-                    "Drop to adjacent tile",
-                    &rows,
-                    "(nothing carried)",
-                )
+            UiState::Pickup | UiState::Drop | UiState::DropAdjacent => {
+                self.render_selector(view, &layout)
             }
         }
     }
@@ -2487,44 +2901,238 @@ impl Ui {
         }
     }
 
-    fn panel_frame(&mut self, layout: &Layout, title: &str) {
+    /// Parity P3 shared base for the inventory family: the
+    /// gameplay frame first (sidebar + clear terrain — the
+    /// window is an inset over the still-drawn game, per the
+    /// P0 goldens), then the window's fill + border. Returns
+    /// the window rect (top, left, bottom, right).
+    fn sel_base(&mut self, view: &UiView, layout: &Layout) -> (usize, usize, usize, usize) {
+        self.render_gameplay(view, layout);
+        let win = self.sel_window(layout);
+        let (t, l, b, r) = win;
         let g = &mut self.grid;
-        g.clear(COL_BG);
-        if layout.cols >= 2 && layout.rows >= 2 {
-            g.border(0, 0, layout.cols, layout.rows, COL_FG, COL_BG);
+        if r > l && b > t {
+            g.fill_bg(l, t, r - l + 1, b - t + 1, COL_BG);
+            g.border(l, t, r - l + 1, b - t + 1, COL_FG, COL_BG);
         }
-        g.text_bold(2, 1, title, COL_ACCENT, COL_BG);
+        win
     }
 
-    fn render_inventory(&mut self, view: &UiView, layout: &Layout) {
-        self.panel_frame(layout, "Inventory");
+    /// Parity P3 shared header for the inventory family: the
+    /// capacity block, right-aligned in CDDA's three lines,
+    /// computed from real item data — carried weight vs the
+    /// P2 capacity (upstream's 13 kg + Str × 4 kg formula),
+    /// carried volume, and the longest carried item. Two
+    /// honest residues: volume CAPACITY is not printed (the
+    /// sim has no worn-container model to derive one from —
+    /// CDDA's comes from worn pockets; declared in
+    /// parity-diff as I3-cap), and the holster fields print
+    /// CDDA's own no-holster values (0.00 / 0 of 0).
+    fn sel_header(&mut self, view: &UiView, win: (usize, usize, usize, usize)) {
+        let (t, _l, _b, r) = win;
+        let longest_mm = view
+            .carried_rows
+            .iter()
+            .map(|x| x.length_mm)
+            .max()
+            .unwrap_or(0);
+        let longest_in = (longest_mm as f64 / 25.4).round() as i64;
+        let vol_ml: u64 = view
+            .carried_rows
+            .iter()
+            .map(|x| x.volume_ml * x.count as u64)
+            .sum();
+        let lines = [
+            format!(
+                "Longest Length (in.): {}   Weight (lbs): {:.1}/{:.1}",
+                longest_in,
+                lbs(view.carried_weight_g),
+                lbs(view.weight_capacity_g)
+            ),
+            format!("Free Volume (L): 0.00   Volume (L): {:.2}", litres(vol_ml)),
+            "Free Holster Volume (L): 0.00   Used Holsters: 0/ 0".to_string(),
+        ];
         let g = &mut self.grid;
-        let top = layout.list_top_row;
-        if view.carried.is_empty() {
-            g.text(layout.list_left_col, top, "(nothing carried)", COL_DIM, COL_BG);
+        for (i, line) in lines.iter().enumerate() {
+            let x = r.saturating_sub(1 + line.chars().count());
+            g.text(x, t + 1 + i, line, COL_FG, COL_BG);
         }
-        for (i, (name, count)) in view.carried.iter().enumerate() {
-            let y = top + i;
-            if y + 1 >= layout.rows {
-                break;
-            }
-            let selected = i == self.cursor;
-            let bg = if selected { COL_HILITE_BG } else { COL_BG };
-            if selected {
-                g.fill_bg(1, y, layout.cols - 2, 1, COL_HILITE_BG);
-            }
-            let marker = if selected { ">" } else { " " };
-            let letter = (b'a' + (i % 26) as u8) as char;
-            let mut line = format!("{marker} {letter}) {name}");
-            if *count > 1 {
-                line.push_str(&format!(" × {count}"));
-            }
-            let fg = if selected { COL_ACCENT } else { COL_FG };
-            g.text(layout.list_left_col, y, &line, fg, bg);
+        // Divider under the header block.
+        if r > win.1 + 2 {
+            let div: String = std::iter::repeat_n('─', r - win.1 - 3).collect();
+            g.text(win.1 + 2, t + 4, &div, COL_DIM, COL_BG);
         }
-        if layout.rows >= 2 {
-            g.text(2, layout.rows - 2, "j/k: move   Esc/q: back", COL_DIM, COL_BG);
+    }
+
+    /// Parity P3 shared footer for the inventory family,
+    /// printed ON the window's bottom border row as CDDA
+    /// does: the filter hint left (with the active filter /
+    /// the in-progress edit echoed), the right-side hint
+    /// per state.
+    fn sel_footer(
+        &mut self,
+        win: (usize, usize, usize, usize),
+        right_text: &str,
+    ) {
+        let (_t, l, b, r) = win;
+        let left = if let Some(edit) = &self.sel_edit {
+            format!("< Filter: {edit} >")
+        } else if !self.sel_filter.is_empty() {
+            format!("< [/] Filter: {} >", self.sel_filter)
+        } else {
+            "< [/] Filter >".to_string()
+        };
+        let g = &mut self.grid;
+        g.text(l + 1, b, &left, COL_DIM, COL_BG);
+        let rx = r.saturating_sub(1 + right_text.chars().count());
+        g.text(rx, b, right_text, COL_DIM, COL_BG);
+    }
+
+    /// Parity P3 shared row drawing for the inventory
+    /// family: the display lines (`sel_rows`) inside the
+    /// window's list area, scrolled by `sel_top` (fitted to
+    /// the cursor first). Category headings in pink; item
+    /// rows as `{marker} {invlet} {mark} {name} × {n}` (the
+    /// mark box only in the selector states — the plain
+    /// inventory has none), with the stack's weight/volume
+    /// right-aligned (map P2/Dp1). The cursor row highlights
+    /// across the window interior.
+    fn sel_rows_draw(
+        &mut self,
+        view: &UiView,
+        win: (usize, usize, usize, usize),
+        empty_text: &str,
+    ) {
+        let (lt, lb) = self.sel_list_area(win);
+        let page = lb.saturating_sub(lt) + 1;
+        self.sel_fit(page);
+        let src: &[UiItemRow] = match self.state {
+            UiState::Pickup => &view.ground_rows,
+            _ => &view.carried_rows,
+        };
+        let selector = self.state.is_selector();
+        // Resolve the visible lines into owned draw commands
+        // first (the grid borrow below is exclusive).
+        enum Draw {
+            Heading(String),
+            Item {
+                ordinal: usize,
+                src: usize,
+                marked: bool,
+            },
         }
+        let mut draws: Vec<(usize, Draw)> = Vec::new();
+        let mut ordinal = 0usize;
+        for (line_idx, row) in self.sel_rows.iter().enumerate() {
+            match row {
+                SelRow::Heading(name) => {
+                    if line_idx >= self.sel_top && line_idx < self.sel_top + page {
+                        draws.push((lt + line_idx - self.sel_top, Draw::Heading(name.clone())));
+                    }
+                }
+                SelRow::Item(src_i) => {
+                    if line_idx >= self.sel_top && line_idx < self.sel_top + page {
+                        draws.push((
+                            lt + line_idx - self.sel_top,
+                            Draw::Item {
+                                ordinal,
+                                src: *src_i,
+                                marked: self.is_marked(*src_i),
+                            },
+                        ));
+                    }
+                    ordinal += 1;
+                }
+            }
+        }
+        let item_count = self.sel_item_count();
+        let g = &mut self.grid;
+        if item_count == 0 {
+            g.text(win.1 + 2, lt, empty_text, COL_DIM, COL_BG);
+            return;
+        }
+        for (y, draw) in draws {
+            match draw {
+                Draw::Heading(name) => {
+                    g.text(win.1 + 2, y, &name, COL_PINK, COL_BG);
+                }
+                Draw::Item {
+                    ordinal,
+                    src: si,
+                    marked,
+                } => {
+                    let Some(row) = src.get(si) else { continue };
+                    let selected = ordinal == self.cursor;
+                    let bg = if selected { COL_HILITE_BG } else { COL_BG };
+                    if selected && win.3 > win.1 + 1 {
+                        g.fill_bg(win.1 + 1, y, win.3 - win.1 - 1, 1, COL_HILITE_BG);
+                    }
+                    let marker = if selected { ">" } else { " " };
+                    let letter = invlet_char(ordinal)
+                        .map(|c| c.to_string())
+                        .unwrap_or_else(|| " ".to_string());
+                    let mut line = format!("{marker} {letter} ");
+                    if selector {
+                        line.push_str(if marked { "- [x] " } else { "- [ ] " });
+                    }
+                    line.push_str(&row.name);
+                    if row.count > 1 {
+                        line.push_str(&format!(" × {}", row.count));
+                    }
+                    let fg = if selected { COL_ACCENT } else { COL_FG };
+                    g.text(win.1 + 2, y, &line, fg, bg);
+                    // Stack weight / volume, right-aligned
+                    // (CDDA's per-row columns).
+                    let wv = format!(
+                        "{:.1} lbs  {:.2} L",
+                        lbs(row.weight_g * row.count as u64),
+                        litres(row.volume_ml * row.count as u64)
+                    );
+                    let x = win.3.saturating_sub(1 + wv.chars().count());
+                    g.text(x, y, &wv, COL_DIM, bg);
+                }
+            }
+        }
+    }
+
+    /// Inventory (Parity P3, parity map §2.2): CDDA's inset
+    /// window over the still-drawn sidebar (rows 10..34,
+    /// cols 10..130 at 142×45 — the P0 golden), items
+    /// grouped by category under pink headings, the capacity
+    /// header from real item data, the worn pane at the
+    /// right, and the filter/categories footer on the bottom
+    /// border. The worn pane renders its heading only: the
+    /// sim has no worn/wielded model (map I2, SYSTEM — Lane
+    /// M2b's territory), and CDDA's pane for an empty worn
+    /// set is exactly the heading over nothing. Invlets are
+    /// assigned in display order and select when typed; the
+    /// "Item hotkeys assigned" line counts them. `;`
+    /// category cycling is not implemented (declared, I6).
+    fn render_inventory(&mut self, view: &UiView, layout: &Layout) {
+        self.sel_ensure(view);
+        let win = self.sel_base(view, layout);
+        let (t, l, _b, r) = win;
+        let assigned = self.sel_item_count().min(52);
+        {
+            let g = &mut self.grid;
+            g.text_bold(l + 2, t + 1, "Inventory", COL_ACCENT, COL_BG);
+            g.text(
+                l + 2,
+                t + 2,
+                &format!("Item hotkeys assigned: {assigned}/72"),
+                COL_DIM,
+                COL_BG,
+            );
+            // The worn pane (right side): heading only — see
+            // the doc comment. Its column starts where
+            // CDDA's worn column does relative to the window
+            // (the capture's pane sits in the right third).
+            let worn_x = l + (r - l) * 2 / 3;
+            g.text(worn_x, t + 5, "Items worn", COL_PINK, COL_BG);
+        }
+        self.sel_header(view, win);
+        self.sel_rows_draw(view, win, "(nothing carried)");
+        self.sel_footer(win, "< [;] categories >");
     }
 
     /// Crafting (Parity P4): the real recipe corpus behind
@@ -3430,56 +4038,75 @@ impl Ui {
         }
     }
 
-    /// The Lane M1 selector renderer (Pickup / Drop /
-    /// DropAdjacent): a full-frame list in the inventory's
-    /// geometry, each row carrying its mark box — `[x]` when
-    /// marked for the confirmed set, `[ ]` otherwise (CDDA's
-    /// PICKUP context marks rows before confirming). The
-    /// cursor row highlights as in every other list.
-    fn render_selector(
-        &mut self,
-        layout: &Layout,
-        title: &str,
-        rows: &[(String, u16)],
-        empty_text: &str,
-    ) {
-        self.sync_marks(rows.len());
-        let marks: Vec<bool> = (0..rows.len()).map(|i| self.is_marked(i)).collect();
-        self.panel_frame(layout, title);
-        let g = &mut self.grid;
-        let top = layout.list_top_row;
-        if rows.is_empty() {
-            g.text(layout.list_left_col, top, empty_text, COL_DIM, COL_BG);
-        }
-        for (i, (name, count)) in rows.iter().enumerate() {
-            let y = top + i;
-            if y + 1 >= layout.rows {
-                break;
+    /// The selector renderer (Pickup / Drop / DropAdjacent;
+    /// Lane M1 behaviour, Parity P3 geometry): CDDA's
+    /// inventory_selector windows — Pickup at rows 10..34,
+    /// Multidrop at rows 8..36 on the 142×45 grid (the P0
+    /// goldens), over the still-drawn sidebar. Each row
+    /// carries its mark box — `[x]` when marked for the
+    /// confirmed set, `[ ]` otherwise (CDDA's PICKUP context
+    /// marks rows before confirming) — and its stack's
+    /// weight/volume. Titles are CDDA's: "Pickup" (the P0
+    /// run caught the M1 renderer's "Pick up") and
+    /// "Multidrop" for both drop states. The hint lines
+    /// carry the sim's real bindings in CDDA's hint-line
+    /// shape (upstream's own hints name wield/wear/throw
+    /// verbs the sim does not have — M2 territory — so they
+    /// are not printed). Drop's section row carries the
+    /// "Items worn" heading (empty worn set, map Dp3) beside
+    /// "ITEMS TO DROP"; Pickup's carries "FLOOR" beside
+    /// "ITEMS TO PICK UP".
+    fn render_selector(&mut self, view: &UiView, layout: &Layout) {
+        self.sel_ensure(view);
+        let win = self.sel_base(view, layout);
+        let (t, l, _b, _r) = win;
+        let (title, section, empty_text) = match self.state {
+            UiState::Pickup => ("Pickup", "ITEMS TO PICK UP", "(nothing here to pick up)"),
+            _ => ("Multidrop", "ITEMS TO DROP", "(nothing carried)"),
+        };
+        {
+            let g = &mut self.grid;
+            g.text_bold(l + 2, t + 1, title, COL_ACCENT, COL_BG);
+            match self.state {
+                UiState::Pickup => {
+                    g.text(
+                        l + 2,
+                        t + 2,
+                        "Space mark   Right mark   Left unmark",
+                        COL_DIM,
+                        COL_BG,
+                    );
+                    g.text(
+                        l + 2,
+                        t + 3,
+                        "Enter confirm   / filter   Esc cancel",
+                        COL_DIM,
+                        COL_BG,
+                    );
+                    g.text(l + 2, t + 5, "FLOOR", COL_PINK, COL_BG);
+                }
+                _ => {
+                    g.text(
+                        l + 2,
+                        t + 2,
+                        "To drop x items, type a number before selecting.",
+                        COL_DIM,
+                        COL_BG,
+                    );
+                    // The worn section heading (empty worn
+                    // set — no worn model, map Dp3).
+                    g.text(l + 2, t + 5, "Items worn", COL_PINK, COL_BG);
+                }
             }
-            let selected = i == self.cursor;
-            let bg = if selected { COL_HILITE_BG } else { COL_BG };
-            if selected {
-                g.fill_bg(1, y, layout.cols - 2, 1, COL_HILITE_BG);
-            }
-            let marker = if selected { ">" } else { " " };
-            let letter = (b'a' + (i % 26) as u8) as char;
-            let mark = if marks[i] { "[x]" } else { "[ ]" };
-            let mut line = format!("{marker} {letter}) {mark} {name}");
-            if *count > 1 {
-                line.push_str(&format!(" × {count}"));
-            }
-            let fg = if selected { COL_ACCENT } else { COL_FG };
-            g.text(layout.list_left_col, y, &line, fg, bg);
+            g.text(l + 14, t + 5, section, COL_FG, COL_BG);
         }
-        if layout.rows >= 2 {
-            g.text(
-                2,
-                layout.rows - 2,
-                "j/k: move   Space/Right: mark   Enter: confirm   Esc/q: cancel",
-                COL_DIM,
-                COL_BG,
-            );
-        }
+        self.sel_header(view, win);
+        self.sel_rows_draw(view, win, empty_text);
+        let right = match self.state {
+            UiState::Pickup => "< [;] hierarchy >",
+            _ => "< [;] categories >",
+        };
+        self.sel_footer(win, right);
     }
 
     /// LookAround, mirroring CDDA 0.I-1's `game::look_around`

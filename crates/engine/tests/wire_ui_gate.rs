@@ -127,14 +127,51 @@ fn session_publishes_ui_frames_and_the_inventory_opens() {
     let (seq1w, tight1w) = wait_frame_after(seq1, "the wheel-scrolled inventory frame");
     assert_ne!(tight1w, tight1, "the wheel moved the selection (frame changed)");
 
-    // A MouseButton Input at row 0's coordinates (the sim's
-    // own layout geometry) selects row 0 again: another
-    // newer frame, pixels back to the pre-wheel frame.
-    let layout = sim::ui::Ui::new_memory(1280, 720)
-        .expect("sim UI for layout")
-        .layout();
-    let row0_x = (layout.list_left_col as u32 * layout.cell_w + 2) as i32;
-    let row0_y = (layout.list_top_row as u32 * layout.cell_h + 2) as i32;
+    // A MouseButton Input at row 0's coordinates selects
+    // row 0 again: another newer frame, pixels back to the
+    // pre-wheel frame. RE-DERIVED for Parity P3: the
+    // inventory is an inset window now, so the old
+    // full-frame list coordinates (list_top_row/list_left_
+    // col of a standalone 1280x720 Ui) land above the
+    // window's list area and select nothing. Row 0's
+    // coordinates are read off an in-process sim's rendered
+    // grid for the same scene AT THE SESSION'S SIZE — the
+    // size the shared slot's prepared frame reports (the
+    // handshake's HelloAck is 1920x1080, so the server's
+    // grid is not the 1280x720 default; the old geometry
+    // was forgiving enough to hide that). The row is the
+    // one spelling the first carried stack ("rock";
+    // street_block carries rock + stick, one Spare parts
+    // group in that order).
+    let (row0_x, row0_y) = {
+        let size = ui_share
+            .lock()
+            .expect("ui share lock")
+            .as_ref()
+            .map(|u| u.size)
+            .expect("a prepared frame is shared by now");
+        let reg = sim::DefRegistry::load(&defs_path()).expect("registry loads");
+        let scene = sim::Scene::load_file(&scene_path("street_block")).expect("scene loads");
+        let mut probe = sim::World::from_scene(&reg, &scene).expect("world builds");
+        probe.apply_resize(&reg, size.0, size.1);
+        let mut open = proto::InputT::default();
+        open.kind = proto::InputKind::Key;
+        open.key_code = 'i' as i32;
+        open.pressed = true;
+        probe.apply_input(&reg, &open);
+        let layout = probe.ui.layout();
+        let rows = probe.ui_grid().row_strings();
+        let rock_row = rows
+            .iter()
+            .position(|r| r.contains("rock"))
+            .expect("the probe inventory spells the rock row");
+        let rock_byte = rows[rock_row].find("rock").expect("rock in its row");
+        let rock_col = rows[rock_row][..rock_byte].chars().count();
+        (
+            (rock_col as u32 * layout.cell_w + 2) as i32,
+            (rock_row as u32 * layout.cell_h + 2) as i32,
+        )
+    };
     tx.send(LiveInput::Input(ui_share::input::mouse_button_to_input(
         row0_x,
         row0_y,

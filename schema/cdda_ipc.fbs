@@ -151,6 +151,27 @@ struct DisplayedField {
   intensity: ubyte;
 }
 
+/// One item stack (Parity P3, decision D4=A): the ground model is a
+/// LIST of stacks per tile (`map::i_at`, map.h:1424) — identical
+/// items on a tile merge into one stack.
+table ItemStack {
+  /// Item def id (a TileDef of kind Item), 0 = none.
+  item: uint32;
+  /// Units in the stack; >1 means a pile of that item.
+  count: uint16;
+}
+
+/// One item stack on one tile (sparse, like FieldOnTile): a tile
+/// holding N stacks contributes N entries.
+table ItemStackOnTile {
+  /// Index into the owning SubmapBlock's 12x12 tile arrays (row-major).
+  tile_index: uint16;
+  /// Item def id (a TileDef of kind Item).
+  item: uint32;
+  /// Units in the stack.
+  count: uint16;
+}
+
 /// One 12x12 submap column slice (one z-level). Per-tile arrays are 144
 /// entries, row-major (index = y * 12 + x), unless documented otherwise.
 table SubmapBlock {
@@ -198,6 +219,15 @@ table SubmapBlock {
   /// uncoloured. Appended last: additive/non-breaking, old data
   /// reads as absent (= white).
   light_tint: [ubyte];
+  /// Sparse: the FULL per-tile item stack lists (Parity P3,
+  /// decision D4=A). Every tile with at least one stack
+  /// contributes one entry per stack, so this field alone
+  /// reconstructs the ground model; `top_item`/`item_count`
+  /// above stay populated as the pile's uppermost stack for
+  /// older consumers (the engine's item billboards read only
+  /// the top). Appended last: additive/non-breaking, old data
+  /// reads as absent (= fall back to top_item/item_count).
+  item_stacks: [ItemStackOnTile];
 }
 
 table Entity {
@@ -321,6 +351,13 @@ table TileChange {
   light_tint_r: ubyte;
   light_tint_g: ubyte;
   light_tint_b: ubyte;
+  /// The tile's FULL item stack list after this change (Parity
+  /// P3, decision D4=A; replaces the tile's previous list, like
+  /// `fields` above). Absent = old data (fall back to the
+  /// top_item/item_count pair); present-but-empty = the pile is
+  /// gone. `top_item`/`item_count` above stay populated as the
+  /// uppermost stack. Appended last: additive/non-breaking.
+  items: [ItemStack];
 }
 
 table Delta {

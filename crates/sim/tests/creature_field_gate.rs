@@ -369,8 +369,13 @@ fn t3_bump_attack_kill_and_corpse() {
     assert!(killed);
     assert!(drv.entity(zid).is_none(), "the zombie is gone from the world");
     let (b, i) = drv.world.tile_at(zpos).expect("tile exists");
-    assert_eq!(drv.world.blocks[b].tiles[i].top_item, corpse_id);
-    assert_eq!(drv.world.blocks[b].tiles[i].item_count, 1);
+    // Parity P3: the corpse is the tile's (only) stack —
+    // TileState holds a stack list now, the top is the corpse.
+    assert_eq!(
+        drv.world.blocks[b].tiles[i].top_stack(),
+        Some((corpse_id, 1)),
+        "the corpse stack lies on the death tile"
+    );
 }
 
 #[test]

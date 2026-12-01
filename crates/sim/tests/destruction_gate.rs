@@ -230,14 +230,18 @@ impl Driver {
     }
 
     fn tile_items(&self, pos: [i32; 3]) -> (String, u16) {
+        // The pile's TOP stack (Parity P3: TileState holds a
+        // stack list now; this helper's contract — the
+        // uppermost (name, count) — is unchanged).
         let (b, i) = self.world.tile_at(pos).expect("tile in scene");
         let t = &self.world.blocks[b].tiles[i];
-        let name = if t.top_item == 0 {
+        let (top, count) = t.top_stack().unwrap_or((0, 0));
+        let name = if top == 0 {
             String::new()
         } else {
-            self.reg.string_of(Kind::Item, t.top_item).expect("item string").to_string()
+            self.reg.string_of(Kind::Item, top).expect("item string").to_string()
         };
-        (name, t.item_count)
+        (name, count)
     }
 
     fn carried(&self) -> Vec<(String, u16)> {
@@ -545,34 +549,60 @@ fn t8_pickup_and_drop_rock_pile() {
     );
     drv.input(&esc_input());
 
-    // Drop refusal: stand on the stick pile (3,4) and try to
-    // drop a rock — the lossy pile cannot hold two kinds.
+    // Mixed-pile drop. RE-DERIVED for Parity P3 (decision
+    // D4=A): the pre-P3 version pinned a REFUSAL here — the
+    // lossy one-kind-per-tile pile could not hold a rock
+    // next to the stick, so the drop changed nothing (the
+    // turn still burned). The ground model is a stack list
+    // now, so the drop LANDS: the rock becomes a second
+    // stack on the stick's tile (and its top — the newest
+    // stack is uppermost), the TileChange carries the full
+    // list on the additive `items` field, and one rock
+    // leaves the carried list.
     drv.delta('j');
     assert_eq!(drv.player(), [3, 4, 0]);
     let turn_before = drv.world.game_turn;
     let d = drv.menu_delta('d');
-    assert!(
-        change_at(&d, [3, 4, 0]).is_none(),
-        "refused drop changes no tile"
-    );
-    assert_eq!(drv.tile_items([3, 4, 0]), ("stick".to_string(), 1));
-    assert_eq!(drv.carried(), vec![("rock".to_string(), 3)], "refused drop keeps the stack");
+    let tc = change_at(&d, [3, 4, 0]).expect("the mixed drop emits a TileChange");
+    assert_eq!(drv.reg.string_of(Kind::Item, tc.top_item), Some("rock"));
+    assert_eq!(tc.item_count, 1, "the top stack is the dropped rock");
+    let wire_items: Vec<(String, u16)> = tc
+        .items
+        .as_ref()
+        .expect("P3: the change carries the full stack list")
+        .iter()
+        .map(|s| {
+            (
+                drv.reg.string_of(Kind::Item, s.item).expect("item string").to_string(),
+                s.count,
+            )
+        })
+        .collect();
     assert_eq!(
-        drv.world.game_turn,
-        turn_before + 1,
-        "refused drop still consumes the turn (attempted-action rule)"
+        wire_items,
+        vec![("stick".to_string(), 1), ("rock".to_string(), 1)],
+        "the tile holds both stacks, stick first (it was there first)"
     );
+    assert_eq!(drv.tile_items([3, 4, 0]), ("rock".to_string(), 1), "top = newest stack");
+    assert_eq!(
+        drv.world.tile_stacks([3, 4, 0]).len(),
+        2,
+        "the world model holds both stacks"
+    );
+    assert_eq!(drv.carried(), vec![("rock".to_string(), 2)], "one rock dropped");
+    assert_eq!(drv.world.game_turn, turn_before + 1, "the drop consumes the turn");
 
-    // Back on the emptied pile tile, drops restore it exactly.
+    // Back on the emptied pile tile, the remaining drops
+    // rebuild a rock pile there.
     drv.delta('k');
     assert_eq!(drv.player(), [3, 3, 0]);
-    for want in 1..=3u16 {
+    for want in 1..=2u16 {
         let d = drv.menu_delta('d');
         let tc = change_at(&d, [3, 3, 0]).expect("drop emits a TileChange for the pile");
         assert_eq!(tc.item_count, want);
         assert_eq!(drv.reg.string_of(Kind::Item, tc.top_item), Some("rock"));
     }
-    assert_eq!(drv.tile_items([3, 3, 0]), ("rock".to_string(), 3));
+    assert_eq!(drv.tile_items([3, 3, 0]), ("rock".to_string(), 2));
     assert!(drv.carried().is_empty(), "all rocks dropped");
     // Drop with empty hands: the menu opens empty; confirming
     // it changes nothing and spends no turn (the same Lane M1

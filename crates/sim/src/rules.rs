@@ -84,18 +84,20 @@
 //!   entry point, `World::damage_vehicle_part`).
 //! - **Pickup (`g`) / drop (`d`)**, own tile only (CDDA's
 //!   adjacent-pickup UI is out of scope): pickup takes ONE
-//!   unit from the tile's pile — `item_count` −1, `top_item`
-//!   stable until the last unit clears it — and the unit
-//!   joins the carried list (so the S4 inventory UI shows
-//!   it). Drop removes one unit from the FIRST carried stack
-//!   (list order) onto the player's tile: an empty tile takes
-//!   it as `top_item` × 1, a matching pile grows by one, and
-//!   a tile whose pile is a DIFFERENT kind refuses the drop
-//!   (the lossy wire cannot hold two kinds on one tile) —
-//!   the state does not change but the turn is still
-//!   consumed, the sim's attempted-action rule, same as a
-//!   blocked step. Empty-tile pickup and empty-hands drop
-//!   are likewise no-op turns.
+//!   unit from a chosen stack of the tile's pile and the
+//!   unit joins the carried list (so the S4 inventory UI
+//!   shows it). Drop removes one unit from a chosen carried
+//!   stack onto the target tile: it merges into the pile's
+//!   stack of that kind when one exists, else starts a new
+//!   stack (which becomes the pile's top).
+//!   **Parity P3 amendment (2026-12-01, decision D4=A):**
+//!   the ground model is a per-tile LIST of stacks (the
+//!   pre-P3 model held one kind per tile), so the S6-era
+//!   mixed-pile drop REFUSAL is retired — a drop always
+//!   lands. The destruction gate's T8 mixed-pile pin was
+//!   re-derived with the reason recorded in place.
+//!   Empty-tile pickup and empty-hands drop are no-op
+//!   turns.
 //!   **Lane M1 amendment (2026-11-30):** `g`/`d` no longer
 //!   execute instantly — they open selector menus (ui.rs
 //!   Pickup / Drop), and Enter confirms the chosen stacks
@@ -1077,51 +1079,42 @@ impl World {
         true
     }
 
-    /// Pickup (S6 rule, Lane M1 execution): take one unit
-    /// from the pile on the player's own tile into the
-    /// carried list. Returns true when a unit moved. An
-    /// empty tile is a no-op (the caller still flushes the
-    /// turn when a selection was confirmed).
-    fn pickup_one(&mut self, reg: &DefRegistry) -> bool {
+    /// Pickup (S6 rule, Lane M1 execution, Parity P3
+    /// per-stack): take one unit of the item kind `id` from
+    /// the pile on the player's own tile into the carried
+    /// list. Returns true when a unit moved. An absent kind
+    /// is a no-op (the caller still flushes the turn when a
+    /// selection was confirmed).
+    fn pickup_from_stack(&mut self, reg: &DefRegistry, id: u32) -> bool {
         let Some(pos) = self.player_pos() else {
             return false;
         };
-        let Some((top, count)) = self.tile_items(pos) else {
-            return false;
-        };
-        if top == 0 || count == 0 {
+        if self.remove_tile_item(pos, id, 1) == 0 {
             return false;
         }
-        // top_item stays stable until the last unit, which
-        // clears the pile entirely.
-        let (new_top, new_count) = if count > 1 {
-            (top, count - 1)
-        } else {
-            (0, 0)
-        };
-        self.set_tile_items(pos, new_top, new_count);
-        self.carried_add(top);
-        let name = Self::item_display_name(reg, top);
+        self.carried_add(id);
+        let name = Self::item_display_name(reg, id);
         self.log(format!("You pick up the {name}."));
         true
     }
 
     /// Drop (S6 rule, Lane M1 execution): place one unit of
-    /// the carried stack `id` onto the tile `target`. A pile
-    /// of a different kind on the target refuses the drop
-    /// (state unchanged; the caller still flushes the turn —
-    /// see the module docs). Returns true when a unit moved.
+    /// the carried stack `id` onto the tile `target` — it
+    /// merges into the pile's stack of that kind when one
+    /// exists, else starts a new stack on top (Parity P3:
+    /// the pre-P3 mixed-pile refusal is retired with the
+    /// one-kind-per-tile model that forced it). Returns
+    /// true when a unit moved.
     fn drop_stack_at(&mut self, reg: &DefRegistry, id: u32, target: [i32; 3]) -> bool {
-        let Some((top, count)) = self.tile_items(target) else {
-            return false;
-        };
-        if top != 0 && top != id {
-            return false; // mixed pile: refused (documented rule)
-        }
         if !self.carried_remove_one(id) {
             return false;
         }
-        self.set_tile_items(target, id, count + 1);
+        if !self.add_tile_item(target, id, 1) {
+            // Target outside the scene: put the unit back
+            // rather than deleting it.
+            self.carried_add(id);
+            return false;
+        }
         let name = Self::item_display_name(reg, id);
         self.log(format!("You drop the {name}."));
         true
@@ -1140,21 +1133,33 @@ impl World {
     /// with no marks acts on the cursor row alone), not
     /// CDDA's full multidrop count UI. A confirmation with
     /// an empty selection (empty menu) closes the menu and
-    /// spends NO turn; a confirmation whose executions are
-    /// all refused (mixed-pile drop) still spends the turn —
-    /// the sim's attempted-action rule.
+    /// spends NO turn. (Parity P3: the selection is read in
+    /// SOURCE indices — `Ui::selection_sources` — so the
+    /// category grouping and the `/` filter cannot misattach
+    /// a mark to a different stack; the chosen item ids are
+    /// resolved BEFORE any mutation, indices shift as
+    /// stacks empty.)
     fn confirm_selector(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
         let state = self.ui.state();
         let view = self.ui_view(reg);
-        let len = match state {
-            UiState::Pickup => view.ground_items.len(),
-            _ => view.carried.len(),
-        };
-        let selected = self.ui.selection(len);
-        // The chosen carried ids, resolved BEFORE any
-        // mutation (indices shift as stacks empty).
+        // Install the display-row model the confirm reads
+        // (same install the render path performs).
+        self.ui.sel_ensure(&view);
+        let selected = self.ui.selection_sources();
+        // The chosen item ids, resolved BEFORE any mutation.
         let chosen_ids: Vec<u32> = match state {
-            UiState::Pickup => Vec::new(),
+            UiState::Pickup => {
+                let stacks = self.player_pos().map(|p| self.tile_stacks(p));
+                selected
+                    .iter()
+                    .filter_map(|&i| {
+                        stacks
+                            .as_ref()
+                            .and_then(|s| s.get(i))
+                            .map(|stack| stack.0)
+                    })
+                    .collect()
+            }
             _ => selected
                 .iter()
                 .filter_map(|&i| self.carried_items().get(i).map(|s| s.0))
@@ -1167,10 +1172,13 @@ impl World {
             return self.ui_flush(reg);
         }
         match state {
-            // One stack exists on the tile (the lossy ground
-            // model), so one S6 pickup executes.
+            // One unit per chosen ground stack (Parity P3:
+            // the pile is a list of stacks now, so each
+            // chosen stack executes its own pickup).
             UiState::Pickup => {
-                self.pickup_one(reg);
+                for id in chosen_ids {
+                    self.pickup_from_stack(reg, id);
+                }
             }
             UiState::Drop => {
                 let Some(target) = pos else {
@@ -1196,9 +1204,7 @@ impl World {
 
     /// Execute a directed DropAdjacent (Lane M1): one unit
     /// of each chosen stack onto the adjacent tile in `dir`,
-    /// under the S6 drop rule per stack (a stack whose kind
-    /// differs from the pile the earlier stacks just made is
-    /// refused, exactly as the own-tile rule refuses).
+    /// under the S6 drop rule per stack.
     fn apply_drop_adjacent(&mut self, reg: &DefRegistry, dir: (i32, i32)) {
         let ids = std::mem::take(&mut self.pending_drop);
         let Some(pos) = self.player_pos() else {

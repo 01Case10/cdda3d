@@ -189,7 +189,11 @@ fn sim_list_row(line: &str) -> bool {
     let t = strip_frame(line);
     let t = t.strip_prefix('>').map(str::trim_start).unwrap_or(t);
     let b = t.as_bytes();
-    b.len() > 3 && b[0].is_ascii_lowercase() && b[1] == b')'
+    // Parity P3 row shape: "{invlet} {name}" / "{invlet} - [ ]
+    // {name}" — the M1-era "{invlet})" prefix went away with
+    // the full-frame selectors. The ')' alternative is kept
+    // for any list still rendering the old shape.
+    b.len() > 3 && b[0].is_ascii_lowercase() && (b[1] == b' ' || b[1] == b')')
 }
 
 /// CDDA pickup/drop selector row: "a - name", "a -▶name",
@@ -288,14 +292,8 @@ fn cases() -> Vec<Case> {
                 "Items worn",
                 "[/] Filter",
             ],
-            expected_missing_fields: &[
-                ("Weight (lbs):", "I3"),
-                ("Volume (L):", "I3"),
-                ("Longest Length (in.):", "I3"),
-                ("Item hotkeys assigned:", "I7"),
-                ("Items worn", "I2"),
-                ("[/] Filter", "I6"),
-            ],
+            // Lane P3 landed: every field renders now.
+            expected_missing_fields: &[],
             sim_row_pattern: sim_list_row,
             cdda_row_pattern: cdda_inv_row,
             sim_tokens: &["rock", "× 3"],
@@ -303,8 +301,30 @@ fn cases() -> Vec<Case> {
             mask_terrain: false,
             expect_sim_rows: true,
             expected_divergences: &[
-                ("I1", "no category grouping in sim inventory (DATA, lane P1/P3)"),
-                ("I9", "sim selector is full-frame; CDDA window is inset over the drawn sidebar (lane P3)"),
+                (
+                    "I2",
+                    "worn pane renders its heading over an empty worn set; the sim has no worn/wielded model (SYSTEM, lane M2b)",
+                ),
+                (
+                    "I3-cap",
+                    "header prints no volume capacity / free volume: CDDA's derives from worn containers, which the sim does not model (SYSTEM, lane M2b)",
+                ),
+                (
+                    "I4",
+                    "no item info/compare pane on selection (DATA/UI, unlaned follow-up)",
+                ),
+                (
+                    "I5",
+                    "charges and container contents are not shown inline in rows (the defs carry the data; display unimplemented)",
+                ),
+                (
+                    "I6-cyc",
+                    "';' category cycling not implemented (the '/' filter is); the footer advertises it as CDDA does",
+                ),
+                (
+                    "I8",
+                    "no in-menu item verbs — the item action menu is Lane M2 (SYSTEM)",
+                ),
             ],
         },
         Case {
@@ -328,11 +348,11 @@ fn cases() -> Vec<Case> {
             cdda_window: Some((10, 0, 34, 141)),
             edge_tol: 0,
             cdda_fields: &["ITEMS TO PICK UP", "Weight (lbs):", "[/] Filter"],
-            expected_missing_fields: &[
-                ("ITEMS TO PICK UP", "P2/P3"),
-                ("Weight (lbs):", "P2"),
-                ("[/] Filter", "P6"),
-            ],
+            // Lane P3 landed: the section header, the capacity
+            // header and the filter all render; the ground
+            // model lists every stack (D4=A), the title is
+            // "Pickup", and the window matches the golden.
+            expected_missing_fields: &[],
             sim_row_pattern: sim_list_row,
             cdda_row_pattern: cdda_list_row,
             sim_tokens: &["hammer"],
@@ -341,16 +361,16 @@ fn cases() -> Vec<Case> {
             expect_sim_rows: true,
             expected_divergences: &[
                 (
-                    "P1",
-                    "sim ground model is one stack per tile (top item + count); CDDA lists every stack (WIRE, lane P1/D4)",
+                    "P4",
+                    "no quantity prompt: one unit per chosen stack per confirmation (Lane M1 simplification, stands per the map)",
                 ),
                 (
-                    "P-title",
-                    "CDDA titles the selector 'Pickup'; the sim's panel title is 'Pick up' (lane P3)",
+                    "P5",
+                    "pickup never refuses: no container-capacity model to refuse with (SYSTEM; the weight capacity that exists drives the sidebar/speed only)",
                 ),
                 (
-                    "P-geo",
-                    "sim selector is full-frame; CDDA's pickup window is inset over the drawn sidebar (same class as I9, lane P3)",
+                    "P3-worn",
+                    "no worn section at the pickup window's foot (SYSTEM, lane M2b)",
                 ),
             ],
         },
@@ -360,16 +380,15 @@ fn cases() -> Vec<Case> {
             sim_ui_start: None,
             cdda_steps: &[Step::Keys("d"), Step::WaitFor("Multidrop", 30)],
             title: "Multidrop",
-            // Golden: window rows 8..36, cols 0..141. The sim
-            // title is "Drop" — a declared title divergence.
+            // Golden: window rows 8..36, cols 0..141. Lane P3:
+            // the sim's title is "Multidrop" now too.
             cdda_window: Some((8, 0, 36, 141)),
             edge_tol: 0,
             cdda_fields: &["ITEMS TO DROP", "Items worn", "Weight (lbs):"],
-            expected_missing_fields: &[
-                ("ITEMS TO DROP", "Dp1"),
-                ("Items worn", "Dp3"),
-                ("Weight (lbs):", "Dp1"),
-            ],
+            // Lane P3 landed: the section header, the worn
+            // heading and the capacity header all render, and
+            // the window matches the golden.
+            expected_missing_fields: &[],
             sim_row_pattern: sim_list_row,
             cdda_row_pattern: cdda_list_row,
             sim_tokens: &["rock"],
@@ -378,12 +397,16 @@ fn cases() -> Vec<Case> {
             expect_sim_rows: true,
             expected_divergences: &[
                 (
-                    "Dp-title",
-                    "CDDA's selector is titled 'Multidrop'; the sim's is 'Drop' (lane P3)",
+                    "Dp2",
+                    "no quantity prompt: one unit per chosen stack per confirmation (Lane M1 simplification, stands per the map)",
                 ),
                 (
-                    "Dp-geo",
-                    "sim selector is full-frame; CDDA's multidrop window is inset over the drawn sidebar (same class as I9, lane P3)",
+                    "Dp3",
+                    "worn section renders its heading over an empty worn set; the sim has no worn model (SYSTEM, lane M2b)",
+                ),
+                (
+                    "Dp5",
+                    "DropAdjacent's direction prompt does not list the destination tile's contents (the per-item data exists since D4=A; the prompt display is unbuilt)",
                 ),
             ],
         },
@@ -966,8 +989,9 @@ fn diff_case(case: &Case, sim_raw: &[String], cdda_raw: &[String]) -> CaseResult
         _ => lines.push("  NOTE  no CDDA window rect for this case".to_string()),
     }
     // The full-frame-vs-inset window divergence is declared
-    // per case under these ids (I9 for inventory; the other
-    // cases carry their own — same geometry class, map §1.5).
+    // per case under these ids (the cases that still carry
+    // one — the inventory family matched its goldens in
+    // Lane P3, so I9/P-geo/Dp-geo are retired there).
     let declared_i9 = case
         .expected_divergences
         .iter()
