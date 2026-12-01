@@ -104,6 +104,31 @@ Monster=4, Item=5, VehiclePart=6.
   Entries with no name at all fall back to their string_id
   (56 traps, 226 vehicle parts at the pinned commit — their JSON
   genuinely carries no name).
+- Parity P1 menu data (2026-11-30, divergence map §4.2;
+  sim-internal like `move_cost`, never on the wire): per-def
+  `description` prose; a per-item `item` summary — weight (g),
+  volume (mL), length (mm; from `length` or `longest_side`),
+  category, materials, price (cents), charges/count,
+  ammo_type, qualities, use-action names, and
+  armor/comestible/book/tool/gun/ammo summaries read from the
+  resolved entry (in 0.I-1 the subtype data lives on the item
+  root — there are no `book`/`comestible` sub-objects, and
+  quantities/prices are unit strings: "657 g", "3 L",
+  "7 USD 50 cent", "1 kUSD"); terrain/furniture `coverage`,
+  `examine_action` (object form reduced to its `type`), and
+  deconstruct/bash yield item-id lists; plus top-level
+  sections `item_categories` (id → name, sort_rank),
+  `recipes` (the full corpus — 5,629 emitted of 5,632 raw
+  rows, 3 abstracts; recipes carry no `id` in the JSON, so
+  they are keyed by result + variant + id_suffix through the
+  same inheritance resolution), and `meta` (MOTD text with
+  comment lines stripped, 138 tips). Per-parser unparsed-form
+  counts land in `build_report.json` (`parity_p1`) and are 0
+  at the pinned commit; validate recomputes the recipe and
+  category counts from source and spot-checks the values the
+  sim's `data_gate` pins. The sim side is
+  `crates/sim/src/defs.rs` (`ItemInfo`, `Recipe`,
+  `DefRegistry::recipes_for_result` / `recipes_in_category`).
 
 ## Documented deviations from the real adapter
 

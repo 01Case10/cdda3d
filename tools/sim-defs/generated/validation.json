@@ -474,6 +474,80 @@
    "check": "mon_zombie.color == 'light_green'",
    "actual_color": "light_green",
    "pass": true
+  },
+  {
+   "check": "rock.item weight/volume/category == 657/250/spare_parts",
+   "actual": {
+    "weight_g": 657,
+    "volume_ml": 250,
+    "category": "spare_parts"
+   },
+   "pass": true
+  },
+  {
+   "check": "101_carpentry.item.book == fabrication/2/960s, price 1800",
+   "actual": {
+    "book": {
+     "skill": "fabrication",
+     "max_level": 2,
+     "intelligence": 5,
+     "time_seconds": 960
+    },
+    "price_cents": 1800
+   },
+   "pass": true
+  },
+  {
+   "check": "hoodie.item.armor[0] == torso/95/enc 6-12",
+   "actual": {
+    "covers": [
+     "torso"
+    ],
+    "coverage": 95,
+    "encumbrance_min": 6,
+    "encumbrance_max": 12,
+    "material_thickness": 1.0
+   },
+   "pass": true
+  },
+  {
+   "check": "f_locker coverage 90, deconstruct has sheet_metal, no examine_action",
+   "actual": {
+    "coverage": 90,
+    "deconstruct_items": [
+     "sheet_metal",
+     "sheet_metal_small",
+     "lock",
+     "pipe"
+    ],
+    "examine_action": null
+   },
+   "pass": true
+  },
+  {
+   "check": "f_sink_gravity.examine_action == water_source",
+   "actual": "water_source",
+   "pass": true
+  },
+  {
+   "check": "t_floor.description is the wooden-tiles prose",
+   "actual": "Interlocking wooden tiles that are more ",
+   "pass": true
+  },
+  {
+   "check": "mon_zombie.description present",
+   "actual": "A human body, swaying as it moves, an un",
+   "pass": true
   }
- ]
+ ],
+ "parity_p1": {
+  "recipes_expected": 5629,
+  "recipes_actual": 5629,
+  "recipes_raw_source": 5632,
+  "categories_expected": 36,
+  "categories_actual": 36,
+  "pebble_recipe_components_rock": true,
+  "tips_actual": 138,
+  "motd_present": true
+ }
 }
