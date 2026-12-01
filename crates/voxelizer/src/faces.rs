@@ -82,6 +82,23 @@ pub fn crop_anchored(img: &RgbaImage, offset_x: i32, offset_y: i32, tile: u32) -
     out
 }
 
+/// Tiling plan P3: the top face of a door/window column — a thin
+/// frame edge, built from the picture's top rows (the frame
+/// rail) repeated down the face. Never the whole picture lying
+/// flat, which is what the pre-plan top layer showed.
+pub fn door_frame_top(picture: &RgbaImage, tile: u32) -> RgbaImage {
+    let rail = 4.min(picture.height()).max(1);
+    let mut out = RgbaImage::new(tile, tile);
+    for y in 0..tile {
+        let sy = (y % rail).min(picture.height().saturating_sub(1));
+        for x in 0..tile {
+            let sx = x.min(picture.width().saturating_sub(1));
+            out.put_pixel(x, y, *picture.get_pixel(sx, sy));
+        }
+    }
+    out
+}
+
 pub fn darken(img: &RgbaImage, factor: f32) -> RgbaImage {
     let mut out = img.clone();
     for p in out.pixels_mut() {

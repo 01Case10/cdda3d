@@ -14,10 +14,14 @@
 //! (`neighbors_connect`) stays there because it speaks in game ids
 //! and exported connect-group indices, not masks.
 //!
-//! Phase 2d selects the subtile *layer* only. The rotation half of
-//! the mapping is carried in the return value for completeness (and
-//! pinned by tests) but not applied to UVs — rotation variants are
-//! Phase 8 polish per the Phase 2d plan section.
+//! The rotation half of the mapping is a VARIANT INDEX, not a
+//! geometric rotation: the game selects a dedicated drawing from
+//! the subtile's fg list with it (edge=[ns, ew], corner=[nw, ne,
+//! se, sw] in the tileset JSON). Since the wall/door tiling plan
+//! (2026-11-30), the voxelizer exports every fg variant as its own
+//! layer and `engine::materials::side_layer_for_mask` selects
+//! (subtile, rotation) — the index is applied at layer selection,
+//! never as a UV rotation.
 
 /// Neighbor bits in a connection mask: N=1, E=2, S=4, W=8.
 /// Grid space: north is -y, south is +y, east is +x, west is -x.

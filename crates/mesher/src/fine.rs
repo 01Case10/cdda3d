@@ -1017,8 +1017,13 @@ pub fn mesh_chunk_fine(
                     match layer_for_dir(block, di) {
                         Some(tex_layer) => {
                             let quad_min = [gx as f32, gy as f32, gz as f32];
-                            let uvs =
-                                quad_uvs(di, &grid_corners, quad_min, [1.0, 1.0, 1.0], tex_layer);
+                            let uvs = quad_uvs(
+                                di,
+                                &grid_corners,
+                                quad_min,
+                                scale.blocks_per_z_level as f32,
+                                tex_layer,
+                            );
                             mesh.push_quad_textured(corners, normal, block.color, uvs, tex_layer);
                         }
                         None => mesh.push_quad(corners, normal, block.color),
@@ -1157,7 +1162,7 @@ pub fn mesh_chunk_fine(
                                         di,
                                         &grid_corners,
                                         quad_min,
-                                        [inv, inv, inv],
+                                        scale.blocks_per_z_level as f32,
                                         tex_layer,
                                     );
                                     match corner_occs {

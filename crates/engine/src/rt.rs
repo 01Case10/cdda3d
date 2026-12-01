@@ -1067,6 +1067,10 @@ fn build_rt_scene(
         .map_err(|e| CaptureError::Device(format!("treebuild: {e}")))?;
     let build_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let (renderer, mut scene) = RtRenderer::with_scene(device, queue, &built);
+    // Tiling plan P1: level-relative side v from the scene scale
+    // (these capture builders all use the default scale).
+    scene.level_blocks =
+        mesher::scale::WorldScale::default().blocks_per_z_level as f32;
     let texture_stats = match (wire, &args.textures) {
         (None, Some(dir)) => Some(attach_fake_textures(
             device,
@@ -1410,6 +1414,8 @@ fn build_rt_scene_props(
     let build_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let (renderer, mut scene) =
         RtRenderer::with_scene_fine(device, queue, &built, fine_built.as_ref());
+    // Tiling plan P1: level-relative side v from the scene scale.
+    scene.level_blocks = scale.blocks_per_z_level as f32;
     if let Some(spec) = &attach_spec {
         scene
             .attach_textures(device, queue, spec)
@@ -1609,6 +1615,8 @@ fn build_rt_scene_wire_props(
     let build_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let (renderer, mut scene) =
         RtRenderer::with_scene_fine(device, queue, &built, fine_built.as_ref());
+    // Tiling plan P1: level-relative side v from the scene scale.
+    scene.level_blocks = scale.blocks_per_z_level as f32;
     if let Some(spec) = &attach_spec {
         scene
             .attach_textures(device, queue, spec)

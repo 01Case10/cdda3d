@@ -13,6 +13,20 @@ pub fn is_wall_like(id: &str, entry: &TileEntry) -> bool {
         || id.ends_with("wall")
 }
 
+/// Tiling plan P3 (D2-A): terrain doors and windows are single
+/// OBJECTS set into a wall line, not field textures — their
+/// sprite is a picture of the whole object (frame, panels, knob)
+/// and belongs on the vertical faces, once per tile at full
+/// height. The generic face rules instead put the picture on the
+/// TOP layer (it rendered lying flat on the column) and an
+/// edge-stretched strip on the sides, so a coarse door face never
+/// showed a door at all. Terrain ids only: furniture (f_) keeps
+/// its sub-model path and vehicle parts (vp_) their composer.
+pub fn is_door_window_object(id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    id.starts_with("t_") && (id.contains("door") || id.contains("window"))
+}
+
 /// Furniture height heuristic (plan §8): tables 1, bookcases 3,
 /// beds 1, appliances 2 (in voxels; one z-level = 3 voxels).
 pub fn furniture_height(id: &str, ov: Option<&crate::OverrideEntry>) -> u32 {

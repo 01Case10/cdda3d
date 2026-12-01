@@ -47,8 +47,9 @@ fn stage_a_checker_merged_quad_uvs_are_tile_units() {
         tex_layers: Some([10, 11, 12]),
     };
     // A 4x3 slab of one material: greedy merges each face into a
-    // single quad. Every face's UV span must equal its extent in
-    // tiles (4x3 top, 4x1 / 3x1 sides), anchored on integers.
+    // single quad. UV spans equal the extent in tiles horizontally
+    // (4x3 top, 4 / 3 sides); side-face v spans height/per under
+    // the tiling plan's level-relative rule (see below).
     let mut grid = VoxelGrid::new([4, 3, 1]);
     grid.fill(block);
     let meshes = mesh_greedy(&grid, [0, 0, 0], grid.size, WorldScale::default());
@@ -71,22 +72,54 @@ fn stage_a_checker_merged_quad_uvs_are_tile_units() {
                 p_max[a] = p_max[a].max(mesh.positions[v][a]);
             }
         }
-        let ext: Vec<f32> = (0..3)
-            .map(|a| p_max[a] - p_min[a])
-            .filter(|&e| e > 1e-6)
-            .collect();
-        assert_eq!(ext.len(), 2, "a quad face has two in-plane extents");
+        let ext: Vec<f32> = (0..3).map(|a| p_max[a] - p_min[a]).collect();
         let (du, dv) = (u_max - u_min, v_max - v_min);
-        let matches = ((du - ext[0]).abs() < 1e-5 && (dv - ext[1]).abs() < 1e-5)
-            || ((du - ext[1]).abs() < 1e-5 && (dv - ext[0]).abs() < 1e-5);
-        assert!(
-            matches,
-            "checker must repeat once per tile: uv span ({du}, {dv}) vs tile extent {ext:?}"
-        );
-        assert!(
-            (u_min - u_min.round()).abs() < 1e-6 && (v_min - v_min.round()).abs() < 1e-6,
-            "checker anchored on tile boundaries: uv min ({u_min}, {v_min})"
-        );
+        // Tiling plan P1 (2026-11-30) re-derived this contract:
+        // the original asserted uv span == block extent on every
+        // axis (one texture repeat per BLOCK). The plan's rule is
+        // one texture per TILE horizontally and per Z-LEVEL
+        // vertically: top/bottom faces keep span == extent, side
+        // faces keep u span == horizontal extent but their v span
+        // is the height in blocks divided by blocks-per-level,
+        // with v anchored on 1/per steps instead of integers.
+        let per = WorldScale::default().blocks_per_z_level as f32;
+        // Mesh position space: axis 1 is up (the vertical extent
+        // is ext[1]); axes 0 and 2 are the horizontal plane.
+        if ext[1] < 1e-6 {
+            // Top/bottom face: both in-plane extents horizontal.
+            let (ex, ey) = (ext[0], ext[2]);
+            let matches = ((du - ex).abs() < 1e-5 && (dv - ey).abs() < 1e-5)
+                || ((du - ey).abs() < 1e-5 && (dv - ex).abs() < 1e-5);
+            assert!(
+                matches,
+                "checker must repeat once per tile: uv span ({du}, {dv}) vs tile extent ({ex}, {ey})"
+            );
+            assert!(
+                (u_min - u_min.round()).abs() < 1e-6 && (v_min - v_min.round()).abs() < 1e-6,
+                "checker anchored on tile boundaries: uv min ({u_min}, {v_min})"
+            );
+        } else {
+            // Side face: u is the horizontal world coordinate,
+            // v is level-relative.
+            let h = ext[0] + ext[2];
+            assert!(
+                (du - h).abs() < 1e-5,
+                "side u must repeat once per tile: u span {du} vs horizontal extent {h}"
+            );
+            assert!(
+                (dv - ext[1] / per).abs() < 1e-5,
+                "side v is level-relative: v span {dv} vs height/per ({})",
+                ext[1] / per
+            );
+            assert!(
+                (u_min - u_min.round()).abs() < 1e-6,
+                "side u anchored on tile boundaries: u min {u_min}"
+            );
+            assert!(
+                (v_min * per - (v_min * per).round()).abs() < 1e-4,
+                "side v anchored on block steps within the level: v min {v_min}"
+            );
+        }
     }
 }
 

@@ -102,9 +102,13 @@ pub struct Material {
     /// side picture depends on its cardinal neighbors.
     pub multitile: bool,
     /// Phase 2d: subtile name ("center", "corner", ...) -> global
-    /// layer index, from the voxelizer's `subtile_layers`. Only the
-    /// subtiles the tileset entry actually carries are present.
-    pub subtile_layers: BTreeMap<String, usize>,
+    /// layer indices, from the voxelizer's `subtile_layers`. Only
+    /// the subtiles the tileset entry actually carries are
+    /// present. Tiling plan P2: the value is one layer PER fg
+    /// variant in rotation-index order (edge = [ns, ew], corner =
+    /// [nw, ne, se, sw]); pre-plan exports carried a single layer
+    /// (variant 0), which the loader maps to a one-element list.
+    pub subtile_layers: BTreeMap<String, Vec<usize>>,
     /// Stage F: this material's world-space macro (materials.json
     /// v2 `macros` table), when the voxelizer generated one.
     /// `None` in v1 files and for materials without a pooled
@@ -319,11 +323,25 @@ impl Material {
     /// voxelizer's layer for the mask's subtile when the material
     /// is multitile and carries that subtile, otherwise the base
     /// side layer. Top/bottom layers never vary with the mask.
+    ///
+    /// Tiling plan P2: the mask's rotation index selects the
+    /// subtile's fg VARIANT (the game's own rule — the variants
+    /// are dedicated per-orientation drawings, not rotations of
+    /// one sprite). The pre-plan code discarded the rotation and
+    /// always used variant 0, so e.g. every straight brick run
+    /// rendered the north-south edge drawing. A rotation past the
+    /// exported list (a `rotates` entry the export didn't bake,
+    /// or a one-variant list) falls back to the last variant.
     pub fn side_layer_for_mask(&self, mask: u8) -> usize {
         if self.multitile {
-            let (subtile, _rotation) = mesher::connect::subtile_for_mask(mask);
-            if let Some(&layer) = self.subtile_layers.get(subtile) {
-                return layer;
+            let (subtile, rotation) = mesher::connect::subtile_for_mask(mask);
+            if let Some(layers) = self.subtile_layers.get(subtile) {
+                if let Some(&layer) = layers
+                    .get(rotation as usize)
+                    .or_else(|| layers.last())
+                {
+                    return layer;
+                }
             }
         }
         self.side_layer
@@ -350,8 +368,12 @@ impl Material {
     pub fn side_layer_for_state(&self, is_open: bool, is_broken: bool) -> usize {
         if self.multitile {
             if let Some(subtile) = mesher::connect::state_subtile(is_open, is_broken) {
-                if let Some(&layer) = self.subtile_layers.get(subtile) {
-                    return layer;
+                if let Some(layer) = self
+                    .subtile_layers
+                    .get(subtile)
+                    .and_then(|layers| layers.first())
+                {
+                    return *layer;
                 }
             }
         }
@@ -490,8 +512,20 @@ impl MaterialTable {
             let mut subtile_layers = BTreeMap::new();
             if let Some(obj) = m["subtile_layers"].as_object() {
                 for (k, v) in obj {
+                    // Tiling plan P2: array = one layer per fg
+                    // variant; a bare number is the pre-plan form
+                    // (variant 0 only) and maps to a one-element
+                    // list, so existing exports keep loading.
                     if let Some(l) = v.as_u64() {
-                        subtile_layers.insert(k.clone(), l as usize);
+                        subtile_layers.insert(k.clone(), vec![l as usize]);
+                    } else if let Some(arr) = v.as_array() {
+                        let layers: Vec<usize> = arr
+                            .iter()
+                            .filter_map(|x| x.as_u64().map(|n| n as usize))
+                            .collect();
+                        if !layers.is_empty() {
+                            subtile_layers.insert(k.clone(), layers);
+                        }
                     }
                 }
             }
@@ -533,7 +567,7 @@ impl MaterialTable {
             if table.layer_count > 0 {
                 let layers = [mat.top_layer, mat.side_layer, mat.bottom_layer]
                     .into_iter()
-                    .chain(mat.subtile_layers.values().copied());
+                    .chain(mat.subtile_layers.values().flatten().copied());
                 if layers.into_iter().any(|l| l >= table.layer_count) {
                     return Err(format!("material {} layer out of range", mat.id));
                 }

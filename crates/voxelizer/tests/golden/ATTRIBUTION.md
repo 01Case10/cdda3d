@@ -1,6 +1,6 @@
 # Attribution
 
-Tileset: FixtureTileset (/home/hatch/workspace/cdda-voxel/crates/voxelizer/tests/fixture)
+Tileset: FixtureTileset (/home/hatch/workspace/cdda-voxel-tiling/crates/voxelizer/tests/fixture)
 
 Derived textures in this directory are derivative works of the tileset sprites and are licensed under **CC BY-SA 3.0**, with attribution to the original tileset authors (CDDA-Tilesets, I-am-Erk and contributors).
 

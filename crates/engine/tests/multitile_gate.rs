@@ -40,7 +40,7 @@ fn material(multitile: bool, subtile_layers: &[(&str, usize)]) -> Material {
         multitile,
         subtile_layers: subtile_layers
             .iter()
-            .map(|(k, v)| (k.to_string(), *v))
+            .map(|(k, v)| (k.to_string(), vec![*v]))
             .collect::<BTreeMap<_, _>>(),
         macro_: None,
         model: None,
@@ -533,4 +533,44 @@ fn gate_2d_3_wall_layouts_sample_their_variant_layers() {
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ------------------------------------------------- tiling plan P2
+
+/// Tiling plan P2 (2026-11-30): `side_layer_for_mask` selects the
+/// subtile's fg VARIANT by the mask's rotation index — the game's
+/// own rule. Every subtile here carries four distinct variant
+/// layers [400, 401, 402, 403]; for every one of the 16 masks the
+/// selected layer must be 400 + rotation(mask). The pre-plan code
+/// discarded the rotation and always returned variant 0.
+#[test]
+fn gate_tiling_variant_selection_by_rotation() {
+    let mut m = material(true, &[]);
+    m.subtile_layers = [
+        "center",
+        "corner",
+        "edge",
+        "end_piece",
+        "t_connection",
+        "unconnected",
+    ]
+    .iter()
+    .map(|s| (s.to_string(), vec![400, 401, 402, 403]))
+    .collect();
+    for (mask, subtile, rotation) in mesher::connect::all_mask_mappings() {
+        let want = 400 + rotation as usize;
+        assert_eq!(
+            m.side_layer_for_mask(mask),
+            want,
+            "mask {mask:04b} ({subtile} rot {rotation}) must select variant {rotation}"
+        );
+    }
+    // The concrete case from the plan: a straight E-W brick run
+    // (mask E+W) selects edge variant 1 (the edge_ew drawing),
+    // a straight N-S run variant 0 (edge_ns).
+    m.subtile_layers = [("edge".to_string(), vec![100, 101])]
+        .into_iter()
+        .collect();
+    assert_eq!(m.side_layer_for_mask(0b1010), 101, "E-W run -> edge_ew");
+    assert_eq!(m.side_layer_for_mask(0b0101), 100, "N-S run -> edge_ns");
 }

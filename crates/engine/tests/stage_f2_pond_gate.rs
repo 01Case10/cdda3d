@@ -257,8 +257,11 @@ fn f2_multitile_water_plain_top_is_center() {
         std::fs::read(v2.join("blocks").join(format!("layer_{l:04}.png"))).unwrap()
     };
     let top = layer_bytes(water["top_layer"].as_u64().unwrap());
-    let center = layer_bytes(water["subtile_layers"]["center"].as_u64().unwrap());
-    let unconnected = layer_bytes(water["subtile_layers"]["unconnected"].as_u64().unwrap());
+    // Tiling plan P2 (2026-11-30): subtile_layers values are
+    // fg-variant arrays in fg-list order; index 0 is the primary
+    // variant this gate compares against.
+    let center = layer_bytes(water["subtile_layers"]["center"][0].as_u64().unwrap());
+    let unconnected = layer_bytes(water["subtile_layers"]["unconnected"][0].as_u64().unwrap());
     assert_eq!(
         top, center,
         "plain top of multitile water must be the center variant"

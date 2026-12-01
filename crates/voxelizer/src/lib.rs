@@ -95,7 +95,11 @@ pub struct MaterialOut {
     pub tint: [u8; 3],
     pub sub_model: Option<SubModel>,
     pub multitile: bool,
-    pub subtile_layers: BTreeMap<String, usize>,
+    /// Tiling plan P2: subtile name -> one layer PER fg variant,
+    /// in fg-list (rotation-index) order. Serialized as a JSON
+    /// array; the engine loader also accepts the pre-plan single
+    /// number (a one-variant list).
+    pub subtile_layers: BTreeMap<String, Vec<usize>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -244,14 +248,24 @@ pub fn terrain_fg_image(ts: &Tileset, entry: &TileEntry) -> Option<RgbaImage> {
 
 /// Composite an entry's fg over its bg (either may be absent).
 pub fn composite_entry(ts: &Tileset, entry: &TileEntry) -> Option<RgbaImage> {
+    composite_entry_fg(ts, entry, entry.fg.as_ref())
+}
+
+/// Composite an entry with a SPECIFIC fg ref instead of the
+/// entry's primary fg (tiling plan P2): the multitile variant
+/// export composites each fg-list item in turn, so the dedicated
+/// per-orientation drawings all reach the layer set. The bg is
+/// still the entry's own (primary) bg.
+pub fn composite_entry_fg(
+    ts: &Tileset,
+    entry: &TileEntry,
+    fg_ref: Option<&tileset::SpriteRef>,
+) -> Option<RgbaImage> {
     let bg = entry
         .bg
         .as_ref()
         .and_then(|r| load_sprite_image(ts, entry, r));
-    let fg = entry
-        .fg
-        .as_ref()
-        .and_then(|r| load_sprite_image(ts, entry, r));
+    let fg = fg_ref.and_then(|r| load_sprite_image(ts, entry, r));
     match (bg, fg) {
         (Some(b), Some(f)) => Some(composite_over(&b, &f)),
         (None, Some(f)) => Some(f),
@@ -523,6 +537,18 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
             (sprite_top.clone(), alpha)
         };
         let bottom_img = darken(&side_img, 0.5);
+        // Tiling plan P3 (D2-A): doors and windows are objects —
+        // the picture goes on the SIDE faces (front and back; the
+        // wall-parallel faces are culled against the neighbouring
+        // wall blocks, so no separate jamb layer is ever visible
+        // in a wall line), and the top of the column becomes the
+        // thin frame edge. The bottom keeps the darkened
+        // edge-stretch (a door's bottom rail in shadow).
+        let (top_img, side_img) = if is_door_window_object(id) && !is_furniture {
+            (door_frame_top(&sprite_top, tile), sprite_top.clone())
+        } else {
+            (top_img, side_img)
+        };
         let top_layer = push_layer(&mut layers, top_img.clone());
         let side_layer = push_layer(&mut layers, side_img);
         let bottom_layer = push_layer(&mut layers, bottom_img);
@@ -531,13 +557,53 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
             .unwrap_or(top_layer);
 
         // Multitile subtile layers (sorted subtile order).
+        // Tiling plan P2 (amended): EVERY fg variant of each
+        // subtile becomes its own layer, in fg-list order — the
+        // game's rotation index selects from that list (edge =
+        // [ns, ew], corner = [nw, ne, se, sw], end_piece /
+        // t_connection = [n, e, s, w]), and the variants are
+        // dedicated drawings, not rotations of one another
+        // (edge_ew is clean courses; edge_ns rotated would put an
+        // end-grain band across the face). The pre-plan export
+        // collapsed each list to its primary variant via
+        // `composite_entry`, discarding the rest. A `rotates`
+        // subtile carrying a single drawing gets baked
+        // quarter-turn copies as variants 1..=3 instead — that
+        // flag is the tileset's own contract that the one sprite
+        // is drawn rotated.
         let mut subtile_layers = BTreeMap::new();
         if entry.multitile {
             for (sub_id, sub) in &entry.additional_tiles {
-                if let Some(img) = composite_entry(ts, sub) {
-                    let t = make_top_face(&img, ts, sub, tile);
-                    let l = push_layer(&mut layers, t);
-                    subtile_layers.insert(sub_id.clone(), l);
+                let mut variant_layers: Vec<usize> = Vec::new();
+                match &sub.fg {
+                    Some(fg) => {
+                        for variant in fg.variants() {
+                            if let Some(img) = composite_entry_fg(ts, sub, Some(&variant)) {
+                                let t = make_top_face(&img, ts, sub, tile);
+                                variant_layers.push(push_layer(&mut layers, t));
+                            }
+                        }
+                    }
+                    None => {
+                        if let Some(img) = composite_entry(ts, sub) {
+                            let t = make_top_face(&img, ts, sub, tile);
+                            variant_layers.push(push_layer(&mut layers, t));
+                        }
+                    }
+                }
+                if sub.rotates && variant_layers.len() == 1 {
+                    let base = layers[variant_layers[0]].clone();
+                    for k in 1..=3 {
+                        let rotated = match k {
+                            1 => image::imageops::rotate90(&base),
+                            2 => image::imageops::rotate180(&base),
+                            _ => image::imageops::rotate270(&base),
+                        };
+                        variant_layers.push(push_layer(&mut layers, rotated));
+                    }
+                }
+                if !variant_layers.is_empty() {
+                    subtile_layers.insert(sub_id.clone(), variant_layers);
                 }
             }
         }

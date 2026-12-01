@@ -6564,14 +6564,36 @@
     "subtile_layers": {}
   },
   {
-    "id": "t_fence",
-    "resolved_id": "t_fence",
+    "id": "t_door_c",
+    "resolved_id": "t_door_c",
     "resolution": "exact",
     "material_index": 7,
     "top_layer": 21,
     "side_layer": 22,
     "bottom_layer": 23,
     "sprite_layer": 21,
+    "height_voxels": 1,
+    "transparency": "opaque",
+    "cutout": false,
+    "transparent": false,
+    "tint": [
+      255,
+      255,
+      255
+    ],
+    "sub_model": null,
+    "multitile": false,
+    "subtile_layers": {}
+  },
+  {
+    "id": "t_fence",
+    "resolved_id": "t_fence",
+    "resolution": "exact",
+    "material_index": 8,
+    "top_layer": 24,
+    "side_layer": 25,
+    "bottom_layer": 26,
+    "sprite_layer": 24,
     "height_voxels": 1,
     "transparency": "cutout",
     "cutout": true,
@@ -6589,11 +6611,11 @@
     "id": "t_floor_wood",
     "resolved_id": "t_floor_wood",
     "resolution": "exact",
-    "material_index": 8,
-    "top_layer": 24,
-    "side_layer": 25,
-    "bottom_layer": 26,
-    "sprite_layer": 24,
+    "material_index": 9,
+    "top_layer": 27,
+    "side_layer": 28,
+    "bottom_layer": 29,
+    "sprite_layer": 27,
     "height_voxels": 1,
     "transparency": "opaque",
     "cutout": false,
@@ -6611,11 +6633,11 @@
     "id": "t_glass_window",
     "resolved_id": "t_glass_window",
     "resolution": "exact",
-    "material_index": 9,
-    "top_layer": 27,
-    "side_layer": 28,
-    "bottom_layer": 29,
-    "sprite_layer": 27,
+    "material_index": 10,
+    "top_layer": 30,
+    "side_layer": 31,
+    "bottom_layer": 32,
+    "sprite_layer": 30,
     "height_voxels": 1,
     "transparency": "transparent",
     "cutout": false,
@@ -6632,28 +6654,6 @@
   {
     "id": "t_grass",
     "resolved_id": "t_grass",
-    "resolution": "exact",
-    "material_index": 10,
-    "top_layer": 30,
-    "side_layer": 31,
-    "bottom_layer": 32,
-    "sprite_layer": 30,
-    "height_voxels": 1,
-    "transparency": "opaque",
-    "cutout": false,
-    "transparent": false,
-    "tint": [
-      255,
-      255,
-      255
-    ],
-    "sub_model": null,
-    "multitile": false,
-    "subtile_layers": {}
-  },
-  {
-    "id": "t_open_air",
-    "resolved_id": "t_open_air",
     "resolution": "exact",
     "material_index": 11,
     "top_layer": 33,
@@ -6674,9 +6674,9 @@
     "subtile_layers": {}
   },
   {
-    "id": "t_rock",
-    "resolved_id": "t_rock_var_red",
-    "resolution": "variant",
+    "id": "t_open_air",
+    "resolved_id": "t_open_air",
+    "resolution": "exact",
     "material_index": 12,
     "top_layer": 36,
     "side_layer": 37,
@@ -6696,9 +6696,9 @@
     "subtile_layers": {}
   },
   {
-    "id": "t_rock_var_red",
+    "id": "t_rock",
     "resolved_id": "t_rock_var_red",
-    "resolution": "exact",
+    "resolution": "variant",
     "material_index": 13,
     "top_layer": 39,
     "side_layer": 40,
@@ -6718,9 +6718,9 @@
     "subtile_layers": {}
   },
   {
-    "id": "t_seasonal",
-    "resolved_id": "t_seasonal_season_spring",
-    "resolution": "season",
+    "id": "t_rock_var_red",
+    "resolved_id": "t_rock_var_red",
+    "resolution": "exact",
     "material_index": 14,
     "top_layer": 42,
     "side_layer": 43,
@@ -6740,9 +6740,9 @@
     "subtile_layers": {}
   },
   {
-    "id": "t_seasonal_season_spring",
+    "id": "t_seasonal",
     "resolved_id": "t_seasonal_season_spring",
-    "resolution": "exact",
+    "resolution": "season",
     "material_index": 15,
     "top_layer": 45,
     "side_layer": 46,
@@ -6762,14 +6762,36 @@
     "subtile_layers": {}
   },
   {
-    "id": "t_totally_unknown",
-    "resolved_id": "t_totally_unknown",
-    "resolution": "missing",
+    "id": "t_seasonal_season_spring",
+    "resolved_id": "t_seasonal_season_spring",
+    "resolution": "exact",
     "material_index": 16,
     "top_layer": 48,
     "side_layer": 49,
     "bottom_layer": 50,
     "sprite_layer": 48,
+    "height_voxels": 1,
+    "transparency": "opaque",
+    "cutout": false,
+    "transparent": false,
+    "tint": [
+      255,
+      255,
+      255
+    ],
+    "sub_model": null,
+    "multitile": false,
+    "subtile_layers": {}
+  },
+  {
+    "id": "t_totally_unknown",
+    "resolved_id": "t_totally_unknown",
+    "resolution": "missing",
+    "material_index": 17,
+    "top_layer": 51,
+    "side_layer": 52,
+    "bottom_layer": 53,
+    "sprite_layer": 51,
     "height_voxels": 3,
     "transparency": "opaque",
     "cutout": false,
@@ -6787,11 +6809,11 @@
     "id": "t_wall",
     "resolved_id": "t_wall",
     "resolution": "exact",
-    "material_index": 17,
-    "top_layer": 51,
-    "side_layer": 52,
-    "bottom_layer": 53,
-    "sprite_layer": 51,
+    "material_index": 18,
+    "top_layer": 54,
+    "side_layer": 55,
+    "bottom_layer": 56,
+    "sprite_layer": 54,
     "height_voxels": 3,
     "transparency": "opaque",
     "cutout": false,
@@ -6804,12 +6826,34 @@
     "sub_model": null,
     "multitile": true,
     "subtile_layers": {
-      "center": 54,
-      "corner": 55,
-      "edge": 56,
-      "end_piece": 57,
-      "t_connection": 58,
-      "unconnected": 59
+      "center": [
+        57
+      ],
+      "corner": [
+        58,
+        59,
+        60,
+        61
+      ],
+      "edge": [
+        62,
+        63
+      ],
+      "end_piece": [
+        64,
+        65,
+        66,
+        67
+      ],
+      "t_connection": [
+        68,
+        69,
+        70,
+        71
+      ],
+      "unconnected": [
+        72
+      ]
     }
   }
 ]

@@ -267,7 +267,7 @@ fn state_subtile_selection_real_ultica_and_part_flags() {
     let open_layer = vp_door
         .subtile_layers
         .get("open")
-        .copied()
+        .and_then(|layers| layers.first().copied())
         .expect("vp_door carries an open subtile layer");
     assert!(
         vp_door.subtile_layers.contains_key("broken"),

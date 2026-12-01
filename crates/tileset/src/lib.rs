@@ -83,6 +83,23 @@ impl SpriteRef {
             }
         }
     }
+    /// All leaf choices in list order: for a `List`, each item's
+    /// own primary, in order; for anything else, its primary.
+    /// This is the game's rotation-variant list for multitile
+    /// subtiles (`cata_tiles` indexes the fg list by the
+    /// rotation derived from the neighbor mask — the entries are
+    /// dedicated drawings per orientation, NOT rotations of one
+    /// sprite). The voxelizer's tiling-plan export (P2) bakes
+    /// every entry of this list as its own layer; `primary()`
+    /// alone would silently discard all but one.
+    pub fn variants(&self) -> Vec<SpriteRef> {
+        match self {
+            SpriteRef::List(items) => {
+                items.iter().filter_map(|i| i.primary()).collect()
+            }
+            _ => self.primary().into_iter().collect(),
+        }
+    }
     pub fn weight(&self) -> u32 {
         match self {
             SpriteRef::WeightedName { weight, .. } | SpriteRef::WeightedIndex { weight, .. } => {

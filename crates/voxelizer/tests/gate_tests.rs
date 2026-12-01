@@ -432,3 +432,107 @@ fn composed_form_loads() {
     let report = run(&ts, &VoxelizerConfig::default(), &out).unwrap();
     assert!(report.materials >= 4);
 }
+
+/// Tiling plan P2 (2026-11-30): EVERY fg variant of each subtile
+/// is exported as its own layer, in fg-list order — the game's
+/// rotation index selects from that list, and the variants are
+/// dedicated drawings (fixture: edge_ns is solid (25,26,27),
+/// edge_ew solid (28,29,30), corner_nw (1,2,3), corner_ne
+/// (4,5,6)...). The pre-plan export collapsed each list to its
+/// primary variant, so this gate fails on it (edge had ONE layer).
+#[test]
+fn gate_tiling_variant_layers_exported_in_order() {
+    let out = tmpdir("variants");
+    let (_, _, mats) = run_fixture(&out);
+    let wall = mat(&mats, "t_wall");
+    let counts: BTreeMap<&str, usize> = [
+        ("center", 1),
+        ("corner", 4),
+        ("edge", 2),
+        ("end_piece", 4),
+        ("t_connection", 4),
+        ("unconnected", 1),
+    ]
+    .into_iter()
+    .collect();
+    for (sub, want) in &counts {
+        let layers = wall
+            .subtile_layers
+            .get(*sub)
+            .unwrap_or_else(|| panic!("subtile {sub} exported"));
+        assert_eq!(layers.len(), *want, "subtile {sub} variant count");
+    }
+    // Order is the fg-list order: edge[0] is the _ns drawing,
+    // edge[1] the _ew drawing — pixel-checked against the
+    // fixture sprites' solid colours.
+    let edge = &wall.subtile_layers["edge"];
+    assert_eq!(
+        layer_img(&out, edge[0]).get_pixel(0, 0),
+        &Rgba([25, 26, 27, 255]),
+        "edge variant 0 = edge_ns sprite"
+    );
+    assert_eq!(
+        layer_img(&out, edge[1]).get_pixel(0, 0),
+        &Rgba([28, 29, 30, 255]),
+        "edge variant 1 = edge_ew sprite"
+    );
+    let corner = &wall.subtile_layers["corner"];
+    assert_eq!(
+        layer_img(&out, corner[0]).get_pixel(0, 0),
+        &Rgba([1, 2, 3, 255]),
+        "corner variant 0 = corner_nw sprite"
+    );
+    assert_eq!(
+        layer_img(&out, corner[1]).get_pixel(0, 0),
+        &Rgba([4, 5, 6, 255]),
+        "corner variant 1 = corner_ne sprite"
+    );
+}
+
+/// Tiling plan P3 (2026-11-30, D2-A): doors and windows are
+/// objects — the picture goes on the SIDE layer (the pre-plan
+/// export put it on TOP, lying flat, with an edge-stretched strip
+/// on the sides), and the top layer becomes the thin frame edge
+/// built from the picture's top rows. Fixture door sprite: rail
+/// rows 0..3 are (120,72,30), panel (150,95,45), knob
+/// (230,210,80) at (27,16).
+#[test]
+fn gate_tiling_door_picture_on_side_faces() {
+    let out = tmpdir("doorobj");
+    let (_, _, mats) = run_fixture(&out);
+    let door = mat(&mats, "t_door_c");
+    let side = layer_img(&out, door.side_layer);
+    assert_eq!(
+        side.get_pixel(2, 16),
+        &Rgba([150, 95, 45, 255]),
+        "door side face shows the picture's panel field"
+    );
+    assert_eq!(
+        side.get_pixel(16, 16),
+        &Rgba([110, 62, 28, 255]),
+        "door side face shows the picture's inner panel"
+    );
+    assert_eq!(
+        side.get_pixel(27, 16),
+        &Rgba([230, 210, 80, 255]),
+        "door side face shows the knob"
+    );
+    let top = layer_img(&out, door.top_layer);
+    assert_eq!(
+        top.get_pixel(16, 16),
+        &Rgba([120, 72, 30, 255]),
+        "door top is the frame rail, not the picture lying flat"
+    );
+    assert_ne!(top, side, "door top must not be the whole picture");
+    // Windows follow the same object rule (D2-A sub-call): the
+    // side layer IS the window sprite (the fixture sprite is a
+    // uniform glass colour, so equality with the composited
+    // sprite — not difference from the top — is the check).
+    let ts = load_fixture();
+    let glass = mat(&mats, "t_glass_window");
+    let gside = layer_img(&out, glass.side_layer);
+    let gentry = ts.entries.get("t_glass_window").unwrap().clone();
+    let gcomp = composite_entry(&ts, &gentry).unwrap();
+    let gsprite = make_top_face(&gcomp, &ts, &gentry, 32);
+    assert_eq!(gside, gsprite, "window side carries the picture itself");
+}

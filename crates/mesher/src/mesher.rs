@@ -68,32 +68,40 @@ pub(crate) fn layer_for_dir(block: Block, di: usize) -> Option<u32> {
 }
 
 /// UV for a grid-space point `p` on face `di`, given the quad's
-/// per-axis grid minimum (Phase 2f; Stage A of the procedural
-/// texture pipeline rework). Mirrors the RT shader's `tex_albedo`
-/// mapping: top and bottom faces use `(x, y)` in tile units; side
-/// faces use `(horizontal, 1 - z)` in tile units so v = 0 is the
-/// texture's top row at the top of each voxel.
+/// per-axis grid minimum and the world scale's blocks-per-z-level
+/// (Phase 2f; Stage A of the procedural texture pipeline rework;
+/// wall/door tiling plan 2026-11-30 P1). Mirrors the RT shader's
+/// `tex_albedo` mapping, which implements the same rules.
 ///
-/// Stage A fix: UVs are in TILE UNITS, not fractions of the merged
-/// quad. The pre-fix version divided by the quad extent, so a
-/// greedy-merged quad spanned [0,1]² across its whole extent and
-/// stretched one sprite over the merged area (the smearing in the
-/// first textured screenshots). In tile units a merged quad's UVs
-/// span [0, w] x [0, h], and the engine's `Repeat` sampler wraps
-/// each integer interval to one full texture per tile. Quad minima
-/// sit on tile boundaries, so the repeat phase is anchored
-/// correctly; `quad_ext` is no longer needed and kept only so the
-/// two call sites read the same.
-fn face_uv(di: usize, p: [f32; 3], quad_min: [f32; 3], _quad_ext: [f32; 3]) -> [f32; 2] {
+/// Tiling-plan rules (the pre-plan mapping spanned [0,1]^2 per
+/// BLOCK: side textures squashed 3x per storey, and u restarted at
+/// every quad so segments split by a door or a chunk seam shifted
+/// phase):
+///
+/// - Top and bottom faces use the point's ABSOLUTE grid `(x, y)`:
+/// one texture per tile, phase anchored to the world (identical
+/// pattern to the old quad-relative mapping, whose minima sat on
+/// integer tile boundaries, but now also continuous across quads).
+/// - Side faces use the ABSOLUTE horizontal grid coordinate as u
+///   (world-anchored phase: a wall run keeps its pattern across
+///   doors, corners and chunk seams) and a LEVEL-relative v:
+///   `1 - (z - level_base) / blocks_per_z_level`, where
+///   `level_base` is the z of the bottom of the z-level the quad
+///   starts in. One texture spans a whole z-level; the `Repeat`
+///   sampler wraps each level to the next, so a merged quad
+///   spanning two levels samples the texture once per level.
+fn face_uv(di: usize, p: [f32; 3], quad_min: [f32; 3], per: f32) -> [f32; 2] {
     let dir = FACE_DIRS[di];
     let axis = (0..3).find(|&a| dir[a] != 0).unwrap();
     if axis == 2 {
-        [p[0] - quad_min[0], p[1] - quad_min[1]]
+        [p[0], p[1]]
     } else {
         // The horizontal axis is the one that is neither the face
         // axis nor z.
         let h = (0..3).find(|&a| a != axis && a != 2).unwrap();
-        [p[h] - quad_min[h], 1.0 - (p[2] - quad_min[2])]
+        let per = if per > 0.0 { per } else { 1.0 };
+        let level_base = (quad_min[2] / per).floor() * per;
+        [p[h], 1.0 - (p[2] - level_base) / per]
     }
 }
 
@@ -108,7 +116,7 @@ pub(crate) fn quad_uvs(
     di: usize,
     grid_corners: &[[f32; 3]; 4],
     quad_min: [f32; 3],
-    quad_ext: [f32; 3],
+    per: f32,
     layer: u32,
 ) -> [[f32; 2]; 4] {
     if di == 4 {
@@ -117,7 +125,7 @@ pub(crate) fn quad_uvs(
             return grid_corners.map(|g| [g[0] / span, g[1] / span]);
         }
     }
-    grid_corners.map(|g| face_uv(di, g, quad_min, quad_ext))
+    grid_corners.map(|g| face_uv(di, g, quad_min, per))
 }
 
 /// Grid-space point -> Y-up world point. This is a rotation about X
@@ -165,7 +173,13 @@ pub fn mesh_naive(
                     match layer_for_dir(block, di) {
                         Some(layer) => {
                             let quad_min = [gx as f32, gy as f32, gz as f32];
-                            let uvs = quad_uvs(di, &grid_corners, quad_min, [1.0, 1.0, 1.0], layer);
+                            let uvs = quad_uvs(
+                                di,
+                                &grid_corners,
+                                quad_min,
+                                scale.blocks_per_z_level as f32,
+                                layer,
+                            );
                             mesh.push_quad_textured(corners, normal, block.color, uvs, layer);
                         }
                         None => mesh.push_quad(corners, normal, block.color),
@@ -332,15 +346,19 @@ fn emit_greedy_quad(
     }
     match layer_for_dir(block, di) {
         Some(layer) => {
-            // UV fractions are relative to the merged quad's minimum
-            // and extent along its two in-plane axes.
+            // UVs are world-anchored / level-relative (face_uv);
+            // the quad minimum is still needed for the level base
+            // of a side face whose vertical axis is v_ax.
             let mut quad_min = [0f32; 3];
-            let mut quad_ext = [1f32; 3];
             quad_min[u_ax] = (origin[u_ax] + u0) as f32;
-            quad_ext[u_ax] = w as f32;
             quad_min[v_ax] = (origin[v_ax] + v0) as f32;
-            quad_ext[v_ax] = h as f32;
-            let uvs = quad_uvs(di, &grid_corners, quad_min, quad_ext, layer);
+            let uvs = quad_uvs(
+                di,
+                &grid_corners,
+                quad_min,
+                scale.blocks_per_z_level as f32,
+                layer,
+            );
             mesh.push_quad_textured(corners, n, block.color, uvs, layer);
         }
         None => mesh.push_quad(corners, n, block.color),

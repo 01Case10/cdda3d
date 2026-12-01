@@ -13,6 +13,16 @@
 //! merged quad's UVs span [0,1]² across its whole extent — was
 //! the sprite-stretching bug Stage A fixes, so the span checks
 //! below assert span == quad extent in tiles instead.
+//!
+//! Tiling-plan amendment (2026-11-30, P1/P5): Stage A's per-BLOCK
+//! vertical mapping squashed side textures 3x per storey (one
+//! texture per block, but a wall tile is one z-LEVEL = 3 blocks
+//! tall). Side-face v is now LEVEL-relative (span == vertical
+//! extent / blocks_per_z_level) and u is world-anchored. The two
+//! assertions that encoded per-block v are re-derived in place
+//! below; everything else (layers, merge rules, naive/greedy
+//! parity) is unchanged. See tests/tiling_gate.rs for the new
+//! rule's own gates.
 
 use mesher::block::{Block, Pass};
 use mesher::grid::VoxelGrid;
@@ -95,23 +105,41 @@ fn check_mesh_uvs(meshes: &PassMeshes, label: &str) {
                 hi - lo
             };
             let (eu, ev) = (extent(plane[0]), extent(plane[1]));
-            // Which plane axis feeds u depends on the face class;
-            // the pair {du, dv} must equal the pair {eu, ev}.
             let (du, dv) = (u_max - u_min, v_max - v_min);
-            let spans_match = ((du - eu).abs() < 1e-5 && (dv - ev).abs() < 1e-5)
-                || ((du - ev).abs() < 1e-5 && (dv - eu).abs() < 1e-5);
+            // RE-DERIVED for the wall/door tiling plan (2026-11-30
+            // P1/P5): the old rule — {du, dv} == {eu, ev}, one
+            // texture per BLOCK vertically — is exactly the 3x
+            // squash the plan removes. The new rule is stricter,
+            // not relaxed: top/bottom faces keep {du, dv} ==
+            // {eu, ev}; SIDE faces must satisfy du == horizontal
+            // extent (one repeat per tile, world-anchored) and
+            // dv == vertical extent / blocks_per_z_level (one
+            // texture per z-LEVEL). World up is axis 1; the
+            // horizontal in-plane extent is the other one.
+            let gn0 = [n[0], -n[2], n[1]];
+            let spans_match = if gn0[2].abs() > 0.5 {
+                ((du - eu).abs() < 1e-5 && (dv - ev).abs() < 1e-5)
+                    || ((du - ev).abs() < 1e-5 && (dv - eu).abs() < 1e-5)
+            } else {
+                let up_extent = extent(1);
+                let horiz_extent = if plane[0] == 1 { ev } else { eu };
+                (du - horiz_extent).abs() < 1e-5
+                    && (dv - up_extent / 3.0).abs() < 1e-5
+            };
             assert!(
                 spans_match,
-                "{label}: uv span ({du}, {dv}) must equal quad extent in tiles ({eu}, {ev})"
+                "{label}: uv span ({du}, {dv}) must match the tiling rule for extents ({eu}, {ev})"
             );
             assert!(
                 (u_min - u_min.round()).abs() < 1e-6,
                 "{label}: u anchored on a tile boundary, got min {u_min}"
             );
             // Side faces stand upright (matches the RT mapping):
-            // v decreases upward, one unit per tile, and both
-            // horizontal edges land on integer v (v = 0 mod 1 is
-            // the texture's top row at each tile's top).
+            // v decreases upward, one texture per z-level, and
+            // both horizontal edges land on BLOCK boundaries
+            // within the level — v * blocks_per_z_level is an
+            // integer (RE-DERIVED with the span check above: the
+            // old integer-v expectation encoded per-block v).
             let gn = [n[0], -n[2], n[1]];
             if gn[2].abs() < 0.5 {
                 let y_max = verts
@@ -128,8 +156,9 @@ fn check_mesh_uvs(meshes: &PassMeshes, label: &str) {
                     let y = mesh.positions[v][1];
                     let vv = mesh.uvs[v][1];
                     assert!(
-                        (vv - vv.round()).abs() < 1e-6,
-                        "{label}: side-face horizontal edges land on integer v, got {vv}"
+                        (vv * 3.0 - (vv * 3.0).round()).abs() < 1e-5,
+                        "{label}: side-face horizontal edges land on block boundaries \
+                         within the level (v * 3 integer), got {vv}"
                     );
                     if (y - y_max).abs() < 1e-6 {
                         v_top = v_top.min(vv);

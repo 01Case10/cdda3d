@@ -141,7 +141,13 @@ struct Uniforms {
     /// raster mesher's grid coords are global), so `tex_albedo`
     /// adds this back before dividing by the macro span.
     tree_origin: [f32; 3],
-    _pad_origin: u32,
+    /// Wall/door tiling plan (2026-11-30 P1): blocks per z-level
+    /// (WorldScale::blocks_per_z_level of the scene's world,
+    /// default 3). Side-face v is level-relative — one texture
+    /// spans a whole z-level — matching the raster mesher's
+    /// `face_uv`. Occupies the former trailing pad; the buffer
+    /// size is unchanged.
+    level_blocks: f32,
 }
 
 /// Phase 9 (9.5) fine-tree uniforms: per-scene constants for
@@ -214,7 +220,7 @@ struct Uniforms {
     ndotv_weight: f32,
     macro_debug_height: u32,
     tree_origin: vec3<f32>,
-    _pad_o: u32,
+    level_blocks: f32,
 }
 @group(0) @binding(0) var<storage, read> nodes: array<GpuNode>;
 @group(1) @binding(0) var<storage, read> side: array<SideEntry>;
@@ -616,8 +622,15 @@ fn lod_color(lod: f32) -> vec3<f32> {
 // Face-class texture lookup (Phase 5 texture hookup): the material's
 // (top, side, bottom) layers in the scene texture array, selected by
 // hit normal — +z is top, -z bottom, anything else side (grid space,
-// z is up). UVs come from the hit point's position inside the voxel;
-// side faces map +z to v=0 so textures stand upright. Materials with
+// z is up). UVs follow the wall/door tiling plan (2026-11-30 P1),
+// mirroring the raster mesher's `face_uv`: top/bottom faces sample
+// by WORLD (global grid) position, one texture per tile; side faces
+// use the world horizontal coordinate as u (phase anchored to the
+// world, continuous across doors/chunk seams) and a LEVEL-relative
+// v — one texture spans a whole z-level (`u.level_blocks` blocks),
+// v = 1 at the level's base. (The pre-plan mapping used the hit's
+// position inside its voxel, squashing side textures once per
+// block.) Materials with
 // no entry (present flag 0) keep the flat node color. Cutout
 // materials whose texel is mostly transparent also fall back to the
 // flat color — traversal already decided the voxel is solid, so a
@@ -633,10 +646,11 @@ fn tex_albedo(e: SideEntry, n: vec3<f32>, hitp: vec3<f32>, voxel_min: vec3<f32>,
         return flat;
     }
     let local = hitp - voxel_min;
+    let wpos = hitp + u.tree_origin;
     var uv = vec2<f32>(0.0, 0.0);
     var layer = ml.y;
     if abs(n.z) > 0.5 {
-        uv = vec2<f32>(local.x, local.y);
+        uv = vec2<f32>(wpos.x, wpos.y);
         layer = select(ml.z, ml.x, n.z > 0.0);
         // Stage F: a macro material's top (+z) face samples the
         // macro array by WORLD position — uv = world_xy / span,
@@ -696,9 +710,9 @@ fn tex_albedo(e: SideEntry, n: vec3<f32>, hitp: vec3<f32>, voxel_min: vec3<f32>,
             }
         }
     } else if abs(n.x) > 0.5 {
-        uv = vec2<f32>(local.y, 1.0 - local.z);
+        uv = vec2<f32>(wpos.y, 1.0 - fract(wpos.z / max(u.level_blocks, 0.001)));
     } else {
-        uv = vec2<f32>(local.x, 1.0 - local.z);
+        uv = vec2<f32>(wpos.x, 1.0 - fract(wpos.z / max(u.level_blocks, 0.001)));
     }
     let texel = textureSampleLevel(tex_array, tex_samp, uv, i32(layer), lod);
     if (e.flags & 2u) != 0u && texel.a < 0.5 {
@@ -1520,6 +1534,11 @@ pub struct RtScene {
     pub fine_depth: usize,
     pub fine_size: u32,
     pub fine_origin: [i32; 3],
+    /// Wall/door tiling plan (2026-11-30 P1): blocks per z-level
+    /// for level-relative side-face v in `tex_albedo`. Defaults
+    /// to the WorldScale default (3); the engine overwrites it
+    /// from the scene's actual scale after building the scene.
+    pub level_blocks: f32,
 }
 
 impl RtScene {
@@ -1845,6 +1864,7 @@ impl RtRenderer {
             fine_size: fine_built.size,
             fine_origin: fine_built.origin,
             fine_manager,
+            level_blocks: 3.0,
         };
         (renderer, scene)
     }
@@ -1877,7 +1897,7 @@ impl RtRenderer {
                 scene.origin[1] as f32,
                 scene.origin[2] as f32,
             ],
-            _pad_origin: 0,
+            level_blocks: scene.level_blocks,
         }
     }
 
