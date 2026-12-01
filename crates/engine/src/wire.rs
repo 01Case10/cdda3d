@@ -650,6 +650,67 @@ impl WireScene {
     }
 }
 
+/// The longest `looks_like` chain [`resolve_modelled_sid`]
+/// follows. The longest chain in the game data is 2
+/// (f_warehouse_shelf -> f_utility_shelf -> f_rack); the cap
+/// plus the visited set make a cyclic or pathological chain
+/// terminate instead of looping.
+const LOOKS_LIKE_MAX_DEPTH: usize = 8;
+
+/// string id -> `looks_like` string id, over ALL defs (any
+/// kind): a furniture def's art donor can be a terrain def
+/// (f_atm -> t_atm, f_bike_rack -> t_metal_railing), so the
+/// map is deliberately not kind-filtered. Defs with no
+/// string id or no looks_like are absent.
+fn looks_like_map(defs: &proto::TileDefsT) -> std::collections::HashMap<String, String> {
+    defs.defs
+        .as_ref()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|d| match (&d.string_id, &d.looks_like) {
+            (Some(s), Some(l)) if !l.is_empty() => Some((s.clone(), l.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The string id whose table model `start` seats with: its
+/// own entry when that entry carries a model, else the first
+/// entry along its `looks_like` chain that carries one —
+/// the game's own display rule (a def with no art of its own
+/// is drawn with its looks_like donor's art), which the
+/// voxelizer export does not follow, leaving looks_like-only
+/// defs (fg_ref -1) with no material entry at all. A def
+/// whose own entry carries a model is NEVER overridden by
+/// its chain. `None` when the chain ends, cycles, or exceeds
+/// [`LOOKS_LIKE_MAX_DEPTH`] without reaching a modelled
+/// entry. Shared by both wire seaters (fix plan 2026-12-01,
+/// D1=B).
+fn resolve_modelled_sid(
+    table: &crate::materials::MaterialTable,
+    start: &str,
+    looks: &std::collections::HashMap<String, String>,
+) -> Option<String> {
+    if table.get(start).is_some_and(|m| m.model.is_some()) {
+        return Some(start.to_string());
+    }
+    let mut visited: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    visited.insert(start);
+    let mut cur = start;
+    for _ in 0..LOOKS_LIKE_MAX_DEPTH {
+        let next = looks.get(cur)?;
+        if !visited.insert(next.as_str()) {
+            return None; // cycle (incl. the self-looks_like shape)
+        }
+        if table.get(next).is_some_and(|m| m.model.is_some()) {
+            return Some(next.clone());
+        }
+        cur = next;
+    }
+    None
+}
+
 /// Derive the furniture prop scene for a wire world from its
 /// snapshot (Lane G): every non-zero furniture cell of every
 /// `SubmapBlock` becomes a placement at its world tile
@@ -658,15 +719,20 @@ impl WireScene {
 /// STRING id resolves the model in the one real voxelizer
 /// table (`table`, 351 furniture models) — the Lane F
 /// derivation, shared now by the live path instead of being
-/// re-implemented per gate.
+/// re-implemented per gate. A def whose own id has no model
+/// in the table falls back through its `looks_like` chain
+/// ([`resolve_modelled_sid`]); the modelled map is keyed by
+/// the RESOLVED id, so an alias def and its donor share one
+/// model entry while placements stay per-cell.
 ///
 /// PropScene model ids are scene-local: the modelled defs'
 /// string ids are sorted and numbered from 1, and placements
-/// carry those ids. Furniture with no model in the table is
-/// NOT placed (it stays coarse-suppressed per the 9.0
-/// contract's other half — no fabricated geometry; it is
-/// also not stamped as a coarse cube). Returns `None` when
-/// no placement resolves to a model.
+/// carry those ids. Furniture with no model in the table —
+/// directly or through its chain — is NOT placed (it stays
+/// coarse-suppressed per the 9.0 contract's other half — no
+/// fabricated geometry; it is also not stamped as a coarse
+/// cube). Returns `None` when no placement resolves to a
+/// model.
 pub fn prop_scene_for_wire(
     defs: &proto::TileDefsT,
     snapshot: &proto::SnapshotT,
@@ -688,9 +754,13 @@ pub fn prop_scene_for_wire(
         .map(|b| b.origin.as_ref().map(|o| o.z).unwrap_or(0))
         .min()
         .unwrap_or(0);
-    // Modelled furniture defs present in the snapshot:
-    // string id -> model (BTreeMap = sorted = deterministic
-    // synthetic ids).
+    let looks = looks_like_map(defs);
+    // Per-def resolution cache: own sid -> resolved sid.
+    let mut resolved_cache: std::collections::HashMap<String, Option<String>> =
+        std::collections::HashMap::new();
+    // Modelled furniture defs present in the snapshot, keyed
+    // by RESOLVED string id -> model (BTreeMap = sorted =
+    // deterministic synthetic ids).
     let mut modelled: BTreeMap<String, crate::materials::PropModelData> = BTreeMap::new();
     let mut cells: Vec<(i32, i32, u32, String)> = Vec::new();
     for block in blocks {
@@ -713,17 +783,23 @@ pub fn prop_scene_for_wire(
             let Some(sid) = strings.get(&f) else {
                 continue;
             };
-            let Some(model) = table.get(sid).and_then(|m| m.model.as_ref()) else {
+            let resolved = resolved_cache
+                .entry(sid.clone())
+                .or_insert_with(|| resolve_modelled_sid(table, sid, &looks));
+            let Some(resolved) = resolved else {
+                continue;
+            };
+            let Some(model) = table.get(resolved).and_then(|m| m.model.as_ref()) else {
                 continue;
             };
             modelled
-                .entry(sid.clone())
+                .entry(resolved.clone())
                 .or_insert_with(|| model.clone());
             cells.push((
                 ox + (i % 12) as i32,
                 oy + (i / 12) as i32,
                 (oz - min_z) as u32,
-                sid.clone(),
+                resolved.clone(),
             ));
         }
     }
@@ -758,11 +834,18 @@ pub fn prop_scene_for_wire(
 /// `TREE` flag and whose voxelizer material records a
 /// `Standing` model becomes a placement at its world tile
 /// (same coordinate derivation as [`prop_scene_for_wire`]).
-/// Model ids are scene-local (sorted string ids numbered
-/// from 1), exactly as in the furniture derivation. A tree
-/// def with no Standing model in the table is NOT placed —
-/// its coarse column stays; nothing is fabricated. Returns
-/// `None` when no placement resolves to a model.
+/// A def whose own entry carries no model resolves through
+/// its `looks_like` chain ([`resolve_modelled_sid`], shared
+/// with the furniture seater); the `Standing`-kind check
+/// applies to the RESOLVED entry, and a def whose own entry
+/// carries a model — of any kind — is never overridden by
+/// its chain. Model ids are scene-local (sorted string ids
+/// numbered from 1), exactly as in the furniture derivation,
+/// and keyed by the resolved id. A tree def with no Standing
+/// model in the table — directly or through its chain — is
+/// NOT placed — its coarse column stays; nothing is
+/// fabricated. Returns `None` when no placement resolves to
+/// a model.
 pub fn tree_scene_for_wire(
     defs: &proto::TileDefsT,
     snapshot: &proto::SnapshotT,
@@ -792,6 +875,10 @@ pub fn tree_scene_for_wire(
         .map(|b| b.origin.as_ref().map(|o| o.z).unwrap_or(0))
         .min()
         .unwrap_or(0);
+    let looks = looks_like_map(defs);
+    // Per-def resolution cache: own sid -> resolved sid.
+    let mut resolved_cache: std::collections::HashMap<String, Option<String>> =
+        std::collections::HashMap::new();
     let mut modelled: BTreeMap<String, crate::materials::PropModelData> = BTreeMap::new();
     let mut cells: Vec<(i32, i32, u32, String)> = Vec::new();
     for block in blocks {
@@ -814,17 +901,25 @@ pub fn tree_scene_for_wire(
             let Some(sid) = tree_strings.get(&t) else {
                 continue;
             };
-            let Some(mat) = table.get(sid) else { continue };
+            let resolved = resolved_cache
+                .entry(sid.clone())
+                .or_insert_with(|| resolve_modelled_sid(table, sid, &looks));
+            let Some(resolved) = resolved else {
+                continue;
+            };
+            let Some(mat) = table.get(resolved) else { continue };
             if mat.model_kind != crate::materials::ModelKind::Standing {
                 continue;
             }
             let Some(model) = &mat.model else { continue };
-            modelled.entry(sid.clone()).or_insert_with(|| model.clone());
+            modelled
+                .entry(resolved.clone())
+                .or_insert_with(|| model.clone());
             cells.push((
                 ox + (i % 12) as i32,
                 oy + (i / 12) as i32,
                 (oz - min_z) as u32,
-                sid.clone(),
+                resolved.clone(),
             ));
         }
     }
