@@ -626,6 +626,17 @@ impl App {
         } else {
             (None, None)
         };
+        // Live session: keep producing frames between RPC updates
+        // (Joey, 2026-11-30) — the frame template runs on wall-clock
+        // time (fx, billboard animation, sky cross-fade), so a
+        // publish-gated pacer freezes all of it between turns. The
+        // 16 ms live poll in `about_to_wait` + Fifo present pace
+        // the continuous rate. Non-live fixtures keep
+        // render-on-change.
+        let mut pacer = FramePacer::new();
+        if live_share.is_some() {
+            pacer.set_continuous(true);
+        }
         Self {
             gpu: None,
             frame_args,
@@ -633,7 +644,7 @@ impl App {
             cutaway: CutawayState::default(),
             overlay: DebugOverlay::new(),
             fps_counter: FpsCounter::new(),
-            pacer: FramePacer::new(),
+            pacer,
             rt_cache: None,
             ui_store,
             router,
@@ -1218,7 +1229,11 @@ impl ApplicationHandler for App {
         // lands while the loop sleeps would wait for one
         // (see `poll_live`: the presentation-latency root
         // cause). With the poll, a sim publish is presented
-        // within one poll interval + one frame.
+        // within one poll interval + one frame. The same wake
+        // drives continuous rendering: a live pacer always
+        // wants a frame (see `App::new`), so each wake also
+        // presents the next time-advanced frame between RPC
+        // updates, at most one per poll interval.
         if self.poll_live() {
             self.pacer.mark_world_dirty();
         }
@@ -1447,7 +1462,9 @@ impl ApplicationHandler for App {
 /// shared slots while a session is attached (see
 /// `App::poll_live`): the bound on publish -> present
 /// latency for sim-driven changes (movement results, menu
-/// frames) is one interval + one rendered frame.
+/// frames) is one interval + one rendered frame. It is also
+/// the cadence of continuous frames between RPC updates, so
+/// the live window presents at up to ~60 fps.
 const LIVE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
 
 /// Key-input debug logging (Joey's debug-logging rule):
@@ -2152,6 +2169,69 @@ mod app_wiring_tests {
         assert!(app.poll_live(), "a wire publish wakes the window");
         app.sync_frame_args();
         assert!(!app.poll_live(), "seated wire scene: no further wake");
+    }
+
+    /// Continuous frames between RPC updates (Joey, 2026-11-30):
+    /// a live session must keep presenting frames even when the
+    /// sim publishes nothing — `sync_frame_args` feeds wall-clock
+    /// time into `fx_time` and the billboard scene (`time_s`), and
+    /// the sky cross-fades on push, so a frame gated only on RPC
+    /// publishes freezes every animation between turns. The pacer
+    /// for a LIVE app must therefore still want a frame after one
+    /// has just been presented, with no publish in between; a
+    /// non-live (fixture) app keeps the old render-on-change
+    /// pacing.
+    #[test]
+    fn live_app_renders_continuously_between_publishes() {
+        let (tx, _rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
+        let mut app = App::new(WindowConfig {
+            renderer_kind: RendererKind::Rt,
+            textures_dir: None,
+            effects: None,
+            billboards: None,
+            ui_stub: false,
+            light_hour: None,
+            vehicle_fixture: false,
+            transient_fixture_ms: None,
+            render_scale: 1,
+            fine_props: false,
+            live: Some(LiveWindowLink {
+                share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                input: tx,
+            }),
+        });
+        assert!(app.pacer.should_render(), "first frame always renders");
+        app.pacer.rendered();
+        assert!(
+            app.pacer.should_render(),
+            "live: a frame is due even with no RPC publish since the last one"
+        );
+        app.pacer.rendered();
+        assert!(
+            app.pacer.should_render(),
+            "live: still due after another presented frame, still no publish"
+        );
+
+        let fixture = App::new(WindowConfig {
+            renderer_kind: RendererKind::Rt,
+            textures_dir: None,
+            effects: None,
+            billboards: None,
+            ui_stub: false,
+            light_hour: None,
+            vehicle_fixture: false,
+            transient_fixture_ms: None,
+            render_scale: 1,
+            fine_props: false,
+            live: None,
+        });
+        let mut fixture = fixture;
+        fixture.pacer.rendered();
+        assert!(
+            !fixture.pacer.should_render(),
+            "non-live fixture keeps render-on-change pacing"
+        );
     }
 
     /// Regression (Launch-Sim symptom 5, visibility half +
