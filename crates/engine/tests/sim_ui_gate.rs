@@ -78,9 +78,15 @@ fn t2_engine_prepare_ui_consumes_sim_frames() {
     }
     assert!(painted, "sidebar column must carry painted pixels");
 
-    // Inventory frame through prepare_ui: UiInput, no terrain
-    // rect, and real text pixels present (the frame is not a
-    // blank/placeholder panel).
+    // Inventory frame through prepare_ui: UiInput, no
+    // terrain rect, and real text pixels present (the frame
+    // is not a blank/placeholder panel). Parity P3 note: the
+    // sim's inventory is an INSET window in the grid now
+    // (rows 10..34, cols 10..130), but the frame still
+    // carries no terrain rect — the rect means "mask this
+    // to alpha 0 and route its clicks to the picker", and
+    // the window is opaque over the map. The world shows
+    // around the window through the frame's own alpha.
     let msgs = world.apply_input(&reg, &key_input('i'));
     let note = match &msgs[0] {
         MessageT::UiFrame(f) => (**f).clone(),
@@ -270,7 +276,10 @@ fn m1_engine_prepare_ui_consumes_new_menu_frames() {
     let router = InputRouter::new(prepared.mode, prepared.terrain_rect);
     assert!(!router.is_world_pick(rect.x + rect.w / 2, rect.y + rect.h / 2));
 
-    // Pickup selector: full-frame, UiInput, real content.
+    // Pickup selector: UiInput, real content, no terrain
+    // rect (Parity P3: inset in the grid like the inventory
+    // — rows 10..34 — but opaque over the map, so no rect;
+    // see the inventory block above for the reasoning).
     world.apply_input(&reg, &esc_input_helper());
     let msgs = world.apply_input(&reg, &key_input('g'));
     let note = match &msgs[0] {
@@ -279,5 +288,5 @@ fn m1_engine_prepare_ui_consumes_new_menu_frames() {
     };
     let prepared = prepare_ui(world.ui_store(), &note).expect("prepare pickup");
     assert_eq!(prepared.mode, UiMode::UiInput);
-    assert!(prepared.terrain_rect.is_none(), "Pickup selector is full-frame");
+    assert!(prepared.terrain_rect.is_none(), "Pickup frame carries no terrain rect");
 }

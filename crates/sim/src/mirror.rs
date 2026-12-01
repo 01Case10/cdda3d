@@ -45,6 +45,12 @@ pub struct TileMirror {
     pub displayed: (u32, u8),
     pub top_item: u32,
     pub item_count: u16,
+    /// The tile's full item stack list (Parity P3, D4=A).
+    /// Seeded from the block's `item_stacks` when present,
+    /// else the top_item/item_count pair as a one-stack list
+    /// (old data); patched by a Delta's `items` when present,
+    /// else by its top/count pair.
+    pub items: Vec<(u32, u16)>,
     pub lit: LitLevel,
     pub seen: u8,
     pub graffiti: bool,
@@ -88,6 +94,22 @@ impl Mirror {
                     .and_then(|v| v.get(i))
                     .map(|d| (d.field_type, d.intensity))
                     .unwrap_or((0, 0));
+                let top_item = at(&b.top_item);
+                let item_count = b
+                    .item_count
+                    .as_ref()
+                    .and_then(|v| v.get(i))
+                    .copied()
+                    .unwrap_or(0);
+                let items: Vec<(u32, u16)> = match &b.item_stacks {
+                    Some(stacks) => stacks
+                        .iter()
+                        .filter(|s| s.tile_index as usize == i)
+                        .map(|s| (s.item, s.count))
+                        .collect(),
+                    None if top_item != 0 => vec![(top_item, item_count)],
+                    None => Vec::new(),
+                };
                 m.tiles.insert(
                     [o.x + (i % 12) as i32, o.y + (i / 12) as i32, o.z],
                     TileMirror {
@@ -96,13 +118,9 @@ impl Mirror {
                         trap: at(&b.trap),
                         fields,
                         displayed,
-                        top_item: at(&b.top_item),
-                        item_count: b
-                            .item_count
-                            .as_ref()
-                            .and_then(|v| v.get(i))
-                            .copied()
-                            .unwrap_or(0),
+                        top_item,
+                        item_count,
+                        items,
                         lit: b
                             .lit
                             .as_ref()
@@ -194,6 +212,17 @@ impl Mirror {
                         .as_ref()
                         .map(|df| (df.field_type, df.intensity))
                         .unwrap_or((0, 0));
+                    // Parity P3 (D4=A): the change's full
+                    // stack list when present (present-but-
+                    // empty = pile gone), else the top/count
+                    // pair as a one-stack list (old data).
+                    let items: Vec<(u32, u16)> = match &tc.items {
+                        Some(stacks) => {
+                            stacks.iter().map(|s| (s.item, s.count)).collect()
+                        }
+                        None if tc.top_item != 0 => vec![(tc.top_item, tc.item_count)],
+                        None => Vec::new(),
+                    };
                     let pos = [p.x, p.y, p.z];
                     if tc.lit != LitLevel::BLANK {
                         self.memory.insert(pos, (tc.terrain, tc.furniture));
@@ -208,6 +237,7 @@ impl Mirror {
                             displayed,
                             top_item: tc.top_item,
                             item_count: tc.item_count,
+                            items,
                             lit: tc.lit,
                             seen: tc.seen,
                             graffiti: tc.has_graffiti,

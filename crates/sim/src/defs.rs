@@ -391,6 +391,46 @@ impl Def {
         dice + self.melee_bonus
     }
 
+    /// The item category this def files under in CDDA's
+    /// inventory UI (Parity P3): the JSON's explicit `category`
+    /// when present, else `calc_category` from 0.I-1
+    /// src/item_factory.cpp — gun (not gunmod) → guns, magazine
+    /// → magazines, ammo → ammo, tool → tools, armor → clothing,
+    /// comestible → drugs when its type is MED else food, book →
+    /// books, gunmod → mods, bionic → bionics, a real melee
+    /// weapon → weapons, anything else → other. Two branches
+    /// are unreachable with the P1 item summary (it carries no
+    /// magazine/gunmod/bionic marker and no per-type melee
+    /// damage), so those items fall to `other` — recorded here
+    /// rather than guessed at. None for non-item defs and for
+    /// item defs with no summary.
+    pub fn item_category_id(&self) -> Option<String> {
+        let info = self.item.as_ref()?;
+        if let Some(cat) = &info.category {
+            return Some(cat.clone());
+        }
+        if info.gun.is_some() {
+            return Some("guns".to_string());
+        }
+        if info.ammo.is_some() {
+            return Some("ammo".to_string());
+        }
+        if info.tool.is_some() {
+            return Some("tools".to_string());
+        }
+        if !info.armor.is_empty() {
+            return Some("clothing".to_string());
+        }
+        if let Some(com) = &info.comestible {
+            let med = com.comestible_type.as_deref() == Some("MED");
+            return Some(if med { "drugs" } else { "food" }.to_string());
+        }
+        if info.book.is_some() {
+            return Some("books".to_string());
+        }
+        Some("other".to_string())
+    }
+
     fn to_tile_def(&self) -> TileDefT {
         let non_empty = |v: &Vec<String>| {
             if v.is_empty() {

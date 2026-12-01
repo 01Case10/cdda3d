@@ -75,10 +75,18 @@ friendlier protocol:
   map.h:1660). Plus `displayed_field` — the one field the game itself
   would draw, with its intensity. A Delta's `TileChange` replaces the
   tile's whole field list *and* carries the new `displayed_field`.
-- **Items are lossy by design on the wire:** `top_item` =
-  `maptile::get_uppermost_item()` (submap.h:439) + `item_count` =
-  stack size from `map::i_at` (map.h:1424). Nothing else about items
-  crosses.
+- **Items on the wire (Parity P3, decision D4=A):** the ground
+  model is a per-tile LIST of stacks (`map::i_at`, map.h:1424 —
+  identical items merge into one stack), and the full list
+  crosses: `SubmapBlock.item_stacks` (sparse `ItemStackOnTile`
+  entries, one per stack) and `TileChange.items` (the tile's
+  whole list after the change) — both appended-last additive
+  fields; old data reads as absent and falls back to the pair
+  below. `top_item` = `maptile::get_uppermost_item()`
+  (submap.h:439) + `item_count` = its stack size stay populated
+  as the pile's uppermost stack for older consumers (the
+  engine's item billboards read only the top). The pre-P3
+  "lossy by design" shape (top + count only) is retired.
 - `has_graffiti`, `lit`, `seen`, `outside[]` (see 2.3/2.5).
 
 ### 2.3 Light, visibility, memory
@@ -262,7 +270,7 @@ consumes its output:
 | Open / close | Stepping into / activating a tile with `open_result` swaps terrain to that def (and back via `close_result`); recomputes transparency | TileChange restamp, LOS/light change through a doorway |
 | Bash / destroy | Bash action on adjacent tile: terrain/furniture follows `bash_result` chain (door → bashed door → rubble/air per def table); furniture with no bash result is removed; emits HitFlash + Sound effects. **S6 settled:** the key is the game's own — `s` arms, a direction key executes (0.I-1 `data/raw/keybindings.json`: `smash` = `s`, like `open`/`close` = `o`/`c`); resolution mirrors `map::bash_ter_furn` (0.I-1 src/map.cpp:3932+) — furniture on the tile is smashed first (its `bash_result` furn_set applies; `"f_null"` removes it), terrain otherwise (ter_set; a `"t_null"` result destroys the tile to `t_open_air`, map.cpp:4203). Two named simplifications: **one bash = one chain step** (no strength stat; upstream rolls `strength + damage >= str_max` with damage accruing), and furniture with NO `bash_result` is **removed outright** (this plan's rule — upstream's missing bash spec falls through to the terrain). Terrain with no `bash_result` is unbashable (no-op, turn consumed). Success emits exactly one HitFlash + one Sound (`"smash_success"`, map.cpp:4108) at the target. Creature tiles (bump attack's) and vehicle-part tiles (the vehicle damage API's) are out of bash scope — no-ops. **Keymap settlement:** real bindings win over movement aliases — the S2 WASD aliases `s` (south) / `d` (east) are removed (`w`/`a` stay; south = `j`, east = `l`), in the UI cursor keys too; pre-S6 gates amended with the reason recorded in place | Fine-prop restamp removal (Phase 9), hardcases state=id-change (8.4), transient effects |
 | Stairs / z-move | `>`/`<` on a stair tile moves player z ±1, snapshot window recentres. **S8 settled:** `>` descends, `<` ascends (CDDA's convention — 0.I-1 src/action.cpp:498-501, src/mapdata.h:184-185); the move requires the matching flag at the player's tile — GOES_DOWN for `>`, GOES_UP for `<`, on the terrain OR furniture def (upstream's gate is `game::move_vertical`'s `has_flag(TFLAG_GOES_DOWN/GOES_UP, pos)`, game.cpp:12430 / 12336). Destination = same (x, y) at z ±1; the sim's landing rule: it must exist, be passable (the movecost rule), be unoccupied, and not be NO_FLOOR terrain (you land on a floor/stair, not into open air). Otherwise a no-op turn. Upstream's climbing fallback (no-stair climb checks, wall cling, swimming) is NOT modelled. A z change crosses a submap boundary (the submap index includes z), so the flush rides the map-shift path: fresh Snapshot, epoch + 1 — the "window recentres" of the contract in the sim's no-culling form (a Snapshot carries all scene submaps) | Multi-storey seating, cutaway, cave factor |
-| Items | Pickup removes top item / decrements `item_count`; drop reverses it. Piles only — no inventory simulation beyond a list for the UI. **S6 settled:** keys are the game's (`pickup` = `g`, `drop` = `d`, keybindings.json), acting on the player's OWN tile only (CDDA's adjacent-pickup UI is out of scope). Pickup takes ONE unit: `item_count` −1, `top_item` stable until the last unit clears it; the unit joins the S4 carried list (the inventory UI shows it — T8 ties T2 shut). Drop takes one unit from the FIRST carried stack (list order): an empty tile takes it as top_item × 1, a matching pile grows by one, a pile of a DIFFERENT kind **refuses** the drop (the lossy wire holds one kind per tile) — state unchanged but the turn is still consumed (the attempted-action rule, as for a blocked step). Empty-tile pickup / empty-hands drop are no-op turns | top_item billboard/item layer, UI inventory contents |
+| Items | Pickup takes one unit from a chosen stack of the tile's pile; drop reverses it. Piles are per-tile stack LISTS (Parity P3, D4=A) — no inventory simulation beyond a list for the UI. **S6 settled:** keys are the game's (`pickup` = `g`, `drop` = `d`, keybindings.json), acting on the player's OWN tile only (CDDA's adjacent-pickup UI is out of scope). Pickup takes ONE unit from the chosen stack; the unit joins the S4 carried list (the inventory UI shows it — T8 ties T2 shut). Drop takes one unit from a chosen carried stack: it merges into the target pile's stack of that kind when one exists, else starts a new stack (the newest stack is the pile's top). **P3 amendment:** the S6-era mixed-pile drop refusal is retired — it existed only because the old wire held one kind per tile; a drop always lands now (T8 re-derived in place). Empty-tile pickup / empty-hands drop are no-op turns | top_item billboard/item layer, UI inventory contents |
 | Fields | Fire spreads to adjacent flammable tiles, intensity ±, burns out to smoke; smoke drifts with wind and decays. `displayed_field` recomputed by the game's rule (highest intensity, fire over smoke on tie — as in the sample house). **S5 settled:** the tick ports `field_processor_fd_fire`'s shape (0.I-1 map_field.cpp) — spread chance `25 × (intensity − 1)` as rng(1,100) < chance, targets gated FLAMMABLE/FLAMMABLE_ASH (power ≥ 2) / FLAMMABLE_HARD (power ≥ 3), growth cap 1 + flammable-tile + burning-neighbour rule (≥3 → 2, ≥7 → 3), smoke created on the fire tile at the fire's intensity; smoke drift follows `gas_spread_to` (source −1, downwind dest +1, intensity > 1 gate). Wind = the S3 fixture constant (5 mph at 90° → (+1, 0) by `convert_wind_to_coord`, weather.cpp). Timescale is compressed (upstream fuel is field-age in tens of minutes; sim budgets fuel in turns by class) and fire damage is the expectation of upstream's flat 3 + rng by intensity = [7, 12, 18]/turn. Note: `t_grass` is NOT flammable in 0.I-1 — grass does not carry fire; floors/furniture do | fx field volumes, heat/smoke coupling, displayed-field correctness from Delta alone |
 | Creatures | Spawn (script or scenario), simple AI per turn: idle → wander (seeded) → chase player if visible (LOS + lit != BLANK) → attack in range (hp_frac drops, HitFlash). Death ⇒ `entity_removed` + corpse item. **S5 settled:** there is NO EntityAdded on the wire — Delta carries `entity_updates` + `entity_removed` only, so spawns ride `entity_updates`; runtime spawn entry point `World::spawn_monster` (S7's scripts drive it). Damage = the def's melee-dice **expected value** (importer now carries hp + melee dice from the monster defs); player bump-attack = fixed sim constant 8; corpse = item type `corpse` (`mdeath::normal`'s drop) as top_item. Player death is NOT simulated: player HP floors at 1. Greedy-chase limit (documented): Chebyshev greedy stalls in local minima behind obstacles — upstream pathfinds, the sim keeps the greedy rule per the non-goal below. Overlays empty (no grounded source in def data); FIREPROOF field exemption not modelled (monster flags are not in defs.json) | Billboard spawn/move/despawn, occlusion, picking, entity delta handling |
 | Vehicles | Drivable since S9 (below); scenario can also translate/rotate (parts' absolute positions recomputed sim-side, `face_deg` continuous), damage a part (hp_frac, broken flag), remove it. **S9 settled (driving, T13):** the store carries sim-internal motion state (velocity / cruise_velocity in vmiph, turn_dir_deg, engine_on, of_turn_carry — none on the wire; the exporter sends parts + face only). Boarding: the player steps onto a BOARDABLE part's tile (seat/door/trunk flags from the VehiclePart defs — the importer carries kind-6 flag strings since S9) and walks freely within the same vehicle; stepping off unboards (upstream: `avatar_action.cpp:653-672`); named simplification — upstream passability is per-part, the sim's is boardable-or-blocked, and creature passability is unchanged (every part tile blocks). Control: `^` (CDDA's `control_vehicle` binding, `game.cpp:5931+`) from a tile holding a CONTROLS part takes control and starts the engine in one press (named simplification: upstream starts engines first, control second; `player_in_control`, vehicle.cpp:279); `^` again releases, cruise untouched. Driving inputs route to pldrive (`handle_action.cpp:2360-2367`, `vehicle_move.cpp:1427+`): dx steers turn_dir by 15° (`steer_increment`, vehicle.h:88; face follows only on displacement), dy throttles cruise by ∓400 (clamped to the sim's named caps +3200/−800, stand-ins for engine-power max_vel/max_rev_vel, which the def table does not carry). Motion per second (`gain_moves` vehicle.cpp:6478+ / `vehicle::move` vehicle_move.cpp:~1837+): velocity chases its target (cruise when controlled + engine on, else 0) at one compressed thrust/drag rate of 400 vmiph/s; the travel budget of_turn = 1 + carry spends at turn_cost = 400/|velocity| per tile (vmiph_per_tile, vehicle.h:86), displacing along the tileray of turn_dir; a boarded player rides the part they stand on (position recomputed from its mount at the new origin/facing, not rigid-shifted). Collisions are checked per tile before each step (tile exists, move cost > 0, no creature, no other vehicle's part): a crash zeroes velocity + cruise and queues a HitFlash — part damage is NOT modelled (named scope cut). Steering fumbles / driving skill / skidding are named non-goals (no skill/stat model). Scenes: `driving_yard` (new) and street_block carry the driveable car (controls + engine_inline4); destructible_street's car stays the undriveable negative case. **S6 settled:** vehicles live in a sim-side STORE (`VehicleState`: id, name, origin = the mount-(0,0,0) pivot tile, `face_deg` f32 stored/sent verbatim, parts keyed by (vpart, mount) with hp_frac + flags); the wire `VehicleT` is derived from it and diffed by id like entities. Absolute positions are recomputed by a faithful port of 0.I-1's `precalc_mounts` / `coord_translate` (src/vehicle.cpp:3643/3598) over its `tileray` (src/tileray.cpp): the ray delta is (100·cos θ, 100·sin θ) truncated, advance() walks Bresenham-style, the across-mount enters via the quadrant-signed orthogonal offset — face 0 = identity, face 90 maps (x, y) → (−y, x) exactly, intermediate angles quantise the way the game's own ray does. World APIs (S7's DSL wraps them): `damage_vehicle_part` (hp_frac saturating; 0 sets the broken flag), `remove_vehicle_part`, `translate_vehicle`, `set_vehicle_face`. Scene format: `[[vehicle]]` gains `origin`; `[[vpart]]` declares (type, mount, hp_frac, flags) — a declared `pos` is now optional and only seeds a missing origin (origin = pos − precalc(mount)), so the S1-era fixtures produce identical wire vehicles. A vehicle part's tile blocks movement (one passability rule for player + creatures; no per-part passability data exists in the defs) | Vehicle stamping, roof-part split, restamp on damage/removal |
@@ -316,8 +324,11 @@ hash. Add a state machine on top:
   choose_adjacent_highlight; the sim's panel is a named divergence
   from upstream's message/popup output, and examining is never a
   turn), `Pickup` (`g`), `Drop` (`d`), `DropAdjacent` (`D`) —
-  full-frame selector menus (verdict: `game_inventory.cpp`'s
-  inventory_selector snaps full-screen) whose Enter confirmation
+  full-frame selector menus (verdict at the time:
+  `game_inventory.cpp`'s inventory_selector snaps
+  full-screen; **superseded by Lane P3** — the P0 harness
+  measured the real windows as insets, see the P3
+  settlements below) whose Enter confirmation
   executes the existing S6 pickup/drop rules: one unit per chosen
   stack, one turn total, mark-based multi-select (Space/Right
   mark, Left unmark; Enter with no marks acts on the cursor row)
@@ -536,6 +547,86 @@ log + main menu):**
   with tab hotkeys — `u` is both Tutorial and Custom
   Character — and the two sets' precedence is not pinned
   here).
+
+**Lane P3 settlements (2026-12-01, parity map §2.2–2.3 / §6 —
+inventory + selectors + the ground model):**
+
+- **Ground model (decision D4=A):** a tile's pile is a LIST
+  of stacks (`TileState.items`: (item def id, count) in
+  insertion order; identical items merge; the LAST stack is
+  the top — a drop lands on top, a corpse drop appends its
+  own stack). Scene `[[items]]` entries append/merge in
+  file order (several entries may now share a tile; the
+  pre-P3 load overwrote). Every consumer migrated: scene
+  load, pickup/drop rules, look/examine tile lines (the
+  line names every stack), crafting availability (the
+  radius-6 count sums EVERY stack — P4's lossy top-stack
+  caveat is retired), monster-death corpse drops, and the
+  snapshot/wire path (§2.2: additive `item_stacks` /
+  `items` fields; `top_item`/`item_count` stay as the top
+  stack — the engine still renders only the top stack's
+  billboard, which is a rendering choice, not a model
+  limit). The S6 mixed-pile drop refusal is retired with
+  the model that forced it (see the Items row in §3.2).
+- **Inventory / Pickup / Drop / DropAdjacent** are CDDA's
+  `inventory_selector` windows now, not full-frame panels:
+  inset in the grid over the still-drawn gameplay sidebar
+  (the P0 harness's measured goldens: inventory rows
+  10..34 cols 10..130, pickup rows 10..34 full width,
+  multidrop rows 8..36 full width on the 142×45 grid).
+  Their frames still carry NO terrain rect — deliberately:
+  the rect's protocol meaning is "transparent + clicks are
+  world picks" (the engine masks it to alpha 0 and routes
+  its clicks to the picker), and these windows are opaque
+  over the map; the world shows around them through the
+  frame's own alpha (COL_CLEAR outside the window, the UI
+  pass alpha-blends). The 2026-11-25 audit's "full-screen
+  takeover" reason for the missing rect is retired; the
+  rect's absence is now a compositing/routing fact, not a
+  geometry claim. One shared display model drives keys,
+  click, wheel, render and the world's confirm: source
+  rows (carried stacks, or the player tile's ground
+  stacks) filtered by the `/` filter (case-insensitive
+  name substring; Enter commits, Esc cancels, the list
+  filters live on the edit buffer), grouped by category —
+  groups in the item-category table's sort_rank order,
+  source order within a group. Category per item: the
+  def's explicit category, else 0.I-1 `calc_category`
+  (item_factory.cpp) computed from the P1 summary (gun →
+  Guns, ammo → Ammo, tool → Tools, armor → Clothing,
+  comestible → Food/Drugs, book → Books, else Other; the
+  magazine/gunmod/bionic/melee-weapon branches have no
+  P1 data and fall to Other — recorded in
+  `Def::item_category_id`). Marks are keyed by SOURCE
+  index, so grouping/filtering cannot misattach them;
+  Enter executes the marked sources, else the cursor's
+  (M1's model unchanged in substance: one unit per chosen
+  stack, one turn). Invlets are assigned in display order
+  (a–z, A–Z) and select when typed — except the movement
+  aliases j/k/w/h/l, which keep their cursor meaning (a
+  documented carve-out: those invlets could never be
+  typed under the S6 alias set anyway).
+- **Content:** the three-line capacity header is computed
+  from real data (longest carried length in inches,
+  carried weight in lbs vs the P2 capacity, carried volume
+  in L). Titles are CDDA's: "Pickup" (the P0 run caught
+  M1's "Pick up") and "Multidrop" for both drop states.
+  Pickup's section row is FLOOR + "ITEMS TO PICK UP";
+  Drop's is the worn heading + "ITEMS TO DROP"; rows carry
+  per-stack weight/volume columns. The footer prints on
+  the bottom border (`< [/] Filter >`, `< [;] categories >`
+  / `< [;] hierarchy >`).
+- **Declared residues (in tools/parity-diff):** the worn
+  pane/section renders its heading over an empty worn set
+  — there is no worn/wielded model (map I2/Dp3, Lane
+  M2b); no volume capacity in the header (CDDA's derives
+  from worn containers — I3-cap); no item info/compare
+  pane (I4); charges/container contents not shown inline
+  (I5); `;` category cycling unimplemented (I6-cyc); no
+  in-menu verbs (I8, Lane M2); pickup never refuses (P5);
+  no quantity prompts (P4/Dp2 — the M1 simplification
+  stands); DropAdjacent's direction prompt does not list
+  the destination's contents (Dp5).
 
 ### 3.4 Scene format
 One text file per scene, loadable by both the sim and (for fixture

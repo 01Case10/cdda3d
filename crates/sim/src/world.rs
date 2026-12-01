@@ -89,12 +89,55 @@ pub struct TileState {
     /// fuel -1 = not yet initialised / not applicable). Never
     /// on the wire — the wire shape is `fields` alone.
     pub field_meta: Vec<(i32, i32)>,
-    pub top_item: u32,
-    pub item_count: u16,
+    /// The tile's ground pile (Parity P3, decision D4=A): a
+    /// LIST of item stacks — (item def id, unit count) — in
+    /// insertion order, mirroring `map::i_at` (map.h:1424).
+    /// Identical items merge into one stack; the LAST stack is
+    /// the pile's top (the most recently added kind — what
+    /// `maptile::get_uppermost_item`, submap.h:439, reports,
+    /// and what the wire's `top_item`/`item_count` pair carries
+    /// for older consumers).
+    pub items: Vec<(u32, u16)>,
     pub graffiti: bool,
 }
 
 impl TileState {
+    /// The pile's uppermost stack (the LAST stack — the most
+    /// recently added kind), or None when the tile holds
+    /// nothing.
+    pub fn top_stack(&self) -> Option<(u32, u16)> {
+        self.items.last().copied()
+    }
+
+    /// Add `count` units of `item` to the pile: merges into
+    /// the existing stack of that kind when present (CDDA
+    /// piles merge identical items), else appends a new stack
+    /// — which becomes the pile's top.
+    pub fn add_item(&mut self, item: u32, count: u16) {
+        if item == 0 || count == 0 {
+            return;
+        }
+        match self.items.iter_mut().find(|(id, _)| *id == item) {
+            Some(stack) => stack.1 = stack.1.saturating_add(count),
+            None => self.items.push((item, count)),
+        }
+    }
+
+    /// Remove `count` units of `item` from the pile (at most
+    /// what the stack holds); the stack leaves the list when
+    /// it empties. Returns the units actually removed.
+    pub fn remove_item(&mut self, item: u32, count: u16) -> u16 {
+        let Some(i) = self.items.iter().position(|(id, _)| *id == item) else {
+            return 0;
+        };
+        let taken = count.min(self.items[i].1);
+        self.items[i].1 -= taken;
+        if self.items[i].1 == 0 {
+            self.items.remove(i);
+        }
+        taken
+    }
+
     /// Index of the field entry of type `type_`, if present.
     pub fn field_index(&self, type_: u32) -> Option<usize> {
         self.fields.iter().position(|&(t, _)| t == type_)
@@ -801,8 +844,11 @@ impl World {
                     scene.name, it.top
                 ));
             }
-            blocks[b].tiles[i].top_item = id;
-            blocks[b].tiles[i].item_count = it.count;
+            // Parity P3 (D4=A): scene entries append to the
+            // tile's stack list (merging with an earlier entry
+            // of the same kind), so several [[items]] entries
+            // may share a tile — the pre-P3 load overwrote.
+            blocks[b].tiles[i].add_item(id, it.count);
         }
         for g in &scene.graffiti {
             let (b, i) = place(&blocks, &scene.name, *g, "graffiti")?;
@@ -1112,6 +1158,27 @@ impl World {
         }
     }
 
+    /// One rich item row for the inventory/selector screens
+    /// (Parity P3): display data for one (id, count) stack,
+    /// all from the def's P1 item summary — per-unit weight /
+    /// volume / longest length, and the CDDA category id
+    /// (`Def::item_category_id`). A def without a summary
+    /// yields zeros and the `other` category.
+    pub fn item_row(reg: &DefRegistry, id: u32, count: u16) -> crate::ui::UiItemRow {
+        let def = reg.def_by_id(Kind::Item, id);
+        let info = def.and_then(|d| d.item.as_ref());
+        crate::ui::UiItemRow {
+            name: Self::item_display_name(reg, id),
+            count,
+            weight_g: info.and_then(|i| i.weight_g).unwrap_or(0),
+            volume_ml: info.and_then(|i| i.volume_ml).unwrap_or(0),
+            length_mm: info.and_then(|i| i.length_mm).unwrap_or(0),
+            category: def
+                .and_then(|d| d.item_category_id())
+                .unwrap_or_else(|| "other".to_string()),
+        }
+    }
+
     /// The items the player carries: (item wire id, count).
     pub fn carried_items(&self) -> &[(u32, u16)] {
         &self.carried
@@ -1414,24 +1481,35 @@ impl World {
         } else {
             Vec::new()
         };
-        // The Pickup selector's rows (Lane M1): the pile on
-        // the player's own tile, in the wire's lossy shape —
-        // at most one (name, count) stack.
-        let ground_items = match self.player_pos().and_then(|p| self.tile_items(p)) {
-            Some((top, count)) if top != 0 && count > 0 => {
-                vec![(Self::item_display_name(reg, top), count)]
-            }
-            _ => Vec::new(),
+        // The Pickup selector's rows: the FULL stack list of
+        // the pile on the player's own tile (Parity P3,
+        // D4=A — the pre-P3 view carried only the top stack).
+        let ground_stacks: Vec<(u32, u16)> = match self.player_pos() {
+            Some(p) => self.tile_stacks(p),
+            None => Vec::new(),
         };
+        let ground_items: Vec<(String, u16)> = ground_stacks
+            .iter()
+            .map(|&(id, n)| (Self::item_display_name(reg, id), n))
+            .collect();
+        let ground_rows: Vec<crate::ui::UiItemRow> = ground_stacks
+            .iter()
+            .map(|&(id, n)| Self::item_row(reg, id, n))
+            .collect();
+        let carried_rows: Vec<crate::ui::UiItemRow> = self
+            .carried
+            .iter()
+            .map(|&(id, n)| Self::item_row(reg, id, n))
+            .collect();
         let player_pos = self.player_pos();
         // Crafting availability inputs (Parity P4), only
         // while the Crafting state is up: item counts by
         // string id over the carried items plus ground piles
         // within CDDA's crafting radius (PICKUP_RANGE = 6,
         // square, same level — upstream's crafting inventory
-        // is a radius query, not a 1-tile one). The ground
-        // side is the sim's lossy pile (top stack per tile),
-        // the same honesty caveat as the Pickup rows above.
+        // is a radius query, not a 1-tile one). Since Parity
+        // P3 (D4=A) the ground side counts EVERY stack on
+        // each tile — P4's lossy top-stack caveat is retired.
         let (craft_have, craft_qualities, craft_too_dark) =
             if self.ui.state() == UiState::Crafting {
                 self.craft_view_data(reg)
@@ -1476,6 +1554,13 @@ impl World {
             },
             look_lines,
             ground_items,
+            ground_rows,
+            carried_rows,
+            item_categories: reg
+                .item_categories()
+                .iter()
+                .map(|c| (c.id.clone(), c.name.clone(), c.sort_rank))
+                .collect(),
             examine_lines,
             // Lane P2 sidebar data: all real sim state (see
             // the field docs in ui.rs). The place name is the
@@ -1573,9 +1658,11 @@ impl World {
         if let Some(p) = self.player_pos() {
             for dx in -6..=6 {
                 for dy in -6..=6 {
-                    if let Some((top, count)) = self.tile_items([p[0] + dx, p[1] + dy, p[2]]) {
-                        if top != 0 && count > 0 {
-                            if let Some(sid) = reg.string_of(Kind::Item, top) {
+                    // Parity P3 (D4=A): every stack on the
+                    // tile counts, not just the top one.
+                    for (id, count) in self.tile_stacks([p[0] + dx, p[1] + dy, p[2]]) {
+                        if id != 0 && count > 0 {
+                            if let Some(sid) = reg.string_of(Kind::Item, id) {
                                 *have.entry(sid.to_string()).or_default() += count as u32;
                             }
                         }
@@ -1657,12 +1744,23 @@ impl World {
         if !trap.is_empty() {
             lines.push(format!("Trap: {trap}"));
         }
-        if t.top_item != 0 {
-            let mut line = format!("Items: {}", Self::item_display_name(reg, t.top_item));
-            if t.item_count > 1 {
-                line.push_str(&format!(" × {}", t.item_count));
-            }
-            lines.push(line);
+        // Parity P3 (D4=A): the tile line names EVERY stack
+        // on the tile, in pile order — the pre-P3 line named
+        // only the top stack.
+        if !t.items.is_empty() {
+            let parts: Vec<String> = t
+                .items
+                .iter()
+                .map(|&(id, n)| {
+                    let name = Self::item_display_name(reg, id);
+                    if n > 1 {
+                        format!("{name} × {n}")
+                    } else {
+                        name
+                    }
+                })
+                .collect();
+            lines.push(format!("Items: {}", parts.join(", ")));
         }
         for &(type_, intensity) in &t.fields {
             lines.push(format!("Field: {} (intensity {intensity})", name_of(Kind::Field, type_)));
@@ -2006,25 +2104,57 @@ impl World {
         true
     }
 
-    /// The item pile at an absolute pos: (top_item wire id,
-    /// count). The wire's lossy shape — one kind per tile.
+    /// The item pile at an absolute pos, as its TOP stack:
+    /// (uppermost item wire id, its count) — (0, 0) for an
+    /// empty tile. Compat accessor for the pre-P3 consumers
+    /// (destruction gate, scenario expectations) whose
+    /// assertions are about the pile's top; the full model is
+    /// `tile_stacks`.
     pub fn tile_items(&self, pos: [i32; 3]) -> Option<(u32, u16)> {
         let (b, i) = self.tile_at(pos)?;
         let t = &self.blocks[b].tiles[i];
-        Some((t.top_item, t.item_count))
+        Some(t.top_stack().unwrap_or((0, 0)))
     }
 
-    /// Replace the item pile at an absolute pos and mark its
-    /// submap dirty (S6 pickup/drop).
-    pub fn set_tile_items(&mut self, pos: [i32; 3], top_item: u32, count: u16) -> bool {
+    /// The tile's FULL ground stack list at an absolute pos
+    /// (Parity P3, D4=A): (item def id, count) per stack, in
+    /// pile order (last = top). Empty for an empty tile or an
+    /// out-of-scene pos.
+    pub fn tile_stacks(&self, pos: [i32; 3]) -> Vec<(u32, u16)> {
+        match self.tile_at(pos) {
+            Some((b, i)) => self.blocks[b].tiles[i].items.clone(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Add `count` units of `item` to the tile's pile (merge
+    /// or new stack — see `TileState::add_item`) and mark its
+    /// submap dirty. Returns false if the pos is outside the
+    /// scene.
+    pub fn add_tile_item(&mut self, pos: [i32; 3], item: u32, count: u16) -> bool {
         let Some((b, i)) = self.tile_at(pos) else {
             return false;
         };
-        self.blocks[b].tiles[i].top_item = top_item;
-        self.blocks[b].tiles[i].item_count = count;
+        self.blocks[b].tiles[i].add_item(item, count);
         let o = &self.blocks[b].origin;
         self.mark_dirty((o.x, o.y, o.z));
         true
+    }
+
+    /// Remove up to `count` units of `item` from the tile's
+    /// pile and mark its submap dirty; returns the units
+    /// actually removed (0 if the pos is outside the scene or
+    /// the kind is absent).
+    pub fn remove_tile_item(&mut self, pos: [i32; 3], item: u32, count: u16) -> u16 {
+        let Some((b, i)) = self.tile_at(pos) else {
+            return 0;
+        };
+        let taken = self.blocks[b].tiles[i].remove_item(item, count);
+        if taken > 0 {
+            let o = &self.blocks[b].origin;
+            self.mark_dirty((o.x, o.y, o.z));
+        }
+        taken
     }
 
     /// The player's current position: the player entity's pos
@@ -2184,11 +2314,11 @@ impl World {
     /// `entity_removed`) and its corpse item lands on its
     /// tile — the game's own outcome: `monster::die` drops a
     /// corpse item via `mdeath::normal` (0.I-1 monster.cpp:
-    /// 3096-3098), whose item type is `corpse`; the wire's
-    /// lossy pile (top_item + count) carries that def. If a
-    /// pile already occupies the tile the corpse lands on top
-    /// (top_item = corpse, count + 1) — the newest item is
-    /// the uppermost.
+    /// 3096-3098), whose item type is `corpse`. The corpse
+    /// joins the tile's stack list as its own stack (Parity
+    /// P3, D4=A), appended last — the newest item is the
+    /// uppermost, so it is what the wire's top_item pair and
+    /// the item billboards show.
     pub fn damage_entity(&mut self, reg: &DefRegistry, id: u64, damage: i32) -> bool {
         if damage <= 0 || !self.hp.contains_key(&id) {
             return false;
@@ -2322,14 +2452,7 @@ impl World {
         let corpse = reg.id_of(Kind::Item, "corpse");
         if corpse != 0 {
             if let Some((b, i)) = self.tile_at(pos) {
-                let t = &mut self.blocks[b].tiles[i];
-                if t.top_item == 0 {
-                    t.top_item = corpse;
-                    t.item_count = 1;
-                } else {
-                    t.top_item = corpse;
-                    t.item_count = t.item_count.saturating_add(1);
-                }
+                self.blocks[b].tiles[i].add_item(corpse, 1);
                 let o = &self.blocks[b].origin;
                 self.mark_dirty((o.x, o.y, o.z));
             }
@@ -2775,13 +2898,26 @@ impl World {
         ];
         let mut top_item = Vec::with_capacity(TILES);
         let mut item_count = Vec::with_capacity(TILES);
+        let mut item_stacks: Vec<proto::ItemStackOnTileT> = Vec::new();
         let mut graffiti = Vec::with_capacity(TILES);
         for (i, t) in b.tiles.iter().enumerate() {
             terrain.push(t.terrain);
             furniture.push(t.furniture);
             trap.push(t.trap);
-            top_item.push(t.top_item);
-            item_count.push(t.item_count);
+            // Parity P3 (D4=A): the top_item/item_count pair
+            // stays populated as the pile's uppermost stack;
+            // the full stack list rides the additive
+            // `item_stacks` field.
+            let (top, top_n) = t.top_stack().unwrap_or((0, 0));
+            top_item.push(top);
+            item_count.push(top_n);
+            for &(id, n) in &t.items {
+                let mut s = proto::ItemStackOnTileT::default();
+                s.tile_index = i as u16;
+                s.item = id;
+                s.count = n;
+                item_stacks.push(s);
+            }
             graffiti.push(t.graffiti);
             if !t.fields.is_empty() {
                 field_index[i] = fields.len() as i32;
@@ -2809,6 +2945,7 @@ impl World {
         block.displayed_field = Some(displayed);
         block.top_item = Some(top_item);
         block.item_count = Some(item_count);
+        block.item_stacks = Some(item_stacks);
         // S3: the computed visibility cache (crate::visibility).
         block.lit = Some(vis.lit.clone());
         block.seen = Some(vis.seen.clone());
@@ -2849,6 +2986,11 @@ struct TileView {
     displayed: (u32, u8),
     top_item: u32,
     item_count: u16,
+    /// The tile's full item stack list (Parity P3, D4=A),
+    /// reconstructed from the block's `item_stacks`; for old
+    /// data without that field it falls back to the
+    /// top_item/item_count pair as a one-stack list.
+    items: Vec<(u32, u16)>,
     lit: LitLevel,
     seen: u8,
     graffiti: bool,
@@ -2868,6 +3010,7 @@ impl TileView {
             && self.displayed == other.displayed
             && self.top_item == other.top_item
             && self.item_count == other.item_count
+            && self.items == other.items
             && self.graffiti == other.graffiti
             && self.outside == other.outside
     }
@@ -2901,14 +3044,26 @@ fn tile_view(b: &SubmapBlockT, i: usize) -> TileView {
             Some([*t.get(j)?, *t.get(j + 1)?, *t.get(j + 2)?])
         })
         .unwrap_or([255, 255, 255]);
+    let top_item = at(&b.top_item, i, 0);
+    let item_count = at(&b.item_count, i, 0);
+    let items: Vec<(u32, u16)> = match &b.item_stacks {
+        Some(stacks) => stacks
+            .iter()
+            .filter(|s| s.tile_index as usize == i)
+            .map(|s| (s.item, s.count))
+            .collect(),
+        None if top_item != 0 => vec![(top_item, item_count)],
+        None => Vec::new(),
+    };
     TileView {
         terrain: at(&b.terrain, i, 0),
         furniture: at(&b.furniture, i, 0),
         trap: at(&b.trap, i, 0),
         fields,
         displayed,
-        top_item: at(&b.top_item, i, 0),
-        item_count: at(&b.item_count, i, 0),
+        top_item,
+        item_count,
+        items,
         lit: at(&b.lit, i, LitLevel::DARK),
         seen: at(&b.seen, i, 0),
         graffiti: at(&b.has_graffiti, i, false),
@@ -2956,6 +3111,20 @@ fn diff_tile(last: &SubmapBlockT, cur: &SubmapBlockT, i: usize) -> Option<(TileC
     };
     tc.top_item = cv.top_item;
     tc.item_count = cv.item_count;
+    // Parity P3 (D4=A): the change carries the tile's FULL
+    // stack list after the change (present-but-empty = the
+    // pile is gone), mirroring how `fields` replaces.
+    tc.items = Some(
+        cv.items
+            .iter()
+            .map(|&(item, count)| {
+                let mut s = proto::ItemStackT::default();
+                s.item = item;
+                s.count = count;
+                s
+            })
+            .collect(),
+    );
     tc.lit = cv.lit;
     tc.seen = cv.seen;
     tc.has_graffiti = cv.graffiti;

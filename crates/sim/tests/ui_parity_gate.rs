@@ -9,9 +9,10 @@
 //! Two classes of test live here:
 //!
 //! - **Live** — structure that already matches CDDA's geometry
-//!   class (full-frame selectors, full-height right-side look
-//!   panel, centred panel titles) plus the parity_lab content
-//!   pins. These bind today and regress loudly.
+//!   class (inset inventory-family windows since Lane P3,
+//!   full-height right-side look panel, centred panel titles)
+//!   plus the parity_lab content pins. These bind today and
+//!   regress loudly.
 //! - **`#[ignore]`d** — assertions encoding parity that lands in
 //!   lanes P2–P6 (map §6.1). Each carries the lane that
 //!   un-ignores it. They are real test bodies: when the lane
@@ -267,17 +268,28 @@ fn look_panel_geometry_is_cddas_sidebar_class() {
 }
 
 #[test]
-fn selectors_are_full_frame_like_cdda() {
-    // Inventory, pickup, drop all open as full-frame windows in
-    // the sim today (the geometry class map §1.5 records; the
-    // CDDA inset refinement is I9, gated in P3 below).
-    for (keys, title) in [("i", "Inventory"), ("hg", "Pick up"), ("d", "Drop")] {
+fn selectors_are_inset_windows_like_cdda() {
+    // Lane P3 re-derivation (was `selectors_are_full_frame_
+    // like_cdda`): the P0 harness measured CDDA's real
+    // inventory_selector windows on the 142×45 grid — they
+    // are INSET windows over the still-drawn map/sidebar,
+    // not the full-frame takeovers the pre-P3 sim rendered
+    // (map I9/P-geo/Dp-geo). The goldens: inventory rows
+    // 10..34 cols 10..130; pickup rows 10..34 full width;
+    // multidrop rows 8..36 full width. Titles are CDDA's:
+    // "Pickup" (P0 caught the old "Pick up") and "Multidrop"
+    // (the old title was "Drop").
+    for (keys, title, rect) in [
+        ("i", "Inventory", (10, 10, 34, 130)),
+        ("hg", "Pickup", (10, 0, 34, 141)),
+        ("d", "Multidrop", (8, 0, 36, 141)),
+    ] {
         let (mut world, reg) = build_lab(None);
         let rows = drive(&mut world, &reg, keys);
         assert_eq!(
             primary_rect(&rows),
-            Some((0, 0, 44, 141)),
-            "{title}: selector window must be the full 142x45 frame"
+            Some(rect),
+            "{title}: selector window must be CDDA's inset rect"
         );
         assert!(contains(&rows, title), "{title}: title present");
     }
@@ -285,23 +297,38 @@ fn selectors_are_full_frame_like_cdda() {
 
 #[test]
 fn inventory_rows_spell_the_pinned_carried_set() {
+    // Lane P3 re-derivation: the rows are no longer the flat
+    // carried list with `a)`-style row letters — CDDA groups
+    // by category (map I1), so the display order is the
+    // category table's sort order (Guns, Ammo, Tools, Books,
+    // Food, Clothing, Spare Parts) with carried order inside
+    // each group, and each row leads with its invlet (no
+    // parenthesis — CDDA's selector row shape). The pinned
+    // SET is unchanged; what's asserted is each stack's row
+    // under its category heading, in group order.
     let (mut world, reg) = build_lab(None);
     let rows = drive(&mut world, &reg, "i");
-    // Display names from the real defs, in carried order.
+    // Group order is the category table's sort_rank order:
+    // Guns -23, Ammo -21, Tools -19, Food -18, Manuals -16
+    // (the baking book's explicit category), Spare parts 8,
+    // Clothing 19.
     let expect = [
-        "a) Glock",
-        "b) 9x19mm",
-        "c) screwdriver",
-        "d) The Baker's Companion",
-        "e) cracker × 2",
-        "f) t-shirt",
-        "g) backpack",
-        "h) rock × 3",
+        ("Guns", "a Glock carry pistol"),
+        ("Ammo", "b 9x19mm"),
+        ("Tools", "c screwdriver"),
+        ("Food", "d cracker × 2"),
+        ("Manuals", "e The Baker's Companion"),
+        ("Spare parts", "f rock × 3"),
+        ("Clothing", "g t-shirt"),
+        ("Clothing", "h backpack"),
     ];
     let mut last = 0;
-    for token in expect {
+    for (heading, token) in expect {
+        let h = row_of(&rows, heading)
+            .unwrap_or_else(|| panic!("category heading {heading:?} present"));
         let at = row_of(&rows, token).unwrap_or_else(|| panic!("inventory row {token:?} present"));
-        assert!(at >= last, "inventory rows stay in carried order at {token:?}");
+        assert!(h <= at, "heading {heading:?} precedes its row {token:?}");
+        assert!(at >= last, "groups stay in category order at {token:?}");
         last = at;
     }
 }
@@ -380,11 +407,12 @@ fn main_menu_shows_the_nine_tabs() {
 // Ignored gates: parity that lands in P2–P6. Each names its lane.
 // ---------------------------------------------------------------------
 
-/// Lane P3 (data: P1). CDDA groups inventory under category
-/// headings with a weight/volume/length header and a worn pane
-/// (map I1–I3).
+/// Lane P3 (data: P1) — LANDED. CDDA groups inventory under
+/// category headings with a weight/volume/length header and
+/// a worn pane (map I1–I3). The worn pane renders its
+/// heading over an empty worn set (no worn model — I2's
+/// substance is Lane M2b).
 #[test]
-#[ignore = "lane P3: inventory category grouping, header totals, worn pane"]
 fn inventory_category_grouping_header_and_worn_pane() {
     let (mut world, reg) = build_lab(None);
     let rows = drive(&mut world, &reg, "i");
@@ -397,10 +425,9 @@ fn inventory_category_grouping_header_and_worn_pane() {
     assert!(guns < glock, "heading precedes its items");
 }
 
-/// Lane P3. CDDA's inventory window is inset over the still-drawn
-/// sidebar/map (map I9); the sim clears the full frame.
+/// Lane P3 — LANDED. CDDA's inventory window is inset over
+/// the still-drawn sidebar/map (map I9).
 #[test]
-#[ignore = "lane P3: inventory selector inset over the sidebar (I9)"]
 fn inventory_window_inset_over_sidebar() {
     let (mut world, reg) = build_lab(None);
     let rows = drive(&mut world, &reg, "i");
@@ -656,10 +683,10 @@ fn main_menu_tab_bar_motd_and_tip() {
     assert!(contains(&rows, "Tip of the day:"), "M5 tip line");
 }
 
-/// Lane P3 (data: P1). CDDA pickup rows carry weight/volume and
-/// the selector has a capacity header (map P2).
+/// Lane P3 (data: P1) — LANDED. CDDA pickup rows carry
+/// weight/volume and the selector has a capacity header
+/// (map P2).
 #[test]
-#[ignore = "lane P3: pickup weight/volume columns + capacity header"]
 fn pickup_weight_volume_columns() {
     let (mut world, reg) = build_lab(None);
     let rows = drive(&mut world, &reg, "hg");

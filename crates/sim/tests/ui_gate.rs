@@ -383,11 +383,21 @@ fn t2_terrain_rect_rule_and_resize() {
     );
     assert_eq!((f.width, f.height), (1280, 720));
 
-    // Inventory (a UiInput state) carries no terrain rect (-1
-    // per the frame_notification convention): in CDDA 0.I-1 the
-    // inventory selector's window snaps to TERMX x TERMY
-    // (inventory_ui.cpp prepare_layout/resize_window), so it
-    // takes over the screen and there is no terrain to show.
+    // Inventory carries NO terrain rect — the assertion is
+    // the pre-P3 one, but Parity P3 replaces its reason.
+    // The old reason ("the window snaps to TERMX x TERMY, a
+    // full-screen takeover") is dead: P3 renders the window
+    // inset in the grid (rows 10..34, cols 10..130, the P0
+    // golden) over the still-drawn sidebar. The rect stays
+    // absent because of what the rect MEANS in the protocol:
+    // the engine masks it to alpha 0 and routes clicks
+    // inside it to the world picker. The window is opaque
+    // over the map — carrying the rect would erase the
+    // window's overlap with the terrain area in the live
+    // composite and send its clicks to picking. The world
+    // shows around the window through the frame's own alpha
+    // (the grid outside the window is COL_CLEAR and the UI
+    // pass alpha-blends), not through a declared rect.
     let msgs = world.apply_input(&reg, &key_input('i'));
     let f = ui_frames(&msgs)[0];
     assert_eq!(f.terrain_rect_w, -1, "Inventory frame: no terrain rect");
@@ -474,11 +484,28 @@ fn t2_mouse_routing_and_pick_recording() {
 
     // UiInput click on the second inventory row moves the
     // cursor there, publishes one UiFrame, and produces NO
-    // pick (the recorded pick is untouched).
+    // pick (the recorded pick is untouched). RE-DERIVED for
+    // Parity P3: the inventory is an inset window now, so
+    // the old full-frame list geometry (`list_top_row + 1`)
+    // lands outside it; the click target is read off the
+    // rendered grid instead (the row that spells the second
+    // carried stack, "stick" — street_block's carried list
+    // is rock + stick, one Spare parts group in that order),
+    // the same read-the-grid pattern Lane P6 used for the
+    // main-menu click.
     world.apply_input(&reg, &key_input('i'));
     let layout = world.ui.layout();
-    let x = (layout.list_left_col as u32 * layout.cell_w + 2) as i32;
-    let y = ((layout.list_top_row + 1) as u32 * layout.cell_h + 2) as i32;
+    let rows = world.ui_grid().row_strings();
+    let stick_row = rows
+        .iter()
+        .position(|r| r.contains("stick"))
+        .expect("the rendered inventory spells the stick row");
+    // Char column (not byte offset — border glyphs are
+    // multi-byte in the row strings).
+    let stick_byte = rows[stick_row].find("stick").expect("stick in its row");
+    let stick_col = rows[stick_row][..stick_byte].chars().count();
+    let x = (stick_col as u32 * layout.cell_w + 2) as i32;
+    let y = (stick_row as u32 * layout.cell_h + 2) as i32;
     let msgs = world.apply_input(&reg, &mouse_input(x, y));
     assert_eq!(ui_frames(&msgs).len(), 1, "UI click publishes: {msgs:?}");
     assert!(!has_delta(&msgs));
@@ -728,6 +755,14 @@ fn t2_torn_frame_race() {
                 tip: None,
                 look_lines: Vec::new(),
                 ground_items: Vec::new(),
+                // Parity P3 rich rows: empty here — the
+                // fixture's carried names are plain strings
+                // with no def data behind them, and the race
+                // being tested is the store's, not the
+                // renderer's.
+                ground_rows: Vec::new(),
+                carried_rows: Vec::new(),
+                item_categories: Vec::new(),
                 examine_lines: Vec::new(),
                 // Lane P2 sidebar fields: inert values — this
                 // fixture drives the Inventory state, which
@@ -1109,6 +1144,72 @@ fn m1_drop_menu_and_adjacent_drop_execute() {
         "the rock landed east of the player"
     );
     assert_eq!(world.player_pos(), Some(start), "dropping is not moving");
+}
+
+/// Parity P3 behaviour pins: invlet letters select their
+/// row, and the `/` filter narrows the display while marks
+/// and confirmation stay attached to the right SOURCE stack
+/// (the grouping/filtering cannot misattach them — the
+/// failure mode the source-keyed marks exist to prevent).
+#[test]
+fn p3_invlet_selects_and_filter_keeps_source_identity() {
+    let (mut world, reg) = build("parity_lab");
+    // Inventory: the display is category-grouped (Guns,
+    // Ammo, Tools, Food, Manuals, Spare parts, Clothing),
+    // so the rock stack — LAST in carried order — is
+    // display row 5 with invlet 'f'. Typing 'f' selects it.
+    world.apply_input(&reg, &key_input('i'));
+    assert_eq!(world.ui.cursor(), 0);
+    world.apply_input(&reg, &key_input('f'));
+    assert_eq!(world.ui.cursor(), 5, "invlet 'f' selects the rock row");
+    // The movement aliases keep their meaning: 'j' moves
+    // down instead of selecting the 'j' invlet row.
+    world.apply_input(&reg, &key_input('j'));
+    assert_eq!(world.ui.cursor(), 6, "'j' is cursor movement, not an invlet");
+    world.apply_input(&reg, &esc_input());
+
+    // Drop with a filter: '/' + "rock" + Enter narrows the
+    // display to the rock stack alone; confirming drops
+    // exactly one rock (its source stack), nothing else.
+    let start = world.player_pos().expect("player");
+    world.apply_input(&reg, &key_input('d'));
+    world.apply_input(&reg, &key_input('/'));
+    for c in "rock".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input()); // commit the filter
+    let rows = world.ui_grid().row_strings();
+    assert!(
+        rows.iter().any(|r| r.contains("rock")),
+        "filtered drop lists the rock:\n{}",
+        rows.join("\n")
+    );
+    assert!(
+        !rows.iter().any(|r| r.contains("Glock")),
+        "the filter hides the other stacks:\n{}",
+        rows.join("\n")
+    );
+    world.apply_input(&reg, &enter_input()); // confirm the drop
+    let carried: Vec<(String, u16)> = world
+        .carried_items()
+        .iter()
+        .map(|&(id, n)| (World::item_display_name(&reg, id), n))
+        .collect();
+    assert!(
+        carried.contains(&("rock".to_string(), 2)),
+        "one rock left the carried stack of 3: {carried:?}"
+    );
+    assert_eq!(carried.len(), 8, "no other stack was touched");
+    let ground: Vec<(String, u16)> = world
+        .tile_stacks(start)
+        .iter()
+        .map(|&(id, n)| (World::item_display_name(&reg, id), n))
+        .collect();
+    assert_eq!(
+        ground,
+        vec![("rock".to_string(), 1)],
+        "the dropped rock is the player tile's only stack"
+    );
 }
 
 #[test]

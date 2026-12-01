@@ -5,11 +5,18 @@
 # unchanged.
 # The rock pile drains one unit per pickup with the top item
 # stable until the last unit clears it; the inventory screen
-# shows the carried rocks; a drop onto a different item's pile
-# is refused (turn consumed, nothing moves); drops back onto
-# the home tile restore the pile one unit at a time.
+# shows the carried rocks; drops back onto the home tile
+# restore the pile one unit at a time.
+# Parity P3 re-derivation (2026-12-01, decision D4=A): the
+# S6-era mixed-pile drop REFUSAL is retired with the lossy
+# one-kind-per-tile ground model that forced it — a drop onto
+# the stick's tile now LANDS as a second stack (the rock is
+# the tile's top; the stick stack remains beneath it, pinned
+# in full by destruction_gate's T8). This script's
+# assert_items vocabulary reads the top stack only, so the
+# mixed drop asserts top = rock x 1 and one rock carried away.
 scene = "destructible_street"
-name = "T8 items: pickup, refuse, drop"
+name = "T8 items: pickup, mixed drop, drop"
 
 steps = [
   { assert_player = [5, 4, 0] },
@@ -34,15 +41,17 @@ steps = [
   { assert_ui_screen = "inventory" },
   { do = "key", key = "Esc" },
   { assert_ui_screen = "gameplay" },
-  # Onto the stick pile: dropping rocks there is refused.
+  # Onto the stick pile: the drop lands as a second stack
+  # (P3) — the rock is the tile's top now.
   { do = "key", key = "j" },
   { assert_player = [3, 4, 0] },
   { assert_items = { pos = [3, 4, 0], top = "stick", count = 1 } },
   { do = "key", key = "d" },
   { do = "key", key = "Enter" },
-  { assert_items = { pos = [3, 4, 0], top = "stick", count = 1 } },
-  { assert_carried = { type = "rock", count = 3 } },
-  # Back home: the pile rebuilds one unit per drop.
+  { assert_items = { pos = [3, 4, 0], top = "rock", count = 1 } },
+  { assert_carried = { type = "rock", count = 2 } },
+  # Back home: the remaining rocks rebuild a pile one unit
+  # per drop.
   { do = "key", key = "k" },
   { assert_player = [3, 3, 0] },
   { do = "key", key = "d" },
@@ -51,9 +60,6 @@ steps = [
   { do = "key", key = "d" },
   { do = "key", key = "Enter" },
   { assert_items = { pos = [3, 3, 0], count = 2 } },
-  { do = "key", key = "d" },
-  { do = "key", key = "Enter" },
-  { assert_items = { pos = [3, 3, 0], top = "rock", count = 3 } },
   { assert_carried = { type = "rock", count = 0 } },
   { assert_mirror = true },
 ]
