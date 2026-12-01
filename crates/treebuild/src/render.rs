@@ -142,7 +142,7 @@ struct Uniforms {
     /// adds this back before dividing by the macro span.
     tree_origin: [f32; 3],
     /// Pixel-row offset of the current dispatch band (see
-    /// `MAX_DISPATCH_WORKGROUPS`): `render_main` adds it to
+    /// `SOFTWARE_DISPATCH_CAP`): `render_main` adds it to
     /// `gid.y` so a frame can be rendered as several row-band
     /// dispatches. Zero for a single-dispatch render.
     row_offset: u32,
@@ -190,7 +190,36 @@ struct FineUniforms {
 /// invocation than the query shader the 256-workgroup measurement
 /// comes from, so keep a wide margin under the smallest observed
 /// failing dispatch (576). Gate: `rt_dispatch_gate`.
-const MAX_DISPATCH_WORKGROUPS: u32 = 128;
+///
+/// The cap applies ONLY to software adapters (Joey's call,
+/// 2026-12-01): a hardware GPU never sees the defect, and the
+/// banded submits are pure overhead there (~180 submits/frame at
+/// 2560x1440 instead of 1). [`dispatch_cap_for_adapter`] makes
+/// the call from the adapter's info; renderer constructors
+/// default to the software cap (safe on every adapter) and
+/// production callers raise it through `RtRenderer::set_dispatch_cap`.
+pub const SOFTWARE_DISPATCH_CAP: u32 = 128;
+
+/// No cap: a single dispatch, the pre-segfault-fix behaviour.
+pub const NO_DISPATCH_CAP: u32 = u32::MAX;
+
+/// The per-dispatch workgroup cap for an adapter: software
+/// rasterisers (llvmpipe, SwiftShader) get [`SOFTWARE_DISPATCH_CAP`];
+/// anything with real hardware gets [`NO_DISPATCH_CAP`]. The
+/// name/driver check backs up the device-type check — a software
+/// adapter that reports itself as `Other` must still be capped.
+pub fn dispatch_cap_for_adapter(info: &wgpu::AdapterInfo) -> u32 {
+    let text = format!("{} {}", info.name, info.driver).to_lowercase();
+    if info.device_type == wgpu::DeviceType::Cpu
+        || text.contains("llvmpipe")
+        || text.contains("swiftshader")
+        || text.contains("software")
+    {
+        SOFTWARE_DISPATCH_CAP
+    } else {
+        NO_DISPATCH_CAP
+    }
+}
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -1114,7 +1143,7 @@ fn sky(rd: vec3<f32>) -> vec3<f32> {
 @compute @workgroup_size(8, 8)
 fn render_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // `u.row_offset` shifts this dispatch's band into frame rows
-    // (see MAX_DISPATCH_WORKGROUPS in the Rust half): the band's
+    // (see SOFTWARE_DISPATCH_CAP in the Rust half): the band's
     // local gid.y plus the offset is the frame pixel row.
     let py = gid.y + u.row_offset;
     if gid.x >= u.viewport.x || py >= u.viewport.y {
@@ -1662,6 +1691,10 @@ pub struct RtRenderer {
     query_pipeline: wgpu::ComputePipeline,
     render_group1_layout: wgpu::BindGroupLayout,
     query_group1_layout: wgpu::BindGroupLayout,
+    /// Per-dispatch workgroup cap (see [`SOFTWARE_DISPATCH_CAP`]).
+    /// Defaults to the software cap; production callers raise it
+    /// for hardware adapters via [`dispatch_cap_for_adapter`].
+    max_dispatch_workgroups: u32,
 }
 
 fn side_layout_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -1826,7 +1859,22 @@ impl RtRenderer {
             query_pipeline,
             render_group1_layout,
             query_group1_layout,
+            max_dispatch_workgroups: SOFTWARE_DISPATCH_CAP,
         }
+    }
+
+    /// Set the per-dispatch workgroup cap. Production callers pass
+    /// [`dispatch_cap_for_adapter`]'s verdict for their adapter;
+    /// the constructor default ([`SOFTWARE_DISPATCH_CAP`]) is the
+    /// safe value on every adapter, so forgetting this costs only
+    /// the banded-submit overhead, never correctness.
+    pub fn set_dispatch_cap(&mut self, cap: u32) {
+        self.max_dispatch_workgroups = cap.max(1);
+    }
+
+    /// The current per-dispatch workgroup cap.
+    pub fn dispatch_cap(&self) -> u32 {
+        self.max_dispatch_workgroups
     }
 
     /// Create a renderer + scene in one step (the manager's layout is
@@ -2117,16 +2165,18 @@ impl RtRenderer {
                 },
             ],
         });
-        // Dispatch in row bands of at most MAX_DISPATCH_WORKGROUPS
-        // workgroups (see the constant for the llvmpipe segfault
-        // this avoids). Each band rewrites the shared uniform
+        // Dispatch in row bands of at most the renderer's
+        // workgroup cap (see SOFTWARE_DISPATCH_CAP for the
+        // llvmpipe segfault this avoids on software adapters; a
+        // hardware adapter's cap is unbounded and this loop runs
+        // exactly once). Each band rewrites the shared uniform
         // buffer with its `row_offset` and submits separately;
         // queue ordering serialises write -> dispatch -> write,
         // and the bands write disjoint pixel rows, so the frame
         // is identical to a single full dispatch.
         let wg_cols = width.div_ceil(8).max(1);
         let wg_rows_total = height.div_ceil(8).max(1);
-        let band_rows = (MAX_DISPATCH_WORKGROUPS / wg_cols).max(1);
+        let band_rows = (self.max_dispatch_workgroups / wg_cols).max(1);
         let mut band_start = 0u32;
         while band_start < wg_rows_total {
             let rows = band_rows.min(wg_rows_total - band_start);
@@ -2180,9 +2230,9 @@ impl RtRenderer {
         self.write_uniforms(queue, scene, &uniforms);
 
         // Chunked like the render dispatch (see
-        // MAX_DISPATCH_WORKGROUPS): one dispatch per
-        // MAX_DISPATCH_WORKGROUPS * 64 rays, read back per chunk.
-        let chunk_rays_max = (MAX_DISPATCH_WORKGROUPS * 64) as usize;
+        // SOFTWARE_DISPATCH_CAP): one dispatch per
+        // cap * 64 rays, read back per chunk.
+        let chunk_rays_max = (self.max_dispatch_workgroups as usize) * 64;
         let mut all_out: Vec<RayOut> = Vec::with_capacity(rays.len());
         for chunk_rays in rays.chunks(chunk_rays_max) {
             let ray_data: Vec<RayIn> = chunk_rays
@@ -2278,5 +2328,48 @@ impl RtRenderer {
             all_out.extend(out);
         }
         all_out
+    }
+}
+
+#[cfg(test)]
+mod dispatch_cap_tests {
+    use super::*;
+
+    fn info(device_type: wgpu::DeviceType, name: &str, driver: &str) -> wgpu::AdapterInfo {
+        wgpu::AdapterInfo {
+            name: name.to_string(),
+            vendor: 0,
+            device: 0,
+            device_type,
+            driver: driver.to_string(),
+            driver_info: String::new(),
+            backend: wgpu::Backend::Vulkan,
+        }
+    }
+
+    #[test]
+    fn cpu_device_type_is_capped() {
+        let i = info(wgpu::DeviceType::Cpu, "llvmpipe (LLVM 19.1.7, 256 bits)", "llvmpipe");
+        assert_eq!(dispatch_cap_for_adapter(&i), SOFTWARE_DISPATCH_CAP);
+    }
+
+    #[test]
+    fn software_name_is_capped_even_when_device_type_is_other() {
+        // Belt and braces: a software adapter that does not report
+        // DeviceType::Cpu must still never see a large dispatch.
+        let i = info(wgpu::DeviceType::Other, "SwiftShader Device", "SwiftShader");
+        assert_eq!(dispatch_cap_for_adapter(&i), SOFTWARE_DISPATCH_CAP);
+    }
+
+    #[test]
+    fn hardware_adapters_are_uncapped() {
+        let amd = info(
+            wgpu::DeviceType::DiscreteGpu,
+            "AMD Radeon RX 9070 XT",
+            "radv",
+        );
+        assert_eq!(dispatch_cap_for_adapter(&amd), NO_DISPATCH_CAP);
+        let igpu = info(wgpu::DeviceType::IntegratedGpu, "Intel UHD Graphics", "iris");
+        assert_eq!(dispatch_cap_for_adapter(&igpu), NO_DISPATCH_CAP);
     }
 }
