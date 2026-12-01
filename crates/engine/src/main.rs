@@ -558,10 +558,13 @@ impl App {
         // never reported. The wire world's OWN companions take
         // their place per publish in `sync_frame_args` (Lane
         // H: the published scene carries the snapshot-derived
-        // lighting scene + environment sample). Vehicles and
-        // transients stay unseated for live sessions. Until
-        // the first Snapshot publishes, `wire` stays None and
-        // the frame is the default fixture.
+        // lighting scene + environment sample). Transients
+        // stay unseated for live sessions; vehicles arrive
+        // inside the published wire scene itself (Lane V:
+        // `WireScene::vehicles`, derived from the snapshot —
+        // the fixture `vehicles` slot stays None live).
+        // Until the first Snapshot publishes, `wire` stays
+        // None and the frame is the default fixture.
         let (live_share, live_ui_share, live_input) = match cfg.live {
             Some(link) => {
                 frame_args.sky = None;
@@ -763,8 +766,9 @@ impl App {
                 // scene (seat fresh if none; `push` only on a
                 // newer sample — the §2.3 cadence joint — so
                 // the clock cross-fades instead of restarting
-                // on every flush). Vehicles/transients stay
-                // None for live sessions.
+                // on every flush). Transients stay None for
+                // live sessions; vehicles ride inside the
+                // wire scene (Lane V).
                 let fresh = match &self.frame_args.wire {
                     Some(old) => !Arc::ptr_eq(&old.map, &w.map),
                     None => true,

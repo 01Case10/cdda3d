@@ -135,23 +135,32 @@ fn textured_spec(
 /// Lane H: the wire form of [`textured_spec`] — the textured
 /// scene's spec + shore + blend assignments for a wire world,
 /// resolved by the scene's material id map (wire terrain id
-/// -> string id) instead of the fake tile ids. Vehicle
-/// materials do not exist here: live vehicles are unseated,
-/// and fixture vehicle scenes never ride a wire world.
+/// -> string id) instead of the fake tile ids. Lane V: a
+/// seated vehicle scene's vpart materials join the spec
+/// exactly as in [`textured_spec`] (merged id map + state
+/// assignments), and the resolved [`VehicleMaterials`] are
+/// returned for the caller's mapped stamp.
 fn wire_textured_spec(
     dir: &Path,
     map: &mesher::chunk::ChunkMap,
     id_map: &std::collections::HashMap<u32, String>,
+    vehicles: Option<&crate::frame::VehicleScene>,
 ) -> Result<
     (
         TextureSpec,
         Vec<crate::shore::ShoreAssignment>,
         Vec<crate::blend::BlendAssignment>,
+        VehicleMaterials,
     ),
     String,
 > {
     let table = materials::MaterialTable::load_cached(dir).map_err(|e| format!("materials: {e}"))?;
-    let water_ids: std::collections::HashSet<u32> = id_map
+    let veh_mats = vehicles.map(|v| vehicle_materials(v, &table));
+    let mut merged_map = id_map.clone();
+    if let Some(vm) = &veh_mats {
+        merged_map.extend(vm.id_map.iter().map(|(k, v)| (*k, v.clone())));
+    }
+    let water_ids: std::collections::HashSet<u32> = merged_map
         .iter()
         .filter(|(_, game_id)| {
             table
@@ -161,7 +170,7 @@ fn wire_textured_spec(
         .map(|(num, _)| *num)
         .collect();
     let assignments = crate::shore::shore_assignments_for_map(map, &|id| water_ids.contains(&id));
-    let macro_spans: std::collections::HashMap<u32, u32> = id_map
+    let macro_spans: std::collections::HashMap<u32, u32> = merged_map
         .iter()
         .filter_map(|(num, game_id)| {
             table
@@ -172,16 +181,25 @@ fn wire_textured_spec(
         .collect();
     let blend_assignments =
         crate::blend::blend_assignments_for_map(map, &|id| macro_spans.get(&id).copied());
+    let state_assignments: &[textures::StateVariantAssignment] = match &veh_mats {
+        Some(vm) => &vm.state_assignments,
+        None => &[],
+    };
     let (spec, _stats) = textures::build_texture_spec_all(
         &table,
         dir,
-        id_map,
+        &merged_map,
         &[],
         &assignments,
         &blend_assignments,
-        &[],
+        state_assignments,
     )?;
-    Ok((spec, assignments, blend_assignments))
+    Ok((
+        spec,
+        assignments,
+        blend_assignments,
+        veh_mats.unwrap_or_default(),
+    ))
 }
 
 /// Stage F part 2: stamp shore variant tops onto a filtered
@@ -1390,6 +1408,11 @@ pub fn prepare_raster_wire(
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     let scale = mesher::scale::WorldScale::default();
     let mut filtered = world::filtered_map(&wire.map, wire.min_game_z, visible_levels);
+    // Lane V: the wire scene's OWN vehicle scene (derived
+    // from its snapshot) wins over the caller's fixture
+    // scene — a wire world renders its snapshot's vehicles,
+    // never a fixture's.
+    let vehicles = wire.vehicles.as_ref().or(vehicles);
     // Lane H coarse texture seating: both halves must be
     // present — a textures dir (the table) and the scene's
     // material id map; either alone changes nothing.
@@ -1404,21 +1427,31 @@ pub fn prepare_raster_wire(
         // blend assignments over the filtered map).
         let mut spec_opt = None;
         if let Some((dir, ids)) = tex_ids {
-            let (spec, shore_assignments, blend_assignments) =
-                wire_textured_spec(dir, &filtered, ids)?;
+            let (spec, shore_assignments, blend_assignments, veh_mats) =
+                wire_textured_spec(dir, &filtered, ids, vehicles)?;
+            // Vehicles stamp BEFORE the texture pass here,
+            // with their per-vpart material ids (Lane V): the
+            // material ids (base 40_000) cannot collide with
+            // a wire terrain id, and stamping first lets
+            // their blocks pick up the vpart sprite layers
+            // from the spec like every other block — the
+            // fixture textured order.
+            if let Some(v) = vehicles {
+                stamp_vehicles_mapped(&mut filtered, v, Some(&veh_mats));
+            }
             stamp_tex_layers(&mut filtered, &spec);
             stamp_shore_tops(&mut filtered, &spec, &shore_assignments);
             stamp_blend_tops(&mut filtered, &spec, &blend_assignments);
             spec_opt = Some(spec);
         }
-        // Vehicles stamp AFTER the texture pass here (the
-        // fixture paths stamp them before): a wire vehicle
-        // block is an unmapped stand-in whose sentinel id can
-        // collide with a real wire terrain id, so it must
-        // never pick up a terrain material's layers. (In live
-        // sessions vehicles are unseated anyway.)
-        if let Some(v) = vehicles {
-            stamp_vehicles(&mut filtered, v);
+        // Untextured: vehicles stamp flat AFTER the (absent)
+        // texture pass — the flat sentinel id can collide
+        // with a real wire terrain id, so it must never pick
+        // up a terrain material's layers.
+        if tex_ids.is_none() {
+            if let Some(v) = vehicles {
+                stamp_vehicles(&mut filtered, v);
+            }
         }
         let Some(lit) = lit else {
             let (meshes, stats) = mesh_filtered(&filtered);
@@ -1453,11 +1486,29 @@ pub fn prepare_raster_wire(
     };
     let props = wire.props.as_ref().unwrap_or(&empty_props);
     let color_scene = wire_color_scene(wire.props.as_ref(), wire.trees.as_ref());
+    // Lane V: with textures seated, the vehicle scene's
+    // vpart materials join the base spec (merged id map +
+    // state assignments, the wire_textured_spec shape) and
+    // the resolved materials stamp the car below.
+    let mut veh_mats = VehicleMaterials::default();
     let mut spec_opt = match tex_ids {
         Some((dir, ids)) => {
             let table =
                 materials::MaterialTable::load_cached(dir).map_err(|e| format!("materials: {e}"))?;
-            let (spec, _stats) = textures::build_texture_spec(&table, dir, ids)?;
+            if let Some(v) = vehicles {
+                veh_mats = vehicle_materials(v, &table);
+            }
+            let mut merged_map = ids.clone();
+            merged_map.extend(veh_mats.id_map.iter().map(|(k, v)| (*k, v.clone())));
+            let (spec, _stats) = textures::build_texture_spec_all(
+                &table,
+                dir,
+                &merged_map,
+                &[],
+                &[],
+                &[],
+                &veh_mats.state_assignments,
+            )?;
             Some(spec)
         }
         None => None,
@@ -1472,11 +1523,16 @@ pub fn prepare_raster_wire(
     // because its coarse ids are small fake ids; the pre-Lane-H
     // wire path never stamped coarse layers in the props arms.
     if textured {
+        // Lane V: stamp the vehicles with their material ids
+        // BEFORE the texture pass, so their blocks pick up
+        // the vpart sprite layers from the spec.
+        if let Some(v) = vehicles {
+            stamp_vehicles_mapped(&mut filtered, v, Some(&veh_mats));
+        }
         if let Some(spec) = &spec_opt {
             stamp_tex_layers(&mut filtered, spec);
         }
-    }
-    if let Some(v) = vehicles {
+    } else if let Some(v) = vehicles {
         stamp_vehicles(&mut filtered, v);
     }
     let Some(lit) = lit else {

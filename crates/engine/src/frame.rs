@@ -1790,7 +1790,14 @@ fn render_frame_inner(
         .map_err(CaptureError::Device)?,
         },
     };
-    if let Some(v) = &args.vehicles {
+    // Lane V: the effective vehicle scene — a wire world's
+    // own vehicles when seated, else the caller's fixture.
+    if let Some(v) = args
+        .wire
+        .as_ref()
+        .and_then(|w| w.vehicles.as_ref())
+        .or(args.vehicles.as_ref())
+    {
         stats.vehicles = v.models.len();
         let tiles: std::collections::BTreeSet<[i32; 3]> = v
             .models

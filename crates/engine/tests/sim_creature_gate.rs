@@ -86,6 +86,7 @@ fn to_fake(e: &EntityT) -> FakeEntity {
         under_roof: false,
         bob_phase: e.id as f32 * 0.7,
         last_hit_s: -100.0,
+        lift: 0.0,
     }
 }
 

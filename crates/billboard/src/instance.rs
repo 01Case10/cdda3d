@@ -48,6 +48,13 @@ pub struct FakeEntity {
     pub under_roof: bool,
     pub bob_phase: f32,
     pub last_hit_s: f32,
+    /// Extra world-space height added to this entity's
+    /// billboard anchor, on top of the scene-wide base lift.
+    /// Zero for everything standing on the ground; the wire
+    /// scene raises it for the player while they are seated
+    /// in a vehicle, whose solid part blocks would otherwise
+    /// swallow all but the top of the sprite (Lane V).
+    pub lift: f32,
 }
 
 impl FakeEntity {
@@ -63,6 +70,7 @@ impl FakeEntity {
             under_roof: false,
             bob_phase: id as f32 * 0.7,
             last_hit_s: -100.0,
+            lift: 0.0,
         }
     }
 }
@@ -179,7 +187,8 @@ pub fn entity_instance(
     tile_pixel_size: f32,
 ) -> BillboardInstance {
     let (center_offset, bottom, size) = composite_geometry(comp, tile_pixel_size);
-    let anchor = tile_feet(e.pos);
+    let mut anchor = tile_feet(e.pos);
+    anchor.y += e.lift;
     let bob = crate::composite::bob_offset(time_s, e.bob_phase);
     let flash = crate::composite::hit_flash(time_s, e.last_hit_s);
     BillboardInstance {
