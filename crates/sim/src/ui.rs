@@ -1222,6 +1222,28 @@ pub enum UiState {
     /// Drop-to-adjacent selector (`D`): the carried list,
     /// then a direction prompt (Lane M1).
     DropAdjacent,
+    /// Verb selector (Lane M2a): the shared inventory-family
+    /// selector filtered to one verb's eligible stacks
+    /// (`w`/`W`/`T`/`E`/`a`/`R`/`(`/`t`); which verb is a
+    /// Ui field (`Ui::verb`), not part of the state, exactly
+    /// as the plan's "one shared selector state parameterised
+    /// by (title, filter, effect)" prescribes.
+    VerbSelect,
+    /// Item-action menu (Lane M2a): CDDA's
+    /// `inventory_item_menu` — the verb list for the
+    /// inventory cursor's item, opened with Enter from
+    /// Inventory, Esc back to it.
+    ItemAction,
+    /// Targeting (Lane M2a): the shared look cursor over the
+    /// map for Throw / Fire — movement keys move the cursor,
+    /// Enter confirms the shot/throw (the world intercepts
+    /// it), Esc cancels. Which of the two is a Ui field
+    /// (`Ui::target_throw`).
+    Targeting,
+    /// Wait / sleep duration picker (Lane M2): CDDA's `wait`
+    /// popup on `|` (sleep on `$` — the same list; sleep is
+    /// a flag on the Ui).
+    WaitMenu,
 }
 
 impl UiState {
@@ -1247,6 +1269,9 @@ impl UiState {
             "pickup" => Some(UiState::Pickup),
             "drop" => Some(UiState::Drop),
             "drop_adjacent" | "drop-adjacent" | "dropadjacent" => Some(UiState::DropAdjacent),
+            // The Lane M2 states are transient (opened from
+            // other states with context a scene cannot
+            // author), so they have no `ui_start` names.
             _ => None,
         }
     }
@@ -1263,6 +1288,10 @@ impl UiState {
             UiState::Pickup => "pickup",
             UiState::Drop => "drop",
             UiState::DropAdjacent => "drop_adjacent",
+            UiState::VerbSelect => "verb_select",
+            UiState::ItemAction => "item_action",
+            UiState::Targeting => "targeting",
+            UiState::WaitMenu => "wait_menu",
         }
     }
 
@@ -1273,14 +1302,23 @@ impl UiState {
         matches!(self, UiState::Pickup | UiState::Drop | UiState::DropAdjacent)
     }
 
-    /// Parity P3: the inventory-selector family — the four
+    /// Parity P3: the inventory-selector family — the
     /// states sharing CDDA's `inventory_selector` window
     /// shape (inset window, category grouping, `/` filter,
     /// invlets): Inventory plus the three M1 selectors.
+    /// Lane M2 adds the verb selector (the same window over
+    /// a filtered row set) and the item-action menu (which
+    /// keeps the inventory's display model alive beneath
+    /// its popup).
     pub fn is_selector_family(&self) -> bool {
         matches!(
             self,
-            UiState::Inventory | UiState::Pickup | UiState::Drop | UiState::DropAdjacent
+            UiState::Inventory
+                | UiState::Pickup
+                | UiState::Drop
+                | UiState::DropAdjacent
+                | UiState::VerbSelect
+                | UiState::ItemAction
         )
     }
 }
@@ -1307,6 +1345,130 @@ pub struct UiItemRow {
     pub volume_ml: u64,
     pub length_mm: u64,
     pub category: String,
+}
+
+/// An item verb (Lane M2): the actions the item-action
+/// menu and the per-verb selectors execute. The selector
+/// titles and empty-inventory refusals are CDDA's own
+/// (`game_menus::inv::*` in 0.I-1 game_inventory.cpp); the
+/// menu hotkeys and labels are `game::inventory_item_menu`'s
+/// (game.cpp — the menu Enter opens in the inventory).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemVerb {
+    Wield,
+    Wear,
+    TakeOff,
+    Consume,
+    Apply,
+    Read,
+    Disassemble,
+    Throw,
+    Drop,
+}
+
+impl ItemVerb {
+    /// All verbs, for key-discrimination in the selector
+    /// display-model cache key.
+    pub fn disc(self) -> u8 {
+        match self {
+            ItemVerb::Wield => 1,
+            ItemVerb::Wear => 2,
+            ItemVerb::TakeOff => 3,
+            ItemVerb::Consume => 4,
+            ItemVerb::Apply => 5,
+            ItemVerb::Read => 6,
+            ItemVerb::Disassemble => 7,
+            ItemVerb::Throw => 8,
+            ItemVerb::Drop => 9,
+        }
+    }
+
+    /// The verb selector's window title (CDDA's
+    /// `game_menus::inv::*` titles).
+    pub fn title(self) -> &'static str {
+        match self {
+            ItemVerb::Wield => "Wield item",
+            ItemVerb::Wear => "Wear item",
+            ItemVerb::TakeOff => "Take off item",
+            ItemVerb::Consume => "Consume item",
+            ItemVerb::Apply => "Use item",
+            ItemVerb::Read => "Read",
+            ItemVerb::Disassemble => "Disassemble item",
+            ItemVerb::Throw => "Throw item",
+            ItemVerb::Drop => "Multidrop",
+        }
+    }
+
+    /// CDDA's refusal when the verb's eligibility set is
+    /// empty: the selector never opens, the message logs,
+    /// no turn is spent (the `inv_internal` none-messages).
+    pub fn empty_message(self) -> &'static str {
+        match self {
+            ItemVerb::Wield => "You have nothing to wield.",
+            ItemVerb::Wear => "You have nothing to wear.",
+            ItemVerb::TakeOff => "You're not wearing anything.",
+            ItemVerb::Consume => "You have nothing to consume.",
+            ItemVerb::Apply => "You don't have any items you can use.",
+            ItemVerb::Read => "You have nothing to read.",
+            ItemVerb::Disassemble => "You don't have any items you could disassemble.",
+            ItemVerb::Throw => "You don't have any items to throw.",
+            ItemVerb::Drop => "You have nothing to drop.",
+        }
+    }
+
+    /// The hotkey in CDDA's inventory item menu
+    /// (`inventory_item_menu`'s addentry keys).
+    pub fn menu_key(self) -> char {
+        match self {
+            ItemVerb::Wield => 'w',
+            ItemVerb::Wear => 'W',
+            ItemVerb::TakeOff => 'T',
+            ItemVerb::Consume => 'E',
+            ItemVerb::Apply => 'a',
+            ItemVerb::Read => 'R',
+            ItemVerb::Disassemble => 'D',
+            ItemVerb::Throw => 't',
+            ItemVerb::Drop => 'd',
+        }
+    }
+
+    /// The label in CDDA's inventory item menu (its
+    /// lowercase action names).
+    pub fn menu_label(self) -> &'static str {
+        match self {
+            ItemVerb::Wield => "wield",
+            ItemVerb::Wear => "wear",
+            ItemVerb::TakeOff => "take off",
+            ItemVerb::Consume => "eat",
+            ItemVerb::Apply => "activate",
+            ItemVerb::Read => "read",
+            ItemVerb::Disassemble => "disassemble",
+            ItemVerb::Throw => "throw",
+            ItemVerb::Drop => "drop",
+        }
+    }
+}
+
+/// One entry of the item-action menu (Lane M2): a verb the
+/// menu's item supports, with its CDDA hotkey. The world
+/// computes the list (it owns the defs); the renderer and
+/// the world's confirm read the same computation.
+#[derive(Debug, Clone, Copy)]
+pub struct ActionEntry {
+    pub verb: ItemVerb,
+    pub key: char,
+}
+
+/// One entry of the wait/sleep picker (Lane M2): CDDA's
+/// `wait` popup (handle_action.cpp) — a hotkey, the caption
+/// the no-watch menu shows, and the duration in seconds
+/// (diurnal entries are resolved by the world against its
+/// clock and sun model at build time).
+#[derive(Debug, Clone)]
+pub struct WaitEntry {
+    pub key: char,
+    pub label: String,
+    pub seconds: i64,
 }
 
 /// One line of the look-around tile panel (Lane P5), with
@@ -1492,6 +1654,29 @@ pub struct UiView {
     /// Parity P3: rich rows parallel to `carried` (same
     /// order) — the Inventory / Drop windows' data.
     pub carried_rows: Vec<UiItemRow>,
+    /// Lane M2: the wielded stack's display name (the
+    /// sidebar's wield line, map S6), or None for empty
+    /// hands.
+    pub wielded_name: Option<String>,
+    /// Lane M2: the worn set's display names, in worn
+    /// order — the inventory/drop windows' worn pane (map
+    /// I2/Dp3) and the extended description's Wearing line.
+    pub worn_names: Vec<String>,
+    /// Lane M2: the verb selector's rows — the eligible
+    /// carried stacks for the Ui's current verb, built by
+    /// the world from its eligibility computation (the same
+    /// computation the confirm path re-runs). The Wield
+    /// selector's first row is the empty-hands entry
+    /// ("Nothing", empty category: it renders ungrouped,
+    /// above the category groups).
+    pub verb_rows: Vec<UiItemRow>,
+    /// Lane M2: the item-action menu's entries for the
+    /// menu's item (world-computed; only read in the
+    /// ItemAction state).
+    pub action_entries: Vec<ActionEntry>,
+    /// Lane M2: the wait/sleep picker's entries (only read
+    /// in the WaitMenu state).
+    pub wait_entries: Vec<WaitEntry>,
     /// Parity P3: the item-category table as (id, display
     /// name, sort_rank) — CDDA's grouping order for the
     /// inventory-family windows (ascending sort_rank).
@@ -1648,9 +1833,30 @@ pub struct Ui {
     /// whenever its key changes. The cursor indexes ITEM
     /// rows only (headings are not cursor rows).
     sel_rows: Vec<SelRow>,
-    /// The `sel_rows` build key: (state, effective filter,
-    /// source-rows fingerprint).
-    sel_cache_key: Option<(UiState, String, u64)>,
+    /// The `sel_rows` build key: (state, verb discriminant
+    /// (Lane M2: the verb selector's rows depend on the
+    /// verb, which is not part of the state), effective
+    /// filter, source-rows fingerprint).
+    sel_cache_key: Option<(UiState, u8, String, u64)>,
+    /// Lane M2: the verb selector's verb (meaningful only
+    /// in the VerbSelect state).
+    verb: ItemVerb,
+    /// Lane M2: the item-action menu's item — a SOURCE
+    /// index into the carried list, captured when Enter
+    /// opened the menu from Inventory.
+    action_source: Option<usize>,
+    /// Lane M2: the item-action menu's own cursor (the
+    /// inventory cursor underneath is preserved for the
+    /// return trip).
+    action_cursor: usize,
+    /// Lane M2: the targeting state's payload — Some
+    /// (carried SOURCE index) for a throw, None for fire
+    /// (the wielded gun is the payload).
+    target_throw: Option<usize>,
+    /// Lane M2: the wait picker is a sleep picker (`$`)
+    /// rather than a wait picker (`|`) — same entries,
+    /// different title and completion log line.
+    wait_sleep: bool,
     /// Parity P3: the selector-family `/` filter — the
     /// committed filter text ("" = none) and, while filter
     /// entry is open, the edit buffer (the list filters live
@@ -1760,6 +1966,11 @@ impl Ui {
             marked: std::collections::HashSet::new(),
             sel_rows: Vec::new(),
             sel_cache_key: None,
+            verb: ItemVerb::Wield,
+            action_source: None,
+            action_cursor: 0,
+            target_throw: None,
+            wait_sleep: false,
             sel_filter: String::new(),
             sel_edit: None,
             sel_top: 0,
@@ -1836,9 +2047,71 @@ impl Ui {
         // screen change (the committed filter does — CDDA
         // keeps it for the session).
         self.craft_edit = None;
-        if state == UiState::LookAround {
+        if state == UiState::LookAround || state == UiState::Targeting {
             self.look_cursor = player_pos.unwrap_or([0, 0, 0]);
         }
+    }
+
+    /// Open the verb selector (Lane M2a) for `verb`: a
+    /// fresh selector (cursor/filter reset, as `open` does)
+    /// whose rows the world builds from the verb's
+    /// eligibility set.
+    pub fn open_verb(&mut self, verb: ItemVerb, player_pos: Option<[i32; 3]>) {
+        self.open(UiState::VerbSelect, player_pos);
+        self.verb = verb;
+    }
+
+    /// The verb selector's verb.
+    pub fn verb(&self) -> ItemVerb {
+        self.verb
+    }
+
+    /// Open the item-action menu (Lane M2a) for the carried
+    /// stack with SOURCE index `source`. Deliberately NOT
+    /// `open()`: the inventory underneath keeps its cursor
+    /// and filter, so Esc returns to exactly the row the
+    /// menu was opened from.
+    pub fn open_action_menu(&mut self, source: usize) {
+        self.state = UiState::ItemAction;
+        self.action_source = Some(source);
+        self.action_cursor = 0;
+    }
+
+    /// The item-action menu's item (carried SOURCE index).
+    pub fn action_source(&self) -> Option<usize> {
+        self.action_source
+    }
+
+    /// The item-action menu's cursor.
+    pub fn action_cursor(&self) -> usize {
+        self.action_cursor
+    }
+
+    /// Open targeting (Lane M2a): `throw_source` is the
+    /// carried SOURCE index of the item to throw, or None
+    /// for fire. The look cursor starts on the player (via
+    /// `open`, as in LookAround).
+    pub fn open_targeting(&mut self, throw_source: Option<usize>, player_pos: Option<[i32; 3]>) {
+        self.open(UiState::Targeting, player_pos);
+        self.target_throw = throw_source;
+    }
+
+    /// The targeting payload: Some(carried SOURCE index)
+    /// for a throw, None for fire.
+    pub fn target_throw(&self) -> Option<usize> {
+        self.target_throw
+    }
+
+    /// Open the wait picker (`sleep` = the `$` sleep picker
+    /// rather than the `|` wait picker).
+    pub fn open_wait(&mut self, sleep: bool) {
+        self.open(UiState::WaitMenu, None);
+        self.wait_sleep = sleep;
+    }
+
+    /// Whether the wait picker is a sleep picker.
+    pub fn wait_sleep(&self) -> bool {
+        self.wait_sleep
     }
 
     /// Open the extended description over the current look
@@ -1921,7 +2194,7 @@ impl Ui {
     }
 
     /// The source index under the cursor (selector states).
-    fn cursor_source(&self) -> Option<usize> {
+    pub fn cursor_source(&self) -> Option<usize> {
         self.sel_rows
             .iter()
             .filter_map(|r| match r {
@@ -1955,6 +2228,10 @@ impl Ui {
         }
         let src: &[UiItemRow] = match self.state {
             UiState::Pickup => &view.ground_rows,
+            // Lane M2: the verb selector's rows are the
+            // world's eligibility-filtered set, not the
+            // whole carried list.
+            UiState::VerbSelect => &view.verb_rows,
             _ => &view.carried_rows,
         };
         // Fingerprint the source rows (names, counts,
@@ -1971,7 +2248,17 @@ impl Ui {
             fp = (fp ^ r.weight_g).wrapping_mul(0x100000001b3);
             fp = (fp ^ r.volume_ml).wrapping_mul(0x100000001b3);
         }
-        let key = (self.state, self.sel_effective_filter().to_string(), fp);
+        let verb_disc = if self.state == UiState::VerbSelect {
+            self.verb.disc()
+        } else {
+            0
+        };
+        let key = (
+            self.state,
+            verb_disc,
+            self.sel_effective_filter().to_string(),
+            fp,
+        );
         if self.sel_cache_key.as_ref() == Some(&key) {
             return;
         }
@@ -1981,6 +2268,13 @@ impl Ui {
             .filter(|&i| filter.is_empty() || src[i].name.to_lowercase().contains(&filter))
             .collect();
         let rank_of = |cat: &str| {
+            // The empty category is the ungrouped lead group
+            // (Lane M2: the Wield selector's "Nothing" row):
+            // it sorts before every real category and draws
+            // no heading.
+            if cat.is_empty() {
+                return i32::MIN;
+            }
             view.item_categories
                 .iter()
                 .find(|(id, _, _)| id == cat)
@@ -1995,13 +2289,15 @@ impl Ui {
         for i in idx {
             let cat = src[i].category.as_str();
             if current != Some(cat) {
-                let name = view
-                    .item_categories
-                    .iter()
-                    .find(|(id, _, _)| id == cat)
-                    .map(|c| c.1.clone())
-                    .unwrap_or_else(|| cat.to_string());
-                rows.push(SelRow::Heading(name));
+                if !cat.is_empty() {
+                    let name = view
+                        .item_categories
+                        .iter()
+                        .find(|(id, _, _)| id == cat)
+                        .map(|c| c.1.clone())
+                        .unwrap_or_else(|| cat.to_string());
+                    rows.push(SelRow::Heading(name));
+                }
                 current = Some(cat);
             }
             rows.push(SelRow::Item(i));
@@ -2038,7 +2334,13 @@ impl Ui {
     fn sel_window(&self, layout: &Layout) -> (usize, usize, usize, usize) {
         let (rows, cols) = (layout.rows, layout.cols);
         match self.state {
-            UiState::Inventory => (rows * 10 / 45, cols * 10 / 142, rows * 34 / 45, cols * 130 / 142),
+            // Lane M2: the verb selector and the item-action
+            // menu's underlying inventory use the inventory
+            // window (CDDA's verb selectors are the same
+            // inventory_selector window).
+            UiState::Inventory | UiState::VerbSelect | UiState::ItemAction => {
+                (rows * 10 / 45, cols * 10 / 142, rows * 34 / 45, cols * 130 / 142)
+            }
             UiState::Pickup => (rows * 10 / 45, 0, rows * 34 / 45, cols - 1),
             // Drop / DropAdjacent (multidrop geometry).
             _ => (rows * 8 / 45, 0, rows * 36 / 45, cols - 1),
@@ -2146,6 +2448,12 @@ impl Ui {
             UiState::Inventory | UiState::Pickup | UiState::Drop | UiState::DropAdjacent => {
                 self.sel_item_count()
             }
+            // Lane M2: the verb selector shares the display
+            // model; the item-action menu and wait picker
+            // cursor over their world-built entry lists.
+            UiState::VerbSelect => self.sel_item_count(),
+            UiState::ItemAction => _view.action_entries.len(),
+            UiState::WaitMenu => _view.wait_entries.len(),
             UiState::Crafting => self.craft_list_len(),
             UiState::MainMenu => MENU_TABS.len(),
             _ => 0,
@@ -2307,6 +2615,18 @@ impl Ui {
         if self.state == UiState::ExtendedDesc {
             return self.apply_desc_key(key_code, view);
         }
+        // The item-action menu likewise (Lane M2): cursor +
+        // Esc back to Inventory; Enter and the entry hotkeys
+        // execute, so the world intercepts them first.
+        if self.state == UiState::ItemAction {
+            return self.apply_action_key(key_code, view);
+        }
+        // Targeting likewise (Lane M2): the look cursor's
+        // movement keys; Enter confirms (world-intercepted),
+        // Esc cancels.
+        if self.state == UiState::Targeting {
+            return self.apply_target_key(key_code, look_bounds);
+        }
         // Parity P3: the inventory family shares one display
         // model — build it before any key reads it, and route
         // filter-entry keystrokes to the edit handler (while
@@ -2466,6 +2786,93 @@ impl Ui {
             'u' => self.move_look_step(1, -1, look_bounds),
             'b' => self.move_look_step(-1, 1, look_bounds),
             'n' => self.move_look_step(1, 1, look_bounds),
+            _ => false,
+        }
+    }
+
+    /// Item-action menu keys (Lane M2): cursor movement
+    /// over the entry list, Esc/`q` back to Inventory.
+    /// Enter and the entries' hotkey chars EXECUTE the verb
+    /// — world rules, intercepted by the world before this
+    /// handler runs (rules.rs `confirm_action_menu`) — so
+    /// they are no-ops here.
+    fn apply_action_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        let len = view.action_entries.len();
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Inventory;
+                return true;
+            }
+            k if k == KEY_UP => return self.move_action_cursor(-1, len),
+            k if k == KEY_DOWN => return self.move_action_cursor(1, len),
+            k if k == KEY_PAGE_UP => return self.move_action_cursor(-10, len),
+            k if k == KEY_PAGE_DOWN => return self.move_action_cursor(10, len),
+            k if k == KEY_ENTER => return false,
+            _ => {}
+        }
+        let Some(ch) = char::from_u32(key_code as u32) else {
+            return false;
+        };
+        match ch {
+            'q' => {
+                self.state = UiState::Inventory;
+                true
+            }
+            'j' | 'l' => self.move_action_cursor(1, len),
+            'k' | 'h' => self.move_action_cursor(-1, len),
+            _ => false,
+        }
+    }
+
+    /// Move the item-action menu's cursor (its own cursor —
+    /// the inventory cursor underneath is preserved).
+    fn move_action_cursor(&mut self, delta: i32, len: usize) -> bool {
+        if len == 0 {
+            return false;
+        }
+        let next = (self.action_cursor as i32 + delta).clamp(0, len as i32 - 1) as usize;
+        if next == self.action_cursor {
+            return false;
+        }
+        self.action_cursor = next;
+        true
+    }
+
+    /// Targeting keys (Lane M2): CDDA's targeting context
+    /// reduced to the sim's model — the movement keys (vi +
+    /// arrows) move the shared look cursor one tile (no
+    /// fast-scroll toggle, no extended description), Esc/`q`
+    /// cancels back to gameplay, and Enter confirms the
+    /// throw/shot (world-intercepted, a no-op here).
+    fn apply_target_key(&mut self, key_code: i32, look_bounds: ([i32; 3], [i32; 3])) -> bool {
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return true;
+            }
+            k if k == KEY_ENTER => return false,
+            k if k == KEY_UP => return self.move_look(0, -1, look_bounds),
+            k if k == KEY_DOWN => return self.move_look(0, 1, look_bounds),
+            k if k == KEY_LEFT => return self.move_look(-1, 0, look_bounds),
+            k if k == KEY_RIGHT => return self.move_look(1, 0, look_bounds),
+            _ => {}
+        }
+        let Some(ch) = char::from_u32(key_code as u32) else {
+            return false;
+        };
+        match ch {
+            'q' => {
+                self.state = UiState::Gameplay;
+                true
+            }
+            'h' | 'a' => self.move_look(-1, 0, look_bounds),
+            'l' => self.move_look(1, 0, look_bounds),
+            'k' | 'w' => self.move_look(0, -1, look_bounds),
+            'j' => self.move_look(0, 1, look_bounds),
+            'y' => self.move_look(-1, -1, look_bounds),
+            'u' => self.move_look(1, -1, look_bounds),
+            'b' => self.move_look(-1, 1, look_bounds),
+            'n' => self.move_look(1, 1, look_bounds),
             _ => false,
         }
     }
@@ -3066,17 +3473,32 @@ impl Ui {
         //   rect: the mask would erase the window's overlap
         //   with the terrain area and the router would send
         //   its clicks to the world picker.
+        // - VerbSelect / ItemAction (Lane M2): none, for the
+        //   Inventory reason above — the verb selector is
+        //   the same opaque inset window, and the item-action
+        //   menu renders over it. The wait picker (WaitMenu)
+        //   is likewise an opaque popup over the drawn game.
+        // - Targeting (Lane M2): terrain rect AND cursor.
+        //   CDDA's targeting is the look machinery aimed at
+        //   a throw/shot (ranged.cpp draws the target line
+        //   over the still-drawn map with the look cursor),
+        //   so the engine must mask the terrain rect and
+        //   highlight the cursor tile exactly as in
+        //   LookAround.
         let terrain = match self.state {
-            UiState::Gameplay | UiState::LookAround => Some(self.layout().terrain),
+            UiState::Gameplay | UiState::LookAround | UiState::Targeting => {
+                Some(self.layout().terrain)
+            }
             _ => None,
         };
         // Look cursor (2026-11-30): CDDA draws the look
         // cursor ON the terrain (game::draw_look_around_cursor),
         // so while in LookAround the notification carries the
         // cursor tile for the engine's highlight; every other
-        // state carries none.
+        // state carries none. Lane M2: Targeting aims with
+        // the same cursor, so it carries it too.
         let look_cursor = match self.state {
-            UiState::LookAround => Some(self.look_cursor),
+            UiState::LookAround | UiState::Targeting => Some(self.look_cursor),
             _ => None,
         };
         self.prev_grid = Some(self.grid.clone());
@@ -3132,6 +3554,10 @@ impl Ui {
             UiState::Pickup | UiState::Drop | UiState::DropAdjacent => {
                 self.render_selector(view, &layout)
             }
+            UiState::VerbSelect => self.render_verb_selector(view, &layout),
+            UiState::ItemAction => self.render_action_menu(view, &layout),
+            UiState::Targeting => self.render_look(view, &layout),
+            UiState::WaitMenu => self.render_wait_menu(view, &layout),
         }
     }
 
@@ -3230,6 +3656,15 @@ impl Ui {
         g.text(ca, 8, &format!("Rest: {NS}"), COL_DIM, COL_BG);
         g.text(cb2, 8, &format!("Hunger: {NS}"), COL_DIM, COL_BG);
         g.text(ca, 9, &format!("Weary Malus: {NS}"), COL_DIM, COL_BG);
+
+        // -- Wield line (S6, Lane M2) ------------------------
+        // CDDA's sidebar shows the wielded item; the line
+        // renders only when something is wielded (empty
+        // hands draw nothing — the row stays blank, as in
+        // CDDA, whose weapon line is empty-handed blank).
+        if let Some(name) = &view.wielded_name {
+            g.text(ca, 10, &format!("Wielding: {name}"), COL_FG, COL_BG);
+        }
 
         // -- Header (S4) + minimap (S5) ----------------------
         g.text(ca, 11, &format!("Place: {}", view.place_name), COL_FG, COL_BG);
@@ -3495,10 +3930,11 @@ impl Ui {
     /// grouped by category under pink headings, the capacity
     /// header from real item data, the worn pane at the
     /// right, and the filter/categories footer on the bottom
-    /// border. The worn pane renders its heading only: the
-    /// sim has no worn/wielded model (map I2, SYSTEM — Lane
-    /// M2b's territory), and CDDA's pane for an empty worn
-    /// set is exactly the heading over nothing. Invlets are
+    /// border. The worn pane lists the worn set under its
+    /// heading (Lane M2 — before the worn model existed it
+    /// rendered the heading only, map I2; for an empty worn
+    /// set the heading over nothing is still exactly CDDA's
+    /// pane). Invlets are
     /// assigned in display order and select when typed; the
     /// "Item hotkeys assigned" line counts them. `;`
     /// category cycling is not implemented (declared, I6).
@@ -3517,16 +3953,128 @@ impl Ui {
                 COL_DIM,
                 COL_BG,
             );
-            // The worn pane (right side): heading only — see
-            // the doc comment. Its column starts where
-            // CDDA's worn column does relative to the window
-            // (the capture's pane sits in the right third).
+            // The worn pane (right side): the heading plus
+            // the worn set's names (Lane M2 — the pane was
+            // heading-only before the worn model existed,
+            // map I2). Its column starts where CDDA's worn
+            // column does relative to the window (the
+            // capture's pane sits in the right third).
             let worn_x = l + (r - l) * 2 / 3;
             g.text(worn_x, t + 5, "Items worn", COL_PINK, COL_BG);
+            for (i, name) in view.worn_names.iter().enumerate() {
+                let y = t + 6 + i;
+                if y >= _b {
+                    break;
+                }
+                g.text(worn_x, y, name, COL_FG, COL_BG);
+            }
         }
         self.sel_header(view, win);
         self.sel_rows_draw(view, win, "(nothing carried)");
         self.sel_footer(win, "< [;] categories >");
+    }
+
+    /// Verb selector (Lane M2a): CDDA's per-verb inventory
+    /// selectors (`game_menus::inv::*`) — the inventory
+    /// window over the still-drawn sidebar, the verb's own
+    /// title, the shared capacity header, and the eligible
+    /// stacks grouped/filtered by the shared display model.
+    /// Single-choice: no mark boxes (the confirm acts on
+    /// the cursor row).
+    fn render_verb_selector(&mut self, view: &UiView, layout: &Layout) {
+        self.sel_ensure(view);
+        let win = self.sel_base(view, layout);
+        let (t, l, _b, _r) = win;
+        {
+            let g = &mut self.grid;
+            g.text_bold(l + 2, t + 1, self.verb.title(), COL_ACCENT, COL_BG);
+        }
+        self.sel_header(view, win);
+        self.sel_rows_draw(view, win, "(nothing here)");
+        self.sel_footer(win, "< [;] categories >");
+    }
+
+    /// Item-action menu (Lane M2a): CDDA's
+    /// `inventory_item_menu` — a small bordered uilist over
+    /// the inventory window's right side (upstream places
+    /// it at the info pane's edge), one "{hotkey} {verb}"
+    /// entry per verb the item supports, the menu cursor
+    /// highlighted. The inventory stays drawn beneath.
+    fn render_action_menu(&mut self, view: &UiView, layout: &Layout) {
+        self.render_inventory(view, layout);
+        let entries = &view.action_entries;
+        if entries.is_empty() {
+            return;
+        }
+        let win = self.sel_window(layout);
+        let (t, _l, _b, r) = win;
+        let w = entries
+            .iter()
+            .map(|e| 4 + e.verb.menu_label().chars().count())
+            .max()
+            .unwrap_or(10)
+            + 2;
+        let h = entries.len() + 2;
+        let (x0, y0) = (r + 1 - w.min(r), t + 1);
+        let g = &mut self.grid;
+        g.fill_bg(x0, y0, w, h, COL_BG);
+        g.border(x0, y0, w, h, COL_FG, COL_BG);
+        for (i, e) in entries.iter().enumerate() {
+            let y = y0 + 1 + i;
+            let selected = i == self.action_cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(x0 + 1, y, w - 2, 1, COL_HILITE_BG);
+            }
+            let fg = if selected { COL_ACCENT } else { COL_FG };
+            g.text(
+                x0 + 2,
+                y,
+                &format!("{} {}", e.key, e.verb.menu_label()),
+                fg,
+                bg,
+            );
+        }
+    }
+
+    /// Wait / sleep picker (Lane M2): CDDA's `wait` popup —
+    /// a centred bordered uilist titled "Wait for how
+    /// long?" (the sleep picker: "Sleep for how long?"),
+    /// entries "{hotkey} {caption}" with the cursor
+    /// highlighted. The gameplay sidebar stays drawn
+    /// beneath (the popup is an overlay, like CDDA's).
+    fn render_wait_menu(&mut self, view: &UiView, layout: &Layout) {
+        self.render_gameplay(view, layout);
+        let entries = &view.wait_entries;
+        let title = if self.wait_sleep {
+            "Sleep for how long?"
+        } else {
+            "Wait for how long?"
+        };
+        let w = entries
+            .iter()
+            .map(|e| 4 + e.label.chars().count())
+            .max()
+            .unwrap_or(0)
+            .max(title.chars().count() + 4)
+            + 2;
+        let h = entries.len() + 3;
+        let x0 = layout.cols.saturating_sub(w) / 2;
+        let y0 = layout.rows.saturating_sub(h) / 2;
+        let g = &mut self.grid;
+        g.fill_bg(x0, y0, w, h, COL_BG);
+        g.border(x0, y0, w, h, COL_FG, COL_BG);
+        g.text_bold(x0 + 2, y0 + 1, title, COL_ACCENT, COL_BG);
+        for (i, e) in entries.iter().enumerate() {
+            let y = y0 + 2 + i;
+            let selected = i == self.cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(x0 + 1, y, w - 2, 1, COL_HILITE_BG);
+            }
+            let fg = if selected { COL_ACCENT } else { COL_FG };
+            g.text(x0 + 2, y, &format!("{} {}", e.key, e.label), fg, bg);
+        }
     }
 
     /// Crafting (Parity P4): the real recipe corpus behind
@@ -4444,12 +4992,11 @@ impl Ui {
     /// run caught the M1 renderer's "Pick up") and
     /// "Multidrop" for both drop states. The hint lines
     /// carry the sim's real bindings in CDDA's hint-line
-    /// shape (upstream's own hints name wield/wear/throw
-    /// verbs the sim does not have — M2 territory — so they
-    /// are not printed). Drop's section row carries the
-    /// "Items worn" heading (empty worn set, map Dp3) beside
-    /// "ITEMS TO DROP"; Pickup's carries "FLOOR" beside
-    /// "ITEMS TO PICK UP".
+    /// shape. Drop's section row carries the
+    /// "Items worn" heading plus the worn set's names (Lane
+    /// M2 — heading-only before the worn model existed, map
+    /// Dp3) beside "ITEMS TO DROP"; Pickup's carries "FLOOR"
+    /// beside "ITEMS TO PICK UP".
     fn render_selector(&mut self, view: &UiView, layout: &Layout) {
         self.sel_ensure(view);
         let win = self.sel_base(view, layout);
@@ -4487,9 +5034,23 @@ impl Ui {
                         COL_DIM,
                         COL_BG,
                     );
-                    // The worn section heading (empty worn
-                    // set — no worn model, map Dp3).
+                    // The worn section heading plus the
+                    // worn set's names (Lane M2 — heading
+                    // only before the worn model existed,
+                    // map Dp3). The names run along the
+                    // section row, after the section label:
+                    // the list area below belongs to the
+                    // carried rows.
                     g.text(l + 2, t + 5, "Items worn", COL_PINK, COL_BG);
+                    if !view.worn_names.is_empty() {
+                        g.text(
+                            l + 28,
+                            t + 5,
+                            &view.worn_names.join(", "),
+                            COL_DIM,
+                            COL_BG,
+                        );
+                    }
                 }
             }
             g.text(l + 14, t + 5, section, COL_FG, COL_BG);
@@ -4534,7 +5095,15 @@ impl Ui {
         g.fill_bg(sb, 0, w, layout.rows, COL_BG);
         g.border(sb, 0, w, layout.rows, COL_FG, COL_BG);
         // Title centered on the panel's top border row.
-        let title = "< Look around >";
+        // Lane M2's targeting state shares this renderer
+        // with its own title (the same panel machinery;
+        // CDDA's targeting overlay names the action the
+        // same way).
+        let title = match self.state {
+            UiState::Targeting if self.target_throw.is_some() => "< Throw >",
+            UiState::Targeting => "< Fire >",
+            _ => "< Look around >",
+        };
         let tx = sb + w.saturating_sub(title.len()) / 2;
         g.text(tx, 0, title, COL_GREEN, COL_BG);
         // Tile-info lines inside the panel, from row 1 (CDDA's
@@ -4590,19 +5159,32 @@ impl Ui {
         // fast-scroll line brightens while the toggle is on
         // (c_light_green vs c_green upstream).
         if layout.rows >= 4 {
-            g.text(
-                sb + 2,
-                layout.rows - 3,
-                "e - Show extended description",
-                COL_LIGHT_GREEN,
-                COL_BG,
-            );
-            let fs_col = if self.look_fast_scroll {
-                COL_LIGHT_GREEN
+            if self.state == UiState::Targeting {
+                // Lane M2: the targeting hints are its
+                // confirm/cancel keys.
+                g.text(
+                    sb + 2,
+                    layout.rows - 3,
+                    "Enter - Confirm target",
+                    COL_LIGHT_GREEN,
+                    COL_BG,
+                );
+                g.text(sb + 2, layout.rows - 2, "Esc - Cancel", COL_GREEN, COL_BG);
             } else {
-                COL_GREEN
-            };
-            g.text(sb + 2, layout.rows - 2, "f - Toggle fast scroll", fs_col, COL_BG);
+                g.text(
+                    sb + 2,
+                    layout.rows - 3,
+                    "e - Show extended description",
+                    COL_LIGHT_GREEN,
+                    COL_BG,
+                );
+                let fs_col = if self.look_fast_scroll {
+                    COL_LIGHT_GREEN
+                } else {
+                    COL_GREEN
+                };
+                g.text(sb + 2, layout.rows - 2, "f - Toggle fast scroll", fs_col, COL_BG);
+            }
         }
     }
 

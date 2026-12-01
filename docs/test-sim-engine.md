@@ -268,8 +268,9 @@ consumes its output:
 |---|---|---|
 | Movement | 8-way step per movement key; blocked by wall / closed door / closed window / vehicle part / creature; costs 1 turn, **plus movecost time scaling (Phase 11 follow-up, settled 2026-11-24):** a successful step spends `combined_movecost` points — `(cost_from + cost_to) × 25` cardinal, `× 71 / 2` diagonal, over the tiles' raw JSON costs (0.I-1 src/map.cpp:2466-2488; deducted via `run_cost`, src/game.cpp:10804-10814; the baseline avatar's `run_cost` is the identity) — from a move balance carried across actions (100 points = 1 s: src/calendar.h:216-222; refills `moves += get_speed()` per second, src/creature.cpp:388). Each refill a spend drives is an elapsed second the flush lives through, so fields/creatures tick once per elapsed second (src/do_turn.cpp:655/666), not once per action. Stair z-moves spend `move_vertical`'s base 100 points (src/game.cpp:12331, deducted :12621). Blocked steps, bump attacks, waits, open/close, bash, pickup/drop stay 1 s and never touch the balance | Delta ingest, billboard move, camera follow |
 | Open / close | Stepping into / activating a tile with `open_result` swaps terrain to that def (and back via `close_result`); recomputes transparency | TileChange restamp, LOS/light change through a doorway |
-| Bash / destroy | Bash action on adjacent tile: terrain/furniture follows `bash_result` chain (door → bashed door → rubble/air per def table); furniture with no bash result is removed; emits HitFlash + Sound effects. **S6 settled:** the key is the game's own — `s` arms, a direction key executes (0.I-1 `data/raw/keybindings.json`: `smash` = `s`, like `open`/`close` = `o`/`c`); resolution mirrors `map::bash_ter_furn` (0.I-1 src/map.cpp:3932+) — furniture on the tile is smashed first (its `bash_result` furn_set applies; `"f_null"` removes it), terrain otherwise (ter_set; a `"t_null"` result destroys the tile to `t_open_air`, map.cpp:4203). Two named simplifications: **one bash = one chain step** (no strength stat; upstream rolls `strength + damage >= str_max` with damage accruing), and furniture with NO `bash_result` is **removed outright** (this plan's rule — upstream's missing bash spec falls through to the terrain). Terrain with no `bash_result` is unbashable (no-op, turn consumed). Success emits exactly one HitFlash + one Sound (`"smash_success"`, map.cpp:4108) at the target. Creature tiles (bump attack's) and vehicle-part tiles (the vehicle damage API's) are out of bash scope — no-ops. **Keymap settlement:** real bindings win over movement aliases — the S2 WASD aliases `s` (south) / `d` (east) are removed (`w`/`a` stay; south = `j`, east = `l`), in the UI cursor keys too; pre-S6 gates amended with the reason recorded in place | Fine-prop restamp removal (Phase 9), hardcases state=id-change (8.4), transient effects |
+| Bash / destroy | Bash action on adjacent tile: terrain/furniture follows `bash_result` chain (door → bashed door → rubble/air per def table); furniture with no bash result is removed; emits HitFlash + Sound effects. **S6 settled:** the key is the game's own — `s` arms, a direction key executes (0.I-1 `data/raw/keybindings.json`: `smash` = `s`, like `open`/`close` = `o`/`c`); resolution mirrors `map::bash_ter_furn` (0.I-1 src/map.cpp:3932+) — furniture on the tile is smashed first (its `bash_result` furn_set applies; `"f_null"` removes it), terrain otherwise (ter_set; a `"t_null"` result destroys the tile to `t_open_air`, map.cpp:4203). Two named simplifications: **one bash = one chain step** (no strength stat; upstream rolls `strength + damage >= str_max` with damage accruing), and furniture with NO `bash_result` is **removed outright** (this plan's rule — upstream's missing bash spec falls through to the terrain). Terrain with no `bash_result` is unbashable (no-op, turn consumed). Success emits exactly one HitFlash + one Sound (`"smash_success"`, map.cpp:4108) at the target. Creature tiles (bump attack's) and vehicle-part tiles (the vehicle damage API's) are out of bash scope — no-ops. **Keymap settlement:** real bindings win over movement aliases — the S2 WASD aliases `s` (south) / `d` (east) are removed (south = `j`, east = `l`), in the UI cursor keys too; pre-S6 gates amended with the reason recorded in place. **Lane M2 amendment (2026-12-01):** `w`/`a` yielded the same way once the sim modelled wield/apply — see the Item actions row | Fine-prop restamp removal (Phase 9), hardcases state=id-change (8.4), transient effects |
 | Stairs / z-move | `>`/`<` on a stair tile moves player z ±1, snapshot window recentres. **S8 settled:** `>` descends, `<` ascends (CDDA's convention — 0.I-1 src/action.cpp:498-501, src/mapdata.h:184-185); the move requires the matching flag at the player's tile — GOES_DOWN for `>`, GOES_UP for `<`, on the terrain OR furniture def (upstream's gate is `game::move_vertical`'s `has_flag(TFLAG_GOES_DOWN/GOES_UP, pos)`, game.cpp:12430 / 12336). Destination = same (x, y) at z ±1; the sim's landing rule: it must exist, be passable (the movecost rule), be unoccupied, and not be NO_FLOOR terrain (you land on a floor/stair, not into open air). Otherwise a no-op turn. Upstream's climbing fallback (no-stair climb checks, wall cling, swimming) is NOT modelled. A z change crosses a submap boundary (the submap index includes z), so the flush rides the map-shift path: fresh Snapshot, epoch + 1 — the "window recentres" of the contract in the sim's no-culling form (a Snapshot carries all scene submaps) | Multi-storey seating, cutaway, cave factor |
+| Item actions (Lane M2b, 2026-12-01 — missing-menus D5=B: the actions execute) | **Carried model:** the carried list stays the single store; `World::wielded` (one stack) and `World::worn` (a set of stacks) are DESIGNATIONS over it, by item id — weight/capacity accounting (P2) counts designated stacks exactly as before, as CDDA does. A designation lives exactly as long as its stack is in the carried list: every carried-removal path (drop, consume, charged apply, throw, disassemble) prunes designations whose stack emptied, so dropping the wielded stack's last unit unwields it (a partial drop keeps the designation — the stack survives); pickup never creates designations. **Verbs** (keys are 0.I-1 DEFAULTMODE: `w` wield, `W` wear, `T` take off, `E` consume, `a` apply, `R` read, `(` disassemble, `t` throw, `f` fire): each opens a selector over its eligible stacks (eligibility from the P1 item summaries — wear: armor portions non-empty and not already worn; consume: comestible summary; apply: `use_actions` non-empty; read: book summary; disassemble: the reverse-recipe rule below; wield/throw: any stack; take off: the worn set) or, when the set is empty, logs CDDA's refusal and spends NO turn. Execution = one turn, one message-log line, Delta published. **Wield** moves the designation (the old wielded stack is plain carried again); the Wield selector's first row is CDDA's "Nothing" (choosing it unwields; with empty hands it is a no-op). **Wear/Take-off** gate on the armor data — a non-wearable confirms nothing (the selector never lists it). **Consume** removes one unit; the comestible summary's calories are REPORTED in the log line from the def data — **named simplification: the sim has no hunger/thirst/morale model, so no nutrition state changes; `fun`/`healthy` effects are likewise unmodelled** (the sidebar's Thirst/Hunger fields stay "not simulated"). **Apply** gates on `use_actions`; the effect is the message + turn — **named simplification: no per-action world effect is modelled**; a charges-bearing tool (per-use charge cost on its tool summary, or charges on the item) is consumed by the use, an unpowered tool is not. **Read** gates on the book summary; the confirming turn lasts the book's `time_seconds` (60 s fallback when the summary carries none — the imported baking_book carries 900); the book is not consumed; no skill gain (no skill model). **Disassemble** — **data verdict: CDDA's disassembly is its own recipe class (the uncraft corpus), which the P1 importer never imported**; the sim resolves disassembly as the reverse of a crafting recipe (`recipes_for_result`, first recipe in corpus order with non-empty components), yields = the first alternative of each component group at its listed count, joining carried as stacks; an item with no producing recipe (e.g. glock_19) is refused with CDDA's "You cannot disassemble this." — yields are never faked. (Corpus check: a rock IS disassemblable — a field_stone → rock recipe exists.) **Throw:** the chosen unit leaves carried and lands as a ground stack on the target tile (P3 model); a creature there takes `PLAYER_MELEE_DAMAGE` (the bump constant) + HitFlash, and the item lands on its tile. **Fire:** only with a wielded gun (def gun summary) and a carried ammo stack of its ammo types — one round consumed, the same hit rule; a shot at an empty tile still spends round + turn (a miss). **No new ballistics model** — **named simplification: throw and fire share one flat range cap, `TARGET_MAX_RANGE` = 12 tiles Euclidean** (the gun summary carries no range; upstream's thrown range is a strength formula); beyond it, or at an impassable creatureless tile, the confirm refuses with a message and no turn. **Wait/Sleep:** `|`/`\` opens CDDA's wait picker, `$` the sleep picker (same list); the chosen duration becomes the confirming turn's length, so the clock advances through the ordinary turn engine. Entries: the fixed durations 20 s…6 h plus diurnal entries (till daylight/noon/night/midnight) resolved against the sim's sun model; **upstream's weather-change and stamina entries are not offered** (no forecast/stamina model to wait on). **Named simplification: sleep is a long wait — nothing interrupts it** (the creature AI has no wake-up rule). **Keymap amendment:** `w`/`a` lose their WASD movement aliases (the S6 settlement's own rule — a real binding beats an alias once the sim models it; north = `k`, west = `h`); gates written against the aliases were amended with the reason recorded in place | UI inventory contents, Delta item/ground changes, clock spans, HitFlash effects |
 | Items | Pickup takes one unit from a chosen stack of the tile's pile; drop reverses it. Piles are per-tile stack LISTS (Parity P3, D4=A) — no inventory simulation beyond a list for the UI. **S6 settled:** keys are the game's (`pickup` = `g`, `drop` = `d`, keybindings.json), acting on the player's OWN tile only (CDDA's adjacent-pickup UI is out of scope). Pickup takes ONE unit from the chosen stack; the unit joins the S4 carried list (the inventory UI shows it — T8 ties T2 shut). Drop takes one unit from a chosen carried stack: it merges into the target pile's stack of that kind when one exists, else starts a new stack (the newest stack is the pile's top). **P3 amendment:** the S6-era mixed-pile drop refusal is retired — it existed only because the old wire held one kind per tile; a drop always lands now (T8 re-derived in place). Empty-tile pickup / empty-hands drop are no-op turns | top_item billboard/item layer, UI inventory contents |
 | Fields | Fire spreads to adjacent flammable tiles, intensity ±, burns out to smoke; smoke drifts with wind and decays. `displayed_field` recomputed by the game's rule (highest intensity, fire over smoke on tie — as in the sample house). **S5 settled:** the tick ports `field_processor_fd_fire`'s shape (0.I-1 map_field.cpp) — spread chance `25 × (intensity − 1)` as rng(1,100) < chance, targets gated FLAMMABLE/FLAMMABLE_ASH (power ≥ 2) / FLAMMABLE_HARD (power ≥ 3), growth cap 1 + flammable-tile + burning-neighbour rule (≥3 → 2, ≥7 → 3), smoke created on the fire tile at the fire's intensity; smoke drift follows `gas_spread_to` (source −1, downwind dest +1, intensity > 1 gate). Wind = the S3 fixture constant (5 mph at 90° → (+1, 0) by `convert_wind_to_coord`, weather.cpp). Timescale is compressed (upstream fuel is field-age in tens of minutes; sim budgets fuel in turns by class) and fire damage is the expectation of upstream's flat 3 + rng by intensity = [7, 12, 18]/turn. Note: `t_grass` is NOT flammable in 0.I-1 — grass does not carry fire; floors/furniture do | fx field volumes, heat/smoke coupling, displayed-field correctness from Delta alone |
 | Creatures | Spawn (script or scenario), simple AI per turn: idle → wander (seeded) → chase player if visible (LOS + lit != BLANK) → attack in range (hp_frac drops, HitFlash). Death ⇒ `entity_removed` + corpse item. **S5 settled:** there is NO EntityAdded on the wire — Delta carries `entity_updates` + `entity_removed` only, so spawns ride `entity_updates`; runtime spawn entry point `World::spawn_monster` (S7's scripts drive it). Damage = the def's melee-dice **expected value** (importer now carries hp + melee dice from the monster defs); player bump-attack = fixed sim constant 8; corpse = item type `corpse` (`mdeath::normal`'s drop) as top_item. Player death is NOT simulated: player HP floors at 1. Greedy-chase limit (documented): Chebyshev greedy stalls in local minima behind obstacles — upstream pathfinds, the sim keeps the greedy rule per the non-goal below. Overlays empty (no grounded source in def data); FIREPROOF field exemption not modelled (monster flags are not in defs.json) | Billboard spawn/move/despawn, occlusion, picking, entity delta handling |
@@ -629,17 +630,53 @@ inventory + selectors + the ground model):**
   per-stack weight/volume columns. The footer prints on
   the bottom border (`< [/] Filter >`, `< [;] categories >`
   / `< [;] hierarchy >`).
-- **Declared residues (in tools/parity-diff):** the worn
-  pane/section renders its heading over an empty worn set
-  — there is no worn/wielded model (map I2/Dp3, Lane
-  M2b); no volume capacity in the header (CDDA's derives
-  from worn containers — I3-cap); no item info/compare
+- **Declared residues (in tools/parity-diff):** no volume
+  capacity in the header (CDDA's derives from worn
+  containers' pockets — I3-cap; Lane M2 added the worn set
+  but no pocket-capacity model); no item info/compare
   pane (I4); charges/container contents not shown inline
-  (I5); `;` category cycling unimplemented (I6-cyc); no
-  in-menu verbs (I8, Lane M2); pickup never refuses (P5);
-  no quantity prompts (P4/Dp2 — the M1 simplification
-  stands); DropAdjacent's direction prompt does not list
-  the destination's contents (Dp5).
+  (I5); `;` category cycling unimplemented (I6-cyc);
+  pickup never refuses (P5); no quantity prompts (P4/Dp2
+  — the M1 simplification stands); DropAdjacent's
+  direction prompt does not list the destination's
+  contents (Dp5). **Lane M2 (2026-12-01) closed:** the
+  worn pane/section over an empty model (I2/Dp3 — the
+  worn set is real state now and both panes list it), the
+  missing in-menu verbs (I8 — the item-action menu below),
+  and the sidebar's missing wield line (S6).
+
+**Lane M2 addition (2026-12-01, missing-menus plan Lane M2 —
+M2a selector UI + M2b execution rules, decision D5=B):**
+four states join the machine, all mode=UiInput, none with
+`ui_start` names (they are transient, opened with context a
+scene cannot author). `VerbSelect` — one shared selector
+state parameterised by a verb field (`Ui::verb`), reusing
+the P3 selector window/display model over the verb's
+eligible rows; titles and empty-set refusals are CDDA's
+`game_menus::inv::*` texts; single-choice (Enter acts on
+the cursor row; marks play no part). `ItemAction` — CDDA's
+`inventory_item_menu`: Enter in Inventory opens it for the
+cursor's stack; it lists exactly the verbs the item's def
+supports (world-computed from the same eligibility data as
+the selectors, in CDDA's addentry order), rendered as a
+small bordered popup over the inventory window's right
+side; Enter or a verb's hotkey char executes, Esc returns
+to Inventory with its cursor/filter intact. `Targeting` —
+the shared look cursor aimed for Throw/Fire: it renders
+through the look panel (titles `< Throw >` / `< Fire >`),
+publishes the terrain rect AND the look cursor like
+LookAround (see the publish audit in ui.rs), movement keys
+move the cursor, Enter confirms (world-intercepted), Esc
+cancels. `WaitMenu` — CDDA's `wait` popup as a centred
+bordered list ("Wait for how long?" / "Sleep for how
+long?"); Enter or an entry's hotkey starts the wait.
+Execution rules are §3.2's Item actions row. The sidebar
+gains the wield line at its free row ("Wielding: {name}",
+only while wielding — map S6); the extended description's
+player tab gains CDDA's Wielding/Wearing lines (below);
+**no proto/wire change** — the wielded/worn state is
+sim-side, and every surface that shows it is sim-rendered
+text inside the existing UiFrame.
 
 **Lane P5 settlements (2026-12-01, parity map §2.5 / §2.7 / §6 —
 look + examine, decision D3=A):**
@@ -738,10 +775,12 @@ look + examine, decision D3=A):**
   extended description's yield lines name items without
   CDDA's count ranges (the import carries ids, not ranges),
   its monster tab omits the difficulty/size/species lines
-  (not in the P1 data), its player tab omits the
-  Wielding/Wearing lines (no wield/worn model — M2b, the
-  P2 S6 precedent), and its vehicle tab omits the owner
-  name (not modelled).
+  (not in the P1 data), its player tab carries the
+  Wielding/Wearing lines since Lane M2 (CDDA's
+  `short_description_parts`: "Wielding: {name}" when armed,
+  "Wearing: {names}" when the worn set is non-empty — both
+  absent otherwise, as upstream omits them), and its
+  vehicle tab omits the owner name (not modelled).
 
 ### 3.4 Scene format
 One text file per scene, loadable by both the sim and (for fixture

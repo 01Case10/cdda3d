@@ -301,13 +301,13 @@ fn cases() -> Vec<Case> {
             mask_terrain: false,
             expect_sim_rows: true,
             expected_divergences: &[
-                (
-                    "I2",
-                    "worn pane renders its heading over an empty worn set; the sim has no worn/wielded model (SYSTEM, lane M2b)",
-                ),
+                // Lane M2 closed I2 (the worn pane lists the
+                // real worn set now) and I8 (the item-action
+                // menu executes) — declarations deleted, the
+                // lane's receipt per this file's convention.
                 (
                     "I3-cap",
-                    "header prints no volume capacity / free volume: CDDA's derives from worn containers, which the sim does not model (SYSTEM, lane M2b)",
+                    "header prints no volume capacity / free volume: CDDA's derives from worn containers' pockets, which the sim does not model (SYSTEM; Lane M2 added the worn set but no pocket-capacity model)",
                 ),
                 (
                     "I4",
@@ -320,10 +320,6 @@ fn cases() -> Vec<Case> {
                 (
                     "I6-cyc",
                     "';' category cycling not implemented (the '/' filter is); the footer advertises it as CDDA does",
-                ),
-                (
-                    "I8",
-                    "no in-menu item verbs — the item action menu is Lane M2 (SYSTEM)",
                 ),
             ],
         },
@@ -400,10 +396,8 @@ fn cases() -> Vec<Case> {
                     "Dp2",
                     "no quantity prompt: one unit per chosen stack per confirmation (Lane M1 simplification, stands per the map)",
                 ),
-                (
-                    "Dp3",
-                    "worn section renders its heading over an empty worn set; the sim has no worn model (SYSTEM, lane M2b)",
-                ),
+                // Lane M2 closed Dp3: the worn section lists
+                // the real worn set (declaration deleted).
                 (
                     "Dp5",
                     "DropAdjacent's direction prompt does not list the destination tile's contents (the per-item data exists since D4=A; the prompt display is unbuilt)",
@@ -577,10 +571,9 @@ fn cases() -> Vec<Case> {
                     "S5",
                     "minimap glyphs are the sim's own tile-memory art; CDDA's are overmap art — no text-grid oracle exists for either (lane P2, declared)",
                 ),
-                (
-                    "S6",
-                    "no wielded-weapon line in the sim sidebar (lands with missing-menus M2b)",
-                ),
+                // Lane M2 closed S6: the sidebar carries the
+                // wield line ("Wielding: {name}") whenever a
+                // stack is wielded (declaration deleted).
                 (
                     "S7",
                     "sim sidebar messages are one colour; CDDA colour-codes by message type (types not stored per message — lane P6)",

@@ -158,8 +158,9 @@ fn t1_full_outside_lit_and_back() {
     );
 
     // Walk the yard and come back in; close the door behind.
+    // (West is 'h': Lane M2 removed the 'a' WASD alias.)
     drv.key('l');
-    drv.key('a');
+    drv.key('h');
     drv.key('k');
     drv.key('k');
     assert_eq!(drv.player(), [5, 7, 0]);
@@ -209,9 +210,10 @@ fn t1_memory_blocks_after_leaving() {
     assert_eq!(drv.player(), [13, 5, 0]);
     assert_eq!(drv.fresh_tile(mid), (LitLevel::LOW, 255, false));
 
-    // Return and close the door.
+    // Return and close the door. (West is 'h' since Lane
+    // M2 removed the 'a' WASD alias.)
     for _ in 0..6 {
-        drv.key('a');
+        drv.key('h');
     }
     assert_eq!(drv.player(), [7, 5, 0]);
     assert!(drv.key('c').is_empty());
