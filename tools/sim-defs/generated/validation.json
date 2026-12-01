@@ -546,7 +546,15 @@
   "recipes_raw_source": 5632,
   "categories_expected": 36,
   "categories_actual": 36,
+  "recipe_categories_expected": 14,
+  "recipe_categories_actual": 14,
+  "qualities_expected": 87,
+  "qualities_actual": 87,
+  "weapon_category_first_subcat_all": true,
+  "hammer_quality_name": true,
   "pebble_recipe_components_rock": true,
+  "knuckle_using_expanded": true,
+  "list_refs_left_unexpanded": 0,
   "tips_actual": 138,
   "motd_present": true
  }

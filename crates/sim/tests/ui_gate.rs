@@ -42,10 +42,21 @@ fn key_input(c: char) -> InputT {
 /// platform-independent code.
 const KEY_ESCAPE: i32 = 0x1001;
 
+/// The engine's Tab key code (ui-share `KEY_TAB`).
+const KEY_TAB: i32 = 0x1003;
+
 fn esc_input() -> InputT {
     let mut input = InputT::default();
     input.kind = InputKind::Key;
     input.key_code = KEY_ESCAPE;
+    input.pressed = true;
+    input
+}
+
+fn tab_input() -> InputT {
+    let mut input = InputT::default();
+    input.kind = InputKind::Key;
+    input.key_code = KEY_TAB;
     input.pressed = true;
     input
 }
@@ -495,11 +506,13 @@ fn pick_result(request_id: u64, hit: bool, pos: [i32; 3]) -> PickResultT {
 }
 
 /// Menu-mouse (2026-11-30): the wheel scrolls the selection —
-/// the sim's established convention is `apply_wheel(delta)` ->
-/// `move_cursor(delta)`, so +1 moves the selection DOWN one
+/// the sim's established convention is `apply_wheel(.., delta)`
+/// -> `move_cursor(delta)`, so +1 moves the selection DOWN one
 /// row and -1 moves it UP. (The engine's winit-side sign flip
 /// that produces this convention is pinned in the engine's
-/// `live_wheel_*` unit tests.)
+/// `live_wheel_*` unit tests. Parity P4 added the pointer
+/// coordinates to the call — the crafting screen routes the
+/// wheel by pane — without changing this convention.)
 #[test]
 fn t2_wheel_scrolls_the_inventory_selection() {
     let (mut world, reg) = build("street_block");
@@ -526,44 +539,50 @@ fn t2_wheel_scrolls_the_inventory_selection() {
 }
 
 /// Menu-mouse: the click hit-test must use the SAME row the
-/// renderer draws. `render_crafting` starts its list at
-/// `list_top_row + 1` (its left pane has a border row the
-/// inventory lacks); the pre-fix `apply_click` used
-/// `list_top_row` for every state, so every crafting click
-/// selected the row BELOW the one clicked, and a click on the
-/// pane's border row selected the first recipe.
+/// renderer draws. RE-DERIVED for Parity P4 (the pre-P4
+/// version asserted the old two-pane geometry, list at
+/// `list_top_row + 1` over the hardcoded 8-recipe list): the
+/// P4 renderer draws the real corpus under category tabs —
+/// list rows start at `CRAFT_LIST_TOP` (tab boxes, subtab
+/// row and head-info row above them), and CDDA opens on the
+/// wildcard FAVORITE tab (empty), so the test Tabs to the
+/// WEAPON category before clicking.
 #[test]
 fn t2_click_crafting_rows_match_the_renderer() {
     let (mut world, reg) = build("street_block");
     world.apply_input(&reg, &key_input('&'));
     assert_eq!(world.ui_state(), UiState::Crafting);
+    world.apply_input(&reg, &tab_input());
     let layout = world.ui.layout();
-    let x = (layout.list_left_col as u32 * layout.cell_w + 2) as i32;
-    // Row index 2 is DRAWN at grid row list_top_row + 1 + 2.
-    let y = ((layout.list_top_row + 1 + 2) as u32 * layout.cell_h + 2) as i32;
+    // Inside the list's name field (column 4 < CRAFT_DETAIL_COL).
+    let x = (4 * layout.cell_w + 2) as i32;
+    // Row index 2 is DRAWN at grid row CRAFT_LIST_TOP + 2.
+    let y = ((sim::ui::CRAFT_LIST_TOP + 2) as u32 * layout.cell_h + 2) as i32;
     let msgs = world.apply_input(&reg, &mouse_input(x, y));
     assert_eq!(ui_frames(&msgs).len(), 1, "crafting click publishes: {msgs:?}");
     assert_eq!(world.ui.cursor(), 2, "clicking drawn row 2 selects row 2");
-    // The pane border row (list_top_row) draws no recipe:
+    // The head-info row (CRAFT_LIST_TOP - 1) draws no recipe:
     // clicking it selects nothing and publishes nothing.
-    let y = (layout.list_top_row as u32 * layout.cell_h + 2) as i32;
+    let y = ((sim::ui::CRAFT_LIST_TOP - 1) as u32 * layout.cell_h + 2) as i32;
     let msgs = world.apply_input(&reg, &mouse_input(x, y));
-    assert!(msgs.is_empty(), "border-row click publishes nothing: {msgs:?}");
-    assert_eq!(world.ui.cursor(), 2, "border-row click changes no selection");
+    assert!(msgs.is_empty(), "head-row click publishes nothing: {msgs:?}");
+    assert_eq!(world.ui.cursor(), 2, "head-row click changes no selection");
 }
 
-/// Menu-mouse: a click has a RIGHT bound too. Crafting's right
-/// pane shows the selected recipe's details — the pre-fix
-/// hit-test had no x bound at all, so a click on the detail
-/// pane at a list row's height selected that row.
+/// Menu-mouse: a click has a RIGHT bound too. Crafting's
+/// detail pane (from `CRAFT_DETAIL_COL`) shows the selected
+/// recipe — a click there at a list row's height selects
+/// nothing. RE-DERIVED for Parity P4 geometry (was: the old
+/// right pane at cols*2/3 over the 8-recipe list).
 #[test]
 fn t2_click_crafting_right_pane_selects_nothing() {
     let (mut world, reg) = build("street_block");
     world.apply_input(&reg, &key_input('&'));
+    world.apply_input(&reg, &tab_input());
     let layout = world.ui.layout();
-    // Deep in the right (detail) pane, at drawn row 1's height.
-    let x = (layout.cols as u32 * 2 / 3 * layout.cell_w) as i32;
-    let y = ((layout.list_top_row + 1 + 1) as u32 * layout.cell_h + 2) as i32;
+    // Deep in the detail pane, at drawn row 1's height.
+    let x = ((sim::ui::CRAFT_DETAIL_COL + 8) as u32 * layout.cell_w) as i32;
+    let y = ((sim::ui::CRAFT_LIST_TOP + 1) as u32 * layout.cell_h + 2) as i32;
     let msgs = world.apply_input(&reg, &mouse_input(x, y));
     assert!(msgs.is_empty(), "right-pane click publishes nothing: {msgs:?}");
     assert_eq!(world.ui.cursor(), 0, "right-pane click changes no selection");
@@ -686,6 +705,9 @@ fn t2_torn_frame_race() {
                 look_lines: Vec::new(),
                 ground_items: Vec::new(),
                 examine_lines: Vec::new(),
+                craft_have: Default::default(),
+                craft_qualities: Default::default(),
+                craft_too_dark: false,
             };
             ui.publish(&view).expect("publish");
             if n % 3 == 0 {

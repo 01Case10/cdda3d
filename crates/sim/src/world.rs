@@ -1212,6 +1212,20 @@ impl World {
             }
             _ => Vec::new(),
         };
+        // Crafting availability inputs (Parity P4), only
+        // while the Crafting state is up: item counts by
+        // string id over the carried items plus ground piles
+        // within CDDA's crafting radius (PICKUP_RANGE = 6,
+        // square, same level — upstream's crafting inventory
+        // is a radius query, not a 1-tile one). The ground
+        // side is the sim's lossy pile (top stack per tile),
+        // the same honesty caveat as the Pickup rows above.
+        let (craft_have, craft_qualities, craft_too_dark) =
+            if self.ui.state() == UiState::Crafting {
+                self.craft_view_data(reg)
+            } else {
+                (Default::default(), Default::default(), false)
+            };
         UiView {
             scene_name: self.name.clone(),
             player_pos: self.player_pos(),
@@ -1230,7 +1244,54 @@ impl World {
             look_lines,
             ground_items,
             examine_lines,
+            craft_have,
+            craft_qualities,
+            craft_too_dark,
         }
+    }
+
+    /// The crafting screen's availability inputs (Parity
+    /// P4): (item counts by string id, best quality level
+    /// per quality id, player tile is BLANK-lit). See
+    /// `ui_view` for the radius and ground-model notes.
+    fn craft_view_data(
+        &self,
+        reg: &DefRegistry,
+    ) -> (std::collections::HashMap<String, u32>, std::collections::HashMap<String, i32>, bool)
+    {
+        let mut have: std::collections::HashMap<String, u32> = Default::default();
+        for &(id, n) in &self.carried {
+            if let Some(sid) = reg.string_of(Kind::Item, id) {
+                *have.entry(sid.to_string()).or_default() += n as u32;
+            }
+        }
+        let mut too_dark = false;
+        if let Some(p) = self.player_pos() {
+            for dx in -6..=6 {
+                for dy in -6..=6 {
+                    if let Some((top, count)) = self.tile_items([p[0] + dx, p[1] + dy, p[2]]) {
+                        if top != 0 && count > 0 {
+                            if let Some(sid) = reg.string_of(Kind::Item, top) {
+                                *have.entry(sid.to_string()).or_default() += count as u32;
+                            }
+                        }
+                    }
+                }
+            }
+            too_dark = matches!(self.lit_at(p), Some(LitLevel::BLANK));
+        }
+        let mut qualities: std::collections::HashMap<String, i32> = Default::default();
+        for sid in have.keys() {
+            if let Some(info) =
+                reg.def_by_string(Kind::Item, sid).and_then(|d| d.item.as_ref())
+            {
+                for (q, lvl) in &info.qualities {
+                    let e = qualities.entry(q.clone()).or_insert(*lvl);
+                    *e = (*e).max(*lvl);
+                }
+            }
+        }
+        (have, qualities, too_dark)
     }
 
     /// Description lines for the Examine panel (Lane M1):
@@ -1331,6 +1392,14 @@ impl World {
     /// (logged, never a panic — a UI failure must not kill the
     /// game loop).
     pub fn refresh_ui(&mut self, reg: &DefRegistry) -> Option<UiFrameT> {
+        // Parity P4: install the crafting index once (built
+        // from the registry's recipe store at first publish,
+        // never per frame).
+        if !self.ui.has_crafting_index() && reg.recipe_count() > 0 {
+            self.ui.set_crafting_index(std::sync::Arc::new(
+                crate::ui::CraftingIndex::build(reg),
+            ));
+        }
         let view = self.ui_view(reg);
         match self.ui.publish(&view) {
             Ok(frame) => Some(frame),

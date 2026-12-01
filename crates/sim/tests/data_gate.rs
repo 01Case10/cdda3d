@@ -281,6 +281,34 @@ fn p1_item_category_table_matches_json() {
 }
 
 #[test]
+fn p4_recipe_category_table_matches_json() {
+    // data/json/recipes/recipes.json: 14 recipe_category rows;
+    // the crafting GUI's tab order comes from this table.
+    let reg = registry();
+    let cats = reg.recipe_categories();
+    assert_eq!(cats.len(), 14, "whole recipe-category table imported");
+    assert_eq!(cats[0].id, "CC_*", "the wildcard category leads");
+    assert_eq!(
+        cats[0].subcategories,
+        ["CSC_*_FAVORITE", "CSC_*_RECENT", "CSC_*_HIDDEN", "CSC_*_NESTED"],
+        "wildcard subcategories in file order"
+    );
+    let weapon = cats.iter().find(|c| c.id == "CC_WEAPON").expect("CC_WEAPON row");
+    assert_eq!(weapon.subcategories[0], "CSC_ALL", "real categories lead with ALL");
+    assert!(weapon.subcategories.contains(&"CSC_WEAPON_BASHING".to_string()));
+}
+
+#[test]
+fn p4_tool_quality_names_match_json() {
+    // data/json/tool_qualities.json: 87 tool_quality rows.
+    let reg = registry();
+    assert_eq!(reg.quality_name("HAMMER"), Some("hammering"));
+    assert_eq!(reg.quality_name("CUT"), Some("cutting"));
+    assert_eq!(reg.quality_name("SAW_M"), Some("metal sawing"));
+    assert_eq!(reg.quality_name("NO_SUCH_QUALITY"), None);
+}
+
+#[test]
 fn p1_meta_motd_and_tips_present() {
     let reg = registry();
     let motd = reg.motd().expect("MOTD imported from data/motd/en.motd");
@@ -328,6 +356,8 @@ fn p1_old_format_defs_still_load() {
     assert!(item.description.is_none());
     assert_eq!(reg.recipe_count(), 0);
     assert!(reg.item_categories().is_empty());
+    assert!(reg.recipe_categories().is_empty(), "no P4 sections in an old file");
+    assert_eq!(reg.quality_name("HAMMER"), None);
     assert_eq!(reg.motd(), None);
     assert!(reg.tips().is_empty());
 }

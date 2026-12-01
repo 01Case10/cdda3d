@@ -47,11 +47,20 @@ fn scene_path(name: &str) -> PathBuf {
 }
 
 const KEY_ENTER: i32 = 0x1002;
+const KEY_TAB: i32 = 0x1003;
 
 fn key_input(c: char) -> InputT {
     let mut input = InputT::default();
     input.kind = InputKind::Key;
     input.key_code = c as i32;
+    input.pressed = true;
+    input
+}
+
+fn tab_input() -> InputT {
+    let mut input = InputT::default();
+    input.kind = InputKind::Key;
+    input.key_code = KEY_TAB;
     input.pressed = true;
     input
 }
@@ -373,13 +382,17 @@ fn inventory_window_inset_over_sidebar() {
     assert!(contains(&rows, "L ARM"), "sidebar stays drawn around the window");
 }
 
-/// Lane P4 (data: P1). CDDA crafting has category tabs and a
-/// per-recipe detail pane (map C1/C3).
+/// Lane P4 (data: P1) — LANDED. CDDA crafting has category
+/// tabs and a per-recipe detail pane (map C1/C3). CDDA opens
+/// on the wildcard tab's FAVORITE subtab (empty until the
+/// player favourites something); Tab cycles the category to
+/// WEAPON, whose CSC_ALL list + detail pane are asserted.
 #[test]
-#[ignore = "lane P4: crafting tabs + recipe detail pane"]
 fn crafting_tabs_and_detail_pane() {
     let (mut world, reg) = build_lab(None);
-    let rows = drive(&mut world, &reg, "&");
+    drive(&mut world, &reg, "&");
+    world.apply_input(&reg, &tab_input());
+    let rows = world.ui_grid().row_strings();
     assert!(contains(&rows, "WEAPON"), "C1 category tab");
     assert!(contains(&rows, "Primary skill:"), "C3 detail field");
     assert!(contains(&rows, "Time to complete:"), "C3 detail field");

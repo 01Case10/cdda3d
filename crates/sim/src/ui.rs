@@ -64,7 +64,8 @@ use ui_share::synthetic::synthetic_terrain_rect;
 use ui_share::TerrainRect;
 
 pub use ui_share::input::{
-    KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_LEFT, KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_RIGHT, KEY_UP,
+    KEY_BACKSPACE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_LEFT, KEY_PAGE_DOWN,
+    KEY_PAGE_UP, KEY_RIGHT, KEY_TAB, KEY_UP,
 };
 
 /// The bundled font file's bytes (see module docs for the
@@ -93,18 +94,460 @@ pub const COL_CLEAR: [u8; 4] = [0, 0, 0, 0];
 pub const COL_GREEN: [u8; 4] = [120, 220, 120, 255];
 pub const COL_RED: [u8; 4] = [230, 110, 110, 255];
 
-/// Crafting screen contents: a fixed recipe list (the screen
-/// opens and navigates; crafting itself is a §3.2 non-goal).
-pub const RECIPES: &[&str] = &[
-    "bandage",
-    "torch",
-    "pointy stick",
-    "makeshift knife",
-    "rag",
-    "wooden spear",
-    "fire drill",
-    "sewing kit (improvised)",
-];
+/// Crafting geometry (Parity P4), mirroring CDDA 0.I-1's
+/// `crafting_gui.cpp` at the sim's grid: tab boxes on rows
+/// 0..2 over a main window whose top border is row 2, the
+/// subtab row at row 3, the head-info row (filter echo /
+/// can-craft indicator) at row 4, list + detail from row 5.
+/// The detail text starts at column 32 — CDDA's
+/// `xpos = 1 + 1 + max_recipe_name_width(27) + 3`.
+pub const CRAFT_DETAIL_COL: usize = 32;
+/// First list/detail row of the crafting screen.
+pub const CRAFT_LIST_TOP: usize = 5;
+/// CDDA's list name field width (`max_recipe_name_width`).
+pub const CRAFT_NAME_W: usize = 27;
+
+/// One recipe in display-ready form (Parity P4): everything
+/// `render_crafting` prints, resolved from the registry once
+/// (item names/descriptions looked up at index build, never
+/// per frame). Built by [`CraftingIndex::build`].
+#[derive(Debug, Clone)]
+pub struct CraftRecipe {
+    /// Recipe id (result + suffix/variant, importer-assigned).
+    pub id: String,
+    /// Result item id.
+    pub result: String,
+    /// Result item display name.
+    pub result_name: String,
+    /// Result item prose description ("" when the def has
+    /// none).
+    pub description: String,
+    pub skill_used: Option<String>,
+    pub difficulty: Option<i32>,
+    pub time_seconds: Option<i64>,
+    /// Component groups: alternatives of (item id, name,
+    /// count).
+    pub components: Vec<Vec<(String, String, i64)>>,
+    /// Tool groups: alternatives of (item id, name, count);
+    /// count -1 = the tool itself, count > 0 = charges.
+    pub tools: Vec<Vec<(String, String, i64)>>,
+    /// (quality id, display name, required level).
+    pub qualities: Vec<(String, String, i32)>,
+    pub flags: Vec<String>,
+    /// Nested recipes (CSC_*_NESTED): CDDA prints no craft
+    /// time for them.
+    pub nested: bool,
+    // Result item-info fields (the "Recipe Result" block).
+    pub materials: Vec<String>,
+    pub price_cents: Option<i64>,
+    pub volume_ml: Option<u64>,
+    pub weight_g: Option<u64>,
+    pub length_mm: Option<u64>,
+    /// Result item category display name (item-category
+    /// table), if the item carries a category.
+    pub item_category: Option<String>,
+}
+
+/// One crafting category tab: id, tab label, and its
+/// subcategory tabs (ids + labels) in the game's order.
+#[derive(Debug, Clone)]
+pub struct CraftTab {
+    pub id: String,
+    pub label: String,
+    pub subs: Vec<(String, String)>,
+}
+
+/// The crafting screen's static data (Parity P4): the full
+/// P1 recipe corpus organised the way CDDA's crafting GUI
+/// organises it — category tabs from the recipe-category
+/// table (the game's order), subcategory tabs from each
+/// category's declared list, and per-(tab, subtab) recipe
+/// lists. Built ONCE from the registry (the world installs
+/// it into the Ui lazily at first publish) so opening or
+/// rendering the screen never rescans the corpus: per frame
+/// the renderer touches only the current list's visible
+/// window plus the selected recipe's detail.
+///
+/// List order is CDDA's static tiers (crafting_gui.cpp's
+/// stable sort minus its live-availability tier, which the
+/// Ui applies as a cached re-sort — see
+/// `Ui::craft_ensure_list`): difficulty descending, result
+/// name ascending, craft time descending, recipe id.
+#[derive(Debug)]
+pub struct CraftingIndex {
+    pub tabs: Vec<CraftTab>,
+    /// `lists[tab][sub]` = recipe indices into `recipes`,
+    /// statically sorted. The CC_* tab's FAVORITE subtab list
+    /// is empty here — favourites are session state and the
+    /// Ui composes that list dynamically.
+    pub lists: Vec<Vec<Vec<usize>>>,
+    /// Every recipe index, statically sorted (the filtered
+    /// list's base order).
+    pub all: Vec<usize>,
+    pub recipes: Vec<CraftRecipe>,
+}
+
+/// Category tab label: `CC_WEAPON` -> "WEAPON", the wildcard
+/// category `CC_*` -> "*".
+fn craft_cat_label(id: &str) -> String {
+    id.strip_prefix("CC_").unwrap_or(id).to_string()
+}
+
+/// Subcategory tab label: `CSC_ALL` -> "ALL",
+/// `CSC_WEAPON_BASHING` -> "BASHING", `CSC_*_FAVORITE` ->
+/// "FAVORITE" (strip `CSC_`, then the category's own label
+/// prefix).
+fn craft_sub_label(cat_id: &str, sub_id: &str) -> String {
+    if sub_id == "CSC_ALL" {
+        return "ALL".to_string();
+    }
+    let body = sub_id.strip_prefix("CSC_").unwrap_or(sub_id);
+    let prefix = format!("{}_", craft_cat_label(cat_id));
+    body.strip_prefix(&prefix).unwrap_or(body).to_string()
+}
+
+impl CraftingIndex {
+    /// Build the index from the registry's recipe store.
+    /// Costs one pass over the corpus plus per-list sorts;
+    /// called once per world (lazily, at first publish).
+    pub fn build(reg: &crate::defs::DefRegistry) -> CraftingIndex {
+        use crate::defs::Kind;
+        let item_name = |id: &str| -> String {
+            match reg.def_by_string(Kind::Item, id) {
+                Some(d) if !d.name.is_empty() => d.name.clone(),
+                _ => id.to_string(),
+            }
+        };
+        let mut recipes: Vec<CraftRecipe> = Vec::with_capacity(reg.recipe_count());
+        // Corpus position per recipe (for list assembly).
+        let mut by_cat_sub: HashMap<(String, String), Vec<usize>> = HashMap::new();
+        for r in reg.recipes() {
+            let idx = recipes.len();
+            let result_def = reg.def_by_string(Kind::Item, &r.result);
+            let (materials, price_cents, volume_ml, weight_g, length_mm, item_category) =
+                match result_def.and_then(|d| d.item.as_ref()) {
+                    Some(info) => (
+                        info.materials.clone(),
+                        info.price_cents,
+                        info.volume_ml,
+                        info.weight_g,
+                        info.length_mm,
+                        info.category
+                            .as_deref()
+                            .and_then(|c| reg.item_category_name(c))
+                            .map(str::to_string),
+                    ),
+                    None => (Vec::new(), None, None, None, None, None),
+                };
+            let map_groups = |groups: &Vec<Vec<(String, i64)>>| -> Vec<Vec<(String, String, i64)>> {
+                groups
+                    .iter()
+                    .map(|g| {
+                        g.iter()
+                            .map(|(id, n)| (id.clone(), item_name(id), *n))
+                            .collect()
+                    })
+                    .collect()
+            };
+            recipes.push(CraftRecipe {
+                id: r.id.clone(),
+                result: r.result.clone(),
+                result_name: item_name(&r.result),
+                description: result_def
+                    .and_then(|d| d.description.clone())
+                    .unwrap_or_default(),
+                skill_used: r.skill_used.clone(),
+                difficulty: r.difficulty,
+                time_seconds: r.time_seconds,
+                components: map_groups(&r.components),
+                tools: map_groups(&r.tools),
+                qualities: r
+                    .qualities
+                    .iter()
+                    .map(|(q, lvl)| {
+                        (
+                            q.clone(),
+                            reg.quality_name(q).unwrap_or(q.as_str()).to_string(),
+                            *lvl,
+                        )
+                    })
+                    .collect(),
+                flags: r.flags.clone(),
+                nested: r.subcategory.as_deref() == Some("CSC_*_NESTED"),
+                materials,
+                price_cents,
+                volume_ml,
+                weight_g,
+                length_mm,
+                item_category,
+            });
+            if let (Some(cat), Some(sub)) = (&r.category, &r.subcategory) {
+                by_cat_sub
+                    .entry((cat.clone(), sub.clone()))
+                    .or_default()
+                    .push(idx);
+            }
+        }
+        // Static list order (see the type docs).
+        let sort_key = |i: &usize| {
+            let r = &recipes[*i];
+            (
+                std::cmp::Reverse(r.difficulty.unwrap_or(0)),
+                r.result_name.to_lowercase(),
+                std::cmp::Reverse(r.time_seconds.unwrap_or(0)),
+                r.id.clone(),
+            )
+        };
+        let mut all: Vec<usize> = (0..recipes.len()).collect();
+        all.sort_by_key(&sort_key);
+        // Tab organisation: the recipe-category table when
+        // the defs carry it (P4 importer section); otherwise
+        // derive tabs/subtabs from the corpus in first-seen
+        // order (CSC_ALL first) so an older defs.json still
+        // produces a working screen.
+        let mut tabs: Vec<CraftTab> = Vec::new();
+        if !reg.recipe_categories().is_empty() {
+            for c in reg.recipe_categories() {
+                tabs.push(CraftTab {
+                    id: c.id.clone(),
+                    label: craft_cat_label(&c.id),
+                    subs: c
+                        .subcategories
+                        .iter()
+                        .map(|s| (s.clone(), craft_sub_label(&c.id, s)))
+                        .collect(),
+                });
+            }
+        } else {
+            let mut seen: Vec<String> = Vec::new();
+            for r in reg.recipes() {
+                if let Some(cat) = &r.category {
+                    if !seen.contains(cat) {
+                        seen.push(cat.clone());
+                    }
+                }
+            }
+            for cat in seen {
+                let mut subs: Vec<(String, String)> = vec![(
+                    "CSC_ALL".to_string(),
+                    "ALL".to_string(),
+                )];
+                for r in reg.recipes() {
+                    if r.category.as_deref() == Some(cat.as_str()) {
+                        if let Some(sub) = &r.subcategory {
+                            if !subs.iter().any(|(s, _)| s == sub) {
+                                subs.push((sub.clone(), craft_sub_label(&cat, sub)));
+                            }
+                        }
+                    }
+                }
+                tabs.push(CraftTab { label: craft_cat_label(&cat), id: cat, subs });
+            }
+        }
+        let mut lists: Vec<Vec<Vec<usize>>> = Vec::with_capacity(tabs.len());
+        for tab in &tabs {
+            let mut sub_lists: Vec<Vec<usize>> = Vec::with_capacity(tab.subs.len());
+            for (sub_id, _) in &tab.subs {
+                let mut members: Vec<usize> = if sub_id == "CSC_ALL" {
+                    // Every recipe of the category, any
+                    // subcategory.
+                    reg.recipes()
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, r)| r.category.as_deref() == Some(tab.id.as_str()))
+                        .map(|(i, _)| i)
+                        .collect()
+                } else {
+                    by_cat_sub
+                        .get(&(tab.id.clone(), sub_id.clone()))
+                        .cloned()
+                        .unwrap_or_default()
+                };
+                members.sort_by_key(&sort_key);
+                sub_lists.push(members);
+            }
+            lists.push(sub_lists);
+        }
+        CraftingIndex { tabs, lists, all, recipes }
+    }
+}
+
+/// Visible list/detail rows of the crafting screen: rows
+/// `CRAFT_LIST_TOP` up to the footer (which sits at
+/// rows-3 / rows-2 inside the window).
+fn craft_content_rows(layout: &Layout) -> usize {
+    layout
+        .rows
+        .saturating_sub(3)
+        .saturating_sub(CRAFT_LIST_TOP)
+        .max(1)
+}
+
+/// Trim a recipe name to the list field width (CDDA clips
+/// the name column at `max_recipe_name_width`).
+fn craft_trim_name(name: &str) -> String {
+    if name.chars().count() <= CRAFT_NAME_W {
+        return name.to_string();
+    }
+    let mut s: String = name.chars().take(CRAFT_NAME_W - 1).collect();
+    s.push('…');
+    s
+}
+
+/// Component / tool satisfaction of one recipe against the
+/// view's crafting inventory (Parity P4). Components: a
+/// group is satisfied when ANY alternative is on hand in
+/// the required count. Tools: satisfied by PRESENCE (any
+/// alternative on hand) — the sim has no charge model, so
+/// charge counts are displayed but not enforced (named
+/// simplification). Qualities: the best available level
+/// must meet the requirement.
+fn craft_availability(r: &CraftRecipe, view: &UiView) -> (bool, bool) {
+    let have = |id: &str| view.craft_have.get(id).copied().unwrap_or(0) as i64;
+    let comps_ok = r
+        .components
+        .iter()
+        .all(|g| g.iter().any(|(id, _, n)| have(id) >= (*n).max(1)));
+    let tools_ok = r
+        .tools
+        .iter()
+        .all(|g| g.iter().any(|(id, _, _)| have(id) >= 1))
+        && r
+            .qualities
+            .iter()
+            .all(|(q, _, lvl)| view.craft_qualities.get(q).copied().unwrap_or(0) >= *lvl);
+    (comps_ok, tools_ok)
+}
+
+/// Whether the recipe can be crafted from what's on hand
+/// (both halves of `craft_availability`).
+fn craft_can_craft(r: &CraftRecipe, view: &UiView) -> bool {
+    let (c, t) = craft_availability(r, view);
+    c && t
+}
+
+/// The head-row availability verdict for the selected
+/// recipe: CDDA's can-craft indicator, as text. Darkness
+/// wins over missing parts (CDDA checks light first).
+fn craft_verdict(r: &CraftRecipe, view: &UiView) -> (&'static str, [u8; 4]) {
+    if view.craft_too_dark {
+        return ("too dark to craft", COL_RED);
+    }
+    match craft_availability(r, view) {
+        (true, true) => ("craftable", COL_GREEN),
+        (false, false) => ("missing components and tools", COL_RED),
+        (false, true) => ("missing components", COL_RED),
+        (true, false) => ("missing tools", COL_RED),
+    }
+}
+
+/// FNV-1a fingerprint of the view's crafting inventory
+/// (have-counts + quality levels + darkness) — the
+/// inventory half of the `craft_ensure_list` cache key.
+fn craft_view_fp(view: &UiView) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    let mix = |h: &mut u64, v: u64| {
+        *h = (*h ^ v).wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    let mut ids: Vec<&String> = view.craft_have.keys().collect();
+    ids.sort();
+    for id in ids {
+        for b in id.bytes() {
+            mix(&mut h, b as u64);
+        }
+        mix(&mut h, view.craft_have[id] as u64);
+    }
+    let mut qids: Vec<&String> = view.craft_qualities.keys().collect();
+    qids.sort();
+    for id in qids {
+        for b in id.bytes() {
+            mix(&mut h, b as u64);
+        }
+        mix(&mut h, view.craft_qualities[id] as u64);
+    }
+    mix(&mut h, view.craft_too_dark as u64);
+    h
+}
+
+/// Word-wrap `text` into detail-pane lines of at most
+/// `width` cells; continuation lines are indented two
+/// spaces (the sections' `>` items keep their shape).
+fn craft_wrap(
+    out: &mut Vec<(String, [u8; 4], bool)>,
+    text: &str,
+    width: usize,
+    fg: [u8; 4],
+    bold: bool,
+) {
+    let width = width.max(4);
+    let mut cur = String::new();
+    for word in text.split_whitespace() {
+        let wlen = word.chars().count();
+        if cur.is_empty() {
+            // A single over-wide word is hard-clipped.
+            if wlen > width {
+                let clipped: String = word.chars().take(width).collect();
+                out.push((clipped, fg, bold));
+            } else {
+                cur = word.to_string();
+            }
+        } else if cur.chars().count() + 1 + wlen <= width {
+            cur.push(' ');
+            cur.push_str(word);
+        } else {
+            out.push((std::mem::take(&mut cur), fg, bold));
+            cur = format!("  {word}");
+            if cur.chars().count() > width {
+                let clipped: String = cur.chars().take(width).collect();
+                out.push((clipped, fg, bold));
+                cur = String::new();
+            }
+        }
+    }
+    if !cur.is_empty() || text.is_empty() {
+        out.push((cur, fg, bold));
+    }
+}
+
+/// CDDA-style duration text: "8 minutes", "1 hour",
+/// "1 hour 30 minutes", "45 seconds".
+fn fmt_craft_duration(secs: i64) -> String {
+    let secs = secs.max(0);
+    let (h, m, s) = (secs / 3600, (secs % 3600) / 60, secs % 60);
+    let mut parts: Vec<String> = Vec::new();
+    if h > 0 {
+        parts.push(format!("{h} hour{}", if h == 1 { "" } else { "s" }));
+    }
+    if m > 0 {
+        parts.push(format!("{m} minute{}", if m == 1 { "" } else { "s" }));
+    }
+    if s > 0 || parts.is_empty() {
+        parts.push(format!("{s} second{}", if s == 1 { "" } else { "s" }));
+    }
+    parts.join(" ")
+}
+
+/// Trim a 2-decimal rendering ("0.25", "8.00" -> "8").
+fn fmt_trim2(v: f64) -> String {
+    let s = format!("{v:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// Item volume the way CDDA's item info prints it (litres).
+fn fmt_craft_volume(ml: u64) -> String {
+    format!("{} L", fmt_trim2(ml as f64 / 1000.0))
+}
+
+/// Item weight in pounds (the sim's grid is CDDA's US
+/// locale: the 0.I-1 captures show "0.13 lbs").
+fn fmt_craft_weight(g: u64) -> String {
+    format!("{} lbs", fmt_trim2(g as f64 / 453.59237))
+}
+
+/// Item length in whole inches (captures: "Length: 2 in.").
+fn fmt_craft_length(mm: u64) -> String {
+    format!("{} in.", (mm as f64 / 25.4).round() as i64)
+}
 
 /// Main-menu entries (display-only in the sim).
 pub const MENU_ENTRIES: &[&str] = &["New Game", "Load Game", "Options", "Help", "Quit"];
@@ -519,6 +962,22 @@ pub struct UiView {
     /// Examine tile description lines (world-built for the
     /// examined tile; only read in the Examine state).
     pub examine_lines: Vec<String>,
+    /// Parity P4: crafting availability inputs, filled by
+    /// the world only while the Crafting state is up (empty
+    /// otherwise). `craft_have` counts item stacks by item
+    /// string id over the player's carried items plus ground
+    /// piles within the crafting radius (CDDA's
+    /// `PICKUP_RANGE` = 6, square, same level — the ground
+    /// model is the sim's per-tile top stack; see
+    /// `World::ui_view`).
+    pub craft_have: HashMap<String, u32>,
+    /// Parity P4: best available level per tool quality id,
+    /// over the same carried+nearby set as `craft_have`.
+    pub craft_qualities: HashMap<String, i32>,
+    /// Parity P4: the player stands on a BLANK-lit tile —
+    /// CDDA's "too dark to craft" input (its crafting light
+    /// check reads the player's own tile).
+    pub craft_too_dark: bool,
 }
 
 /// Layout numbers shared by the renderer and the click
@@ -587,6 +1046,36 @@ pub struct Ui {
     /// pos), chosen by the direction prompt in rules.rs.
     examine_pos: [i32; 3],
     pixels: Vec<u8>,
+    // -- Parity P4 crafting state -------------------------------
+    /// The static crafting index (installed by the world at
+    /// first publish; `None` until then — the crafting screen
+    /// renders its empty state without it).
+    craft_index: Option<std::sync::Arc<CraftingIndex>>,
+    /// Selected category tab / subcategory tab indices.
+    craft_tab: usize,
+    craft_sub: usize,
+    /// The committed text filter ("" = none). While a filter
+    /// is active the list is CDDA's FILTERED list: every
+    /// recipe whose result name or id contains it, across
+    /// all categories.
+    craft_filter: String,
+    /// The filter edit buffer while filter entry is active
+    /// (`f` or `/`); the list filters live on this buffer.
+    craft_edit: Option<String>,
+    /// Session favourites (recipe ids), toggled with `*`.
+    /// UI-side only — no persistence beyond the session
+    /// (CDDA persists them in its save; the sim has no save).
+    craft_favorites: std::collections::HashSet<String>,
+    /// Detail-pane scroll offset (lines).
+    craft_detail_scroll: usize,
+    /// List window top (first visible recipe row index).
+    craft_list_top: usize,
+    /// The current list, availability-sorted, with the key it
+    /// was built for: (tab, sub, effective filter, favourites
+    /// fingerprint, inventory fingerprint). Rebuilt only
+    /// when the key changes, so rendering never rescans the
+    /// corpus (see `craft_ensure_list`).
+    craft_cache: Option<((usize, usize, String, u64, u64), Vec<usize>)>,
 }
 
 impl std::fmt::Debug for Ui {
@@ -629,6 +1118,15 @@ impl Ui {
             scroll_up: 0,
             examine_pos: [0, 0, 0],
             pixels: Vec::new(),
+            craft_index: None,
+            craft_tab: 0,
+            craft_sub: 0,
+            craft_filter: String::new(),
+            craft_edit: None,
+            craft_favorites: std::collections::HashSet::new(),
+            craft_detail_scroll: 0,
+            craft_list_top: 0,
+            craft_cache: None,
         }
     }
 
@@ -675,6 +1173,10 @@ impl Ui {
         self.cursor = 0;
         self.marked.clear();
         self.scroll_up = 0;
+        // A half-typed crafting filter never survives a
+        // screen change (the committed filter does — CDDA
+        // keeps it for the session).
+        self.craft_edit = None;
         if state == UiState::LookAround {
             self.look_cursor = player_pos.unwrap_or([0, 0, 0]);
         }
@@ -751,10 +1253,22 @@ impl Ui {
         self.open(state, player_pos);
     }
 
+    /// Install the P4 crafting index (the world builds it
+    /// from the registry once, at first publish).
+    pub fn set_crafting_index(&mut self, index: std::sync::Arc<CraftingIndex>) {
+        self.craft_index = Some(index);
+        self.craft_cache = None;
+    }
+
+    /// Whether the crafting index is installed yet.
+    pub fn has_crafting_index(&self) -> bool {
+        self.craft_index.is_some()
+    }
+
     fn list_len(&self, view: &UiView) -> usize {
         match self.state {
             UiState::Inventory => view.carried.len(),
-            UiState::Crafting => RECIPES.len(),
+            UiState::Crafting => self.craft_list_len(),
             UiState::MainMenu => MENU_ENTRIES.len(),
             UiState::Pickup => view.ground_items.len(),
             UiState::Drop | UiState::DropAdjacent => view.carried.len(),
@@ -798,6 +1312,12 @@ impl Ui {
         // a list cursor) — Lane M1's scrollable-text path.
         if self.state == UiState::MessageLog {
             return self.apply_log_key(key_code, view);
+        }
+        // Crafting has its own key set too (Parity P4: tabs,
+        // subtabs, filter entry, favourites — CDDA's CRAFTING
+        // keybindings context), handled wholesale below.
+        if self.state == UiState::Crafting {
+            return self.apply_craft_key(key_code, view);
         }
         let len = self.list_len(view);
         match key_code {
@@ -987,11 +1507,11 @@ impl Ui {
     /// - Inventory (`render_inventory`): rows start at
     ///   `list_top_row`; the selection highlight spans the
     ///   panel interior, up to the full-frame border column.
-    /// - Crafting (`render_crafting`): rows start at
-    ///   `list_top_row + 1` (the left pane's border row comes
-    ///   first); the list lives in the LEFT pane only — a
-    ///   click on the right detail pane at a row's height
-    ///   selects nothing.
+    /// - Crafting (`render_crafting`, Parity P4): dispatched
+    ///   to `apply_craft_click` — category tab boxes (label
+    ///   row 1), the subtab row (row 3), and list rows from
+    ///   `CRAFT_LIST_TOP` in the columns left of the detail
+    ///   pane; a click on the detail pane selects nothing.
     /// - MainMenu (`render_menu`): entries start at
     ///   `menu_box` + (2, 4) and end at the box's right border.
     /// - Pickup / Drop / DropAdjacent (`render_selector`,
@@ -1005,6 +1525,13 @@ impl Ui {
     /// the menus have no activation semantics, so a click
     /// never confirms anything.
     pub fn apply_click(&mut self, x: i32, y: i32, view: &UiView) -> bool {
+        // Crafting (Parity P4) has tab/subtab/list geometry
+        // of its own, and its tabs must answer even when the
+        // current list is empty (e.g. the FAVORITE tab) — so
+        // it is dispatched before the empty-list early-out.
+        if self.state == UiState::Crafting {
+            return self.apply_craft_click(x, y, view);
+        }
         let len = self.list_len(view);
         if len == 0 {
             return false;
@@ -1016,14 +1543,6 @@ impl Ui {
                 let (bx, by, bw, _) = menu_box(&layout);
                 (by + 4, bx + 2, bx + bw - 1)
             }
-            UiState::Crafting => (
-                layout.list_top_row + 1,
-                layout.list_left_col,
-                // The left pane's border sits at column
-                // `cols / 3`; its interior ends one column
-                // before it.
-                (layout.cols / 3).saturating_sub(1).max(layout.list_left_col + 1),
-            ),
             _ => (
                 layout.list_top_row,
                 layout.list_left_col,
@@ -1045,8 +1564,11 @@ impl Ui {
     }
 
     /// Wheel scroll while in UiInput: move the list cursor by
-    /// the wheel delta (lines).
-    pub fn apply_wheel(&mut self, delta: i32, view: &UiView) -> bool {
+    /// the wheel delta (lines). `x`/`y` are the pointer's UI
+    /// pixels (Parity P4: the crafting screen routes the
+    /// wheel by pane — over the detail pane it scrolls the
+    /// detail text, elsewhere the list cursor).
+    pub fn apply_wheel(&mut self, x: i32, y: i32, delta: i32, view: &UiView) -> bool {
         if delta == 0 {
             return false;
         }
@@ -1056,6 +1578,26 @@ impl Ui {
         // newest lines, i.e. scroll_up decreases.
         if self.state == UiState::MessageLog {
             return self.scroll_log(view, -delta);
+        }
+        // Crafting (Parity P4): wheel over the detail pane
+        // scrolls the detail text; over the list it moves
+        // the cursor, like the other list states.
+        if self.state == UiState::Crafting {
+            let layout = self.layout();
+            let over_detail =
+                x >= (CRAFT_DETAIL_COL * layout.cell_w as usize) as i32 && y >= 0;
+            if over_detail {
+                return self.craft_scroll_detail(delta, view);
+            }
+            let len = self.craft_ensure_list(view).len();
+            if len == 0 {
+                return false;
+            }
+            let moved = self.move_cursor(delta, len);
+            if moved {
+                self.craft_detail_scroll = 0;
+            }
+            return moved;
         }
         // Examine is a read-only panel with no list and no
         // scroll model (its lines fit the sidebar panel);
@@ -1323,39 +1865,806 @@ impl Ui {
         }
     }
 
-    fn render_crafting(&mut self, _view: &UiView, layout: &Layout) {
-        self.panel_frame(layout, "Crafting");
-        let g = &mut self.grid;
-        let split = layout.cols / 3;
-        // Left pane: recipe list (synthetic: left third panel).
-        if split >= 4 && layout.rows >= 4 {
-            g.border(0, 2, split, layout.rows - 3, COL_FG, COL_BG);
+    /// Crafting (Parity P4): the real recipe corpus behind
+    /// CDDA's tab organisation, with its detail pane. Layout
+    /// mirrors crafting_gui.cpp (see the `CRAFT_*` consts):
+    /// category tab boxes over a full-frame window, subtab
+    /// row, head-info row (filter echo left, the selected
+    /// recipe's availability verdict right — the spot of
+    /// CDDA's can-craft indicator), then list (left, name
+    /// field 27 wide) + detail (from column 32). There is no
+    /// "Crafting" panel title — CDDA's screen has none (the
+    /// tab boxes are its header). DISPLAY ONLY per D2=A:
+    /// selecting a recipe never crafts (plan §3.2 non-goal);
+    /// the footer says so, and the fields the sim cannot
+    /// support (skill levels, failure chances) are absent
+    /// rather than faked.
+    fn render_crafting(&mut self, view: &UiView, layout: &Layout) {
+        // Resolve everything the drawing needs into owned
+        // values first (the grid borrow below is exclusive).
+        let list = self.craft_ensure_list(view).to_vec();
+        let len = list.len();
+        let page = craft_content_rows(layout);
+        if self.cursor < self.craft_list_top {
+            self.craft_list_top = self.cursor;
         }
-        let top = layout.list_top_row + 1;
-        for (i, name) in RECIPES.iter().enumerate() {
-            let y = top + i;
-            if y + 1 >= layout.rows {
+        if self.cursor >= self.craft_list_top + page {
+            self.craft_list_top = self.cursor + 1 - page;
+        }
+        let max_top = len.saturating_sub(page);
+        if self.craft_list_top > max_top {
+            self.craft_list_top = max_top;
+        }
+        let top = self.craft_list_top;
+        let selected = list.get(self.cursor).copied();
+        let tab_spans = self.craft_tab_spans(layout);
+        let sub_spans = self.craft_sub_spans(layout);
+        let detail_w = layout.cols.saturating_sub(CRAFT_DETAIL_COL + 1).max(8);
+        let (rows_data, detail_lines, verdict) = match (&self.craft_index, selected) {
+            (Some(index), Some(_)) => {
+                let rows_data: Vec<(String, bool)> = list[top..]
+                    .iter()
+                    .take(page)
+                    .map(|&ri| {
+                        let r = &index.recipes[ri];
+                        (craft_trim_name(&r.result_name), craft_can_craft(r, view))
+                    })
+                    .collect();
+                let detail = selected.map(|ri| self.craft_detail_lines(ri, view, detail_w));
+                let verdict = selected.map(|ri| craft_verdict(&index.recipes[ri], view));
+                (rows_data, detail, verdict)
+            }
+            _ => (Vec::new(), None, None),
+        };
+        let detail_len = detail_lines.as_ref().map_or(0, |d| d.len());
+        let max_scroll = detail_len.saturating_sub(page);
+        if self.craft_detail_scroll > max_scroll {
+            self.craft_detail_scroll = max_scroll;
+        }
+        let dscroll = self.craft_detail_scroll;
+        let editing = self.craft_edit.clone();
+        let filter = self.craft_filter.clone();
+        let is_fav_tab = self.craft_is_favorite_tab();
+        let has_index = self.craft_index.is_some();
+
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.cols >= 4 && layout.rows >= 8 {
+            g.border(0, 2, layout.cols, layout.rows - 2, COL_FG, COL_BG);
+        }
+        // Category tab boxes (rows 0..2), drawn over the
+        // window's top border like CDDA's tab boxes.
+        if let Some(index) = &self.craft_index {
+            for (ti, x0, x1) in &tab_spans {
+                let w = x1 - x0;
+                if w >= 2 {
+                    g.border(*x0, 0, w, 3, COL_FG, COL_BG);
+                }
+                let label = &index.tabs[*ti].label;
+                if *ti == self.craft_tab {
+                    g.fill_bg(x0 + 1, 1, w.saturating_sub(2), 1, COL_HILITE_BG);
+                    g.text_bold(x0 + 1, 1, label, COL_ACCENT, COL_HILITE_BG);
+                } else {
+                    g.text(x0 + 1, 1, label, COL_FG, COL_BG);
+                }
+            }
+            // Subtab row (row 3): the selected subtab is
+            // bracketed < LABEL > (CDDA draws prev/next
+            // brackets at the row's ends; the bracket pair
+            // here marks the selection).
+            for (si, x0, _) in &sub_spans {
+                let label = &index.tabs[self.craft_tab.min(index.tabs.len() - 1)].subs[*si].1;
+                if *si == self.craft_sub {
+                    let w = label.chars().count() + 4;
+                    g.fill_bg(*x0, 3, w, 1, COL_HILITE_BG);
+                    g.text_bold(*x0, 3, &format!("< {label} >"), COL_ACCENT, COL_HILITE_BG);
+                } else {
+                    g.text(x0 + 1, 3, label, COL_FG, COL_BG);
+                }
+            }
+        }
+        // Head-info row (row 4): filter echo left, verdict
+        // right.
+        if let Some(buf) = &editing {
+            g.text(2, 4, &format!("Filter: {buf}_"), COL_ACCENT, COL_BG);
+        } else if !filter.is_empty() {
+            g.text(
+                2,
+                4,
+                &format!("Filter: \"{filter}\" — {len} recipes"),
+                COL_DIM,
+                COL_BG,
+            );
+        }
+        if let Some((text, col)) = verdict {
+            let x = layout.cols.saturating_sub(2 + text.chars().count());
+            g.text(x, 4, text, col, COL_BG);
+        }
+        // Recipe list.
+        if len == 0 {
+            let msg = if !has_index {
+                "(recipe data not loaded)"
+            } else if editing.is_some() || !filter.is_empty() {
+                "no recipes match the filter"
+            } else if is_fav_tab {
+                "no favourite recipes — * marks the selected recipe"
+            } else {
+                "(no recipes)"
+            };
+            g.text(2, CRAFT_LIST_TOP, msg, COL_DIM, COL_BG);
+        }
+        for (vi, (name, can)) in rows_data.iter().enumerate() {
+            let y = CRAFT_LIST_TOP + vi;
+            let i = top + vi;
+            let is_sel = i == self.cursor;
+            if is_sel {
+                g.fill_bg(1, y, CRAFT_DETAIL_COL - 2, 1, COL_HILITE_BG);
+            }
+            let fg = if is_sel {
+                COL_ACCENT
+            } else if *can {
+                COL_FG
+            } else {
+                COL_DIM
+            };
+            let bg = if is_sel { COL_HILITE_BG } else { COL_BG };
+            g.text(2, y, name, fg, bg);
+        }
+        // Detail pane (scrollable; the wheel routes here).
+        if let Some(lines) = &detail_lines {
+            for (vi, (text, fg, bold)) in
+                lines.iter().skip(dscroll).take(page).enumerate()
+            {
+                let y = CRAFT_LIST_TOP + vi;
+                if *bold {
+                    g.text_bold(CRAFT_DETAIL_COL, y, text, *fg, COL_BG);
+                } else {
+                    g.text(CRAFT_DETAIL_COL, y, text, *fg, COL_BG);
+                }
+            }
+            if dscroll > 0 {
+                g.put(layout.cols - 2, CRAFT_LIST_TOP, '↑', COL_DIM, COL_BG);
+            }
+            if dscroll + page < detail_len {
+                g.put(
+                    layout.cols - 2,
+                    CRAFT_LIST_TOP + page - 1,
+                    '↓',
+                    COL_DIM,
+                    COL_BG,
+                );
+            }
+        }
+        // Footer: the working keys, then the honesty line.
+        if layout.rows >= 6 {
+            let keys = if editing.is_some() {
+                "Enter: apply filter    Esc: cancel"
+            } else {
+                "f: filter  r: reset filter  *: favourite  Tab: category  Left/Right: subcategory  j/k: select"
+            };
+            g.text(2, layout.rows - 3, keys, COL_DIM, COL_BG);
+            g.text(
+                2,
+                layout.rows - 2,
+                "Display only: selecting a recipe does not craft it (plan §3.2). Skills and failure chances are not simulated.",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Crafting machinery (Parity P4)
+    // -----------------------------------------------------------------
+
+    /// The filter string the list currently obeys: the edit
+    /// buffer while filter entry is active (CDDA filters
+    /// live while typing), else the committed filter.
+    fn craft_effective_filter(&self) -> String {
+        self.craft_edit.clone().unwrap_or_else(|| self.craft_filter.clone())
+    }
+
+    /// Whether the current tab/subtab is the wildcard
+    /// category's FAVORITE subtab (its list is composed from
+    /// the session favourites, not the static index).
+    fn craft_is_favorite_tab(&self) -> bool {
+        let Some(index) = &self.craft_index else { return false };
+        let Some(tab) = index.tabs.get(self.craft_tab) else { return false };
+        tab.id == "CC_*"
+            && tab
+                .subs
+                .get(self.craft_sub)
+                .map(|(id, _)| id == "CSC_*_FAVORITE")
+                .unwrap_or(false)
+    }
+
+    /// The current list BEFORE the availability tier: the
+    /// static (tab, subtab) list, the favourites list, or —
+    /// while a filter is active — every recipe whose result
+    /// name or id contains the filter (CDDA's FILTERED list
+    /// spans all categories).
+    fn craft_base_list(&self) -> Vec<usize> {
+        let Some(index) = &self.craft_index else { return Vec::new() };
+        let filter = self.craft_effective_filter();
+        if !filter.is_empty() {
+            let needle = filter.to_lowercase();
+            return index
+                .all
+                .iter()
+                .copied()
+                .filter(|&ri| {
+                    let r = &index.recipes[ri];
+                    r.result_name.to_lowercase().contains(&needle)
+                        || r.id.to_lowercase().contains(&needle)
+                })
+                .collect();
+        }
+        if self.craft_is_favorite_tab() {
+            return index
+                .all
+                .iter()
+                .copied()
+                .filter(|&ri| self.craft_favorites.contains(&index.recipes[ri].id))
+                .collect();
+        }
+        index
+            .lists
+            .get(self.craft_tab)
+            .and_then(|subs| subs.get(self.craft_sub))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Current crafting list length (see `craft_base_list`;
+    /// the availability tier never changes the length).
+    fn craft_list_len(&self) -> usize {
+        self.craft_base_list().len()
+    }
+
+    /// FNV-1a fingerprint of the session favourites.
+    fn craft_fav_fp(&self) -> u64 {
+        let mut ids: Vec<&String> = self.craft_favorites.iter().collect();
+        ids.sort();
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for id in ids {
+            for b in id.bytes() {
+                h = (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            h = (h ^ 0xff).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h
+    }
+
+    /// The current list with CDDA's live tier applied
+    /// (craftable recipes first, stable within tiers),
+    /// cached under (tab, sub, effective filter, favourites
+    /// fingerprint, inventory fingerprint): rebuilt only
+    /// when one of those changes, so a render pass costs the
+    /// visible window, not a corpus scan. Also clamps the
+    /// shared cursor into the list.
+    fn craft_ensure_list(&mut self, view: &UiView) -> &[usize] {
+        let key = (
+            self.craft_tab,
+            self.craft_sub,
+            self.craft_effective_filter(),
+            self.craft_fav_fp(),
+            craft_view_fp(view),
+        );
+        let stale = self.craft_cache.as_ref().map(|(k, _)| *k != key).unwrap_or(true);
+        if stale {
+            let mut list = self.craft_base_list();
+            if let Some(index) = self.craft_index.clone() {
+                list.sort_by_key(|&ri| !craft_can_craft(&index.recipes[ri], view));
+            }
+            let len = list.len();
+            if len == 0 {
+                self.cursor = 0;
+            } else if self.cursor >= len {
+                self.cursor = len - 1;
+            }
+            self.craft_cache = Some((key, list));
+        }
+        &self.craft_cache.as_ref().unwrap().1
+    }
+
+    /// Move the crafting cursor; a real move resets the
+    /// detail scroll (the pane now describes another recipe).
+    fn craft_move(&mut self, delta: i32, len: usize) -> bool {
+        let moved = self.move_cursor(delta, len);
+        if moved {
+            self.craft_detail_scroll = 0;
+        }
+        moved
+    }
+
+    /// Step the subtab selection by `dir`, skipping subtabs
+    /// whose static list is empty — CDDA's rule (LEFT/RIGHT
+    /// in crafting_gui.cpp), with CSC_ALL never skipped and
+    /// the FAVORITE subtab counting the session favourites.
+    /// A no-op while a filter is active (CDDA locks the
+    /// subtabs in FILTERED mode).
+    fn craft_step_sub(&mut self, dir: i32) -> bool {
+        if !self.craft_effective_filter().is_empty() {
+            return false;
+        }
+        let Some(index) = self.craft_index.clone() else { return false };
+        let Some(tab) = index.tabs.get(self.craft_tab) else { return false };
+        let n = tab.subs.len();
+        if n <= 1 {
+            return false;
+        }
+        let mut next = self.craft_sub as i32;
+        for _ in 0..n {
+            next = (next + dir).rem_euclid(n as i32);
+            if next as usize == self.craft_sub {
+                return false;
+            }
+            let (sub_id, _) = &tab.subs[next as usize];
+            let non_empty = if sub_id == "CSC_ALL" {
+                true
+            } else if tab.id == "CC_*" && sub_id == "CSC_*_FAVORITE" {
+                !self.craft_favorites.is_empty()
+            } else {
+                index
+                    .lists
+                    .get(self.craft_tab)
+                    .and_then(|subs| subs.get(next as usize))
+                    .map(|l| !l.is_empty())
+                    .unwrap_or(false)
+            };
+            if non_empty {
+                self.craft_sub = next as usize;
+                self.cursor = 0;
+                self.craft_detail_scroll = 0;
+                self.craft_list_top = 0;
+                self.craft_cache = None;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Toggle the selected recipe's session favourite (`*`,
+    /// CDDA's TOGGLE_FAVORITE).
+    fn craft_toggle_favorite(&mut self, view: &UiView) -> bool {
+        let cursor = self.cursor;
+        let selected = self.craft_ensure_list(view).get(cursor).copied();
+        let Some(ri) = selected else { return false };
+        let Some(index) = &self.craft_index else { return false };
+        let id = index.recipes[ri].id.clone();
+        if !self.craft_favorites.insert(id.clone()) {
+            self.craft_favorites.remove(&id);
+        }
+        self.craft_cache = None;
+        true
+    }
+
+    /// Scroll the detail pane by `delta` lines (wheel over
+    /// the pane). Returns true when the offset moved.
+    fn craft_scroll_detail(&mut self, delta: i32, view: &UiView) -> bool {
+        let layout = self.layout();
+        let page = craft_content_rows(&layout);
+        let cursor = self.cursor;
+        let selected = self.craft_ensure_list(view).get(cursor).copied();
+        let Some(ri) = selected else { return false };
+        let width = layout.cols.saturating_sub(CRAFT_DETAIL_COL + 1).max(8);
+        let lines = self.craft_detail_lines(ri, view, width);
+        let max = lines.len().saturating_sub(page);
+        let next = (self.craft_detail_scroll as i32 + delta).clamp(0, max as i32) as usize;
+        if next == self.craft_detail_scroll {
+            return false;
+        }
+        self.craft_detail_scroll = next;
+        true
+    }
+
+    /// The crafting key set (CDDA's CRAFTING context,
+    /// keybindings.json): Tab cycles the category (Shift-Tab
+    /// / PREV_TAB is not representable — the sim's input
+    /// carries no modifiers and ui-share has no Backtab key),
+    /// Left/Right (and h/l) step the subtab, Up/Down (j/k)
+    /// move, PgUp/PgDn scroll at CDDA's rate, Home/End jump,
+    /// `f` or `/` opens filter entry, `r` resets the filter,
+    /// `*` toggles a favourite, Enter does nothing (D2=A:
+    /// no crafting execution). While filter entry is active
+    /// every printable key edits the buffer instead.
+    fn apply_craft_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        let len = self.craft_ensure_list(view).len();
+        if self.craft_edit.is_some() {
+            match key_code {
+                k if k == KEY_ENTER => {
+                    self.craft_filter = self.craft_edit.take().unwrap_or_default();
+                    self.craft_cache = None;
+                    return true;
+                }
+                k if k == KEY_ESCAPE => {
+                    self.craft_edit = None;
+                    self.craft_cache = None;
+                    return true;
+                }
+                k if k == KEY_BACKSPACE => {
+                    let popped = self
+                        .craft_edit
+                        .as_mut()
+                        .map(|b| b.pop().is_some())
+                        .unwrap_or(false);
+                    if popped {
+                        self.craft_cache = None;
+                    }
+                    return popped;
+                }
+                k if (0x20..0x7f).contains(&k) => {
+                    if let (Some(buf), Some(ch)) =
+                        (self.craft_edit.as_mut(), char::from_u32(k as u32))
+                    {
+                        buf.push(ch);
+                        self.craft_cache = None;
+                        return true;
+                    }
+                    return false;
+                }
+                _ => return false,
+            }
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return true;
+            }
+            k if k == KEY_TAB => {
+                let n = self.craft_index.as_ref().map_or(0, |i| i.tabs.len());
+                if n == 0 {
+                    return false;
+                }
+                self.craft_tab = (self.craft_tab + 1) % n;
+                self.craft_sub = 0;
+                self.cursor = 0;
+                self.craft_detail_scroll = 0;
+                self.craft_list_top = 0;
+                self.craft_cache = None;
+                return true;
+            }
+            k if k == KEY_LEFT => return self.craft_step_sub(-1),
+            k if k == KEY_RIGHT => return self.craft_step_sub(1),
+            k if k == KEY_UP => return self.craft_move(-1, len),
+            k if k == KEY_DOWN => return self.craft_move(1, len),
+            k if k == KEY_PAGE_UP => {
+                let step = if len > 20 { 10 } else { 3 };
+                return self.craft_move(-step, len);
+            }
+            k if k == KEY_PAGE_DOWN => {
+                let step = if len > 20 { 10 } else { 3 };
+                return self.craft_move(step, len);
+            }
+            k if k == KEY_HOME => {
+                if len == 0 || self.cursor == 0 {
+                    return false;
+                }
+                self.cursor = 0;
+                self.craft_detail_scroll = 0;
+                return true;
+            }
+            k if k == KEY_END => {
+                if len == 0 || self.cursor + 1 == len {
+                    return false;
+                }
+                self.cursor = len - 1;
+                self.craft_detail_scroll = 0;
+                return true;
+            }
+            // Enter selects a recipe in CDDA — here it is a
+            // deliberate no-op (D2=A: display parity only,
+            // crafting execution is the §3.2 non-goal).
+            k if k == KEY_ENTER => return false,
+            _ => {}
+        }
+        let Some(ch) = char::from_u32(key_code as u32) else {
+            return false;
+        };
+        match ch {
+            'q' => {
+                self.state = UiState::Gameplay;
+                true
+            }
+            'h' => self.craft_step_sub(-1),
+            'l' => self.craft_step_sub(1),
+            'k' => self.craft_move(-1, len),
+            'j' => self.craft_move(1, len),
+            'f' | '/' => {
+                self.craft_edit = Some(self.craft_filter.clone());
+                true
+            }
+            'r' => {
+                if self.craft_filter.is_empty() {
+                    false
+                } else {
+                    self.craft_filter.clear();
+                    self.craft_cache = None;
+                    true
+                }
+            }
+            '*' => self.craft_toggle_favorite(view),
+            _ => false,
+        }
+    }
+
+    /// Crafting click hit-test (Parity P4), sharing its
+    /// geometry helpers with `render_crafting`: the category
+    /// tab boxes answer on their label row (row 1), the
+    /// subtab row is row 3, list rows run from
+    /// `CRAFT_LIST_TOP` in the columns left of the detail
+    /// pane. Clicking only ever SELECTS (a tab or a row);
+    /// the detail pane selects nothing.
+    fn apply_craft_click(&mut self, x: i32, y: i32, view: &UiView) -> bool {
+        if x < 0 || y < 0 {
+            return false;
+        }
+        let layout = self.layout();
+        let cx = x as usize / layout.cell_w.max(1) as usize;
+        let cy = y as usize / layout.cell_h.max(1) as usize;
+        if cy == 1 {
+            for (ti, x0, x1) in self.craft_tab_spans(&layout) {
+                if cx >= x0 && cx < x1 {
+                    if ti == self.craft_tab {
+                        return false;
+                    }
+                    self.craft_tab = ti;
+                    self.craft_sub = 0;
+                    self.cursor = 0;
+                    self.craft_detail_scroll = 0;
+                    self.craft_list_top = 0;
+                    self.craft_cache = None;
+                    return true;
+                }
+            }
+            return false;
+        }
+        if cy == 3 {
+            for (si, x0, x1) in self.craft_sub_spans(&layout) {
+                if cx >= x0 && cx < x1 {
+                    if si == self.craft_sub {
+                        return false;
+                    }
+                    self.craft_sub = si;
+                    self.cursor = 0;
+                    self.craft_detail_scroll = 0;
+                    self.craft_list_top = 0;
+                    self.craft_cache = None;
+                    return true;
+                }
+            }
+            return false;
+        }
+        if cy >= CRAFT_LIST_TOP && cy < layout.rows.saturating_sub(3) && cx < CRAFT_DETAIL_COL {
+            let len = self.craft_ensure_list(view).len();
+            let idx = self.craft_list_top + (cy - CRAFT_LIST_TOP);
+            if idx < len && idx != self.cursor {
+                self.cursor = idx;
+                self.craft_detail_scroll = 0;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Category tab spans: (tab index, first col, end col)
+    /// for the tabs actually drawn. Boxes sit side by side
+    /// from column 2; when the selected tab would fall off
+    /// the right edge the row scrolls so it stays visible
+    /// (CDDA scrolls its tab row the same way).
+    fn craft_tab_spans(&self, layout: &Layout) -> Vec<(usize, usize, usize)> {
+        let Some(index) = &self.craft_index else { return Vec::new() };
+        let widths: Vec<usize> = index
+            .tabs
+            .iter()
+            .map(|t| t.label.chars().count() + 2)
+            .collect();
+        let mut start = 0;
+        loop {
+            let mut x = 2usize;
+            let mut sel_end = usize::MAX;
+            for (i, w) in widths.iter().enumerate().skip(start) {
+                if i == self.craft_tab {
+                    sel_end = x + w;
+                }
+                x += w + 1;
+            }
+            if sel_end <= layout.cols.saturating_sub(1) || start >= self.craft_tab {
                 break;
             }
-            let selected = i == self.cursor;
-            let bg = if selected { COL_HILITE_BG } else { COL_BG };
-            if selected {
-                g.fill_bg(1, y, split - 2, 1, COL_HILITE_BG);
+            start += 1;
+        }
+        let mut out = Vec::new();
+        let mut x = 2usize;
+        for (i, w) in widths.iter().enumerate().skip(start) {
+            if x >= layout.cols {
+                break;
             }
-            let marker = if selected { ">" } else { " " };
-            let fg = if selected { COL_ACCENT } else { COL_FG };
-            g.text(2, y, &format!("{marker} {name}"), fg, bg);
+            out.push((i, x, x + w));
+            x += w + 1;
         }
-        // Right pane: the selected recipe, display-only.
-        let dx = split + 2;
-        if let Some(name) = RECIPES.get(self.cursor) {
-            g.text_bold(dx, top, name, COL_FG, COL_BG);
+        out
+    }
+
+    /// Subtab spans: (subtab index, first col, end col). The
+    /// selected subtab's span includes its `< ... >`
+    /// brackets; the others carry one padding space a side.
+    fn craft_sub_spans(&self, layout: &Layout) -> Vec<(usize, usize, usize)> {
+        let Some(index) = &self.craft_index else { return Vec::new() };
+        let Some(tab) = index.tabs.get(self.craft_tab) else { return Vec::new() };
+        let widths: Vec<usize> = tab
+            .subs
+            .iter()
+            .enumerate()
+            .map(|(i, (_, label))| {
+                label.chars().count() + if i == self.craft_sub { 4 } else { 2 }
+            })
+            .collect();
+        let mut start = 0;
+        loop {
+            let mut x = 2usize;
+            let mut sel_end = usize::MAX;
+            for (i, w) in widths.iter().enumerate().skip(start) {
+                if i == self.craft_sub {
+                    sel_end = x + w;
+                }
+                x += w + 1;
+            }
+            if sel_end <= layout.cols.saturating_sub(1) || start >= self.craft_sub {
+                break;
+            }
+            start += 1;
         }
-        g.text(dx, top + 2, "A display-only screen: the sim does", COL_DIM, COL_BG);
-        g.text(dx, top + 3, "not simulate crafting (plan §3.2).", COL_DIM, COL_BG);
-        if layout.rows >= 2 {
-            g.text(2, layout.rows - 2, "j/k: move   Esc/q: back", COL_DIM, COL_BG);
+        let mut out = Vec::new();
+        let mut x = 2usize;
+        for (i, w) in widths.iter().enumerate().skip(start) {
+            if x >= layout.cols {
+                break;
+            }
+            out.push((i, x, x + w));
+            x += w + 1;
         }
+        out
+    }
+
+    /// The selected recipe's detail-pane lines (Parity P4),
+    /// word-wrapped to `width`: CDDA's `recipe::info` head
+    /// (crafter, primary skill, difficulty, time, dark
+    /// crafting, nearby count), the tools/components
+    /// sections with required vs on-hand counts, then the
+    /// result item-info block headed "Recipe Result".
+    /// Fields the sim does not model are omitted, never
+    /// invented: no skill levels or failure chances (no
+    /// skill model), no activity level or batch savings
+    /// (not in the P1 recipe record). Tool satisfaction is
+    /// presence-based — the sim has no charge model, so a
+    /// "(N charges)" requirement reads as the tool itself.
+    fn craft_detail_lines(
+        &self,
+        recipe_idx: usize,
+        view: &UiView,
+        width: usize,
+    ) -> Vec<(String, [u8; 4], bool)> {
+        let mut out: Vec<(String, [u8; 4], bool)> = Vec::new();
+        let Some(index) = &self.craft_index else { return out };
+        let Some(r) = index.recipes.get(recipe_idx) else { return out };
+        let have = |id: &str| view.craft_have.get(id).copied().unwrap_or(0);
+        let line = |out: &mut Vec<(String, [u8; 4], bool)>, s: String, fg: [u8; 4]| {
+            craft_wrap(out, &s, width, fg, false);
+        };
+        line(&mut out, "Crafter: You".to_string(), COL_FG);
+        line(
+            &mut out,
+            match &r.skill_used {
+                Some(s) => format!("Primary skill: {s}"),
+                None => "Primary skill: none".to_string(),
+            },
+            COL_FG,
+        );
+        if let Some(d) = r.difficulty {
+            line(&mut out, format!("Difficulty: {d}"), COL_FG);
+        }
+        if !r.nested {
+            if let Some(t) = r.time_seconds {
+                line(
+                    &mut out,
+                    format!("Time to complete: {}", fmt_craft_duration(t)),
+                    COL_FG,
+                );
+            }
+        }
+        let dark = if r.flags.iter().any(|f| f == "BLIND_EASY") {
+            "Easy"
+        } else if r.flags.iter().any(|f| f == "BLIND_HARD") {
+            "Hard"
+        } else {
+            "Impossible"
+        };
+        line(&mut out, format!("Craftable in the dark?  {dark}"), COL_FG);
+        line(&mut out, format!("Nearby: {}", have(&r.result)), COL_FG);
+        if !r.qualities.is_empty() || !r.tools.is_empty() {
+            out.push(("Tools required:".to_string(), COL_FG, true));
+            for (qid, qname, lvl) in &r.qualities {
+                let avail = view.craft_qualities.get(qid).copied().unwrap_or(0);
+                let fg = if avail >= *lvl { COL_FG } else { COL_DIM };
+                line(
+                    &mut out,
+                    format!("> tool with {qname} of {lvl} or more (have {avail})"),
+                    fg,
+                );
+            }
+            for group in &r.tools {
+                let alts: Vec<String> = group
+                    .iter()
+                    .map(|(_, name, n)| {
+                        if *n > 0 {
+                            format!("{name} ({n} charges)")
+                        } else {
+                            name.clone()
+                        }
+                    })
+                    .collect();
+                let have_max = group.iter().map(|(id, _, _)| have(id)).max().unwrap_or(0);
+                let ok = group.iter().any(|(id, _, _)| have(id) >= 1);
+                line(
+                    &mut out,
+                    format!("> {} (have {have_max})", alts.join(" OR ")),
+                    if ok { COL_FG } else { COL_DIM },
+                );
+            }
+        }
+        if !r.components.is_empty() {
+            out.push(("Components required:".to_string(), COL_FG, true));
+            for group in &r.components {
+                let alts: Vec<String> = group
+                    .iter()
+                    .map(|(id, name, n)| format!("{n} {name} (have {})", have(id)))
+                    .collect();
+                let ok = group
+                    .iter()
+                    .any(|(id, _, n)| (have(id) as i64) >= (*n).max(1));
+                line(
+                    &mut out,
+                    format!("> {}", alts.join(" OR ")),
+                    if ok { COL_FG } else { COL_DIM },
+                );
+            }
+        }
+        out.push((String::new(), COL_FG, false));
+        out.push(("Recipe Result".to_string(), COL_ACCENT, true));
+        line(&mut out, format!("Result: {}", r.result_name), COL_FG);
+        line(&mut out, "Origin: 'Dark Days Ahead'".to_string(), COL_DIM);
+        if !r.description.is_empty() {
+            for para in r.description.split('\n') {
+                if !para.trim().is_empty() {
+                    craft_wrap(&mut out, para, width, COL_FG, false);
+                }
+            }
+        }
+        if !r.materials.is_empty() {
+            line(&mut out, format!("Material: {}", r.materials.join(", ")), COL_FG);
+        }
+        if let Some(v) = r.volume_ml {
+            line(&mut out, format!("Volume: {}", fmt_craft_volume(v)), COL_FG);
+        }
+        if let Some(w) = r.weight_g {
+            line(&mut out, format!("Weight: {}", fmt_craft_weight(w)), COL_FG);
+        }
+        if let Some(l) = r.length_mm {
+            line(&mut out, format!("Length: {}", fmt_craft_length(l)), COL_FG);
+        }
+        if let Some(c) = &r.item_category {
+            line(&mut out, format!("Category: {c}"), COL_FG);
+        }
+        if let Some(p) = r.price_cents {
+            let sign = if p < 0 { "-" } else { "" };
+            line(
+                &mut out,
+                format!("Price: {sign}${}.{:02}", p.abs() / 100, p.abs() % 100),
+                COL_FG,
+            );
+        }
+        out
     }
 
     /// MessageLog (Lane M1): the reusable scrollable-text

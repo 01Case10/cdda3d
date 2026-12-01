@@ -273,8 +273,10 @@ consumes its output:
 
 Explicit **non-goals**: no save/load, no JSON mod loading (except
 the def-universe import in §8.3, if Joey picks B or C), no NPC
-dialogue, no crafting simulation (the crafting *screen* opens; its
-contents are a list), no hunger/health simulation beyond hp_frac,
+dialogue, no crafting simulation (the crafting *screen* opens with
+the full real recipe corpus and CDDA's display organisation —
+Parity P4 below; *executing* a craft remains the §3.2 non-goal,
+decision D2=A), no hunger/health simulation beyond hp_frac,
 no roof collapse when a wall is destroyed, no pathfinding beyond
 greedy chase, no SDL/curses — the sim's UI is drawn CPU-side into
 the shm store with real font rendering (§3.3, Joey's decision).
@@ -322,6 +324,47 @@ hash. Add a state machine on top:
   as the named simplification in place of CDDA's count UI.
   Confirming an empty menu spends no turn. `ui_start` names:
   `messages`, `examine`, `pickup`, `drop`, `drop_adjacent`.
+  **Parity P4 addition (2026-12-01, parity map §2.4/§6, decision
+  D2=A):** `Crafting` renders the real P1 recipe corpus (5,629
+  recipes) behind CDDA's own organisation — category tabs from
+  the importer's `recipe_categories` section (the game's
+  `recipe_category` table, file order; wildcard `*` first, its
+  FAVORITE subtab is the open state, exactly as upstream),
+  subcategory tabs per category, and a detail pane carrying
+  `recipe::info`'s fields from real data (primary skill,
+  difficulty, time, dark-crafting, nearby count, tools with
+  quality levels, components — each with on-hand counts) plus
+  the "Recipe Result" item-info block (description, material,
+  volume/weight/length in CDDA's imperial display, category,
+  price). Availability is computed from the player's carried
+  items plus ground piles within CDDA's crafting radius
+  (PICKUP_RANGE 6, square, same level; the ground side is the
+  sim's per-tile top stack), drives the list's craftable-first
+  order and row greying, and shows as a head-row verdict
+  (`craftable` / `missing components` / `missing tools` /
+  `too dark to craft` — the darkness input is the player
+  tile's BLANK lit level). Tool satisfaction is presence-based
+  (no charge model — charge counts display but are not
+  enforced). Keys follow CDDA's CRAFTING context: Tab cycles
+  the category (Shift-Tab is not representable — no modifiers
+  in the input model), Left/Right (h/l) step the subtab
+  skipping empty ones, PgUp/PgDn scroll at CDDA's rate,
+  `f`/`/` opens the live text filter, `r` resets it, `*`
+  toggles a session favourite (UI-side set, no persistence).
+  Enter is a deliberate no-op: display parity only, crafting
+  execution stays the §3.2 non-goal. Not carried: skill levels
+  and failure chances (no skill model), NEW!/learned marking
+  (no learned state — the full corpus shows), batch mode,
+  Describe/Related/Choose-crafter popups. The static corpus
+  is organised once into a `CraftingIndex` when the world
+  first publishes (never per frame); the per-frame list is a
+  cache keyed by (tab, subtab, filter, favourites, inventory
+  fingerprint). Data note: P4 also closed two P1 importer gaps
+  the pane exposed — recipe `using` requirement references
+  (3,034 recipes) and `"LIST"` requirement splicing (1,883
+  recipes) are now expanded importer-side, so components /
+  tools / qualities are whole (recipes left with none are the
+  genuinely input-free ones, 485 of 5,629).
 - Transitions on the real key bindings the engine will send:
   `i` → Inventory, `&`/craft key → Crafting, `;` → LookAround,
   `Esc`/`q` → back to Gameplay. While in UiInput, movement keys are

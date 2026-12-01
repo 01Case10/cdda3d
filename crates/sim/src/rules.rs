@@ -584,7 +584,7 @@ impl World {
                     return Vec::new();
                 }
                 let view = self.ui_view(reg);
-                if self.ui.apply_wheel(input.wheel_delta, &view) {
+                if self.ui.apply_wheel(input.mouse_x, input.mouse_y, input.wheel_delta, &view) {
                     return self.ui_flush(reg);
                 }
                 Vec::new()
