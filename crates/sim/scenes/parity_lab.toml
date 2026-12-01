@@ -61,7 +61,11 @@
 #   crafting    — `&`
 #   look        — walk h h h k k k to (5,5), then `;`, then `k`
 #                 (cursor onto the f_table tile (5,4))
-#   examine     — same walk, then `e`, then `k` (table tile)
+#   examine     — same walk, then `;`, then `e`, then `t`
+#                 (extended description, [t] Terrain tab of
+#                 the player's floor tile; Lane P5 — the
+#                 examine ACTION's drives live in ui_gate's
+#                 p5_examine_* tests)
 #   pickup      — `h` (step west onto the hammer tile (7,8)),
 #                 then `g`
 #   drop        — `d`

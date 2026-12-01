@@ -259,11 +259,19 @@ fn look_panel_geometry_is_cddas_sidebar_class() {
         title_col > rect.1 && title_col < rect.3,
         "title sits inside the top border"
     );
-    assert!(contains(&rows, "Terrain: floor"));
-    assert!(contains(&rows, "Furniture: table"));
+    // Lane P5 re-derivation: the panel's content is CDDA's
+    // print_all_tile_info shape now — bare capitalised tile
+    // names, not the pre-P5 "Terrain: X" / "Furniture: X"
+    // labels; the footer is CDDA's own hint pair.
+    assert!(contains(&rows, "Floor"));
+    assert!(contains(&rows, "Table"));
     assert!(
-        rows[43].contains("Esc/q: back"),
-        "footer hint on the panel's last row"
+        rows[42].contains("e - Show extended description"),
+        "CDDA's extended-description hint on row maxy-3"
+    );
+    assert!(
+        rows[43].contains("f - Toggle fast scroll"),
+        "CDDA's fast-scroll hint on row maxy-2"
     );
 }
 
@@ -457,7 +465,6 @@ fn crafting_tabs_and_detail_pane() {
 /// description, concealment, and the numeric move cost (map
 /// K1/K3/K4).
 #[test]
-#[ignore = "lane P5: look prose description, concealment, move cost"]
 fn look_prose_concealment_and_move_cost() {
     let (mut world, reg) = build_lab(None);
     let rows = drive(&mut world, &reg, "hhhkkk;k");
@@ -474,7 +481,6 @@ fn look_prose_concealment_and_move_cost() {
 /// plain furniture (the locker) has no examine action at all
 /// (map E1/E2). Today the sim opens its panel for any tile.
 #[test]
-#[ignore = "lane P5: CDDA examine model (examine_action target set, D3=A)"]
 fn examine_plain_furniture_opens_no_panel() {
     let (mut world, reg) = build_lab(None);
     // Walk to beside the locker at (10,3): from (8,8) go

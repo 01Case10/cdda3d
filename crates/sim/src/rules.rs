@@ -18,9 +18,11 @@
 //! - `g` / `d` / `D` open the Lane M1 pickup / drop /
 //!   drop-to-adjacent SELECTOR menus (S6 rules, M1 menus;
 //!   see below): Enter confirms and executes, one turn.
-//! - `P` opens the message log, `e` arms a pending Examine
-//!   whose direction key opens its panel (Lane M1); neither
-//!   opening is a turn.
+//! - `P` opens the message log; `e` examines (Lane P5,
+//!   decision D3=A): CDDA's model — auto-select when exactly
+//!   one valid target is adjacent, a direction prompt when
+//!   several are, a "nothing nearby" message when none are;
+//!   never a turn.
 //! - `>` descends and `<` ascends (S8; see below).
 //! - Any other pressed key consumes a turn with no effect. Key
 //!   releases and non-Key inputs are not turns at all: no state
@@ -324,9 +326,10 @@
 //!   `&` Crafting, `;` LookAround) are not turns either: they
 //!   publish one UiFrame and nothing else. Lane M1 adds the
 //!   same class: `P` MessageLog, `g`/`d`/`D` selectors, and
-//!   `e` Examine (which arms a direction prompt whose key
-//!   opens the panel — also not a turn). All other pressed
-//!   Keys follow the S2/S3 turn rules below.
+//!   `e` Examine (Lane P5: CDDA's target-set model —
+//!   auto-select / direction prompt / "nothing nearby"
+//!   message; the M1 panel state is retired). All other
+//!   pressed Keys follow the S2/S3 turn rules below.
 //! - Text inputs never drive the world: the Key channel
 //!   carries actions (the engine sends both for printable
 //!   keys), and the sim's UI states have no text fields — Text
@@ -494,15 +497,34 @@ fn chebyshev(a: [i32; 3], b: [i32; 3]) -> i32 {
     (a[0] - b[0]).abs().max((a[1] - b[1]).abs()).max((a[2] - b[2]).abs())
 }
 
+/// Whether a def carries a flag (Lane P5's examine model).
+fn has_flag(def: Option<&crate::defs::Def>, flag: &str) -> bool {
+    def.is_some_and(|d| d.flags.iter().any(|f| f == flag))
+}
+
+/// Whether a def's `examine_action` resolves to a real
+/// actor (0.I-1 mapdata.cpp's can_examine + iexamine's
+/// function table): absent, "none" and "invalid" do not
+/// count; every other named actor counts (the harvest
+/// actors' state-dependence is not modelled — see
+/// `World::can_examine_at`).
+fn examine_action_resolves(def: Option<&crate::defs::Def>) -> bool {
+    matches!(def.and_then(|d| d.examine_action.as_deref()),
+        Some(a) if a != "none" && a != "invalid")
+}
+
 /// An armed Open/Close/Bash awaiting its direction key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingAction {
     Open,
     Close,
     Bash,
-    /// Examine (Lane M1): `e` arms, a direction key opens the
-    /// Examine panel for the adjacent tile (`.`/` ` = the
-    /// player's own tile). Opening the panel is NOT a turn.
+    /// Examine (Lane P5, decision D3=A): armed by `e` only
+    /// when several valid examine targets are adjacent; a
+    /// direction key examines that tile if it is in the
+    /// valid set (`.`/` ` = the player's own tile), any
+    /// other direction ends the prompt silently. Examining
+    /// is NOT a turn.
     Examine,
     /// Drop-to-adjacent (Lane M1): armed by confirming the
     /// `D` selector; a direction key drops the chosen stacks
@@ -654,14 +676,19 @@ impl World {
 
         // A pending Open/Close/Bash takes the next direction key.
         if let Some(action) = self.pending.take() {
-            // Examine of the player's OWN tile (Lane M1): the
+            // Examine of the player's OWN tile (Lane P5): the
             // wait keys name the tile underfoot — upstream's
-            // choose_adjacent_highlight includes the avatar's
-            // own tile in its choices.
+            // points_in_radius(pos, 1) includes the avatar's
+            // own tile in its choices. A tile outside the
+            // valid set ends the prompt silently (a chosen
+            // direction not among the highlighted tiles
+            // returns nullopt upstream — no message).
             if action == PendingAction::Examine && matches!(key, '.' | ' ') {
                 if let Some(pos) = self.player_pos() {
-                    self.ui.open_examine(pos);
-                    return self.ui_flush(reg);
+                    if self.examine_targets(reg).contains(&pos) {
+                        self.apply_examine(reg, pos);
+                        return self.ui_flush(reg);
+                    }
                 }
                 return Vec::new();
             }
@@ -671,15 +698,23 @@ impl World {
                     PendingAction::Open | PendingAction::Close => {
                         self.apply_open_close(reg, action, dir)
                     }
-                    // Examine (Lane M1): the direction names
-                    // the tile; opening its panel is not a
-                    // turn — one UiFrame, no flush.
+                    // Examine (Lane P5): the direction names
+                    // the tile; a tile in the valid target set
+                    // is examined (message-log feedback, no
+                    // turn), any other direction ends the
+                    // prompt silently — upstream returns
+                    // nullopt when the chosen point is not
+                    // among the highlighted valid tiles.
                     PendingAction::Examine => {
                         let Some(pos) = self.player_pos() else {
                             return Vec::new();
                         };
-                        self.ui.open_examine([pos[0] + dir.0, pos[1] + dir.1, pos[2]]);
-                        return self.ui_flush(reg);
+                        let target = [pos[0] + dir.0, pos[1] + dir.1, pos[2]];
+                        if self.examine_targets(reg).contains(&target) {
+                            self.apply_examine(reg, target);
+                            return self.ui_flush(reg);
+                        }
+                        return Vec::new();
                     }
                     // Drop-to-adjacent (Lane M1): drop the
                     // selector's chosen stacks onto the
@@ -713,7 +748,7 @@ impl World {
         // UI-open keys (i/&/;) stay live under control — they
         // are not turns — so they bypass this block and reach
         // their match arms below.
-        if self.controlling_vehicle.is_some() && !matches!(key, 'i' | '&' | ';' | 'P') {
+        if self.controlling_vehicle.is_some() && !matches!(key, 'i' | '&' | ';' | 'x' | 'P') {
             if let Some(dir) = arrow_dir.or_else(|| direction_for_key(key)) {
                 self.pldrive(dir);
             }
@@ -733,7 +768,10 @@ impl World {
                 self.ui.open(UiState::Crafting, self.player_pos());
                 self.ui_flush(reg)
             }
-            ';' => {
+            // Look around ("look" = ';' and 'x' in 0.I-1's
+            // keybindings; ';' is the sim's long-standing
+            // key, 'x' added by Lane P5).
+            ';' | 'x' => {
                 self.ui.open(UiState::LookAround, self.player_pos());
                 self.ui_flush(reg)
             }
@@ -743,13 +781,30 @@ impl World {
                 self.ui.open(UiState::MessageLog, self.player_pos());
                 self.ui_flush(reg)
             }
-            // Examine (Lane M1; "examine" = 'e'): arm the
-            // direction prompt, exactly like Open/Close/Bash.
-            // Arming replies nothing and spends no turn; the
-            // direction key opens the panel (also no turn).
+            // Examine (Lane P5, decision D3=A; "examine" =
+            // 'e'): CDDA's game::examine over the valid
+            // target set (examine_targets). No target: the
+            // "nothing nearby" message. Exactly one: examined
+            // immediately — the AUTOSELECT_SINGLE_VALID_
+            // TARGET option, on by default upstream. Several:
+            // arm the direction prompt. Examining is never a
+            // turn: every path is one UiFrame or nothing.
             'e' => {
-                self.pending = Some(PendingAction::Examine);
-                Vec::new()
+                let targets = self.examine_targets(reg);
+                match targets.len() {
+                    0 => {
+                        self.log("There is nothing that can be examined nearby.");
+                        self.ui_flush(reg)
+                    }
+                    1 => {
+                        self.apply_examine(reg, targets[0]);
+                        self.ui_flush(reg)
+                    }
+                    _ => {
+                        self.pending = Some(PendingAction::Examine);
+                        Vec::new()
+                    }
+                }
             }
             'o' => {
                 self.pending = Some(PendingAction::Open);
@@ -981,6 +1036,153 @@ impl World {
                 "You look closely.".to_string()
             }
         });
+    }
+
+    /// The valid examine target set (Lane P5, decision
+    /// D3=A): CDDA's game::examine candidate set —
+    /// `points_in_radius(player, 1)` (the 3×3 around the
+    /// player, the player's own tile included) filtered by
+    /// `can_examine_at`. Vehicle tiles are NOT targets
+    /// (declared: upstream opens the vehicle interact menu;
+    /// the sim's vehicle interaction is the driving lane).
+    pub fn examine_targets(&self, reg: &DefRegistry) -> Vec<[i32; 3]> {
+        let Some(pos) = self.player_pos() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let p = [pos[0] + dx, pos[1] + dy, pos[2]];
+                if self.can_examine_at(reg, p) {
+                    out.push(p);
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether a tile can be examined (0.I-1 action.cpp's
+    /// `can_examine_at`, as far as the sim models it): a
+    /// creature stands there (not the player), the terrain
+    /// or furniture carries the CONSOLE flag, a trap def is
+    /// present, or the terrain/furniture def's
+    /// `examine_action` resolves to a real actor
+    /// (mapdata.cpp's can_examine: "none" and "invalid" do
+    /// not count; the harvest actors count — whether the
+    /// plant is currently harvestable is state the sim does
+    /// not carry, declared).
+    fn can_examine_at(&self, reg: &DefRegistry, pos: [i32; 3]) -> bool {
+        if self.creature_id_at(pos).is_some() {
+            return true;
+        }
+        let Some(t) = self.tile_at(pos).map(|(b, i)| &self.blocks[b].tiles[i]) else {
+            return false;
+        };
+        if t.trap != 0 {
+            return true;
+        }
+        let ter = reg.def_by_id(Kind::Terrain, t.terrain);
+        let furn = if t.furniture != 0 {
+            reg.def_by_id(Kind::Furniture, t.furniture)
+        } else {
+            None
+        };
+        has_flag(ter, "CONSOLE")
+            || has_flag(furn, "CONSOLE")
+            || examine_action_resolves(ter)
+            || examine_action_resolves(furn)
+    }
+
+    /// Examine one valid target (Lane P5): CDDA's
+    /// game::examine outcome order, at the level the sim
+    /// honestly supports — message-log lines only (the
+    /// actor UIs/menus are other lanes' work, declared per
+    /// action type in the docs):
+    /// 1. a creature: "There is a %s." (upstream's monster
+    ///    branch; pet/mech menus not modelled);
+    /// 2. the furniture's examine outcome, else the
+    ///    terrain's — the generic actor result is
+    ///    iexamine::none's line naming the tile
+    ///    (map::name: furniture name if furniture stands
+    ///    here, else terrain name);
+    /// 3. the epilogue lines: a SEALED tile whose defs
+    ///    carry no examine action reads as sealed, and an
+    ///    empty CONTAINER likewise ("It is empty.").
+    /// A console tile's outcome is the generic line (the
+    /// computer UI is not modelled, declared); a trap
+    /// tile's likewise names the trap. Never a turn.
+    fn apply_examine(&mut self, reg: &DefRegistry, pos: [i32; 3]) {
+        if let Some(cid) = self.creature_id_at(pos) {
+            if let Some(e) = self.entities.iter().find(|e| e.id == cid) {
+                let name = reg
+                    .def_by_id(Kind::Monster, e.type_def)
+                    .map(|d| {
+                        if d.name.is_empty() {
+                            d.string_id.clone()
+                        } else {
+                            d.name.clone()
+                        }
+                    })
+                    .unwrap_or_else(|| e.sprite_id.clone().unwrap_or_default());
+                self.log(&format!("There is a {name}."));
+            }
+            return;
+        }
+        let Some(t) = self
+            .tile_at(pos)
+            .map(|(b, i)| self.blocks[b].tiles[i].clone())
+        else {
+            return;
+        };
+        let ter = reg.def_by_id(Kind::Terrain, t.terrain);
+        let furn = if t.furniture != 0 {
+            reg.def_by_id(Kind::Furniture, t.furniture)
+        } else {
+            None
+        };
+        // map::name: the furniture's name when furniture
+        // stands here, else the terrain's.
+        let tile_name = match furn {
+            Some(d) if !d.name.is_empty() => d.name.clone(),
+            Some(d) => d.string_id.clone(),
+            None => match ter {
+                Some(d) if !d.name.is_empty() => d.name.clone(),
+                Some(d) => d.string_id.clone(),
+                None => String::new(),
+            },
+        };
+        if t.trap != 0 {
+            let trap_name = reg
+                .def_by_id(Kind::Trap, t.trap)
+                .map(|d| {
+                    if d.name.is_empty() {
+                        d.string_id.clone()
+                    } else {
+                        d.name.clone()
+                    }
+                })
+                .unwrap_or_default();
+            self.log(&format!("That is a {trap_name}."));
+            return;
+        }
+        self.log(&format!("That is a {tile_name}."));
+        // Epilogue (game::examine): only when neither def
+        // carries an examine action of its own.
+        let none = !examine_action_resolves(ter) && !examine_action_resolves(furn);
+        if none && (has_flag(ter, "SEALED") || has_flag(furn, "SEALED")) {
+            if has_flag(ter, "UNSTABLE") || has_flag(furn, "UNSTABLE") {
+                self.log(&format!(
+                    "The {tile_name} is too unstable to remove anything."
+                ));
+            } else {
+                self.log(&format!("The {tile_name} is firmly sealed."));
+            }
+        } else if none
+            && t.items.is_empty()
+            && (has_flag(ter, "CONTAINER") || has_flag(furn, "CONTAINER"))
+        {
+            self.log("It is empty.");
+        }
     }
 
     /// Apply an armed Bash to the tile adjacent to the player

@@ -2070,10 +2070,12 @@ mod app_wiring_tests {
     /// sim, and Q/E never reach the camera. In MapInput the
     /// openers forward too (`P`, `g`, `d`, `D`).
     /// E-key fix (2026-11-30, Joey's call): `e` in MapInput
-    /// forwards too — it arms the sim's examine prompt.
+    /// forwards too — it is the sim's examine key (Lane P5:
+    /// auto-select / prompt / message, all sim-side).
     /// Before the fix the window kept E as camera yaw in
-    /// MapInput, so examine could not be armed from the live
-    /// window at all (in-process and socket paths worked).
+    /// MapInput, so examine could not be reached from the
+    /// live window at all (in-process and socket paths
+    /// worked).
     #[test]
     fn live_key_routing_covers_the_m1_menus() {
         use ui_share::input::KEY_ENTER;
@@ -2105,7 +2107,7 @@ mod app_wiring_tests {
         assert_eq!(
             live_key_action(map, KeyCode::KeyE, Some('e')),
             LiveKeyAction::Forward('e' as i32),
-            "on the map, e arms examine — it is not camera yaw (E-key fix)"
+            "on the map, e is the sim's examine key — it is not camera yaw (E-key fix)"
         );
         for (code, ch) in [(KeyCode::KeyP, 'P'), (KeyCode::KeyG, 'g'), (KeyCode::KeyD, 'd')] {
             assert_eq!(

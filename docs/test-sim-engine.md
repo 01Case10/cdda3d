@@ -318,12 +318,7 @@ hash. Add a state machine on top:
   verdict: 0.I-1 `messages.cpp` dialog::init is TERMY tall spanning
   the width between the side panels, a near-full-screen takeover,
   rendered full-frame in the sim's single-sidebar layout),
-  `Examine` (`e` + direction prompt via the PendingAction pattern;
-  sidebar panel over the terrain, terrain rect carried — verdict:
-  `game::examine` in `game.cpp` prompts over the drawn map via
-  choose_adjacent_highlight; the sim's panel is a named divergence
-  from upstream's message/popup output, and examining is never a
-  turn), `Pickup` (`g`), `Drop` (`d`), `DropAdjacent` (`D`) —
+  `Pickup` (`g`), `Drop` (`d`), `DropAdjacent` (`D`) —
   full-frame selector menus (verdict at the time:
   `game_inventory.cpp`'s inventory_selector snaps
   full-screen; **superseded by Lane P3** — the P0 harness
@@ -333,8 +328,11 @@ hash. Add a state machine on top:
   stack, one turn total, mark-based multi-select (Space/Right
   mark, Left unmark; Enter with no marks acts on the cursor row)
   as the named simplification in place of CDDA's count UI.
-  Confirming an empty menu spends no turn. `ui_start` names:
-  `messages`, `examine`, `pickup`, `drop`, `drop_adjacent`.
+  Confirming an empty menu spends no turn. (M1 also added an
+  `Examine` panel state on `e`; **retired by Lane P5** —
+  examine is CDDA's MapInput target-set model now, see the P5
+  addition below.) `ui_start` names:
+  `messages`, `pickup`, `drop`, `drop_adjacent`.
   **Lane P2 addition (2026-12-01, parity map §2.1 / §6 D1=A,
   D5=A):** the `Gameplay` sidebar is rebuilt to CDDA's
   `panels.cpp` panel set. The player carries real per-body-part
@@ -405,8 +403,23 @@ hash. Add a state machine on top:
   recipes) are now expanded importer-side, so components /
   tools / qualities are whole (recipes left with none are the
   genuinely input-free ones, 485 of 5,629).
+  **Lane P5 addition (2026-12-01, parity map §2.5/§2.7 / §6,
+  decision D3=A):** `LookAround`'s panel now carries CDDA's
+  `print_all_tile_info` content (see the P5 settlements below),
+  `e` inside look mode opens the new `ExtendedDesc` state — the
+  full-screen tabbed extended description (`[c]` Creature /
+  `[f]` Furniture / `[t]` Terrain / `[v]` Vehicle/Appliance,
+  CDDA's default-tab rule, tab keys + Tab cycling, text
+  scrolling) — and look mode gains CDDA's fast scroll (`f`,
+  ×5 steps) and the `x` open alias. Examine is no longer a UI
+  state at all: `e` in MapInput runs CDDA's target-set model
+  (valid = adjacent incl. own tile, per `can_examine_at`;
+  auto-select a sole target; direction prompt among several;
+  "There is nothing that can be examined nearby." when none;
+  message-log outcomes; never a turn). `ui_start` name:
+  `extended_desc`.
 - Transitions on the real key bindings the engine will send:
-  `i` → Inventory, `&`/craft key → Crafting, `;` → LookAround,
+  `i` → Inventory, `&`/craft key → Crafting, `;`/`x` → LookAround,
   `Esc`/`q` → back to Gameplay. While in UiInput, movement keys are
   consumed by the UI (list cursor moves, world does **not** change) —
   this is the single most valuable UI assertion the sim enables.
@@ -627,6 +640,108 @@ inventory + selectors + the ground model):**
   no quantity prompts (P4/Dp2 — the M1 simplification
   stands); DropAdjacent's direction prompt does not list
   the destination's contents (Dp5).
+
+**Lane P5 settlements (2026-12-01, parity map §2.5 / §2.7 / §6 —
+look + examine, decision D3=A):**
+
+- **Look panel content (§2.5, rows K1–K8):** the panel is
+  CDDA's `print_all_tile_info` (game.cpp) in its order, all
+  from real data: area name (the scene's place name), terrain
+  name + prose description (P1 def data), furniture name +
+  prose, `Concealment: N%` (`map::coverage` — the furniture's
+  `coverage` when furniture stands on the tile, else the
+  terrain's), the TREE line, the feature words (`map::features`
+  order: Smashable from the defs' bash data, Diggable,
+  Plowable, Rough, Unstable, Sharp, Flat, Simple, Mountable,
+  Flammable), `Move cost: N` (= `tile_move_cost` × 50) or
+  `Impassable`, `Lighting: <word>` from the visibility cache's
+  lit level at the cursor tile (the P2 word set), field names,
+  the trap name, the creature block (the player reads `You`; a
+  monster reads HP-bar + name, `Hostile!`, and its prose), the
+  vehicle block (name + parts at the tile), and the item list
+  grouped from the per-item ground stacks (sorted by name,
+  `name [N]` for N > 1). The visibility gate is CDDA's switch:
+  only a currently-visible tile gets the full info — a
+  memorised tile reads `Darkness.`, an unseen one `Unseen.`
+  The footer is CDDA's hint pair (`e - Show extended
+  description`, `f - Toggle fast scroll`, the second
+  brightening while fast scroll is on); fast scroll steps the
+  cursor ×5 (FAST_SCROLL_OFFSET). The pre-P5 panel lines
+  (`Terrain: X` / `Light:` debug wording) are gone.
+- **Extended description (new `ExtendedDesc` state):** CDDA's
+  full-screen tabbed page — tab bar on row 0 (`[c] Creature`,
+  `[f] Furniture`, `[t] Terrain`, `[v] Vehicle/Appliance`),
+  no border, no terrain rect, opaque. The default tab follows
+  the upstream constructor (a seen creature, else furniture,
+  else vehicle, else terrain); `c`/`f`/`t`/`v` jump, Tab
+  cycles (Shift-Tab unrepresentable — no modifiers, as P4),
+  Esc/`q`/Enter close back into LookAround with the cursor
+  unmoved. Tab texts follow the per-target shapes: ter/furn =
+  origin line, `That is a %s.`, prose, concealment, tree line,
+  features, then deconstruct/bash yield blocks from the P1
+  data; creature (monster) = origin, HP bar + name +
+  `Hostile!`, the injury sentence, prose; creature (player) =
+  `This is you.` + the six body-part HP bar lines; vehicle =
+  origin, name, parts at the tile. A tab with nothing seen
+  shows CDDA's own `You do not see…` sentence. Text scrolls
+  (arrows/vi-keys/PgUp/PgDn/`g`/`G`/wheel — the M1
+  scrollable-text pattern); the tab bar answers clicks.
+- **Examine (§2.7, rows E1–E5) — CDDA's model, the M1 panel
+  retired:** the `Examine` UiState, its sidebar panel and
+  `World::open_examine` are REMOVED (the live window's E
+  forwarding is untouched — examine frames are Gameplay
+  frames, so no engine change was needed; the engine gate's
+  examine block was re-derived to the MapInput frame shape).
+  The valid target set is `points_in_radius(player, 1)` (own
+  tile included) filtered by `can_examine_at`: a creature
+  stands there, the ter/furn def carries CONSOLE, a trap def
+  is present, or its `examine_action` resolves to a real
+  actor (`none`/`invalid` do not count). Zero targets →
+  `There is nothing that can be examined nearby.`; exactly
+  one → examined immediately (AUTOSELECT_SINGLE_VALID_TARGET,
+  on by default upstream); several → the PendingAction
+  direction prompt, where a direction outside the valid set
+  ends the prompt silently (upstream returns nullopt) and a
+  non-direction key cancels as before. Outcomes are
+  message-log lines in `game::examine`'s order: a creature →
+  `There is a %s.`; otherwise the generic actor line
+  `That is a %s.` naming the tile (map::name — furniture
+  first), then the epilogue where it applies (`The %s is
+  firmly sealed.` / `…too unstable to remove anything.` for a
+  SEALED tile with no examine action of its own, `It is
+  empty.` for an empty CONTAINER likewise). Examining never
+  spends a turn. Per-action-type outcome table (what each
+  `examine_action` type does in the sim today): **every type
+  — `workbench`, `locked_object`, `water_source`,
+  `harvest_ter`/`harvest_furn` family, and all others —
+  produces the generic `That is a %s.` line** (plus the
+  sealed/container epilogue when the OTHER def qualifies);
+  the actor UIs and effects (the workbench menu, pry/lockpick
+  prompts, harvesting, water collection) are not built —
+  they belong to the interaction lanes, declared here rather
+  than faked.
+- **Declared residues (look/examine):** vehicle tiles are
+  not examine targets (upstream opens the vehicle interact
+  menu; the sim's vehicle interaction is the driving lane);
+  console tiles are targets whose outcome is the generic
+  line (no computer UI); trap tiles likewise name the trap
+  (no trap-visibility model — any trap def present counts);
+  harvest actors count as targets regardless of plant state
+  (no harvest-state model); the prompt's cancel is silent
+  where upstream prints `Never mind.` (the sim's pending
+  model is silent for every action); the look panel omits
+  the workbench pseudo-item quality lines and signage (not
+  in the P1 data), the `Below:` line (roof/floor state is
+  not the panel's model), the monster nickname hint row
+  (no nickname feature), the items overflow ellipsis, and
+  the creature block's origin/senses/speed lines; the
+  extended description's yield lines name items without
+  CDDA's count ranges (the import carries ids, not ranges),
+  its monster tab omits the difficulty/size/species lines
+  (not in the P1 data), its player tab omits the
+  Wielding/Wearing lines (no wield/worn model — M2b, the
+  P2 S6 precedent), and its vehicle tab omits the owner
+  name (not modelled).
 
 ### 3.4 Scene format
 One text file per scene, loadable by both the sim and (for fixture

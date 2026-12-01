@@ -44,14 +44,25 @@
 //! semantics), and its entries are display-only.
 //!
 //! Lane M1 states (missing-menus plan, 2026-11-30):
-//! MessageLog (`P`), Examine (`e` + direction), Pickup (`g`),
-//! Drop (`d`), DropAdjacent (`D`) — geometry verdicts per
-//! state are recorded at `publish`'s terrain-rect rule.
-//! MessageLog is the first consumer of the reusable
-//! scrollable-text path (`scroll_up` + `render_messages`);
-//! Pickup/Drop are selector menus whose Enter confirmation
-//! is executed by the WORLD (rules.rs `confirm_selector`) —
-//! this state machine only tracks cursor + marks.
+//! MessageLog (`P`), Pickup (`g`), Drop (`d`),
+//! DropAdjacent (`D`) — geometry verdicts per state are
+//! recorded at `publish`'s terrain-rect rule. MessageLog is
+//! the first consumer of the reusable scrollable-text path
+//! (`scroll_up` + `render_messages`); Pickup/Drop are
+//! selector menus whose Enter confirmation is executed by
+//! the WORLD (rules.rs `confirm_selector`) — this state
+//! machine only tracks cursor + marks.
+//!
+//! Lane P5 (2026-12-01, parity map §2.5/§2.7, decision
+//! D3=A): the M1 `Examine` state is RETIRED — examine is
+//! CDDA's model now, a MapInput action in rules.rs (target
+//! set from `examine_action`, auto-select, log-line
+//! outcomes), not a panel. In its place this machine gains
+//! `ExtendedDesc`: CDDA's extended-description screen,
+//! opened with `e` from LookAround (the LOOK context's
+//! EXTENDED_DESCRIPTION action), tabbed
+//! [c] Creature / [f] Furniture / [t] Terrain /
+//! [v] Vehicle/Appliance, closed back into LookAround.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -1194,9 +1205,14 @@ pub enum UiState {
     /// Message log (`P`): full-frame scrollable text over the
     /// world's message list (Lane M1).
     MessageLog,
-    /// Examine (`e` + direction): sidebar info panel over the
-    /// still-visible terrain, LookAround geometry (Lane M1).
-    Examine,
+    /// Extended description (Lane P5): CDDA's
+    /// `extended_description_window` — a full-screen tabbed
+    /// text page over the look cursor's tile ([c] Creature /
+    /// [f] Furniture / [t] Terrain / [v] Vehicle/Appliance),
+    /// opened from LookAround with `e` and closed back into
+    /// it. (The M1 `Examine` panel state is retired: examine
+    /// is a MapInput action now, decision D3=A.)
+    ExtendedDesc,
     /// Pickup selector (`g`): the item stack(s) on the
     /// player's tile (Lane M1).
     Pickup,
@@ -1225,7 +1241,9 @@ impl UiState {
             "look" | "lookaround" | "look_around" => Some(UiState::LookAround),
             "main-menu" | "main_menu" | "menu" => Some(UiState::MainMenu),
             "messages" | "message-log" | "message_log" | "log" => Some(UiState::MessageLog),
-            "examine" => Some(UiState::Examine),
+            "extended_desc" | "extended-desc" | "extended_description" => {
+                Some(UiState::ExtendedDesc)
+            }
             "pickup" => Some(UiState::Pickup),
             "drop" => Some(UiState::Drop),
             "drop_adjacent" | "drop-adjacent" | "dropadjacent" => Some(UiState::DropAdjacent),
@@ -1241,7 +1259,7 @@ impl UiState {
             UiState::LookAround => "look",
             UiState::MainMenu => "main-menu",
             UiState::MessageLog => "messages",
-            UiState::Examine => "examine",
+            UiState::ExtendedDesc => "extended_desc",
             UiState::Pickup => "pickup",
             UiState::Drop => "drop",
             UiState::DropAdjacent => "drop_adjacent",
@@ -1291,6 +1309,134 @@ pub struct UiItemRow {
     pub category: String,
 }
 
+/// One line of the look-around tile panel (Lane P5), with
+/// its CDDA colour role: `print_all_tile_info` (0.I-1
+/// game.cpp) prints the area name in yellow, terrain /
+/// furniture names in white, prose and computed fields in
+/// light gray, and `Impassable` in light red. The world
+/// builds the lines (it owns the defs and the tile); the
+/// renderer wraps and colours them.
+#[derive(Debug, Clone, Default)]
+pub struct LookLine {
+    pub text: String,
+    pub kind: LookLineKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LookLineKind {
+    /// The place/area name (c_yellow).
+    Area,
+    /// A terrain/furniture name (c_white).
+    Name,
+    /// Prose and computed fields (c_light_gray).
+    #[default]
+    Body,
+    /// `Impassable` (c_light_red).
+    Warn,
+}
+
+/// The extended description's four tab texts (Lane P5):
+/// the world builds each tab's line list for the look
+/// cursor's tile, in `extended_description_window`'s shape
+/// (0.I-1 ui_extended_description.cpp + mapdata.cpp) — an
+/// `Origin:` line, `--` separators (rendered as rules), the
+/// prose and yield blocks. An EMPTY list means "nothing of
+/// that kind is seen here": the renderer substitutes
+/// CDDA's own fallback sentence for the tab, and the
+/// default-tab choice (creature, else furniture, else
+/// vehicle, else terrain) reads the same emptiness.
+#[derive(Debug, Clone, Default)]
+pub struct UiDescTabs {
+    pub creature: Vec<String>,
+    pub furniture: Vec<String>,
+    pub terrain: Vec<String>,
+    pub vehicle: Vec<String>,
+}
+
+/// The extended description's tabs, in CDDA's
+/// `description_target` order (the NEXT_TAB cycle order).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DescTab {
+    Creature,
+    Furniture,
+    Terrain,
+    Vehicle,
+}
+
+impl DescTab {
+    pub const ALL: [DescTab; 4] = [
+        DescTab::Creature,
+        DescTab::Furniture,
+        DescTab::Terrain,
+        DescTab::Vehicle,
+    ];
+
+    /// The tab-bar title, with CDDA's key letter (the
+    /// EXTENDED_DESCRIPTION context binds c/f/t/v).
+    pub fn title(&self) -> &'static str {
+        match self {
+            DescTab::Creature => "[c] Creature",
+            DescTab::Furniture => "[f] Furniture",
+            DescTab::Terrain => "[t] Terrain",
+            DescTab::Vehicle => "[v] Vehicle/Appliance",
+        }
+    }
+
+    pub fn key(&self) -> char {
+        match self {
+            DescTab::Creature => 'c',
+            DescTab::Furniture => 'f',
+            DescTab::Terrain => 't',
+            DescTab::Vehicle => 'v',
+        }
+    }
+
+    pub fn next(&self) -> DescTab {
+        match self {
+            DescTab::Creature => DescTab::Furniture,
+            DescTab::Furniture => DescTab::Terrain,
+            DescTab::Terrain => DescTab::Vehicle,
+            DescTab::Vehicle => DescTab::Creature,
+        }
+    }
+
+    /// The tab's lines from the view's tab texts.
+    pub fn lines<'a>(&self, tabs: &'a UiDescTabs) -> &'a [String] {
+        match self {
+            DescTab::Creature => &tabs.creature,
+            DescTab::Furniture => &tabs.furniture,
+            DescTab::Terrain => &tabs.terrain,
+            DescTab::Vehicle => &tabs.vehicle,
+        }
+    }
+
+    /// CDDA's sentence for a tab with nothing to describe.
+    pub fn empty_text(&self) -> &'static str {
+        match self {
+            DescTab::Creature => "You do not see any creature here.",
+            DescTab::Furniture => "You do not see any furniture here.",
+            DescTab::Terrain => "You can't see the terrain here.",
+            DescTab::Vehicle => "You can't see vehicles or appliances here.",
+        }
+    }
+}
+
+/// The extended description's tab-bar spans: (tab, first
+/// column, one past the last column) — titles laid out
+/// from column 0 with two-space gaps, as CDDA's tab bar
+/// renders them. Shared by the renderer and the click
+/// hit-test so the two cannot drift.
+fn desc_tab_spans() -> Vec<(DescTab, usize, usize)> {
+    let mut spans = Vec::new();
+    let mut col = 0usize;
+    for tab in DescTab::ALL {
+        let end = col + tab.title().chars().count();
+        spans.push((tab, col, end));
+        col = end + 2;
+    }
+    spans
+}
+
 /// Everything the renderer needs from the world, as plain data
 /// (the world assembles it; ui.rs never touches world state).
 #[derive(Debug, Clone, Default)]
@@ -1320,9 +1466,17 @@ pub struct UiView {
     /// Main menu: today's tip of the day (the world picks
     /// one from the registry corpus by game day).
     pub tip: Option<String>,
-    /// Look-around tile description lines (world-built; only
-    /// read in the LookAround state).
-    pub look_lines: Vec<String>,
+    /// Look-around tile panel lines (world-built; only read
+    /// in the LookAround state). Lane P5: CDDA's
+    /// `print_all_tile_info` content — area/terrain/furniture
+    /// names, prose descriptions, concealment, features,
+    /// move cost, lighting, occupants, vehicle, items.
+    pub look_lines: Vec<LookLine>,
+    /// Extended-description tab texts for the look cursor's
+    /// tile (world-built; read in the LookAround and
+    /// ExtendedDesc states — the default tab is chosen when
+    /// the screen opens).
+    pub look_desc: UiDescTabs,
     /// Item stacks on the player's own tile as (display name,
     /// count) — the Pickup selector's plain rows (Lane M1).
     /// Since Parity P3 (decision D4=A) the ground model is a
@@ -1342,9 +1496,6 @@ pub struct UiView {
     /// name, sort_rank) — CDDA's grouping order for the
     /// inventory-family windows (ascending sort_rank).
     pub item_categories: Vec<(String, String, i32)>,
-    /// Examine tile description lines (world-built for the
-    /// examined tile; only read in the Examine state).
-    pub examine_lines: Vec<String>,
     // ---- Lane P2 sidebar data (parity map §2.1) -----------
     /// Authored place name for the header (S4): the scene's
     /// `place` key or its name.
@@ -1524,9 +1675,19 @@ pub struct Ui {
     /// lines skipped from the top — CDDA's `sel_line`).
     sub_cursor: usize,
     menu_scroll: usize,
-    /// The tile the Examine panel describes (absolute world
-    /// pos), chosen by the direction prompt in rules.rs.
-    examine_pos: [i32; 3],
+    /// Extended description (Lane P5): the selected tab and
+    /// the text scroll (display lines skipped from the top —
+    /// the M1 scrollable-text pattern, top-anchored like the
+    /// main menu's text panes).
+    desc_tab: DescTab,
+    desc_scroll: usize,
+    /// Look-around fast scroll (Lane P5, map K8): CDDA's
+    /// TOGGLE_FAST_SCROLL (`f` in the LOOK context) — cursor
+    /// steps multiply by FAST_SCROLL_OFFSET (5, the option's
+    /// default). A function-static in upstream's
+    /// look_around, so it persists across look sessions;
+    /// the sim keeps it on the Ui for the same lifetime.
+    look_fast_scroll: bool,
     pixels: Vec<u8>,
     // -- Parity P4 crafting state -------------------------------
     /// The static crafting index (installed by the world at
@@ -1607,7 +1768,9 @@ impl Ui {
             log_filter_edit: None,
             sub_cursor: 0,
             menu_scroll: 0,
-            examine_pos: [0, 0, 0],
+            desc_tab: DescTab::Terrain,
+            desc_scroll: 0,
+            look_fast_scroll: false,
             pixels: Vec::new(),
             craft_index: None,
             craft_tab: 0,
@@ -1678,16 +1841,30 @@ impl Ui {
         }
     }
 
-    /// Enter the Examine state describing `pos` (Lane M1: the
-    /// direction prompt in rules.rs resolved the tile).
-    pub fn open_examine(&mut self, pos: [i32; 3]) {
-        self.open(UiState::Examine, None);
-        self.examine_pos = pos;
+    /// Open the extended description over the current look
+    /// cursor (Lane P5): CDDA's constructor picks the
+    /// initial tab from the tile — a seen creature first,
+    /// then furniture, then a vehicle, else terrain (the
+    /// enum's default). The world has already built the
+    /// tab texts into `view` for the cursor tile; an empty
+    /// text means nothing of that kind is seen there.
+    pub fn open_extended_desc(&mut self, view: &UiView) {
+        self.state = UiState::ExtendedDesc;
+        self.desc_tab = if !view.look_desc.creature.is_empty() {
+            DescTab::Creature
+        } else if !view.look_desc.furniture.is_empty() {
+            DescTab::Furniture
+        } else if !view.look_desc.vehicle.is_empty() {
+            DescTab::Vehicle
+        } else {
+            DescTab::Terrain
+        };
+        self.desc_scroll = 0;
     }
 
-    /// The tile the Examine panel describes.
-    pub fn examine_pos(&self) -> [i32; 3] {
-        self.examine_pos
+    /// The extended description's selected tab.
+    pub fn desc_tab(&self) -> DescTab {
+        self.desc_tab
     }
 
     /// The selector's chosen rows as SOURCE indices (Lane
@@ -2119,6 +2296,17 @@ impl Ui {
         if self.state == UiState::MainMenu {
             return self.apply_menu_key(key_code, view);
         }
+        // Look around likewise (Lane P5): CDDA's LOOK
+        // context — cursor movement, fast scroll, and the
+        // extended-description opener.
+        if self.state == UiState::LookAround {
+            return self.apply_look_key(key_code, view, look_bounds);
+        }
+        // The extended description likewise (Lane P5): tab
+        // keys + text scroll, closing back into LookAround.
+        if self.state == UiState::ExtendedDesc {
+            return self.apply_desc_key(key_code, view);
+        }
         // Parity P3: the inventory family shares one display
         // model — build it before any key reads it, and route
         // filter-entry keystrokes to the edit handler (while
@@ -2143,27 +2331,17 @@ impl Ui {
                 return true;
             }
             k if k == KEY_UP => {
-                return if self.state == UiState::LookAround {
-                    self.move_look(0, -1, look_bounds)
-                } else {
-                    self.move_cursor(-1, len)
-                };
+                return self.move_cursor(-1, len);
             }
             k if k == KEY_DOWN => {
-                return if self.state == UiState::LookAround {
-                    self.move_look(0, 1, look_bounds)
-                } else {
-                    self.move_cursor(1, len)
-                };
+                return self.move_cursor(1, len);
             }
             k if k == KEY_LEFT => {
                 // Selector states (Lane M1): CDDA's PICKUP
                 // context binds Left = unmark the selected
                 // item, Right = mark it — the arrows mark,
                 // they do not move the cursor there.
-                return if self.state == UiState::LookAround {
-                    self.move_look(-1, 0, look_bounds)
-                } else if self.state.is_selector() {
+                return if self.state.is_selector() {
                     match self.cursor_source() {
                         Some(src) => self.set_mark(src, Some(false)),
                         None => false,
@@ -2173,9 +2351,7 @@ impl Ui {
                 };
             }
             k if k == KEY_RIGHT => {
-                return if self.state == UiState::LookAround {
-                    self.move_look(1, 0, look_bounds)
-                } else if self.state.is_selector() {
+                return if self.state.is_selector() {
                     match self.cursor_source() {
                         Some(src) => self.set_mark(src, Some(true)),
                         None => false,
@@ -2227,22 +2403,212 @@ impl Ui {
             // Cursor keys follow the world keymap settlement
             // (S6): `s`/`d` are smash/drop in MapInput, so the
             // UI drops those movement aliases too — vi-keys
-            // (plus `w`/`a`) everywhere.
-            'j' | 'l' if self.state != UiState::LookAround => self.move_cursor(1, len),
-            'k' | 'w' | 'h' if self.state != UiState::LookAround => self.move_cursor(-1, len),
-            _ if self.state == UiState::LookAround => {
-                let (dx, dy) = match ch {
-                    'h' | 'a' => (-1, 0),
-                    'l' => (1, 0),
-                    'k' | 'w' => (0, -1),
-                    'j' => (0, 1),
-                    'y' => (-1, -1),
-                    'u' => (1, -1),
-                    'b' => (-1, 1),
-                    'n' => (1, 1),
-                    _ => return false,
-                };
-                self.move_look(dx, dy, look_bounds)
+            // (plus `w`/`a`) everywhere. (LookAround's cursor
+            // keys live in `apply_look_key` — Lane P5.)
+            'j' | 'l' => self.move_cursor(1, len),
+            'k' | 'w' | 'h' => self.move_cursor(-1, len),
+            _ => false,
+        }
+    }
+
+    /// Look-around keys (Lane P5): CDDA's LOOK context
+    /// (0.I-1 game::look_around) — directions move the
+    /// cursor (scaled by FAST_SCROLL_OFFSET = 5 while fast
+    /// scroll is on), `f` toggles fast scroll (map K8),
+    /// `e` opens the extended description for the cursor
+    /// tile, Esc/`q` (QUIT) and Enter (CONFIRM) leave look
+    /// mode. Returns true when anything visible changed.
+    fn apply_look_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+        look_bounds: ([i32; 3], [i32; 3]),
+    ) -> bool {
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return true;
+            }
+            k if k == KEY_ENTER => {
+                // CDDA's CONFIRM ends look_around, handing
+                // the position to the caller; the sim has no
+                // such caller, so it simply closes.
+                self.state = UiState::Gameplay;
+                return true;
+            }
+            k if k == KEY_UP => return self.move_look_step(0, -1, look_bounds),
+            k if k == KEY_DOWN => return self.move_look_step(0, 1, look_bounds),
+            k if k == KEY_LEFT => return self.move_look_step(-1, 0, look_bounds),
+            k if k == KEY_RIGHT => return self.move_look_step(1, 0, look_bounds),
+            _ => {}
+        }
+        let Some(ch) = char::from_u32(key_code as u32) else {
+            return false;
+        };
+        match ch {
+            'q' => {
+                self.state = UiState::Gameplay;
+                true
+            }
+            'e' => {
+                self.open_extended_desc(view);
+                true
+            }
+            'f' => {
+                self.look_fast_scroll = !self.look_fast_scroll;
+                true
+            }
+            'h' | 'a' => self.move_look_step(-1, 0, look_bounds),
+            'l' => self.move_look_step(1, 0, look_bounds),
+            'k' | 'w' => self.move_look_step(0, -1, look_bounds),
+            'j' => self.move_look_step(0, 1, look_bounds),
+            'y' => self.move_look_step(-1, -1, look_bounds),
+            'u' => self.move_look_step(1, -1, look_bounds),
+            'b' => self.move_look_step(-1, 1, look_bounds),
+            'n' => self.move_look_step(1, 1, look_bounds),
+            _ => false,
+        }
+    }
+
+    /// One look-cursor step, scaled by fast scroll (CDDA
+    /// multiplies the direction vector by the offset on
+    /// each axis).
+    fn move_look_step(&mut self, dx: i32, dy: i32, bounds: ([i32; 3], [i32; 3])) -> bool {
+        /// FAST_SCROLL_OFFSET, the option's default (0.I-1
+        /// options.cpp).
+        const FAST_SCROLL_OFFSET: i32 = 5;
+        let step = if self.look_fast_scroll {
+            FAST_SCROLL_OFFSET
+        } else {
+            1
+        };
+        self.move_look(dx * step, dy * step, bounds)
+    }
+
+    /// The extended description's visible line count: the
+    /// full grid minus the tab-bar row.
+    fn desc_page_rows(&self) -> usize {
+        self.layout().rows.saturating_sub(1).max(1)
+    }
+
+    /// The extended description's display lines for the
+    /// selected tab: the tab's text folded at the page
+    /// width, `--` entries becoming full-width rules (the
+    /// ImGui separators in CDDA's text list); an empty tab
+    /// text shows CDDA's own fallback sentence.
+    fn desc_display_lines(&self, view: &UiView) -> Vec<String> {
+        let width = self.layout().cols.max(8);
+        let raw = self.desc_tab.lines(&view.look_desc);
+        if raw.is_empty() {
+            return vec![self.desc_tab.empty_text().to_string()];
+        }
+        let mut out = Vec::new();
+        for line in raw {
+            if line == "--" {
+                out.push("─".repeat(width));
+            } else if line.is_empty() {
+                out.push(String::new());
+            } else {
+                let cells: Vec<(char, [u8; 4])> =
+                    line.chars().map(|c| (c, COL_FG)).collect();
+                for part in fold_cells(&cells, width) {
+                    out.push(part.iter().map(|(c, _)| c).collect());
+                }
+            }
+        }
+        out
+    }
+
+    /// Scroll the extended description by `delta` display
+    /// lines (positive = down). Top-anchored (the M1
+    /// scrollable-text pattern, as the menu text panes);
+    /// clamps at both ends; returns true when it moved.
+    fn scroll_desc(&mut self, view: &UiView, delta: i32) -> bool {
+        let max = self
+            .desc_display_lines(view)
+            .len()
+            .saturating_sub(self.desc_page_rows());
+        let next = (self.desc_scroll as i32 + delta).clamp(0, max as i32) as usize;
+        if next == self.desc_scroll {
+            return false;
+        }
+        self.desc_scroll = next;
+        true
+    }
+
+    /// Extended-description keys (Lane P5): CDDA's
+    /// EXTENDED_DESCRIPTION context — `c`/`f`/`t`/`v` jump
+    /// to a tab, Tab cycles (NEXT_TAB), Esc/`q` (QUIT) and
+    /// Enter (CONFIRM) close back into LookAround. Text
+    /// scroll follows the M1 scrollable-text pattern
+    /// (arrows/vi-keys/PgUp/PgDn/`g`/`G`, wheel in
+    /// `apply_wheel`); CDDA's window scrolls by wheel, the
+    /// keys are the sim's text convention.
+    fn apply_desc_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        let page = self.desc_page_rows() as i32;
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::LookAround;
+                return true;
+            }
+            k if k == KEY_ENTER => {
+                self.state = UiState::LookAround;
+                return true;
+            }
+            k if k == KEY_TAB => {
+                self.desc_tab = self.desc_tab.next();
+                self.desc_scroll = 0;
+                return true;
+            }
+            k if k == KEY_UP => return self.scroll_desc(view, -1),
+            k if k == KEY_DOWN => return self.scroll_desc(view, 1),
+            k if k == KEY_PAGE_UP => return self.scroll_desc(view, -page),
+            k if k == KEY_PAGE_DOWN => return self.scroll_desc(view, page),
+            _ => {}
+        }
+        let Some(ch) = char::from_u32(key_code as u32) else {
+            return false;
+        };
+        match ch {
+            'q' => {
+                self.state = UiState::LookAround;
+                true
+            }
+            'c' | 'f' | 't' | 'v' => {
+                let tab = DescTab::ALL
+                    .iter()
+                    .copied()
+                    .find(|t| t.key() == ch)
+                    .expect("tab key");
+                if tab == self.desc_tab {
+                    false
+                } else {
+                    self.desc_tab = tab;
+                    self.desc_scroll = 0;
+                    true
+                }
+            }
+            'k' | 'w' => self.scroll_desc(view, -1),
+            'j' => self.scroll_desc(view, 1),
+            'g' => {
+                if self.desc_scroll == 0 {
+                    false
+                } else {
+                    self.desc_scroll = 0;
+                    true
+                }
+            }
+            'G' => {
+                let max = self
+                    .desc_display_lines(view)
+                    .len()
+                    .saturating_sub(self.desc_page_rows());
+                if self.desc_scroll == max {
+                    false
+                } else {
+                    self.desc_scroll = max;
+                    true
+                }
             }
             _ => false,
         }
@@ -2458,10 +2824,11 @@ impl Ui {
     /// - MainMenu (`render_menu`, Lane P6): tabs and
     ///   sub-menu rows hit-test against `menu_geom` /
     ///   `menu_sub_box` in `apply_menu_click`.
-    /// - MessageLog / Examine: no clickable rows (their
-    ///   `list_len` is 0) — a click changes nothing; the log's
-    ///   mouse parity is the wheel (`apply_wheel`), and the
-    ///   examine panel is read-only text.
+    /// - MessageLog: no clickable rows (its `list_len` is
+    ///   0) — a click changes nothing; the log's mouse
+    ///   parity is the wheel (`apply_wheel`).
+    /// - ExtendedDesc (Lane P5): the tab bar is clickable
+    ///   (CDDA's tab items are), the text is not.
     /// Clicking only ever SELECTS (moves the list cursor);
     /// the menus have no activation semantics, so a click
     /// never confirms anything.
@@ -2472,6 +2839,26 @@ impl Ui {
         // it is dispatched before the empty-list early-out.
         if self.state == UiState::Crafting {
             return self.apply_craft_click(x, y, view);
+        }
+        // Extended description (Lane P5): a click on the
+        // tab bar selects that tab (the renderer's spans).
+        if self.state == UiState::ExtendedDesc {
+            let layout = self.layout();
+            if y < 0 || y >= layout.cell_h as i32 || x < 0 {
+                return false;
+            }
+            let col = (x as usize) / layout.cell_w.max(1) as usize;
+            for (tab, start, end) in desc_tab_spans() {
+                if col >= start && col < end {
+                    if tab == self.desc_tab {
+                        return false;
+                    }
+                    self.desc_tab = tab;
+                    self.desc_scroll = 0;
+                    return true;
+                }
+            }
+            return false;
         }
         if self.state == UiState::MainMenu {
             return self.apply_menu_click(x, y, view);
@@ -2547,10 +2934,15 @@ impl Ui {
             }
             return moved;
         }
-        // Examine is a read-only panel with no list and no
-        // scroll model (its lines fit the sidebar panel);
+        // Extended description (Lane P5): the wheel
+        // scrolls the tab text (CDDA's window scrolls by
+        // wheel; +1 = selection DOWN moves toward the
+        // text's end, the log's convention).
+        if self.state == UiState::ExtendedDesc {
+            return self.scroll_desc(view, delta);
+        }
         // LookAround's wheel belongs to the world cursor.
-        if matches!(self.state, UiState::LookAround | UiState::Examine) {
+        if self.state == UiState::LookAround {
             return false;
         }
         // Parity P3: the inventory family's cursor range is
@@ -2655,13 +3047,17 @@ impl Ui {
         //   sidebar overlay. Lane P6 renders it at that
         //   dialog width (up to the sidebar's first column);
         //   the frame still carries no terrain rect.
-        // - Examine (Lane M1): terrain rect, like LookAround.
-        //   game::examine (game.cpp) prompts over the drawn
-        //   map (choose_adjacent_highlight) and its generic
-        //   result is feedback about one tile; the sim's
-        //   panel is a sidebar info panel over the
-        //   still-visible terrain (see render_examine for the
-        //   named divergence from upstream's popups).
+        // - Examine is not a state (Lane P5, decision
+        //   D3=A): game::examine prompts over the drawn map
+        //   (choose_adjacent_highlight) and resolves to
+        //   message-log feedback — the sim models it as a
+        //   MapInput action in rules.rs, so examine frames
+        //   are Gameplay frames (terrain rect, as here).
+        // - ExtendedDesc (Lane P5): none. The extended
+        //   description window is a full-screen text page
+        //   (ui_extended_description.cpp: bounds span the
+        //   whole terminal, no border) — an opaque takeover,
+        //   drawn over everything.
         // - Pickup / Drop / DropAdjacent (Lane M1): none,
         //   for the Inventory reason above — Parity P3 made
         //   the windows inset in the grid (pickup rows
@@ -2671,9 +3067,7 @@ impl Ui {
         //   with the terrain area and the router would send
         //   its clicks to the world picker.
         let terrain = match self.state {
-            UiState::Gameplay | UiState::LookAround | UiState::Examine => {
-                Some(self.layout().terrain)
-            }
+            UiState::Gameplay | UiState::LookAround => Some(self.layout().terrain),
             _ => None,
         };
         // Look cursor (2026-11-30): CDDA draws the look
@@ -2734,7 +3128,7 @@ impl Ui {
             UiState::LookAround => self.render_look(view, &layout),
             UiState::MainMenu => self.render_menu(view, &layout),
             UiState::MessageLog => self.render_messages(view, &layout),
-            UiState::Examine => self.render_examine(view, &layout),
+            UiState::ExtendedDesc => self.render_extended_desc(view, &layout),
             UiState::Pickup | UiState::Drop | UiState::DropAdjacent => {
                 self.render_selector(view, &layout)
             }
@@ -4109,50 +4503,24 @@ impl Ui {
         self.sel_footer(win, right);
     }
 
-    /// LookAround, mirroring CDDA 0.I-1's `game::look_around`
-    /// (game.cpp): NOT a full-screen panel. CDDA opens `w_info`
-    /// as a sidebar-sized window — `panel_width` wide at
-    /// `TERMX - panel_width`, full height — over the map, which
-    /// stays drawn underneath, with the look cursor drawn on
-    /// the terrain itself. Here: clear transparent (COL_CLEAR,
-    /// like render_gameplay), paint ONLY the sidebar panel at /
-    /// right of `layout.sidebar_col`, border it, center
-    /// "< Look around >" on its top border row (CDDA:
-    /// center_print on row 0, green inner text), and print the
-    /// tile-info lines (pre_print_all_tile_info, first_line=1
-    /// in CDDA) inside the panel, wrapped to the panel's inner
-    /// width so nothing spills into the terrain area. CDDA has
-    /// no "Cursor: (x, y, z)" heading — the cursor position is
-    /// conveyed by the cursor on the map — so none is printed.
-    /// (Known divergence: this sim has no channel to draw the
-    /// cursor on the engine's 3D terrain yet; the UiFrame
-    /// protocol carries no look-cursor position.)
+    /// Look around (Lane P5): CDDA's `w_info` panel —
+    /// sidebar-sized, full height, bordered, with
+    /// "< Look around >" centered on its top border row
+    /// (center_print, green inner text) and the tile-info
+    /// lines (print_all_tile_info, first_line = 1) inside,
+    /// wrapped to the panel's inner width so nothing spills
+    /// into the terrain area. The world builds the lines
+    /// (names, prose, concealment, features, move cost,
+    /// lighting, occupants, items — each with its CDDA
+    /// colour role); this renderer only wraps and colours.
+    /// The footer is CDDA's own hint pair at the window's
+    /// bottom rows (getmaxy-3 / getmaxy-2): the extended-
+    /// description opener and the fast-scroll toggle (its
+    /// colour brightens while fast scroll is on). CDDA has
+    /// no "Cursor: (x, y, z)" heading — the cursor position
+    /// is conveyed by the cursor on the map (the frame
+    /// carries it as the look cursor for the engine).
     fn render_look(&mut self, view: &UiView, layout: &Layout) {
-        self.render_sidebar_panel(&view.look_lines, "< Look around >", layout);
-    }
-
-    /// Examine (Lane M1), mirroring LookAround's geometry:
-    /// a sidebar info panel over the still-visible terrain.
-    /// Named divergence from 0.I-1, recorded per the plan:
-    /// upstream `game::examine` (game.cpp) resolves the tile
-    /// through iexamine actor functions whose generic output
-    /// is message-log lines (`iexamine::none`: "That is a
-    /// %s.") and actor-specific popups/menus, and some actors
-    /// consume moves. The sim has no iexamine actors; its
-    /// panel instead describes the tile (terrain / furniture
-    /// / trap / items / fields / creature, the same lines the
-    /// world builds for LookAround plus the creature) and
-    /// examining never consumes a turn.
-    fn render_examine(&mut self, view: &UiView, layout: &Layout) {
-        self.render_sidebar_panel(&view.examine_lines, "< Examine >", layout);
-    }
-
-    /// The shared sidebar info panel (LookAround + Examine):
-    /// transparent terrain area, panel at/right of the sidebar
-    /// column, title centered on the panel's top border row,
-    /// content lines wrapped inside the panel from row 1,
-    /// hints in the panel's bottom rows.
-    fn render_sidebar_panel(&mut self, lines: &[String], title: &str, layout: &Layout) {
         let g = &mut self.grid;
         g.clear(COL_CLEAR);
         let sb = layout.sidebar_col;
@@ -4166,24 +4534,31 @@ impl Ui {
         g.fill_bg(sb, 0, w, layout.rows, COL_BG);
         g.border(sb, 0, w, layout.rows, COL_FG, COL_BG);
         // Title centered on the panel's top border row.
+        let title = "< Look around >";
         let tx = sb + w.saturating_sub(title.len()) / 2;
         g.text(tx, 0, title, COL_GREEN, COL_BG);
         // Tile-info lines inside the panel, from row 1 (CDDA's
         // first_line), wrapped at the inner width (text starts
         // at sb+2, right border at sb+w-1). Bottom rows are
-        // reserved for the hints, as in CDDA (hints at
-        // getmaxy-4..-2), so content stops above them.
+        // reserved for the hints, as in CDDA (last_line =
+        // getmaxy-4), so content stops above them.
         let inner_w = w.saturating_sub(3).max(1);
         let last_content_row = layout.rows.saturating_sub(4);
         let mut row = 1usize;
-        'lines: for line in lines {
-            let mut rest = line.as_str();
+        'lines: for line in &view.look_lines {
+            let fg = match line.kind {
+                LookLineKind::Area => COL_YELLOW,
+                LookLineKind::Name => COL_WHITE,
+                LookLineKind::Body => COL_LIGHT_GRAY,
+                LookLineKind::Warn => COL_LIGHT_RED,
+            };
+            let mut rest = line.text.as_str();
             loop {
                 if row > last_content_row {
                     break 'lines;
                 }
                 if rest.chars().count() <= inner_w {
-                    g.text(sb + 2, row, rest, COL_FG, COL_BG);
+                    g.text(sb + 2, row, rest, fg, COL_BG);
                     row += 1;
                     break;
                 }
@@ -4197,7 +4572,7 @@ impl Ui {
                     }
                 }
                 let head: String = rest.chars().take(cut).collect();
-                g.text(sb + 2, row, &head, COL_FG, COL_BG);
+                g.text(sb + 2, row, &head, fg, COL_BG);
                 row += 1;
                 let byte_idx = rest
                     .char_indices()
@@ -4210,12 +4585,56 @@ impl Ui {
                 }
             }
         }
-        // Footer hint inside the panel's bottom area (CDDA
-        // places its look hints at the bottom rows of w_info) —
-        // never a full-width line across the screen.
-        let hint = "Esc/q: back";
-        if hint.len() <= inner_w {
-            g.text(sb + 2, layout.rows - 2, hint, COL_DIM, COL_BG);
+        // Footer hints, CDDA's rows and wording (the LOOK
+        // context's key letters + action names). The
+        // fast-scroll line brightens while the toggle is on
+        // (c_light_green vs c_green upstream).
+        if layout.rows >= 4 {
+            g.text(
+                sb + 2,
+                layout.rows - 3,
+                "e - Show extended description",
+                COL_LIGHT_GREEN,
+                COL_BG,
+            );
+            let fs_col = if self.look_fast_scroll {
+                COL_LIGHT_GREEN
+            } else {
+                COL_GREEN
+            };
+            g.text(sb + 2, layout.rows - 2, "f - Toggle fast scroll", fs_col, COL_BG);
+        }
+    }
+
+    /// The extended description (Lane P5): CDDA's
+    /// full-screen tabbed text page — no border, the tab
+    /// bar on row 0 (the selected tab hilite-filled), the
+    /// selected tab's text from row 1, folded at the full
+    /// grid width, `--` entries drawn as rules. The frame
+    /// is opaque (COL_BG everywhere): the window covers
+    /// the whole terminal upstream, so no terrain rect.
+    fn render_extended_desc(&mut self, view: &UiView, layout: &Layout) {
+        // Text first (the display lines borrow &self; the
+        // grid borrows &mut self).
+        let lines = self.desc_display_lines(view);
+        let page = self.desc_page_rows();
+        let scroll = self.desc_scroll;
+        let active = self.desc_tab;
+        let g = &mut self.grid;
+        g.clear(COL_CLEAR);
+        g.fill_bg(0, 0, layout.cols, layout.rows, COL_BG);
+        // Tab bar.
+        for (tab, start, _end) in desc_tab_spans() {
+            let (fg, bg) = if tab == active {
+                (COL_BG, COL_ACCENT)
+            } else {
+                (COL_FG, COL_BG)
+            };
+            g.text(start, 0, tab.title(), fg, bg);
+        }
+        // Text, scrolled by desc_scroll display lines.
+        for (i, line) in lines.iter().skip(scroll).take(page).enumerate() {
+            g.text(0, 1 + i, line, COL_LIGHT_GRAY, COL_BG);
         }
     }
 
