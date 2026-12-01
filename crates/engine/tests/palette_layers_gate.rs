@@ -64,6 +64,12 @@ fn dummy_spec(layers: usize, materials: usize) -> TextureSpec {
         macro_layers: Vec::new(),
         material_macros: Vec::new(),
         material_blends: Vec::new(),
+        // Brick-face fields (2026-12-01): the palette path
+        // records no axis splits or multitile masks; readers
+        // go through `side_split_for`'s fallback.
+        material_side_split: Vec::new(),
+        material_multitile: Vec::new(),
+        material_mask_splits: Vec::new(),
     }
 }
 
@@ -126,7 +132,8 @@ fn palette_layers_bounded_and_exact_for_3000_colours() {
             "colour {i} samples back byte-exactly"
         );
     }
-    // Stamped blocks carry the same word on all three faces.
+    // Stamped blocks carry the same word on all four face
+    // slots (top, side_x, side_y, bottom since brick-face P1).
     let block_fn = prop_block_for(&colors, base_id, first_layer);
     for (i, rgb) in colors.colors().iter().enumerate().step_by(997) {
         let b = block_fn(*rgb);
@@ -134,7 +141,7 @@ fn palette_layers_bounded_and_exact_for_3000_colours() {
         assert_eq!(b.id, base_id + 1 + i as u32);
         assert_eq!(
             b.tex_layers,
-            Some([spec.material_layers[id][0]; 3]),
+            Some([spec.material_layers[id][0]; 4]),
             "colour {i}: block tex_layers are the palette word"
         );
         assert_eq!(

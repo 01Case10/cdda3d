@@ -2516,6 +2516,10 @@ mod fence_composition_gate {
             entities: Vec::new(),
             trees: None,
             vehicles: None,
+            // Conditional cutaway (main): this hermetic scene
+            // derives no roof cuts.
+            roof_cuts: std::collections::HashSet::new(),
+            roof_cut_player_z: None,
         };
         let mut wmap2 = build_wire_map();
         let wire_scene =

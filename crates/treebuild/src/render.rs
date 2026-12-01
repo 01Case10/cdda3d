@@ -1549,13 +1549,27 @@ impl TextureSet {
             .map(|i| spec.side_split_for(i))
             .collect();
         for (id, split) in side_split_data.iter().enumerate() {
-            if layers_data[id][3] != 0
-                && split.iter().any(|&l| l as usize >= spec.layers.len())
-            {
-                return Err(format!(
-                    "material {id} references side-split layer out of range ({} layers)",
-                    spec.layers.len()
-                ));
+            if layers_data[id][3] == 0 {
+                continue;
+            }
+            for &l in split {
+                // A split can carry a palette word (synthetic
+                // prop colours): validate the derived palette
+                // layer, not the raw word — the same rule the
+                // material_layers check above applies.
+                let layer = match mesher::mesh::decode_palette_layer(l) {
+                    Some((first, slot)) => {
+                        let per = (spec.tile_size as usize) * (spec.tile_size as usize);
+                        first as usize + (slot as usize) / per
+                    }
+                    None => l as usize,
+                };
+                if layer >= spec.layers.len() {
+                    return Err(format!(
+                        "material {id} references side-split layer out of range ({} layers)",
+                        spec.layers.len()
+                    ));
+                }
             }
         }
         let side_split_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
