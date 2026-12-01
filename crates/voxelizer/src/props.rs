@@ -3424,6 +3424,39 @@ pub const STAND_PINS: &[(&str, u8)] = &[
     ("f_dancing_pole", 0),
 ];
 
+/// Sprite pixels (x, row) where a stand sprite's painted
+/// shadow lands ON the object itself and is pre-flattened
+/// into opaque paint in the PNG, so no alpha rule can see
+/// it: f_street_light's translucent streak falls on its
+/// base (the ellipse spans rows 45..=57), and the flattened
+/// result is (47,47,47)/(48,48,48) hugging the pole's right
+/// side, rows 45..=50, shifting left as the rows descend --
+/// the streak's own diagonal (the base fill around it is
+/// (84,84,84)/(85,85,85); 85 darkened by the 50% shadow
+/// lands at ~43..48). Joey, 2026-11-30: strip the base
+/// patch too. Listed per pixel -- the unshadowed fill
+/// pixels inside that band are NOT listed.
+pub const STAND_FLATTENED_SHADOW: &[(&str, &[(u32, u32)])] = &[(
+    "f_street_light",
+    &[
+        (20, 45),
+        (19, 46),
+        (20, 46),
+        (21, 46),
+        (22, 46),
+        (18, 47),
+        (19, 47),
+        (20, 47),
+        (21, 47),
+        (18, 48),
+        (19, 48),
+        (20, 48),
+        (18, 49),
+        (19, 49),
+        (18, 50),
+    ],
+)];
+
 /// Uniform-material pins: the whole model repaints in
 /// the sprite's modal structure tone (the anvil's black
 /// iron — Joey's instruction, 2026-11-17).
@@ -3920,7 +3953,31 @@ fn member_model(sprite: &RgbaImage) -> Option<PropModel> {
 /// angle -- and the head follows the pin: a cross for
 /// the IV stand's hook bar, discs for shades and dome
 /// heads (top rows at least 6 wide, up to 7).
-fn stand_model(sprite: &RgbaImage, head_mode: u8) -> Option<PropModel> {
+///
+/// One surgical exception to the `opaque` keying below:
+/// UltiCa stand sprites paint a translucent black cast
+/// shadow (alpha 128, RGB (0,0,0)/(1,1,1)) running
+/// diagonally off the pole, and at alpha >= 128 it passed
+/// the `opaque` test and extruded into a black fin
+/// sticking out of the base. Painted shadow is not part
+/// of the object (Joey, 2026-11-30: get rid of the black
+/// shadow, do not touch the model otherwise), so shadow
+/// pixels are never STAMPED -- the post loop skips them
+/// and a disc stamps nothing where its sampled pixel is
+/// shadow (or fully transparent: the gaps between the
+/// IV pole's caster feet, which stamped as black cells).
+/// Everything else, including every extent and radius
+/// computation, keys on `opaque` exactly as before, so
+/// every painted voxel is unchanged.
+fn stand_model(
+    sprite: &RgbaImage,
+    head_mode: u8,
+    flattened_shadow: &[(u32, u32)],
+) -> Option<PropModel> {
+    let shadow = |px: Rgba<u8>| {
+        px[3] >= 100 && px[3] < SOLID_ALPHA && px[0] <= 1 && px[1] <= 1 && px[2] <= 1
+    };
+    let paint = |px: Rgba<u8>| opaque(px) && !shadow(px);
     let (w, h) = (sprite.width(), sprite.height());
     let mut rows = (0..h).filter(|&y| (0..w).any(|x| opaque(*sprite.get_pixel(x, y))));
     let band = rows.next()?..rows.last()? + 1;
@@ -3977,7 +4034,20 @@ fn stand_model(sprite: &RgbaImage, head_mode: u8) -> Option<PropModel> {
                 } else {
                     (cx + dz.signum() * dz.abs()).round().clamp(a as f32, b as f32) as u32
                 };
-                m.set(x, y, z, Some(*sprite.get_pixel(sx, r)));
+                // The sampled pixel can itself be shadow
+                // paint lying inside the row's extent (the
+                // IV pole's base row): stamp nothing there
+                // rather than a shadow-coloured cell. The
+                // same goes for a fully transparent sample
+                // (the gaps between the IV pole's caster
+                // feet): it carries no paint at all, and
+                // stamping it filled the base with black
+                // cells the sprite leaves empty.
+                let px = *sprite.get_pixel(sx, r);
+                if shadow(px) || px[3] == 0 || flattened_shadow.contains(&(sx, r)) {
+                    continue;
+                }
+                m.set(x, y, z, Some(px));
             }
         }
     };
@@ -3990,7 +4060,7 @@ fn stand_model(sprite: &RgbaImage, head_mode: u8) -> Option<PropModel> {
         // Post rows: structure extrusion 3 deep.
         for x in 0..w {
             let px = *sprite.get_pixel(x, r);
-            if !opaque(px) {
+            if !paint(px) || flattened_shadow.contains(&(x, r)) {
                 continue;
             }
             if structure(px) {
@@ -4006,7 +4076,7 @@ fn stand_model(sprite: &RgbaImage, head_mode: u8) -> Option<PropModel> {
         // (cross slab over the head rows).
         if head_mode == 1 && y >= fh - head_rows {
             let xs: Vec<u32> = (0..w)
-                .filter(|&x| opaque(*sprite.get_pixel(x, r)))
+                .filter(|&x| paint(*sprite.get_pixel(x, r)))
                 .collect();
             if !xs.is_empty() {
                 let med = xs[xs.len() / 2] as i32;
@@ -6435,7 +6505,12 @@ pub fn coverage_model(id: &str, sprite: &RgbaImage) -> Option<PropModel> {
         }
     }
     if let Some(mode) = STAND_PINS.iter().find(|(k, _)| *k == id).map(|(_, m)| *m) {
-        if let Some(m) = stand_model(sprite, mode) {
+        let flattened = STAND_FLATTENED_SHADOW
+            .iter()
+            .find(|(k, _)| *k == id)
+            .map(|(_, px)| *px)
+            .unwrap_or(&[]);
+        if let Some(m) = stand_model(sprite, mode, flattened) {
             return Some(m);
         }
     }
