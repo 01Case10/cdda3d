@@ -164,6 +164,39 @@ pub fn filtered_map(map: &ChunkMap, min_game_z: i32, visible_levels: &[i32]) -> 
     filtered
 }
 
+/// [`filtered_map`] plus the conditional cutaway (Joey's rule,
+/// 2026-11-30): after the level filter, clear every block of
+/// the level at `roof_game_z` over the tile columns in
+/// `cut_columns` (the qualifying buildings of
+/// [`crate::cutaway::roof_cut_columns`]). The cut is scoped to
+/// that one level and those columns — walls at the player's
+/// level and every non-qualifying building's roof survive.
+/// When `roof_game_z` is not in `visible_levels` the level
+/// filter already removed the whole level and this is exactly
+/// `filtered_map` (an explicit capture cutaway at the player's
+/// own z keeps its global meaning, D5=A).
+pub fn filtered_map_with_roof_cuts(
+    map: &ChunkMap,
+    min_game_z: i32,
+    visible_levels: &[i32],
+    cut_columns: &std::collections::HashSet<[i32; 2]>,
+    roof_game_z: i32,
+) -> ChunkMap {
+    let mut filtered = filtered_map(map, min_game_z, visible_levels);
+    if cut_columns.is_empty() || !visible_levels.contains(&roof_game_z) {
+        return filtered;
+    }
+    let per = filtered.scale.blocks_per_z_level as i32;
+    let base = (roof_game_z - min_game_z) * per;
+    for &[x, y] in cut_columns {
+        for bz in base..base + per {
+            filtered.set_global_block(x, y, bz, mesher::block::Block::AIR);
+        }
+    }
+    filtered.clear_dirty();
+    filtered
+}
+
 /// Mesh every chunk in `map`, keeping only blocks whose game z-level is
 /// in `visible_levels` (the cutaway applied at data level, so windowed
 /// and headless paths render exactly the selected layers). Returns the

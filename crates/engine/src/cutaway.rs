@@ -4,6 +4,15 @@
 //! plan Appendix A). The cutaway decides which game z-levels are drawn for
 //! a given player z. Selection is pure data — no indices into fixed-size
 //! arrays — so the extremes cannot go out of range.
+//!
+//! On top of the level selection sits the CONDITIONAL cutaway
+//! (Joey's rule, 2026-11-30, decisions D1–D5 all A): within the
+//! levels the selection keeps, a building's roof is cut only if
+//! the player can see inside that building or is inside it —
+//! see [`roof_cut_columns`]. The level selection itself (and
+//! explicit capture cutaways, D5=A) is unchanged.
+
+use std::collections::{HashSet, VecDeque};
 
 pub const GAME_Z_MIN: i32 = -10;
 pub const GAME_Z_MAX: i32 = 10;
@@ -43,6 +52,117 @@ impl CutawayMode {
             && level_z <= GAME_Z_MAX
             && self.visible_levels(player_z).contains(&level_z)
     }
+}
+
+/// The conditional cutaway (Joey's rule, 2026-11-30, D1=A /
+/// D2=A / D4=A; sight mechanism revised to option A on
+/// Joey's call later the same day — see below): the `(x, y)`
+/// tile columns whose roof — the level directly above the
+/// player's z — is cut this frame.
+///
+/// A "building" is a 4-connected component of enclosed tiles
+/// at the player's z: tiles the game marks NOT outside
+/// (`TileLight.outside == false` — the `is_outside &&
+/// !is_roofed` conjunction the wire carries, judged by the
+/// game, D4=A). A component qualifies when
+///
+/// - the player's own tile is in it (the player is inside), or
+/// - any of its INTERIOR-DEEP tiles is in `seen_interior`:
+///   the set of enclosed tiles the player can currently see
+///   INTO, supplied by the caller.
+///
+/// Interior-deep is what "inside" means, precisely: the
+/// enclosed set includes the building's shell (the wall
+/// ring, windows, doors), and seeing the shell — a wall's
+/// or a window's outer face — is not seeing inside. A
+/// qualifying tile must be enclosed and surrounded on all
+/// four sides by enclosed tiles: a tile of the room itself
+/// (its floor).
+///
+/// The sight set's mechanism (option A, Joey 2026-11-30):
+/// D1=A originally read "the game's own lit/seen grid
+/// decides". The sign-off captures proved that grid cannot
+/// carry the distinction on real snapshots — measured
+/// identical (interior lit=LOW, seen=255) with the player
+/// behind the house, at its window, and inside it, because
+/// the sim's `seen` follows its lightmap/flood, not a
+/// directional line-of-sight; and the grid's `occluding`
+/// flag is a fake-id default predicate that reads all-true
+/// on real def ids. So the caller computes the sight set by
+/// player line-of-sight over the defs' own transparency
+/// flags (the game's mapdata: TRANSPARENT/TRANSLUCENT —
+/// the same flags the sim's own visibility uses), through
+/// openings, at the player's z. Remembered tiles play no
+/// part: the set is computed from the player's current
+/// position only.
+///
+/// The whole qualifying component's columns are returned
+/// (D2=A: a footprint's roof comes off as a unit, the vehicle
+/// roof rule's shape). The caller clears the roof level's
+/// blocks over exactly these columns and nothing else — walls
+/// at the player's own level are never touched (the
+/// 2026-11-25 roof-only rule). Tiles the grid does not cover
+/// at the player's z are not enclosed, so a grid with no data
+/// at that z qualifies nothing here; the wire scene's
+/// no-`outside[]` fallback lives with its caller, not here.
+pub fn roof_cut_columns(
+    grid: &lighting::LightGrid,
+    player: [i32; 3],
+    seen_interior: &HashSet<[i32; 2]>,
+) -> HashSet<[i32; 2]> {
+    let pz = player[2];
+    let mut interior: HashSet<[i32; 2]> = HashSet::new();
+    for (pos, t) in grid.iter_tiles() {
+        if pos[2] != pz || t.outside {
+            continue;
+        }
+        interior.insert([pos[0], pos[1]]);
+    }
+    // Interior-deep filter over the caller's sight set: a
+    // seen tile on the shell's inner edge (a window, a floor
+    // tile in a breached wall's opening) is not yet "inside"
+    // — keep only seen tiles surrounded on all four sides by
+    // enclosed tiles.
+    let mut visible: HashSet<[i32; 2]> = seen_interior
+        .iter()
+        .copied()
+        .filter(|xy| interior.contains(xy))
+        .collect();
+    visible.retain(|xy| {
+        [[1, 0], [-1, 0], [0, 1], [0, -1]]
+            .iter()
+            .all(|d| interior.contains(&[xy[0] + d[0], xy[1] + d[1]]))
+    });
+    let mut cuts = HashSet::new();
+    let mut assigned: HashSet<[i32; 2]> = HashSet::new();
+    for start in interior.iter().copied() {
+        if assigned.contains(&start) {
+            continue;
+        }
+        // Flood one building component (4-connectivity: a
+        // diagonal touch through a wall corner is not a
+        // connection).
+        let mut comp: Vec<[i32; 2]> = Vec::new();
+        let mut queue = VecDeque::from([start]);
+        assigned.insert(start);
+        let mut qualifies = false;
+        while let Some(xy) = queue.pop_front() {
+            comp.push(xy);
+            if xy == [player[0], player[1]] || visible.contains(&xy) {
+                qualifies = true;
+            }
+            for d in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
+                let n = [xy[0] + d[0], xy[1] + d[1]];
+                if interior.contains(&n) && assigned.insert(n) {
+                    queue.push_back(n);
+                }
+            }
+        }
+        if qualifies {
+            cuts.extend(comp);
+        }
+    }
+    cuts
 }
 
 /// Mutable cutaway state for the windowed app: current mode + player z,
@@ -123,6 +243,78 @@ mod tests {
             21
         );
         assert_eq!(CutawayMode::FloorPlusOne.visible_levels(0).last(), Some(&1));
+    }
+
+    /// Two 3x3 enclosed blobs at (0..=2, 0..=2) and
+    /// (6..=8, 0..=2) in a 10x4 grid at z 0; everything else
+    /// outside. Each blob is a building: its perimeter is the
+    /// shell — occluding and Visible from the street (seeing
+    /// a wall is not seeing inside) — and its centre tile is
+    /// the room's floor, unseen (BLANK) unless a mark says
+    /// otherwise. `marks` overrides individual tiles.
+    fn two_building_grid(marks: &[([i32; 3], lighting::TileLight)]) -> lighting::LightGrid {
+        let mut g = lighting::LightGrid::filled(
+            [0, 0, 0],
+            [10, 4, 1],
+            lighting::TileLight::new(proto::LitLevel::LIT, 255).outside(true),
+        );
+        for y in 0..=2 {
+            for x in (0..=2).chain(6..=8) {
+                let centre = (x == 1 || x == 7) && y == 1;
+                let t = if centre {
+                    lighting::TileLight::new(proto::LitLevel::BLANK, 0).outside(false)
+                } else {
+                    lighting::TileLight::new(proto::LitLevel::LIT, 255)
+                        .outside(false)
+                        .occluding(true)
+                };
+                g.set(x, y, 0, t);
+            }
+        }
+        for (pos, t) in marks {
+            g.set(pos[0], pos[1], pos[2], *t);
+        }
+        g
+    }
+
+    #[test]
+    fn conditional_cut_inside_and_visible_only() {
+        use std::collections::HashSet;
+        let g = two_building_grid(&[]);
+        let none: HashSet<[i32; 2]> = HashSet::new();
+
+        // Player inside building 1: only its columns are cut,
+        // no sight set needed.
+        let cuts = roof_cut_columns(&g, [1, 1, 0], &none);
+        assert_eq!(cuts.len(), 9);
+        assert!(cuts.contains(&[0, 0]) && cuts.contains(&[2, 2]));
+        assert!(!cuts.contains(&[6, 0]));
+
+        // Player outside both, sight set empty: no cut — the
+        // grid's own Visible marks (both shells are lit
+        // Visible in this fixture) do NOT qualify a building;
+        // sight is the caller's LOS set, nothing else.
+        let cuts = roof_cut_columns(&g, [4, 3, 0], &none);
+        assert!(cuts.is_empty(), "no sight, no cut: {cuts:?}");
+
+        // The caller sees into building 2's centre tile (its
+        // room's floor, interior-deep): building 2 is cut
+        // whole, from outside (D1=A / D2=A).
+        let seen: HashSet<[i32; 2]> = [[7, 1]].into_iter().collect();
+        let cuts = roof_cut_columns(&g, [4, 3, 0], &seen);
+        assert_eq!(cuts.len(), 9);
+        assert!(cuts.contains(&[6, 0]) && cuts.contains(&[8, 2]));
+        assert!(!cuts.contains(&[0, 0]));
+
+        // A seen SHELL tile (building 2's corner) is not
+        // interior-deep: no cut. Seeing the shell is not
+        // seeing inside.
+        let seen: HashSet<[i32; 2]> = [[6, 0]].into_iter().collect();
+        assert!(roof_cut_columns(&g, [4, 3, 0], &seen).is_empty());
+
+        // A sight set at another z does not count.
+        let seen: HashSet<[i32; 2]> = [[7, 1]].into_iter().collect();
+        assert!(roof_cut_columns(&g, [4, 3, 1], &seen).is_empty());
     }
 
     #[test]

@@ -528,7 +528,9 @@ pub fn world_from_wire_mapped(
     vehicles: Option<&crate::frame::VehicleScene>,
     mats: Option<&crate::scene_prep::VehicleMaterials>,
 ) -> VoxelWorld {
-    let mut filtered = world::filtered_map(&wire.map, wire.min_game_z, visible_levels);
+    // The wire filtered map carries the conditional cutaway
+    // (Joey 2026-11-30), as on the raster path.
+    let mut filtered = wire.filtered_wire_map(visible_levels);
     if let Some(v) = vehicles {
         crate::scene_prep::stamp_vehicles_mapped(&mut filtered, v, mats);
     }
@@ -1451,7 +1453,9 @@ fn build_rt_scene_wire_props(
     let t0 = Instant::now();
     let levels = capture_visible_levels(args.cutaway_z);
     let scale = mesher::scale::WorldScale::default();
-    let mut filtered = world::filtered_map(&wire.map, wire.min_game_z, &levels);
+    // The wire filtered map carries the conditional cutaway
+    // (Joey 2026-11-30), as on the other wire paths.
+    let mut filtered = wire.filtered_wire_map(&levels);
     // Lane V: the wire scene's own vehicles, stamped with
     // their per-vpart material ids when textures are seated
     // (the materials join the texture spec below).
