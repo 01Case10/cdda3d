@@ -178,6 +178,9 @@ fn fixture() -> Fixture {
         macro_layers: Vec::new(),
         material_macros: Vec::new(),
         material_blends: Vec::new(),
+        material_side_split: Vec::new(),
+        material_multitile: Vec::new(),
+        material_mask_splits: Vec::new(),
     };
     let first_layer = spec.layers.len() as u32;
     let appended = extend_texture_spec_with_props(&mut spec, &colors, BASE_ID);
@@ -233,7 +236,7 @@ fn assert_tile_matches(fx: &Fixture, tile: (i32, i32), model: &PropModelData, sc
                         }
                         assert_eq!(got.pass, mesher::Pass::Opaque);
                         let layer = fx.colors.layer_of(fx.first_layer, rgb).unwrap();
-                        assert_eq!(got.tex_layers, Some([layer, layer, layer]));
+                        assert_eq!(got.tex_layers, Some([layer, layer, layer, layer]));
                     }
                     None => {
                         assert!(

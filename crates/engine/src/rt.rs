@@ -240,6 +240,7 @@ pub fn attach_textures_with(
         shore_assignments,
         blend_assignments,
         state_assignments,
+        false,
     )
     .map_err(CaptureError::Device)?;
     scene
@@ -1040,8 +1041,19 @@ fn build_rt_scene(
             veh_mats.as_ref(),
         ),
     };
+    // Brick-face plan (2026-12-01): the wire arms of the
+    // multitile and shore preparations were never wired here
+    // (only blend was) — a wire world rendered every connected
+    // wall with its base side layer in RT, the city-scale half
+    // of the "brick does not look like vertical bricks"
+    // report. The Lane H comment above has always claimed
+    // these hookups; the code now matches it.
     let assignments = match (wire, &args.textures) {
         (None, Some(dir)) => prepare_fake_variants(&mut voxel_world, dir)?,
+        (Some(w), Some(dir)) => match &w.material_ids {
+            Some(ids) => prepare_variants_with(&mut voxel_world, dir, ids)?,
+            None => Vec::new(),
+        },
         _ => Vec::new(),
     };
     // Stage F part 2: shore preparation after the multitile
@@ -1050,6 +1062,10 @@ fn build_rt_scene(
     // pre-F2 render.
     let shore_assignments = match (wire, &args.textures) {
         (None, Some(dir)) => prepare_fake_shore_variants(&mut voxel_world, dir)?,
+        (Some(w), Some(dir)) => match &w.material_ids {
+            Some(ids) => prepare_shore_variants_with(&mut voxel_world, dir, ids)?,
+            None => Vec::new(),
+        },
         _ => Vec::new(),
     };
     // Stage F part 2 (blend): after the shore preparation (its
@@ -1577,6 +1593,7 @@ fn build_rt_scene_wire_props(
                 &shore_assignments,
                 &blend_assignments,
                 state_assignments,
+                false,
             )
             .map_err(CaptureError::Device)?;
             texture_stats = Some(stats);

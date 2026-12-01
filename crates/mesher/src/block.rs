@@ -24,13 +24,20 @@ pub struct Block {
     pub color: [f32; 4],
     pub pass: Pass,
     /// Phase 2f: compact texture-array layer indices
-    /// `[top, side, bottom]` for this block's material, stamped by
-    /// the engine from the shared texture spec builder when a scene
-    /// is textured. `None` = flat color only (the pre-2f behavior).
-    /// Because this field is part of `Block` equality, the greedy
-    /// mesher's merge key never merges faces across different
-    /// layers (gate 2f.1).
-    pub tex_layers: Option<[u32; 3]>,
+    /// `[top, side_x, side_y, bottom]` for this block's material,
+    /// stamped by the engine from the shared texture spec builder
+    /// when a scene is textured. `None` = flat color only (the
+    /// pre-2f behavior). Because this field is part of `Block`
+    /// equality, the greedy mesher's merge key never merges faces
+    /// across different layers (gate 2f.1).
+    ///
+    /// Brick-face plan (2026-12-01): the side entry is split by
+    /// face axis — `side_x` for faces whose normal is ±x,
+    /// `side_y` for ±y — so a wall face samples the depiction
+    /// matching its own orientation (the RT spec carries the
+    /// same split in `TextureSpec::material_side_split`).
+    /// Non-multitile stamps duplicate one side layer into both.
+    pub tex_layers: Option<[u32; 4]>,
 }
 
 pub const AIR_ID: u32 = 0;

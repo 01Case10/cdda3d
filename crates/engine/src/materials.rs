@@ -347,6 +347,94 @@ impl Material {
         self.side_layer
     }
 
+    /// The material's frontal-facade layer: variant 1 of the
+    /// `edge` subtile (the "ew" drawing — a wall segment seen
+    /// broadside), falling back to the last edge variant, then
+    /// to the base side layer. Brick-face plan (2026-12-01):
+    /// the edge variants are *depictions*, not rotations —
+    /// variant 0 is the same segment seen end-on — so the
+    /// facade is a property of the material, not of the cell.
+    pub fn facade_layer(&self) -> usize {
+        if self.multitile {
+            if let Some(layers) = self.subtile_layers.get("edge") {
+                if let Some(&layer) = layers.get(1).or_else(|| layers.last()) {
+                    return layer;
+                }
+            }
+        }
+        self.side_layer
+    }
+
+    /// Per-face depiction selection (brick-face plan
+    /// 2026-12-01, Joey's D1-A/D2-A): the side layers for a
+    /// voxel of this material with connection mask `mask`,
+    /// split by face axis — `(x_faces, y_faces)`, the layer a
+    /// face whose normal is ±x samples, and the layer for ±y
+    /// faces. The rule: a face samples the depiction matching
+    /// its own orientation to the wall segment.
+    ///
+    /// - edge cells: flank faces (normal perpendicular to the
+    ///   run axis) take the facade; end faces (normal along
+    ///   the run axis) take the end-on depiction, edge
+    ///   variant 0. (An edge cell's end faces are culled by
+    ///   its run neighbours in practice; the split still
+    ///   defines them.)
+    /// - corner / t_connection cells (D1-A): both axes take
+    ///   the facade — their exposed faces are flanks of one
+    ///   arm or the other.
+    /// - end_piece cells: the axis of the single connection
+    ///   keeps the direction-matched end_piece layer (D2-A —
+    ///   that layer IS the end face's depiction; the connected
+    ///   face itself is culled), the other axis takes the
+    ///   facade.
+    /// - unconnected / center cells: the mask-selected layer
+    ///   on both axes (a center cell's faces are culled when
+    ///   truly surrounded; an isolated cell has no run, so no
+    ///   flank/end distinction exists).
+    ///
+    /// When the material carries no `edge` list there is no
+    /// facade to borrow, and every axis falls back to the
+    /// mask-selected layer — the pre-plan behaviour. A
+    /// one-variant edge list (bare-number exports) likewise
+    /// yields that variant on both axes.
+    pub fn side_layers_for_mask(&self, mask: u8) -> (usize, usize) {
+        let single = self.side_layer_for_mask(mask);
+        if !self.multitile {
+            return (single, single);
+        }
+        let facade = if self.subtile_layers.contains_key("edge") {
+            self.facade_layer()
+        } else {
+            single
+        };
+        let (subtile, rotation) = mesher::connect::subtile_for_mask(mask);
+        match subtile {
+            "edge" => {
+                let endon = self
+                    .subtile_layers
+                    .get("edge")
+                    .and_then(|layers| layers.first().copied())
+                    .unwrap_or(single);
+                if rotation == 0 {
+                    // N+S run: the run axis is y — x faces are
+                    // the broad flanks, y faces the ends.
+                    (facade, endon)
+                } else {
+                    // E+W run: the run axis is x.
+                    (endon, facade)
+                }
+            }
+            "corner" | "t_connection" => (facade, facade),
+            "end_piece" => match rotation {
+                // Connection E or W: the end axis is x.
+                1 | 3 => (single, facade),
+                // Connection N or S: the end axis is y.
+                _ => (facade, single),
+            },
+            _ => (single, single),
+        }
+    }
+
     /// Stage F part 2: the shore top layer for a water tile
     /// whose 8-neighbor water mask is `mask`, or `None` when
     /// this tile keeps its plain top layer — the all-water
@@ -686,12 +774,76 @@ mod tests {
         assert_eq!(wall.side_layer_for_mask(15), 0, "center layer");
         assert_eq!(wall.side_layer_for_mask(10), 2, "edge layer");
         assert_eq!(wall.side_layer_for_mask(3), 1, "corner absent -> base side");
+        // Brick-face plan: the axis split for the same masks.
+        // This fixture's edge list has ONE variant (2), so
+        // facade and end-on coincide; center keeps its layer.
+        assert_eq!(wall.side_layers_for_mask(15), (0, 0), "center split");
+        assert_eq!(wall.side_layers_for_mask(10), (2, 2), "edge split, one variant");
+        assert_eq!(wall.facade_layer(), 2, "facade = last edge variant");
         // v1: no macro anywhere.
         assert!(wall.macro_.is_none());
         // v1: no prop model anywhere.
         assert!(wall.model.is_none());
         assert_eq!(t.macro_size, 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Brick-face plan (2026-12-01, D1-A/D2-A): the full
+    /// axis-split rule over a two-variant edge list
+    /// (edge = [ns 100, ew 101]; base side 7).
+    #[test]
+    fn side_layers_for_mask_axis_split_rule() {
+        let mut m = Material {
+            id: "t_brick".into(),
+            resolved_id: "t_brick".into(),
+            resolution: "exact".into(),
+            top_layer: 0,
+            side_layer: 7,
+            bottom_layer: 1,
+            sprite_layer: 0,
+            height_voxels: 3,
+            transparency: "opaque".into(),
+            cutout: false,
+            transparent: false,
+            multitile: true,
+            subtile_layers: BTreeMap::new(),
+            macro_: None,
+            model: None,
+            model_kind: ModelKind::Standing,
+            model_surface: ModelSurface::None,
+            shore_layers: BTreeMap::new(),
+        };
+        m.subtile_layers
+            .insert("edge".to_string(), vec![100, 101]);
+        m.subtile_layers
+            .insert("corner".to_string(), vec![110, 111, 112, 113]);
+        m.subtile_layers
+            .insert("t_connection".to_string(), vec![120, 121, 122, 123]);
+        m.subtile_layers
+            .insert("end_piece".to_string(), vec![130, 131, 132, 133]);
+        m.subtile_layers.insert("unconnected".to_string(), vec![140]);
+        m.subtile_layers.insert("center".to_string(), vec![150]);
+        use mesher::connect::{MASK_E, MASK_N, MASK_S, MASK_W};
+        // Edge, N+S run (mask N|S): x faces are the flanks.
+        assert_eq!(m.side_layers_for_mask(MASK_N | MASK_S), (101, 100));
+        // Edge, E+W run: y faces are the flanks.
+        assert_eq!(m.side_layers_for_mask(MASK_E | MASK_W), (100, 101));
+        // Corner (N+E) and T (E+W+S): facade on both axes.
+        assert_eq!(m.side_layers_for_mask(MASK_N | MASK_E), (101, 101));
+        assert_eq!(m.side_layers_for_mask(MASK_E | MASK_W | MASK_S), (101, 101));
+        // End pieces: connection axis keeps the matched
+        // end_piece layer, the other axis takes the facade.
+        assert_eq!(m.side_layers_for_mask(MASK_N), (101, 130), "connects N");
+        assert_eq!(m.side_layers_for_mask(MASK_S), (101, 132), "connects S");
+        assert_eq!(m.side_layers_for_mask(MASK_E), (131, 101), "connects E");
+        assert_eq!(m.side_layers_for_mask(MASK_W), (133, 101), "connects W");
+        // Unconnected and center: the mask layer on both axes.
+        assert_eq!(m.side_layers_for_mask(0), (140, 140));
+        assert_eq!(m.side_layers_for_mask(15), (150, 150));
+        // No edge list: no facade to borrow — per-cell fallback.
+        m.subtile_layers.remove("edge");
+        assert_eq!(m.side_layers_for_mask(MASK_N | MASK_E), (111, 111), "corner layer");
+        assert_eq!(m.side_layers_for_mask(MASK_N), (130, 130), "end layer both axes");
     }
 
     fn write_fixture(dir: &Path, materials_json: &str, with_macro_png: bool) {

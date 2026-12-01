@@ -211,19 +211,55 @@ impl<'a> SpecBuilder<'a> {
         Ok([top, side, bottom, 1])
     }
 
+    /// Brick-face plan (2026-12-01): like [`SpecBuilder::entry`]
+    /// but with an axis-split side — the entry's side slot
+    /// carries the x-face layer, and the returned split pair is
+    /// `(x_faces, y_faces)` in compact indices, for
+    /// `TextureSpec::material_side_split`.
+    fn entry_split(
+        &mut self,
+        mat: &Material,
+        side_x_global: usize,
+        side_y_global: usize,
+    ) -> Result<([u32; 4], [u32; 2]), String> {
+        let top = self.load_layer(mat.top_layer)?;
+        let side_x = self.load_layer(side_x_global)?;
+        let side_y = self.load_layer(side_y_global)?;
+        let bottom = self.load_layer(mat.bottom_layer)?;
+        Ok(([top, side_x, bottom, 1], [side_x, side_y]))
+    }
+
     /// Base entries for every material in `id_map`, indexed by
     /// numeric id. Unresolvable materials are counted in `stats`
     /// and left as the all-zero (flat) entry. Also returns the
-    /// Stage F macro entries (same indexing; all-zero = no macro).
+    /// Stage F macro entries (same indexing; all-zero = no macro),
+    /// the brick-face axis-split side layers (same indexing; the
+    /// base entry's side duplicated — only multitile variant
+    /// entries carry a real split), the per-id multitile flags,
+    /// and — only when `mask_splits` is set (the raster builders;
+    /// the raster stamper cannot rewrite block ids to virtual
+    /// ids, so it resolves masks against this table instead) —
+    /// the per-mask axis splits for every multitile base id.
+    #[allow(clippy::type_complexity)]
     fn build_base(
         &mut self,
         table: &MaterialTable,
         id_map: &HashMap<u32, String>,
         stats: &mut TextureStats,
-    ) -> (Vec<[u32; 4]>, Vec<[u32; 4]>) {
+        mask_splits: bool,
+    ) -> (
+        Vec<[u32; 4]>,
+        Vec<[u32; 4]>,
+        Vec<[u32; 2]>,
+        Vec<bool>,
+        Vec<[[u32; 2]; 16]>,
+    ) {
         let max_id = id_map.keys().copied().max().unwrap_or(0);
         let mut material_layers = vec![[0u32; 4]; (max_id + 1) as usize];
         let mut material_macros = vec![[0u32; 4]; (max_id + 1) as usize];
+        let mut material_side_split = vec![[0u32; 2]; (max_id + 1) as usize];
+        let mut material_multitile = vec![false; (max_id + 1) as usize];
+        let mut material_mask_splits = vec![[[0u32; 2]; 16]; (max_id + 1) as usize];
         // Deterministic order (sorted ids) so specs are reproducible.
         let mut ids: Vec<u32> = id_map.keys().copied().collect();
         ids.sort_unstable();
@@ -236,11 +272,32 @@ impl<'a> SpecBuilder<'a> {
             match self.entry(mat, mat.side_layer) {
                 Ok(entry) => {
                     material_layers[num_id as usize] = entry;
+                    material_side_split[num_id as usize] = [entry[1], entry[1]];
                     stats.textured_materials += 1;
                 }
                 Err(e) => {
                     eprintln!("voxel-engine: material {game_id} stays flat: {e}");
                     stats.missing_materials += 1;
+                }
+            }
+            // Brick-face plan: multitile materials (shore
+            // materials excluded — the shore system is their
+            // connection system, as in the RT variant rewrite)
+            // record their flag, and for the raster builders
+            // their full per-mask axis splits. A mask whose
+            // layers fail to load falls back to the base split.
+            if mat.multitile && mat.shore_layers.is_empty() {
+                material_multitile[num_id as usize] = true;
+                if mask_splits {
+                    let base_split = material_side_split[num_id as usize];
+                    for mask in 0..16u8 {
+                        let (gx, gy) = mat.side_layers_for_mask(mask);
+                        material_mask_splits[num_id as usize][mask as usize] =
+                            match (self.load_layer(gx), self.load_layer(gy)) {
+                                (Ok(x), Ok(y)) => [x, y],
+                                _ => base_split,
+                            };
+                    }
                 }
             }
             // Stage F: the material's macro, when the v2 table
@@ -262,14 +319,24 @@ impl<'a> SpecBuilder<'a> {
                 }
             }
         }
-        (material_layers, material_macros)
+        (
+            material_layers,
+            material_macros,
+            material_side_split,
+            material_multitile,
+            material_mask_splits,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn finish(
         self,
         material_layers: Vec<[u32; 4]>,
         mut material_macros: Vec<[u32; 4]>,
         mut material_blends: Vec<[u32; 4]>,
+        mut material_side_split: Vec<[u32; 2]>,
+        material_multitile: Vec<bool>,
+        material_mask_splits: Vec<[[u32; 2]; 16]>,
         stats: &mut TextureStats,
     ) -> TextureSpec {
         let mut layers = self.layers;
@@ -302,6 +369,16 @@ impl<'a> SpecBuilder<'a> {
         }
         let mut macro_layers = self.macro_colors;
         macro_layers.extend(self.macro_heights);
+        // Brick-face plan: the axis-split table is indexed like
+        // material_layers; entries the variant loops did not
+        // reach (ids grown after the base pass, prop extensions)
+        // fall back to their entry's side layer on both axes.
+        material_side_split.resize(material_layers.len(), [0, 0]);
+        for (i, split) in material_side_split.iter_mut().enumerate() {
+            if *split == [0, 0] && material_layers[i][3] != 0 {
+                *split = [material_layers[i][1], material_layers[i][1]];
+            }
+        }
         TextureSpec {
             tile_size: self.tile,
             layers,
@@ -314,6 +391,9 @@ impl<'a> SpecBuilder<'a> {
             macro_layers,
             material_macros,
             material_blends,
+            material_side_split,
+            material_multitile,
+            material_mask_splits,
         }
     }
 }
@@ -330,9 +410,18 @@ pub fn build_texture_spec(
 ) -> Result<(TextureSpec, TextureStats), String> {
     let mut stats = TextureStats::default();
     let mut builder = SpecBuilder::new(table, dir);
-    let (material_layers, material_macros) = builder.build_base(table, id_map, &mut stats);
+    let (material_layers, material_macros, side_split, multitile, mask_splits) =
+        builder.build_base(table, id_map, &mut stats, false);
     Ok((
-        builder.finish(material_layers, material_macros, Vec::new(), &mut stats),
+        builder.finish(
+            material_layers,
+            material_macros,
+            Vec::new(),
+            side_split,
+            multitile,
+            mask_splits,
+            &mut stats,
+        ),
         stats,
     ))
 }
@@ -402,6 +491,7 @@ pub fn build_texture_spec_variants(
         shore_assignments,
         blend_assignments,
         &[],
+        false,
     )
 }
 
@@ -421,10 +511,12 @@ pub fn build_texture_spec_all(
     shore_assignments: &[crate::shore::ShoreAssignment],
     blend_assignments: &[crate::blend::BlendAssignment],
     state_assignments: &[StateVariantAssignment],
+    mask_splits: bool,
 ) -> Result<(TextureSpec, TextureStats), String> {
     let mut stats = TextureStats::default();
     let mut builder = SpecBuilder::new(table, dir);
-    let (mut material_layers, mut material_macros) = builder.build_base(table, id_map, &mut stats);
+    let (mut material_layers, mut material_macros, mut material_side_split, material_multitile, material_mask_splits) =
+        builder.build_base(table, id_map, &mut stats, mask_splits);
     let mut sorted: Vec<&VariantAssignment> = assignments.iter().collect();
     sorted.sort_by_key(|a| a.virtual_id);
     for a in sorted {
@@ -434,14 +526,22 @@ pub fn build_texture_spec_all(
         let Some(mat) = table.get(game_id) else {
             continue;
         };
-        let side = mat.side_layer_for_mask(a.mask);
-        match builder.entry(mat, side) {
-            Ok(entry) => {
+        // Brick-face plan: a multitile variant entry carries
+        // the mask's axis-split side (per-face depiction
+        // selection); its tuple side slot holds the x-face
+        // layer for consumers that predate the split.
+        let (side_x, side_y) = mat.side_layers_for_mask(a.mask);
+        match builder.entry_split(mat, side_x, side_y) {
+            Ok((entry, split)) => {
                 let idx = a.virtual_id as usize;
                 if idx >= material_layers.len() {
                     material_layers.resize(idx + 1, [0, 0, 0, 0]);
                 }
+                if idx >= material_side_split.len() {
+                    material_side_split.resize(idx + 1, [0, 0]);
+                }
                 material_layers[idx] = entry;
+                material_side_split[idx] = split;
                 stats.variants += 1;
             }
             Err(e) => {
@@ -470,7 +570,11 @@ pub fn build_texture_spec_all(
                 if idx >= material_layers.len() {
                     material_layers.resize(idx + 1, [0, 0, 0, 0]);
                 }
+                if idx >= material_side_split.len() {
+                    material_side_split.resize(idx + 1, [0, 0]);
+                }
                 material_layers[idx] = entry;
+                material_side_split[idx] = [entry[1], entry[1]];
                 stats.shore_variants += 1;
             }
             Err(e) => {
@@ -518,6 +622,13 @@ pub fn build_texture_spec_all(
         material_layers[idx] = base_layers;
         material_macros[idx] = base_mm;
         material_blends[idx] = [nbr_mm[0], nbr_mm[1], a.dir as u32, 1];
+        if idx >= material_side_split.len() {
+            material_side_split.resize(idx + 1, [0, 0]);
+        }
+        material_side_split[idx] = material_side_split
+            .get(a.base_id as usize)
+            .copied()
+            .unwrap_or([base_layers[1], base_layers[1]]);
         stats.blend_variants += 1;
     }
     // Vehicle state variants (the build_texture_spec_state_variants
@@ -538,7 +649,11 @@ pub fn build_texture_spec_all(
                 if idx >= material_layers.len() {
                     material_layers.resize(idx + 1, [0, 0, 0, 0]);
                 }
+                if idx >= material_side_split.len() {
+                    material_side_split.resize(idx + 1, [0, 0]);
+                }
                 material_layers[idx] = entry;
+                material_side_split[idx] = [entry[1], entry[1]];
                 stats.variants += 1;
             }
             Err(e) => {
@@ -550,7 +665,15 @@ pub fn build_texture_spec_all(
         }
     }
     Ok((
-        builder.finish(material_layers, material_macros, material_blends, &mut stats),
+        builder.finish(
+            material_layers,
+            material_macros,
+            material_blends,
+            material_side_split,
+            material_multitile,
+            material_mask_splits,
+            &mut stats,
+        ),
         stats,
     ))
 }
@@ -678,6 +801,10 @@ pub fn extend_texture_spec_with_props(
             spec.material_layers.resize(id + 1, [0, 0, 0, 0]);
         }
         spec.material_layers[id] = [layer, layer, layer, 1];
+        if id >= spec.material_side_split.len() {
+            spec.material_side_split.resize(id + 1, [0, 0]);
+        }
+        spec.material_side_split[id] = [layer, layer];
     }
     colors.len()
 }
@@ -715,6 +842,14 @@ pub fn prop_only_spec(colors: &PropColorSet, base_id: u32) -> TextureSpec {
         layers.push(vec![255u8; layer_bytes]);
     }
     let material_macros = vec![[0u32; 4]; material_layers.len()];
+    // Brick-face plan: synthetic prop materials have no axis
+    // split (their entry's side is a solid colour on every
+    // face); the split table mirrors the layer entries so
+    // `side_split_for` reads them directly.
+    let material_side_split: Vec<[u32; 2]> = material_layers
+        .iter()
+        .map(|ml| [ml[1], ml[1]])
+        .collect();
     TextureSpec {
         tile_size,
         layers,
@@ -723,6 +858,9 @@ pub fn prop_only_spec(colors: &PropColorSet, base_id: u32) -> TextureSpec {
         macro_layers: Vec::new(),
         material_macros,
         material_blends: Vec::new(),
+        material_side_split,
+        material_multitile: Vec::new(),
+        material_mask_splits: Vec::new(),
     }
 }
 
@@ -754,7 +892,8 @@ pub fn build_texture_spec_state_variants(
 ) -> Result<(TextureSpec, TextureStats), String> {
     let mut stats = TextureStats::default();
     let mut builder = SpecBuilder::new(table, dir);
-    let (mut material_layers, material_macros) = builder.build_base(table, id_map, &mut stats);
+    let (mut material_layers, material_macros, side_split, multitile, mask_splits) =
+        builder.build_base(table, id_map, &mut stats, false);
     let mut sorted: Vec<&StateVariantAssignment> = assignments.iter().collect();
     sorted.sort_by_key(|a| a.virtual_id);
     for a in sorted {
@@ -783,7 +922,15 @@ pub fn build_texture_spec_state_variants(
         }
     }
     Ok((
-        builder.finish(material_layers, material_macros, Vec::new(), &mut stats),
+        builder.finish(
+            material_layers,
+            material_macros,
+            Vec::new(),
+            side_split,
+            multitile,
+            mask_splits,
+            &mut stats,
+        ),
         stats,
     ))
 }
@@ -854,8 +1001,12 @@ mod tests {
         // As assign_variants would emit for base 7: an E+W run
         // middle (mask 10 -> edge, global layer 3), an isolated
         // voxel (mask 0 -> unconnected, global layer 4), and a
-        // corner (mask 3 -> subtile absent from the fixture, so the
-        // variant falls back to the base side layer).
+        // corner (mask 3 -> subtile absent from the fixture).
+        // Brick-face plan (D1-A): a corner's flank faces take
+        // the material's facade layer — here the fixture's
+        // one-variant edge layer 3 (facade_layer falls back to
+        // the last edge variant) — NOT the base side layer the
+        // pre-plan per-cell selection fell back to.
         let assignments = [
             VariantAssignment {
                 base_id: 7,
@@ -890,9 +1041,16 @@ mod tests {
         );
         assert_eq!(
             spec.material_layers[22],
-            [0, 1, 0, 1],
-            "corner falls back to base side"
+            [0, 3, 0, 1],
+            "corner takes the facade layer (D1-A), not the base side"
         );
+        // The axis splits ride along: the E+W edge's split is
+        // (endon, facade) — with a one-variant edge list both
+        // are that variant; the corner's is (facade, facade);
+        // the unconnected variant keeps its layer on both axes.
+        assert_eq!(spec.material_side_split[20], [3, 3], "edge split");
+        assert_eq!(spec.material_side_split[21], [4, 4], "unconnected split");
+        assert_eq!(spec.material_side_split[22], [3, 3], "corner split");
         assert_eq!(spec.layers[3][0], 40, "edge layer bytes");
         assert_eq!(spec.layers[4][0], 50, "unconnected layer bytes");
         assert_eq!(stats.layers_uploaded, 5);

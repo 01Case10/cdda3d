@@ -38,7 +38,7 @@ fn blk(id: u32) -> Block {
         id,
         color: [0.8, 0.5, 0.25, 1.0],
         pass: Pass::Opaque,
-        tex_layers: Some([7, 7, 7]),
+        tex_layers: Some([7, 7, 7, 7]),
     }
 }
 

@@ -22,7 +22,7 @@ fn textured_block() -> Block {
         id: 42,
         color: [0.7, 0.68, 0.62, 1.0],
         pass: Pass::Opaque,
-        tex_layers: Some([10, 11, 12]),
+        tex_layers: Some([10, 11, 11, 12]),
     }
 }
 

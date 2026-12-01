@@ -653,6 +653,9 @@ fn gate_texture_hookup_samples_array_and_falls_back_flat() {
                 macro_layers: Vec::new(),
                 material_macros: Vec::new(),
                 material_blends: Vec::new(),
+                material_side_split: Vec::new(),
+                material_multitile: Vec::new(),
+                material_mask_splits: Vec::new(),
             },
         )
         .unwrap();

@@ -425,7 +425,13 @@ fn gate_2d_3_wall_layouts_sample_their_variant_layers() {
         (
             "tee",
             vec![[8, 8, 4], [8, 7, 4], [7, 8, 4], [9, 8, 4]],
-            "white", // junction mask N+E+W -> t_connection
+            // Brick-face plan (D1-A, 2026-12-01): the junction's
+            // exposed south face is a FLANK of the E-W bar, so it
+            // samples the facade (edge) layer — green. The
+            // pre-plan per-cell selection rendered the white
+            // t_connection drawing on every face; that is the
+            // behaviour this plan replaces.
+            "green", // junction mask N+E+W -> flank takes facade
             SOUTH_CAM,
         ),
     ];
@@ -457,35 +463,6 @@ fn gate_2d_3_wall_layouts_sample_their_variant_layers() {
                 g > r + 40 && b > r + 40,
                 "{name}: center pixel {c:?} must be the cyan end_piece variant"
             ),
-            // The tee is viewed from the south. Pre-Phase-10
-            // this asserted a balanced mid-grey (white under
-            // scalar face light stays balanced); §5.3's
-            // hemisphere ambient is coloured (zenith
-            // 0.30/0.48/0.78), so white now takes the
-            // illuminant's tint — measured center pixel
-            // [87, 115, 166] on lavapipe, 2026-11-23. The
-            // illuminant-relative signature: the pixel's
-            // chromaticity sits near the ambient-tinted
-            // white point (white albedo × the side-face
-            // hemisphere mix (ground+zenith)/2 =
-            // (0.175, 0.27, 0.43) → chroma (0.200, 0.309,
-            // 0.491); measured distance 0.054, tolerance
-            // 0.08) — every saturated variant is ≥ 0.19 away
-            // — and it stays bright (r > 45, as before).
-            "white" => {
-                let s = (r + g + b) as f32;
-                let chroma = [r as f32 / s, g as f32 / s, b as f32 / s];
-                let want = [0.200f32, 0.309, 0.491];
-                let d = ((chroma[0] - want[0]).powi(2)
-                    + (chroma[1] - want[1]).powi(2)
-                    + (chroma[2] - want[2]).powi(2))
-                .sqrt();
-                assert!(
-                    r > 45 && d < 0.08,
-                    "{name}: center pixel {c:?} must be the white t_connection variant \
-                     (chromaticity {chroma:?}, distance {d:.3} from ambient-tinted white)"
-                )
-            }
             _ => unreachable!(),
         }
 

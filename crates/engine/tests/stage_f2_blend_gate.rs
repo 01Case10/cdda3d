@@ -453,7 +453,7 @@ fn stamp(map: &mut ChunkMap, spec: &treebuild::render::TextureSpec, blend: bool)
                         _ => ml[0],
                     };
                     let mut stamped = b;
-                    stamped.tex_layers = Some([top, ml[1], ml[2]]);
+                    stamped.tex_layers = Some([top, ml[1], ml[1], ml[2]]);
                     chunk.grid.set(x, y, z, stamped);
                 }
             }
@@ -497,7 +497,7 @@ fn stamp(map: &mut ChunkMap, spec: &treebuild::render::TextureSpec, blend: bool)
         let b = map.block_at(pos[0], pos[1], pos[2]);
         let layers = b.tex_layers.unwrap();
         let mut stamped = b;
-        stamped.tex_layers = Some([word, layers[1], layers[2]]);
+        stamped.tex_layers = Some([word, layers[1], layers[2], layers[3]]);
         map.set_global_block(pos[0], pos[1], pos[2], stamped);
     }
 }

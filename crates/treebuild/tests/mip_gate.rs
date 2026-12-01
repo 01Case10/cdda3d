@@ -393,6 +393,9 @@ fn wall_scene(gpu: &Gpu, layer: Vec<u8>, tile: u32) -> (treebuild::render::RtRen
                 macro_layers: Vec::new(),
                 material_macros: Vec::new(),
                 material_blends: Vec::new(),
+                material_side_split: Vec::new(),
+                material_multitile: Vec::new(),
+                material_mask_splits: Vec::new(),
             },
         )
         .unwrap();

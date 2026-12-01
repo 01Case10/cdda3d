@@ -51,12 +51,78 @@ fn stamp_tex_layers(map: &mut mesher::chunk::ChunkMap, spec: &TextureSpec) {
                                 }
                                 _ => ml[0],
                             };
-                            stamped.tex_layers = Some([top, ml[1], ml[2]]);
+                            // Brick-face plan: the side slots
+                            // carry the material's axis split
+                            // (duplicated side for everything
+                            // except multitile variants).
+                            let split = spec.side_split_for(b.id as usize);
+                            stamped.tex_layers = Some([top, split[0], split[1], ml[2]]);
                             chunk.grid.set(x, y, z, stamped);
                         }
                     }
                 }
             }
+        }
+    }
+    stamp_multitile_splits(map, spec);
+}
+
+/// Brick-face plan (2026-12-01): the raster half of multitile
+/// variant selection. The RT path rewrites multitile voxels to
+/// virtual material ids (`assign_variants`); the raster mesher
+/// keys quads by block, so instead each multitile block's
+/// stamped side layers are replaced by the axis split for its
+/// own cardinal connection mask — computed here, from the
+/// filtered map, with the same same-material rule
+/// (`mesher::connect::mask_from_connects` over same-id
+/// neighbours in the block's own z plane). Before this pass
+/// the raster path stamped only base entries, so connected
+/// walls never showed their variant depictions in raster at
+/// all. Top (possibly macro-encoded) and bottom are untouched.
+fn stamp_multitile_splits(map: &mut mesher::chunk::ChunkMap, spec: &TextureSpec) {
+    if spec.material_multitile.iter().all(|&m| !m) {
+        return;
+    }
+    // Collect first (the mask reads neighbours across chunk
+    // borders), then apply.
+    let mut stamps: Vec<([i32; 3], [u32; 2])> = Vec::new();
+    for chunk in map.chunks.values() {
+        let origin = chunk.origin();
+        let size = chunk.grid.size;
+        for z in 0..size[2] as i32 {
+            for y in 0..size[1] as i32 {
+                for x in 0..size[0] as i32 {
+                    let b = chunk.grid.get(x, y, z);
+                    if b.is_air() || b.tex_layers.is_none() {
+                        continue;
+                    }
+                    if spec.material_multitile.get(b.id as usize) != Some(&true) {
+                        continue;
+                    }
+                    let Some(splits) = spec.material_mask_splits.get(b.id as usize) else {
+                        continue;
+                    };
+                    let (gx, gy, gz) = (origin[0] + x, origin[1] + y, origin[2] + z);
+                    let same = |dx: i32, dy: i32| {
+                        map.block_at(gx + dx, gy + dy, gz).id == b.id
+                    };
+                    let mask = mesher::connect::mask_from_connects(
+                        same(0, -1),
+                        same(1, 0),
+                        same(0, 1),
+                        same(-1, 0),
+                    );
+                    stamps.push(([gx, gy, gz], splits[mask as usize]));
+                }
+            }
+        }
+    }
+    for (pos, split) in stamps {
+        let b = map.block_at(pos[0], pos[1], pos[2]);
+        if let Some(layers) = b.tex_layers {
+            let mut stamped = b;
+            stamped.tex_layers = Some([layers[0], split[0], split[1], layers[3]]);
+            map.set_global_block(pos[0], pos[1], pos[2], stamped);
         }
     }
 }
@@ -123,6 +189,7 @@ fn textured_spec(
         &assignments,
         &blend_assignments,
         state_assignments,
+        true,
     )?;
     Ok((
         spec,
@@ -193,6 +260,7 @@ fn wire_textured_spec(
         &assignments,
         &blend_assignments,
         state_assignments,
+        true,
     )?;
     Ok((
         spec,
@@ -236,7 +304,8 @@ fn stamp_shore_tops(
             continue;
         }
         let mut stamped = b;
-        stamped.tex_layers = Some([entry[0], entry[1], entry[2]]);
+        let split = spec.side_split_for(a.virtual_id as usize);
+        stamped.tex_layers = Some([entry[0], split[0], split[1], entry[2]]);
         map.set_global_block(pos[0], pos[1], pos[2], stamped);
     }
 }
@@ -312,7 +381,7 @@ fn stamp_blend_tops(
             continue;
         };
         let mut stamped = b;
-        stamped.tex_layers = Some([word, layers[1], layers[2]]);
+        stamped.tex_layers = Some([word, layers[1], layers[2], layers[3]]);
         map.set_global_block(pos[0], pos[1], pos[2], stamped);
     }
 }
@@ -1508,6 +1577,7 @@ pub fn prepare_raster_wire(
                 &[],
                 &[],
                 &veh_mats.state_assignments,
+                true,
             )?;
             Some(spec)
         }

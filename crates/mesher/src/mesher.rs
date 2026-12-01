@@ -62,8 +62,11 @@ pub(crate) fn layer_for_dir(block: Block, di: usize) -> Option<u32> {
     let layers = block.tex_layers?;
     Some(match di {
         4 => layers[0], // +Z (up): top
-        5 => layers[2], // -Z (down): bottom
-        _ => layers[1], // sides
+        5 => layers[3], // -Z (down): bottom
+        // Brick-face plan: side faces pick by normal axis —
+        // ±X faces take side_x, ±Y faces take side_y.
+        0 | 1 => layers[1], // ±X: side_x
+        _ => layers[2],     // ±Y: side_y
     })
 }
 

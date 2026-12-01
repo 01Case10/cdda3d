@@ -40,7 +40,7 @@ fn blk(id: u32, pass: Pass) -> Block {
         id,
         color: [0.25, 0.5, 0.75, 0.9],
         pass,
-        tex_layers: Some([7, 7, 7]),
+        tex_layers: Some([7, 7, 7, 7]),
     }
 }
 

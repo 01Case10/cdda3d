@@ -138,7 +138,7 @@ fn stage_f_mesher_macro_top_uvs_are_world_based() {
         id: 7,
         color: [0.4, 0.6, 0.3, 1.0],
         pass: Pass::Opaque,
-        tex_layers: Some([encode_macro_layer(3, 4), 1, 2]),
+        tex_layers: Some([encode_macro_layer(3, 4), 1, 1, 2]),
     };
     // Two 8-tile slabs: one at world x 0..8 (u in [0, 2]) and one
     // at world x 4..12 (u in [1, 3]) — the second starts exactly

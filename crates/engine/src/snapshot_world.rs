@@ -345,7 +345,7 @@ pub fn prop_block_for<'a>(
                 1.0,
             ],
             pass: Pass::Opaque,
-            tex_layers: Some([layer, layer, layer]),
+            tex_layers: Some([layer, layer, layer, layer]),
         },
         _ => Block {
             id: base_id,

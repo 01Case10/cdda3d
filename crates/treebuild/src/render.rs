@@ -562,6 +562,11 @@ const RENDER_WGSL: &str = r#"
 @group(1) @binding(4) var tex_array: texture_2d_array<f32>;
 @group(1) @binding(5) var tex_samp: sampler;
 @group(1) @binding(6) var<storage, read> mat_layers: array<vec4<u32>>;
+// Brick-face plan: per-material axis-split side layers —
+// .x for faces whose normal is ±x, .y for ±y faces (grid
+// space), so a wall face samples the depiction matching its
+// own orientation (facade on flanks, end-on on ends).
+@group(1) @binding(14) var<storage, read> mat_side_split: array<vec2<u32>>;
 @group(1) @binding(7) var macro_array: texture_2d_array<f32>;
 @group(1) @binding(8) var<storage, read> mat_macros: array<vec4<u32>>;
 @group(1) @binding(11) var<storage, read> mat_blends: array<vec4<u32>>;
@@ -711,8 +716,17 @@ fn tex_albedo(e: SideEntry, n: vec3<f32>, hitp: vec3<f32>, voxel_min: vec3<f32>,
         }
     } else if abs(n.x) > 0.5 {
         uv = vec2<f32>(wpos.y, 1.0 - fract(wpos.z / max(u.level_blocks, 0.001)));
+        // Brick-face plan: an x-normal face samples the
+        // split's x layer (the end-on depiction for an E-W
+        // run's end, the facade for an N-S run's flank).
+        if e.material_id < arrayLength(&mat_side_split) {
+            layer = mat_side_split[e.material_id].x;
+        }
     } else {
         uv = vec2<f32>(wpos.x, 1.0 - fract(wpos.z / max(u.level_blocks, 0.001)));
+        if e.material_id < arrayLength(&mat_side_split) {
+            layer = mat_side_split[e.material_id].y;
+        }
     }
     let texel = textureSampleLevel(tex_array, tex_samp, uv, i32(layer), lod);
     if (e.flags & 2u) != 0u && texel.a < 0.5 {
@@ -1198,6 +1212,47 @@ pub struct TextureSpec {
     /// blends; only the RT path consumes this — the raster path
     /// packs the same fields into its vertex layer words.
     pub material_blends: Vec<[u32; 4]>,
+    /// Brick-face plan (2026-12-01): per material id, the
+    /// axis-split side layers `(x_faces, y_faces)` — the layer
+    /// a face whose normal is ±x samples, and the layer for
+    /// ±y faces (grid space). Multitile variant entries carry
+    /// a real split (per-face depiction selection); every
+    /// other entry duplicates its `material_layers` side.
+    /// May be shorter than `material_layers` (hand-built
+    /// specs, prop extensions) — read through
+    /// [`TextureSpec::side_split_for`], never directly.
+    pub material_side_split: Vec<[u32; 2]>,
+    /// Brick-face plan: per BASE material id, whether the
+    /// material is multitile (and not a shore material).
+    /// Indexed by base id only — variant/virtual ids have no
+    /// entry. Consumed by the engine's raster stamper, which
+    /// resolves connection masks against
+    /// `material_mask_splits` instead of rewriting block ids.
+    pub material_multitile: Vec<bool>,
+    /// Brick-face plan: per BASE material id, the axis-split
+    /// side layers for all 16 cardinal connection masks
+    /// (`[mask] -> (x_faces, y_faces)`, compact layer
+    /// indices). Valid only where `material_multitile` is
+    /// true; same base-id indexing as `material_multitile`.
+    pub material_mask_splits: Vec<[[u32; 2]; 16]>,
+}
+
+impl TextureSpec {
+    /// The axis-split side layers for `material_id`: the
+    /// spec's split entry when one was recorded, otherwise
+    /// the entry's single side layer on both axes (the
+    /// pre-split behaviour, byte-for-byte).
+    pub fn side_split_for(&self, material_id: usize) -> [u32; 2] {
+        if let Some(split) = self.material_side_split.get(material_id) {
+            return *split;
+        }
+        let side = self
+            .material_layers
+            .get(material_id)
+            .map(|ml| ml[1])
+            .unwrap_or(0);
+        [side, side]
+    }
 }
 
 /// GPU texture set bound to the render pipeline: texture array +
@@ -1227,6 +1282,11 @@ pub struct TextureSet {
     /// all-zero entry when the spec carries no blends) so the
     /// pipeline layout never changes.
     blends_buffer: wgpu::Buffer,
+    /// Brick-face plan: the per-material axis-split side-layer
+    /// lookup buffer (`TextureSpec::material_side_split`,
+    /// resolved through `side_split_for`). Always present so
+    /// the pipeline layout never changes.
+    side_split_buffer: wgpu::Buffer,
 }
 
 impl TextureSet {
@@ -1246,6 +1306,9 @@ impl TextureSet {
                 macro_layers: Vec::new(),
                 material_macros: Vec::new(),
                 material_blends: Vec::new(),
+                material_side_split: Vec::new(),
+                material_multitile: Vec::new(),
+                material_mask_splits: Vec::new(),
             },
         )
         .expect("dummy texture spec is valid")
@@ -1364,6 +1427,28 @@ impl TextureSet {
         let layers_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("rt-material-layers"),
             contents: bytemuck::cast_slice(&layers_data),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        // Brick-face plan: the axis-split side layers, one
+        // vec2 per material (same indexing as layers_data),
+        // resolved through the spec's fallback rule so a spec
+        // without recorded splits behaves exactly as before.
+        let side_split_data: Vec<[u32; 2]> = (0..layers_data.len())
+            .map(|i| spec.side_split_for(i))
+            .collect();
+        for (id, split) in side_split_data.iter().enumerate() {
+            if layers_data[id][3] != 0
+                && split.iter().any(|&l| l as usize >= spec.layers.len())
+            {
+                return Err(format!(
+                    "material {id} references side-split layer out of range ({} layers)",
+                    spec.layers.len()
+                ));
+            }
+        }
+        let side_split_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("rt-material-side-split"),
+            contents: bytemuck::cast_slice(&side_split_data),
             usage: wgpu::BufferUsages::STORAGE,
         });
         // Stage F: the macro set. Same construction as the tile
@@ -1494,6 +1579,7 @@ impl TextureSet {
             macro_buffer,
             macro_layer_count: macro_layers.len(),
             blends_buffer,
+            side_split_buffer,
         })
     }
 }
@@ -1704,6 +1790,10 @@ impl RtRenderer {
                 // emitter uniforms — render pipeline only, same
                 // reasoning as the sky block at 12.
                 uniform_layout_entry(13),
+                // Brick-face plan: per-material axis-split
+                // side layers — render pipeline only, same
+                // reasoning as the blocks at 12/13.
+                side_layout_entry(14),
             ],
         });
         let query_group1_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -2057,6 +2147,10 @@ impl RtRenderer {
                 wgpu::BindGroupEntry {
                     binding: 13,
                     resource: scene.emitter_uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 14,
+                    resource: scene.textures.side_split_buffer.as_entire_binding(),
                 },
             ],
         });

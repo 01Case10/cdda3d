@@ -44,7 +44,7 @@ fn stage_a_checker_merged_quad_uvs_are_tile_units() {
         id: 42,
         color: [0.7, 0.68, 0.62, 1.0],
         pass: Pass::Opaque,
-        tex_layers: Some([10, 11, 12]),
+        tex_layers: Some([10, 11, 11, 12]),
     };
     // A 4x3 slab of one material: greedy merges each face into a
     // single quad. UV spans equal the extent in tiles horizontally

@@ -141,6 +141,9 @@ fn gpu_scene(device: &wgpu::Device, queue: &wgpu::Queue, world: &VoxelWorld, lay
                 macro_layers: Vec::new(),
                 material_macros: Vec::new(),
                 material_blends: Vec::new(),
+                material_side_split: Vec::new(),
+                material_multitile: Vec::new(),
+                material_mask_splits: Vec::new(),
             },
         )
         .expect("textures attach");

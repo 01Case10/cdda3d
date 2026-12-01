@@ -40,7 +40,7 @@ fn textured_block() -> Block {
         id: 42,
         color: [0.7, 0.68, 0.62, 1.0],
         pass: Pass::Opaque,
-        tex_layers: Some([10, 11, 12]),
+        tex_layers: Some([10, 11, 11, 12]),
     }
 }
 
@@ -195,7 +195,7 @@ fn gate_2f_1_single_material_chunk_uvs_and_layers() {
 fn gate_2f_1_greedy_never_merges_different_layers() {
     let a = textured_block();
     let mut b = textured_block();
-    b.tex_layers = Some([20, 21, 22]);
+    b.tex_layers = Some([20, 21, 21, 22]);
 
     // Two blocks side by side along x, differing only in layers.
     let mut grid = VoxelGrid::new([2, 1, 1]);
@@ -239,7 +239,7 @@ fn gate_2f_1_naive_greedy_parity_with_textures_stamped() {
     let palette = [
         textured_block(),
         Block {
-            tex_layers: Some([1, 2, 3]),
+            tex_layers: Some([1, 2, 2, 3]),
             ..textured_block()
         },
         Block {
@@ -249,7 +249,7 @@ fn gate_2f_1_naive_greedy_parity_with_textures_stamped() {
         Block {
             id: 7,
             pass: Pass::Cutout,
-            tex_layers: Some([5, 5, 5]),
+            tex_layers: Some([5, 5, 5, 5]),
             ..textured_block()
         },
     ];
