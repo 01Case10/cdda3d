@@ -42,10 +42,21 @@ fn key_input(c: char) -> InputT {
 /// platform-independent code.
 const KEY_ESCAPE: i32 = 0x1001;
 
+/// The engine's Tab key code (ui-share `KEY_TAB`).
+const KEY_TAB: i32 = 0x1003;
+
 fn esc_input() -> InputT {
     let mut input = InputT::default();
     input.kind = InputKind::Key;
     input.key_code = KEY_ESCAPE;
+    input.pressed = true;
+    input
+}
+
+fn tab_input() -> InputT {
+    let mut input = InputT::default();
+    input.kind = InputKind::Key;
+    input.key_code = KEY_TAB;
     input.pressed = true;
     input
 }
@@ -280,10 +291,14 @@ fn t2_lookaround_panel_geometry() {
 fn t2_inventory_grid_spells_carried_items() {
     let (mut world, reg) = build("street_block");
     // The gameplay grid (initial publish) spells the sidebar.
+    // Lane P2 re-derivation: CDDA's sidebar has no title line
+    // (parity map S-title), so the old "Cataclysm: Sim"
+    // assertion is replaced by the body-part grid the sidebar
+    // now opens with.
     let rows = world.ui_grid().row_strings();
     assert!(
-        rows.iter().any(|r| r.contains("Cataclysm: Sim")),
-        "gameplay grid must spell the sidebar title:\n{}",
+        rows.iter().any(|r| r.contains("TORSO")),
+        "gameplay grid must spell the body-part sidebar:\n{}",
         rows.join("\n")
     );
     world.apply_input(&reg, &key_input('i'));
@@ -495,11 +510,13 @@ fn pick_result(request_id: u64, hit: bool, pos: [i32; 3]) -> PickResultT {
 }
 
 /// Menu-mouse (2026-11-30): the wheel scrolls the selection —
-/// the sim's established convention is `apply_wheel(delta)` ->
-/// `move_cursor(delta)`, so +1 moves the selection DOWN one
+/// the sim's established convention is `apply_wheel(.., delta)`
+/// -> `move_cursor(delta)`, so +1 moves the selection DOWN one
 /// row and -1 moves it UP. (The engine's winit-side sign flip
 /// that produces this convention is pinned in the engine's
-/// `live_wheel_*` unit tests.)
+/// `live_wheel_*` unit tests. Parity P4 added the pointer
+/// coordinates to the call — the crafting screen routes the
+/// wheel by pane — without changing this convention.)
 #[test]
 fn t2_wheel_scrolls_the_inventory_selection() {
     let (mut world, reg) = build("street_block");
@@ -526,72 +543,81 @@ fn t2_wheel_scrolls_the_inventory_selection() {
 }
 
 /// Menu-mouse: the click hit-test must use the SAME row the
-/// renderer draws. `render_crafting` starts its list at
-/// `list_top_row + 1` (its left pane has a border row the
-/// inventory lacks); the pre-fix `apply_click` used
-/// `list_top_row` for every state, so every crafting click
-/// selected the row BELOW the one clicked, and a click on the
-/// pane's border row selected the first recipe.
+/// renderer draws. RE-DERIVED for Parity P4 (the pre-P4
+/// version asserted the old two-pane geometry, list at
+/// `list_top_row + 1` over the hardcoded 8-recipe list): the
+/// P4 renderer draws the real corpus under category tabs —
+/// list rows start at `CRAFT_LIST_TOP` (tab boxes, subtab
+/// row and head-info row above them), and CDDA opens on the
+/// wildcard FAVORITE tab (empty), so the test Tabs to the
+/// WEAPON category before clicking.
 #[test]
 fn t2_click_crafting_rows_match_the_renderer() {
     let (mut world, reg) = build("street_block");
     world.apply_input(&reg, &key_input('&'));
     assert_eq!(world.ui_state(), UiState::Crafting);
+    world.apply_input(&reg, &tab_input());
     let layout = world.ui.layout();
-    let x = (layout.list_left_col as u32 * layout.cell_w + 2) as i32;
-    // Row index 2 is DRAWN at grid row list_top_row + 1 + 2.
-    let y = ((layout.list_top_row + 1 + 2) as u32 * layout.cell_h + 2) as i32;
+    // Inside the list's name field (column 4 < CRAFT_DETAIL_COL).
+    let x = (4 * layout.cell_w + 2) as i32;
+    // Row index 2 is DRAWN at grid row CRAFT_LIST_TOP + 2.
+    let y = ((sim::ui::CRAFT_LIST_TOP + 2) as u32 * layout.cell_h + 2) as i32;
     let msgs = world.apply_input(&reg, &mouse_input(x, y));
     assert_eq!(ui_frames(&msgs).len(), 1, "crafting click publishes: {msgs:?}");
     assert_eq!(world.ui.cursor(), 2, "clicking drawn row 2 selects row 2");
-    // The pane border row (list_top_row) draws no recipe:
+    // The head-info row (CRAFT_LIST_TOP - 1) draws no recipe:
     // clicking it selects nothing and publishes nothing.
-    let y = (layout.list_top_row as u32 * layout.cell_h + 2) as i32;
+    let y = ((sim::ui::CRAFT_LIST_TOP - 1) as u32 * layout.cell_h + 2) as i32;
     let msgs = world.apply_input(&reg, &mouse_input(x, y));
-    assert!(msgs.is_empty(), "border-row click publishes nothing: {msgs:?}");
-    assert_eq!(world.ui.cursor(), 2, "border-row click changes no selection");
+    assert!(msgs.is_empty(), "head-row click publishes nothing: {msgs:?}");
+    assert_eq!(world.ui.cursor(), 2, "head-row click changes no selection");
 }
 
-/// Menu-mouse: a click has a RIGHT bound too. Crafting's right
-/// pane shows the selected recipe's details — the pre-fix
-/// hit-test had no x bound at all, so a click on the detail
-/// pane at a list row's height selected that row.
+/// Menu-mouse: a click has a RIGHT bound too. Crafting's
+/// detail pane (from `CRAFT_DETAIL_COL`) shows the selected
+/// recipe — a click there at a list row's height selects
+/// nothing. RE-DERIVED for Parity P4 geometry (was: the old
+/// right pane at cols*2/3 over the 8-recipe list).
 #[test]
 fn t2_click_crafting_right_pane_selects_nothing() {
     let (mut world, reg) = build("street_block");
     world.apply_input(&reg, &key_input('&'));
+    world.apply_input(&reg, &tab_input());
     let layout = world.ui.layout();
-    // Deep in the right (detail) pane, at drawn row 1's height.
-    let x = (layout.cols as u32 * 2 / 3 * layout.cell_w) as i32;
-    let y = ((layout.list_top_row + 1 + 1) as u32 * layout.cell_h + 2) as i32;
+    // Deep in the detail pane, at drawn row 1's height.
+    let x = ((sim::ui::CRAFT_DETAIL_COL + 8) as u32 * layout.cell_w) as i32;
+    let y = ((sim::ui::CRAFT_LIST_TOP + 1) as u32 * layout.cell_h + 2) as i32;
     let msgs = world.apply_input(&reg, &mouse_input(x, y));
     assert!(msgs.is_empty(), "right-pane click publishes nothing: {msgs:?}");
     assert_eq!(world.ui.cursor(), 0, "right-pane click changes no selection");
 }
 
-/// Menu-mouse: clicking a main-menu entry selects it (the
-/// menu's list geometry comes from `menu_box`, not the
-/// full-frame list rows).
+/// Menu-mouse (Lane P6 re-derivation): clicking a main-menu
+/// TAB selects it — the menu's geometry is CDDA's tab bar
+/// (`menu_geom`), not the retired centred entry box. The
+/// click target is read off the rendered grid itself, so
+/// the test pins behaviour, not the layout arithmetic.
 #[test]
-fn t2_click_main_menu_entry_selects_it() {
+fn t2_click_main_menu_tab_selects_it() {
     let reg = DefRegistry::load(&defs_path()).expect("registry loads");
     let mut scene = Scene::load_file(&scene_path("street_block")).expect("scene loads");
     scene.ui_start = Some("main-menu".to_string());
     let mut world = World::from_scene(&reg, &scene).expect("world builds");
     world.snapshot(&reg);
     assert_eq!(world.ui_state(), UiState::MainMenu);
+    world.refresh_ui(&reg).expect("menu frame");
     let layout = world.ui.layout();
-    // menu_box (ui.rs): bw = cols/2, bh = rows/2, origin
-    // centered; entries start at (bx + 2, by + 4).
-    let bw = (layout.cols / 2).max(10).min(layout.cols);
-    let bh = (layout.rows / 2).max(10).min(layout.rows);
-    let bx = (layout.cols - bw) / 2;
-    let by = (layout.rows - bh) / 2;
-    let x = ((bx + 2) as u32 * layout.cell_w + 2) as i32;
-    let y = ((by + 4 + 2) as u32 * layout.cell_h + 2) as i32;
+    let rows = world.ui_grid().row_strings();
+    let (ty, tx) = rows
+        .iter()
+        .enumerate()
+        .find_map(|(y, r)| r.find("[World]").map(|x| (y, x)))
+        .expect("tab bar renders [World]");
+    let x = (tx as u32 * layout.cell_w + 2) as i32;
+    let y = (ty as u32 * layout.cell_h + 2) as i32;
     let msgs = world.apply_input(&reg, &mouse_input(x, y));
-    assert_eq!(ui_frames(&msgs).len(), 1, "menu click publishes: {msgs:?}");
-    assert_eq!(world.ui.cursor(), 2, "clicking entry 2 selects entry 2");
+    assert_eq!(ui_frames(&msgs).len(), 1, "tab click publishes: {msgs:?}");
+    assert_eq!(world.ui.cursor(), 3, "clicking the [World] tab selects tab 3");
 }
 
 /// Menu-mouse, LookAround: a PickResult hit (the engine ran
@@ -644,12 +670,25 @@ fn t2_main_menu_entry_via_ui_start() {
     let f = world.refresh_ui(&reg).expect("menu frame");
     assert_eq!(f.mode, UiMode::UiInput, "menu is a UiInput state");
     let rows = world.ui_grid().row_strings();
+    // Lane P6: the title is CDDA's ASCII art (block glyphs,
+    // no literal "CATACLYSM" — the art IS the title); the
+    // pins are the tab bar, the version line, and the tip.
     assert!(
-        rows.iter().any(|r| r.contains("CATACLYSM")),
-        "menu grid spells the title:\n{}",
+        rows.iter().any(|r| r.contains("[MOTD]")),
+        "menu grid shows the tab bar:\n{}",
         rows.join("\n")
     );
-    assert!(rows.iter().any(|r| r.contains("New Game")));
+    assert!(rows.iter().any(|r| r.contains("[New Game]")));
+    assert!(rows.iter().any(|r| r.contains("Tip of the day:")));
+    // The version line sits under the MOTD pane on the
+    // default tab (CDDA's pane likewise covers it); it
+    // shows on a pane-less tab — switch to New Game by its
+    // hotkey and check it there, with the sub-menu open.
+    world.apply_input(&reg, &key_input('n'));
+    let rows = world.ui_grid().row_strings();
+    assert!(rows.iter().any(|r| r.contains("Version: 0.I-1")));
+    assert!(rows.iter().any(|r| r.contains("Custom Character")));
+    world.apply_input(&reg, &key_input('m'));
     // Esc in the menu is a no-op (no game behind it yet).
     let msgs = world.apply_input(&reg, &esc_input());
     assert!(msgs.is_empty(), "Esc in MainMenu publishes nothing: {msgs:?}");
@@ -683,9 +722,29 @@ fn t2_torn_frame_race() {
                 weather: "clear".to_string(),
                 carried: vec![("rock".to_string(), 3), ("stick".to_string(), 1)],
                 messages: Vec::new(),
+                motd: None,
+                credits: None,
+                title_art: Vec::new(),
+                tip: None,
                 look_lines: Vec::new(),
                 ground_items: Vec::new(),
                 examine_lines: Vec::new(),
+                // Lane P2 sidebar fields: inert values — this
+                // fixture drives the Inventory state, which
+                // never reads them.
+                place_name: "race".to_string(),
+                body_parts: Some([100; 6]),
+                stats: Default::default(),
+                speed: 100,
+                move_balance: 100,
+                in_vehicle: false,
+                carried_weight_g: 0,
+                weight_capacity_g: 45_000,
+                lighting: "very dark",
+                minimap: Vec::new(),
+                craft_have: Default::default(),
+                craft_qualities: Default::default(),
+                craft_too_dark: false,
             };
             ui.publish(&view).expect("publish");
             if n % 3 == 0 {
@@ -786,9 +845,9 @@ fn delta_of(msgs: &[MessageT]) -> &proto::DeltaT {
 fn m1_message_log_opens_scrolls_and_is_not_a_turn() {
     let (mut world, reg) = build("street_block");
     // 60 lines: more than one page at the default size (the
-    // page is rows-5 ≈ 35), so scrolling genuinely pages.
+    // page is rows-2 = 43), so scrolling genuinely pages.
     for n in 0..60 {
-        world.messages.push(format!("log line {n}"));
+        world.log(format!("log line {n}"));
     }
     let turn0 = world.game_turn;
     // 'P' (0.I-1 keybindings: "messages" = 'P') opens the log:
@@ -806,9 +865,11 @@ fn m1_message_log_opens_scrolls_and_is_not_a_turn() {
     // The grid spells the world's ACTUAL messages, latest page
     // first view: the newest line is visible on open.
     let rows = world.ui_grid().row_strings();
+    // Lane P6: CDDA's dialog is untitled — its identity is
+    // the filter footer on the bottom border row.
     assert!(
-        rows.iter().any(|r| r.contains("Message log")),
-        "log grid must spell its title:\n{}",
+        rows.iter().any(|r| r.contains("to filter")),
+        "log grid must show the filter footer:\n{}",
         rows.join("\n")
     );
     assert!(

@@ -477,6 +477,13 @@ struct App {
     /// every presented frame repaid the full build and the RT
     /// demo ran at 0 fps.
     rt_cache: Option<engine::rt::RtSceneCache>,
+    /// Per-dispatch workgroup cap for the RT renderer, decided
+    /// from the window's adapter in `resumed` (see
+    /// `treebuild::render::dispatch_cap_for_adapter`): software
+    /// adapters keep the llvmpipe-safe cap, hardware GPUs render
+    /// in a single dispatch. Defaults to the software cap until
+    /// `resumed` runs.
+    rt_dispatch_cap: u32,
     /// Stub UI store + router (Phase 2h.4 windowed half): clicks
     /// route through the Phase 4 input router and land in
     /// `input_sink` — the engine has no IPC socket client yet, so
@@ -650,6 +657,7 @@ impl App {
             fps_counter: FpsCounter::new(),
             pacer,
             rt_cache: None,
+            rt_dispatch_cap: treebuild::render::SOFTWARE_DISPATCH_CAP,
             ui_store,
             router,
             input_sink: Vec::new(),
@@ -876,6 +884,13 @@ impl App {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) -> Result<engine::frame::FrameOutcome, engine::capture::CaptureError> {
+        // Keep the cached renderer's dispatch cap at the
+        // adapter's verdict (the cache preserves it across
+        // rebuilds; the first frame may still build capped,
+        // which is safe on every adapter).
+        if let Some(cache) = &mut self.rt_cache {
+            cache.set_dispatch_cap(self.rt_dispatch_cap);
+        }
         let outcome = engine::frame::render_frame_with_rt_cache(
             device,
             queue,
@@ -1193,6 +1208,11 @@ impl ApplicationHandler for App {
             None,
         ))
         .expect("request device");
+        // The RT dispatch cap follows the adapter: uncapped on
+        // hardware, capped on software rasterisers (llvmpipe's
+        // large-dispatch segfault — see treebuild::render).
+        self.rt_dispatch_cap =
+            treebuild::render::dispatch_cap_for_adapter(&adapter.get_info());
         let caps = surface.get_capabilities(&adapter);
         let format = caps
             .formats

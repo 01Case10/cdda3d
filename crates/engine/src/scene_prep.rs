@@ -1643,7 +1643,10 @@ pub fn prepare_raster_wire(
     textures_dir: Option<&Path>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     let scale = mesher::scale::WorldScale::default();
-    let mut filtered = world::filtered_map(&wire.map, wire.min_game_z, visible_levels);
+    // The wire scene's filtered map carries the conditional
+    // cutaway (Joey 2026-11-30): qualifying buildings' roofs
+    // are cut inside it, per-building, not by level.
+    let mut filtered = wire.filtered_wire_map(visible_levels);
     // Lane V: the wire scene's OWN vehicle scene (derived
     // from its snapshot) wins over the caller's fixture
     // scene — a wire world renders its snapshot's vehicles,

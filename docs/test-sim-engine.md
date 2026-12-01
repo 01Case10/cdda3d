@@ -273,8 +273,10 @@ consumes its output:
 
 Explicit **non-goals**: no save/load, no JSON mod loading (except
 the def-universe import in §8.3, if Joey picks B or C), no NPC
-dialogue, no crafting simulation (the crafting *screen* opens; its
-contents are a list), no hunger/health simulation beyond hp_frac,
+dialogue, no crafting simulation (the crafting *screen* opens with
+the full real recipe corpus and CDDA's display organisation —
+Parity P4 below; *executing* a craft remains the §3.2 non-goal,
+decision D2=A), no hunger/health simulation beyond hp_frac,
 no roof collapse when a wall is destroyed, no pathfinding beyond
 greedy chase, no SDL/curses — the sim's UI is drawn CPU-side into
 the shm store with real font rendering (§3.3, Joey's decision).
@@ -322,6 +324,76 @@ hash. Add a state machine on top:
   as the named simplification in place of CDDA's count UI.
   Confirming an empty menu spends no turn. `ui_start` names:
   `messages`, `examine`, `pickup`, `drop`, `drop_adjacent`.
+  **Lane P2 addition (2026-12-01, parity map §2.1 / §6 D1=A,
+  D5=A):** the `Gameplay` sidebar is rebuilt to CDDA's
+  `panels.cpp` panel set. The player carries real per-body-part
+  HP (`World::player_parts`: head/torso/L/R arm/L/R leg on the
+  100-point part scale; damage to the player lands on one part
+  via the seeded `HIT_PART_WEIGHTS` draw, and the wire
+  `hp_frac` aggregate is the parts' mean, still floored by
+  `PLAYER_HP_FLOOR` — the sim has no death state) and a real
+  stat block (`World::player_stats`, scene key `stats =
+  [str, dex, int, per]`, default the 8/8/8/8 chargen baseline).
+  Speed is derived (baseline 100 − leg-damage and overweight
+  penalties; `World::player_speed`) and load-bearing:
+  `spend_move_points` refills the move balance by it.
+  Carrying capacity is upstream's formula (13 kg + Str × 4 kg).
+  The sidebar renders, in CDDA's order: the body-part bar
+  grid, Str/Dex/Int/Per + Speed + Move + Power lines, the
+  fields whose systems the sim does not model labelled
+  `not simulated` (focus, mood, weariness, pain, rest,
+  hunger, thirst — never invented values; `n/s` where the
+  column is narrow), a Place/Lighting/Weather/Moon/Date/Time
+  header (place = the scene's `place` key or its name; moon
+  has no lunar epoch in the sim calendar, so it too is
+  `not simulated`), a 15×7 minimap beside the header built
+  from the visibility cache's tile memory (visible tiles
+  full colour, memorised dimmed, unseen blank, `@` centred),
+  the carried-weight line in lbs, and the recent-messages
+  area (one colour — per-type colouring is Lane P6). The old
+  title line, single-pool `HP: %` line, `Pos:` line and
+  key-hint list are gone (map S9/S-title).
+  **Parity P4 addition (2026-12-01, parity map §2.4/§6, decision
+  D2=A):** `Crafting` renders the real P1 recipe corpus (5,629
+  recipes) behind CDDA's own organisation — category tabs from
+  the importer's `recipe_categories` section (the game's
+  `recipe_category` table, file order; wildcard `*` first, its
+  FAVORITE subtab is the open state, exactly as upstream),
+  subcategory tabs per category, and a detail pane carrying
+  `recipe::info`'s fields from real data (primary skill,
+  difficulty, time, dark-crafting, nearby count, tools with
+  quality levels, components — each with on-hand counts) plus
+  the "Recipe Result" item-info block (description, material,
+  volume/weight/length in CDDA's imperial display, category,
+  price). Availability is computed from the player's carried
+  items plus ground piles within CDDA's crafting radius
+  (PICKUP_RANGE 6, square, same level; the ground side is the
+  sim's per-tile top stack), drives the list's craftable-first
+  order and row greying, and shows as a head-row verdict
+  (`craftable` / `missing components` / `missing tools` /
+  `too dark to craft` — the darkness input is the player
+  tile's BLANK lit level). Tool satisfaction is presence-based
+  (no charge model — charge counts display but are not
+  enforced). Keys follow CDDA's CRAFTING context: Tab cycles
+  the category (Shift-Tab is not representable — no modifiers
+  in the input model), Left/Right (h/l) step the subtab
+  skipping empty ones, PgUp/PgDn scroll at CDDA's rate,
+  `f`/`/` opens the live text filter, `r` resets it, `*`
+  toggles a session favourite (UI-side set, no persistence).
+  Enter is a deliberate no-op: display parity only, crafting
+  execution stays the §3.2 non-goal. Not carried: skill levels
+  and failure chances (no skill model), NEW!/learned marking
+  (no learned state — the full corpus shows), batch mode,
+  Describe/Related/Choose-crafter popups. The static corpus
+  is organised once into a `CraftingIndex` when the world
+  first publishes (never per frame); the per-frame list is a
+  cache keyed by (tab, subtab, filter, favourites, inventory
+  fingerprint). Data note: P4 also closed two P1 importer gaps
+  the pane exposed — recipe `using` requirement references
+  (3,034 recipes) and `"LIST"` requirement splicing (1,883
+  recipes) are now expanded importer-side, so components /
+  tools / qualities are whole (recipes left with none are the
+  genuinely input-free ones, 485 of 5,629).
 - Transitions on the real key bindings the engine will send:
   `i` → Inventory, `&`/craft key → Crafting, `;` → LookAround,
   `Esc`/`q` → back to Gameplay. While in UiInput, movement keys are
@@ -390,6 +462,80 @@ hash. Add a state machine on top:
   Item string id, `count`) seeding the inventory; display name
   = the def's `name` when present, else its string id. Pickup
   and drop remain S6 (T8).
+
+**Lane P6 settlements (2026-12-01, parity map §2/§6 — message
+log + main menu):**
+
+- **MessageLog:** `World.messages` are now records
+  (`LogMessage { turn, class, text, count }`), not strings.
+  `World::log` / `log_class` stamp the game turn and class at
+  log time and coalesce exactly as 0.I-1 `Messages::add_msg`
+  (same text + class as the last record within 3 turns bumps
+  its count). Classes are carried only where a call site
+  honestly has one — today the vehicle crash logs `Bad`;
+  door/smash/pickup/drop/vehicle-control lines are `Neutral`.
+  Plain-text consumers keep the bare text: the sidebar tail
+  prints `text` plus the ` x N` repeat suffix, no timestamp.
+  The dialog renders `messages.cpp`'s shape at 142×45: full
+  height, width up to the sidebar's first column (CDDA's is
+  3 cells wider — the sidebar-width delta, P2's row), untitled
+  border, an 11-wide time field right-aligned to column 12 in
+  light blue, text folded at width−14 coloured by class
+  (`msgtype_to_color`), and the same-time bracket spine
+  (┌/│ in column 11, the time stamped on the group's LAST
+  line — the new_bottom print loop). **Named deviation:** the
+  stamp is the game time-of-day (`calendar::to_string_time_of_day`,
+  e.g. `8:01:03AM` — the stamp CDDA's own sidebar uses), not
+  the dialog's clipped relative duration (`12 seconds`); the
+  parity gate pins a coloned timestamp on the message row.
+  The footer prints on the bottom border row at column 1
+  (`< Press f, F, or / to filter, r or R to reset >`, or
+  `< filter >` with the filter text in light green). `f`/`F`/`/`
+  opens the filter input (help window across the dialog's full
+  width at its bottom, the input line on its bottom border);
+  Enter applies `dialog::do_filter` verbatim — split at the
+  first `:`, a parseable type prefix restricts the class (an
+  unparseable one still leaves the post-colon text as the
+  filter text), case-insensitive substring over the counted
+  line; `r`/`R` resets. M1's scroll set (arrows/vi-keys/
+  PgUp/PgDn/wheel) is unchanged, over folded display lines.
+- **MainMenu:** rebuilt to `main_menu.cpp`'s opening screen.
+  The window is FULL_SCREEN (80×24) grown by half the surplus
+  per axis (110×33 at (16,6) on the 142×45 grid); the title
+  art is **data-driven** — `data/title/en.title` imported
+  through the defs `meta` section (P1's path, extended by P6
+  with `title` + `credits`), colour tags interpreted, drawn
+  from the window top at the centred 80-wide offset; fallback
+  when absent is CDDA's own alt text line. Then the literal
+  version line (`Version: 0.I-1 (Ito-1) Stable Release`,
+  light blue, centred — on the MOTD tab the pane covers it,
+  exactly as upstream's pane covers `w_open`). The 9-tab bar
+  (`[MOTD] [New Game] [Load] [World] [Tutorial Game]
+  [Settings] [Help] [Credits] [Quit]`) sits 3 rows above the
+  window bottom, spread by `print_menu`'s spacing arithmetic,
+  hotkey letters in yellow, selected tab hilite-filled; a rule
+  runs above it; below it the red bugs line — replaced by the
+  selected New Game item's yellow hint on that tab — and the
+  light-cyan `Tip of the day: …` (the world picks the tip from
+  the registry corpus by game day). MOTD (default tab) and
+  Credits render `display_text` panes: 80×24, grid-centred,
+  top at the window top, title on the border, text folded at
+  78 (MOTD base colour light red — upstream colorizes it;
+  Credits light gray), Up/Down/PgUp/PgDn scroll. New Game /
+  Load / World / Settings open the sub-menu box above the tab
+  bar at the tab's left edge (items per `main_menu.cpp`;
+  Load/World list the sim's one scene as its one world,
+  `Name (1)`; World leads with `Create World`). Tutorial /
+  Help / Quit have no pane upstream (action tabs). Navigation:
+  Left/Right/Tab cycle with wrap, hotkey chars select tabs
+  (`?` = Help), mouse clicks select tabs and sub-menu rows.
+  Everything remains display-only (map M2/M6): Enter/Esc do
+  nothing, no entry starts or loads a game, and the Settings
+  sub-items open nothing. Not carried: the MOTD/Credits pane
+  scrollbar glyphs, and sub-item hotkeys (several collide
+  with tab hotkeys — `u` is both Tutorial and Custom
+  Character — and the two sets' precedence is not pinned
+  here).
 
 ### 3.4 Scene format
 One text file per scene, loadable by both the sim and (for fixture

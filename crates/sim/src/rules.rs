@@ -339,7 +339,7 @@
 use proto::{EffectEventT, EffectKind, InputKind, InputT, LitLevel, MessageT, UiMode, Vec3iT};
 
 use crate::defs::{Def, DefRegistry, Kind};
-use crate::ui::UiState;
+use crate::ui::{MsgClass, UiState};
 use crate::visibility;
 use crate::world::World;
 
@@ -584,7 +584,7 @@ impl World {
                     return Vec::new();
                 }
                 let view = self.ui_view(reg);
-                if self.ui.apply_wheel(input.wheel_delta, &view) {
+                if self.ui.apply_wheel(input.mouse_x, input.mouse_y, input.wheel_delta, &view) {
                     return self.ui_flush(reg);
                 }
                 Vec::new()
@@ -881,7 +881,7 @@ impl World {
             dir,
         );
         self.set_player_pos(target);
-        self.spend_move_points(points);
+        self.spend_move_points(reg, points);
     }
 
     /// Attempt a z-move (S8): `dz` -1 descends (`>`), +1
@@ -928,7 +928,7 @@ impl World {
         // -move_cost)` at :12621; the +500 climbing cases
         // are the fallback the sim does not model). From a
         // full balance that is the same 1 s as a floor step.
-        self.spend_move_points(100);
+        self.spend_move_points(reg, 100);
     }
 
     /// Apply an armed Open/Close to the tile adjacent to the
@@ -968,7 +968,7 @@ impl World {
         }
         self.set_terrain(target, new_id);
         // The message log (gameplay sidebar) records the action.
-        self.messages.push(match action {
+        self.log(match action {
             PendingAction::Open => "You open the door.".to_string(),
             PendingAction::Close => "You close the door.".to_string(),
             PendingAction::Bash => "You smash it.".to_string(),
@@ -1046,7 +1046,7 @@ impl World {
             }
             self.push_effect(hit_flash(target));
             self.push_effect(bash_sound(target));
-            self.messages.push("You smash it.".to_string());
+            self.log("You smash it.");
             return true;
         }
         // Terrain: no bash_result = unbashable.
@@ -1073,7 +1073,7 @@ impl World {
         self.set_terrain(target, new_id);
         self.push_effect(hit_flash(target));
         self.push_effect(bash_sound(target));
-        self.messages.push("You smash it.".to_string());
+        self.log("You smash it.");
         true
     }
 
@@ -1102,7 +1102,7 @@ impl World {
         self.set_tile_items(pos, new_top, new_count);
         self.carried_add(top);
         let name = Self::item_display_name(reg, top);
-        self.messages.push(format!("You pick up the {name}."));
+        self.log(format!("You pick up the {name}."));
         true
     }
 
@@ -1123,7 +1123,7 @@ impl World {
         }
         self.set_tile_items(target, id, count + 1);
         let name = Self::item_display_name(reg, id);
-        self.messages.push(format!("You drop the {name}."));
+        self.log(format!("You drop the {name}."));
         true
     }
 
@@ -1225,8 +1225,7 @@ impl World {
                 .find(|v| v.id == vid)
                 .map(|v| v.name.clone())
                 .unwrap_or_default();
-            self.messages
-                .push(format!("You release the controls of the {name}."));
+            self.log(format!("You release the controls of the {name}."));
             return;
         }
         let Some(vid) = self.player_vehicle else {
@@ -1239,16 +1238,14 @@ impl World {
             .vehicle_part_with_flag_at(reg, pos, "CONTROLS")
             .is_some_and(|(v, _)| v == vid);
         if !has_controls {
-            self.messages
-                .push("You can't drive the vehicle from here.".to_string());
+            self.log("You can't drive the vehicle from here.");
             return;
         }
         if let Some(v) = self.vehicles.iter_mut().find(|v| v.id == vid) {
             v.engine_on = true;
             let name = v.name.clone();
             self.controlling_vehicle = Some(vid);
-            self.messages
-                .push(format!("You take control of the {name}."));
+            self.log(format!("You take control of the {name}."));
         }
     }
 
@@ -1672,7 +1669,7 @@ impl World {
                     // engine) — only speed and cruise die;
                     // releasing is '^'s job.
                     self.push_effect(hit_flash(at));
-                    self.messages.push(format!("The {name} crashes!"));
+                    self.log_class(format!("The {name} crashes!"), MsgClass::Bad);
                     crashed = true;
                     break;
                 }

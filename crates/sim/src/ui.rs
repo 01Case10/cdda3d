@@ -64,7 +64,8 @@ use ui_share::synthetic::synthetic_terrain_rect;
 use ui_share::TerrainRect;
 
 pub use ui_share::input::{
-    KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_LEFT, KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_RIGHT, KEY_UP,
+    KEY_BACKSPACE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_LEFT, KEY_PAGE_DOWN,
+    KEY_PAGE_UP, KEY_RIGHT, KEY_TAB, KEY_UP,
 };
 
 /// The bundled font file's bytes (see module docs for the
@@ -92,22 +93,794 @@ pub const COL_HILITE_BG: [u8; 4] = [50, 70, 110, 255];
 pub const COL_CLEAR: [u8; 4] = [0, 0, 0, 0];
 pub const COL_GREEN: [u8; 4] = [120, 220, 120, 255];
 pub const COL_RED: [u8; 4] = [230, 110, 110, 255];
+// Lane P6: the CDDA message-type / menu colours
+// (msgtype_to_color in 0.I-1 output.cpp; the main menu's
+// c_light_cyan / c_light_blue / c_yellow accents). The sim
+// palette is an approximation of the curses palette, as
+// with the colours above.
+pub const COL_WHITE: [u8; 4] = [235, 235, 235, 255];
+pub const COL_LIGHT_GRAY: [u8; 4] = [200, 200, 200, 255];
+pub const COL_LIGHT_GREEN: [u8; 4] = [140, 255, 140, 255];
+pub const COL_LIGHT_RED: [u8; 4] = [255, 120, 120, 255];
+pub const COL_YELLOW: [u8; 4] = [255, 235, 130, 255];
+pub const COL_PINK: [u8; 4] = [255, 140, 200, 255];
+pub const COL_LIGHT_BLUE: [u8; 4] = [140, 200, 255, 255];
+pub const COL_BLUE: [u8; 4] = [90, 120, 255, 255];
+pub const COL_LIGHT_CYAN: [u8; 4] = [140, 255, 255, 255];
+pub const COL_CYAN: [u8; 4] = [60, 200, 200, 255];
+pub const COL_BROWN: [u8; 4] = [170, 120, 60, 255];
 
-/// Crafting screen contents: a fixed recipe list (the screen
-/// opens and navigates; crafting itself is a §3.2 non-goal).
-pub const RECIPES: &[&str] = &[
-    "bandage",
-    "torch",
-    "pointy stick",
-    "makeshift knife",
-    "rag",
-    "wooden spear",
-    "fire drill",
-    "sewing kit (improvised)",
-];
+/// Message classes (Lane P6): CDDA's `game_message_type`
+/// (0.I-1 messages.h), the subset the sim's log call sites
+/// can honestly carry. The world stamps each log record
+/// with one; the log dialog and (later, P2) the sidebar
+/// colour lines by it, exactly `msgtype_to_color`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MsgClass {
+    Neutral,
+    Good,
+    Bad,
+    Mixed,
+    Warning,
+    Info,
+    Debug,
+    Critical,
+    Headshot,
+    Grazing,
+}
+
+impl MsgClass {
+    /// The fresh-message colour (msgtype_to_color's
+    /// non-old column): good = light green, bad = light
+    /// red, mixed/headshot = pink, warning/critical =
+    /// yellow, info/grazing = light blue, neutral/debug =
+    /// white.
+    pub fn color(&self) -> [u8; 4] {
+        match self {
+            MsgClass::Good => COL_LIGHT_GREEN,
+            MsgClass::Bad => COL_LIGHT_RED,
+            MsgClass::Mixed | MsgClass::Headshot => COL_PINK,
+            MsgClass::Warning | MsgClass::Critical => COL_YELLOW,
+            MsgClass::Info | MsgClass::Grazing => COL_LIGHT_BLUE,
+            MsgClass::Neutral | MsgClass::Debug => COL_WHITE,
+        }
+    }
+
+    /// CDDA's filter type names (msg_type_and_names): the
+    /// `type:` prefix of a message-log filter string.
+    pub fn from_filter_name(name: &str) -> Option<MsgClass> {
+        match name {
+            "good" => Some(MsgClass::Good),
+            "bad" => Some(MsgClass::Bad),
+            "mixed" => Some(MsgClass::Mixed),
+            "warning" => Some(MsgClass::Warning),
+            "info" => Some(MsgClass::Info),
+            "neutral" => Some(MsgClass::Neutral),
+            "debug" => Some(MsgClass::Debug),
+            "headshot" => Some(MsgClass::Headshot),
+            "critical" => Some(MsgClass::Critical),
+            "grazing" => Some(MsgClass::Grazing),
+            _ => None,
+        }
+    }
+}
+
+/// One message-log record as the renderer sees it (plain
+/// data, world-assembled like the rest of UiView): the
+/// game-time-of-day stamp, the class, the bare text, and
+/// the repeat count (CDDA's coalescing — the renderer
+/// appends " x N" the way `get_with_count` does).
+#[derive(Debug, Clone)]
+pub struct UiMessage {
+    pub time: String,
+    pub class: MsgClass,
+    pub text: String,
+    pub count: u32,
+}
+
+impl UiMessage {
+    /// The displayed line: text plus the repeat suffix
+    /// when the message repeated (0.I-1 get_with_count:
+    /// `"%s x %d"`).
+    pub fn with_count(&self) -> String {
+        if self.count <= 1 {
+            self.text.clone()
+        } else {
+            format!("{} x {}", self.text, self.count)
+        }
+    }
+}
+
+/// One folded display line of the message-log dialog
+/// (Lane P6): the timestamp column text (Some only on a
+/// same-time group's LAST line — messages.cpp's
+/// new_bottom print loop stamps the time where the group
+/// ends), the grouping bracket for the lines above it,
+/// and the folded text cells.
+struct LogLine {
+    time: Option<String>,
+    bracket: char,
+    cells: Vec<(char, [u8; 4])>,
+}
+
+/// CDDA colour names as they appear in `<color_...>` tags
+/// (title art, MOTD, credits, filter help), mapped onto
+/// the sim palette.
+fn tag_color(name: &str) -> Option<[u8; 4]> {
+    Some(match name {
+        "white" => COL_WHITE,
+        "light_gray" | "light_grey" => COL_LIGHT_GRAY,
+        "dark_gray" | "dark_grey" => COL_DIM,
+        "red" => COL_RED,
+        "light_red" => COL_LIGHT_RED,
+        "green" => COL_GREEN,
+        "light_green" => COL_LIGHT_GREEN,
+        "blue" => COL_BLUE,
+        "light_blue" => COL_LIGHT_BLUE,
+        "cyan" => COL_CYAN,
+        "light_cyan" => COL_LIGHT_CYAN,
+        "yellow" => COL_YELLOW,
+        "brown" => COL_BROWN,
+        "magenta" | "pink" | "light_magenta" => COL_PINK,
+        _ => return None,
+    })
+}
+
+/// Parse CDDA `<color_...>` markup into per-char coloured
+/// cells: `<color_x>` pushes a colour, `</color>` pops
+/// back to the enclosing one (or `base`); other tags are
+/// dropped, as the game's colour parser drops markup it
+/// doesn't render.
+pub fn tagged_cells(text: &str, base: [u8; 4]) -> Vec<(char, [u8; 4])> {
+    let mut out: Vec<(char, [u8; 4])> = Vec::new();
+    let mut stack: Vec<[u8; 4]> = Vec::new();
+    let cur = |stack: &Vec<[u8; 4]>| *stack.last().unwrap_or(&base);
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '<' {
+            out.push((ch, cur(&stack)));
+            continue;
+        }
+        let mut tag = String::new();
+        let mut closed = false;
+        for c in chars.by_ref() {
+            if c == '>' {
+                closed = true;
+                break;
+            }
+            tag.push(c);
+        }
+        if !closed {
+            // Unterminated '<': literal text, not markup.
+            out.push(('<', cur(&stack)));
+            for c in tag.chars() {
+                out.push((c, cur(&stack)));
+            }
+            continue;
+        }
+        if let Some(name) = tag.strip_prefix("color_") {
+            stack.push(tag_color(name).unwrap_or_else(|| cur(&stack)));
+        } else if tag == "/color" {
+            stack.pop();
+        }
+    }
+    out
+}
+
+/// Word-fold coloured cells at `width` (the renderer's
+/// foldstring): breaks at the last space that fits,
+/// hard-breaks a longer word, '\n' forces a break, and
+/// runs of spaces survive (the credits' column layout
+/// depends on them).
+pub fn fold_cells(
+    cells: &[(char, [u8; 4])],
+    width: usize,
+) -> Vec<Vec<(char, [u8; 4])>> {
+    let width = width.max(1);
+    let mut lines: Vec<Vec<(char, [u8; 4])>> = Vec::new();
+    let mut cur: Vec<(char, [u8; 4])> = Vec::new();
+    let mut last_space: Option<usize> = None;
+    for &(ch, col) in cells {
+        if ch == '\n' {
+            lines.push(std::mem::take(&mut cur));
+            last_space = None;
+            continue;
+        }
+        if cur.len() >= width {
+            match last_space {
+                Some(sp) if sp > 0 => {
+                    let rest = cur.split_off(sp + 1);
+                    lines.push(std::mem::take(&mut cur));
+                    last_space = rest
+                        .iter()
+                        .rposition(|&(c, _)| c == ' ')
+                        .map(|p| p);
+                    cur = rest;
+                }
+                _ => {
+                    lines.push(std::mem::take(&mut cur));
+                    last_space = None;
+                }
+            }
+        }
+        if ch == ' ' {
+            last_space = Some(cur.len());
+        }
+        cur.push((ch, col));
+    }
+    if !cur.is_empty() || lines.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
+/// The message-log filter help text (messages.cpp's
+/// filter_help_text, debug type omitted as upstream omits
+/// it outside debug mode): light-gray prose, the type list
+/// in each type's own colour, white examples. Returned as
+/// tagged cells on the light-gray base.
+fn filter_help_cells() -> Vec<(char, [u8; 4])> {
+    let types = [
+        ("light_green", "good"),
+        ("light_red", "bad"),
+        ("magenta", "mixed"),
+        ("yellow", "warning"),
+        ("light_blue", "info"),
+        ("white", "neutral"),
+        ("magenta", "headshot"),
+        ("yellow", "critical"),
+        ("light_blue", "grazing"),
+    ];
+    let mut type_text = String::new();
+    for (i, (color, name)) in types.iter().enumerate() {
+        if i > 0 {
+            type_text.push_str(", ");
+        }
+        type_text.push_str(&format!("<color_{color}>{name}</color>"));
+    }
+    type_text.push('.');
+    let text = format!(
+        "The default is to search the entire message log.  Use message-types as prefixes \
+         followed by (:) to filter more specific.\nValid message-type values are: {type_text}\n\n\
+         <color_white>Examples:</color>\n  <color_light_green>good</color><color_white>:mutation\n  \
+         :you pick up: 1</color>\n  <color_light_red>bad</color><color_white>:</color>\n"
+    );
+    tagged_cells(&text, COL_LIGHT_GRAY)
+}
+
+/// Draw coloured cells into the grid at (x, y).
+fn draw_cells(
+    g: &mut CellGrid,
+    x: usize,
+    y: usize,
+    cells: &[(char, [u8; 4])],
+    bg: [u8; 4],
+) {
+    for (i, &(ch, fg)) in cells.iter().enumerate() {
+        g.put(x + i, y, ch, fg, bg);
+    }
+}
+
+/// Crafting geometry (Parity P4), mirroring CDDA 0.I-1's
+/// `crafting_gui.cpp` at the sim's grid: tab boxes on rows
+/// 0..2 over a main window whose top border is row 2, the
+/// subtab row at row 3, the head-info row (filter echo /
+/// can-craft indicator) at row 4, list + detail from row 5.
+/// The detail text starts at column 32 — CDDA's
+/// `xpos = 1 + 1 + max_recipe_name_width(27) + 3`.
+pub const CRAFT_DETAIL_COL: usize = 32;
+/// First list/detail row of the crafting screen.
+pub const CRAFT_LIST_TOP: usize = 5;
+/// CDDA's list name field width (`max_recipe_name_width`).
+pub const CRAFT_NAME_W: usize = 27;
+
+/// One recipe in display-ready form (Parity P4): everything
+/// `render_crafting` prints, resolved from the registry once
+/// (item names/descriptions looked up at index build, never
+/// per frame). Built by [`CraftingIndex::build`].
+#[derive(Debug, Clone)]
+pub struct CraftRecipe {
+    /// Recipe id (result + suffix/variant, importer-assigned).
+    pub id: String,
+    /// Result item id.
+    pub result: String,
+    /// Result item display name.
+    pub result_name: String,
+    /// Result item prose description ("" when the def has
+    /// none).
+    pub description: String,
+    pub skill_used: Option<String>,
+    pub difficulty: Option<i32>,
+    pub time_seconds: Option<i64>,
+    /// Component groups: alternatives of (item id, name,
+    /// count).
+    pub components: Vec<Vec<(String, String, i64)>>,
+    /// Tool groups: alternatives of (item id, name, count);
+    /// count -1 = the tool itself, count > 0 = charges.
+    pub tools: Vec<Vec<(String, String, i64)>>,
+    /// (quality id, display name, required level).
+    pub qualities: Vec<(String, String, i32)>,
+    pub flags: Vec<String>,
+    /// Nested recipes (CSC_*_NESTED): CDDA prints no craft
+    /// time for them.
+    pub nested: bool,
+    // Result item-info fields (the "Recipe Result" block).
+    pub materials: Vec<String>,
+    pub price_cents: Option<i64>,
+    pub volume_ml: Option<u64>,
+    pub weight_g: Option<u64>,
+    pub length_mm: Option<u64>,
+    /// Result item category display name (item-category
+    /// table), if the item carries a category.
+    pub item_category: Option<String>,
+}
+
+/// One crafting category tab: id, tab label, and its
+/// subcategory tabs (ids + labels) in the game's order.
+#[derive(Debug, Clone)]
+pub struct CraftTab {
+    pub id: String,
+    pub label: String,
+    pub subs: Vec<(String, String)>,
+}
+
+/// The crafting screen's static data (Parity P4): the full
+/// P1 recipe corpus organised the way CDDA's crafting GUI
+/// organises it — category tabs from the recipe-category
+/// table (the game's order), subcategory tabs from each
+/// category's declared list, and per-(tab, subtab) recipe
+/// lists. Built ONCE from the registry (the world installs
+/// it into the Ui lazily at first publish) so opening or
+/// rendering the screen never rescans the corpus: per frame
+/// the renderer touches only the current list's visible
+/// window plus the selected recipe's detail.
+///
+/// List order is CDDA's static tiers (crafting_gui.cpp's
+/// stable sort minus its live-availability tier, which the
+/// Ui applies as a cached re-sort — see
+/// `Ui::craft_ensure_list`): difficulty descending, result
+/// name ascending, craft time descending, recipe id.
+#[derive(Debug)]
+pub struct CraftingIndex {
+    pub tabs: Vec<CraftTab>,
+    /// `lists[tab][sub]` = recipe indices into `recipes`,
+    /// statically sorted. The CC_* tab's FAVORITE subtab list
+    /// is empty here — favourites are session state and the
+    /// Ui composes that list dynamically.
+    pub lists: Vec<Vec<Vec<usize>>>,
+    /// Every recipe index, statically sorted (the filtered
+    /// list's base order).
+    pub all: Vec<usize>,
+    pub recipes: Vec<CraftRecipe>,
+}
+
+/// Category tab label: `CC_WEAPON` -> "WEAPON", the wildcard
+/// category `CC_*` -> "*".
+fn craft_cat_label(id: &str) -> String {
+    id.strip_prefix("CC_").unwrap_or(id).to_string()
+}
+
+/// Subcategory tab label: `CSC_ALL` -> "ALL",
+/// `CSC_WEAPON_BASHING` -> "BASHING", `CSC_*_FAVORITE` ->
+/// "FAVORITE" (strip `CSC_`, then the category's own label
+/// prefix).
+fn craft_sub_label(cat_id: &str, sub_id: &str) -> String {
+    if sub_id == "CSC_ALL" {
+        return "ALL".to_string();
+    }
+    let body = sub_id.strip_prefix("CSC_").unwrap_or(sub_id);
+    let prefix = format!("{}_", craft_cat_label(cat_id));
+    body.strip_prefix(&prefix).unwrap_or(body).to_string()
+}
+
+impl CraftingIndex {
+    /// Build the index from the registry's recipe store.
+    /// Costs one pass over the corpus plus per-list sorts;
+    /// called once per world (lazily, at first publish).
+    pub fn build(reg: &crate::defs::DefRegistry) -> CraftingIndex {
+        use crate::defs::Kind;
+        let item_name = |id: &str| -> String {
+            match reg.def_by_string(Kind::Item, id) {
+                Some(d) if !d.name.is_empty() => d.name.clone(),
+                _ => id.to_string(),
+            }
+        };
+        let mut recipes: Vec<CraftRecipe> = Vec::with_capacity(reg.recipe_count());
+        // Corpus position per recipe (for list assembly).
+        let mut by_cat_sub: HashMap<(String, String), Vec<usize>> = HashMap::new();
+        for r in reg.recipes() {
+            let idx = recipes.len();
+            let result_def = reg.def_by_string(Kind::Item, &r.result);
+            let (materials, price_cents, volume_ml, weight_g, length_mm, item_category) =
+                match result_def.and_then(|d| d.item.as_ref()) {
+                    Some(info) => (
+                        info.materials.clone(),
+                        info.price_cents,
+                        info.volume_ml,
+                        info.weight_g,
+                        info.length_mm,
+                        info.category
+                            .as_deref()
+                            .and_then(|c| reg.item_category_name(c))
+                            .map(str::to_string),
+                    ),
+                    None => (Vec::new(), None, None, None, None, None),
+                };
+            let map_groups = |groups: &Vec<Vec<(String, i64)>>| -> Vec<Vec<(String, String, i64)>> {
+                groups
+                    .iter()
+                    .map(|g| {
+                        g.iter()
+                            .map(|(id, n)| (id.clone(), item_name(id), *n))
+                            .collect()
+                    })
+                    .collect()
+            };
+            recipes.push(CraftRecipe {
+                id: r.id.clone(),
+                result: r.result.clone(),
+                result_name: item_name(&r.result),
+                description: result_def
+                    .and_then(|d| d.description.clone())
+                    .unwrap_or_default(),
+                skill_used: r.skill_used.clone(),
+                difficulty: r.difficulty,
+                time_seconds: r.time_seconds,
+                components: map_groups(&r.components),
+                tools: map_groups(&r.tools),
+                qualities: r
+                    .qualities
+                    .iter()
+                    .map(|(q, lvl)| {
+                        (
+                            q.clone(),
+                            reg.quality_name(q).unwrap_or(q.as_str()).to_string(),
+                            *lvl,
+                        )
+                    })
+                    .collect(),
+                flags: r.flags.clone(),
+                nested: r.subcategory.as_deref() == Some("CSC_*_NESTED"),
+                materials,
+                price_cents,
+                volume_ml,
+                weight_g,
+                length_mm,
+                item_category,
+            });
+            if let (Some(cat), Some(sub)) = (&r.category, &r.subcategory) {
+                by_cat_sub
+                    .entry((cat.clone(), sub.clone()))
+                    .or_default()
+                    .push(idx);
+            }
+        }
+        // Static list order (see the type docs).
+        let sort_key = |i: &usize| {
+            let r = &recipes[*i];
+            (
+                std::cmp::Reverse(r.difficulty.unwrap_or(0)),
+                r.result_name.to_lowercase(),
+                std::cmp::Reverse(r.time_seconds.unwrap_or(0)),
+                r.id.clone(),
+            )
+        };
+        let mut all: Vec<usize> = (0..recipes.len()).collect();
+        all.sort_by_key(&sort_key);
+        // Tab organisation: the recipe-category table when
+        // the defs carry it (P4 importer section); otherwise
+        // derive tabs/subtabs from the corpus in first-seen
+        // order (CSC_ALL first) so an older defs.json still
+        // produces a working screen.
+        let mut tabs: Vec<CraftTab> = Vec::new();
+        if !reg.recipe_categories().is_empty() {
+            for c in reg.recipe_categories() {
+                tabs.push(CraftTab {
+                    id: c.id.clone(),
+                    label: craft_cat_label(&c.id),
+                    subs: c
+                        .subcategories
+                        .iter()
+                        .map(|s| (s.clone(), craft_sub_label(&c.id, s)))
+                        .collect(),
+                });
+            }
+        } else {
+            let mut seen: Vec<String> = Vec::new();
+            for r in reg.recipes() {
+                if let Some(cat) = &r.category {
+                    if !seen.contains(cat) {
+                        seen.push(cat.clone());
+                    }
+                }
+            }
+            for cat in seen {
+                let mut subs: Vec<(String, String)> = vec![(
+                    "CSC_ALL".to_string(),
+                    "ALL".to_string(),
+                )];
+                for r in reg.recipes() {
+                    if r.category.as_deref() == Some(cat.as_str()) {
+                        if let Some(sub) = &r.subcategory {
+                            if !subs.iter().any(|(s, _)| s == sub) {
+                                subs.push((sub.clone(), craft_sub_label(&cat, sub)));
+                            }
+                        }
+                    }
+                }
+                tabs.push(CraftTab { label: craft_cat_label(&cat), id: cat, subs });
+            }
+        }
+        let mut lists: Vec<Vec<Vec<usize>>> = Vec::with_capacity(tabs.len());
+        for tab in &tabs {
+            let mut sub_lists: Vec<Vec<usize>> = Vec::with_capacity(tab.subs.len());
+            for (sub_id, _) in &tab.subs {
+                let mut members: Vec<usize> = if sub_id == "CSC_ALL" {
+                    // Every recipe of the category, any
+                    // subcategory.
+                    reg.recipes()
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, r)| r.category.as_deref() == Some(tab.id.as_str()))
+                        .map(|(i, _)| i)
+                        .collect()
+                } else {
+                    by_cat_sub
+                        .get(&(tab.id.clone(), sub_id.clone()))
+                        .cloned()
+                        .unwrap_or_default()
+                };
+                members.sort_by_key(&sort_key);
+                sub_lists.push(members);
+            }
+            lists.push(sub_lists);
+        }
+        CraftingIndex { tabs, lists, all, recipes }
+    }
+}
+
+/// Visible list/detail rows of the crafting screen: rows
+/// `CRAFT_LIST_TOP` up to the footer (which sits at
+/// rows-3 / rows-2 inside the window).
+fn craft_content_rows(layout: &Layout) -> usize {
+    layout
+        .rows
+        .saturating_sub(3)
+        .saturating_sub(CRAFT_LIST_TOP)
+        .max(1)
+}
+
+/// Trim a recipe name to the list field width (CDDA clips
+/// the name column at `max_recipe_name_width`).
+fn craft_trim_name(name: &str) -> String {
+    if name.chars().count() <= CRAFT_NAME_W {
+        return name.to_string();
+    }
+    let mut s: String = name.chars().take(CRAFT_NAME_W - 1).collect();
+    s.push('…');
+    s
+}
+
+/// Component / tool satisfaction of one recipe against the
+/// view's crafting inventory (Parity P4). Components: a
+/// group is satisfied when ANY alternative is on hand in
+/// the required count. Tools: satisfied by PRESENCE (any
+/// alternative on hand) — the sim has no charge model, so
+/// charge counts are displayed but not enforced (named
+/// simplification). Qualities: the best available level
+/// must meet the requirement.
+fn craft_availability(r: &CraftRecipe, view: &UiView) -> (bool, bool) {
+    let have = |id: &str| view.craft_have.get(id).copied().unwrap_or(0) as i64;
+    let comps_ok = r
+        .components
+        .iter()
+        .all(|g| g.iter().any(|(id, _, n)| have(id) >= (*n).max(1)));
+    let tools_ok = r
+        .tools
+        .iter()
+        .all(|g| g.iter().any(|(id, _, _)| have(id) >= 1))
+        && r
+            .qualities
+            .iter()
+            .all(|(q, _, lvl)| view.craft_qualities.get(q).copied().unwrap_or(0) >= *lvl);
+    (comps_ok, tools_ok)
+}
+
+/// Whether the recipe can be crafted from what's on hand
+/// (both halves of `craft_availability`).
+fn craft_can_craft(r: &CraftRecipe, view: &UiView) -> bool {
+    let (c, t) = craft_availability(r, view);
+    c && t
+}
+
+/// The head-row availability verdict for the selected
+/// recipe: CDDA's can-craft indicator, as text. Darkness
+/// wins over missing parts (CDDA checks light first).
+fn craft_verdict(r: &CraftRecipe, view: &UiView) -> (&'static str, [u8; 4]) {
+    if view.craft_too_dark {
+        return ("too dark to craft", COL_RED);
+    }
+    match craft_availability(r, view) {
+        (true, true) => ("craftable", COL_GREEN),
+        (false, false) => ("missing components and tools", COL_RED),
+        (false, true) => ("missing components", COL_RED),
+        (true, false) => ("missing tools", COL_RED),
+    }
+}
+
+/// FNV-1a fingerprint of the view's crafting inventory
+/// (have-counts + quality levels + darkness) — the
+/// inventory half of the `craft_ensure_list` cache key.
+fn craft_view_fp(view: &UiView) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    let mix = |h: &mut u64, v: u64| {
+        *h = (*h ^ v).wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    let mut ids: Vec<&String> = view.craft_have.keys().collect();
+    ids.sort();
+    for id in ids {
+        for b in id.bytes() {
+            mix(&mut h, b as u64);
+        }
+        mix(&mut h, view.craft_have[id] as u64);
+    }
+    let mut qids: Vec<&String> = view.craft_qualities.keys().collect();
+    qids.sort();
+    for id in qids {
+        for b in id.bytes() {
+            mix(&mut h, b as u64);
+        }
+        mix(&mut h, view.craft_qualities[id] as u64);
+    }
+    mix(&mut h, view.craft_too_dark as u64);
+    h
+}
+
+/// Word-wrap `text` into detail-pane lines of at most
+/// `width` cells; continuation lines are indented two
+/// spaces (the sections' `>` items keep their shape).
+fn craft_wrap(
+    out: &mut Vec<(String, [u8; 4], bool)>,
+    text: &str,
+    width: usize,
+    fg: [u8; 4],
+    bold: bool,
+) {
+    let width = width.max(4);
+    let mut cur = String::new();
+    for word in text.split_whitespace() {
+        let wlen = word.chars().count();
+        if cur.is_empty() {
+            // A single over-wide word is hard-clipped.
+            if wlen > width {
+                let clipped: String = word.chars().take(width).collect();
+                out.push((clipped, fg, bold));
+            } else {
+                cur = word.to_string();
+            }
+        } else if cur.chars().count() + 1 + wlen <= width {
+            cur.push(' ');
+            cur.push_str(word);
+        } else {
+            out.push((std::mem::take(&mut cur), fg, bold));
+            cur = format!("  {word}");
+            if cur.chars().count() > width {
+                let clipped: String = cur.chars().take(width).collect();
+                out.push((clipped, fg, bold));
+                cur = String::new();
+            }
+        }
+    }
+    if !cur.is_empty() || text.is_empty() {
+        out.push((cur, fg, bold));
+    }
+}
+
+/// CDDA-style duration text: "8 minutes", "1 hour",
+/// "1 hour 30 minutes", "45 seconds".
+fn fmt_craft_duration(secs: i64) -> String {
+    let secs = secs.max(0);
+    let (h, m, s) = (secs / 3600, (secs % 3600) / 60, secs % 60);
+    let mut parts: Vec<String> = Vec::new();
+    if h > 0 {
+        parts.push(format!("{h} hour{}", if h == 1 { "" } else { "s" }));
+    }
+    if m > 0 {
+        parts.push(format!("{m} minute{}", if m == 1 { "" } else { "s" }));
+    }
+    if s > 0 || parts.is_empty() {
+        parts.push(format!("{s} second{}", if s == 1 { "" } else { "s" }));
+    }
+    parts.join(" ")
+}
+
+/// Trim a 2-decimal rendering ("0.25", "8.00" -> "8").
+fn fmt_trim2(v: f64) -> String {
+    let s = format!("{v:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// Item volume the way CDDA's item info prints it (litres).
+fn fmt_craft_volume(ml: u64) -> String {
+    format!("{} L", fmt_trim2(ml as f64 / 1000.0))
+}
+
+/// Item weight in pounds (the sim's grid is CDDA's US
+/// locale: the 0.I-1 captures show "0.13 lbs").
+fn fmt_craft_weight(g: u64) -> String {
+    format!("{} lbs", fmt_trim2(g as f64 / 453.59237))
+}
+
+/// Item length in whole inches (captures: "Length: 2 in.").
+fn fmt_craft_length(mm: u64) -> String {
+    format!("{} in.", (mm as f64 / 25.4).round() as i64)
+}
 
 /// Main-menu entries (display-only in the sim).
-pub const MENU_ENTRIES: &[&str] = &["New Game", "Load Game", "Options", "Help", "Quit"];
+/// The main menu's tabs (Lane P6): CDDA 0.I-1's
+/// `main_menu_opts` order with each tab's hotkey char
+/// (main_menu.cpp's vMenuItems markup: `<M|m>OTD`,
+/// `<N|n>ew Game`, `Lo<a|A>d`, `<W|w>orld`,
+/// `T<u|U>torial Game`, `Se<t|T>tings`, `H<e|E|?>lp`,
+/// `<C|c>redits`, `<Q|q>uit`). The cursor IS the tab index
+/// while in MainMenu.
+pub const MENU_TABS: &[(&str, char)] = &[
+    ("MOTD", 'm'),
+    ("New Game", 'n'),
+    ("Load", 'a'),
+    ("World", 'w'),
+    ("Tutorial Game", 'u'),
+    ("Settings", 't'),
+    ("Help", 'e'),
+    ("Credits", 'c'),
+    ("Quit", 'q'),
+];
+
+/// Tab indices into MENU_TABS.
+pub const TAB_MOTD: usize = 0;
+pub const TAB_NEW_GAME: usize = 1;
+pub const TAB_LOAD: usize = 2;
+pub const TAB_WORLD: usize = 3;
+pub const TAB_TUTORIAL: usize = 4;
+pub const TAB_SETTINGS: usize = 5;
+pub const TAB_HELP: usize = 6;
+pub const TAB_CREDITS: usize = 7;
+pub const TAB_QUIT: usize = 8;
+
+/// New Game sub-menu items (vNewGameSubItems, hotkey
+/// markup stripped to the display text).
+pub const NEW_GAME_ITEMS: &[&str] = &[
+    "Custom Character",
+    "Preset Character",
+    "Random Character",
+    "Play Now!  (Default Scenario)",
+    "Play Now!",
+];
+
+/// New Game hints (vNewGameHints): each replaces the
+/// bugs line, in yellow, while its sub-item is selected.
+pub const NEW_GAME_HINTS: &[&str] = &[
+    "Allows you to fully customize points pool, scenario, and character's profession, stats, traits, skills and other parameters.",
+    "Select from one of previously created character templates.",
+    "Creates random character, but lets you preview the generated character and the scenario and change character and/or scenario if needed.",
+    "Puts you right in the game, randomly choosing character's traits, profession, skills and other parameters.  Scenario is fixed to Evacuee.",
+    "Puts you right in the game, randomly choosing scenario and character's traits, profession, skills and other parameters.",
+];
+
+/// Settings sub-menu items (vSettingsSubItems).
+pub const SETTINGS_ITEMS: &[&str] = &[
+    "Options",
+    "Keybindings",
+    "Autopickup",
+    "Safemode",
+    "Colors",
+    "ImGui Styles",
+    "ImGui Demo Screen",
+];
+
+/// The version line (a literal in main_menu.cpp's
+/// print_menu for the 0.I-1 release).
+pub const MENU_VERSION: &str = "Version: 0.I-1 (Ito-1) Stable Release";
 
 /// FNV-1a 64 (same constants as `ui_share::store::frame_checksum`).
 pub fn fnv1a(bytes: &[u8]) -> u64 {
@@ -504,8 +1277,23 @@ pub struct UiView {
     pub weather: String,
     /// Carried items as (display name, count), in list order.
     pub carried: Vec<(String, u16)>,
-    /// Message-log lines, oldest first.
-    pub messages: Vec<String>,
+    /// Message-log records, oldest first (Lane P6: records
+    /// with game-time stamps and classes — the dialog
+    /// renders them; the sidebar tail prints the bare text
+    /// with the repeat suffix).
+    pub messages: Vec<UiMessage>,
+    /// Main menu (MainMenu state only, Lane P6): the MOTD
+    /// text from the registry meta, or None when the defs
+    /// predate the import.
+    pub motd: Option<String>,
+    /// Main menu: the credits text from the registry meta.
+    pub credits: Option<String>,
+    /// Main menu: the ASCII title art lines (colour tags
+    /// kept), empty when the defs predate the import.
+    pub title_art: Vec<String>,
+    /// Main menu: today's tip of the day (the world picks
+    /// one from the registry corpus by game day).
+    pub tip: Option<String>,
     /// Look-around tile description lines (world-built; only
     /// read in the LookAround state).
     pub look_lines: Vec<String>,
@@ -519,6 +1307,52 @@ pub struct UiView {
     /// Examine tile description lines (world-built for the
     /// examined tile; only read in the Examine state).
     pub examine_lines: Vec<String>,
+    // ---- Lane P2 sidebar data (parity map §2.1) -----------
+    /// Authored place name for the header (S4): the scene's
+    /// `place` key or its name.
+    pub place_name: String,
+    /// Per-body-part HP (S1), `[head, torso, l_arm, r_arm,
+    /// l_leg, r_leg]` on the 0..=100 part scale; `None` when
+    /// the world has no player.
+    pub body_parts: Option<[i32; 6]>,
+    /// The player's stat block (S2): (str, dex, int, per) —
+    /// carried as the sim's `PlayerStats` fields in order.
+    pub stats: crate::world::PlayerStats,
+    /// Derived speed (S2; `World::player_speed`).
+    pub speed: i32,
+    /// Move-point balance (S2's Move line).
+    pub move_balance: i32,
+    /// Whether the player is aboard a vehicle (the Move
+    /// line's `(W)` walk-mode suffix is only claimed on
+    /// foot).
+    pub in_vehicle: bool,
+    /// Carried weight / capacity in grams (the sidebar's
+    /// Weight line, rendered in lbs like the capture).
+    pub carried_weight_g: u64,
+    pub weight_capacity_g: u64,
+    /// Lighting word for the player's tile (S4), from the
+    /// computed lit level.
+    pub lighting: &'static str,
+    /// Minimap glyph window (S5): rows of (glyph, fg) cells,
+    /// player-centred, built by the world from its tile
+    /// memory. Empty = no minimap (no player).
+    pub minimap: Vec<Vec<(char, [u8; 4])>>,
+    /// Parity P4: crafting availability inputs, filled by
+    /// the world only while the Crafting state is up (empty
+    /// otherwise). `craft_have` counts item stacks by item
+    /// string id over the player's carried items plus ground
+    /// piles within the crafting radius (CDDA's
+    /// `PICKUP_RANGE` = 6, square, same level — the ground
+    /// model is the sim's per-tile top stack; see
+    /// `World::ui_view`).
+    pub craft_have: HashMap<String, u32>,
+    /// Parity P4: best available level per tool quality id,
+    /// over the same carried+nearby set as `craft_have`.
+    pub craft_qualities: HashMap<String, i32>,
+    /// Parity P4: the player stands on a BLANK-lit tile —
+    /// CDDA's "too dark to craft" input (its crafting light
+    /// check reads the player's own tile).
+    pub craft_too_dark: bool,
 }
 
 /// Layout numbers shared by the renderer and the click
@@ -583,10 +1417,50 @@ pub struct Ui {
     /// page (0 = the latest messages fill the view). The
     /// reusable scrollable-text state (Lane M1).
     scroll_up: usize,
+    /// MessageLog filter (Lane P6): the active filter string
+    /// ("" = unfiltered; CDDA's Messages filter) and, while
+    /// the filter input is open, the in-progress edit text.
+    log_filter: String,
+    log_filter_edit: Option<String>,
+    /// MainMenu (Lane P6): the selected tab's sub-menu
+    /// cursor, and the MOTD / Credits pane scroll (folded
+    /// lines skipped from the top — CDDA's `sel_line`).
+    sub_cursor: usize,
+    menu_scroll: usize,
     /// The tile the Examine panel describes (absolute world
     /// pos), chosen by the direction prompt in rules.rs.
     examine_pos: [i32; 3],
     pixels: Vec<u8>,
+    // -- Parity P4 crafting state -------------------------------
+    /// The static crafting index (installed by the world at
+    /// first publish; `None` until then — the crafting screen
+    /// renders its empty state without it).
+    craft_index: Option<std::sync::Arc<CraftingIndex>>,
+    /// Selected category tab / subcategory tab indices.
+    craft_tab: usize,
+    craft_sub: usize,
+    /// The committed text filter ("" = none). While a filter
+    /// is active the list is CDDA's FILTERED list: every
+    /// recipe whose result name or id contains it, across
+    /// all categories.
+    craft_filter: String,
+    /// The filter edit buffer while filter entry is active
+    /// (`f` or `/`); the list filters live on this buffer.
+    craft_edit: Option<String>,
+    /// Session favourites (recipe ids), toggled with `*`.
+    /// UI-side only — no persistence beyond the session
+    /// (CDDA persists them in its save; the sim has no save).
+    craft_favorites: std::collections::HashSet<String>,
+    /// Detail-pane scroll offset (lines).
+    craft_detail_scroll: usize,
+    /// List window top (first visible recipe row index).
+    craft_list_top: usize,
+    /// The current list, availability-sorted, with the key it
+    /// was built for: (tab, sub, effective filter, favourites
+    /// fingerprint, inventory fingerprint). Rebuilt only
+    /// when the key changes, so rendering never rescans the
+    /// corpus (see `craft_ensure_list`).
+    craft_cache: Option<((usize, usize, String, u64, u64), Vec<usize>)>,
 }
 
 impl std::fmt::Debug for Ui {
@@ -627,8 +1501,21 @@ impl Ui {
             look_cursor: [0, 0, 0],
             marked: Vec::new(),
             scroll_up: 0,
+            log_filter: String::new(),
+            log_filter_edit: None,
+            sub_cursor: 0,
+            menu_scroll: 0,
             examine_pos: [0, 0, 0],
             pixels: Vec::new(),
+            craft_index: None,
+            craft_tab: 0,
+            craft_sub: 0,
+            craft_filter: String::new(),
+            craft_edit: None,
+            craft_favorites: std::collections::HashSet::new(),
+            craft_detail_scroll: 0,
+            craft_list_top: 0,
+            craft_cache: None,
         }
     }
 
@@ -675,6 +1562,10 @@ impl Ui {
         self.cursor = 0;
         self.marked.clear();
         self.scroll_up = 0;
+        // A half-typed crafting filter never survives a
+        // screen change (the committed filter does — CDDA
+        // keeps it for the session).
+        self.craft_edit = None;
         if state == UiState::LookAround {
             self.look_cursor = player_pos.unwrap_or([0, 0, 0]);
         }
@@ -751,31 +1642,139 @@ impl Ui {
         self.open(state, player_pos);
     }
 
+    /// Install the P4 crafting index (the world builds it
+    /// from the registry once, at first publish).
+    pub fn set_crafting_index(&mut self, index: std::sync::Arc<CraftingIndex>) {
+        self.craft_index = Some(index);
+        self.craft_cache = None;
+    }
+
+    /// Whether the crafting index is installed yet.
+    pub fn has_crafting_index(&self) -> bool {
+        self.craft_index.is_some()
+    }
+
     fn list_len(&self, view: &UiView) -> usize {
         match self.state {
             UiState::Inventory => view.carried.len(),
-            UiState::Crafting => RECIPES.len(),
-            UiState::MainMenu => MENU_ENTRIES.len(),
+            UiState::Crafting => self.craft_list_len(),
+            UiState::MainMenu => MENU_TABS.len(),
             UiState::Pickup => view.ground_items.len(),
             UiState::Drop | UiState::DropAdjacent => view.carried.len(),
             _ => 0,
         }
     }
 
-    /// Visible content rows of a full-frame text panel (the
-    /// scrollable-text page size): rows below the title, above
-    /// the footer line.
-    fn text_page_rows(&self) -> usize {
-        let layout = self.layout();
-        layout.rows.saturating_sub(5).max(1)
+    /// The message-log dialog's width in cells (Lane P6):
+    /// messages.cpp sizes the dialog to the width between
+    /// the side panels — the terrain rect's right edge is
+    /// the sidebar's first column, so the dialog spans
+    /// `sidebar_col` cells from column 0. (CDDA's is 3 cells
+    /// wider at 142 cols; that delta is the sidebar width
+    /// itself, P2's S-table territory.)
+    fn log_width(&self) -> usize {
+        self.layout().sidebar_col.max(20)
+    }
+
+    /// The message-log dialog's visible line count: full
+    /// height minus the two border rows (the footer prints
+    /// ON the bottom border, as in messages.cpp).
+    fn log_page_rows(&self) -> usize {
+        self.layout().rows.saturating_sub(2).max(1)
+    }
+
+    /// CDDA's message filter predicate (dialog::do_filter):
+    /// split the filter at its first ':' — a parseable
+    /// message-type prefix restricts the class (an
+    /// unparseable one still leaves the text after the
+    /// colon as the filter text); the text matches as a
+    /// case-insensitive substring of the counted line.
+    fn log_filter_match(m: &UiMessage, filter: &str) -> bool {
+        if filter.is_empty() {
+            return true;
+        }
+        let mut text_part = filter;
+        if let Some(colon) = filter.find(':') {
+            if let Some(class) = MsgClass::from_filter_name(&filter[..colon]) {
+                if m.class != class {
+                    return false;
+                }
+            }
+            text_part = &filter[colon + 1..];
+        }
+        if text_part.is_empty() {
+            return true;
+        }
+        m.with_count()
+            .to_lowercase()
+            .contains(&text_part.to_lowercase())
+    }
+
+    /// The dialog's display lines under the active filter:
+    /// each message folded at the message column width,
+    /// with CDDA's timestamp column and same-time bracket
+    /// grouping (messages.cpp's print loop: ┌ opens a group
+    /// of equal timestamps, │ continues it, └ closes it).
+    /// DEVIATION (named): the timestamp is the game
+    /// time-of-day ("8:01:03AM", calendar's canonical
+    /// stamp, the same one CDDA's own sidebar uses) where
+    /// the dialog prints a clipped relative duration
+    /// ("12 seconds") — the parity gate pins a coloned
+    /// timestamp on the message row.
+    fn log_display_lines(&self, view: &UiView) -> Vec<LogLine> {
+        let msg_width = self.log_width().saturating_sub(14).max(8);
+        // Fold every filtered message, keeping its stamp
+        // alongside for the grouping pass.
+        let mut flat: Vec<(String, Vec<(char, [u8; 4])>)> = Vec::new();
+        for m in view
+            .messages
+            .iter()
+            .filter(|m| Self::log_filter_match(m, &self.log_filter))
+        {
+            let color = m.class.color();
+            let cells: Vec<(char, [u8; 4])> =
+                m.with_count().chars().map(|c| (c, color)).collect();
+            for part in fold_cells(&cells, msg_width) {
+                flat.push((m.time.clone(), part));
+            }
+        }
+        // Grouping (messages.cpp's print loop, new_bottom):
+        // a maximal run of equal stamps prints its time on
+        // the run's LAST line; the lines above carry the
+        // bracket spine — a corner on the first line, │
+        // between.
+        let mut lines: Vec<LogLine> = flat
+            .iter()
+            .map(|(_, cells)| LogLine {
+                time: None,
+                bracket: ' ',
+                cells: cells.clone(),
+            })
+            .collect();
+        let mut a = 0;
+        while a < flat.len() {
+            let mut b = a + 1;
+            while b < flat.len() && flat[b].0 == flat[a].0 {
+                b += 1;
+            }
+            lines[b - 1].time = Some(flat[a].0.clone());
+            if b - a > 1 {
+                lines[a].bracket = '┌';
+                for line in lines.iter_mut().take(b - 1).skip(a + 1) {
+                    line.bracket = '│';
+                }
+            }
+            a = b;
+        }
+        lines
     }
 
     /// Scroll the MessageLog by `delta` lines (positive =
     /// toward OLDER lines, the scroll-up direction). Clamps
     /// at both ends; returns true when the offset moved.
     fn scroll_log(&mut self, view: &UiView, delta: i32) -> bool {
-        let page = self.text_page_rows();
-        let max_up = view.messages.len().saturating_sub(page);
+        let page = self.log_page_rows();
+        let max_up = self.log_display_lines(view).len().saturating_sub(page);
         let next = (self.scroll_up as i32 + delta).clamp(0, max_up as i32) as usize;
         if next == self.scroll_up {
             return false;
@@ -798,6 +1797,17 @@ impl Ui {
         // a list cursor) — Lane M1's scrollable-text path.
         if self.state == UiState::MessageLog {
             return self.apply_log_key(key_code, view);
+        }
+        // Crafting has its own key set too (Parity P4: tabs,
+        // subtabs, filter entry, favourites — CDDA's CRAFTING
+        // keybindings context), handled wholesale below.
+        if self.state == UiState::Crafting {
+            return self.apply_craft_key(key_code, view);
+        }
+        // The main menu likewise (Lane P6): tab navigation,
+        // not the generic list cursor.
+        if self.state == UiState::MainMenu {
+            return self.apply_menu_key(key_code, view);
         }
         let len = self.list_len(view);
         match key_code {
@@ -901,14 +1911,47 @@ impl Ui {
         }
     }
 
-    /// MessageLog keys (Lane M1): the scrollable-text key set
-    /// — arrows / vi-keys scroll by a line, PgUp/PgDn by a
-    /// page, Home/End jump to the oldest/newest end, Esc/`q`
-    /// back out (messages.cpp's dialog registers UP / DOWN /
-    /// PAGE_UP / PAGE_DOWN / QUIT in its MESSAGE_LOG context).
-    /// Returns true when anything visible changed.
+    /// MessageLog keys (Lane M1 scroll set + Lane P6
+    /// filter): arrows / vi-keys scroll by a line, PgUp/PgDn
+    /// by a page, Home/End jump to the oldest/newest end,
+    /// Esc/`q` back out (messages.cpp's dialog registers UP /
+    /// DOWN / PAGE_UP / PAGE_DOWN / QUIT in its MESSAGE_LOG
+    /// context). `f`, `F`, or `/` opens the filter input
+    /// (FILTER), `r`/`R` clears an active filter
+    /// (RESET_FILTER); while the input is open, printable
+    /// keys edit the filter text, Enter applies it, Esc
+    /// cancels (string_input_popup semantics). Returns true
+    /// when anything visible changed.
     fn apply_log_key(&mut self, key_code: i32, view: &UiView) -> bool {
-        let page = self.text_page_rows() as i32;
+        if self.log_filter_edit.is_some() {
+            match key_code {
+                k if k == KEY_ENTER => {
+                    self.log_filter = self.log_filter_edit.take().unwrap_or_default();
+                    self.scroll_up = 0;
+                    return true;
+                }
+                k if k == KEY_ESCAPE => {
+                    self.log_filter_edit = None;
+                    return true;
+                }
+                k if k == KEY_BACKSPACE => {
+                    if let Some(edit) = &mut self.log_filter_edit {
+                        edit.pop();
+                    }
+                    return true;
+                }
+                k if (32..127).contains(&k) => {
+                    if let (Some(edit), Some(ch)) =
+                        (&mut self.log_filter_edit, char::from_u32(k as u32))
+                    {
+                        edit.push(ch);
+                    }
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+        let page = self.log_page_rows() as i32;
         match key_code {
             k if k == KEY_ESCAPE => {
                 self.state = UiState::Gameplay;
@@ -928,11 +1971,27 @@ impl Ui {
                 self.state = UiState::Gameplay;
                 true
             }
+            'f' | 'F' | '/' => {
+                self.log_filter_edit = Some(self.log_filter.clone());
+                true
+            }
+            'r' | 'R' => {
+                if self.log_filter.is_empty() {
+                    false
+                } else {
+                    self.log_filter.clear();
+                    self.scroll_up = 0;
+                    true
+                }
+            }
             'k' | 'w' => self.scroll_log(view, 1),
             'j' => self.scroll_log(view, -1),
             'g' => {
                 // Jump to the oldest end (vi convention).
-                let max_up = view.messages.len().saturating_sub(self.text_page_rows());
+                let max_up = self
+                    .log_display_lines(view)
+                    .len()
+                    .saturating_sub(self.log_page_rows());
                 if self.scroll_up == max_up {
                     false
                 } else {
@@ -987,13 +2046,16 @@ impl Ui {
     /// - Inventory (`render_inventory`): rows start at
     ///   `list_top_row`; the selection highlight spans the
     ///   panel interior, up to the full-frame border column.
-    /// - Crafting (`render_crafting`): rows start at
-    ///   `list_top_row + 1` (the left pane's border row comes
-    ///   first); the list lives in the LEFT pane only — a
-    ///   click on the right detail pane at a row's height
-    ///   selects nothing.
+    /// - Crafting (`render_crafting`, Parity P4): dispatched
+    ///   to `apply_craft_click` — category tab boxes (label
+    ///   row 1), the subtab row (row 3), and list rows from
+    ///   `CRAFT_LIST_TOP` in the columns left of the detail
+    ///   pane; a click on the detail pane selects nothing.
     /// - MainMenu (`render_menu`): entries start at
     ///   `menu_box` + (2, 4) and end at the box's right border.
+    /// - MainMenu (`render_menu`, Lane P6): tabs and
+    ///   sub-menu rows hit-test against `menu_geom` /
+    ///   `menu_sub_box` in `apply_menu_click`.
     /// - Pickup / Drop / DropAdjacent (`render_selector`,
     ///   Lane M1): rows start at `list_top_row` over the
     ///   carried / ground list, like Inventory.
@@ -1005,6 +2067,16 @@ impl Ui {
     /// the menus have no activation semantics, so a click
     /// never confirms anything.
     pub fn apply_click(&mut self, x: i32, y: i32, view: &UiView) -> bool {
+        // Crafting (Parity P4) has tab/subtab/list geometry
+        // of its own, and its tabs must answer even when the
+        // current list is empty (e.g. the FAVORITE tab) — so
+        // it is dispatched before the empty-list early-out.
+        if self.state == UiState::Crafting {
+            return self.apply_craft_click(x, y, view);
+        }
+        if self.state == UiState::MainMenu {
+            return self.apply_menu_click(x, y, view);
+        }
         let len = self.list_len(view);
         if len == 0 {
             return false;
@@ -1012,18 +2084,6 @@ impl Ui {
         let layout = self.layout();
         // (first row, first column, first column NOT in the list)
         let (top_row, left_col, right_col) = match self.state {
-            UiState::MainMenu => {
-                let (bx, by, bw, _) = menu_box(&layout);
-                (by + 4, bx + 2, bx + bw - 1)
-            }
-            UiState::Crafting => (
-                layout.list_top_row + 1,
-                layout.list_left_col,
-                // The left pane's border sits at column
-                // `cols / 3`; its interior ends one column
-                // before it.
-                (layout.cols / 3).saturating_sub(1).max(layout.list_left_col + 1),
-            ),
             _ => (
                 layout.list_top_row,
                 layout.list_left_col,
@@ -1045,8 +2105,11 @@ impl Ui {
     }
 
     /// Wheel scroll while in UiInput: move the list cursor by
-    /// the wheel delta (lines).
-    pub fn apply_wheel(&mut self, delta: i32, view: &UiView) -> bool {
+    /// the wheel delta (lines). `x`/`y` are the pointer's UI
+    /// pixels (Parity P4: the crafting screen routes the
+    /// wheel by pane — over the detail pane it scrolls the
+    /// detail text, elsewhere the list cursor).
+    pub fn apply_wheel(&mut self, x: i32, y: i32, delta: i32, view: &UiView) -> bool {
         if delta == 0 {
             return false;
         }
@@ -1056,6 +2119,26 @@ impl Ui {
         // newest lines, i.e. scroll_up decreases.
         if self.state == UiState::MessageLog {
             return self.scroll_log(view, -delta);
+        }
+        // Crafting (Parity P4): wheel over the detail pane
+        // scrolls the detail text; over the list it moves
+        // the cursor, like the other list states.
+        if self.state == UiState::Crafting {
+            let layout = self.layout();
+            let over_detail =
+                x >= (CRAFT_DETAIL_COL * layout.cell_w as usize) as i32 && y >= 0;
+            if over_detail {
+                return self.craft_scroll_detail(delta, view);
+            }
+            let len = self.craft_ensure_list(view).len();
+            if len == 0 {
+                return false;
+            }
+            let moved = self.move_cursor(delta, len);
+            if moved {
+                self.craft_detail_scroll = 0;
+            }
+            return moved;
         }
         // Examine is a read-only panel with no list and no
         // scroll model (its lines fit the sidebar panel);
@@ -1145,8 +2228,9 @@ impl Ui {
         //   (messages.cpp dialog::init) is TERMY tall and
         //   spans the width BETWEEN the side panels — a
         //   near-full-screen takeover of the map area, not a
-        //   sidebar overlay. The sim has only the one right
-        //   sidebar, so it renders as a full-frame panel.
+        //   sidebar overlay. Lane P6 renders it at that
+        //   dialog width (up to the sidebar's first column);
+        //   the frame still carries no terrain rect.
         // - Examine (Lane M1): terrain rect, like LookAround.
         //   game::examine (game.cpp) prompts over the drawn
         //   map (choose_adjacent_highlight) and its generic
@@ -1243,6 +2327,15 @@ impl Ui {
         }
     }
 
+    /// The gameplay sidebar (Lane P2, parity map §2.1):
+    /// CDDA's panel stack from `panels.cpp`, borderless, in
+    /// CDDA's field order — body-part HP grid, stat block,
+    /// the not-simulated cluster (fields whose CDDA inputs
+    /// the sim does not model, decision D1=A: shown, honestly
+    /// labelled, never faked), place/weather header with the
+    /// minimap beside it, carried-weight line, and the recent
+    /// messages area. No title line and no key hints (map
+    /// S9/S-title: CDDA's sidebar has neither).
     fn render_gameplay(&mut self, view: &UiView, layout: &Layout) {
         let g = &mut self.grid;
         g.clear(COL_CLEAR);
@@ -1253,32 +2346,143 @@ impl Ui {
         // Sidebar background (the terrain rect stays unpainted,
         // alpha 0 — Route B's shape, as in draw_gameplay_sidebar).
         g.fill_bg(sb, 0, layout.cols - sb, layout.rows, COL_BG);
-        let w = layout.cols - sb;
-        // Status panel: top third (synthetic: border at h/3).
-        let top_h = (layout.rows / 3).max(6);
-        g.border(sb, 0, w, top_h, COL_FG, COL_BG);
-        let x = sb + 2;
-        g.text_bold(x, 1, "Cataclysm: Sim", COL_ACCENT, COL_BG);
-        let hp = view.player_hp.map_or(100, |h| h as u32 * 100 / 255);
-        let hp_col = if hp > 50 { COL_GREEN } else { COL_RED };
-        g.text(x, 2, &format!("HP: {hp}%"), hp_col, COL_BG);
-        if let Some(p) = view.player_pos {
-            g.text(x, 3, &format!("Pos: ({}, {}, {})", p[0], p[1], p[2]), COL_FG, COL_BG);
+        let x = sb;
+        // Sub-columns, CDDA's three-abreast stat layout.
+        let (ca, cb, cc) = (x, x + 16, x + 32);
+        let cb2 = x + 24;
+        const NS: &str = "not simulated";
+
+        // -- Body-part HP grid (S1) --------------------------
+        // CDDA's arrangement: arms/head row, legs/torso row.
+        if let Some(parts) = view.body_parts {
+            let grid: [[usize; 3]; 2] = [
+                [crate::world::BP_L_ARM, crate::world::BP_HEAD, crate::world::BP_R_ARM],
+                [crate::world::BP_L_LEG, crate::world::BP_TORSO, crate::world::BP_R_LEG],
+            ];
+            for (r, row) in grid.iter().enumerate() {
+                for (c, &part) in row.iter().enumerate() {
+                    let cx = [ca, cb, cc][c];
+                    let hp = parts[part];
+                    g.text(
+                        cx,
+                        r,
+                        &format!("{:<6}", crate::world::BODY_PART_NAMES[part]),
+                        COL_FG,
+                        COL_BG,
+                    );
+                    // The bar: 5 pipes; the lit count and the
+                    // colour both encode the part's fraction
+                    // (CDDA's hp-bar convention).
+                    let lit = ((hp.max(0) * 5 + 99) / 100).min(5) as usize;
+                    let col = if hp > 50 {
+                        COL_GREEN
+                    } else if hp > 25 {
+                        COL_YELLOW
+                    } else {
+                        COL_RED
+                    };
+                    for i in 0..5 {
+                        let c = if i < lit { col } else { COL_DIM };
+                        g.put(cx + 6 + i, r, '|', c, COL_BG);
+                    }
+                }
+            }
         }
-        g.text(x, 4, &view.clock, COL_FG, COL_BG);
-        g.text(x, 5, &format!("Weather: {}", view.weather), COL_FG, COL_BG);
-        g.text(x, 6, "i: inventory  &: craft", COL_DIM, COL_BG);
-        g.text(x, 7, ";: look around", COL_DIM, COL_BG);
-        g.text(x, 8, "P: log  e: examine", COL_DIM, COL_BG);
-        g.text(x, 9, "g: pickup  d: drop", COL_DIM, COL_BG);
-        // Message log panel: the rest of the sidebar.
-        let ly = top_h + 1;
-        if ly + 2 < layout.rows {
-            g.border(sb, ly, w, layout.rows - ly, COL_DIM, COL_BG);
-            let avail = layout.rows - ly - 1;
+
+        // -- Stat block (S2) ---------------------------------
+        let s = view.stats;
+        g.text(ca, 2, "Stam: n/s", COL_FG, COL_BG);
+        g.text(cb, 2, &format!("Speed: {}", view.speed), COL_FG, COL_BG);
+        let move_line = if view.in_vehicle {
+            format!("Move: {}", view.move_balance)
+        } else {
+            format!("Move: {}(W)", view.move_balance)
+        };
+        g.text(cc, 2, &move_line, COL_FG, COL_BG);
+        g.text(ca, 3, &format!("Str: {}", s.strength), COL_FG, COL_BG);
+        g.text(cb, 3, &format!("Dex: {}", s.dexterity), COL_FG, COL_BG);
+        g.text(cc, 3, "Power: --", COL_FG, COL_BG);
+        g.text(ca, 4, &format!("Int: {}", s.intelligence), COL_FG, COL_BG);
+        g.text(cb, 4, &format!("Per: {}", s.perception), COL_FG, COL_BG);
+        g.text(cc, 4, "Safe: n/s", COL_FG, COL_BG);
+
+        // -- Not-simulated cluster (S3, D1=A) ----------------
+        // CDDA's inputs for these — morale, weariness, pain,
+        // hunger/thirst, rest, focus — are systems the sim
+        // does not have. The fields render, labelled; no
+        // values are invented. (Activity is the exception:
+        // the sim has no activity system at all, so "None"
+        // is true by construction.)
+        g.text(ca, 5, &format!("Focus: {NS}"), COL_DIM, COL_BG);
+        g.text(cb2, 5, &format!("Mood: {NS}"), COL_DIM, COL_BG);
+        g.text(ca, 6, &format!("Weariness: {NS}"), COL_DIM, COL_BG);
+        g.text(x + 26, 6, "Activity: None", COL_FG, COL_BG);
+        g.text(ca, 7, &format!("Pain: {NS}"), COL_DIM, COL_BG);
+        g.text(cb2, 7, &format!("Thirst: {NS}"), COL_DIM, COL_BG);
+        g.text(ca, 8, &format!("Rest: {NS}"), COL_DIM, COL_BG);
+        g.text(cb2, 8, &format!("Hunger: {NS}"), COL_DIM, COL_BG);
+        g.text(ca, 9, &format!("Weary Malus: {NS}"), COL_DIM, COL_BG);
+
+        // -- Header (S4) + minimap (S5) ----------------------
+        g.text(ca, 11, &format!("Place: {}", view.place_name), COL_FG, COL_BG);
+        g.text(ca, 12, &format!("Lighting: {}", view.lighting), COL_FG, COL_BG);
+        let weather = {
+            let mut ch = view.weather.chars();
+            match ch.next() {
+                Some(f) => f.to_uppercase().collect::<String>() + ch.as_str(),
+                None => String::new(),
+            }
+        };
+        g.text(ca, 13, &format!("Weather: {weather}"), COL_FG, COL_BG);
+        // The sim's calendar is a plain seconds counter with
+        // no lunar epoch, so a moon phase would be invented:
+        // labelled, per D1=A.
+        g.text(ca, 14, &format!("Moon: {NS}"), COL_DIM, COL_BG);
+        // view.clock is "Day {n}  {hh}:{mm}" (world-formatted).
+        let (day, tod) = view
+            .clock
+            .split_once("  ")
+            .map_or((view.clock.as_str(), ""), |(d, t)| (d, t));
+        g.text(ca, 15, &format!("Date: {day}"), COL_FG, COL_BG);
+        g.text(ca, 16, &format!("Time: {tod}"), COL_FG, COL_BG);
+        // Minimap beside the header lines (CDDA's placement):
+        // glyph cells at the sidebar's right block.
+        for (r, row) in view.minimap.iter().enumerate() {
+            for (c, &(ch, fg)) in row.iter().enumerate() {
+                if ch != ' ' {
+                    g.put(cc + c, 11 + r, ch, fg, COL_BG);
+                }
+            }
+        }
+
+        // -- Carried weight (S2's weight line) ---------------
+        let lbs = |grams: u64| grams as f64 / 453.592;
+        g.text(
+            ca,
+            18,
+            &format!(
+                "Weight :  {:.1}/{:.1} lbs",
+                lbs(view.carried_weight_g),
+                lbs(view.weight_capacity_g)
+            ),
+            COL_FG,
+            COL_BG,
+        );
+
+        // -- Recent messages (S7) ----------------------------
+        // Borderless area under the panels, newest last;
+        // lines are one colour — message types are not stored
+        // per message (map L3, lane P6), so CDDA's per-type
+        // colour coding is not reproduced here.
+        let ly = 20;
+        if ly < layout.rows {
+            let avail = layout.rows - ly;
             let start = view.messages.len().saturating_sub(avail);
-            for (i, line) in view.messages[start..].iter().enumerate() {
-                g.text(x, ly + 1 + i, line, COL_DIM, COL_BG);
+            for (i, m) in view.messages[start..].iter().enumerate() {
+                // Sidebar tail: bare text with the repeat
+                // suffix, one dim colour (sidebar colour-by-type
+                // stays a declared divergence — P2 S7).
+                g.text(x, ly + i, &m.with_count(), COL_DIM, COL_BG);
             }
         }
     }
@@ -1323,84 +2527,906 @@ impl Ui {
         }
     }
 
-    fn render_crafting(&mut self, _view: &UiView, layout: &Layout) {
-        self.panel_frame(layout, "Crafting");
+    /// Crafting (Parity P4): the real recipe corpus behind
+    /// CDDA's tab organisation, with its detail pane. Layout
+    /// mirrors crafting_gui.cpp (see the `CRAFT_*` consts):
+    /// category tab boxes over a full-frame window, subtab
+    /// row, head-info row (filter echo left, the selected
+    /// recipe's availability verdict right — the spot of
+    /// CDDA's can-craft indicator), then list (left, name
+    /// field 27 wide) + detail (from column 32). There is no
+    /// "Crafting" panel title — CDDA's screen has none (the
+    /// tab boxes are its header). DISPLAY ONLY per D2=A:
+    /// selecting a recipe never crafts (plan §3.2 non-goal);
+    /// the footer says so, and the fields the sim cannot
+    /// support (skill levels, failure chances) are absent
+    /// rather than faked.
+    fn render_crafting(&mut self, view: &UiView, layout: &Layout) {
+        // Resolve everything the drawing needs into owned
+        // values first (the grid borrow below is exclusive).
+        let list = self.craft_ensure_list(view).to_vec();
+        let len = list.len();
+        let page = craft_content_rows(layout);
+        if self.cursor < self.craft_list_top {
+            self.craft_list_top = self.cursor;
+        }
+        if self.cursor >= self.craft_list_top + page {
+            self.craft_list_top = self.cursor + 1 - page;
+        }
+        let max_top = len.saturating_sub(page);
+        if self.craft_list_top > max_top {
+            self.craft_list_top = max_top;
+        }
+        let top = self.craft_list_top;
+        let selected = list.get(self.cursor).copied();
+        let tab_spans = self.craft_tab_spans(layout);
+        let sub_spans = self.craft_sub_spans(layout);
+        let detail_w = layout.cols.saturating_sub(CRAFT_DETAIL_COL + 1).max(8);
+        let (rows_data, detail_lines, verdict) = match (&self.craft_index, selected) {
+            (Some(index), Some(_)) => {
+                let rows_data: Vec<(String, bool)> = list[top..]
+                    .iter()
+                    .take(page)
+                    .map(|&ri| {
+                        let r = &index.recipes[ri];
+                        (craft_trim_name(&r.result_name), craft_can_craft(r, view))
+                    })
+                    .collect();
+                let detail = selected.map(|ri| self.craft_detail_lines(ri, view, detail_w));
+                let verdict = selected.map(|ri| craft_verdict(&index.recipes[ri], view));
+                (rows_data, detail, verdict)
+            }
+            _ => (Vec::new(), None, None),
+        };
+        let detail_len = detail_lines.as_ref().map_or(0, |d| d.len());
+        let max_scroll = detail_len.saturating_sub(page);
+        if self.craft_detail_scroll > max_scroll {
+            self.craft_detail_scroll = max_scroll;
+        }
+        let dscroll = self.craft_detail_scroll;
+        let editing = self.craft_edit.clone();
+        let filter = self.craft_filter.clone();
+        let is_fav_tab = self.craft_is_favorite_tab();
+        let has_index = self.craft_index.is_some();
+
         let g = &mut self.grid;
-        let split = layout.cols / 3;
-        // Left pane: recipe list (synthetic: left third panel).
-        if split >= 4 && layout.rows >= 4 {
-            g.border(0, 2, split, layout.rows - 3, COL_FG, COL_BG);
+        g.clear(COL_BG);
+        if layout.cols >= 4 && layout.rows >= 8 {
+            g.border(0, 2, layout.cols, layout.rows - 2, COL_FG, COL_BG);
         }
-        let top = layout.list_top_row + 1;
-        for (i, name) in RECIPES.iter().enumerate() {
-            let y = top + i;
-            if y + 1 >= layout.rows {
-                break;
+        // Category tab boxes (rows 0..2), drawn over the
+        // window's top border like CDDA's tab boxes.
+        if let Some(index) = &self.craft_index {
+            for (ti, x0, x1) in &tab_spans {
+                let w = x1 - x0;
+                if w >= 2 {
+                    g.border(*x0, 0, w, 3, COL_FG, COL_BG);
+                }
+                let label = &index.tabs[*ti].label;
+                if *ti == self.craft_tab {
+                    g.fill_bg(x0 + 1, 1, w.saturating_sub(2), 1, COL_HILITE_BG);
+                    g.text_bold(x0 + 1, 1, label, COL_ACCENT, COL_HILITE_BG);
+                } else {
+                    g.text(x0 + 1, 1, label, COL_FG, COL_BG);
+                }
             }
-            let selected = i == self.cursor;
-            let bg = if selected { COL_HILITE_BG } else { COL_BG };
-            if selected {
-                g.fill_bg(1, y, split - 2, 1, COL_HILITE_BG);
+            // Subtab row (row 3): the selected subtab is
+            // bracketed < LABEL > (CDDA draws prev/next
+            // brackets at the row's ends; the bracket pair
+            // here marks the selection).
+            for (si, x0, _) in &sub_spans {
+                let label = &index.tabs[self.craft_tab.min(index.tabs.len() - 1)].subs[*si].1;
+                if *si == self.craft_sub {
+                    let w = label.chars().count() + 4;
+                    g.fill_bg(*x0, 3, w, 1, COL_HILITE_BG);
+                    g.text_bold(*x0, 3, &format!("< {label} >"), COL_ACCENT, COL_HILITE_BG);
+                } else {
+                    g.text(x0 + 1, 3, label, COL_FG, COL_BG);
+                }
             }
-            let marker = if selected { ">" } else { " " };
-            let fg = if selected { COL_ACCENT } else { COL_FG };
-            g.text(2, y, &format!("{marker} {name}"), fg, bg);
         }
-        // Right pane: the selected recipe, display-only.
-        let dx = split + 2;
-        if let Some(name) = RECIPES.get(self.cursor) {
-            g.text_bold(dx, top, name, COL_FG, COL_BG);
+        // Head-info row (row 4): filter echo left, verdict
+        // right.
+        if let Some(buf) = &editing {
+            g.text(2, 4, &format!("Filter: {buf}_"), COL_ACCENT, COL_BG);
+        } else if !filter.is_empty() {
+            g.text(
+                2,
+                4,
+                &format!("Filter: \"{filter}\" — {len} recipes"),
+                COL_DIM,
+                COL_BG,
+            );
         }
-        g.text(dx, top + 2, "A display-only screen: the sim does", COL_DIM, COL_BG);
-        g.text(dx, top + 3, "not simulate crafting (plan §3.2).", COL_DIM, COL_BG);
-        if layout.rows >= 2 {
-            g.text(2, layout.rows - 2, "j/k: move   Esc/q: back", COL_DIM, COL_BG);
+        if let Some((text, col)) = verdict {
+            let x = layout.cols.saturating_sub(2 + text.chars().count());
+            g.text(x, 4, text, col, COL_BG);
+        }
+        // Recipe list.
+        if len == 0 {
+            let msg = if !has_index {
+                "(recipe data not loaded)"
+            } else if editing.is_some() || !filter.is_empty() {
+                "no recipes match the filter"
+            } else if is_fav_tab {
+                "no favourite recipes — * marks the selected recipe"
+            } else {
+                "(no recipes)"
+            };
+            g.text(2, CRAFT_LIST_TOP, msg, COL_DIM, COL_BG);
+        }
+        for (vi, (name, can)) in rows_data.iter().enumerate() {
+            let y = CRAFT_LIST_TOP + vi;
+            let i = top + vi;
+            let is_sel = i == self.cursor;
+            if is_sel {
+                g.fill_bg(1, y, CRAFT_DETAIL_COL - 2, 1, COL_HILITE_BG);
+            }
+            let fg = if is_sel {
+                COL_ACCENT
+            } else if *can {
+                COL_FG
+            } else {
+                COL_DIM
+            };
+            let bg = if is_sel { COL_HILITE_BG } else { COL_BG };
+            g.text(2, y, name, fg, bg);
+        }
+        // Detail pane (scrollable; the wheel routes here).
+        if let Some(lines) = &detail_lines {
+            for (vi, (text, fg, bold)) in
+                lines.iter().skip(dscroll).take(page).enumerate()
+            {
+                let y = CRAFT_LIST_TOP + vi;
+                if *bold {
+                    g.text_bold(CRAFT_DETAIL_COL, y, text, *fg, COL_BG);
+                } else {
+                    g.text(CRAFT_DETAIL_COL, y, text, *fg, COL_BG);
+                }
+            }
+            if dscroll > 0 {
+                g.put(layout.cols - 2, CRAFT_LIST_TOP, '↑', COL_DIM, COL_BG);
+            }
+            if dscroll + page < detail_len {
+                g.put(
+                    layout.cols - 2,
+                    CRAFT_LIST_TOP + page - 1,
+                    '↓',
+                    COL_DIM,
+                    COL_BG,
+                );
+            }
+        }
+        // Footer: the working keys, then the honesty line.
+        if layout.rows >= 6 {
+            let keys = if editing.is_some() {
+                "Enter: apply filter    Esc: cancel"
+            } else {
+                "f: filter  r: reset filter  *: favourite  Tab: category  Left/Right: subcategory  j/k: select"
+            };
+            g.text(2, layout.rows - 3, keys, COL_DIM, COL_BG);
+            g.text(
+                2,
+                layout.rows - 2,
+                "Display only: selecting a recipe does not craft it (plan §3.2). Skills and failure chances are not simulated.",
+                COL_DIM,
+                COL_BG,
+            );
         }
     }
 
-    /// MessageLog (Lane M1): the reusable scrollable-text
-    /// renderer. Full-frame panel (verdict at `publish`:
-    /// messages.cpp's dialog is TERMY tall, spanning the
-    /// width between the side panels); the world's messages
-    /// print oldest-first, top-down, with the view anchored
-    /// on the NEWEST page when `scroll_up` is 0 — CDDA's
-    /// dialog likewise opens on the latest messages. Lines
-    /// longer than the panel clip at the border (wrapping
-    /// folded strings the way upstream's foldstring does is
-    /// future work, named here).
-    fn render_messages(&mut self, view: &UiView, layout: &Layout) {
-        let page = self.text_page_rows();
-        self.panel_frame(layout, "Message log");
-        let g = &mut self.grid;
-        let top = layout.list_top_row;
-        let total = view.messages.len();
-        if total == 0 {
-            g.text(layout.list_left_col, top, "(no messages yet)", COL_DIM, COL_BG);
+    // -----------------------------------------------------------------
+    // Crafting machinery (Parity P4)
+    // -----------------------------------------------------------------
+
+    /// The filter string the list currently obeys: the edit
+    /// buffer while filter entry is active (CDDA filters
+    /// live while typing), else the committed filter.
+    fn craft_effective_filter(&self) -> String {
+        self.craft_edit.clone().unwrap_or_else(|| self.craft_filter.clone())
+    }
+
+    /// Whether the current tab/subtab is the wildcard
+    /// category's FAVORITE subtab (its list is composed from
+    /// the session favourites, not the static index).
+    fn craft_is_favorite_tab(&self) -> bool {
+        let Some(index) = &self.craft_index else { return false };
+        let Some(tab) = index.tabs.get(self.craft_tab) else { return false };
+        tab.id == "CC_*"
+            && tab
+                .subs
+                .get(self.craft_sub)
+                .map(|(id, _)| id == "CSC_*_FAVORITE")
+                .unwrap_or(false)
+    }
+
+    /// The current list BEFORE the availability tier: the
+    /// static (tab, subtab) list, the favourites list, or —
+    /// while a filter is active — every recipe whose result
+    /// name or id contains the filter (CDDA's FILTERED list
+    /// spans all categories).
+    fn craft_base_list(&self) -> Vec<usize> {
+        let Some(index) = &self.craft_index else { return Vec::new() };
+        let filter = self.craft_effective_filter();
+        if !filter.is_empty() {
+            let needle = filter.to_lowercase();
+            return index
+                .all
+                .iter()
+                .copied()
+                .filter(|&ri| {
+                    let r = &index.recipes[ri];
+                    r.result_name.to_lowercase().contains(&needle)
+                        || r.id.to_lowercase().contains(&needle)
+                })
+                .collect();
         }
+        if self.craft_is_favorite_tab() {
+            return index
+                .all
+                .iter()
+                .copied()
+                .filter(|&ri| self.craft_favorites.contains(&index.recipes[ri].id))
+                .collect();
+        }
+        index
+            .lists
+            .get(self.craft_tab)
+            .and_then(|subs| subs.get(self.craft_sub))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Current crafting list length (see `craft_base_list`;
+    /// the availability tier never changes the length).
+    fn craft_list_len(&self) -> usize {
+        self.craft_base_list().len()
+    }
+
+    /// FNV-1a fingerprint of the session favourites.
+    fn craft_fav_fp(&self) -> u64 {
+        let mut ids: Vec<&String> = self.craft_favorites.iter().collect();
+        ids.sort();
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for id in ids {
+            for b in id.bytes() {
+                h = (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            h = (h ^ 0xff).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h
+    }
+
+    /// The current list with CDDA's live tier applied
+    /// (craftable recipes first, stable within tiers),
+    /// cached under (tab, sub, effective filter, favourites
+    /// fingerprint, inventory fingerprint): rebuilt only
+    /// when one of those changes, so a render pass costs the
+    /// visible window, not a corpus scan. Also clamps the
+    /// shared cursor into the list.
+    fn craft_ensure_list(&mut self, view: &UiView) -> &[usize] {
+        let key = (
+            self.craft_tab,
+            self.craft_sub,
+            self.craft_effective_filter(),
+            self.craft_fav_fp(),
+            craft_view_fp(view),
+        );
+        let stale = self.craft_cache.as_ref().map(|(k, _)| *k != key).unwrap_or(true);
+        if stale {
+            let mut list = self.craft_base_list();
+            if let Some(index) = self.craft_index.clone() {
+                list.sort_by_key(|&ri| !craft_can_craft(&index.recipes[ri], view));
+            }
+            let len = list.len();
+            if len == 0 {
+                self.cursor = 0;
+            } else if self.cursor >= len {
+                self.cursor = len - 1;
+            }
+            self.craft_cache = Some((key, list));
+        }
+        &self.craft_cache.as_ref().unwrap().1
+    }
+
+    /// Move the crafting cursor; a real move resets the
+    /// detail scroll (the pane now describes another recipe).
+    fn craft_move(&mut self, delta: i32, len: usize) -> bool {
+        let moved = self.move_cursor(delta, len);
+        if moved {
+            self.craft_detail_scroll = 0;
+        }
+        moved
+    }
+
+    /// Step the subtab selection by `dir`, skipping subtabs
+    /// whose static list is empty — CDDA's rule (LEFT/RIGHT
+    /// in crafting_gui.cpp), with CSC_ALL never skipped and
+    /// the FAVORITE subtab counting the session favourites.
+    /// A no-op while a filter is active (CDDA locks the
+    /// subtabs in FILTERED mode).
+    fn craft_step_sub(&mut self, dir: i32) -> bool {
+        if !self.craft_effective_filter().is_empty() {
+            return false;
+        }
+        let Some(index) = self.craft_index.clone() else { return false };
+        let Some(tab) = index.tabs.get(self.craft_tab) else { return false };
+        let n = tab.subs.len();
+        if n <= 1 {
+            return false;
+        }
+        let mut next = self.craft_sub as i32;
+        for _ in 0..n {
+            next = (next + dir).rem_euclid(n as i32);
+            if next as usize == self.craft_sub {
+                return false;
+            }
+            let (sub_id, _) = &tab.subs[next as usize];
+            let non_empty = if sub_id == "CSC_ALL" {
+                true
+            } else if tab.id == "CC_*" && sub_id == "CSC_*_FAVORITE" {
+                !self.craft_favorites.is_empty()
+            } else {
+                index
+                    .lists
+                    .get(self.craft_tab)
+                    .and_then(|subs| subs.get(next as usize))
+                    .map(|l| !l.is_empty())
+                    .unwrap_or(false)
+            };
+            if non_empty {
+                self.craft_sub = next as usize;
+                self.cursor = 0;
+                self.craft_detail_scroll = 0;
+                self.craft_list_top = 0;
+                self.craft_cache = None;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Toggle the selected recipe's session favourite (`*`,
+    /// CDDA's TOGGLE_FAVORITE).
+    fn craft_toggle_favorite(&mut self, view: &UiView) -> bool {
+        let cursor = self.cursor;
+        let selected = self.craft_ensure_list(view).get(cursor).copied();
+        let Some(ri) = selected else { return false };
+        let Some(index) = &self.craft_index else { return false };
+        let id = index.recipes[ri].id.clone();
+        if !self.craft_favorites.insert(id.clone()) {
+            self.craft_favorites.remove(&id);
+        }
+        self.craft_cache = None;
+        true
+    }
+
+    /// Scroll the detail pane by `delta` lines (wheel over
+    /// the pane). Returns true when the offset moved.
+    fn craft_scroll_detail(&mut self, delta: i32, view: &UiView) -> bool {
+        let layout = self.layout();
+        let page = craft_content_rows(&layout);
+        let cursor = self.cursor;
+        let selected = self.craft_ensure_list(view).get(cursor).copied();
+        let Some(ri) = selected else { return false };
+        let width = layout.cols.saturating_sub(CRAFT_DETAIL_COL + 1).max(8);
+        let lines = self.craft_detail_lines(ri, view, width);
+        let max = lines.len().saturating_sub(page);
+        let next = (self.craft_detail_scroll as i32 + delta).clamp(0, max as i32) as usize;
+        if next == self.craft_detail_scroll {
+            return false;
+        }
+        self.craft_detail_scroll = next;
+        true
+    }
+
+    /// The crafting key set (CDDA's CRAFTING context,
+    /// keybindings.json): Tab cycles the category (Shift-Tab
+    /// / PREV_TAB is not representable — the sim's input
+    /// carries no modifiers and ui-share has no Backtab key),
+    /// Left/Right (and h/l) step the subtab, Up/Down (j/k)
+    /// move, PgUp/PgDn scroll at CDDA's rate, Home/End jump,
+    /// `f` or `/` opens filter entry, `r` resets the filter,
+    /// `*` toggles a favourite, Enter does nothing (D2=A:
+    /// no crafting execution). While filter entry is active
+    /// every printable key edits the buffer instead.
+    fn apply_craft_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        let len = self.craft_ensure_list(view).len();
+        if self.craft_edit.is_some() {
+            match key_code {
+                k if k == KEY_ENTER => {
+                    self.craft_filter = self.craft_edit.take().unwrap_or_default();
+                    self.craft_cache = None;
+                    return true;
+                }
+                k if k == KEY_ESCAPE => {
+                    self.craft_edit = None;
+                    self.craft_cache = None;
+                    return true;
+                }
+                k if k == KEY_BACKSPACE => {
+                    let popped = self
+                        .craft_edit
+                        .as_mut()
+                        .map(|b| b.pop().is_some())
+                        .unwrap_or(false);
+                    if popped {
+                        self.craft_cache = None;
+                    }
+                    return popped;
+                }
+                k if (0x20..0x7f).contains(&k) => {
+                    if let (Some(buf), Some(ch)) =
+                        (self.craft_edit.as_mut(), char::from_u32(k as u32))
+                    {
+                        buf.push(ch);
+                        self.craft_cache = None;
+                        return true;
+                    }
+                    return false;
+                }
+                _ => return false,
+            }
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return true;
+            }
+            k if k == KEY_TAB => {
+                let n = self.craft_index.as_ref().map_or(0, |i| i.tabs.len());
+                if n == 0 {
+                    return false;
+                }
+                self.craft_tab = (self.craft_tab + 1) % n;
+                self.craft_sub = 0;
+                self.cursor = 0;
+                self.craft_detail_scroll = 0;
+                self.craft_list_top = 0;
+                self.craft_cache = None;
+                return true;
+            }
+            k if k == KEY_LEFT => return self.craft_step_sub(-1),
+            k if k == KEY_RIGHT => return self.craft_step_sub(1),
+            k if k == KEY_UP => return self.craft_move(-1, len),
+            k if k == KEY_DOWN => return self.craft_move(1, len),
+            k if k == KEY_PAGE_UP => {
+                let step = if len > 20 { 10 } else { 3 };
+                return self.craft_move(-step, len);
+            }
+            k if k == KEY_PAGE_DOWN => {
+                let step = if len > 20 { 10 } else { 3 };
+                return self.craft_move(step, len);
+            }
+            k if k == KEY_HOME => {
+                if len == 0 || self.cursor == 0 {
+                    return false;
+                }
+                self.cursor = 0;
+                self.craft_detail_scroll = 0;
+                return true;
+            }
+            k if k == KEY_END => {
+                if len == 0 || self.cursor + 1 == len {
+                    return false;
+                }
+                self.cursor = len - 1;
+                self.craft_detail_scroll = 0;
+                return true;
+            }
+            // Enter selects a recipe in CDDA — here it is a
+            // deliberate no-op (D2=A: display parity only,
+            // crafting execution is the §3.2 non-goal).
+            k if k == KEY_ENTER => return false,
+            _ => {}
+        }
+        let Some(ch) = char::from_u32(key_code as u32) else {
+            return false;
+        };
+        match ch {
+            'q' => {
+                self.state = UiState::Gameplay;
+                true
+            }
+            'h' => self.craft_step_sub(-1),
+            'l' => self.craft_step_sub(1),
+            'k' => self.craft_move(-1, len),
+            'j' => self.craft_move(1, len),
+            'f' | '/' => {
+                self.craft_edit = Some(self.craft_filter.clone());
+                true
+            }
+            'r' => {
+                if self.craft_filter.is_empty() {
+                    false
+                } else {
+                    self.craft_filter.clear();
+                    self.craft_cache = None;
+                    true
+                }
+            }
+            '*' => self.craft_toggle_favorite(view),
+            _ => false,
+        }
+    }
+
+    /// Crafting click hit-test (Parity P4), sharing its
+    /// geometry helpers with `render_crafting`: the category
+    /// tab boxes answer on their label row (row 1), the
+    /// subtab row is row 3, list rows run from
+    /// `CRAFT_LIST_TOP` in the columns left of the detail
+    /// pane. Clicking only ever SELECTS (a tab or a row);
+    /// the detail pane selects nothing.
+    fn apply_craft_click(&mut self, x: i32, y: i32, view: &UiView) -> bool {
+        if x < 0 || y < 0 {
+            return false;
+        }
+        let layout = self.layout();
+        let cx = x as usize / layout.cell_w.max(1) as usize;
+        let cy = y as usize / layout.cell_h.max(1) as usize;
+        if cy == 1 {
+            for (ti, x0, x1) in self.craft_tab_spans(&layout) {
+                if cx >= x0 && cx < x1 {
+                    if ti == self.craft_tab {
+                        return false;
+                    }
+                    self.craft_tab = ti;
+                    self.craft_sub = 0;
+                    self.cursor = 0;
+                    self.craft_detail_scroll = 0;
+                    self.craft_list_top = 0;
+                    self.craft_cache = None;
+                    return true;
+                }
+            }
+            return false;
+        }
+        if cy == 3 {
+            for (si, x0, x1) in self.craft_sub_spans(&layout) {
+                if cx >= x0 && cx < x1 {
+                    if si == self.craft_sub {
+                        return false;
+                    }
+                    self.craft_sub = si;
+                    self.cursor = 0;
+                    self.craft_detail_scroll = 0;
+                    self.craft_list_top = 0;
+                    self.craft_cache = None;
+                    return true;
+                }
+            }
+            return false;
+        }
+        if cy >= CRAFT_LIST_TOP && cy < layout.rows.saturating_sub(3) && cx < CRAFT_DETAIL_COL {
+            let len = self.craft_ensure_list(view).len();
+            let idx = self.craft_list_top + (cy - CRAFT_LIST_TOP);
+            if idx < len && idx != self.cursor {
+                self.cursor = idx;
+                self.craft_detail_scroll = 0;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Category tab spans: (tab index, first col, end col)
+    /// for the tabs actually drawn. Boxes sit side by side
+    /// from column 2; when the selected tab would fall off
+    /// the right edge the row scrolls so it stays visible
+    /// (CDDA scrolls its tab row the same way).
+    fn craft_tab_spans(&self, layout: &Layout) -> Vec<(usize, usize, usize)> {
+        let Some(index) = &self.craft_index else { return Vec::new() };
+        let widths: Vec<usize> = index
+            .tabs
+            .iter()
+            .map(|t| t.label.chars().count() + 2)
+            .collect();
+        let mut start = 0;
+        loop {
+            let mut x = 2usize;
+            let mut sel_end = usize::MAX;
+            for (i, w) in widths.iter().enumerate().skip(start) {
+                if i == self.craft_tab {
+                    sel_end = x + w;
+                }
+                x += w + 1;
+            }
+            if sel_end <= layout.cols.saturating_sub(1) || start >= self.craft_tab {
+                break;
+            }
+            start += 1;
+        }
+        let mut out = Vec::new();
+        let mut x = 2usize;
+        for (i, w) in widths.iter().enumerate().skip(start) {
+            if x >= layout.cols {
+                break;
+            }
+            out.push((i, x, x + w));
+            x += w + 1;
+        }
+        out
+    }
+
+    /// Subtab spans: (subtab index, first col, end col). The
+    /// selected subtab's span includes its `< ... >`
+    /// brackets; the others carry one padding space a side.
+    fn craft_sub_spans(&self, layout: &Layout) -> Vec<(usize, usize, usize)> {
+        let Some(index) = &self.craft_index else { return Vec::new() };
+        let Some(tab) = index.tabs.get(self.craft_tab) else { return Vec::new() };
+        let widths: Vec<usize> = tab
+            .subs
+            .iter()
+            .enumerate()
+            .map(|(i, (_, label))| {
+                label.chars().count() + if i == self.craft_sub { 4 } else { 2 }
+            })
+            .collect();
+        let mut start = 0;
+        loop {
+            let mut x = 2usize;
+            let mut sel_end = usize::MAX;
+            for (i, w) in widths.iter().enumerate().skip(start) {
+                if i == self.craft_sub {
+                    sel_end = x + w;
+                }
+                x += w + 1;
+            }
+            if sel_end <= layout.cols.saturating_sub(1) || start >= self.craft_sub {
+                break;
+            }
+            start += 1;
+        }
+        let mut out = Vec::new();
+        let mut x = 2usize;
+        for (i, w) in widths.iter().enumerate().skip(start) {
+            if x >= layout.cols {
+                break;
+            }
+            out.push((i, x, x + w));
+            x += w + 1;
+        }
+        out
+    }
+
+    /// The selected recipe's detail-pane lines (Parity P4),
+    /// word-wrapped to `width`: CDDA's `recipe::info` head
+    /// (crafter, primary skill, difficulty, time, dark
+    /// crafting, nearby count), the tools/components
+    /// sections with required vs on-hand counts, then the
+    /// result item-info block headed "Recipe Result".
+    /// Fields the sim does not model are omitted, never
+    /// invented: no skill levels or failure chances (no
+    /// skill model), no activity level or batch savings
+    /// (not in the P1 recipe record). Tool satisfaction is
+    /// presence-based — the sim has no charge model, so a
+    /// "(N charges)" requirement reads as the tool itself.
+    fn craft_detail_lines(
+        &self,
+        recipe_idx: usize,
+        view: &UiView,
+        width: usize,
+    ) -> Vec<(String, [u8; 4], bool)> {
+        let mut out: Vec<(String, [u8; 4], bool)> = Vec::new();
+        let Some(index) = &self.craft_index else { return out };
+        let Some(r) = index.recipes.get(recipe_idx) else { return out };
+        let have = |id: &str| view.craft_have.get(id).copied().unwrap_or(0);
+        let line = |out: &mut Vec<(String, [u8; 4], bool)>, s: String, fg: [u8; 4]| {
+            craft_wrap(out, &s, width, fg, false);
+        };
+        line(&mut out, "Crafter: You".to_string(), COL_FG);
+        line(
+            &mut out,
+            match &r.skill_used {
+                Some(s) => format!("Primary skill: {s}"),
+                None => "Primary skill: none".to_string(),
+            },
+            COL_FG,
+        );
+        if let Some(d) = r.difficulty {
+            line(&mut out, format!("Difficulty: {d}"), COL_FG);
+        }
+        if !r.nested {
+            if let Some(t) = r.time_seconds {
+                line(
+                    &mut out,
+                    format!("Time to complete: {}", fmt_craft_duration(t)),
+                    COL_FG,
+                );
+            }
+        }
+        let dark = if r.flags.iter().any(|f| f == "BLIND_EASY") {
+            "Easy"
+        } else if r.flags.iter().any(|f| f == "BLIND_HARD") {
+            "Hard"
+        } else {
+            "Impossible"
+        };
+        line(&mut out, format!("Craftable in the dark?  {dark}"), COL_FG);
+        line(&mut out, format!("Nearby: {}", have(&r.result)), COL_FG);
+        if !r.qualities.is_empty() || !r.tools.is_empty() {
+            out.push(("Tools required:".to_string(), COL_FG, true));
+            for (qid, qname, lvl) in &r.qualities {
+                let avail = view.craft_qualities.get(qid).copied().unwrap_or(0);
+                let fg = if avail >= *lvl { COL_FG } else { COL_DIM };
+                line(
+                    &mut out,
+                    format!("> tool with {qname} of {lvl} or more (have {avail})"),
+                    fg,
+                );
+            }
+            for group in &r.tools {
+                let alts: Vec<String> = group
+                    .iter()
+                    .map(|(_, name, n)| {
+                        if *n > 0 {
+                            format!("{name} ({n} charges)")
+                        } else {
+                            name.clone()
+                        }
+                    })
+                    .collect();
+                let have_max = group.iter().map(|(id, _, _)| have(id)).max().unwrap_or(0);
+                let ok = group.iter().any(|(id, _, _)| have(id) >= 1);
+                line(
+                    &mut out,
+                    format!("> {} (have {have_max})", alts.join(" OR ")),
+                    if ok { COL_FG } else { COL_DIM },
+                );
+            }
+        }
+        if !r.components.is_empty() {
+            out.push(("Components required:".to_string(), COL_FG, true));
+            for group in &r.components {
+                let alts: Vec<String> = group
+                    .iter()
+                    .map(|(id, name, n)| format!("{n} {name} (have {})", have(id)))
+                    .collect();
+                let ok = group
+                    .iter()
+                    .any(|(id, _, n)| (have(id) as i64) >= (*n).max(1));
+                line(
+                    &mut out,
+                    format!("> {}", alts.join(" OR ")),
+                    if ok { COL_FG } else { COL_DIM },
+                );
+            }
+        }
+        out.push((String::new(), COL_FG, false));
+        out.push(("Recipe Result".to_string(), COL_ACCENT, true));
+        line(&mut out, format!("Result: {}", r.result_name), COL_FG);
+        line(&mut out, "Origin: 'Dark Days Ahead'".to_string(), COL_DIM);
+        if !r.description.is_empty() {
+            for para in r.description.split('\n') {
+                if !para.trim().is_empty() {
+                    craft_wrap(&mut out, para, width, COL_FG, false);
+                }
+            }
+        }
+        if !r.materials.is_empty() {
+            line(&mut out, format!("Material: {}", r.materials.join(", ")), COL_FG);
+        }
+        if let Some(v) = r.volume_ml {
+            line(&mut out, format!("Volume: {}", fmt_craft_volume(v)), COL_FG);
+        }
+        if let Some(w) = r.weight_g {
+            line(&mut out, format!("Weight: {}", fmt_craft_weight(w)), COL_FG);
+        }
+        if let Some(l) = r.length_mm {
+            line(&mut out, format!("Length: {}", fmt_craft_length(l)), COL_FG);
+        }
+        if let Some(c) = &r.item_category {
+            line(&mut out, format!("Category: {c}"), COL_FG);
+        }
+        if let Some(p) = r.price_cents {
+            let sign = if p < 0 { "-" } else { "" };
+            line(
+                &mut out,
+                format!("Price: {sign}${}.{:02}", p.abs() / 100, p.abs() % 100),
+                COL_FG,
+            );
+        }
+        out
+    }
+
+    /// MessageLog (Lane M1 scroll model, Lane P6 parity
+    /// render): CDDA's history dialog (messages.cpp) — full
+    /// height, spanning the width between the side panels
+    /// (here: up to the sidebar's first column; the rest of
+    /// the row stays clear, showing the sidebar beneath in
+    /// CDDA and nothing in the sim's full-frame publish).
+    /// Untitled border; each message carries its game
+    /// time-of-day stamp in a light-blue column, folded
+    /// text coloured by message class, and ┌│└ brackets
+    /// grouping messages that share a timestamp. The
+    /// footer prints ON the bottom border row, exactly as
+    /// upstream: the filter affordance, or `< filter >`
+    /// while a filter is set. Newest at the bottom
+    /// (LOG_FLOW new_bottom); `scroll_up` pages toward the
+    /// oldest lines.
+    fn render_messages(&mut self, view: &UiView, layout: &Layout) {
+        let width = self.log_width();
+        let rows = layout.rows;
+        let page = self.log_page_rows();
+        let lines = self.log_display_lines(view);
+        let total = lines.len();
         let max_up = total.saturating_sub(page);
         let up = self.scroll_up.min(max_up);
         let end = total - up;
         let start = end.saturating_sub(page);
-        for (i, line) in view.messages[start..end].iter().enumerate() {
-            let y = top + i;
-            if y + 1 >= layout.rows {
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if width >= 2 && rows >= 2 {
+            g.border(0, 0, width, rows, COL_DIM, COL_BG);
+        }
+        if total == 0 {
+            g.text(2, 1, "(no messages yet)", COL_DIM, COL_BG);
+        }
+        for (i, line) in lines[start..end].iter().enumerate() {
+            let y = 1 + i;
+            if y + 1 >= rows {
                 break;
             }
-            g.text(layout.list_left_col, y, line, COL_FG, COL_BG);
+            if let Some(time) = &line.time {
+                // Right-aligned, its right edge at column
+                // 12 (the 11-wide stamp field at 1..12,
+                // messages.cpp's right_print geometry).
+                let tx = 12usize.saturating_sub(time.chars().count());
+                g.text(tx, y, time, COL_LIGHT_BLUE, COL_BG);
+            }
+            if line.bracket != ' ' {
+                g.put(11, y, line.bracket, COL_DIM, COL_BG);
+            }
+            draw_cells(g, 13, y, &line.cells, COL_BG);
         }
-        if layout.rows >= 2 {
-            let pos = if total == 0 {
-                String::new()
+        // Footer on the bottom border row (show()'s print):
+        // left-aligned at column 1 in the border colour; a
+        // set filter prints its text in the filter colour.
+        if rows >= 1 && width >= 4 && self.log_filter_edit.is_none() {
+            if self.log_filter.is_empty() {
+                g.text(
+                    1,
+                    rows - 1,
+                    "< Press f, F, or / to filter, r or R to reset >",
+                    COL_DIM,
+                    COL_BG,
+                );
             } else {
-                format!("  [{end}/{total}]")
-            };
-            g.text(
-                2,
-                layout.rows - 2,
-                &format!("k/j: scroll   PgUp/PgDn: page   Esc/q: back{pos}"),
-                COL_DIM,
-                COL_BG,
-            );
+                g.text(
+                    1,
+                    rows - 1,
+                    &format!("< {} >", self.log_filter),
+                    COL_DIM,
+                    COL_BG,
+                );
+                g.text(3, rows - 1, &self.log_filter.clone(), COL_LIGHT_GREEN, COL_BG);
+            }
+        }
+        // Filter help window (while the input is open): a
+        // bordered box spanning the dialog's full width,
+        // bottom-anchored over the dialog's last rows, the
+        // help text inside and the input line on its bottom
+        // border row ("< " at column 1, " >" at the right).
+        if let Some(edit) = &self.log_filter_edit {
+            if width > 8 && rows > 8 {
+                let folded = fold_cells(&filter_help_cells(), width - 2);
+                let hh = folded.len() + 2;
+                let hy = rows - hh;
+                g.border(0, hy, width, hh, COL_DIM, COL_BG);
+                for r in 0..folded.len() {
+                    let y = hy + 1 + r;
+                    for x in 1..width - 1 {
+                        g.put(x, y, ' ', COL_BG, COL_BG);
+                    }
+                    draw_cells(g, 1, y, &folded[r], COL_BG);
+                }
+                let y = rows - 1;
+                g.text(1, y, "< ", COL_DIM, COL_BG);
+                g.text(3, y, edit, COL_LIGHT_GREEN, COL_BG);
+                if width >= 5 {
+                    g.text(width - 3, y, " >", COL_DIM, COL_BG);
+                }
+            }
         }
     }
 
@@ -1566,39 +3592,406 @@ impl Ui {
         }
     }
 
+    /// The selected tab's sub-menu items (Lane P6):
+    /// main_menu.cpp's per-tab lists. Load and World list
+    /// the sim's one scene as its one world, in CDDA's
+    /// "Name (savecount)" shape; the World tab leads with
+    /// "Create World", as upstream's does.
+    fn menu_sub_items(&self, view: &UiView) -> Vec<String> {
+        match self.cursor {
+            TAB_NEW_GAME => NEW_GAME_ITEMS.iter().map(|s| s.to_string()).collect(),
+            TAB_LOAD => vec![format!("{} (1)", view.scene_name)],
+            TAB_WORLD => vec![
+                "Create World".to_string(),
+                format!("{} (1)", view.scene_name),
+            ],
+            TAB_SETTINGS => SETTINGS_ITEMS.iter().map(|s| s.to_string()).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Switch the menu tab (hotkey / arrow / click): the
+    /// sub-menu cursor and text scroll reset, as upstream's
+    /// tab switch resets sel2 / sel_line.
+    fn menu_goto_tab(&mut self, idx: usize) -> bool {
+        if idx == self.cursor || idx >= MENU_TABS.len() {
+            return false;
+        }
+        self.cursor = idx;
+        self.sub_cursor = 0;
+        self.menu_scroll = 0;
+        true
+    }
+
+    /// Up/Down (and page keys) in the main menu: scroll the
+    /// MOTD / Credits text pane, or move the sub-menu
+    /// cursor (wrapping, as upstream's sel2 does).
+    fn menu_scroll_or_sub(&mut self, delta: i32, view: &UiView) -> bool {
+        match self.cursor {
+            TAB_MOTD | TAB_CREDITS => {
+                let text = if self.cursor == TAB_MOTD {
+                    view.motd.as_deref()
+                } else {
+                    view.credits.as_deref()
+                };
+                let Some(text) = text else {
+                    return false;
+                };
+                let base = if self.cursor == TAB_MOTD {
+                    COL_LIGHT_RED
+                } else {
+                    COL_LIGHT_GRAY
+                };
+                let total = fold_cells(&tagged_cells(text, base), 78).len();
+                let max = total.saturating_sub(22);
+                let next = (self.menu_scroll as i32 + delta).clamp(0, max as i32) as usize;
+                if next == self.menu_scroll {
+                    return false;
+                }
+                self.menu_scroll = next;
+                true
+            }
+            _ => {
+                let len = self.menu_sub_items(view).len();
+                if len == 0 {
+                    return false;
+                }
+                let next = (self.sub_cursor as i32 + delta).rem_euclid(len as i32) as usize;
+                if next == self.sub_cursor {
+                    return false;
+                }
+                self.sub_cursor = next;
+                true
+            }
+        }
+    }
+
+    /// MainMenu keys (Lane P6): Left/Right (and Tab) cycle
+    /// the tabs with wrap — main_menu.cpp maps LEFT/RIGHT
+    /// and PREV_TAB/NEXT_TAB alike; each tab's hotkey char
+    /// selects it directly (`?` is Help's third hotkey);
+    /// Up/Down scroll the text panes or move the sub-menu
+    /// cursor. Enter and Esc do nothing: the entries are
+    /// display-only in the sim (map M2, by design), and
+    /// there is no game behind the entry screen for Esc to
+    /// back into.
+    fn apply_menu_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        match key_code {
+            k if k == KEY_LEFT => {
+                let n = MENU_TABS.len();
+                return self.menu_goto_tab((self.cursor + n - 1) % n);
+            }
+            k if k == KEY_RIGHT || k == KEY_TAB => {
+                return self.menu_goto_tab((self.cursor + 1) % MENU_TABS.len());
+            }
+            k if k == KEY_UP => return self.menu_scroll_or_sub(-1, view),
+            k if k == KEY_DOWN => return self.menu_scroll_or_sub(1, view),
+            k if k == KEY_PAGE_UP => return self.menu_scroll_or_sub(-22, view),
+            k if k == KEY_PAGE_DOWN => return self.menu_scroll_or_sub(22, view),
+            _ => {}
+        }
+        if let Some(ch) = char::from_u32(key_code as u32) {
+            let lc = ch.to_ascii_lowercase();
+            if lc == '?' {
+                return self.menu_goto_tab(TAB_HELP);
+            }
+            for (i, (_, hot)) in MENU_TABS.iter().enumerate() {
+                if lc == *hot {
+                    return self.menu_goto_tab(i);
+                }
+            }
+        }
+        false
+    }
+
+    /// MainMenu clicks (Lane P6): a click on a tab selects
+    /// it (upstream's tab button map); a click on a
+    /// sub-menu row moves the sub-menu cursor. Clicks never
+    /// activate an entry (display-only, map M2).
+    fn apply_menu_click(&mut self, x: i32, y: i32, view: &UiView) -> bool {
+        let layout = self.layout();
+        let geom = menu_geom(&layout);
+        let cx = (x.max(0) as usize) / (layout.cell_w as usize).max(1);
+        let cy = (y.max(0) as usize) / (layout.cell_h as usize).max(1);
+        if cy == geom.tab_row {
+            for (i, &(tx, tw)) in geom.tabs.iter().enumerate() {
+                if cx >= tx && cx < tx + tw {
+                    return self.menu_goto_tab(i);
+                }
+            }
+            return false;
+        }
+        let items = self.menu_sub_items(view);
+        if !items.is_empty() {
+            let (bx, by, bw, bh) = menu_sub_box(&geom, self.cursor, &items);
+            if cx > bx && cx + 1 < bx + bw && cy > by && cy + 1 < by + bh {
+                let idx = cy - by - 1;
+                if idx < items.len() && idx != self.sub_cursor {
+                    self.sub_cursor = idx;
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// The main menu (Lane P6): CDDA 0.I-1's opening screen
+    /// (main_menu.cpp print_menu) at the sim's grid size —
+    /// the ASCII title art from the defs meta (data-driven:
+    /// `data/title/en.title`), the version line, the
+    /// selected tab's pane (MOTD / Credits text box, or the
+    /// sub-menu box floating above the tab bar), the rule
+    /// above the 9-tab bar, the bugs line (or the New Game
+    /// hint), and the tip of the day. Entries remain
+    /// display-only (map M2/M6, by design).
     fn render_menu(&mut self, view: &UiView, layout: &Layout) {
+        let geom = menu_geom(layout);
+        {
+            let g = &mut self.grid;
+            g.clear(COL_BG);
+            // Title art: drawn from the window's top row at
+            // the centred 80-wide offset, colour tags
+            // interpreted. Fallback when the defs predate
+            // the import: CDDA's own alt text for a missing
+            // title file.
+            let title_rows = if view.title_art.is_empty() {
+                let line = "Cataclysm: Dark Days Ahead";
+                let tx = geom.win_x + geom.win_w.saturating_sub(line.len()) / 2;
+                g.text(tx, geom.win_y, line, COL_LIGHT_CYAN, COL_BG);
+                1
+            } else {
+                let tx = geom.win_x + geom.win_w.saturating_sub(80) / 2;
+                for (i, line) in view.title_art.iter().enumerate() {
+                    let cells = tagged_cells(line, COL_WHITE);
+                    draw_cells(g, tx, geom.win_y + i, &cells, COL_BG);
+                }
+                view.title_art.len()
+            };
+            // Version line: one blank row under the art,
+            // centred in the window, light blue.
+            let version_row = geom.win_y + title_rows + 1;
+            let vx = geom.win_x + geom.win_w.saturating_sub(MENU_VERSION.len()) / 2;
+            g.text(vx, version_row, MENU_VERSION, COL_LIGHT_BLUE, COL_BG);
+        }
+        // Tab content.
+        match self.cursor {
+            TAB_MOTD => self.render_menu_text_pane(
+                &geom,
+                "MOTD",
+                view.motd.as_deref(),
+                COL_LIGHT_RED,
+            ),
+            TAB_CREDITS => self.render_menu_text_pane(
+                &geom,
+                "Credits",
+                view.credits.as_deref(),
+                COL_LIGHT_GRAY,
+            ),
+            _ => {
+                let items = self.menu_sub_items(view);
+                if !items.is_empty() {
+                    self.render_menu_sub_box(&geom, &items);
+                }
+            }
+        }
         let g = &mut self.grid;
-        g.clear(COL_BG);
-        let (bx, by, bw, bh) = menu_box(layout);
-        g.border(bx, by, bw, bh, COL_ACCENT, COL_BG);
-        g.text_bold(bx + 2, by + 1, "CATACLYSM: DARK DAYS AHEAD", COL_ACCENT, COL_BG);
-        g.text(bx + 2, by + 2, &format!("sim-server — {}", view.scene_name), COL_DIM, COL_BG);
-        for (i, entry) in MENU_ENTRIES.iter().enumerate() {
-            let y = by + 4 + i;
+        // The rule above the tab bar.
+        for x in geom.win_x..geom.win_x + geom.win_w {
+            g.put(x, geom.line_row, '─', COL_DIM, COL_BG);
+        }
+        // Tab bar: [Label] with the hotkey letter in yellow;
+        // the selected tab is hilite-filled.
+        for (i, (label, hot)) in MENU_TABS.iter().enumerate() {
+            let (tx, tw) = geom.tabs[i];
             let selected = i == self.cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(tx, geom.tab_row, tw, 1, COL_HILITE_BG);
+            }
+            g.put(tx, geom.tab_row, '[', COL_FG, bg);
+            let hot_idx = label
+                .chars()
+                .position(|c| c.to_ascii_lowercase() == *hot);
+            for (j, c) in label.chars().enumerate() {
+                let fg = if Some(j) == hot_idx {
+                    COL_YELLOW
+                } else {
+                    COL_FG
+                };
+                g.put(tx + 1 + j, geom.tab_row, c, fg, bg);
+            }
+            g.put(tx + tw - 1, geom.tab_row, ']', COL_FG, bg);
+        }
+        // Bugs line, or the selected New Game item's hint
+        // in yellow (print_menu's swap).
+        let (line, color) = if self.cursor == TAB_NEW_GAME {
+            (
+                NEW_GAME_HINTS[self.sub_cursor.min(NEW_GAME_HINTS.len() - 1)],
+                COL_YELLOW,
+            )
+        } else {
+            (
+                "Bugs? Suggestions? Use links in MOTD to report them.",
+                COL_LIGHT_RED,
+            )
+        };
+        let bx = geom.win_x + geom.win_w.saturating_sub(line.len()) / 2;
+        g.text(bx, geom.bugs_row, line, color, COL_BG);
+        // Tip of the day, light cyan, centred.
+        if let Some(tip) = &view.tip {
+            let line = format!("Tip of the day: {tip}");
+            let tx = geom.win_x + geom.win_w.saturating_sub(line.len()) / 2;
+            g.text(tx, geom.tip_row, &line, COL_LIGHT_CYAN, COL_BG);
+        }
+    }
+
+    /// The MOTD / Credits text pane (display_text): an
+    /// 80x24 bordered box, horizontally centred on the
+    /// grid, its top at the menu window's top; the title
+    /// rides the top border; the text folds at 78 with its
+    /// colour tags interpreted, scrolled by `menu_scroll`.
+    fn render_menu_text_pane(
+        &mut self,
+        geom: &MenuGeom,
+        title: &str,
+        text: Option<&str>,
+        base: [u8; 4],
+    ) {
+        let layout = self.layout();
+        let pw = 80.min(layout.cols);
+        let ph = 24.min(layout.rows);
+        let px = (layout.cols - pw) / 2;
+        let py = geom.win_y;
+        let g = &mut self.grid;
+        for y in py..py + ph {
+            for x in px..px + pw {
+                g.put(x, y, ' ', COL_BG, COL_BG);
+            }
+        }
+        g.border(px, py, pw, ph, COL_DIM, COL_BG);
+        g.text_bold(px + 2, py, title, COL_FG, COL_BG);
+        let Some(text) = text else {
+            g.text(px + 2, py + 2, "(not imported in this defs build)", COL_DIM, COL_BG);
+            return;
+        };
+        let folded = fold_cells(&tagged_cells(text, base), pw - 2);
+        let start = self.menu_scroll.min(folded.len());
+        for (i, line) in folded[start..].iter().enumerate() {
+            if i + 1 >= ph - 1 {
+                break;
+            }
+            draw_cells(g, px + 1, py + 1 + i, line, COL_BG);
+        }
+    }
+
+    /// The sub-menu box (print_menu's sub_opts): a bordered
+    /// box floating above the tab bar at the selected tab's
+    /// left edge, sized to its items; the cursor row is
+    /// hilite-filled. Item colour follows upstream: yellow
+    /// for New Game / Settings / "Create World", white for
+    /// world entries.
+    fn render_menu_sub_box(&mut self, geom: &MenuGeom, items: &[String]) {
+        let (bx, by, bw, bh) = menu_sub_box(geom, self.cursor, items);
+        let g = &mut self.grid;
+        for y in by..by + bh {
+            for x in bx..bx + bw {
+                g.put(x, y, ' ', COL_BG, COL_BG);
+            }
+        }
+        g.border(bx, by, bw, bh, COL_DIM, COL_BG);
+        for (i, item) in items.iter().enumerate() {
+            let y = by + 1 + i;
+            let selected = i == self.sub_cursor;
             let bg = if selected { COL_HILITE_BG } else { COL_BG };
             if selected {
                 g.fill_bg(bx + 1, y, bw - 2, 1, COL_HILITE_BG);
             }
-            let marker = if selected { ">" } else { " " };
-            let fg = if selected { COL_ACCENT } else { COL_FG };
-            g.text(bx + 2, y, &format!("{marker} {entry}"), fg, bg);
+            let fg = match self.cursor {
+                TAB_NEW_GAME | TAB_SETTINGS => COL_YELLOW,
+                TAB_WORLD if i == 0 => COL_YELLOW,
+                _ => COL_WHITE,
+            };
+            g.text(bx + 2, y, item, fg, bg);
         }
-        g.text(bx + 2, by + bh - 2, "Entries are display-only in the sim.", COL_DIM, COL_BG);
     }
 }
 
-/// The main menu's centered box (synthetic: centered half-size
-/// panel). Returns (x, y, w, h) in cells.
-fn menu_box(layout: &Layout) -> (usize, usize, usize, usize) {
-    let bw = (layout.cols / 2).max(10);
-    let bh = (layout.rows / 2).max(10);
-    (
-        (layout.cols - bw) / 2,
-        (layout.rows - bh) / 2,
-        bw.min(layout.cols),
-        bh.min(layout.rows),
-    )
+/// Main-menu geometry (Lane P6), shared by the renderer
+/// and the click hit-test: main_menu.cpp's init_windows /
+/// print_menu at the sim's grid size. The window is
+/// FULL_SCREEN (80x24) grown by half the surplus in each
+/// axis (less a cell), centred; the tab bar sits 3 rows
+/// above the window's bottom, spread by print_menu's
+/// spacing arithmetic.
+struct MenuGeom {
+    win_x: usize,
+    win_y: usize,
+    win_w: usize,
+    /// (first column, width incl. brackets) per tab.
+    tabs: Vec<(usize, usize)>,
+    tab_row: usize,
+    line_row: usize,
+    bugs_row: usize,
+    tip_row: usize,
+}
+
+fn menu_geom(layout: &Layout) -> MenuGeom {
+    let extra_w = ((layout.cols as i32 - 80) / 2 - 1).max(0) as usize;
+    let extra_h = ((layout.rows as i32 - 24) / 2 - 1).max(0) as usize;
+    let win_w = (80 + extra_w).min(layout.cols);
+    let win_h = (24 + extra_h).min(layout.rows);
+    let win_x = (layout.cols - win_w) / 2;
+    let win_y = (layout.rows - win_h) / 2;
+    // print_menu's tab spread: menu_length counts each
+    // label plus its brackets and hotkey column; the free
+    // space divides into (tabs + 1) spacings, the remainder
+    // centred.
+    let menu_length: usize = MENU_TABS
+        .iter()
+        .map(|(label, _)| label.chars().count() + 3)
+        .sum();
+    let free = win_w.saturating_sub(menu_length);
+    let spacing = free / (MENU_TABS.len() + 1);
+    let adj = free.saturating_sub(spacing * (MENU_TABS.len() + 1)) / 2;
+    let mut x = win_x + adj + spacing;
+    let mut tabs = Vec::new();
+    for (label, _) in MENU_TABS {
+        let w = label.chars().count() + 2;
+        tabs.push((x, w));
+        x += w + spacing;
+    }
+    let tab_row = win_y + win_h - 3;
+    MenuGeom {
+        win_x,
+        win_y,
+        win_w,
+        tabs,
+        tab_row,
+        line_row: tab_row - 1,
+        bugs_row: tab_row + 1,
+        tip_row: tab_row + 2,
+    }
+}
+
+/// A tab's sub-menu box: (x, y, w, h) — at the tab's left
+/// edge, its bottom edge two rows above the tab row,
+/// sized to the widest item plus padding (print_menu's
+/// sub-window placement).
+fn menu_sub_box(
+    geom: &MenuGeom,
+    tab: usize,
+    items: &[String],
+) -> (usize, usize, usize, usize) {
+    let w = items
+        .iter()
+        .map(|s| s.chars().count())
+        .max()
+        .unwrap_or(0)
+        + 4;
+    let h = items.len() + 2;
+    let x = geom.tabs[tab].0;
+    let bottom = geom.tab_row - 2;
+    (x, bottom + 1 - h, w, h)
 }
 
 #[cfg(test)]

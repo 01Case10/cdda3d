@@ -297,11 +297,6 @@ fn shade_fragment(input: VsOut, cutout: bool, transparent: bool) -> vec4<f32> {
     let sky_factor = select(input.color.a, 1.0, transparent);
     let shade = sky_gi_factor(n, sky_factor);
     let flat = input.layer == 4294967295u;
-    // Sample unconditionally (flat vertices read layer 0 and ignore
-    // the result) so textureSample's implicit derivatives stay in
-    // uniform control flow; the mip chain makes auto-LOD work.
-    let sample_layer = select(i32(input.layer), 0, flat);
-    let texel_tile = textureSample(tex_array, tex_samp, input.uv, sample_layer);
     // Stage F: macro vertices carry the mesher's packed layer word
     // (bit 31 set; FLAT_LAYER also has it set, hence the !flat
     // term). Their UVs are world-based (mesher-side), and the
@@ -310,6 +305,33 @@ fn shade_fragment(input: VsOut, cutout: bool, transparent: bool) -> vec4<f32> {
     // height debug view. Sampled unconditionally like the tile
     // array, selected after.
     let is_macro = !flat && (input.layer & 2147483648u) != 0u;
+    // Prop palette words (fix/texture-layers, 2026-11-30): bit
+    // 30 set with bit 31 clear (mesher::mesh::PALETTE_LAYER_BIT;
+    // a blend word has bit 30 too but is_macro claims it first).
+    // The fragment's colour is one texel of the shared palette
+    // region, textureLoad-ed at mip level 0 below — a solid
+    // colour is LOD-invariant, so this is byte-identical to the
+    // old one-solid-layer-per-colour sample. The derived layer
+    // also feeds sample_layer so the unconditional textureSample
+    // stays in range (its result is discarded for palette
+    // vertices). pper >= 1 for any real texture, so the
+    // divisions are safe off the palette path too.
+    let is_palette = !flat && !is_macro && (input.layer & 1073741824u) != 0u;
+    let pdims = textureDimensions(tex_array, 0u);
+    let pper = i32(pdims.x * pdims.y);
+    let pal_slot = i32((input.layer >> 12u) & 262143u);
+    let pal_layer = select(
+        0,
+        i32(input.layer & 4095u) + pal_slot / pper,
+        is_palette,
+    );
+    let pal_tex = select(0, pal_slot % pper, is_palette);
+    let pal_xy = vec2<i32>(pal_tex % i32(pdims.x), pal_tex / i32(pdims.x));
+    // Sample unconditionally (flat vertices read layer 0 and ignore
+    // the result) so textureSample's implicit derivatives stay in
+    // uniform control flow; the mip chain makes auto-LOD work.
+    let sample_layer = select(select(i32(input.layer), 0, flat), pal_layer, is_palette);
+    let texel_tile = textureSample(tex_array, tex_samp, input.uv, sample_layer);
     // Stage F part 2: blend words (bit 30, see
     // mesher::mesh::MACRO_BLEND_BIT) pack the own color layer in
     // the low 11 bits instead of the plain 24-bit field.
@@ -331,6 +353,12 @@ fn shade_fragment(input: VsOut, cutout: bool, transparent: bool) -> vec4<f32> {
         select(macro_layer, 0, !is_macro),
     );
     var texel = select(texel_tile, texel_macro, is_macro);
+    // Palette vertices take their texel from the palette load
+    // (textureLoad needs no derivatives, so it is safe anywhere;
+    // off the palette path pal_layer/pal_xy are the clamped
+    // dummies computed above and the result is discarded).
+    let pal_texel = textureLoad(tex_array, pal_xy, pal_layer, 0);
+    texel = select(texel, pal_texel, is_palette);
     // Stage F part 2 (border height-blending): for a blend
     // vertex, run the Stage D height decision (mirror of
     // engine::blend::neighbor_wins / blend_weight) against the

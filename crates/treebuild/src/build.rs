@@ -67,7 +67,8 @@ impl SideEntry {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BuildConfig {
     /// Tree depth (edges root -> leaf). `None` = smallest depth whose
-    /// `4^depth` span covers the world extent (clamped to 1..=6).
+    /// `4^depth` span covers the world extent (clamped to
+    /// 1..=[`MAX_AUTO_DEPTH`], the u32-span representability bound).
     pub depth: Option<usize>,
     /// Grid coord mapped to tree coord (0,0,0). `None` = per-axis
     /// minimum over the included cells.
@@ -183,9 +184,19 @@ pub fn parse_flat(bytes: &[u8]) -> Vec<GpuNode64> {
         .collect()
 }
 
+/// Deepest auto-depth: the span `4^depth` is carried as a `u32`
+/// (here and in the render uniforms), so depth 15 (span 2^30) is
+/// the largest representable; depth 16 would overflow the span.
+/// Every consumer of the depth (the tree crate's insert, the CPU
+/// oracle, the WGSL traversal) is depth-parametric, so the cap is
+/// purely this representability bound — it is not a scene-size
+/// policy. Worlds past the bound still fail with
+/// [`BuildError::OutOfBounds`] for the cells outside the span.
+const MAX_AUTO_DEPTH: usize = 15;
+
 fn smallest_depth(extent: u32) -> usize {
     let mut d = 1usize;
-    while d < 6 && (4u32.pow(d as u32)) < extent.max(1) {
+    while d < MAX_AUTO_DEPTH && (4u32.pow(d as u32)) < extent.max(1) {
         d += 1;
     }
     d

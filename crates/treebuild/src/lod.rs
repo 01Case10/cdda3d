@@ -67,10 +67,11 @@ pub const FINE_LOD_ADJUST: f32 = -5.0;
 /// [`ray_cone_lod`] with Δ adjusted by [`FINE_LOD_ADJUST`].
 /// `t` is still measured in block (world) units, exactly as
 /// for a coarse hit — the scale difference lives entirely in
-/// the Δ term. Synthetic solid materials (1×1 solid layers
-/// padded to the array's tile size) are scale-free: every mip
-/// of a solid layer is the same colour, so this adjustment
-/// cannot change their shading.
+/// the Δ term. Synthetic prop-palette materials are
+/// scale-free: their colour is a single palette texel loaded
+/// at mip level 0 (fix/texture-layers, 2026-11-30; previously
+/// a padded solid layer, whose every mip was the same
+/// colour), so this adjustment cannot change their shading.
 pub fn ray_cone_lod_fine(
     tex_w: u32,
     tex_h: u32,

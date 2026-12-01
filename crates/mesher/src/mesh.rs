@@ -145,6 +145,71 @@ pub fn decode_macro_blend_layer(word: u32) -> Option<(u32, u32, u32, u32)> {
     }
 }
 
+/// Prop-palette encoding in a layer word (fix/texture-layers,
+/// 2026-11-30): a prop voxel's synthetic material does not own a
+/// texture-array layer — its colour is one texel of a shared
+/// palette region of the scene array (see
+/// `engine::textures::PropColorSet`). The word packs everything
+/// both renderers need to find that texel:
+///
+/// ```text
+/// bit  31     : clear (set would make it a macro word)
+/// bit  30     : palette flag
+/// bits 12..30 : global palette slot (the colour's index in
+///               the scene colour set; capacity 4096)
+/// bits 0..12  : palette first layer (the scene-array layer
+///               the palette region starts at)
+/// ```
+///
+/// The sampled layer/texel derive from the slot and the
+/// array's tile size at the consumer: `layer = first + slot /
+/// (tile*tile)`, `texel = slot % (tile*tile)`, row-major
+/// (`x = texel % tile`, `y = texel / tile`). Both shaders
+/// `textureLoad` that texel at mip level 0 — a solid colour is
+/// LOD-invariant, so this is byte-identical to the old
+/// one-solid-layer-per-colour scheme at a bounded layer cost
+/// (at most `4096 / (tile*tile)` palette layers, 4 at the
+/// pack's 32px tiles). The same word appears in three places,
+/// exactly like the macro word: a stamped block's `tex_layers`
+/// (raster vertex words via the mesher, which passes them
+/// through untouched — `decode_macro_layer` returns `None` for
+/// palette words), and the RT spec's `material_layers` entries
+/// (the RT shader decodes the word itself). `FLAT_LAYER` (all
+/// bits set) also has bit 30 set, so consumers test flat first,
+/// as with the macro flag.
+pub const PALETTE_LAYER_BIT: u32 = 1 << 30;
+pub const PALETTE_FIRST_MASK: u32 = 0xFFF;
+pub const PALETTE_SLOT_SHIFT: u32 = 12;
+pub const PALETTE_SLOT_MASK: u32 = 0x3_FFFF;
+
+/// Pack a palette first layer + global slot into a layer word
+/// (see [`PALETTE_LAYER_BIT`]).
+pub fn encode_palette_layer(first_layer: u32, slot: u32) -> u32 {
+    debug_assert!(
+        first_layer <= PALETTE_FIRST_MASK,
+        "palette first layer too large"
+    );
+    debug_assert!(slot <= PALETTE_SLOT_MASK, "palette slot too large");
+    PALETTE_LAYER_BIT | (slot << PALETTE_SLOT_SHIFT) | (first_layer & PALETTE_FIRST_MASK)
+}
+
+/// Unpack a palette word: `Some((palette first layer, global
+/// slot))` when the palette flag is set and the macro flag is
+/// clear (a macro blend word has bit 30 set too, under bit 31).
+/// Also returns `Some` for `FLAT_LAYER`'s all-ones word minus
+/// bit 31 — check flat first, as documented on
+/// [`PALETTE_LAYER_BIT`].
+pub fn decode_palette_layer(word: u32) -> Option<(u32, u32)> {
+    if word & PALETTE_LAYER_BIT != 0 && word & MACRO_LAYER_BIT == 0 {
+        Some((
+            word & PALETTE_FIRST_MASK,
+            (word >> PALETTE_SLOT_SHIFT) & PALETTE_SLOT_MASK,
+        ))
+    } else {
+        None
+    }
+}
+
 /// An indexed mesh: 4 vertices + 6 indices per quad.
 #[derive(Debug, Clone, Default)]
 pub struct Mesh {
@@ -428,6 +493,29 @@ mod blend_word_tests {
         // Max field values round-trip.
         let max = encode_macro_blend_layer(2047, 2046, 3, 63);
         assert_eq!(decode_macro_blend_layer(max), Some((2047, 2046, 3, 63)));
+    }
+
+    #[test]
+    fn palette_word_round_trips_and_never_aliases_macro_or_blend() {
+        let w = encode_palette_layer(147, 1924);
+        assert_eq!(decode_palette_layer(w), Some((147, 1924)));
+        // The mesher must not read a palette word as a macro
+        // word (it would emit world UVs for it).
+        assert_eq!(decode_macro_layer(w), None);
+        assert_eq!(decode_macro_blend_layer(w), None);
+        // Nor the reverse: macro and blend words are not
+        // palette words (bit 31 claims them first).
+        assert_eq!(decode_palette_layer(encode_macro_layer(7, 4)), None);
+        assert_eq!(
+            decode_palette_layer(encode_macro_blend_layer(5, 9, 2, 4)),
+            None
+        );
+        // Field maxima round-trip (4095 layers, 262143 slots —
+        // both far above the 4096-colour palette capacity).
+        let max = encode_palette_layer(4095, 262_143);
+        assert_eq!(decode_palette_layer(max), Some((4095, 262_143)));
+        // A plain layer index is not a palette word.
+        assert_eq!(decode_palette_layer(42), None);
     }
 }
 

@@ -217,7 +217,7 @@ fn control_gating() {
     assert_eq!(drv.world.player_controlling(), None);
     assert_eq!(drv.world.vehicle_engine_on(CAR), Some(false));
     assert_eq!(
-        drv.world.messages.last().map(String::as_str),
+        drv.world.messages.last().map(|m| m.text.as_str()),
         Some("You can't drive the vehicle from here.")
     );
     // On the seat/controls tile: '^' starts the engine and
@@ -227,7 +227,7 @@ fn control_gating() {
     assert_eq!(drv.world.player_controlling(), Some(CAR));
     assert_eq!(drv.world.vehicle_engine_on(CAR), Some(true));
     assert_eq!(
-        drv.world.messages.last().map(String::as_str),
+        drv.world.messages.last().map(|m| m.text.as_str()),
         Some("You take control of the car.")
     );
     // '^' again releases; the engine stays on, cruise/speed
@@ -236,7 +236,7 @@ fn control_gating() {
     assert_eq!(drv.world.player_controlling(), None);
     assert_eq!(drv.world.vehicle_engine_on(CAR), Some(true));
     assert_eq!(
-        drv.world.messages.last().map(String::as_str),
+        drv.world.messages.last().map(|m| m.text.as_str()),
         Some("You release the controls of the car.")
     );
 }
@@ -376,7 +376,7 @@ fn crash_into_the_wall() {
     });
     assert!(has_flash, "crash flush carries a HitFlash: {crash_msgs:?}");
     assert_eq!(
-        drv.world.messages.last().map(String::as_str),
+        drv.world.messages.last().map(|m| m.text.as_str()),
         Some("The car crashes!")
     );
     // The driver keeps the controls after the crash.
@@ -399,7 +399,7 @@ fn destructible_car_has_no_controls() {
     assert_eq!(drv.world.player_controlling(), None, "no CONTROLS part, no control");
     assert_eq!(drv.world.vehicle_engine_on(CAR), Some(false));
     assert_eq!(
-        drv.world.messages.last().map(String::as_str),
+        drv.world.messages.last().map(|m| m.text.as_str()),
         Some("You can't drive the vehicle from here.")
     );
 }

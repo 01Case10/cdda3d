@@ -123,6 +123,251 @@ pub struct Def {
     pub fg_ref: i32,
     #[serde(default = "minus_one")]
     pub bg_ref: i32,
+    /// Parity P1 (map §4.2): the def's prose `description`
+    /// from the game JSON (items, terrain, furniture,
+    /// monsters — any kind that carries one). Sim-internal,
+    /// not on the wire. `None` when the JSON has none or in
+    /// an older defs.json without the key.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Furniture/terrain concealment input (`coverage` in
+    /// the JSON). Sim-internal; terrain/furniture only.
+    #[serde(default)]
+    pub coverage: Option<i32>,
+    /// The def's CDDA examine action name (`examine_action`;
+    /// the object form is reduced importer-side to its
+    /// `type`). Presence is what converts examine from
+    /// "describes anything" to CDDA's target set (map E1/E2).
+    #[serde(default)]
+    pub examine_action: Option<String>,
+    /// Deconstruct yield item ids (display data; no rules).
+    #[serde(default)]
+    pub deconstruct_items: Vec<String>,
+    /// Bash yield item ids (display data; no rules).
+    #[serde(default)]
+    pub bash_items: Vec<String>,
+    /// The P1 item-data summary (map §4.2), present only on
+    /// item defs whose JSON carries any of it. Sim-internal.
+    #[serde(default)]
+    pub item: Option<ItemInfo>,
+}
+
+/// One armor portion of an item (P1): body parts covered,
+/// coverage %, encumbrance range, material thickness.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ArmorPortion {
+    #[serde(default)]
+    pub covers: Vec<String>,
+    #[serde(default)]
+    pub coverage: Option<i32>,
+    #[serde(default)]
+    pub encumbrance_min: Option<i32>,
+    #[serde(default)]
+    pub encumbrance_max: Option<i32>,
+    #[serde(default)]
+    pub material_thickness: Option<f32>,
+}
+
+/// Comestible summary (P1), read importer-side from the item
+/// root fields 0.I-1 uses (`calories`, `quench`, `healthy`,
+/// `fun`, `comestible_type`, `spoils_in`).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ComestibleInfo {
+    #[serde(default)]
+    pub calories: Option<i32>,
+    #[serde(default)]
+    pub quench: Option<i32>,
+    #[serde(default)]
+    pub healthy: Option<i32>,
+    #[serde(default)]
+    pub fun: Option<i32>,
+    #[serde(default)]
+    pub comestible_type: Option<String>,
+    #[serde(default)]
+    pub spoils_in_seconds: Option<i64>,
+}
+
+/// Book summary (P1), from the item root fields 0.I-1 uses
+/// (`read_skill`, `max_level`, `required_level`,
+/// `intelligence`, `chapters`, `time`).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct BookInfo {
+    #[serde(default)]
+    pub skill: Option<String>,
+    #[serde(default)]
+    pub max_level: Option<i32>,
+    #[serde(default)]
+    pub required_level: Option<i32>,
+    #[serde(default)]
+    pub intelligence: Option<i32>,
+    #[serde(default)]
+    pub chapters: Option<i32>,
+    #[serde(default)]
+    pub time_seconds: Option<i64>,
+}
+
+/// Tool summary (P1): charge economy from the item root
+/// (`charges_per_use`, `max_charges`); both absent on
+/// unpowered tools.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ToolInfo {
+    #[serde(default)]
+    pub charges_per_use: Option<i64>,
+    #[serde(default)]
+    pub max_charges: Option<i64>,
+}
+
+/// Gun summary (P1): accepted ammo types, gun skill, reload
+/// moves — all root fields in 0.I-1.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct GunInfo {
+    #[serde(default)]
+    pub ammo: Vec<String>,
+    #[serde(default)]
+    pub skill: Option<String>,
+    #[serde(default)]
+    pub reload_moves: Option<i32>,
+}
+
+/// Ammo summary (P1): the ammo type and default stack count.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct AmmoInfo {
+    #[serde(default)]
+    pub ammo_type: Option<String>,
+    #[serde(default)]
+    pub count: Option<i64>,
+}
+
+/// The P1 item-data summary (map §4.2): the fields CDDA's
+/// inventory/crafting panes display, extracted importer-side
+/// from the resolved item JSON. Quantities are base units:
+/// grams, millilitres, millimetres, cents. Every field is
+/// optional — an item carries only what its JSON defines.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ItemInfo {
+    #[serde(default)]
+    pub weight_g: Option<u64>,
+    #[serde(default)]
+    pub volume_ml: Option<u64>,
+    #[serde(default)]
+    pub length_mm: Option<u64>,
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub materials: Vec<String>,
+    #[serde(default)]
+    pub price_cents: Option<i64>,
+    #[serde(default)]
+    pub charges: Option<i64>,
+    #[serde(default)]
+    pub count: Option<i64>,
+    #[serde(default)]
+    pub ammo_type: Option<String>,
+    /// (quality id, level) pairs, e.g. ("HAMMER", 3).
+    #[serde(default)]
+    pub qualities: Vec<(String, i32)>,
+    /// Use-action names (the string form, or an action
+    /// object's `type`).
+    #[serde(default)]
+    pub use_actions: Vec<String>,
+    #[serde(default)]
+    pub armor: Vec<ArmorPortion>,
+    #[serde(default)]
+    pub comestible: Option<ComestibleInfo>,
+    #[serde(default)]
+    pub book: Option<BookInfo>,
+    #[serde(default)]
+    pub tool: Option<ToolInfo>,
+    #[serde(default)]
+    pub gun: Option<GunInfo>,
+    #[serde(default)]
+    pub ammo: Option<AmmoInfo>,
+}
+
+/// One entry of the item-category table (P1): the id items
+/// reference, the display name the selector prints, and
+/// CDDA's sort rank.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ItemCategory {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub sort_rank: i32,
+}
+
+/// One recipe from the P1 recipe corpus (map §4.2). `id` is
+/// the game's recipe identity (result + id_suffix, assigned
+/// importer-side — recipes carry no `id` in the JSON).
+/// `components`/`tools` are alternative groups: a list of
+/// groups, each a list of (item id, count) alternatives.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Recipe {
+    pub id: String,
+    pub result: String,
+    #[serde(default)]
+    pub id_suffix: Option<String>,
+    /// The item variant this recipe produces (part of the
+    /// recipe identity: result + variant, e.g. hoodie_shark).
+    #[serde(default)]
+    pub variant: Option<String>,
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub subcategory: Option<String>,
+    #[serde(default)]
+    pub skill_used: Option<String>,
+    #[serde(default)]
+    pub difficulty: Option<i32>,
+    #[serde(default)]
+    pub time_seconds: Option<i64>,
+    #[serde(default)]
+    pub components: Vec<Vec<(String, i64)>>,
+    #[serde(default)]
+    pub tools: Vec<Vec<(String, i64)>>,
+    /// (quality id, level) pairs the recipe requires.
+    #[serde(default)]
+    pub qualities: Vec<(String, i32)>,
+    #[serde(default)]
+    pub flags: Vec<String>,
+}
+
+/// One entry of the crafting category table (P4): a
+/// `recipe_category` id (e.g. "CC_WEAPON") and its declared
+/// subcategory ids in the game's tab order ("CSC_ALL" first
+/// for real categories). The crafting GUI's tab organisation
+/// comes from here, not from the recipe corpus.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RecipeCategory {
+    pub id: String,
+    #[serde(default)]
+    pub subcategories: Vec<String>,
+}
+
+/// One tool quality (P4): id ("HAMMER") -> display name
+/// ("hammering"), for the crafting detail pane's
+/// "tool with <name> of <level> or more" lines.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Quality {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// The defs file's `meta` section (P1): MOTD text and the
+/// tip-of-the-day corpus for the main menu (map M4/M5).
+/// Lane P6 adds the ASCII title art (line list, colour tags
+/// kept) and the credits text on the same import path.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct MetaInfo {
+    #[serde(default)]
+    pub motd: Option<String>,
+    #[serde(default)]
+    pub tips: Vec<String>,
+    #[serde(default)]
+    pub title: Vec<String>,
+    #[serde(default)]
+    pub credits: Option<String>,
 }
 
 fn minus_one() -> i32 {
@@ -197,6 +442,20 @@ struct DefsFile {
     #[serde(default)]
     connect_groups: Vec<String>,
     defs: Vec<Def>,
+    /// Parity P1 sections — all defaulted, so a pre-P1
+    /// defs.json (or a test fixture) loads with empty
+    /// sections.
+    #[serde(default)]
+    item_categories: Vec<ItemCategory>,
+    #[serde(default)]
+    recipes: Vec<Recipe>,
+    /// Parity P4 sections — defaulted like the P1 ones.
+    #[serde(default)]
+    recipe_categories: Vec<RecipeCategory>,
+    #[serde(default)]
+    qualities: Vec<Quality>,
+    #[serde(default)]
+    meta: MetaInfo,
 }
 
 /// The loaded registry: every def, indexed by (kind, string_id)
@@ -210,6 +469,21 @@ pub struct DefRegistry {
     /// The built wire table (built once at load; the server sends
     /// it verbatim at every connect).
     tiledefs: TileDefsT,
+    /// Parity P1: the item-category table, in file order
+    /// (sort_rank, id).
+    item_categories: Vec<ItemCategory>,
+    /// Parity P1: the recipe corpus and its indices (by
+    /// recipe id, by result item id, by category).
+    recipes: Vec<Recipe>,
+    recipes_by_id: HashMap<String, usize>,
+    recipes_by_result: HashMap<String, Vec<usize>>,
+    recipes_by_category: HashMap<String, Vec<usize>>,
+    /// Parity P4: the crafting category table (tab order) and
+    /// the tool-quality display names.
+    recipe_categories: Vec<RecipeCategory>,
+    qualities: Vec<Quality>,
+    /// Parity P1: MOTD + tips.
+    meta: MetaInfo,
 }
 
 impl DefRegistry {
@@ -250,12 +524,35 @@ impl DefRegistry {
         tiledefs.connect_groups = Some(file.connect_groups.clone());
         tiledefs.protocol_version = PROTOCOL_VERSION;
         tiledefs.defs = Some(file.defs.iter().map(|d| d.to_tile_def()).collect());
+        let mut recipes_by_id = HashMap::with_capacity(file.recipes.len());
+        let mut recipes_by_result: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut recipes_by_category: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, r) in file.recipes.iter().enumerate() {
+            if recipes_by_id.insert(r.id.clone(), i).is_some() {
+                return Err(format!("duplicate recipe id {}", r.id));
+            }
+            recipes_by_result
+                .entry(r.result.clone())
+                .or_default()
+                .push(i);
+            if let Some(cat) = &r.category {
+                recipes_by_category.entry(cat.clone()).or_default().push(i);
+            }
+        }
         Ok(DefRegistry {
             defs: file.defs,
             by_string,
             by_id,
             connect_groups: file.connect_groups,
             tiledefs,
+            item_categories: file.item_categories,
+            recipes: file.recipes,
+            recipes_by_id,
+            recipes_by_result,
+            recipes_by_category,
+            recipe_categories: file.recipe_categories,
+            qualities: file.qualities,
+            meta: file.meta,
         })
     }
 
@@ -294,6 +591,88 @@ impl DefRegistry {
     /// String id for a wire id within a kind (parity/test helper).
     pub fn string_of(&self, kind: Kind, id: u32) -> Option<&str> {
         self.def_by_id(kind, id).map(|d| d.string_id.as_str())
+    }
+
+    /// The P1 item-category table, in (sort_rank, id) order.
+    pub fn item_categories(&self) -> &[ItemCategory] {
+        &self.item_categories
+    }
+
+    /// Display name for an item category id, if known.
+    pub fn item_category_name(&self, category_id: &str) -> Option<&str> {
+        self.item_categories
+            .iter()
+            .find(|c| c.id == category_id)
+            .map(|c| c.name.as_str())
+    }
+
+    /// The whole P1 recipe corpus.
+    pub fn recipes(&self) -> &[Recipe] {
+        &self.recipes
+    }
+
+    pub fn recipe_count(&self) -> usize {
+        self.recipes.len()
+    }
+
+    /// One recipe by its recipe id (result + id_suffix).
+    pub fn recipe_by_id(&self, recipe_id: &str) -> Option<&Recipe> {
+        self.recipes_by_id.get(recipe_id).map(|&i| &self.recipes[i])
+    }
+
+    /// Every recipe producing the given item id (a result can
+    /// have several: difficulty/suffix variants).
+    pub fn recipes_for_result(&self, result_id: &str) -> Vec<&Recipe> {
+        self.recipes_by_result
+            .get(result_id)
+            .map(|idxs| idxs.iter().map(|&i| &self.recipes[i]).collect())
+            .unwrap_or_default()
+    }
+
+    /// Every recipe in a crafting category (e.g. "CC_ARMOR").
+    pub fn recipes_in_category(&self, category: &str) -> Vec<&Recipe> {
+        self.recipes_by_category
+            .get(category)
+            .map(|idxs| idxs.iter().map(|&i| &self.recipes[i]).collect())
+            .unwrap_or_default()
+    }
+
+    /// The P4 crafting category table, in the game's tab
+    /// order (empty when the defs file predates P4).
+    pub fn recipe_categories(&self) -> &[RecipeCategory] {
+        &self.recipe_categories
+    }
+
+    /// Display name for a tool quality id ("HAMMER" ->
+    /// "hammering"), if the P4 qualities section knows it.
+    pub fn quality_name(&self, quality_id: &str) -> Option<&str> {
+        self.qualities
+            .iter()
+            .find(|q| q.id == quality_id)
+            .map(|q| q.name.as_str())
+    }
+
+    /// The MOTD text from the defs `meta` section, if imported.
+    pub fn motd(&self) -> Option<&str> {
+        self.meta.motd.as_deref()
+    }
+
+    /// The tip-of-the-day corpus from the `meta` section.
+    pub fn tips(&self) -> &[String] {
+        &self.meta.tips
+    }
+
+    /// The main menu's ASCII title art (Lane P6): the lines
+    /// of `data/title/en.title`, colour tags kept for the
+    /// renderer. Empty when the defs predate the import.
+    pub fn title_art(&self) -> &[String] {
+        &self.meta.title
+    }
+
+    /// The credits text from the `meta` section (Lane P6),
+    /// if imported.
+    pub fn credits(&self) -> Option<&str> {
+        self.meta.credits.as_deref()
     }
 }
 

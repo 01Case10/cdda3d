@@ -13,8 +13,12 @@
 //!   is not;
 //! - (c) dedupe: the colour set holds exactly the distinct
 //!   colours across both models (they share one), and the
-//!   extended texture spec's appended layers are solid with
-//!   `material_layers[synthetic_id] == [l, l, l, 1]`;
+//!   extended texture spec's appended palette layer carries
+//!   each colour at its texel with
+//!   `material_layers[synthetic_id] == [word, word, word, 1]`
+//!   (fix/texture-layers, 2026-11-30: `word` is the colour's
+//!   packed palette word; pre-fix this asserted one solid
+//!   layer per colour, the scheme the palette replaced);
 //! - (d) restamp: changing a tile's furniture to a model-less
 //!   id drops its volume (sampler falls back to coarse
 //!   expansion); changing it to the other model restamps it;
@@ -235,8 +239,8 @@ fn assert_tile_matches(fx: &Fixture, tile: (i32, i32), model: &PropModelData, sc
                             );
                         }
                         assert_eq!(got.pass, mesher::Pass::Opaque);
-                        let layer = fx.colors.layer_of(fx.first_layer, rgb).unwrap();
-                        assert_eq!(got.tex_layers, Some([layer, layer, layer, layer]));
+                        let word = fx.colors.palette_word(fx.first_layer, rgb).unwrap();
+                        assert_eq!(got.tex_layers, Some([word, word, word, word]));
                     }
                     None => {
                         assert!(
@@ -269,26 +273,31 @@ fn phase9_stamp_round_trip_suppression_and_dedupe() {
         &[BODY, TOP, STEEL],
         "first-appearance order"
     );
-    // (c) extended spec: appended layers are solid, ids map
-    // to [l, l, l, 1].
+    // (c) extended spec (fix/texture-layers): the three
+    // colours pack as texels 0..3 of ONE palette layer at
+    // first_layer, and ids map to [word, word, word, 1] with
+    // the colour's palette word.
+    assert_eq!(
+        fx.spec.layers.len(),
+        fx.first_layer as usize + 1,
+        "three colours cost one palette layer, not three solid layers"
+    );
+    let palette = &fx.spec.layers[fx.first_layer as usize];
+    assert_eq!(palette.len(), 32 * 32 * 4);
     for (i, rgb) in fx.colors.colors().iter().enumerate() {
-        let layer = fx.first_layer + i as u32;
-        let bytes = &fx.spec.layers[layer as usize];
-        assert_eq!(bytes.len(), 32 * 32 * 4);
-        assert!(
-            bytes
-                .chunks_exact(4)
-                .all(|px| px == [rgb[0], rgb[1], rgb[2], 255]),
-            "appended layer {layer} is solid {rgb:?}"
+        assert_eq!(
+            palette[i * 4..i * 4 + 4],
+            [rgb[0], rgb[1], rgb[2], 255],
+            "palette texel {i} is {rgb:?}"
         );
         let id = BASE_ID + 1 + i as u32;
+        let word = fx.colors.palette_word(fx.first_layer, *rgb).unwrap();
         assert_eq!(
             fx.spec.material_layers[id as usize],
-            [layer, layer, layer, 1],
-            "synthetic id {id} maps to its solid layer on all faces"
+            [word, word, word, 1],
+            "synthetic id {id} maps to its palette word on all faces"
         );
         assert_eq!(fx.colors.id_of(BASE_ID, *rgb), Some(id));
-        assert_eq!(fx.colors.layer_of(fx.first_layer, *rgb), Some(layer));
     }
 
     let block_fn = prop_block_for(&fx.colors, BASE_ID, fx.first_layer);

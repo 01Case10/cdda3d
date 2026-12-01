@@ -15,7 +15,9 @@ use std::time::Instant;
 use glam::Vec3;
 use mesher::grid::VoxelSampler as _;
 use treebuild::build::{build_tree, BuildConfig, BuiltTree};
-use treebuild::render::{RtCamera, RtRenderer};
+use treebuild::render::{
+    dispatch_cap_for_adapter, RtCamera, RtRenderer, SOFTWARE_DISPATCH_CAP,
+};
 use treebuild::world::VoxelWorld;
 
 use crate::camera::OrbitCamera;
@@ -529,7 +531,9 @@ pub fn world_from_wire_mapped(
     vehicles: Option<&crate::frame::VehicleScene>,
     mats: Option<&crate::scene_prep::VehicleMaterials>,
 ) -> VoxelWorld {
-    let mut filtered = world::filtered_map(&wire.map, wire.min_game_z, visible_levels);
+    // The wire filtered map carries the conditional cutaway
+    // (Joey 2026-11-30), as on the raster path.
+    let mut filtered = wire.filtered_wire_map(visible_levels);
     if let Some(v) = vehicles {
         crate::scene_prep::stamp_vehicles_mapped(&mut filtered, v, mats);
     }
@@ -836,6 +840,12 @@ pub struct RtSceneCache {
     key: RtCacheKey,
     built: BuiltRtScene,
     builds: usize,
+    /// Per-dispatch workgroup cap for the held renderer (see
+    /// `treebuild::render::SOFTWARE_DISPATCH_CAP`). Defaults to
+    /// the software cap; the windowed loop raises it for a
+    /// hardware adapter via [`RtSceneCache::set_dispatch_cap`],
+    /// and the value is preserved across scene rebuilds.
+    dispatch_cap: u32,
 }
 
 impl RtSceneCache {
@@ -843,6 +853,13 @@ impl RtSceneCache {
     /// since the first was a reuse).
     pub fn build_count(&self) -> usize {
         self.builds
+    }
+
+    /// Set the dispatch cap on the held renderer and remember it
+    /// for future rebuilds in this cache.
+    pub fn set_dispatch_cap(&mut self, cap: u32) {
+        self.dispatch_cap = cap;
+        self.built.renderer.set_dispatch_cap(cap);
     }
 }
 
@@ -865,9 +882,18 @@ pub fn render_rt_frame_cached(
         }
     }
     let builds = cache.as_ref().map(|c| c.builds).unwrap_or(0) + 1;
-    let built = build_rt_scene(device, queue, args)?;
+    let dispatch_cap = cache
+        .as_ref()
+        .map(|c| c.dispatch_cap)
+        .unwrap_or(SOFTWARE_DISPATCH_CAP);
+    let built = build_rt_scene(device, queue, args, dispatch_cap)?;
     let out = render_built_rt(&built, device, queue, args, sky, emitters, built.build_ms);
-    *cache = Some(RtSceneCache { key, built, builds });
+    *cache = Some(RtSceneCache {
+        key,
+        built,
+        builds,
+        dispatch_cap,
+    });
     Ok(out)
 }
 
@@ -879,7 +905,7 @@ pub fn render_rt_frame(
     queue: &wgpu::Queue,
     args: &CaptureArgs,
 ) -> Result<RtFrameOut, CaptureError> {
-    render_rt_frame_inner(device, queue, args, None, None)
+    render_rt_frame_inner(device, queue, args, None, None, SOFTWARE_DISPATCH_CAP)
 }
 
 /// Phase 10 (10.4): [`render_rt_frame`] with the shared sky
@@ -903,7 +929,7 @@ pub fn render_rt_frame_sky(
     args: &CaptureArgs,
     sky: &lighting::SkyUniforms,
 ) -> Result<RtFrameOut, CaptureError> {
-    render_rt_frame_inner(device, queue, args, Some(sky), None)
+    render_rt_frame_inner(device, queue, args, Some(sky), None, SOFTWARE_DISPATCH_CAP)
 }
 
 /// Addendum 11 (emitter prototype): [`render_rt_frame`] with the
@@ -920,7 +946,23 @@ pub fn render_rt_frame_sky_emitters(
     sky: Option<&lighting::SkyUniforms>,
     emitters: Option<&lighting::EmitterUniforms>,
 ) -> Result<RtFrameOut, CaptureError> {
-    render_rt_frame_inner(device, queue, args, sky, emitters)
+    render_rt_frame_inner(device, queue, args, sky, emitters, SOFTWARE_DISPATCH_CAP)
+}
+
+/// [`render_rt_frame_sky_emitters`] with an explicit per-dispatch
+/// workgroup cap (see `treebuild::render::dispatch_cap_for_adapter`).
+/// Callers that own a hardware adapter pass its uncapped verdict
+/// so the frame goes out as a single dispatch; the plain entries
+/// above keep the software cap, which is safe on every adapter.
+pub fn render_rt_frame_sky_emitters_capped(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    args: &CaptureArgs,
+    sky: Option<&lighting::SkyUniforms>,
+    emitters: Option<&lighting::EmitterUniforms>,
+    dispatch_cap: u32,
+) -> Result<RtFrameOut, CaptureError> {
+    render_rt_frame_inner(device, queue, args, sky, emitters, dispatch_cap)
 }
 
 fn render_rt_frame_inner(
@@ -929,8 +971,9 @@ fn render_rt_frame_inner(
     args: &CaptureArgs,
     sky: Option<&lighting::SkyUniforms>,
     emitters: Option<&lighting::EmitterUniforms>,
+    dispatch_cap: u32,
 ) -> Result<RtFrameOut, CaptureError> {
-    let built = build_rt_scene(device, queue, args)?;
+    let built = build_rt_scene(device, queue, args, dispatch_cap)?;
     Ok(render_built_rt(
         &built,
         device,
@@ -950,6 +993,7 @@ fn build_rt_scene(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     args: &CaptureArgs,
+    dispatch_cap: u32,
 ) -> Result<BuiltRtScene, CaptureError> {
     // Phase 9 (9.5): the effective prop scene — an explicit
     // `props` scene wins regardless of the flag; with only
@@ -985,12 +1029,12 @@ fn build_rt_scene(
             || wire.trees.is_some()
             || (args.textures.is_some() && wire.material_ids.is_some())
         {
-            return build_rt_scene_wire_props(device, queue, args, wire);
+            return build_rt_scene_wire_props(device, queue, args, wire, dispatch_cap);
         }
     }
     if args.wire.is_none() {
         if let Some(props) = args.props.as_ref().or(fixture_props.as_ref()) {
-            return build_rt_scene_props(device, queue, args, props);
+            return build_rt_scene_props(device, queue, args, props, dispatch_cap);
         }
     }
     let t0 = Instant::now();
@@ -1093,7 +1137,8 @@ fn build_rt_scene(
     let built = build_tree(&voxel_world, BuildConfig::default())
         .map_err(|e| CaptureError::Device(format!("treebuild: {e}")))?;
     let build_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    let (renderer, mut scene) = RtRenderer::with_scene(device, queue, &built);
+    let (mut renderer, mut scene) = RtRenderer::with_scene(device, queue, &built);
+    renderer.set_dispatch_cap(dispatch_cap);
     // Tiling plan P1: level-relative side v from the scene scale
     // (these capture builders all use the default scale).
     scene.level_blocks =
@@ -1280,6 +1325,7 @@ fn build_rt_scene_props(
     queue: &wgpu::Queue,
     args: &CaptureArgs,
     props: &crate::frame::PropScene,
+    dispatch_cap: u32,
 ) -> Result<BuiltRtScene, CaptureError> {
     let t0 = Instant::now();
     let levels = capture_visible_levels(args.cutaway_z);
@@ -1439,8 +1485,9 @@ fn build_rt_scene_props(
         )
     };
     let build_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    let (renderer, mut scene) =
+    let (mut renderer, mut scene) =
         RtRenderer::with_scene_fine(device, queue, &built, fine_built.as_ref());
+    renderer.set_dispatch_cap(dispatch_cap);
     // Tiling plan P1: level-relative side v from the scene scale.
     scene.level_blocks = scale.blocks_per_z_level as f32;
     if let Some(spec) = &attach_spec {
@@ -1480,18 +1527,21 @@ fn build_rt_scene_wire_props(
     queue: &wgpu::Queue,
     args: &CaptureArgs,
     wire: &crate::wire::WireScene,
+    dispatch_cap: u32,
 ) -> Result<BuiltRtScene, CaptureError> {
     let t0 = Instant::now();
     let levels = capture_visible_levels(args.cutaway_z);
     let scale = mesher::scale::WorldScale::default();
-    let mut filtered = world::filtered_map(&wire.map, wire.min_game_z, &levels);
+    // The wire filtered map carries the conditional cutaway
+    // (Joey 2026-11-30), as on the other wire paths.
+    let mut filtered = wire.filtered_wire_map(&levels);
     let empty_props = crate::frame::PropScene {
         models: Vec::new(),
         placements: Vec::new(),
     };
     // D3-A fence seating (the raster wire path's twin):
     // with textures seated, fence-kind terrain composes
-    // into fine models BEFORE the visibility mask, so the
+    // into fine models over the filtered map, so the
     // fence placements take the same slab kept-filter as
     // the furniture placements below — previously the
     // wire paths never seated fence models at all.
@@ -1660,8 +1710,9 @@ fn build_rt_scene_wire_props(
         )
     };
     let build_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    let (renderer, mut scene) =
+    let (mut renderer, mut scene) =
         RtRenderer::with_scene_fine(device, queue, &built, fine_built.as_ref());
+    renderer.set_dispatch_cap(dispatch_cap);
     // Tiling plan P1: level-relative side v from the scene scale.
     scene.level_blocks = scale.blocks_per_z_level as f32;
     if let Some(spec) = &attach_spec {
@@ -1714,7 +1765,29 @@ pub fn capture_rt_with_device_sky_emitters(
     sky: Option<&lighting::SkyUniforms>,
     emitters: Option<&lighting::EmitterUniforms>,
 ) -> Result<RtCapture, CaptureError> {
-    let frame = render_rt_frame_sky_emitters(device, queue, args, sky, emitters)?;
+    capture_rt_with_device_sky_emitters_capped(
+        device,
+        queue,
+        args,
+        sky,
+        emitters,
+        SOFTWARE_DISPATCH_CAP,
+    )
+}
+
+/// [`capture_rt_with_device_sky_emitters`] with an explicit
+/// per-dispatch workgroup cap (see
+/// [`render_rt_frame_sky_emitters_capped`]).
+pub fn capture_rt_with_device_sky_emitters_capped(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    args: &CaptureArgs,
+    sky: Option<&lighting::SkyUniforms>,
+    emitters: Option<&lighting::EmitterUniforms>,
+    dispatch_cap: u32,
+) -> Result<RtCapture, CaptureError> {
+    let frame =
+        render_rt_frame_sky_emitters_capped(device, queue, args, sky, emitters, dispatch_cap)?;
     let (width, height) = frame.size;
 
     let pixels = read_texture_rgba(device, queue, &frame.color, (width, height))?;
@@ -1766,7 +1839,19 @@ pub fn capture_rt_standalone(args: &CaptureArgs) -> Result<RtCapture, CaptureErr
             )
             .await
             .map_err(|e| CaptureError::Device(e.to_string()))?;
-        capture_rt_with_device(&device, &queue, args)
+        // This entry owns the adapter, so it applies the
+        // adapter's dispatch-cap verdict: a hardware GPU gets
+        // single-dispatch frames, a software adapter keeps the
+        // llvmpipe-safe cap.
+        let dispatch_cap = dispatch_cap_for_adapter(&adapter.get_info());
+        capture_rt_with_device_sky_emitters_capped(
+            &device,
+            &queue,
+            args,
+            None,
+            None,
+            dispatch_cap,
+        )
     })
 }
 

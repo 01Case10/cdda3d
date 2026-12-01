@@ -53,6 +53,30 @@ The name itself (not an RGB) is what crosses the wire: the
 engine maps names to RGB through the game's own colour table
 (data/raw/colors.json colourdef values + src/color.cpp's
 name->pair table), so both sides agree on what "green" means.
+
+Parity P1 (2026-11-30, parity divergence map §4.2): the table
+also carries the data the CDDA menus display but the rendering
+corpus never needed — per-def `description` prose; a per-item
+`item` summary (weight/volume/length in base units, category,
+materials, price in cents, charges/count, ammo_type, qualities,
+use-action names, and armor/comestible/book/tool/gun/ammo
+summaries — all read from the RESOLVED entry, so copy-from
+inheritance applies exactly as for the older fields);
+terrain/furniture `coverage`, `examine_action`, and
+deconstruct/bash yield item-id lists; a top-level
+`item_categories` section (id -> display name, sort rank); a
+top-level `recipes` section (the full recipe corpus, resolved
+through the same inheritance machinery — recipes carry no "id"
+in the JSON, so the importer keys them by result + id_suffix,
+the game's own recipe identity); and a `meta` section (MOTD
+text, tip-of-the-day strings). All of it is sim-internal: like
+`move_cost` and `hp`, none of it is a wire field. Where 0.I-1's
+JSON shape differs from older CDDA (unit-string quantities like
+"657 g" / "250 ml" / "25 cm", string prices like "7 USD 50
+cent", book/comestible data flattened onto the item root
+instead of sub-objects), the importer parses what is actually
+there and the build report counts every unparsed form — values
+are never invented.
 """
 
 import argparse
@@ -520,6 +544,774 @@ def extract_color(entry, kind):
     return extract_color_value(entry.get("color"))
 
 
+# --------------------------------------------------------------------------
+# Parity P1 extraction (map §4.2): quantities, descriptions, item
+# summaries, ter/furn extras, categories, recipes, meta
+# --------------------------------------------------------------------------
+
+_MASS_UNITS = {"g": 1.0, "kg": 1000.0, "mg": 0.001}
+_VOLUME_UNITS = {"ml": 1.0, "l": 1000.0, "cl": 10.0}
+_LENGTH_UNITS = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4,
+                 "meter": 1000.0, "meters": 1000.0,
+                 "metre": 1000.0, "metres": 1000.0}
+_DURATION_UNITS = {
+    "s": 1, "sec": 1, "secs": 1, "second": 1, "seconds": 1,
+    "m": 60, "min": 60, "mins": 60, "minute": 60, "minutes": 60,
+    "h": 3600, "hour": 3600, "hours": 3600,
+    "d": 86400, "day": 86400, "days": 86400,
+    "w": 604800, "week": 604800, "weeks": 604800,
+    "season": 7776000, "seasons": 7776000,
+    "y": 31536000, "year": 31536000, "years": 31536000,
+}
+_NUM_UNIT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([a-zA-Z\"]+)")
+
+
+def _unit_sum(value, units, stats, stat_key):
+    """A CDDA quantity -> integer in the base unit (g / mL / mm).
+
+    Accepts a bare number (already in the base unit, the game's
+    convention) or a unit string, possibly compound ("1 kg 200
+    g"). Unparseable forms return None and are counted in stats
+    — never guessed."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(round(value))
+    if isinstance(value, str):
+        total = 0.0
+        matched = False
+        for num, unit in _NUM_UNIT_RE.findall(value):
+            factor = units.get(unit.lower())
+            if factor is None:
+                continue
+            total += float(num) * factor
+            matched = True
+        if matched:
+            return int(round(total))
+    if value is not None:
+        stats[stat_key] += 1
+    return None
+
+
+def parse_mass_g(value, stats):
+    return _unit_sum(value, _MASS_UNITS, stats, "mass_unparsed")
+
+
+def parse_volume_ml(value, stats):
+    return _unit_sum(value, _VOLUME_UNITS, stats, "volume_unparsed")
+
+
+def parse_length_mm(value, stats):
+    return _unit_sum(value, _LENGTH_UNITS, stats, "length_unparsed")
+
+
+def parse_duration_s(value, stats, recipe_moves=False):
+    """A CDDA time_duration -> seconds. Strings are sums of
+    number+unit pairs ("16 m", "2 days", "1 h 30 m"). A bare
+    number is seconds, except for recipe `time`, where the
+    game's int form is moves (100 moves = one 6-second turn at
+    speed 100), converted with recipe_moves=True."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        if recipe_moves:
+            return int(round(value * 6 / 100))
+        return int(round(value))
+    if isinstance(value, str):
+        total = 0.0
+        matched = False
+        for num, unit in _NUM_UNIT_RE.findall(value):
+            factor = _DURATION_UNITS.get(unit.lower())
+            if factor is None:
+                continue
+            total += float(num) * factor
+            matched = True
+        if matched:
+            return int(round(total))
+    if value is not None:
+        stats["duration_unparsed"] += 1
+    return None
+
+
+def parse_price_cents(value, stats):
+    """A CDDA price -> integer cents. 0.I-1 writes prices as
+    strings ("5 USD", "75 cent", "7 USD 50 cent"); a bare number
+    is already cents (the game's internal unit)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(round(value))
+    if isinstance(value, str):
+        total = 0
+        matched = False
+        for num in re.findall(r"(\d+(?:\.\d+)?)\s*kUSD", value):
+            total += int(round(float(num) * 100_000))
+            matched = True
+        for num in re.findall(r"(\d+(?:\.\d+)?)\s*(?:USD|dollars?)",
+                              value):
+            total += int(round(float(num) * 100))
+            matched = True
+        for num in re.findall(r"(\d+(?:\.\d+)?)\s*cents?\b", value):
+            total += int(round(float(num)))
+            matched = True
+        if matched:
+            return total
+    if value is not None:
+        stats["price_unparsed"] += 1
+    return None
+
+
+def extract_description(entry):
+    """The def's prose description: a plain string, or a
+    translation dict's str/str_sp (the only dict forms present
+    in the pinned corpus). Anything else -> None."""
+    desc = entry.get("description")
+    if isinstance(desc, str) and desc:
+        return desc
+    if isinstance(desc, dict):
+        for key in ("str", "str_sp", "str_pl"):
+            val = desc.get(key)
+            if isinstance(val, str) and val:
+                return val
+    return None
+
+
+def _int_or_none(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) \
+        else None
+
+
+def _pairs(value):
+    """[[name, level], ...] quality/component-style pairs ->
+    [[name, int], ...], dropping malformed entries."""
+    out = []
+    if isinstance(value, list):
+        for pair in value:
+            if (isinstance(pair, list) and len(pair) >= 2
+                    and isinstance(pair[0], str)
+                    and isinstance(pair[1], (int, float))):
+                out.append([pair[0], int(pair[1])])
+    return out
+
+
+def _nested_pairs(value):
+    """Recipe components/tools: a list of alternative-groups,
+    each a list of [id, count, ...] alternatives. Emitted as
+    groups of [id, count] pairs (trailing markers like "LIST"
+    are not carried)."""
+    groups = []
+    if isinstance(value, list):
+        for group in value:
+            if not isinstance(group, list):
+                continue
+            alts = []
+            for alt in group:
+                if (isinstance(alt, list) and len(alt) >= 2
+                        and isinstance(alt[0], str)
+                        and isinstance(alt[1], (int, float))):
+                    alts.append([alt[0], int(alt[1])])
+                elif isinstance(alt, str):
+                    alts.append([alt, 1])
+            if alts:
+                groups.append(alts)
+    return groups
+
+
+def _use_action_names(value):
+    """use_action (string, dict with "type", or a list mixing
+    both) -> the action names, in order."""
+    names = []
+
+    def add(v):
+        if isinstance(v, str) and v:
+            names.append(v)
+        elif isinstance(v, dict):
+            t = v.get("type")
+            if isinstance(t, str) and t:
+                names.append(t)
+
+    if isinstance(value, list):
+        for v in value:
+            add(v)
+    else:
+        add(value)
+    return names
+
+
+def _armor_portions(entry):
+    """The item's `armor` portions (a list in 0.I-1; a lone
+    dict is tolerated). Encumbrance is an int or a [min, max]
+    pair; a portion without its own material_thickness takes
+    the item root's, as the game resolves it."""
+    raw = entry.get("armor")
+    if isinstance(raw, dict):
+        raw = [raw]
+    portions = []
+    if isinstance(raw, list):
+        root_thick = entry.get("material_thickness")
+        for part in raw:
+            if not isinstance(part, dict):
+                continue
+            portion = {}
+            covers = as_str_list(part.get("covers"))
+            if covers:
+                portion["covers"] = covers
+            cov = _int_or_none(part.get("coverage"))
+            if cov is not None:
+                portion["coverage"] = cov
+            enc = part.get("encumbrance")
+            if isinstance(enc, int) and not isinstance(enc, bool):
+                portion["encumbrance_min"] = enc
+                portion["encumbrance_max"] = enc
+            elif (isinstance(enc, list) and enc
+                    and all(isinstance(x, int) for x in enc)):
+                portion["encumbrance_min"] = enc[0]
+                portion["encumbrance_max"] = enc[-1]
+            thick = part.get("material_thickness", root_thick)
+            if isinstance(thick, (int, float)) \
+                    and not isinstance(thick, bool):
+                portion["material_thickness"] = float(thick)
+            if portion:
+                portions.append(portion)
+    return portions
+
+
+def extract_item_info(entry, stats):
+    """The P1 item summary (map §4.2) from a RESOLVED item
+    entry. Only present fields are emitted. In 0.I-1 the
+    book/comestible/tool data lives on the item root (there
+    are no `book`/`comestible`/`tool` sub-objects); subtype
+    membership comes from the resolved `subtypes` list."""
+    info = {}
+    weight = parse_mass_g(entry.get("weight"), stats)
+    if weight is not None:
+        info["weight_g"] = weight
+    volume = parse_volume_ml(entry.get("volume"), stats)
+    if volume is not None:
+        info["volume_ml"] = volume
+    length = parse_length_mm(entry.get("length"), stats)
+    if length is None:
+        length = parse_length_mm(entry.get("longest_side"), stats)
+    if length is not None:
+        info["length_mm"] = length
+    category = entry.get("category")
+    if isinstance(category, str) and category:
+        info["category"] = category
+    materials = as_str_list(entry.get("material"))
+    if materials:
+        info["materials"] = materials
+    price = parse_price_cents(entry.get("price"), stats)
+    if price is not None:
+        info["price_cents"] = price
+    for field in ("charges", "count"):
+        val = _int_or_none(entry.get(field))
+        if val is not None:
+            info[field] = val
+    ammo_type = entry.get("ammo_type")
+    if isinstance(ammo_type, str) and ammo_type:
+        info["ammo_type"] = ammo_type
+    qualities = _pairs(entry.get("qualities"))
+    if qualities:
+        info["qualities"] = qualities
+    actions = _use_action_names(entry.get("use_action"))
+    if actions:
+        info["use_actions"] = actions
+    portions = _armor_portions(entry)
+    if portions:
+        info["armor"] = portions
+    subtypes = set(as_str_list(entry.get("subtypes")))
+    if "comestible_type" in entry or "COMESTIBLE" in subtypes:
+        comestible = {}
+        for field in ("calories", "quench", "healthy", "fun"):
+            val = _int_or_none(entry.get(field))
+            if val is not None:
+                comestible[field] = val
+        ctype = entry.get("comestible_type")
+        if isinstance(ctype, str) and ctype:
+            comestible["comestible_type"] = ctype
+        spoils = parse_duration_s(entry.get("spoils_in"), stats)
+        if spoils is not None:
+            comestible["spoils_in_seconds"] = spoils
+        info["comestible"] = comestible
+    if "BOOK" in subtypes or "read_skill" in entry \
+            or "max_level" in entry:
+        book = {}
+        skill = entry.get("read_skill")
+        if isinstance(skill, str) and skill:
+            book["skill"] = skill
+        for field in ("max_level", "required_level", "intelligence",
+                      "chapters"):
+            val = _int_or_none(entry.get(field))
+            if val is not None:
+                book[field] = val
+        time_s = parse_duration_s(entry.get("time"), stats)
+        if time_s is not None:
+            book["time_seconds"] = time_s
+        info["book"] = book
+    if "TOOL" in subtypes or "charges_per_use" in entry \
+            or "max_charges" in entry:
+        tool = {}
+        for field in ("charges_per_use", "max_charges"):
+            val = _int_or_none(entry.get(field))
+            if val is not None:
+                tool[field] = val
+        info["tool"] = tool
+    if "GUN" in subtypes:
+        gun = {}
+        ammo = as_str_list(entry.get("ammo"))
+        if ammo:
+            gun["ammo"] = ammo
+        skill = entry.get("skill")
+        if isinstance(skill, str) and skill:
+            gun["skill"] = skill
+        reload_moves = _int_or_none(entry.get("reload"))
+        if reload_moves is not None:
+            gun["reload_moves"] = reload_moves
+        info["gun"] = gun
+    if "AMMO" in subtypes:
+        ammo = {}
+        if isinstance(ammo_type, str) and ammo_type:
+            ammo["ammo_type"] = ammo_type
+        count = _int_or_none(entry.get("count"))
+        if count is not None:
+            ammo["count"] = count
+        info["ammo"] = ammo
+    return info or None
+
+
+def extract_examine_action(entry):
+    """examine_action: a plain string, or an object whose
+    "type" names the actor (the cardreader form)."""
+    val = entry.get("examine_action")
+    if isinstance(val, str) and val:
+        return val
+    if isinstance(val, dict):
+        t = val.get("type")
+        if isinstance(t, str) and t:
+            return t
+    return None
+
+
+def _yield_ids(obj):
+    """deconstruct/bash yield item ids, in order, deduped."""
+    ids = []
+    if isinstance(obj, dict):
+        items = obj.get("items")
+        if isinstance(items, list):
+            for item in items:
+                if isinstance(item, dict):
+                    iid = item.get("item")
+                    if isinstance(iid, str) and iid and iid not in ids:
+                        ids.append(iid)
+    return ids
+
+
+def build_item_categories(by_type):
+    """The item_category table: id -> display name (the
+    name_header form the inventory selector prints), sort
+    rank. Emitted in (sort_rank, id) order."""
+    cats = []
+    for _, entry in by_type.get("ITEM_CATEGORY", []):
+        cid = entry.get("id")
+        if not isinstance(cid, str) or not cid:
+            continue
+        name = ""
+        header = entry.get("name_header")
+        if isinstance(header, str):
+            name = header
+        elif isinstance(header, dict):
+            name = header.get("str") or header.get("str_sp") or ""
+        rank = _int_or_none(entry.get("sort_rank"))
+        cats.append({"id": cid, "name": name,
+                     "sort_rank": rank if rank is not None else 0})
+    cats.sort(key=lambda c: (c["sort_rank"], c["id"]))
+    return cats
+
+
+def _recipe_key(entry):
+    """A recipe's identity: its "id" if it ever carries one,
+    else result + variant + id_suffix (the game's recipe_id
+    rule — "hoodie_shark" is result "hoodie", variant
+    "shark"). None when there is no result to key on."""
+    rid = entry.get("id")
+    if isinstance(rid, str) and rid:
+        return rid
+    result = entry.get("result")
+    if isinstance(result, str) and result:
+        key = result
+        for part in (entry.get("variant"), entry.get("id_suffix")):
+            if isinstance(part, str) and part:
+                key += f"_{part}"
+        return key
+    return None
+
+
+def _nested_pairs_marked(value):
+    """Like `_nested_pairs` but keeps the third element's
+    LIST marker: groups of [id, count, is_list]. A LIST
+    alternative is not an item — it references a requirement
+    whose own alternatives splice into the group (CDDA's
+    requirement LIST semantics)."""
+    groups = []
+    if isinstance(value, list):
+        for group in value:
+            if not isinstance(group, list):
+                continue
+            alts = []
+            for alt in group:
+                if (isinstance(alt, list) and len(alt) >= 2
+                        and isinstance(alt[0], str)
+                        and isinstance(alt[1], (int, float))):
+                    alts.append([alt[0], int(alt[1]),
+                                 len(alt) >= 3 and alt[2] == "LIST"])
+                elif isinstance(alt, str):
+                    alts.append([alt, 1, False])
+            if alts:
+                groups.append(alts)
+    return groups
+
+
+def _expand_list_refs(groups, raw_reqs, field, stats, stack=()):
+    """Splice LIST alternatives out of parsed `groups`:
+    [req_id, n, LIST] is replaced by the referenced
+    requirement's own `field` alternatives (recursively
+    expanded), counts scaled by n. `raw_reqs` maps
+    requirement id -> its copy-from-resolved raw entry.
+    Every LIST target in the pinned corpus expands to a
+    single alternatives group (the `*_any` pattern and
+    single-group bundles like steel_standard); a target
+    with several groups is flattened into the group —
+    counted in stats so the approximation is visible, and
+    currently zero in the corpus."""
+    out = []
+    for group in groups:
+        alts = []
+        for item_id, count, is_list in group:
+            if is_list and item_id in raw_reqs and item_id not in stack:
+                sub = _expand_list_refs(
+                    _nested_pairs_marked(raw_reqs[item_id].get(field)),
+                    raw_reqs, field, stats, stack + (item_id,))
+                if len(sub) > 1:
+                    stats["list_multi_group_targets"] += 1
+                for sub_group in sub:
+                    for sub_id, sub_count in sub_group:
+                        alts.append([sub_id, sub_count * count])
+            else:
+                if is_list:
+                    stats["list_unresolved"] += 1
+                alts.append([item_id, count])
+        if alts:
+            out.append(alts)
+    return out
+
+
+def _quality_pairs(value):
+    """Recipe/requirement `qualities`: [{id, level}, ...] ->
+    [[id, level], ...]."""
+    out = []
+    if isinstance(value, list):
+        for q in value:
+            if isinstance(q, dict) and isinstance(q.get("id"), str):
+                level = _int_or_none(q.get("level"))
+                out.append([q["id"], level if level is not None else 0])
+    return out
+
+
+def build_requirements(by_type, stats):
+    """`requirement_data` by id (Parity P4): the named
+    component/tool/quality bundles recipes reference through
+    `using`. 3,034 of the pinned corpus's recipes use `using`
+    and P1 carried none of it — 1,018 recipes imported with
+    no components, tools or qualities at all (e.g.
+    knuckle_impact, whose blacksmithing requirements vanished,
+    leaving the crafting screen to call it craftable from
+    nothing). copy-from inheritance is resolved by field: a
+    child overrides the fields it names. LIST references
+    inside the groups are spliced (see `_expand_list_refs`).
+    Returns (expanded, raw): the expanded table for `using`,
+    plus the copy-from-resolved raw entries, which recipe
+    literal groups need for their own LIST refs (1,883
+    recipes carry those)."""
+    by_id = {}
+    for _rel, entry in by_type.get("requirement", []):
+        rid = entry.get("id")
+        if isinstance(rid, str) and rid and rid not in by_id:
+            by_id[rid] = entry
+
+    def resolve(rid, stack=()):
+        entry = by_id.get(rid)
+        if entry is None:
+            return {}
+        out = {}
+        parent_ref = entry.get("copy-from")
+        if isinstance(parent_ref, str) and parent_ref in by_id \
+                and parent_ref not in stack:
+            out.update(resolve(parent_ref, stack + (parent_ref,)))
+        for field in ("components", "tools", "qualities"):
+            if field in entry:
+                out[field] = entry[field]
+        return out
+
+    raw = {rid: resolve(rid) for rid in by_id}
+    reqs = {}
+    for rid, r in raw.items():
+        reqs[rid] = {
+            "components": _expand_list_refs(
+                _nested_pairs_marked(r.get("components")),
+                raw, "components", stats),
+            "tools": _expand_list_refs(
+                _nested_pairs_marked(r.get("tools")),
+                raw, "tools", stats),
+            "qualities": _quality_pairs(r.get("qualities")),
+        }
+    return reqs, raw
+
+
+def build_recipes(by_type, stats):
+    """The full recipe corpus as a defs section. Recipes have
+    no "id" in the JSON, so each concrete entry is keyed by
+    _recipe_key and pushed through the same resolve_entries
+    inheritance machinery as the def kinds (997 of 5,632 rows
+    use copy-from). Duplicate derived keys (same result, no
+    suffix — genuinely ambiguous in the game too) keep every
+    entry under a "#n" disambiguated key and are counted."""
+    rows = by_type.get("recipe", [])
+    stats["recipes_raw"] = len(rows)
+    # copy-from names a parent by its recipe id (result +
+    # suffix) or abstract name; a child with no result of its
+    # own inherits the parent's, so its key is derived through
+    # the chain (16 hoodie colour variants and the water-wheel
+    # suffix variants in the pinned corpus rely on this).
+    raw_by_key = {}
+    for _, entry in rows:
+        k = entry.get("abstract") or _recipe_key(entry)
+        if isinstance(k, str) and k and k not in raw_by_key:
+            raw_by_key[k] = entry
+
+    def deep_result(entry, stack=()):
+        result = entry.get("result")
+        if isinstance(result, str) and result:
+            return result
+        parent_ref = entry.get("copy-from")
+        if isinstance(parent_ref, str) and parent_ref in raw_by_key \
+                and parent_ref not in stack:
+            parent = raw_by_key[parent_ref]
+            if parent is not entry:
+                return deep_result(parent, stack + (parent_ref,))
+        return None
+
+    def deep_key(entry, stack=()):
+        own = _recipe_key(entry)
+        if own:
+            return own
+        # No result of its own: the key is the inherited
+        # result plus this entry's own variant/id_suffix
+        # discriminator, if it carries one.
+        inherited = deep_result(entry, stack)
+        if inherited:
+            disc = entry.get("variant") or entry.get("id_suffix")
+            if isinstance(disc, str) and disc:
+                return f"{inherited}_{disc}"
+            return inherited
+        return None
+
+    prepared = []
+    seen_keys = Counter()
+    for rel, entry in rows:
+        if "abstract" in entry:
+            prepared.append((rel, entry))
+            continue
+        key = deep_key(entry)
+        if key is None:
+            stats["recipes_unkeyable"] += 1
+            continue
+        seen_keys[key] += 1
+        if seen_keys[key] > 1:
+            key = f"{key}#{seen_keys[key]}"
+            stats["recipes_dup_keys"] += 1
+        keyed = dict(entry)
+        keyed["id"] = key
+        prepared.append((rel, keyed))
+    resolved, _report = resolve_entries(prepared)
+    reqs_cache = None
+    out = []
+    for key in sorted(resolved):
+        entry = resolved[key]
+        result = entry.get("result")
+        if not isinstance(result, str) or not result:
+            stats["recipes_no_result_after_resolve"] += 1
+            continue
+        rec = {"id": key, "result": result}
+        suffix = entry.get("id_suffix")
+        if isinstance(suffix, str) and suffix:
+            rec["id_suffix"] = suffix
+        variant = entry.get("variant")
+        if isinstance(variant, str) and variant:
+            rec["variant"] = variant
+        for field in ("category", "subcategory", "skill_used"):
+            val = entry.get(field)
+            if isinstance(val, str) and val:
+                rec[field] = val
+        difficulty = _int_or_none(entry.get("difficulty"))
+        if difficulty is not None:
+            rec["difficulty"] = difficulty
+        time_s = parse_duration_s(entry.get("time"), stats,
+                                  recipe_moves=True)
+        if time_s is not None:
+            rec["time_seconds"] = time_s
+        # Components/tools: parse with LIST markers kept,
+        # splice any LIST refs (Parity P4), then fold in the
+        # `using` requirements: each [requirement id,
+        # multiplier] appends the requirement's groups with
+        # counts scaled by the multiplier (quality levels are
+        # not scaled; a duplicated quality keeps the higher
+        # level) — the same merge the game does when it folds
+        # requirement_data into a recipe.
+        comp_groups = _nested_pairs_marked(entry.get("components"))
+        tool_groups = _nested_pairs_marked(entry.get("tools"))
+        qualities = _quality_pairs(entry.get("qualities"))
+        using = _pairs(entry.get("using"))
+        needs_reqs = bool(using) or any(
+            alt[2] for g in comp_groups + tool_groups for alt in g)
+        expanded_reqs, raw_reqs = {}, {}
+        if needs_reqs:
+            if reqs_cache is None:
+                reqs_cache = build_requirements(by_type, stats)
+            expanded_reqs, raw_reqs = reqs_cache
+
+        def plain(groups, field):
+            if any(alt[2] for g in groups for alt in g):
+                return _expand_list_refs(groups, raw_reqs, field, stats)
+            return [[[a[0], a[1]] for a in g] for g in groups]
+
+        components = plain(comp_groups, "components")
+        tools = plain(tool_groups, "tools")
+        if using:
+            reqs = expanded_reqs
+            for req_id, mult in using:
+                req = reqs.get(req_id)
+                if req is None:
+                    stats["recipes_using_unresolved"] += 1
+                    continue
+                for group in req["components"]:
+                    components.append([[i, c * mult] for i, c in group])
+                for group in req["tools"]:
+                    tools.append([[i, c * mult] for i, c in group])
+                for qid, lvl in req["qualities"]:
+                    for have_q in qualities:
+                        if have_q[0] == qid:
+                            have_q[1] = max(have_q[1], lvl)
+                            break
+                    else:
+                        qualities.append([qid, lvl])
+        if components:
+            rec["components"] = components
+        if tools:
+            rec["tools"] = tools
+        if qualities:
+            rec["qualities"] = qualities
+        flags = as_str_list(entry.get("flags"))
+        if flags:
+            rec["flags"] = flags
+        out.append(rec)
+    stats["recipes_emitted"] = len(out)
+    return out
+
+
+def build_recipe_categories(by_type):
+    """The crafting category table (Parity P4): CDDA's
+    `recipe_category` entries (data/json/recipes/recipes.json)
+    in file order — the crafting GUI's tab order — each with
+    its declared `recipe_subcategories` list (the subtab
+    order). The P1 recipe corpus carries only the per-recipe
+    category/subcategory ids; the tab organisation itself
+    lives here."""
+    out = []
+    for _rel, entry in by_type.get("recipe_category", []):
+        cid = entry.get("id")
+        if not isinstance(cid, str) or not cid:
+            continue
+        subs = as_str_list(entry.get("recipe_subcategories"))
+        out.append({"id": cid, "subcategories": subs})
+    return out
+
+
+def build_qualities(by_type):
+    """Tool quality id -> display name (Parity P4):
+    data/json/tool_qualities.json. The crafting detail pane
+    prints "tool with <name> of <level> or more"; the name is
+    a translation object ({"str": ...}) or a plain string."""
+    out = []
+    for _rel, entry in by_type.get("tool_quality", []):
+        qid = entry.get("id")
+        if not isinstance(qid, str) or not qid:
+            continue
+        name = entry.get("name")
+        if isinstance(name, dict):
+            name = name.get("str")
+        if not isinstance(name, str) or not name:
+            name = qid
+        out.append({"id": qid, "name": name})
+    return out
+
+
+def _read_tagged_text(path):
+    """A CDDA plain-text data file (MOTD / title / credits):
+    comment lines (leading '#') stripped, as the game's
+    load_file does; colour tags kept verbatim for the sim's
+    renderer to interpret. Missing file -> None."""
+    if not path.is_file():
+        return None
+    lines = path.read_text(encoding="utf-8").splitlines()
+    body = [ln for ln in lines if not ln.lstrip().startswith("#")]
+    text = "\n".join(body).strip()
+    return text or None
+
+
+def build_meta(data_dir):
+    """MOTD text + tip-of-the-day strings. These live OUTSIDE
+    data/json (data/motd/en.motd, data/core/tips.json), so
+    they are read relative to the data dir's parent; missing
+    files yield empty meta, never an error. MOTD comment
+    lines (leading '#') are stripped, as the game does.
+    Lane P6 adds the main menu's other two text assets on
+    the same path: the ASCII title art (data/title/en.title,
+    kept as a line list — the renderer centres it as a
+    block) and the credits text (data/credits/en.credits)."""
+    meta = {"motd": None, "tips": [], "title": [], "credits": None}
+    data_root = Path(data_dir).parent
+    motd_path = data_root / "motd" / "en.motd"
+    if motd_path.is_file():
+        lines = motd_path.read_text(encoding="utf-8").splitlines()
+        body = [ln for ln in lines if not ln.lstrip().startswith("#")]
+        text = "\n".join(body).strip()
+        if text:
+            meta["motd"] = text
+    title_text = _read_tagged_text(data_root / "title" / "en.title")
+    if title_text:
+        meta["title"] = title_text.split("\n")
+    meta["credits"] = _read_tagged_text(
+        data_root / "credits" / "en.credits")
+    tips_path = data_root / "core" / "tips.json"
+    if tips_path.is_file():
+        try:
+            entries = json.loads(
+                tips_path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 - meta is best-effort
+            entries = []
+        if isinstance(entries, list):
+            for entry in entries:
+                if isinstance(entry, dict) \
+                        and entry.get("category") == "tip":
+                    text = entry.get("text")
+                    if isinstance(text, list):
+                        meta["tips"].extend(
+                            t for t in text if isinstance(t, str))
+                    elif isinstance(text, str):
+                        meta["tips"].append(text)
+    return meta
+
+
 def build_defs(data_dir, mapdata_h, connect_json, tile_config):
     by_type, meta = collect_entries(data_dir)
     flag_order = parse_ter_furn_flags(mapdata_h)
@@ -539,6 +1331,7 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
     per_kind_reports = {}
     color_per_kind = {}
     color_names_used = Counter()
+    p1_stats = Counter()
     all_defs = []
 
     for jtype, (kind, kind_name) in sorted(TYPE_TO_KIND.items(),
@@ -639,7 +1432,7 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
                         if isinstance(d, dict)
                         and isinstance(d.get("amount"), int))
 
-            defs.append({
+            row = {
                 "id": 0,  # assigned below
                 "string_id": string_id,
                 "name": name,
@@ -672,7 +1465,33 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
                 # looks_like pass below; None = no colour of its
                 # own and none inherited — never invented.
                 "color": None,
-            })
+            }
+            # Parity P1 (map §4.2): the menu-data layer. Keys
+            # are added ONLY when the resolved entry carries
+            # the data, so defs without it keep the old shape.
+            desc = extract_description(entry)
+            if desc:
+                row["description"] = desc
+                p1_stats[f"description_kind{kind}"] += 1
+            if kind == 5:
+                info = extract_item_info(entry, p1_stats)
+                if info:
+                    row["item"] = info
+                    p1_stats["items_with_info"] += 1
+            if kind in TER_FURN_KINDS:
+                coverage = _int_or_none(entry.get("coverage"))
+                if coverage is not None:
+                    row["coverage"] = coverage
+                examine = extract_examine_action(entry)
+                if examine:
+                    row["examine_action"] = examine
+                dec_yields = _yield_ids(entry.get("deconstruct"))
+                if dec_yields:
+                    row["deconstruct_items"] = dec_yields
+                bash_yields = _yield_ids(bash)
+                if bash_yields:
+                    row["bash_items"] = bash_yields
+            defs.append(row)
             cov = fg_bg_per_kind[kind_name]
             cov["defs"] += 1
             pair = fg_bg_refs.get(string_id)
@@ -747,11 +1566,32 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
                   "distinct_names_used": len(color_names_used),
                   "names_used": dict(sorted(color_names_used.items()))},
     }
+    # Parity P1 sections (map §4.2): item categories, the full
+    # recipe corpus, and meta (MOTD/tips). Sim-side only, like
+    # the per-def P1 fields — none of this reaches the wire.
+    item_categories = build_item_categories(by_type)
+    recipes = build_recipes(by_type, p1_stats)
+    recipe_categories = build_recipe_categories(by_type)
+    qualities = build_qualities(by_type)
+    meta = build_meta(data_dir)
+    p1_stats["item_categories"] = len(item_categories)
+    p1_stats["recipe_categories"] = len(recipe_categories)
+    p1_stats["qualities"] = len(qualities)
+    p1_stats["tips"] = len(meta["tips"])
+    p1_stats["motd_chars"] = len(meta["motd"] or "")
+    p1_stats["title_lines"] = len(meta["title"])
+    p1_stats["credits_chars"] = len(meta["credits"] or "")
+    build_report["parity_p1"] = dict(sorted(p1_stats.items()))
     table = {
         "protocol_version": 1,
         "source": "CDDA 0.I-1 (release tag 0.I-1, 7b2efa5c)",
         "connect_groups": connect_names,
         "defs": all_defs,
+        "item_categories": item_categories,
+        "recipes": recipes,
+        "recipe_categories": recipe_categories,
+        "qualities": qualities,
+        "meta": meta,
     }
     return table, build_report
 
@@ -900,6 +1740,65 @@ def spot_checks(defs):
             "check": f"{key[1]}.color == {expected!r}",
             "actual_color": d.get("color"),
             "pass": d.get("color") == expected})
+    # Parity P1 spot checks, hand-verified against the 0.I-1
+    # JSON (items/ammo.json rock "657 g"/"250 ml"; the hoodie's
+    # armor portions; f_locker's coverage/yields and its LACK
+    # of an examine action; f_sink_gravity's water_source).
+    rock = by_id.get((5, "rock"), {}).get("item", {})
+    checks.append({
+        "check": "rock.item weight/volume/category == 657/250/spare_parts",
+        "actual": {k: rock.get(k)
+                   for k in ("weight_g", "volume_ml", "category")},
+        "pass": rock.get("weight_g") == 657
+        and rock.get("volume_ml") == 250
+        and rock.get("category") == "spare_parts"})
+    book = by_id.get((5, "101_carpentry"), {}).get("item", {})
+    book_sub = book.get("book", {})
+    checks.append({
+        "check": "101_carpentry.item.book == fabrication/2/960s, price 1800",
+        "actual": {"book": book_sub, "price_cents": book.get("price_cents")},
+        "pass": book_sub.get("skill") == "fabrication"
+        and book_sub.get("max_level") == 2
+        and book_sub.get("time_seconds") == 960
+        and book.get("price_cents") == 1800})
+    hoodie = by_id.get((5, "hoodie"), {}).get("item", {})
+    portions = hoodie.get("armor", [])
+    checks.append({
+        "check": "hoodie.item.armor[0] == torso/95/enc 6-12",
+        "actual": portions[0] if portions else None,
+        "pass": bool(portions)
+        and portions[0].get("covers") == ["torso"]
+        and portions[0].get("coverage") == 95
+        and portions[0].get("encumbrance_min") == 6
+        and portions[0].get("encumbrance_max") == 12})
+    locker = by_id.get((1, "f_locker"), {})
+    checks.append({
+        "check": "f_locker coverage 90, deconstruct has sheet_metal, "
+                 "no examine_action",
+        "actual": {"coverage": locker.get("coverage"),
+                   "deconstruct_items": locker.get("deconstruct_items"),
+                   "examine_action": locker.get("examine_action")},
+        "pass": locker.get("coverage") == 90
+        and "sheet_metal" in locker.get("deconstruct_items", [])
+        and "scrap" in locker.get("bash_items", [])
+        and not locker.get("examine_action")})
+    sink = by_id.get((1, "f_sink_gravity"), {})
+    checks.append({
+        "check": "f_sink_gravity.examine_action == water_source",
+        "actual": sink.get("examine_action"),
+        "pass": sink.get("examine_action") == "water_source"})
+    floor_d = by_id.get((0, "t_floor"), {})
+    checks.append({
+        "check": "t_floor.description is the wooden-tiles prose",
+        "actual": (floor_d.get("description") or "")[:40],
+        "pass": (floor_d.get("description") or "").startswith(
+            "Interlocking wooden tiles")})
+    zombie = by_id.get((4, "mon_zombie"), {})
+    checks.append({
+        "check": "mon_zombie.description present",
+        "actual": (zombie.get("description") or "")[:40],
+        "pass": (zombie.get("description") or "").startswith(
+            "A human body, swaying")})
     return checks
 
 
@@ -1065,6 +1964,113 @@ def run_validate(data_dir, defs_path, known_dangling_path, tile_config,
         if not s["pass"]:
             failures.append(f"spot check failed: {s['check']}")
 
+    # -- Parity P1 sections: counts recomputed from source with
+    # the same builders the build path uses (deterministic from
+    # the JSON corpus, never read back from build output).
+    by_type_v, _meta_v = collect_entries(data_dir)
+    p1v_stats = Counter()
+    expected_recipes = build_recipes(by_type_v, p1v_stats)
+    expected_cats = build_item_categories(by_type_v)
+    actual_recipes = table.get("recipes", [])
+    actual_cats = table.get("item_categories", [])
+    p1_checks = {
+        "recipes_expected": len(expected_recipes),
+        "recipes_actual": len(actual_recipes),
+        "recipes_raw_source": p1v_stats.get("recipes_raw", 0),
+        "categories_expected": len(expected_cats),
+        "categories_actual": len(actual_cats),
+    }
+    if len(actual_recipes) != len(expected_recipes):
+        failures.append(
+            f"recipe count mismatch: expected {len(expected_recipes)} "
+            f"from source, got {len(actual_recipes)}")
+    if len(actual_cats) != len(expected_cats):
+        failures.append(
+            f"item category count mismatch: expected "
+            f"{len(expected_cats)} from source, got {len(actual_cats)}")
+    # Parity P4 sections: same recomputation discipline.
+    expected_rcats = build_recipe_categories(by_type_v)
+    expected_quals = build_qualities(by_type_v)
+    actual_rcats = table.get("recipe_categories", [])
+    actual_quals = table.get("qualities", [])
+    p1_checks["recipe_categories_expected"] = len(expected_rcats)
+    p1_checks["recipe_categories_actual"] = len(actual_rcats)
+    p1_checks["qualities_expected"] = len(expected_quals)
+    p1_checks["qualities_actual"] = len(actual_quals)
+    if len(actual_rcats) != len(expected_rcats):
+        failures.append(
+            f"recipe category count mismatch: expected "
+            f"{len(expected_rcats)} from source, got {len(actual_rcats)}")
+    if len(actual_quals) != len(expected_quals):
+        failures.append(
+            f"quality count mismatch: expected {len(expected_quals)} "
+            f"from source, got {len(actual_quals)}")
+    weapon = next((c for c in actual_rcats if c.get("id") == "CC_WEAPON"),
+                  None)
+    weapon_ok = bool(weapon) and \
+        weapon.get("subcategories", [])[:1] == ["CSC_ALL"]
+    p1_checks["weapon_category_first_subcat_all"] = weapon_ok
+    if not weapon_ok:
+        failures.append("recipe category spot check failed: CC_WEAPON "
+                        "subcategories do not start with CSC_ALL")
+    hammer = next((q for q in actual_quals if q.get("id") == "HAMMER"),
+                  None)
+    hammer_ok = bool(hammer) and hammer.get("name") == "hammering"
+    p1_checks["hammer_quality_name"] = hammer_ok
+    if not hammer_ok:
+        failures.append("quality spot check failed: HAMMER name is not "
+                        "'hammering'")
+    pebble = next((r for r in actual_recipes if r.get("id") == "pebble"),
+                  None)
+    pebble_ok = bool(pebble) and any(
+        alt[0] == "rock"
+        for group in pebble.get("components", []) for alt in group)
+    p1_checks["pebble_recipe_components_rock"] = pebble_ok
+    if not pebble_ok:
+        failures.append("recipe spot check failed: pebble components "
+                        "do not include rock")
+    # Parity P4 `using` expansion: knuckle_impact's source
+    # recipe carries ONLY `using` (blacksmithing_standard x4,
+    # steel_standard x1) — after expansion it must have
+    # components (steel via steel_standard) and qualities
+    # (HAMMER via blacksmithing_standard).
+    knuckle = next((r for r in actual_recipes
+                    if r.get("id") == "knuckle_impact"), None)
+    knuckle_ok = bool(knuckle) and bool(knuckle.get("components")) and any(
+        q[0] == "HAMMER" for q in knuckle.get("qualities", []))
+    p1_checks["knuckle_using_expanded"] = knuckle_ok
+    if not knuckle_ok:
+        failures.append("recipe spot check failed: knuckle_impact "
+                        "`using` was not expanded (no components / "
+                        "no HAMMER quality)")
+    # Parity P4 LIST expansion: no recipe alternative may
+    # still name a requirement-only id (a LIST pseudo-item
+    # like steel_lump_any) — every LIST ref must have been
+    # spliced into real item alternatives. Ids that are
+    # BOTH items and requirements (solar_panel, meat_cooked)
+    # are legitimate plain item references and excluded.
+    req_ids = {e.get("id") for _r, e in by_type_v.get("requirement", [])}
+    item_ids = {d.get("string_id") for d in table.get("defs", [])
+                if d.get("kind") == 5}
+    list_leftovers = sum(
+        1 for r in actual_recipes
+        for f in ("components", "tools")
+        for g in r.get(f, []) for alt in g
+        if alt[0] in req_ids and alt[0] not in item_ids)
+    p1_checks["list_refs_left_unexpanded"] = list_leftovers
+    if list_leftovers:
+        failures.append(f"{list_leftovers} recipe alternatives still "
+                        "reference requirement ids (LIST not expanded)")
+    meta_actual = table.get("meta", {})
+    p1_checks["tips_actual"] = len(meta_actual.get("tips", []))
+    p1_checks["motd_present"] = bool(meta_actual.get("motd"))
+    p1_checks["title_lines"] = len(meta_actual.get("title", []))
+    p1_checks["credits_present"] = bool(meta_actual.get("credits"))
+    if not meta_actual.get("tips"):
+        failures.append("meta.tips empty (data/core/tips.json unread?)")
+    if not meta_actual.get("motd"):
+        failures.append("meta.motd empty (data/motd/en.motd unread?)")
+
     validation = {
         "verdict": "PASS" if not failures else "FAIL",
         "failures": failures,
@@ -1087,6 +2093,7 @@ def run_validate(data_dir, defs_path, known_dangling_path, tile_config,
                   "unknown_names": unknown_color_names,
                   "game_name_set_size": len(known_color_names)},
         "spot_checks": spots,
+        "parity_p1": p1_checks,
     }
     return validation
 
@@ -1160,6 +2167,16 @@ def main(argv=None):
                   f"{s['array_first']}, looks_like "
                   f"{s['via_looks_like']}, none {s['none']}); "
                   f"{col['distinct_names_used']} distinct names overall")
+        p1 = report["parity_p1"]
+        print(f"parity P1: items_with_info={p1.get('items_with_info', 0)}, "
+              f"recipes={p1.get('recipes_emitted', 0)}/"
+              f"{p1.get('recipes_raw', 0)} raw, "
+              f"item_categories={p1.get('item_categories', 0)}, "
+              f"tips={p1.get('tips', 0)}, "
+              f"unparsed(mass/volume/length/price/duration)="
+              f"{p1.get('mass_unparsed', 0)}/{p1.get('volume_unparsed', 0)}/"
+              f"{p1.get('length_unparsed', 0)}/{p1.get('price_unparsed', 0)}/"
+              f"{p1.get('duration_unparsed', 0)}")
         return 0
 
     if args.cmd == "validate":

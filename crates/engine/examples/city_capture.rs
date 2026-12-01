@@ -6,6 +6,8 @@
 //! Writes city-vista-noon.png, city-grazing-noon.png,
 //! city-oblique-noon.png, city-oblique-midnight.png (RT path),
 //! and city-oblique-noon-raster.png for the raster path.
+//! Mode "rt-fine" instead writes the *-fine.png set: the same
+//! noon poses with the fine-prop scene seated.
 
 use std::path::PathBuf;
 
@@ -27,6 +29,10 @@ fn build_args(time_swap: Option<&str>) -> CaptureArgs {
 /// of the city, so an oblique frame shows a full disc of city
 /// instead of the spawn corner's quarter-disc.
 fn build_args_centre(time_swap: Option<&str>) -> CaptureArgs {
+    build_args_centre_props(time_swap, false)
+}
+
+fn build_args_centre_props(time_swap: Option<&str>, with_props: bool) -> CaptureArgs {
     let root = root();
     let textures = {
         let local = root.join("assets/ultica_run1");
@@ -52,12 +58,14 @@ fn build_args_centre(time_swap: Option<&str>) -> CaptureArgs {
     // from_wire seats props+trees from the table itself
     // (2026-11-30) — this site used to load the table and
     // then discard it (`let _ = table`), which is exactly
-    // how the city captures lost their fine models.
+    // how the city captures lost their fine models. The
+    // rt-fine mode's with_props contrast is chosen at the
+    // constructor: Some(table) seats, None stays bare.
     let wire = WireScene::from_wire(
         &defs,
         &snap,
         &engine::wire::palette_resolver(&defs),
-        Some(&*table),
+        with_props.then_some(&*table),
     );
     let lit = LightingScene::from_snapshot(&snap, wire.min_game_z);
     let sky = SkyScene::from_snapshot(&snap);
@@ -149,10 +157,24 @@ fn main() {
         shot(&raster, out_dir.join("city-oblique-noon-raster.png"), (72.0, 72.0), 225.0, 52.0, 170.0);
         return;
     }
-    // RT captures run without the fine-prop scene: with props
-    // seated, the fine tree build rejects a prop cell at
-    // [12, 4362, 45] as outside the tree span on this scene
-    // (P4 finding, reported with this lane — not fixed here).
+    if mode == "rt-fine" {
+        // RT captures WITH the fine-prop scene seated (fix/rt-fine-span):
+        // standing terrain carries its texture only in its fine
+        // voxelizer model, so these are the captures that show
+        // textured walls/trees. Vista + grazing from the spawn
+        // corner, oblique from the centre viewpoint.
+        let noon = build_args_props(None, true);
+        shot(&noon, out_dir.join("city-vista-noon-fine.png"), (2.0, 128.0), 180.0, 6.0, 16.0);
+        shot(&noon, out_dir.join("city-grazing-noon-fine.png"), (2.0, 110.0), 180.0, 2.0, 10.0);
+        let centre = build_args_centre_props(None, true);
+        shot(&centre, out_dir.join("city-oblique-noon-fine.png"), (72.0, 72.0), 225.0, 52.0, 150.0);
+        return;
+    }
+    // The default RT captures run without the fine-prop scene
+    // (the P4 baseline set). The "rt-fine" mode above re-takes
+    // them with props seated; that used to fail with a fine tree
+    // span rejection ([12, 4362, 45]) until fix/rt-fine-span
+    // raised build_tree's auto-depth cap.
     let noon = build_args_props(None, false);
     // Vista: down the west street from the spawn corner.
     shot(&noon, out_dir.join("city-vista-noon.png"), (2.0, 128.0), 180.0, 6.0, 16.0);

@@ -318,10 +318,16 @@ impl ModelCells for PropModelCells<'_> {
 /// id is the colour's synthetic material id in `colors`
 /// (under `base_id`), whose flat colour is the RGB itself,
 /// opaque pass, with all three texture layers set to the
-/// colour's solid layer (`first_layer` is the value of
-/// `spec.layers.len()` before
+/// colour's packed palette word (`first_layer` is the value
+/// of `spec.layers.len()` before
 /// `textures::extend_texture_spec_with_props` appended the
-/// set — see `PropColorSet::layer_of`).
+/// palette — see `PropColorSet::palette_word`).
+///
+/// A colour whose palette slot is at/past
+/// `textures::PALETTE_CAPACITY` has no palette word: its
+/// block keeps the synthetic id and the exact RGB as flat
+/// colour with no texture layers — the renderers' flat path
+/// shades that byte-identically to the palette sample.
 ///
 /// A colour missing from the set (the set was not built from
 /// this model — a caller bug) yields the magenta unknown-id
@@ -334,9 +340,9 @@ pub fn prop_block_for<'a>(
 ) -> impl Fn([u8; 3]) -> Block + 'a {
     move |rgb: [u8; 3]| match (
         colors.id_of(base_id, rgb),
-        colors.layer_of(first_layer, rgb),
+        colors.palette_word(first_layer, rgb),
     ) {
-        (Some(id), Some(layer)) => Block {
+        (Some(id), Some(word)) => Block {
             id,
             color: [
                 rgb[0] as f32 / 255.0,
@@ -345,7 +351,18 @@ pub fn prop_block_for<'a>(
                 1.0,
             ],
             pass: Pass::Opaque,
-            tex_layers: Some([layer, layer, layer, layer]),
+            tex_layers: Some([word, word, word, word]),
+        },
+        (Some(id), None) => Block {
+            id,
+            color: [
+                rgb[0] as f32 / 255.0,
+                rgb[1] as f32 / 255.0,
+                rgb[2] as f32 / 255.0,
+                1.0,
+            ],
+            pass: Pass::Opaque,
+            tex_layers: None,
         },
         _ => Block {
             id: base_id,

@@ -84,6 +84,241 @@ pub fn billboard_entities(snapshot: &proto::SnapshotT) -> Vec<FakeEntity> {
         .unwrap_or_default()
 }
 
+/// Derive the conditional cutaway for one snapshot (Joey's
+/// rule, 2026-11-30): which buildings' roofs are cut, and the
+/// player z they were judged at.
+///
+/// With `outside[]` data on any live block (the sim always
+/// emits it; pre-10.1 fixture snapshots may not), the judgment
+/// is the game's own data, in two parts: buildings and
+/// player-inside from the snapshot's lit/seen/outside grid
+/// ([`crate::cutaway::roof_cut_columns`], D4=A), and the
+/// sight set by player line-of-sight over the defs'
+/// transparency flags (option A, Joey 2026-11-30 — the
+/// grid's own `seen` cannot carry the distinction on real
+/// snapshots; see `roof_cut_columns`' doc). `defs == None`
+/// (the from_map-only stub scenes) skips the sight set:
+/// membership and the fallback still apply.
+///
+/// Without `outside[]` data the per-building judgment cannot
+/// be made, so the derivation FAILS CLOSED — no sight cuts at
+/// all — with one position fallback: if the player's own
+/// column carries geometry at the roof level (they are
+/// standing under a roof), the 4-connected component of
+/// roof-level columns containing their column is cut. That
+/// component is the roof they are under, nothing more.
+fn derive_roof_cuts(
+    map: &ChunkMap,
+    min_game_z: i32,
+    snapshot: &proto::SnapshotT,
+    entities: &[FakeEntity],
+    defs: Option<&proto::TileDefsT>,
+) -> (std::collections::HashSet<[i32; 2]>, Option<i32>) {
+    use std::collections::{HashSet, VecDeque};
+    let Some(player) = entities
+        .iter()
+        .find(|e| e.sprite_id == "player_male" || e.sprite_id == "player_female")
+    else {
+        return (HashSet::new(), None);
+    };
+    let player_pos = player.pos;
+    let pz = player_pos[2];
+    let outside_present = snapshot
+        .blocks
+        .as_ref()
+        .map(|bs| bs.iter().any(|b| b.outside.is_some()))
+        .unwrap_or(false);
+    if outside_present {
+        let grid = lighting::proto_adapter::grid_from_snapshot(snapshot);
+        let seen = match defs {
+            Some(defs) => los_seen_interior(snapshot, defs, &grid, player_pos),
+            None => HashSet::new(),
+        };
+        return (
+            crate::cutaway::roof_cut_columns(&grid, player_pos, &seen),
+            Some(pz),
+        );
+    }
+    // Fail-closed fallback: the connected roof-level component
+    // over the player's own column, if they stand under one.
+    let scale = WorldScale::default();
+    let per = scale.blocks_per_z_level as i32;
+    let base = (pz + 1 - min_game_z) * per;
+    let mut roofed: HashSet<[i32; 2]> = HashSet::new();
+    for chunk in map.chunks.values() {
+        for y in 0..chunk.grid.size[1] as i32 {
+            for x in 0..chunk.grid.size[0] as i32 {
+                let occupied = (base..base + per).any(|bz| !chunk.grid.get(x, y, bz).is_air());
+                if occupied {
+                    roofed.insert([
+                        chunk.coord[0] * mesher::chunk::CHUNK_W as i32 + x,
+                        chunk.coord[1] * mesher::chunk::CHUNK_H as i32 + y,
+                    ]);
+                }
+            }
+        }
+    }
+    let start = [player_pos[0], player_pos[1]];
+    if !roofed.contains(&start) {
+        return (HashSet::new(), Some(pz));
+    }
+    let mut comp = HashSet::new();
+    let mut queue = VecDeque::from([start]);
+    comp.insert(start);
+    while let Some(xy) = queue.pop_front() {
+        for d in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
+            let n = [xy[0] + d[0], xy[1] + d[1]];
+            if roofed.contains(&n) && comp.insert(n) {
+                queue.push_back(n);
+            }
+        }
+    }
+    (comp, Some(pz))
+}
+
+/// One def's sight transparency, by the game's own rule
+/// (mapdata `set_flag`, mirrored from the sim's visibility):
+/// transparent iff its flags carry TRANSPARENT or
+/// TRANSLUCENT. Id 0 is "no layer" and transparent; an
+/// unknown def or one without flag data is opaque (fail
+/// closed).
+fn def_transparent(defs: &proto::TileDefsT, id: u32) -> bool {
+    if id == 0 {
+        return true;
+    }
+    match defs
+        .defs
+        .as_ref()
+        .and_then(|v| v.iter().find(|d| d.id == id))
+    {
+        Some(d) => d
+            .flags
+            .as_ref()
+            .map(|f| f.iter().any(|x| x == "TRANSPARENT" || x == "TRANSLUCENT"))
+            .unwrap_or(false),
+        None => false,
+    }
+}
+
+/// The sight set for the conditional cutaway (option A):
+/// every enclosed tile at the player's z that a straight
+/// line from the player's tile reaches without crossing an
+/// opaque tile — i.e. the player can see that tile, through
+/// windows, open doors, or missing wall sections. Per-tile
+/// transparency is terrain && furniture by
+/// [`def_transparent`], read from the snapshot's own blocks
+/// at the player's z; a tile the snapshot does not cover is
+/// opaque (fail closed).
+fn los_seen_interior(
+    snapshot: &proto::SnapshotT,
+    defs: &proto::TileDefsT,
+    grid: &lighting::LightGrid,
+    player: [i32; 3],
+) -> std::collections::HashSet<[i32; 2]> {
+    use std::collections::{HashMap, HashSet};
+    let pz = player[2];
+    let mut transparency: HashMap<[i32; 2], bool> = HashMap::new();
+    if let Some(blocks) = snapshot.blocks.as_ref() {
+        for b in blocks.iter() {
+            let Some(origin) = b.origin.as_ref() else {
+                continue;
+            };
+            if origin.z != pz {
+                continue;
+            }
+            let (Some(terrain), Some(furniture)) = (b.terrain.as_ref(), b.furniture.as_ref())
+            else {
+                continue;
+            };
+            for y in 0..proto::samples::SUBMAP {
+                for x in 0..proto::samples::SUBMAP {
+                    let i = proto::samples::idx(x, y);
+                    let t = def_transparent(defs, terrain[i])
+                        && def_transparent(defs, furniture[i]);
+                    transparency.insert([origin.x + x as i32, origin.y + y as i32], t);
+                }
+            }
+        }
+    }
+    let from = [player[0], player[1]];
+    let mut seen = HashSet::new();
+    for (pos, t) in grid.iter_tiles() {
+        if pos[2] != pz || t.outside {
+            continue;
+        }
+        let xy = [pos[0], pos[1]];
+        if xy != from && los_clear(&transparency, from, xy) {
+            seen.insert(xy);
+        }
+    }
+    seen
+}
+
+/// Straight-line sight between tile centres (2D, one z):
+/// every tile the segment crosses strictly between `from`
+/// and `to` must be transparent in `transparency` (a missing
+/// tile is opaque). Grid DDA (Amanatides–Woo); when the
+/// segment passes exactly through a tile corner, BOTH side
+/// tiles count as crossed — a diagonal peek through a wall
+/// corner does not leak.
+fn los_clear(
+    transparency: &std::collections::HashMap<[i32; 2], bool>,
+    from: [i32; 2],
+    to: [i32; 2],
+) -> bool {
+    if from == to {
+        return true;
+    }
+    let transparent = |xy: [i32; 2]| transparency.get(&xy).copied().unwrap_or(false);
+    let dx = to[0] - from[0];
+    let dy = to[1] - from[1];
+    let step_x = dx.signum();
+    let step_y = dy.signum();
+    let t_delta_x = if dx != 0 {
+        1.0 / (dx as f64).abs()
+    } else {
+        f64::INFINITY
+    };
+    let t_delta_y = if dy != 0 {
+        1.0 / (dy as f64).abs()
+    } else {
+        f64::INFINITY
+    };
+    // Centres: the first boundary on each axis is half a tile
+    // along the segment.
+    let mut t_max_x = t_delta_x * 0.5;
+    let mut t_max_y = t_delta_y * 0.5;
+    let mut cur = from;
+    loop {
+        if t_max_x.is_finite() && (t_max_x - t_max_y).abs() < 1e-9 {
+            // Corner crossing: both side tiles are crossed.
+            for tile in [
+                [cur[0] + step_x, cur[1]],
+                [cur[0], cur[1] + step_y],
+            ] {
+                if tile != to && !transparent(tile) {
+                    return false;
+                }
+            }
+            cur = [cur[0] + step_x, cur[1] + step_y];
+            t_max_x += t_delta_x;
+            t_max_y += t_delta_y;
+        } else if t_max_x < t_max_y {
+            cur = [cur[0] + step_x, cur[1]];
+            t_max_x += t_delta_x;
+        } else {
+            cur = [cur[0], cur[1] + step_y];
+            t_max_y += t_delta_y;
+        }
+        if cur == to {
+            return true;
+        }
+        if !transparent(cur) {
+            return false;
+        }
+    }
+}
+
 /// A built wire world: the block map derived from a
 /// `TileDefs` + `Snapshot` pair (at the frame path's default
 /// world scale — every scene source in the frame loop is), and
@@ -147,6 +382,26 @@ pub struct WireScene {
     /// billboard pass, exactly like an enemy. Empty when the
     /// snapshot carried no entities.
     pub entities: Vec<FakeEntity>,
+    /// The conditional cutaway for this world (Joey's rule,
+    /// 2026-11-30, D1–D5 all A): the tile columns whose roof —
+    /// the level directly above the player's z — is cut
+    /// because the player is inside that building or can
+    /// currently see inside it
+    /// ([`crate::cutaway::roof_cut_columns`]). Derived from
+    /// the snapshot in [`WireScene::from_map`] — the one
+    /// constructor every wire scene takes — so every frame
+    /// path (live, raster, RT, lit or unlit, props or not)
+    /// applies the same set through
+    /// [`WireScene::filtered_wire_map`] and no path can forget
+    /// it. Recomputed per scene build, i.e. per applied flush
+    /// in a live session, so the roofs follow the player
+    /// crossing a threshold with no extra plumbing.
+    pub roof_cuts: std::collections::HashSet<[i32; 2]>,
+    /// The player z [`WireScene::roof_cuts`] was derived at
+    /// (the roof level cut is `roof_cut_player_z + 1`).
+    /// `None` when the snapshot carried no player entity —
+    /// then no conditional cut applies.
+    pub roof_cut_player_z: Option<i32>,
     /// Voxel tree models for this world, derived from the
     /// same snapshot by [`tree_scene_for_wire`] when the
     /// caller has the voxelizer model table: one placement
@@ -210,6 +465,20 @@ impl WireScene {
     ) -> Self {
         let map = build_snapshot_world(defs, snapshot, WorldScale::default(), block_for);
         let mut scene = Self::from_map(map, snapshot);
+        // The conditional cutaway's sight set needs the defs
+        // (transparency flags), which from_map does not take:
+        // recompute the derivation with them. from_map-only
+        // scenes (test stubs in the bin) keep the
+        // membership/fallback derivation.
+        let (cuts, cut_pz) = derive_roof_cuts(
+            &scene.map,
+            scene.min_game_z,
+            snapshot,
+            &scene.entities,
+            Some(defs),
+        );
+        scene.roof_cuts = cuts;
+        scene.roof_cut_player_z = cut_pz;
         scene.material_ids = Some(material_ids_for(defs, snapshot));
         scene.vehicles = vehicle_scene_for_wire(defs, snapshot);
         // Seated-player lift (Lane V, Joey's call 2026-11-30):
@@ -256,6 +525,9 @@ impl WireScene {
                     .unwrap_or(0)
             })
             .unwrap_or(0);
+        let entities = billboard_entities(snapshot);
+        let (roof_cuts, roof_cut_player_z) =
+            derive_roof_cuts(&map, min_game_z, snapshot, &entities, None);
         Self {
             map: Arc::new(map),
             min_game_z,
@@ -263,9 +535,33 @@ impl WireScene {
             environment: None,
             lighting: None,
             material_ids: None,
-            entities: billboard_entities(snapshot),
+            entities,
+            roof_cuts,
+            roof_cut_player_z,
             trees: None,
             vehicles: None,
+        }
+    }
+
+    /// This scene's world under a cutaway level selection:
+    /// the shared level filter plus the conditional cutaway
+    /// (the scene's [`WireScene::roof_cuts`] cleared at the
+    /// roof level). Both renderers' wire paths build from
+    /// this one map, so they cannot disagree about which
+    /// roofs are cut (the gate 2c.6 parity shape). A level
+    /// selection that excludes the roof level — an explicit
+    /// capture cutaway at the player's own z — keeps its
+    /// global meaning untouched (D5=A).
+    pub fn filtered_wire_map(&self, visible_levels: &[i32]) -> ChunkMap {
+        match self.roof_cut_player_z {
+            Some(pz) => crate::world::filtered_map_with_roof_cuts(
+                &self.map,
+                self.min_game_z,
+                visible_levels,
+                &self.roof_cuts,
+                pz + 1,
+            ),
+            None => crate::world::filtered_map(&self.map, self.min_game_z, visible_levels),
         }
     }
 
@@ -354,6 +650,67 @@ impl WireScene {
     }
 }
 
+/// The longest `looks_like` chain [`resolve_modelled_sid`]
+/// follows. The longest chain in the game data is 2
+/// (f_warehouse_shelf -> f_utility_shelf -> f_rack); the cap
+/// plus the visited set make a cyclic or pathological chain
+/// terminate instead of looping.
+const LOOKS_LIKE_MAX_DEPTH: usize = 8;
+
+/// string id -> `looks_like` string id, over ALL defs (any
+/// kind): a furniture def's art donor can be a terrain def
+/// (f_atm -> t_atm, f_bike_rack -> t_metal_railing), so the
+/// map is deliberately not kind-filtered. Defs with no
+/// string id or no looks_like are absent.
+fn looks_like_map(defs: &proto::TileDefsT) -> std::collections::HashMap<String, String> {
+    defs.defs
+        .as_ref()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|d| match (&d.string_id, &d.looks_like) {
+            (Some(s), Some(l)) if !l.is_empty() => Some((s.clone(), l.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The string id whose table model `start` seats with: its
+/// own entry when that entry carries a model, else the first
+/// entry along its `looks_like` chain that carries one —
+/// the game's own display rule (a def with no art of its own
+/// is drawn with its looks_like donor's art), which the
+/// voxelizer export does not follow, leaving looks_like-only
+/// defs (fg_ref -1) with no material entry at all. A def
+/// whose own entry carries a model is NEVER overridden by
+/// its chain. `None` when the chain ends, cycles, or exceeds
+/// [`LOOKS_LIKE_MAX_DEPTH`] without reaching a modelled
+/// entry. Shared by both wire seaters (fix plan 2026-12-01,
+/// D1=B).
+fn resolve_modelled_sid(
+    table: &crate::materials::MaterialTable,
+    start: &str,
+    looks: &std::collections::HashMap<String, String>,
+) -> Option<String> {
+    if table.get(start).is_some_and(|m| m.model.is_some()) {
+        return Some(start.to_string());
+    }
+    let mut visited: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    visited.insert(start);
+    let mut cur = start;
+    for _ in 0..LOOKS_LIKE_MAX_DEPTH {
+        let next = looks.get(cur)?;
+        if !visited.insert(next.as_str()) {
+            return None; // cycle (incl. the self-looks_like shape)
+        }
+        if table.get(next).is_some_and(|m| m.model.is_some()) {
+            return Some(next.clone());
+        }
+        cur = next;
+    }
+    None
+}
+
 /// Derive the furniture prop scene for a wire world from its
 /// snapshot (Lane G): every non-zero furniture cell of every
 /// `SubmapBlock` becomes a placement at its world tile
@@ -362,15 +719,20 @@ impl WireScene {
 /// STRING id resolves the model in the one real voxelizer
 /// table (`table`, 351 furniture models) — the Lane F
 /// derivation, shared now by the live path instead of being
-/// re-implemented per gate.
+/// re-implemented per gate. A def whose own id has no model
+/// in the table falls back through its `looks_like` chain
+/// ([`resolve_modelled_sid`]); the modelled map is keyed by
+/// the RESOLVED id, so an alias def and its donor share one
+/// model entry while placements stay per-cell.
 ///
 /// PropScene model ids are scene-local: the modelled defs'
 /// string ids are sorted and numbered from 1, and placements
-/// carry those ids. Furniture with no model in the table is
-/// NOT placed (it stays coarse-suppressed per the 9.0
-/// contract's other half — no fabricated geometry; it is
-/// also not stamped as a coarse cube). Returns `None` when
-/// no placement resolves to a model.
+/// carry those ids. Furniture with no model in the table —
+/// directly or through its chain — is NOT placed (it stays
+/// coarse-suppressed per the 9.0 contract's other half — no
+/// fabricated geometry; it is also not stamped as a coarse
+/// cube). Returns `None` when no placement resolves to a
+/// model.
 pub fn prop_scene_for_wire(
     defs: &proto::TileDefsT,
     snapshot: &proto::SnapshotT,
@@ -392,9 +754,13 @@ pub fn prop_scene_for_wire(
         .map(|b| b.origin.as_ref().map(|o| o.z).unwrap_or(0))
         .min()
         .unwrap_or(0);
-    // Modelled furniture defs present in the snapshot:
-    // string id -> model (BTreeMap = sorted = deterministic
-    // synthetic ids).
+    let looks = looks_like_map(defs);
+    // Per-def resolution cache: own sid -> resolved sid.
+    let mut resolved_cache: std::collections::HashMap<String, Option<String>> =
+        std::collections::HashMap::new();
+    // Modelled furniture defs present in the snapshot, keyed
+    // by RESOLVED string id -> model (BTreeMap = sorted =
+    // deterministic synthetic ids).
     let mut modelled: BTreeMap<String, crate::materials::PropModelData> = BTreeMap::new();
     let mut cells: Vec<(i32, i32, u32, String)> = Vec::new();
     for block in blocks {
@@ -417,17 +783,23 @@ pub fn prop_scene_for_wire(
             let Some(sid) = strings.get(&f) else {
                 continue;
             };
-            let Some(model) = table.get(sid).and_then(|m| m.model.as_ref()) else {
+            let resolved = resolved_cache
+                .entry(sid.clone())
+                .or_insert_with(|| resolve_modelled_sid(table, sid, &looks));
+            let Some(resolved) = resolved else {
+                continue;
+            };
+            let Some(model) = table.get(resolved).and_then(|m| m.model.as_ref()) else {
                 continue;
             };
             modelled
-                .entry(sid.clone())
+                .entry(resolved.clone())
                 .or_insert_with(|| model.clone());
             cells.push((
                 ox + (i % 12) as i32,
                 oy + (i / 12) as i32,
                 (oz - min_z) as u32,
-                sid.clone(),
+                resolved.clone(),
             ));
         }
     }
@@ -462,11 +834,18 @@ pub fn prop_scene_for_wire(
 /// `TREE` flag and whose voxelizer material records a
 /// `Standing` model becomes a placement at its world tile
 /// (same coordinate derivation as [`prop_scene_for_wire`]).
-/// Model ids are scene-local (sorted string ids numbered
-/// from 1), exactly as in the furniture derivation. A tree
-/// def with no Standing model in the table is NOT placed —
-/// its coarse column stays; nothing is fabricated. Returns
-/// `None` when no placement resolves to a model.
+/// A def whose own entry carries no model resolves through
+/// its `looks_like` chain ([`resolve_modelled_sid`], shared
+/// with the furniture seater); the `Standing`-kind check
+/// applies to the RESOLVED entry, and a def whose own entry
+/// carries a model — of any kind — is never overridden by
+/// its chain. Model ids are scene-local (sorted string ids
+/// numbered from 1), exactly as in the furniture derivation,
+/// and keyed by the resolved id. A tree def with no Standing
+/// model in the table — directly or through its chain — is
+/// NOT placed — its coarse column stays; nothing is
+/// fabricated. Returns `None` when no placement resolves to
+/// a model.
 pub fn tree_scene_for_wire(
     defs: &proto::TileDefsT,
     snapshot: &proto::SnapshotT,
@@ -496,6 +875,10 @@ pub fn tree_scene_for_wire(
         .map(|b| b.origin.as_ref().map(|o| o.z).unwrap_or(0))
         .min()
         .unwrap_or(0);
+    let looks = looks_like_map(defs);
+    // Per-def resolution cache: own sid -> resolved sid.
+    let mut resolved_cache: std::collections::HashMap<String, Option<String>> =
+        std::collections::HashMap::new();
     let mut modelled: BTreeMap<String, crate::materials::PropModelData> = BTreeMap::new();
     let mut cells: Vec<(i32, i32, u32, String)> = Vec::new();
     for block in blocks {
@@ -518,17 +901,25 @@ pub fn tree_scene_for_wire(
             let Some(sid) = tree_strings.get(&t) else {
                 continue;
             };
-            let Some(mat) = table.get(sid) else { continue };
+            let resolved = resolved_cache
+                .entry(sid.clone())
+                .or_insert_with(|| resolve_modelled_sid(table, sid, &looks));
+            let Some(resolved) = resolved else {
+                continue;
+            };
+            let Some(mat) = table.get(resolved) else { continue };
             if mat.model_kind != crate::materials::ModelKind::Standing {
                 continue;
             }
             let Some(model) = &mat.model else { continue };
-            modelled.entry(sid.clone()).or_insert_with(|| model.clone());
+            modelled
+                .entry(resolved.clone())
+                .or_insert_with(|| model.clone());
             cells.push((
                 ox + (i % 12) as i32,
                 oy + (i / 12) as i32,
                 (oz - min_z) as u32,
-                sid.clone(),
+                resolved.clone(),
             ));
         }
     }

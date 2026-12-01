@@ -678,10 +678,27 @@ pub fn build_texture_spec_all(
     ))
 }
 
+/// The maximum number of prop colours the shared palette
+/// region of a scene texture array holds (fix/texture-layers,
+/// 2026-11-30): a 64x64 palette. Colours past the capacity get
+/// no palette entry and shade through their stamped block's
+/// flat colour — the same RGB byte-exactly, so the cap costs
+/// nothing visually; it exists so the palette's layer cost is
+/// bounded by a constant (`ceil(CAPACITY / (tile*tile))`
+/// layers, 4 at the pack's 32px tile size) no matter how many
+/// distinct colours a scene's props use.
+pub const PALETTE_CAPACITY: usize = 4096;
+
 /// Phase 9 (9.3): the scene-wide set of distinct prop-model
 /// palette colours, each of which gets a **synthetic material**
-/// — a solid-colour texture layer appended to the scene
-/// texture array by [`extend_texture_spec_with_props`].
+/// — one texel of the shared palette region appended to the
+/// scene texture array by [`extend_texture_spec_with_props`]
+/// (fix/texture-layers, 2026-11-30: the original scheme gave
+/// every colour its own solid layer, which blew past every
+/// GPU texture-array limit at city scale — 1,924 colours =
+/// 1,924 layers; the palette packs the same colours into at
+/// most [`PALETTE_CAPACITY`] texels of a few layers, addressed
+/// by the packed word of `mesher::mesh::PALETTE_LAYER_BIT`).
 ///
 /// Order is deterministic and meaningful: colours are stored
 /// in FIRST-APPEARANCE order across the models the set was
@@ -691,7 +708,9 @@ pub fn build_texture_spec_all(
 /// `base_id + 1 + i` for whatever `base_id` the caller picks —
 /// the caller must pick a `base_id` above every real
 /// block/material id in the scene, so synthetic ids never
-/// collide with atlas materials.
+/// collide with atlas materials. The colour's palette slot is
+/// its index `i` (slots at or past [`PALETTE_CAPACITY`] have
+/// no palette entry — see the capacity doc).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PropColorSet {
     colors: Vec<[u8; 3]>,
@@ -759,84 +778,121 @@ impl PropColorSet {
         self.index_of(rgb).map(|i| base_id + 1 + i as u32)
     }
 
-    /// The texture-array layer [`extend_texture_spec_with_props`]
-    /// assigned to `rgb`, given `first_layer` — the value of
-    /// `spec.layers.len()` immediately before that extend call
-    /// (colour `i` lands at layer `first_layer + i`).
-    pub fn layer_of(&self, first_layer: u32, rgb: [u8; 3]) -> Option<u32> {
-        self.index_of(rgb).map(|i| first_layer + i as u32)
+    /// The packed palette word
+    /// (`mesher::mesh::encode_palette_layer`) addressing
+    /// `rgb`'s palette texel, given `first_layer` — the value
+    /// of `spec.layers.len()` immediately before
+    /// [`extend_texture_spec_with_props`] appended the palette
+    /// (colour `i` takes slot `i`). `None` when the set does
+    /// not contain the colour, or when its slot is at/past
+    /// [`PALETTE_CAPACITY`] (no palette entry; the colour
+    /// shades flat, byte-identically).
+    pub fn palette_word(&self, first_layer: u32, rgb: [u8; 3]) -> Option<u32> {
+        let i = self.index_of(rgb)?;
+        if i >= PALETTE_CAPACITY {
+            return None;
+        }
+        Some(mesher::mesh::encode_palette_layer(first_layer, i as u32))
     }
 }
 
-/// Phase 9 (9.3): append one solid-colour layer per colour in
-/// `colors` to `spec`, and map each colour's synthetic
-/// material id (`base_id + 1 + i`, see [`PropColorSet`]) to
-/// `[layer, layer, layer, 1]` in `spec.material_layers`
-/// (growing it as needed). Returns the number of layers
-/// appended (== `colors.len()`); assign it to
-/// `TextureStats::prop_colors` if you keep stats.
+/// Pack a colour set's palette region: one texture-array
+/// layer per `tile_size * tile_size` colours (row-major
+/// texels, colour `i` at texel `i % (tile*tile)` of layer
+/// `i / (tile*tile)`), at most [`PALETTE_CAPACITY`] colours.
+/// Unused texels of the last layer stay `(0, 0, 0, 0)` — they
+/// are never addressed by a palette word.
+fn palette_layers(colors: &PropColorSet, tile_size: u32) -> Vec<Vec<u8>> {
+    let texels = (tile_size as usize) * (tile_size as usize);
+    let n = colors.len().min(PALETTE_CAPACITY);
+    let mut layers = vec![vec![0u8; texels * 4]; n.div_ceil(texels)];
+    for (i, rgb) in colors.colors().iter().take(n).enumerate() {
+        let px = (i % texels) * 4;
+        layers[i / texels][px..px + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+    }
+    layers
+}
+
+/// Phase 9 (9.3): append `colors`' shared palette region to
+/// `spec` (see [`palette_layers`]: at most
+/// `ceil(PALETTE_CAPACITY / (tile*tile))` layers — 4 at 32px
+/// tiles — no matter how many colours the set holds), and map
+/// each in-capacity colour's synthetic material id
+/// (`base_id + 1 + i`, see [`PropColorSet`]) to
+/// `[word, word, word, 1]` in `spec.material_layers`, `word`
+/// being the colour's packed palette word
+/// (`PropColorSet::palette_word`). `material_layers` grows to
+/// cover every synthetic id; colours past the capacity keep
+/// the all-zero (flat) entry. Returns the number of colours
+/// given a palette entry (`min(colors.len(), PALETTE_CAPACITY)`);
+/// assign it to `TextureStats::prop_colors` if you keep stats.
 ///
-/// Plan 9.0 calls these "1x1 solid-colour images": the texture
-/// array's uniform layer size forces each appended layer to be
-/// a full `tile_size` x `tile_size` RGBA buffer, but every
-/// pixel is the same `(r, g, b, 255)`, so the layer IS a 1x1
-/// solid colour semantically — mip/LOD behaviour is trivial
-/// (every mip level is the same colour).
+/// History: plan 9.0's original scheme appended one full
+/// solid-colour layer per colour ("1x1 solid-colour images"
+/// at the array's uniform layer size). That is semantically
+/// identical to one palette texel per colour — both shaders
+/// sampled a constant — but its layer cost grew with the
+/// colour count and exceeded every GPU texture-array limit
+/// at city scale (fix/texture-layers, 2026-11-30). The
+/// palette word's `textureLoad` at mip level 0 returns the
+/// same constant, byte-exactly, at bounded cost.
 pub fn extend_texture_spec_with_props(
     spec: &mut TextureSpec,
     colors: &PropColorSet,
     base_id: u32,
 ) -> usize {
     let first_layer = spec.layers.len() as u32;
-    let layer_bytes = (spec.tile_size as usize) * (spec.tile_size as usize) * 4;
-    for (i, &rgb) in colors.colors().iter().enumerate() {
-        let mut bytes = vec![0u8; layer_bytes];
-        for px in bytes.chunks_exact_mut(4) {
-            px.copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+    spec.layers.extend(palette_layers(colors, spec.tile_size));
+    let packed = colors.len().min(PALETTE_CAPACITY);
+    if !colors.is_empty() {
+        let max_id = base_id as usize + colors.len();
+        if max_id >= spec.material_layers.len() {
+            spec.material_layers.resize(max_id + 1, [0, 0, 0, 0]);
         }
-        spec.layers.push(bytes);
-        let layer = first_layer + i as u32;
+    }
+    for (i, &rgb) in colors.colors().iter().take(packed).enumerate() {
+        let word = colors
+            .palette_word(first_layer, rgb)
+            .expect("in-capacity colour has a palette word");
         let id = base_id as usize + 1 + i;
-        if id >= spec.material_layers.len() {
-            spec.material_layers.resize(id + 1, [0, 0, 0, 0]);
-        }
-        spec.material_layers[id] = [layer, layer, layer, 1];
+        spec.material_layers[id] = [word, word, word, 1];
+        // Brick-face (D1-A/D2-A): a synthetic prop colour is a
+        // constant on both axes, so its side split is the same
+        // palette word twice.
         if id >= spec.material_side_split.len() {
             spec.material_side_split.resize(id + 1, [0, 0]);
         }
-        spec.material_side_split[id] = [layer, layer];
+        spec.material_side_split[id] = [word, word];
     }
-    colors.len()
+    packed
 }
 
 /// Phase 9 slice 2: a prop-only `TextureSpec` for a scene with
 /// NO voxelizer textures dir — the spec carries exactly the
-/// synthetic solid layers of `colors` (one solid
-/// `tile_size`×`tile_size` layer per colour, `tile_size` 32),
-/// so a fine-props scene rendered without atlas textures still
-/// samples its stamped cells' real palette colours through
-/// the raster texture array. `material_layers` is sized to
-/// the max synthetic id (`base_id + colors.len()`; entry
-/// `base_id + 1 + i` is `[i, i, i, 1]`, layer `i` being colour
-/// `i`'s solid layer — so `PropColorSet::layer_of(0, rgb)`
-/// matches what `snapshot_world::prop_block_for` stamps when
-/// the caller passes `first_layer = 0`). Macro fields are
-/// empty/0. An empty colour set yields a single dummy white
-/// layer (a `TextureSpec` must carry at least one layer) and
-/// no synthetic entries.
+/// shared palette region of `colors` (texel-packed,
+/// `tile_size` 32; see [`palette_layers`]), so a fine-props
+/// scene rendered without atlas textures still samples its
+/// stamped cells' real palette colours through the raster
+/// texture array. `material_layers` is sized to the max
+/// synthetic id (`base_id + colors.len()`; entry
+/// `base_id + 1 + i` is `[word, word, word, 1]` with `word`
+/// the colour's palette word at `first_layer = 0` — so
+/// `PropColorSet::palette_word(0, rgb)` matches what
+/// `snapshot_world::prop_block_for` stamps when the caller
+/// passes `first_layer = 0`). Macro fields are empty/0. An
+/// empty colour set yields a single dummy white layer (a
+/// `TextureSpec` must carry at least one layer) and no
+/// synthetic entries.
 pub fn prop_only_spec(colors: &PropColorSet, base_id: u32) -> TextureSpec {
     let tile_size = 32u32;
     let layer_bytes = (tile_size as usize) * (tile_size as usize) * 4;
-    let mut layers: Vec<Vec<u8>> = Vec::new();
+    let mut layers: Vec<Vec<u8>> = palette_layers(colors, tile_size);
     let max_id = base_id as usize + colors.len();
     let mut material_layers = vec![[0u32; 4]; max_id + 1];
     for (i, &rgb) in colors.colors().iter().enumerate() {
-        let mut bytes = vec![0u8; layer_bytes];
-        for px in bytes.chunks_exact_mut(4) {
-            px.copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+        if let Some(word) = colors.palette_word(0, rgb) {
+            material_layers[base_id as usize + 1 + i] = [word, word, word, 1];
         }
-        layers.push(bytes);
-        material_layers[base_id as usize + 1 + i] = [i as u32, i as u32, i as u32, 1];
     }
     if layers.is_empty() {
         layers.push(vec![255u8; layer_bytes]);
