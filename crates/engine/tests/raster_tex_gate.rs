@@ -134,10 +134,28 @@ fn gate_2f_4_unstamped_meshes_are_all_flat() {
 
 // ------------------------------------------------------- 2f.2 + 2f.4 (GPU)
 fn capture_args(textures: Option<PathBuf>, out: &Path) -> CaptureArgs {
+    // D3-A (2026-12-01): a textured capture seats the
+    // snapshot's fixture prop scene by default now, which
+    // changes geometry by design. This gate's subject is
+    // the texture pass itself ("textures shade, they must
+    // not change geometry"), so the textured capture opts
+    // out explicitly through `CaptureArgs::props` — an
+    // explicit (here empty) prop scene has always won
+    // over the fixture default. One of the named gate
+    // paths where the no-props render survives.
+    let props = if textures.is_some() {
+        Some(engine::frame::PropScene {
+            models: Vec::new(),
+            placements: Vec::new(),
+        })
+    } else {
+        None
+    };
     CaptureArgs {
         snapshot: "stub-house".to_string(),
         renderer: RendererKind::Raster,
         textures,
+        props,
         camera_target: (6.0, 6.0),
         yaw_deg: 45.0,
         pitch_deg: 45.0,
@@ -243,7 +261,21 @@ fn gate_2f_2_and_2f_4_raster_textured_capture() {
             flat.distinct_colors, u.distinct_colors
         );
         assert!(u_score >= 0.99, "UltiCa silhouette IoU {u_score:.3} < 0.99");
-        assert_eq!(u.quads, flat.quads);
+        // Re-derived for brick-face P1 (2026-12-01): exact
+        // quad equality with the flat capture cannot hold
+        // for the real multitile table — per-face /
+        // per-mask layer splits subdivide merged faces
+        // (57 -> 84 quads here) without moving a single
+        // silhouette pixel (IoU 1.000 above, the actual
+        // geometry invariant). The bound still catches a
+        // geometry explosion (the D3-A props case was
+        // 7,300 quads before this gate opted out).
+        assert!(
+            u.quads >= flat.quads && u.quads < flat.quads * 4,
+            "UltiCa textured quads {} vs flat {}: splits may subdivide, not explode",
+            u.quads,
+            flat.quads
+        );
         assert!(
             u.distinct_colors > flat.distinct_colors,
             "UltiCa textures must enrich the raster capture"

@@ -1391,16 +1391,6 @@ fn prepare_raster_fine_v(
             world::build_fake_house(scale)
         }
     };
-    let mut spec_opt = match textures_dir {
-        Some(dir) => {
-            let table =
-                materials::MaterialTable::load_cached(dir).map_err(|e| format!("materials: {e}"))?;
-            let (spec, _tex_stats) =
-                textures::build_texture_spec(&table, dir, &crate::rt::fake_material_ids())?;
-            Some(spec)
-        }
-        None => None,
-    };
     let map = build_map(scale);
     let mut filtered = world::filtered_map(&map, world::HOUSE_MIN_GAME_Z, visible_levels);
     // Terrain models (trees, fences) join the prop scene
@@ -1413,6 +1403,28 @@ fn prepare_raster_fine_v(
             &extended
         }
         None => props,
+    };
+    // Spec parity with the plain route (D3-A follow-up):
+    // the fine route's spec is `textured_spec` — per-mask
+    // side splits (brick-face P1) plus the shore + blend
+    // assignments — where this route previously built the
+    // bare `build_texture_spec` (mask_splits=false, no
+    // assignments), so a textured fine capture lost the
+    // pond's dirt bank and the multitile mask splits the
+    // plain route carries. Assignments are computed over
+    // the post-extension map, as in the wire props arm.
+    // The vehicle materials ride along in the spec; the
+    // Stage-G except-stamp below is unchanged.
+    let mut shore_assignments: Vec<crate::shore::ShoreAssignment> = Vec::new();
+    let mut blend_assignments: Vec<crate::blend::BlendAssignment> = Vec::new();
+    let mut spec_opt = match textures_dir {
+        Some(dir) => {
+            let (spec, shore, blend, _veh_mats) = textured_spec(dir, &filtered, vehicles)?;
+            shore_assignments = shore;
+            blend_assignments = blend;
+            Some(spec)
+        }
+        None => None,
     };
     // Stage-G: vehicle fine models join the prop scene;
     // their covered tiles' coarse stamps are suppressed
@@ -1438,6 +1450,8 @@ fn prepare_raster_fine_v(
         // Coarse blocks only: stamped fine blocks already carry
         // their layers from `prop_block_for` at stamp time.
         stamp_tex_layers(&mut filtered, spec);
+        stamp_shore_tops(&mut filtered, spec, &shore_assignments);
+        stamp_blend_tops(&mut filtered, spec, &blend_assignments);
     }
     if let Some(v) = vehicles {
         stamp_vehicles_except(&mut filtered, v, &covered);
@@ -1866,16 +1880,6 @@ fn prepare_raster_lit_fine_v(
             world::build_fake_house(scale)
         }
     };
-    let mut spec_opt = match textures_dir {
-        Some(dir) => {
-            let table =
-                materials::MaterialTable::load_cached(dir).map_err(|e| format!("materials: {e}"))?;
-            let (spec, _tex_stats) =
-                textures::build_texture_spec(&table, dir, &crate::rt::fake_material_ids())?;
-            Some(spec)
-        }
-        None => None,
-    };
     let map = build_map(scale);
     let mut filtered = world::filtered_map(&map, world::HOUSE_MIN_GAME_Z, visible_levels);
     // Terrain models (trees, fences) join the prop scene
@@ -1888,6 +1892,28 @@ fn prepare_raster_lit_fine_v(
             &extended
         }
         None => props,
+    };
+    // Spec parity with the plain route (D3-A follow-up):
+    // the fine route's spec is `textured_spec` — per-mask
+    // side splits (brick-face P1) plus the shore + blend
+    // assignments — where this route previously built the
+    // bare `build_texture_spec` (mask_splits=false, no
+    // assignments), so a textured fine capture lost the
+    // pond's dirt bank and the multitile mask splits the
+    // plain route carries. Assignments are computed over
+    // the post-extension map, as in the wire props arm.
+    // The vehicle materials ride along in the spec; the
+    // Stage-G except-stamp below is unchanged.
+    let mut shore_assignments: Vec<crate::shore::ShoreAssignment> = Vec::new();
+    let mut blend_assignments: Vec<crate::blend::BlendAssignment> = Vec::new();
+    let mut spec_opt = match textures_dir {
+        Some(dir) => {
+            let (spec, shore, blend, _veh_mats) = textured_spec(dir, &filtered, vehicles)?;
+            shore_assignments = shore;
+            blend_assignments = blend;
+            Some(spec)
+        }
+        None => None,
     };
     // Stage-G: vehicle fine models join the prop scene;
     // their covered tiles' coarse stamps are suppressed
@@ -1911,6 +1937,8 @@ fn prepare_raster_lit_fine_v(
     let prep = prep_prop_spec(props, &mut spec_opt);
     if let Some(spec) = &spec_opt {
         stamp_tex_layers(&mut filtered, spec);
+        stamp_shore_tops(&mut filtered, spec, &shore_assignments);
+        stamp_blend_tops(&mut filtered, spec, &blend_assignments);
     }
     if let Some(v) = vehicles {
         stamp_vehicles_except(&mut filtered, v, &covered);
