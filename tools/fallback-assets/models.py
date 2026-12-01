@@ -5151,3 +5151,937 @@ BUILDERS.update({
     "f_clear": (8, build_clear),
     "f_no_item": (8, build_no_item),
 })
+
+
+# ---------------------------------------------------------------- batch 9
+# TERRAIN FLORA — the first terrain batch. Scope derived
+# from the entity table (entities.md), NOT from any external
+# list: the table's terrain section contains NO planted-crop
+# defs (t_planted_* etc. resolve in the base run and are not
+# fallback defs at all), so the terrain-flora family is what
+# the table actually holds: the t_region_* vegetation
+# placeholders (groundcover/soil textures, shrubs, trees),
+# the four treetops, the fungus colony, and the two alien /
+# grazed ground textures.
+#
+# The t_region_* rows are region-setting pseudo-defs whose
+# descriptions say so themselves ("This is a placeholder
+# surface/plant for whatever the local biome provides") —
+# like batch 8's f_region_*, they are flagged placeholder-
+# grade (PLACEHOLDER_IDS below; generate.py mirrors the
+# flag into the manifest). The treetops, fungus colony,
+# grazed grass and gelatinous groundcover are real defs
+# with concrete descriptions and are NOT flagged.
+#
+# Excluded from this family (they belong to later terrain
+# batches): t_fungus_wall_transformed and t_paper_brood
+# (walls), t_triffid_slope_up/down (ramps), the vitrified
+# set, and t_floor_brood_fake (an open-air void, no flora).
+
+import math as _math9
+
+_LEAF9 = [(52, 98, 40), (64, 114, 46), (44, 84, 34), (74, 126, 54)]
+_LEAF9_DARK = [(38, 78, 32), (46, 88, 36), (32, 66, 28), (54, 98, 42)]
+_LEAF9_YELLOW = [(74, 116, 40), (88, 128, 46), (62, 104, 36),
+                (98, 140, 56)]
+_NEEDLE9 = [(30, 68, 34), (38, 80, 40), (26, 58, 30), (46, 92, 46)]
+_BARK9 = [(96, 74, 52), (84, 64, 44), (106, 84, 58), (76, 58, 40)]
+_BARK9_GRAY = [(128, 120, 110), (110, 102, 94), (142, 134, 122),
+               (96, 90, 84)]
+_STEM9 = [(92, 72, 48), (80, 62, 40), (102, 82, 56)]
+_SOIL9 = [(88, 70, 46), (98, 78, 50), (78, 62, 40), (106, 86, 56)]
+
+
+def _blob9(b, cx, cy, cz, r, seed, tones, squash=0.72, erode=0.35):
+    """Noise-eroded ellipsoid blob of the given tones (the
+    batch-8 canopy blob, generalised to any palette)."""
+    rng = _random.Random(seed)
+    for dy in range(-r, r + 1):
+        for dz in range(-r, r + 1):
+            for dx in range(-r, r + 1):
+                d2 = dx * dx + dz * dz + (dy / squash) ** 2
+                if d2 > r * r:
+                    continue
+                if d2 > (r - 1) ** 2 and rng.random() < erode:
+                    continue  # ragged shell
+                b.set(cx + dx, cy + dy, cz + dz, rng.choice(tones))
+
+
+def _trunk9(b, cx, cz, h, seed, tones, r2_base=5, r2_mid=2,
+            r2_top=1):
+    """Tapered trunk standing on the y=0 floor: squared
+    radius steps base -> mid -> top over the height."""
+    rng = _random.Random(seed)
+    for y in range(1, h + 1):
+        t = y / max(1, h)
+        r2 = r2_base if t < 0.22 else (r2_mid if t < 0.72
+                                      else r2_top)
+        for (dx, dz) in _doff(r2):
+            b.set(cx + dx, y, cz + dz, rng.choice(tones))
+
+
+def _branch9(b, x, y, z, dx, dz, length, rise, tones, seed,
+             r2_0=2):
+    """A branch: steps outward (dx, dz) one voxel per step
+    (26-connected by construction), rising `rise` voxels
+    over `length` steps, cross-section shrinking from
+    r2_0 to a single-voxel tip."""
+    rng = _random.Random(seed)
+    px, py, pz = x, y, z
+    for i in range(length + 1):
+        t = i / max(1, length)
+        nx = x + round(dx * i)
+        nz = z + round(dz * i)
+        ny = y + round(rise * t)
+        r2 = r2_0 if t < 0.4 else (1 if t < 0.75 else 0)
+        for (ox, oz) in _doff(r2):
+            b.set(nx + ox, ny, nz + oz, rng.choice(tones))
+        px, py, pz = nx, ny, nz
+    return px, py, pz
+
+
+def _fruit_clusters(b, leaf_tones, fruit_tones, n, seed,
+                    hang=True):
+    """Stamp n small fruit/nut clusters on exposed foliage
+    surfaces: each cluster sits in empty cells directly
+    against leaf cells (on top of, beside, or hanging
+    below), so every fruit voxel touches the canopy."""
+    rng = _random.Random(seed)
+    leafset = set(leaf_tones)
+    dirs = [(0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1),
+            (0, 0, -1)] + ([(0, -1, 0)] if hang else [])
+    cand = []
+    for (x, y, z), c in list(b.cells.items()):
+        if c not in leafset:
+            continue
+        for (dx, dy, dz) in dirs:
+            p = (x + dx, y + dy, z + dz)
+            if p not in b.cells:
+                cand.append(p)
+    rng.shuffle(cand)
+    placed = 0
+    used = set()
+    for p in cand:
+        if placed >= n:
+            break
+        if p in used or p in b.cells:
+            continue
+        b.set(p[0], p[1], p[2], rng.choice(fruit_tones))
+        used.add(p)
+        placed += 1
+        # grow the cluster by 1-2 attached neighbours
+        for _ in range(rng.choice([0, 1, 1, 2])):
+            for (dx, dy, dz) in [(1, 0, 0), (0, 0, 1),
+                                 (-1, 0, 0), (0, 0, -1),
+                                 (0, -1, 0)]:
+                q = (p[0] + dx, p[1] + dy, p[2] + dz)
+                if q not in b.cells and q not in used:
+                    b.set(q[0], q[1], q[2],
+                          rng.choice(fruit_tones))
+                    used.add(q)
+                    break
+
+
+# --- texture rows -------------------------------------------------
+
+def tex_gelatinous_groundcover():
+    # "A ground surface of otherworldly gelatinous
+    # substrate: a smooth, slightly glossy pink expanse
+    # like hardened gelatin, semi-translucent at the edges
+    # with soft undulations and faint internal swirls."
+    # Low-contrast pink field; the swirls are a periodic
+    # band pattern warped by the tileable fbm, so the
+    # texture still wraps seamlessly.
+    base = (206, 128, 148)
+    p = _TPaint()
+
+    def fn(x, z):
+        n = _fbm(x, z, 9101)
+        c = _lerp3((226, 142, 162), (238, 168, 184),
+                   max(0.0, min(1.0, n * 1.5 - 0.2)))
+        s = 0.5 + 0.5 * _math9.sin(
+            2 * _math9.pi * (x + 2 * z) / 32.0 + 5.0 * n)
+        c = _lerp3(c, (246, 196, 208), 0.16 * s)
+        c = _lerp3(c, (216, 118, 142), 0.10 * (1.0 - s))
+        return c
+    p.fill(fn)
+    rng = _random.Random(9101)
+    for _ in range(46):  # sparse glossy glints
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.set(x, z, (250, 222, 228))
+    return p.rows(), base
+
+
+def tex_grass_grazed():
+    # "Grazed-down grass ground: extremely short green
+    # stubble poking from brown dirt, cropped nearly to
+    # the soil. Mostly bare earth with a sparse fuzz of
+    # tiny green shoots and a few trampled, muddy patches."
+    base = (104, 82, 50)
+    p = _field((122, 98, 64), (104, 82, 50), 9102,
+               speckle=(134, 110, 72), speckle_amt=0.3)
+    rng = _random.Random(9102)
+    for _ in range(5):  # trampled muddy patches
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.disc(x, z, rng.choice([2.2, 2.8, 3.4]), (92, 70, 42))
+        p.set(x, z, (84, 62, 38))
+    for _ in range(150):  # sparse stubble fuzz
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.set(x, z, rng.choice([(74, 116, 46), (84, 126, 52),
+                                (64, 102, 40)]))
+        if rng.random() < 0.3:
+            p.set(x + 1, z, (70, 110, 44))
+    return p.rows(), base
+
+
+def tex_region_grass():
+    # "A generic grass ground surface: a continuous turf
+    # of green grass blades over soil, even and
+    # unremarkable, with natural variation between fresh
+    # green and dry patches." PLACEHOLDER (region def).
+    base = (66, 84, 40)
+    p = _field((74, 118, 44), (96, 138, 58), 9103,
+               speckle=(150, 138, 80), speckle_amt=0.28)
+    rng = _random.Random(9103)
+    for _ in range(400):  # dense short blade strokes
+        x, z = rng.randrange(32), rng.randrange(32)
+        c = rng.choice([(62, 108, 38), (80, 128, 48),
+                        (56, 96, 34), (92, 142, 58)])
+        p.set(x, z, c)
+        if rng.random() < 0.45:
+            p.set(x, z - 1, c)
+    return p.rows(), base
+
+
+def tex_region_groundcover():
+    # "A generic groundcover surface: low green plants,
+    # leaf litter, and soil showing between them in an
+    # even natural mix." PLACEHOLDER (region def).
+    base = (72, 62, 38)
+    p = _field((70, 96, 44), (88, 80, 48), 9104,
+               speckle=(128, 100, 58), speckle_amt=0.35)
+    rng = _random.Random(9104)
+    for _ in range(120):  # low plant strokes
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.set(x, z, rng.choice([(56, 98, 38), (68, 110, 44),
+                                (48, 84, 32)]))
+    for _ in range(70):  # leaf litter flecks
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.set(x, z, rng.choice([(140, 104, 56), (120, 88, 48),
+                                (156, 122, 70)]))
+    return p.rows(), base
+
+
+def tex_region_groundcover_barren():
+    # "A barren groundcover surface where plant life has
+    # been trampled or cleared away: mostly bare packed
+    # earth and dead plant residue with only sparse,
+    # flattened remnants of vegetation." PLACEHOLDER.
+    base = (104, 84, 54)
+    p = _field((118, 96, 66), (100, 80, 52), 9105,
+               speckle=(130, 108, 74), speckle_amt=0.3)
+    rng = _random.Random(9105)
+    for _ in range(90):  # flattened dead residue: flat straw runs
+        x, z = rng.randrange(32), rng.randrange(32)
+        c = rng.choice([(168, 148, 96), (152, 130, 84),
+                        (178, 160, 108)])
+        dx, dz = rng.choice([(1, 0), (0, 1)])
+        for i in range(rng.randrange(2, 4)):
+            p.set(x + dx * i, z + dz * i, c)
+    for _ in range(36):  # sparse surviving green remnants
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.set(x, z, (76, 108, 46))
+    return p.rows(), base
+
+
+def tex_region_groundcover_forest():
+    # "A forest groundcover surface: leaf litter, ferns,
+    # moss, and low woodland plants over dark soil,
+    # dappled and uneven." PLACEHOLDER (region def).
+    base = (50, 42, 30)
+    p = _field((52, 44, 32), (68, 58, 40), 9106,
+               speckle=(120, 84, 44), speckle_amt=0.35)
+    rng = _random.Random(9106)
+    for _ in range(7):  # moss patches
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.disc(x, z, rng.choice([2.0, 2.6, 3.2]), (72, 106, 50))
+        p.set(x, z, (84, 120, 58))
+    for _ in range(110):  # litter flecks
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.set(x, z, rng.choice([(150, 100, 54), (132, 88, 46),
+                                (164, 118, 66), (110, 74, 40)]))
+    for _ in range(12):  # fern fronds: small green stars
+        x, z = rng.randrange(32), rng.randrange(32)
+        for (dx, dz) in ((0, 0), (1, 0), (-1, 0), (0, 1),
+                         (0, -1), (1, 1), (-1, -1)):
+            p.set(x + dx, z + dz, (58, 112, 44))
+        p.set(x, z, (76, 132, 54))
+    return p.rows(), base
+
+
+def tex_region_groundcover_swamp():
+    # "A swamp groundcover surface: muddy saturated soil
+    # with reeds, sedges, and standing shallow water
+    # between tufts of wetland plants." PLACEHOLDER.
+    base = (58, 50, 34)
+    p = _field((70, 60, 40), (54, 46, 32), 9107,
+               speckle=(82, 72, 48), speckle_amt=0.3)
+    rng = _random.Random(9107)
+    for _ in range(6):  # standing shallow water
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.disc(x, z, rng.choice([2.4, 3.0, 3.8]), (88, 122, 126))
+        p.set(x, z, (104, 140, 142))
+    for _ in range(16):  # reed / sedge tufts
+        x, z = rng.randrange(32), rng.randrange(32)
+        for (dx, dz) in ((0, 0), (1, 0), (0, 1), (-1, 0),
+                         (0, -1)):
+            p.set(x + dx, z + dz,
+                  rng.choice([(84, 122, 52), (96, 134, 60),
+                              (72, 108, 44)]))
+        p.set(x, z, (110, 148, 70))
+    return p.rows(), base
+
+
+def tex_region_groundcover_urban():
+    # "An urban groundcover surface: weeds and coarse
+    # grass pushing through cracked pavement edges, dirt,
+    # and gravel in a neglected city mix." PLACEHOLDER.
+    base = (102, 100, 94)
+    p = _field((118, 116, 110), (98, 96, 92), 9108,
+               speckle=(140, 136, 128), speckle_amt=0.35)
+    rng = _random.Random(9108)
+    cracks = []
+    for _ in range(4):  # jagged cracks: random walks
+        x, z = rng.randrange(32), rng.randrange(32)
+        for _ in range(rng.randrange(10, 18)):
+            p.set(x, z, (58, 56, 54))
+            cracks.append((x, z))
+            x += rng.choice([-1, 0, 1, 1])
+            z += rng.choice([-1, 0, 1])
+    for _ in range(90):  # gravel speckle
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.set(x, z, rng.choice([(150, 146, 138), (86, 84, 80),
+                                (128, 122, 112)]))
+    for (x, z) in cracks:  # weeds push through the cracks
+        if rng.random() < 0.55:
+            p.set(x + rng.choice([-1, 0, 1]),
+                  z + rng.choice([-1, 0, 1]),
+                  rng.choice([(70, 112, 42), (84, 126, 50),
+                              (60, 98, 36)]))
+    for _ in range(50):  # coarse grass at the edges of things
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.set(x, z, (74, 116, 44))
+    return p.rows(), base
+
+
+def tex_region_soil():
+    # "A soil surface kept clear of plants for planting:
+    # bare tilled earth, brown and loose, clean planting
+    # ground." PLACEHOLDER (region def). The read is the
+    # tillage itself: furrow rows (period 8, tileable)
+    # with loose clods on the ridges.
+    base = (96, 72, 44)
+    p = _TPaint()
+
+    def fn(x, z):
+        n = _fbm(x, z, 9109)
+        ph = z % 8
+        if ph in (0, 1):      # furrow bottom, shadowed
+            c = (86, 62, 38)
+        elif ph in (3, 4, 5):  # ridge top, loose and light
+            c = (128, 98, 62)
+        else:                  # furrow shoulder
+            c = (108, 80, 50)
+        return _lerp3(c, _shade3(c, 1.18), n * 0.55)
+    p.fill(fn)
+    rng = _random.Random(9109)
+    for _ in range(120):  # loose clods, mostly on the ridges
+        x, z = rng.randrange(32), rng.randrange(32)
+        if z % 8 in (3, 4, 5) or rng.random() < 0.25:
+            p.set(x, z, rng.choice([(140, 108, 68),
+                                    (116, 86, 52),
+                                    (96, 70, 42)]))
+    return p.rows(), base
+
+
+# --- model rows: shrubs -------------------------------------------
+
+def _shrub9(b, seed, height, spread, leaf_tones, erode=0.35,
+            squash=0.78, lean=(0, 0), stems=6, blob_r=None,
+            floor_tones=None):
+    """A woody shrub: thin leaning stems rise from a
+    ground disc and carry a mass of leaf blobs at their
+    tops plus one central crown blob. Every blob overlaps
+    a stem top or the crown, keeping one component."""
+    rng = _random.Random(seed)
+    _region_floor(b, floor_tones or _SOIL9, seed + 5000)
+    cx, cz = 16, 16
+    r = blob_r or max(4, spread // 2)
+    tops = []
+    for _ in range(stems):
+        ang = rng.uniform(0, 6.283)
+        rr = rng.uniform(0, spread * 0.38)
+        sx = cx + round(rr * _math9.cos(ang))
+        sz = cz + round(rr * _math9.sin(ang))
+        sh = int(height * rng.uniform(0.55, 0.78))
+        lx = lean[0] + round(rng.uniform(-spread * 0.3,
+                                         spread * 0.3))
+        lz = lean[1] + round(rng.uniform(-spread * 0.3,
+                                         spread * 0.3))
+        lx = max(-sh, min(sh, lx))
+        lz = max(-sh, min(sh, lz))
+        _lean_col(b, sx, sz, 1, sh, lx, lz, 0,
+                  lambda y: rng.choice(_STEM9))
+        tops.append((sx + lx, sh, sz + lz))
+    for (tx, ty, tz) in tops:
+        _blob9(b, tx, ty + r // 2, tz, max(3, r - 1), seed + tx,
+               leaf_tones, squash=squash, erode=erode)
+    _blob9(b, cx + lean[0], height, cz + lean[1], r, seed + 99,
+           leaf_tones, squash=squash, erode=erode)
+    return b
+
+
+def build_region_shrub():
+    # "A generic shrub: a waist-high woody bush with many
+    # thin branching stems and a full mass of green
+    # leaves, rounded and unremarkable." PLACEHOLDER.
+    b = Builder(24)
+    _shrub9(b, 9201, 14, 11, _LEAF9)
+    return b.build()
+
+
+def build_region_shrub_decorative():
+    # "A decorative shrub: a neatly shaped ornamental
+    # bush with dense, trimmed green foliage in a tidy
+    # rounded or squared form, the kind planted along
+    # buildings and paths." PLACEHOLDER. Built as a
+    # trimmed block: dense foliage clipped to a squared
+    # form with a gently domed top, over a mulch bed —
+    # deliberately geometric against the wild shrubs.
+    b = Builder(24)
+    _region_floor(b, [(70, 52, 34), (80, 60, 40), (62, 46, 30)],
+                  9202)
+    rng = _random.Random(9203)
+    for z in range(7, 26):
+        for x in range(7, 26):
+            dx, dz = x - 16, z - 16
+            corner = max(abs(dx), abs(dz))
+            dome = 13 - int((dx * dx + dz * dz) / 34.0)
+            for y in range(2, dome + 1):
+                if corner >= 9 and y > 5:
+                    continue  # clipped corners
+                if rng.random() < 0.04:
+                    continue  # sparse trim nicks, interior-safe
+                b.set(x, y, z, rng.choice(_LEAF9_DARK))
+    for (sx, sz) in ((13, 13), (19, 13), (13, 19), (19, 19),
+                     (16, 16)):  # stems, hidden inside the mass
+        _col(b, sx, sz, 1, 4, 0, rng.choice(_STEM9))
+    return b.build()
+
+
+def build_region_shrub_forest():
+    # "A forest shrub: a woody understory bush with
+    # irregular branching and a loose mass of green
+    # leaves, growing in woodland shade." PLACEHOLDER.
+    b = Builder(26)
+    _shrub9(b, 9204, 16, 12, _LEAF9_DARK, erode=0.5,
+            floor_tones=[(52, 44, 32), (62, 52, 38),
+                         (46, 40, 28)])
+    return b.build()
+
+
+def build_region_shrub_forest_dense():
+    # "A dense forest shrub: a thick, heavily branched
+    # understory bush with a dense mass of overlapping
+    # green leaves that blocks passage and sight."
+    # PLACEHOLDER. Bigger, darker, barely eroded.
+    b = Builder(28)
+    _shrub9(b, 9205, 18, 14, _LEAF9_DARK, erode=0.12,
+            stems=9, floor_tones=[(48, 40, 30), (56, 48, 36),
+                                  (42, 36, 26)])
+    return b.build()
+
+
+def build_region_shrub_fruit():
+    # "A fruiting shrub: a woody bush with green leaves
+    # and clusters of small ripe fruit visible among the
+    # branches." PLACEHOLDER.
+    b = Builder(24)
+    _shrub9(b, 9206, 14, 11, _LEAF9)
+    _fruit_clusters(b, _LEAF9, [(216, 62, 46), (232, 84, 52),
+                                (200, 50, 44)], 16, 9207)
+    return b.build()
+
+
+def build_region_shrub_plains():
+    # "A plains shrub: a low, wind-shaped woody bush with
+    # sparse branching and small tough leaves, adapted to
+    # open grassland." PLACEHOLDER. Low, leaned hard to
+    # one side by the wind, sparse olive foliage.
+    b = Builder(20)
+    _shrub9(b, 9208, 9, 10, [(86, 104, 44), (96, 114, 50),
+                             (74, 92, 38)], erode=0.55,
+            lean=(5, 1), stems=5,
+            floor_tones=[(104, 90, 54), (114, 100, 60),
+                         (94, 80, 48)])
+    return b.build()
+
+
+def build_region_shrub_swamp():
+    # "A swamp shrub: a woody wetland bush with arching
+    # branches and green leaves, rooted in saturated
+    # muddy ground with water around its base."
+    # PLACEHOLDER. Arching stems lean outward in all
+    # directions over a mud floor with standing water.
+    b = Builder(26)
+    _region_floor(b, [(58, 50, 34), (66, 56, 40), (50, 44, 30)],
+                  9209)
+    rngw = _random.Random(9210)
+    for _ in range(9):  # standing water patches at the base
+        x, z = rngw.randrange(2, 30), rngw.randrange(2, 30)
+        for (dx, dz) in _doff(rngw.choice([2, 4, 5])):
+            b.set(x + dx, 1, z + dz,
+                  rngw.choice([(86, 120, 124), (96, 130, 132)]))
+    rng = _random.Random(9211)
+    for i in range(7):  # arching stems: lean far outward
+        ang = i * 6.283 / 7 + rng.uniform(-0.3, 0.3)
+        sx = 16 + round(3 * _math9.cos(ang))
+        sz = 16 + round(3 * _math9.sin(ang))
+        sh = rng.randrange(10, 14)
+        lx = round(8 * _math9.cos(ang))
+        lz = round(8 * _math9.sin(ang))
+        _lean_col(b, sx, sz, 1, sh, lx, lz, 0,
+                  lambda y: rng.choice(_STEM9))
+        _blob9(b, sx + lx, sh + 2, sz + lz, 4, 9212 + i,
+               _LEAF9, squash=0.8, erode=0.4)
+    _lean_col(b, 16, 16, 1, 11, 0, 0, 0,
+              lambda y: rng.choice(_STEM9))  # centre stem
+    _blob9(b, 16, 13, 16, 5, 9219, _LEAF9, squash=0.8,
+           erode=0.4)
+    return b.build()
+
+
+# --- model rows: region trees -------------------------------------
+
+_LITTER9 = [(76, 62, 38), (86, 70, 44), (64, 74, 38),
+            (70, 58, 34)]
+
+
+def _tree9(b, seed, trunk_h, canopy_r, leaf_tones, squash=0.72,
+           erode=0.35, bark_tones=None, r2_base=5, canopy_lift=0,
+           floor_tones=None):
+    """A single tree on a litter floor: tapered trunk,
+    canopy blob centred just above the trunk top."""
+    _region_floor(b, floor_tones or _LITTER9, seed + 5000)
+    _trunk9(b, 16, 16, trunk_h, seed, bark_tones or _BARK9,
+            r2_base=r2_base)
+    cy = trunk_h + canopy_r - 2 + canopy_lift
+    _blob9(b, 16, cy, 16, canopy_r, seed + 1, leaf_tones,
+           squash=squash, erode=erode)
+    return cy
+
+
+def build_region_tree():
+    # "A generic tree: a single trunk of rough bark
+    # rising to a full canopy of green leaves, ordinary
+    # in proportion and form." PLACEHOLDER.
+    b = Builder(40)
+    _tree9(b, 9301, 20, 8, _LEAF9)
+    return b.build()
+
+
+def build_region_tree_dead():
+    # "A dead tree: a bare trunk of gray, weathered bark
+    # with leafless branches reaching upward, no foliage
+    # at all." PLACEHOLDER. Gray trunk, bare branches
+    # fanning up and out, two broken stubs, twig tips.
+    b = Builder(44)
+    _region_floor(b, [(94, 82, 58), (104, 92, 64), (84, 72, 50)],
+                  9302)
+    _trunk9(b, 16, 16, 24, 9303, _BARK9_GRAY)
+    rng = _random.Random(9304)
+    for i in range(7):  # bare branches reaching upward
+        ang = i * 6.283 / 7 + rng.uniform(-0.35, 0.35)
+        y0 = rng.randrange(15, 23)
+        dx, dz = _math9.cos(ang), _math9.sin(ang)
+        tip = _branch9(b, 16, y0, 16, dx, dz,
+                       rng.randrange(7, 11), rng.randrange(4, 8),
+                       _BARK9_GRAY, 9310 + i)
+        _branch9(b, tip[0], tip[1], tip[2], dx, dz, 3, 2,
+                 _BARK9_GRAY, 9320 + i, r2_0=0)  # twig
+    for i in range(2):  # broken stubs: short and blunt
+        ang = rng.uniform(0, 6.283)
+        _branch9(b, 16, rng.randrange(10, 15), 16,
+                 _math9.cos(ang), _math9.sin(ang), 3, 1,
+                 _BARK9_GRAY, 9330 + i)
+    return b.build()
+
+
+def build_region_tree_evergreen():
+    # "A generic evergreen tree: a straight trunk rising
+    # to a conical canopy of dark green needles,
+    # symmetrical and dense from base to tip."
+    # PLACEHOLDER. A stacked-disc cone of needle tones,
+    # ragged at the rim, over a short visible trunk.
+    b = Builder(44)
+    _region_floor(b, _LITTER9, 9305)
+    _trunk9(b, 16, 16, 12, 9306, _BARK9)
+    rng = _random.Random(9307)
+    top = 38
+    for y in range(6, top + 1):
+        t = (y - 6) / (top - 6)
+        r = 1.0 + 10.5 * (1.0 - t) ** 0.85
+        for (dx, dz) in _doff(r * r):
+            d2 = dx * dx + dz * dz
+            if d2 > (r - 1.1) ** 2 and rng.random() < 0.3:
+                continue  # ragged rim
+            b.set(16 + dx, y, 16 + dz, rng.choice(_NEEDLE9))
+    _col(b, 16, 16, top, top + 2, 0, (84, 64, 44))  # tip spike
+    return b.build()
+
+
+def build_region_tree_forest():
+    # "A generic forest tree: a tall straight trunk with
+    # rough bark and a broad canopy of green leaves high
+    # above the forest floor." PLACEHOLDER.
+    b = Builder(52)
+    _tree9(b, 9308, 30, 9, _LEAF9)
+    return b.build()
+
+
+def build_region_tree_forest_dense():
+    # "A forest tree in dense woodland: a tall trunk
+    # packed close among its neighbors, its green canopy
+    # merging into a continuous ceiling of leaves
+    # overhead." PLACEHOLDER. The canopy is extra wide
+    # and flattened, spilling past the tile edges — a
+    # ceiling, not a crown.
+    b = Builder(52)
+    _region_floor(b, [(66, 54, 34), (74, 62, 40), (56, 66, 34)],
+                  9309)
+    _trunk9(b, 16, 16, 30, 9310, _BARK9)
+    _blob9(b, 16, 35, 16, 13, 9311, _LEAF9_DARK, squash=0.42,
+           erode=0.15)
+    _blob9(b, 8, 36, 9, 8, 9312, _LEAF9_DARK, squash=0.45,
+           erode=0.15)
+    _blob9(b, 24, 36, 23, 8, 9313, _LEAF9_DARK, squash=0.45,
+           erode=0.15)
+    return b.build()
+
+
+def build_region_tree_forest_other():
+    # "A generic forest tree of a less common local
+    # species: a single trunk with bark and a green
+    # leafy canopy, ordinary proportions but not the
+    # dominant species." PLACEHOLDER. Slimmer trunk and
+    # a yellower-green canopy set it apart from
+    # t_region_tree / t_region_tree_forest.
+    b = Builder(40)
+    _tree9(b, 9314, 19, 7, _LEAF9_YELLOW, r2_base=2)
+    return b.build()
+
+
+def build_region_tree_fruit():
+    # "A fruit tree: a medium tree with a spreading green
+    # canopy and visible clusters of ripe fruit hanging
+    # among the leaves." PLACEHOLDER.
+    b = Builder(40)
+    cy = _tree9(b, 9315, 16, 9, _LEAF9, squash=0.6,
+                canopy_lift=-2)
+    _fruit_clusters(b, _LEAF9, [(232, 120, 40), (240, 150, 52),
+                                (222, 100, 34)], 18, 9316)
+    return b.build()
+
+
+def build_region_tree_nut():
+    # "A nut tree: a medium-to-large tree with a sturdy
+    # trunk and a broad green canopy bearing clusters of
+    # nuts among the leaves." PLACEHOLDER.
+    b = Builder(44)
+    _tree9(b, 9317, 18, 10, _LEAF9, r2_base=8)
+    _fruit_clusters(b, _LEAF9, [(178, 142, 86), (164, 128, 74),
+                                (192, 156, 98)], 14, 9318)
+    return b.build()
+
+
+def build_region_tree_shade():
+    # "A shade tree: a large tree with a high,
+    # wide-spreading canopy of green leaves casting deep
+    # shade beneath, its trunk thick and its branches
+    # broad." PLACEHOLDER. Thick trunk, thick branches
+    # running out into a very wide, flat canopy.
+    b = Builder(44)
+    _region_floor(b, [(58, 56, 34), (66, 64, 40), (50, 50, 30)],
+                  9319)
+    _trunk9(b, 16, 16, 18, 9320, _BARK9, r2_base=8, r2_mid=5)
+    rng = _random.Random(9321)
+    for i in range(5):  # broad branches into the canopy
+        ang = i * 6.283 / 5 + rng.uniform(-0.3, 0.3)
+        _branch9(b, 16, 15, 16, _math9.cos(ang),
+                 _math9.sin(ang), rng.randrange(8, 11), 4,
+                 _BARK9, 9322 + i, r2_0=2)
+    _blob9(b, 16, 22, 16, 14, 9328, _LEAF9_DARK, squash=0.4,
+           erode=0.25)
+    return b.build()
+
+
+# --- model rows: treetops ------------------------------------------
+
+_LEAF9_LIGHT = [(96, 140, 58), (110, 152, 66), (84, 128, 50),
+                (124, 164, 76)]
+
+
+def _walk9(b, pts, tones, seed):
+    """Set voxels along a point list, inserting unit
+    steps so the chain is 26-connected throughout."""
+    rng = _random.Random(seed)
+    prev = None
+    for p in pts:
+        if prev is None:
+            b.set(p[0], p[1], p[2], rng.choice(tones))
+            prev = p
+            continue
+        cur = list(prev)
+        while tuple(cur) != tuple(p):
+            for i in range(3):
+                if cur[i] < p[i]:
+                    cur[i] += 1
+                elif cur[i] > p[i]:
+                    cur[i] -= 1
+            b.set(cur[0], cur[1], cur[2], rng.choice(tones))
+        prev = p
+
+
+def build_treetop():
+    # "The upper branches of a leafy tree: a cluster of
+    # spreading branches thick with light-green leaves
+    # forming a loose perch platform high in the canopy.
+    # Gaps between the branches show the ground far
+    # below." A branch skeleton radiating from a central
+    # knot, leaf blobs laid over it as a loose, pitted
+    # platform with a gap at the very centre.
+    b = Builder(20)
+    rng = _random.Random(9402)
+    for y in (2, 3):  # central knot the branches grow from
+        for (dx, dz) in _doff(5):
+            b.set(16 + dx, y, 16 + dz, rng.choice(_BARK9))
+    for i in range(6):
+        ang = i * 6.283 / 6 + rng.uniform(-0.25, 0.25)
+        _branch9(b, 16, 3, 16, _math9.cos(ang),
+                 _math9.sin(ang), rng.randrange(9, 12), 2,
+                 _BARK9, 9403 + i)
+    for i in range(4):  # ring of leaf blobs — centre gap
+        ang = i * 6.283 / 4 + 0.4
+        cx = 16 + round(7 * _math9.cos(ang))
+        cz = 16 + round(7 * _math9.sin(ang))
+        _blob9(b, cx, 8, cz, 6, 9410 + i, _LEAF9_LIGHT,
+               squash=0.5, erode=0.45)
+    _blob9(b, 16, 6, 16, 5, 9415, _LEAF9_LIGHT, squash=0.5,
+           erode=0.45)
+    return b.build()
+
+
+def build_treetop_dead():
+    # "The bare upper branches of a dead tree: a cluster
+    # of leafless brown-gray branches spreading into a
+    # sparse perch, the bark peeling and the wood dry and
+    # weathered." Branches and twigs only — no foliage.
+    b = Builder(20)
+    rng = _random.Random(9416)
+    for y in (2, 3):
+        for (dx, dz) in _doff(5):
+            b.set(16 + dx, y, 16 + dz, rng.choice(_BARK9_GRAY))
+    peel = _BARK9_GRAY + [(168, 160, 148)]  # peeling pale bark
+    for i in range(7):
+        ang = i * 6.283 / 7 + rng.uniform(-0.3, 0.3)
+        dx, dz = _math9.cos(ang), _math9.sin(ang)
+        tip = _branch9(b, 16, 3, 16, dx, dz,
+                       rng.randrange(9, 13), rng.randrange(2, 5),
+                       peel, 9417 + i)
+        _branch9(b, tip[0], tip[1], tip[2], dx, dz, 3, 2,
+                 peel, 9430 + i, r2_0=0)  # twig fork
+        _branch9(b, tip[0], tip[1], tip[2], -dz, dx, 3, 1,
+                 peel, 9440 + i, r2_0=0)
+    return b.build()
+
+
+def build_treetop_evergreen():
+    # "The upper branches of an evergreen tree: dense
+    # boughs of dark green needles forming a thick,
+    # springy perch near the top of the conifer. The
+    # needle-covered branches pack tightly enough to
+    # almost stand on." A dense needle mat: stacked
+    # discs doming gently, branch cores underneath.
+    b = Builder(16)
+    rng = _random.Random(9450)
+    for y, r in ((0, 7), (1, 9)):  # branch cores below
+        for (dx, dz) in _doff(r * r):
+            b.set(16 + dx, y, 16 + dz, rng.choice(_BARK9))
+    for i, (y, r) in enumerate(((2, 12), (3, 12), (4, 11),
+                                (5, 10), (6, 9), (7, 7),
+                                (8, 5))):
+        for (dx, dz) in _doff(r * r):
+            d2 = dx * dx + dz * dz
+            if d2 > (r - 1) ** 2 and rng.random() < 0.22:
+                continue  # ragged rim
+            b.set(16 + dx, y, 16 + dz, rng.choice(_NEEDLE9))
+    return b.build()
+
+
+def build_treetop_giant_fern():
+    # "The top of an unearthly gigantic fern: enormous
+    # arching fronds in an alien red hue spreading from
+    # a central crown, their divided leaflets forming a
+    # precarious perch. Each frond is as long as a tree
+    # branch." Eight arching fronds walk out from the
+    # crown, rise, and droop; leaflets run along both
+    # sides of each spine, lengths alternating for the
+    # divided, serrated read.
+    b = Builder(20)
+    rng = _random.Random(9460)
+    spine_t = [(128, 48, 40), (116, 42, 36)]
+    leaf_t = [(186, 72, 58), (204, 88, 66), (168, 60, 50),
+              (220, 104, 76)]
+    for y in (2, 3, 4):  # the crown
+        for (dx, dz) in _doff(9 if y < 4 else 4):
+            b.set(16 + dx, y, 16 + dz,
+                  rng.choice([(110, 40, 34), (96, 34, 30)]))
+    for k in range(8):
+        ang = k * 6.283 / 8 + rng.uniform(-0.15, 0.15)
+        ca, sa = _math9.cos(ang), _math9.sin(ang)
+        L = 15
+        pts = []
+        for i in range(L + 1):
+            x = 16 + round(i * ca)
+            z = 16 + round(i * sa)
+            y = 4 + round(6.5 * _math9.sin(0.55 * _math9.pi
+                                           * i / L)) \
+                - round(max(0, i - 11) * 0.8)
+            pts.append((x, y, z))
+        _walk9(b, pts, spine_t, 9461 + k)
+        px, pz = -sa, ca  # perpendicular
+        for i in range(2, L):
+            li = 2 + round(3.5 * _math9.sin(_math9.pi * i / L))
+            for sgn in (1, -1):
+                for j in range(1, li + 1):
+                    if j == li and (i + (sgn > 0)) % 2 == 0:
+                        continue  # serrated tips
+                    x = pts[i][0] + round(px * j * sgn)
+                    z = pts[i][2] + round(pz * j * sgn)
+                    y = pts[i][1] - (1 if j >= 4 else 0)
+                    b.set(x, y, z, leaf_t[(i + j) % len(leaf_t)])
+    return b.build()
+
+
+# --- model rows: fungus colony --------------------------------------
+
+def build_fungus_colony():
+    # "A large mound of dark organic matter completely
+    # molded over with fungus: a lumpy gray-dark pile
+    # whose top sprouts dense clusters of mundane
+    # mushroom caps in assorted sizes, their stems pale
+    # and crowded. The surface between caps is fuzzy
+    # with mold growth, damp and soft."
+    b = Builder(20)
+    heights = _mound_heights(9, 15, 9470, power=1.5,
+                             wobble=0.09)
+    tops = _tops(heights)
+    dark = [(74, 70, 66), (82, 78, 72), (66, 62, 60),
+            (90, 84, 78)]
+
+    def cf(x, y, z, surface, _tops_):
+        hsh = _h(9471, x, y, z) % 100
+        if surface:
+            if hsh < 16:  # fuzzy mold patches
+                return (150, 152, 138)
+            if _vnoise(x, z, 7, 9472) > 0.62:  # damp patches
+                return (54, 52, 50)
+        return dark[hsh % len(dark)]
+    _fill_tops(b, tops, cf)
+    rng = _random.Random(9473)
+    spots = [(x, z) for (x, z), t in tops.items() if t >= 3]
+    rng.shuffle(spots)
+    chosen = []
+    for (x, z) in spots:  # spaced-out mushroom clusters
+        if all((x - a) ** 2 + (z - c) ** 2 >= 9
+               for (a, c) in chosen):
+            chosen.append((x, z))
+        if len(chosen) >= 24:
+            break
+    cap_t = [(150, 120, 90), (168, 138, 102), (138, 108, 80)]
+    for (x, z) in chosen:
+        top = tops[(x, z)]
+        size = rng.choice([1, 1, 2, 2, 3])
+        sh = size + rng.randrange(1, 3)  # stem height
+        for y in range(top, top + sh):
+            b.set(x, y, z, (198, 190, 170))
+        for (dx, dz) in _doff(size * size):  # cap
+            b.set(x + dx, top + sh, z + dz, rng.choice(cap_t))
+        if size > 1:  # gill disc under the cap rim
+            for (dx, dz) in _doff((size - 1) ** 2):
+                b.set(x + dx, top + sh - 1, z + dz,
+                      (122, 102, 78))
+    return b.build()
+
+
+# batch 9 registrations
+TEXTURE_BUILDERS.update({
+    "t_gelatinous_groundcover": (9, tex_gelatinous_groundcover),
+    "t_grass_grazed": (9, tex_grass_grazed),
+    "t_region_grass": (9, tex_region_grass),
+    "t_region_groundcover": (9, tex_region_groundcover),
+    "t_region_groundcover_barren": (9,
+                                    tex_region_groundcover_barren),
+    "t_region_groundcover_forest": (9,
+                                    tex_region_groundcover_forest),
+    "t_region_groundcover_swamp": (9,
+                                   tex_region_groundcover_swamp),
+    "t_region_groundcover_urban": (9,
+                                   tex_region_groundcover_urban),
+    "t_region_soil": (9, tex_region_soil),
+})
+
+BUILDERS.update({
+    "t_region_shrub": (9, build_region_shrub),
+    "t_region_shrub_decorative": (9,
+                                  build_region_shrub_decorative),
+    "t_region_shrub_forest": (9, build_region_shrub_forest),
+    "t_region_shrub_forest_dense": (9,
+                                    build_region_shrub_forest_dense),
+    "t_region_shrub_fruit": (9, build_region_shrub_fruit),
+    "t_region_shrub_plains": (9, build_region_shrub_plains),
+    "t_region_shrub_swamp": (9, build_region_shrub_swamp),
+    "t_region_tree": (9, build_region_tree),
+    "t_region_tree_dead": (9, build_region_tree_dead),
+    "t_region_tree_evergreen": (9, build_region_tree_evergreen),
+    "t_region_tree_forest": (9, build_region_tree_forest),
+    "t_region_tree_forest_dense": (9,
+                                   build_region_tree_forest_dense),
+    "t_region_tree_forest_other": (9,
+                                   build_region_tree_forest_other),
+    "t_region_tree_fruit": (9, build_region_tree_fruit),
+    "t_region_tree_nut": (9, build_region_tree_nut),
+    "t_region_tree_shade": (9, build_region_tree_shade),
+    "t_treetop": (9, build_treetop),
+    "t_treetop_dead": (9, build_treetop_dead),
+    "t_treetop_evergreen": (9, build_treetop_evergreen),
+    "t_treetop_giant_fern": (9, build_treetop_giant_fern),
+    "t_fungus_colony": (9, build_fungus_colony),
+})
+
+# The t_region_* terrain rows are region-setting pseudo-
+# defs, exactly like batch 8's f_region_*: placeholder-
+# grade, flagged into the manifest by generate.py.
+PLACEHOLDER_IDS.update({
+    "t_region_grass", "t_region_groundcover",
+    "t_region_groundcover_barren", "t_region_groundcover_forest",
+    "t_region_groundcover_swamp", "t_region_groundcover_urban",
+    "t_region_soil", "t_region_shrub", "t_region_shrub_decorative",
+    "t_region_shrub_forest", "t_region_shrub_forest_dense",
+    "t_region_shrub_fruit", "t_region_shrub_plains",
+    "t_region_shrub_swamp", "t_region_tree", "t_region_tree_dead",
+    "t_region_tree_evergreen", "t_region_tree_forest",
+    "t_region_tree_forest_dense", "t_region_tree_forest_other",
+    "t_region_tree_fruit", "t_region_tree_nut",
+    "t_region_tree_shade",
+})
