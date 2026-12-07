@@ -26,7 +26,7 @@
 
 use std::path::PathBuf;
 
-use proto::{InputKind, InputT, MessageT};
+use proto::{EffectEventT, EffectKind, InputKind, InputT, MessageT};
 use sim::{DefRegistry, Kind, Scene, World};
 
 fn defs_path() -> PathBuf {
@@ -86,6 +86,34 @@ fn has_delta(msgs: &[MessageT]) -> bool {
 
 fn has_effects(msgs: &[MessageT]) -> bool {
     msgs.iter().any(|m| matches!(m, MessageT::Effects(_)))
+}
+
+/// Every effect event in every Effects message of a flush,
+/// in wire order.
+fn effect_events(msgs: &[MessageT]) -> Vec<&EffectEventT> {
+    msgs.iter()
+        .filter_map(|m| match m {
+            MessageT::Effects(fx) => Some(&**fx),
+            _ => None,
+        })
+        .flat_map(|fx| fx.events.as_deref().unwrap_or(&[]))
+        .collect()
+}
+
+fn ev_pos(e: &EffectEventT, from: bool) -> [i32; 3] {
+    let p = if from {
+        e.from_pos.as_ref().expect("effect from_pos")
+    } else {
+        e.to_pos.as_ref().expect("effect to_pos")
+    };
+    [p.x, p.y, p.z]
+}
+
+/// Euclidean tile distance (the flight length the wire
+/// durations are computed from).
+fn flight_len(from: [i32; 3], to: [i32; 3]) -> f32 {
+    let (dx, dy) = ((to[0] - from[0]) as f32, (to[1] - from[1]) as f32);
+    (dx * dx + dy * dy).sqrt()
 }
 
 fn item_id(reg: &DefRegistry, sid: &str) -> u32 {
@@ -762,5 +790,189 @@ fn m2_views_show_wielded_and_worn() {
         rows.iter().any(|r| r.contains("Wearing: t-shirt")),
         "creature tab wearing line:\n{}",
         rows.join("\n")
+    );
+}
+
+// ---------------------------------------------------------------------
+// Combat effects (slice 3): fire / throw projectile emission
+// ---------------------------------------------------------------------
+
+#[test]
+fn m2_fire_hit_carries_muzzle_and_projectile() {
+    let (mut world, reg) = build("m2_yard");
+    // Wield the Glock first (one turn; the zombie closes in
+    // meanwhile, so its position is read fresh).
+    verb_pick(&mut world, &reg, 'w', "glock");
+    key(&mut world, &reg, 'f');
+    assert_eq!(state_name(&world), "targeting", "'f' with a loaded gun opens targeting");
+    let ppos = world.player_pos().expect("player");
+    let zpos = world.entity_pos(zombie_id(&world, &reg)).expect("zombie pos");
+    let hp0 = zombie_hp(&world, &reg);
+    aim(&mut world, &reg, zpos);
+    let msgs = enter(&mut world, &reg);
+    assert!(has_delta(&msgs), "firing flushes a turn");
+    let events = effect_events(&msgs);
+    // Muzzle flash at the shooter, then the tracer to the
+    // impact tile, then the hit flash — one flush, in flight
+    // order.
+    let muzzle: Vec<_> = events
+        .iter()
+        .filter(|e| e.effect_id.as_deref() == Some("muzzle_flash"))
+        .collect();
+    assert_eq!(muzzle.len(), 1, "exactly one muzzle flash: {events:?}");
+    assert_eq!(ev_pos(muzzle[0], true), ppos, "muzzle flash at the shooter");
+    assert_eq!(ev_pos(muzzle[0], false), ppos);
+    let shots: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind == EffectKind::Projectile
+            && e.effect_id.as_deref() == Some("bullet"))
+        .collect();
+    assert_eq!(shots.len(), 1, "exactly one projectile event per shot: {events:?}");
+    assert_eq!(ev_pos(shots[0], true), ppos, "the shot starts at the shooter");
+    assert_eq!(ev_pos(shots[0], false), zpos, "the shot ends at the impact tile");
+    let want_ms = ((flight_len(ppos, zpos) * 35.0) as u32).clamp(80, 400);
+    assert_eq!(
+        shots[0].duration_ms, want_ms,
+        "bullet duration is ~35 ms/tile, clamped to [80, 400]"
+    );
+    assert!(
+        events.iter().any(|e| e.kind == EffectKind::HitFlash
+            && ev_pos(e, false) == zpos),
+        "the hit flash still rides the flush: {events:?}"
+    );
+    assert_eq!(zombie_hp(&world, &reg), hp0 - 8, "the shot still hits");
+    assert_eq!(carried_count(&world, &reg, "9mm"), 11, "one round spent");
+}
+
+#[test]
+fn m2_fire_point_blank_miss_still_draws_flight() {
+    let (mut world, reg) = build("m2_yard");
+    verb_pick(&mut world, &reg, 'w', "glock");
+    key(&mut world, &reg, 'f');
+    // One tile west: empty, so a miss — but the round is spent
+    // and the flight must still draw.
+    let ppos = world.player_pos().expect("player");
+    let target = [ppos[0] - 1, ppos[1], ppos[2]];
+    aim(&mut world, &reg, target);
+    let msgs = enter(&mut world, &reg);
+    assert!(has_delta(&msgs), "a miss still spends the turn");
+    let events = effect_events(&msgs);
+    let shots: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind == EffectKind::Projectile
+            && e.effect_id.as_deref() == Some("bullet"))
+        .collect();
+    assert_eq!(shots.len(), 1, "a miss draws its flight: {events:?}");
+    assert_eq!(ev_pos(shots[0], true), ppos);
+    assert_eq!(ev_pos(shots[0], false), target);
+    assert_eq!(
+        shots[0].duration_ms, 80,
+        "a 1-tile shot clamps to the 80 ms floor"
+    );
+    assert!(
+        events.iter().any(|e| e.effect_id.as_deref() == Some("muzzle_flash")),
+        "the muzzle flash fires on a miss too: {events:?}"
+    );
+    assert!(
+        !events.iter().any(|e| e.kind == EffectKind::HitFlash),
+        "no hit flash on a miss: {events:?}"
+    );
+    assert_eq!(carried_count(&world, &reg, "9mm"), 11, "the round is spent");
+}
+
+#[test]
+fn m2_fire_long_shot_clamps_duration() {
+    let (mut world, reg) = build("m2_yard");
+    verb_pick(&mut world, &reg, 'w', "glock");
+    key(&mut world, &reg, 'f');
+    // 12 tiles east, the targeting range cap: the shot passes
+    // the chasing zombie's tile (the sim has no blocking
+    // model — only a creature ON the target tile is hit) and
+    // lands on empty ground.
+    let ppos = world.player_pos().expect("player");
+    let target = [ppos[0] + 12, ppos[1], ppos[2]];
+    let hp0 = zombie_hp(&world, &reg);
+    aim(&mut world, &reg, target);
+    let msgs = enter(&mut world, &reg);
+    assert!(has_delta(&msgs), "the long shot spends a turn");
+    let events = effect_events(&msgs);
+    let shots: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind == EffectKind::Projectile
+            && e.effect_id.as_deref() == Some("bullet"))
+        .collect();
+    assert_eq!(shots.len(), 1, "one projectile event: {events:?}");
+    assert_eq!(ev_pos(shots[0], false), target);
+    assert_eq!(
+        shots[0].duration_ms, 400,
+        "12 tiles at 35 ms/tile would be 420 ms — clamped to 400"
+    );
+    assert_eq!(
+        zombie_hp(&world, &reg),
+        hp0,
+        "the passed-through zombie is unhit (no blocking model)"
+    );
+}
+
+#[test]
+fn m2_throw_carries_projectile() {
+    let (mut world, reg) = build("m2_yard");
+    let hp0 = zombie_hp(&world, &reg);
+    let zpos = world.entity_pos(zombie_id(&world, &reg)).expect("zombie pos");
+    let ppos = world.player_pos().expect("player");
+    key(&mut world, &reg, 't');
+    pick_via_filter(&mut world, &reg, "rock");
+    aim(&mut world, &reg, zpos);
+    let msgs = enter(&mut world, &reg);
+    assert!(has_delta(&msgs), "throwing flushes a turn");
+    let events = effect_events(&msgs);
+    let thrown: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind == EffectKind::Projectile
+            && e.effect_id.as_deref() == Some("thrown"))
+        .collect();
+    assert_eq!(thrown.len(), 1, "exactly one thrown-projectile event: {events:?}");
+    assert_eq!(ev_pos(thrown[0], true), ppos, "the throw starts at the player");
+    assert_eq!(ev_pos(thrown[0], false), zpos, "the throw ends at the impact tile");
+    assert_eq!(
+        thrown[0].duration_ms,
+        (flight_len(ppos, zpos).ceil() as u32 * 80).max(80),
+        "a thrown item flies ~80 ms/tile (slower than a bullet)"
+    );
+    assert!(
+        events.iter().any(|e| e.kind == EffectKind::HitFlash
+            && ev_pos(e, false) == zpos),
+        "the hit flash still rides a hitting throw: {events:?}"
+    );
+    assert_eq!(zombie_hp(&world, &reg), hp0 - 8, "the throw still hits");
+}
+
+#[test]
+fn m2_throw_to_empty_tile_carries_projectile() {
+    let (mut world, reg) = build("m2_yard");
+    key(&mut world, &reg, 't');
+    pick_via_filter(&mut world, &reg, "rock");
+    let ppos = world.player_pos().expect("player");
+    let target = [7, 12, 0];
+    aim(&mut world, &reg, target);
+    let msgs = enter(&mut world, &reg);
+    assert!(has_delta(&msgs), "the throw spends a turn");
+    let events = effect_events(&msgs);
+    let thrown: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind == EffectKind::Projectile
+            && e.effect_id.as_deref() == Some("thrown"))
+        .collect();
+    assert_eq!(thrown.len(), 1, "a throw to empty ground draws its flight: {events:?}");
+    assert_eq!(ev_pos(thrown[0], true), ppos);
+    assert_eq!(ev_pos(thrown[0], false), target);
+    assert_eq!(
+        thrown[0].duration_ms,
+        (flight_len(ppos, target).ceil() as u32 * 80).max(80),
+        "duration follows the flight length"
+    );
+    assert!(
+        !events.iter().any(|e| e.kind == EffectKind::HitFlash),
+        "no hit flash on an empty-tile throw: {events:?}"
     );
 }

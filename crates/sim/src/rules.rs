@@ -354,6 +354,8 @@
 //!   arrive, and the sim's panels are display-only, so they
 //!   are accepted and ignored. MouseMove/Focus likewise.
 
+use std::collections::HashMap;
+
 use proto::{EffectEventT, EffectKind, InputKind, InputT, LitLevel, MessageT, UiMode, Vec3iT};
 
 use crate::defs::{Def, DefRegistry, Kind};
@@ -511,6 +513,141 @@ fn bash_sound(pos: [i32; 3]) -> EffectEventT {
     e.to_pos = Some(v3(pos));
     e.duration_ms = HIT_EFFECT_MS;
     e
+}
+
+/// Melee scratch duration on the wire (ms — D7's assistant
+/// default, ~180 ms).
+pub const SCRATCH_MS: u32 = 180;
+/// Bullet flight time per tile (ms — D7's assistant default).
+pub const BULLET_MS_PER_TILE: u32 = 35;
+/// Bullet duration clamp (ms — D7: [80, 400]).
+pub const BULLET_MS_MIN: u32 = 80;
+pub const BULLET_MS_MAX: u32 = 400;
+/// Thrown-item flight time per tile (ms — D7's assistant
+/// default, ~80 ms/tile: a thrown rock is slow enough to
+/// follow, a bullet is not).
+pub const THROWN_MS_PER_TILE: u32 = 80;
+/// Muzzle flash duration (ms — assistant default: a brief
+/// bloom at the shooter, gone before the tracer arrives).
+pub const MUZZLE_MS: u32 = 60;
+
+/// A melee scratch from the attacker to the victim: kind
+/// `MeleeSlash`, id `melee_scratch` (the slice-1 wire
+/// convention). The transient system derives the slash axis
+/// from from -> to; a zero-length scratch is degenerate input
+/// and falls back to a plain HitFlash there, never here.
+fn melee_scratch(from: [i32; 3], to: [i32; 3]) -> EffectEventT {
+    let mut e = EffectEventT::default();
+    e.kind = EffectKind::MeleeSlash;
+    e.effect_id = Some("melee_scratch".to_string());
+    e.from_pos = Some(v3(from));
+    e.to_pos = Some(v3(to));
+    e.duration_ms = SCRATCH_MS;
+    e
+}
+
+/// A muzzle flash at the shooter: kind Projectile, id
+/// `muzzle_flash`, from == to == the shooter (it does not
+/// travel, so the transient system's linear interpolation is
+/// a no-op on it).
+fn muzzle_flash(pos: [i32; 3]) -> EffectEventT {
+    let mut e = EffectEventT::default();
+    e.kind = EffectKind::Projectile;
+    e.effect_id = Some("muzzle_flash".to_string());
+    e.from_pos = Some(v3(pos));
+    e.to_pos = Some(v3(pos));
+    e.duration_ms = MUZZLE_MS;
+    e
+}
+
+/// A projectile event (bullet / thrown): kind Projectile,
+/// from the shooter, to the impact tile. The sim's ammo has
+/// no flame/shrapnel types, so a fired round is always id
+/// `bullet`; the fork maps real ammo types to
+/// `bullet_flame` / `bullet_shrapnel` in slice 5.
+fn projectile_event(id: &str, from: [i32; 3], to: [i32; 3], duration_ms: u32) -> EffectEventT {
+    let mut e = EffectEventT::default();
+    e.kind = EffectKind::Projectile;
+    e.effect_id = Some(id.to_string());
+    e.from_pos = Some(v3(from));
+    e.to_pos = Some(v3(to));
+    e.duration_ms = duration_ms;
+    e
+}
+
+/// Euclidean tile distance between two tiles (the flight
+/// length the wire durations are computed from).
+fn flight_len(from: [i32; 3], to: [i32; 3]) -> f32 {
+    let (dx, dy) = ((to[0] - from[0]) as f32, (to[1] - from[1]) as f32);
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// Bullet flight time for a flight length: ~35 ms/tile,
+/// clamped to [80, 400] (D7).
+fn bullet_duration_ms(dist: f32) -> u32 {
+    ((dist * BULLET_MS_PER_TILE as f32) as u32).clamp(BULLET_MS_MIN, BULLET_MS_MAX)
+}
+
+/// Thrown flight time for a flight length: ~80 ms/tile, in
+/// whole tiles, floored at 80 ms (D7).
+fn thrown_duration_ms(dist: f32) -> u32 {
+    ((dist.ceil() as u32) * THROWN_MS_PER_TILE).max(THROWN_MS_PER_TILE)
+}
+
+/// Tiles on the straight 2D flight from `from` to `to`
+/// (Bresenham, same z — the sim's flights are flat; the
+/// fork's real ballistics walk 3D, but the sim never changes
+/// z mid-flight).
+fn line_tiles(from: [i32; 3], to: [i32; 3]) -> Vec<[i32; 3]> {
+    let (mut x, mut y) = (from[0], from[1]);
+    let dx = (to[0] - from[0]).abs();
+    let dy = -(to[1] - from[1]).abs();
+    let sx = (to[0] - from[0]).signum();
+    let sy = (to[1] - from[1]).signum();
+    let mut err = dx + dy;
+    let mut out = vec![from];
+    while x != to[0] || y != to[1] {
+        let e2 = 2 * err;
+        if e2 >= dy {
+            err += dy;
+            x += sx;
+        }
+        if e2 <= dx {
+            err += dx;
+            y += sy;
+        }
+        out.push([x, y, from[2]]);
+    }
+    out
+}
+
+/// D6, melee: emit the scratch when the victim is seen or is
+/// the player — an unseen attacker still reads, because the
+/// player feels where the hit came from. `visible` is the last
+/// recomputed visible set: for player actions it is the
+/// pre-flush set (positions have not moved this turn); for
+/// creature attacks it is the fresh set the flush recomputed
+/// before `tick_creatures`.
+fn melee_visible(
+    victim: [i32; 3],
+    player_pos: Option<[i32; 3]>,
+    visible: &std::collections::HashSet<[i32; 3]>,
+) -> bool {
+    Some(victim) == player_pos || visible.contains(&victim)
+}
+
+/// D6, projectiles: emit when any point of the flight is
+/// seen, or when the shooter or the target is the player.
+fn projectile_visible(
+    from: [i32; 3],
+    to: [i32; 3],
+    player_pos: Option<[i32; 3]>,
+    visible: &std::collections::HashSet<[i32; 3]>,
+) -> bool {
+    if Some(from) == player_pos || Some(to) == player_pos {
+        return true;
+    }
+    line_tiles(from, to).iter().any(|t| visible.contains(t))
 }
 
 /// Chebyshev distance (8-way movement's natural metric).
@@ -1005,6 +1142,11 @@ impl World {
         if let Some(zid) = self.creature_id_at(target) {
             self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
             self.push_effect(hit_flash(target));
+            // The scratch runs attacker -> victim (D1); the
+            // victim flash above is unchanged.
+            if melee_visible(target, self.player_pos(), &self.visible_tiles()) {
+                self.push_effect(melee_scratch(pos, target));
+            }
             return;
         }
         // S9 boarding (module docs): the player's step onto a
@@ -1967,6 +2109,17 @@ impl World {
         if !self.carried_remove_one(id) {
             return false;
         }
+        // The flight draws even on a miss (D2/D3): the
+        // projectile is one event, shooter -> impact tile,
+        // slower than a bullet (~80 ms/tile).
+        if projectile_visible(pos, target, self.player_pos(), &self.visible_tiles()) {
+            self.push_effect(projectile_event(
+                "thrown",
+                pos,
+                target,
+                thrown_duration_ms(flight_len(pos, target)),
+            ));
+        }
         if let Some(zid) = creature {
             self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
             self.push_effect(hit_flash(target));
@@ -2010,6 +2163,21 @@ impl World {
             return false;
         }
         self.prune_designations();
+        // One flush: muzzle flash at the shooter + the tracer
+        // to the impact tile (D2/D3). The sim has no dispersion
+        // or blocking model, so the target tile IS the impact
+        // tile: a creature on it is hit, anything else is a
+        // miss that still draws its flight. The fork's real
+        // ballistics supply the true impact tile (slice 5).
+        if projectile_visible(pos, target, self.player_pos(), &self.visible_tiles()) {
+            self.push_effect(muzzle_flash(pos));
+            self.push_effect(projectile_event(
+                "bullet",
+                pos,
+                target,
+                bullet_duration_ms(flight_len(pos, target)),
+            ));
+        }
         if let Some(zid) = self.creature_id_at(target) {
             self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
             self.push_effect(hit_flash(target));
@@ -2540,23 +2708,55 @@ impl World {
             .filter(|&id| id != player_id)
             .collect();
         ids.sort_unstable();
+        // E1: one id->index map and one tile->id map for the
+        // whole tick, instead of a linear find per creature
+        // (entity_pos + the def lookup) and per chase
+        // candidate (entity_at). Membership never changes
+        // inside the tick — the only damage dealt here is to
+        // the player, who never dies — so the id map stays
+        // valid; the tile map is updated on every move below.
+        // The id check on read is defensive: a stale index
+        // must skip, never hit the wrong entity.
+        let mut by_id: HashMap<u64, usize> = HashMap::with_capacity(self.entities.len());
+        let mut by_pos: HashMap<[i32; 3], u64> = HashMap::with_capacity(self.entities.len());
+        for (i, e) in self.entities.iter().enumerate() {
+            by_id.insert(e.id, i);
+            if let Some(p) = &e.pos {
+                by_pos.insert([p.x, p.y, p.z], e.id);
+            }
+        }
         for id in ids {
-            let Some(pos) = self.entity_pos(id) else {
+            let Some(&idx) = by_id.get(&id) else {
                 continue; // died earlier this turn (field damage)
+            };
+            let Some(pos) = self.entities.get(idx).and_then(|e| {
+                if e.id != id {
+                    return None;
+                }
+                e.pos.as_ref().map(|p| [p.x, p.y, p.z])
+            }) else {
+                continue;
             };
             let dist = chebyshev(pos, player_pos);
             if dist <= 1 {
                 // Attack: the def's expected melee damage,
-                // HitFlash at the player + a Sound.
-                let dmg = self
-                    .entities
-                    .iter()
-                    .find(|e| e.id == id)
+                // HitFlash at the player + a Sound + the
+                // scratch from the attacker to the player
+                // (D1/D6 — the victim IS the player, so the
+                // scratch always emits, even when the attacker
+                // is unseen).
+                let dmg = by_id
+                    .get(&id)
+                    .and_then(|&i| self.entities.get(i))
+                    .filter(|e| e.id == id)
                     .and_then(|e| reg.def_by_id(Kind::Monster, e.type_def))
                     .map_or(0, |d| d.melee_expected());
                 self.damage_entity(reg, player_id, dmg);
                 self.push_effect(hit_flash(player_pos));
                 self.push_effect(melee_sound(pos, player_pos));
+                if melee_visible(player_pos, self.player_pos(), &self.visible_tiles()) {
+                    self.push_effect(melee_scratch(pos, player_pos));
+                }
             } else if visibility::has_line_of_sight(reg, &self.blocks, pos, player_pos)
                 && self
                     .lit_at(player_pos)
@@ -2575,14 +2775,16 @@ impl World {
                     if d >= best_dist {
                         continue;
                     }
-                    if !self.passable(reg, dst) || self.entity_at(dst).is_some() {
+                    if !self.passable(reg, dst) || by_pos.contains_key(&dst) {
                         continue;
                     }
                     best = Some(dst);
                     best_dist = d;
                 }
                 if let Some(dst) = best {
-                    self.set_entity_pos(id, dst);
+                    by_pos.remove(&pos);
+                    by_pos.insert(dst, id);
+                    self.set_entity_pos_at(idx, dst);
                 }
             } else {
                 // Wander: one seeded step (a roll of 8 = stay).
@@ -2590,11 +2792,105 @@ impl World {
                 if roll < 8 {
                     let (dx, dy) = DIRS[roll as usize];
                     let dst = [pos[0] + dx, pos[1] + dy, pos[2]];
-                    if self.passable(reg, dst) && self.entity_at(dst).is_none() {
-                        self.set_entity_pos(id, dst);
+                    if self.passable(reg, dst) && !by_pos.contains_key(&dst) {
+                        by_pos.remove(&pos);
+                        by_pos.insert(dst, id);
+                        self.set_entity_pos_at(idx, dst);
                     }
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod combat_effect_tests {
+    use std::collections::HashSet;
+
+    use super::{
+        bullet_duration_ms, flight_len, line_tiles, melee_visible, projectile_visible,
+        thrown_duration_ms,
+    };
+
+    fn visible_set(tiles: &[[i32; 3]]) -> HashSet<[i32; 3]> {
+        tiles.iter().copied().collect()
+    }
+
+    #[test]
+    fn line_tiles_covers_cardinal_and_diagonal() {
+        assert_eq!(
+            line_tiles([0, 0, 0], [3, 0, 0]),
+            vec![[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]]
+        );
+        assert_eq!(
+            line_tiles([0, 0, 0], [0, 2, 0]),
+            vec![[0, 0, 0], [0, 1, 0], [0, 2, 0]]
+        );
+        assert_eq!(
+            line_tiles([5, 5, 0], [3, 3, 0]),
+            vec![[5, 5, 0], [4, 4, 0], [3, 3, 0]]
+        );
+        // A single point is a one-tile flight (a zero-length
+        // projectile has no axis downstream, but the line
+        // itself is still its own tile).
+        assert_eq!(line_tiles([2, 2, 0], [2, 2, 0]), vec![[2, 2, 0]]);
+    }
+
+    #[test]
+    fn bullet_duration_clamps() {
+        assert_eq!(bullet_duration_ms(0.0), 80, "floor");
+        assert_eq!(bullet_duration_ms(1.0), 80, "1 tile at 35 ms/tile clamps to 80");
+        assert_eq!(bullet_duration_ms(3.0), 105);
+        assert_eq!(bullet_duration_ms(12.0), 400, "420 ms clamps to the 400 ceiling");
+        assert_eq!(bullet_duration_ms(20.0), 400, "ceiling");
+    }
+
+    #[test]
+    fn thrown_duration_is_slow() {
+        assert_eq!(thrown_duration_ms(0.0), 80, "floor");
+        assert_eq!(thrown_duration_ms(4.0), 320);
+        assert_eq!(
+            thrown_duration_ms(flight_len([5, 10, 0], [7, 12, 0])),
+            240,
+            "sqrt(8) tiles rounds up to 3 whole tiles"
+        );
+    }
+
+    #[test]
+    fn d6_melee_emits_when_victim_seen_or_is_player() {
+        let vis = visible_set(&[[5, 10, 0], [6, 10, 0]]);
+        let player = Some([5, 10, 0]);
+        assert!(melee_visible([6, 10, 0], player, &vis), "seen victim");
+        assert!(melee_visible([5, 10, 0], player, &vis), "victim is the player");
+        assert!(
+            melee_visible([5, 10, 0], None, &vis),
+            "victim is the player even with no player_pos on record"
+        );
+        assert!(
+            !melee_visible([9, 9, 0], player, &vis),
+            "an unseen non-player victim emits nothing"
+        );
+    }
+
+    #[test]
+    fn d6_projectile_emits_when_any_flight_point_seen() {
+        let vis = visible_set(&[[5, 10, 0], [8, 10, 0]]);
+        let player = Some([5, 10, 0]);
+        // Shooter is the player: always.
+        assert!(projectile_visible([5, 10, 0], [9, 10, 0], player, &vis));
+        // Target is the player: always.
+        assert!(projectile_visible([9, 10, 0], [5, 10, 0], player, &vis));
+        // Neither endpoint is the player, but a mid-flight
+        // tile is seen.
+        assert!(
+            projectile_visible([7, 10, 0], [9, 10, 0], Some([0, 0, 0]), &vis),
+            "mid-flight visibility is enough"
+        );
+        // The whole flight is unseen and nobody involved is
+        // the player: silent.
+        assert!(
+            !projectile_visible([11, 10, 0], [13, 10, 0], player, &vis),
+            "an entirely unseen flight emits nothing"
+        );
     }
 }
