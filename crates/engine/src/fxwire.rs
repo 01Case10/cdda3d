@@ -116,9 +116,9 @@ pub fn sorted_instances(fields: &[PlacedField], eye: Vec3) -> Vec<FieldInstGpu> 
 /// curve), mapped through the same engine scale as field tiles:
 /// tile (x, y, z-level) -> center (x + 0.5, 1.8 + 3z, -(y + 0.5)).
 /// Sound markers (`params: None`) produce no instance. The seed
-/// is a stable hash of the effect id so captures are
-/// deterministic; noise parameters are per-class presentation
-/// constants (transient params carry color/emissive/size only).
+/// is the emitter's ingest-time FNV-1a over its wire effect id,
+/// so captures are deterministic; noise parameters are per-class
+/// presentation constants (transient params carry color/emissive/size only).
 pub fn transient_instances(
     emitters: &[transient::Emitter],
     now_ms: u64,
@@ -128,11 +128,6 @@ pub fn transient_instances(
         .filter_map(|e| {
             let p = e.params?;
             let pos = e.position(now_ms);
-            // FNV-1a over the effect id: a stable per-effect seed.
-            let mut seed = 2166136261u32;
-            for b in e.effect_id.bytes() {
-                seed = (seed ^ b as u32).wrapping_mul(16777619);
-            }
             Some(FieldInstGpu {
                 center: [pos[0] + 0.5, 1.8 + 3.0 * pos[2], -(pos[1] + 0.5)],
                 size: p.size * FIELD_SIZE,
@@ -143,7 +138,7 @@ pub fn transient_instances(
                 noise_scale: 3.0,
                 noise_speed: 1.5,
                 class_id: p.render_class,
-                seed: (seed % 1000) as f32 * 0.137,
+                seed: (e.seed % 1000) as f32 * 0.137,
                 drift: if p.render_class == transient::CLASS_SMOKE {
                     [0.0, 0.3, 0.0]
                 } else {

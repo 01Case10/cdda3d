@@ -20,8 +20,17 @@ pub struct EmitterParams {
     pub emissive: [f32; 3],
     pub emissive_strength: f32,
     /// Nominal emitter extent in tiles (a burst is wider than a
-    /// tracer point).
+    /// tracer point). For a melee slash this is the slash *width*;
+    /// the slash length comes from the emitter's axis times the
+    /// attacker->victim distance. For a projectile streak this is
+    /// the streak *thickness*.
     pub size: f32,
+    /// Edge colour for the slice-4 effect-quad pass: the slash /
+    /// streak is drawn as a bright core (`color`) fading to this
+    /// edge colour. Families without a distinct edge set it equal
+    /// to `color` (a uniform streak); only the scratch has a red
+    /// edge on a white core.
+    pub edge_color: [f32; 3],
 }
 
 pub const CLASS_SMOKE: u32 = 0;
@@ -31,6 +40,228 @@ pub const CLASS_LIQUID: u32 = 3;
 pub const CLASS_ENERGY: u32 = 4;
 pub const CLASS_GENERIC: u32 = 5;
 
+/// The resolved family of one effect event: a `Copy` enum the
+/// emitter carries instead of a per-emitter `String` (P1 — the
+/// string was the one allocation per spawn). Resolved once at
+/// ingest by [`family_for`]; the engine and the gates match on
+/// this, never on substrings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EffectFamily {
+    MeleeScratch,
+    Bullet,
+    BulletFlame,
+    BulletShrapnel,
+    Arrow,
+    Bolt,
+    Thrown,
+    MuzzleFlash,
+    LineFlame,
+    Explosion,
+    Blood,
+    Smoke,
+    HitFlash,
+    Sound,
+    Generic,
+}
+
+/// Resolve (kind, effect id) to a family.
+///
+/// Resolution order: the kind names a known effect family first
+/// for the scratch, then id substrings, then the kind's default.
+/// Unknown ids fall back to a visible generic emitter.
+///
+/// The scratch is **kind-gated, not id-gated**: only
+/// `EffectKind::MeleeSlash` resolves to `MeleeScratch`. A
+/// `HitFlash` carrying the id `"melee_scratch"` — exactly what
+/// the system's degenerate-slash fallback produces — must resolve
+/// to plain flash parameters, or the fallback would still draw a
+/// slash.
+pub fn family_for(kind: EffectKind, effect_id: &str) -> EffectFamily {
+    if kind == EffectKind::MeleeSlash {
+        return EffectFamily::MeleeScratch;
+    }
+    // Sound markers have no visual emitter whatever the id says
+    // (a "gunshot" id contains "shot" — it must still be a sound,
+    // not a bullet). This check is before the id substrings, the
+    // way the old `params_for` returned None for Sound first.
+    if kind == EffectKind::Sound {
+        return EffectFamily::Sound;
+    }
+    let id = effect_id.to_ascii_lowercase();
+    if id.contains("explosion") || id.contains("grenade") || id.contains("bomb") {
+        return EffectFamily::Explosion;
+    }
+    if id.contains("line_flame") || id.contains("lineflame") {
+        return EffectFamily::LineFlame;
+    }
+    if id.contains("muzzle") || id.contains("flash") {
+        return EffectFamily::MuzzleFlash;
+    }
+    if id.contains("flame") {
+        return EffectFamily::BulletFlame;
+    }
+    if id.contains("shrapnel") {
+        return EffectFamily::BulletShrapnel;
+    }
+    if id.contains("bullet") || id.contains("shot") || id.contains("tracer") {
+        return EffectFamily::Bullet;
+    }
+    if id.contains("arrow") {
+        return EffectFamily::Arrow;
+    }
+    if id.contains("bolt") {
+        return EffectFamily::Bolt;
+    }
+    if id.contains("thrown") {
+        return EffectFamily::Thrown;
+    }
+    if id.contains("smoke") {
+        return EffectFamily::Smoke;
+    }
+    if id.contains("blood") || id.contains("splash") {
+        return EffectFamily::Blood;
+    }
+    match kind {
+        EffectKind::Explosion => EffectFamily::Explosion,
+        EffectKind::Projectile => EffectFamily::Bullet,
+        EffectKind::HitFlash => EffectFamily::HitFlash,
+        EffectKind::Sound => EffectFamily::Sound,
+        _ => EffectFamily::Generic,
+    }
+}
+
+/// Parameters for one resolved family.
+pub fn params_for_family(family: EffectFamily) -> Option<EmitterParams> {
+    // Sound markers have no visual emitter: they are forwarded to
+    // the engine's audio hook as data (the Emitter records them
+    // with `params: None`) and expire immediately.
+    if family == EffectFamily::Sound {
+        return None;
+    }
+    let p = |render_class: u32,
+             color: [f32; 3],
+             emissive: [f32; 3],
+             emissive_strength: f32,
+             size: f32,
+             edge_color: [f32; 3]| {
+        EmitterParams {
+            render_class,
+            color,
+            emissive,
+            emissive_strength,
+            size,
+            edge_color,
+        }
+    };
+    Some(match family {
+        EffectFamily::Sound => unreachable!(),
+        EffectFamily::MeleeScratch => p(
+            CLASS_ENERGY,
+            [1.0, 1.0, 1.0],
+            [1.0, 1.0, 1.0],
+            2.2,
+            0.18,
+            [0.9, 0.1, 0.1],
+        ),
+        EffectFamily::Explosion => p(
+            CLASS_FLAME,
+            [0.98, 0.55, 0.16],
+            [1.0, 0.62, 0.18],
+            3.2,
+            1.6,
+            [0.98, 0.55, 0.16],
+        ),
+        EffectFamily::MuzzleFlash => p(
+            CLASS_ENERGY,
+            [1.0, 0.85, 0.45],
+            [1.0, 0.8, 0.4],
+            2.6,
+            0.5,
+            [1.0, 0.85, 0.45],
+        ),
+        EffectFamily::Bullet => p(
+            CLASS_ENERGY,
+            [1.0, 0.92, 0.65],
+            [1.0, 0.9, 0.55],
+            2.0,
+            0.22,
+            [1.0, 0.92, 0.65],
+        ),
+        EffectFamily::BulletFlame => p(
+            CLASS_FLAME,
+            [1.0, 0.55, 0.15],
+            [1.0, 0.5, 0.1],
+            2.8,
+            0.3,
+            [1.0, 0.55, 0.15],
+        ),
+        EffectFamily::BulletShrapnel => p(
+            CLASS_GENERIC,
+            [0.6, 0.6, 0.62],
+            [0.6, 0.6, 0.62],
+            0.6,
+            0.18,
+            [0.6, 0.6, 0.62],
+        ),
+        EffectFamily::Arrow | EffectFamily::Bolt => p(
+            CLASS_ENERGY,
+            [0.95, 0.95, 0.85],
+            [0.95, 0.95, 0.85],
+            1.6,
+            0.12,
+            [0.95, 0.95, 0.85],
+        ),
+        EffectFamily::Thrown => p(
+            CLASS_GENERIC,
+            [0.85, 0.8, 0.7],
+            [0.85, 0.8, 0.7],
+            0.4,
+            0.3,
+            [0.85, 0.8, 0.7],
+        ),
+        EffectFamily::LineFlame => p(
+            CLASS_FLAME,
+            [1.0, 0.6, 0.2],
+            [1.0, 0.55, 0.15],
+            2.8,
+            0.5,
+            [1.0, 0.6, 0.2],
+        ),
+        EffectFamily::Smoke => p(
+            CLASS_SMOKE,
+            [0.62, 0.62, 0.64],
+            [0.62, 0.62, 0.64],
+            0.0,
+            1.0,
+            [0.62, 0.62, 0.64],
+        ),
+        EffectFamily::Blood => p(
+            CLASS_LIQUID,
+            [0.55, 0.06, 0.05],
+            [0.55, 0.06, 0.05],
+            0.0,
+            0.7,
+            [0.55, 0.06, 0.05],
+        ),
+        EffectFamily::HitFlash => p(
+            CLASS_ENERGY,
+            [1.0, 1.0, 1.0],
+            [1.0, 1.0, 1.0],
+            1.8,
+            0.6,
+            [1.0, 1.0, 1.0],
+        ),
+        EffectFamily::Generic => p(
+            CLASS_GENERIC,
+            [0.9, 0.9, 0.9],
+            [0.9, 0.9, 0.9],
+            0.8,
+            0.8,
+            [0.9, 0.9, 0.9],
+        ),
+    })
+}
+
 /// Parameters for one event. Resolution order: the effect id names
 /// a known effect family first (an explosion is a flame burst
 /// whatever the wire kind says), then the kind's default. Unknown
@@ -39,95 +270,5 @@ pub const CLASS_GENERIC: u32 = 5;
 /// not firing), in the same spirit as the voxelizer's magenta
 /// placeholder for unknown tile ids.
 pub fn params_for(kind: EffectKind, effect_id: &str) -> Option<EmitterParams> {
-    // Sound markers have no visual emitter: they are forwarded to
-    // the engine's audio hook as data (the Emitter records them
-    // with `params: None`) and expire immediately.
-    if kind == EffectKind::Sound {
-        return None;
-    }
-    let id = effect_id.to_ascii_lowercase();
-    if id.contains("explosion") || id.contains("grenade") || id.contains("bomb") {
-        return Some(EmitterParams {
-            render_class: CLASS_FLAME,
-            color: [0.98, 0.55, 0.16],
-            emissive: [1.0, 0.62, 0.18],
-            emissive_strength: 3.2,
-            size: 1.6,
-        });
-    }
-    if id.contains("muzzle") || id.contains("flash") {
-        return Some(EmitterParams {
-            render_class: CLASS_ENERGY,
-            color: [1.0, 0.85, 0.45],
-            emissive: [1.0, 0.8, 0.4],
-            emissive_strength: 2.6,
-            size: 0.5,
-        });
-    }
-    if id.contains("bullet") || id.contains("shot") || id.contains("tracer") {
-        return Some(EmitterParams {
-            render_class: CLASS_ENERGY,
-            color: [1.0, 0.92, 0.65],
-            emissive: [1.0, 0.9, 0.55],
-            emissive_strength: 2.0,
-            size: 0.22,
-        });
-    }
-    if id.contains("smoke") {
-        return Some(EmitterParams {
-            render_class: CLASS_SMOKE,
-            color: [0.62, 0.62, 0.64],
-            emissive: [0.62, 0.62, 0.64],
-            emissive_strength: 0.0,
-            size: 1.0,
-        });
-    }
-    if id.contains("blood") || id.contains("splash") {
-        return Some(EmitterParams {
-            render_class: CLASS_LIQUID,
-            color: [0.55, 0.06, 0.05],
-            emissive: [0.55, 0.06, 0.05],
-            emissive_strength: 0.0,
-            size: 0.7,
-        });
-    }
-    match kind {
-        EffectKind::Explosion => Some(EmitterParams {
-            render_class: CLASS_FLAME,
-            color: [0.98, 0.55, 0.16],
-            emissive: [1.0, 0.62, 0.18],
-            emissive_strength: 3.2,
-            size: 1.6,
-        }),
-        EffectKind::Projectile => Some(EmitterParams {
-            render_class: CLASS_GENERIC,
-            color: [0.85, 0.8, 0.7],
-            emissive: [0.85, 0.8, 0.7],
-            emissive_strength: 0.4,
-            size: 0.3,
-        }),
-        EffectKind::HitFlash => Some(EmitterParams {
-            render_class: CLASS_ENERGY,
-            color: [1.0, 1.0, 1.0],
-            emissive: [1.0, 1.0, 1.0],
-            emissive_strength: 1.8,
-            size: 0.6,
-        }),
-        EffectKind::Animation | EffectKind::Other => Some(EmitterParams {
-            render_class: CLASS_GENERIC,
-            color: [0.9, 0.9, 0.9],
-            emissive: [0.9, 0.9, 0.9],
-            emissive_strength: 0.8,
-            size: 0.8,
-        }),
-        // Sound returned None above. Any future/unknown kind value
-        // (the wire enum is an open u8) gets the generic flash.
-        _ => Some(EmitterParams {
-            render_class: CLASS_GENERIC,
-            color: [0.9, 0.9, 0.9],
-            emissive: [0.9, 0.9, 0.9],
-            emissive_strength: 0.8,
-            size: 0.8,
-        }),
-    }
+    params_for_family(family_for(kind, effect_id))
 }
