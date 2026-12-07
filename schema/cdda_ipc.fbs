@@ -396,6 +396,10 @@ table LightUpdate {
 // Effects
 // ---------------------------------------------------------------------------
 
+/// What kind of transient visual/audio effect this event is. Additive
+/// only: never renumber, never remove — old readers ignore unknown
+/// values (the wire enum is an open ubyte; see `transient::params_for`,
+/// whose `_` arm gives unknown kinds a visible generic flash).
 enum EffectKind : ubyte {
   Animation = 0,
   Projectile = 1,
@@ -403,11 +407,27 @@ enum EffectKind : ubyte {
   HitFlash = 3,
   Explosion = 4,
   Other = 5,
+  /// Directional melee slash (combat effects, D5=B, 2026-12-07):
+  /// `from_pos` is the attacker's tile, `to_pos` the victim's tile,
+  /// so the engine can draw the slash along the attacker->victim
+  /// axis. Kept separate from `HitFlash` (which means "victim
+  /// flashed", with `from_pos == to_pos == victim`) so gates can
+  /// assert on the kind, not on a string. The victim flash still
+  /// rides as its own `HitFlash` event in the same flush.
+  MeleeSlash = 6,
 }
 
 table EffectEvent {
   kind: EffectKind;
   /// Tileset/animation id or sound id, depending on kind.
+  /// Conventions (combat effects, 2026-12-07; `effect_id` is a
+  /// contract, not free text — `transient::params_for` resolves
+  /// families by substring): `melee_scratch` (MeleeSlash),
+  /// `bullet` / `bullet_flame` / `bullet_shrapnel` (Projectile),
+  /// `arrow`, `bolt`, `thrown` (Projectile, slower duration),
+  /// `muzzle_flash` (a flash at the shooter, same flush as the
+  /// Projectile), `line_flame` (Projectile with DRAW_AS_LINE —
+  /// the line event, plus one bullet at the end).
   effect_id: string;
   from_pos: Vec3i;
   to_pos: Vec3i;

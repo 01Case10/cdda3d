@@ -40,6 +40,14 @@ struct FieldOnTileT;
 
 struct DisplayedField;
 
+struct ItemStack;
+struct ItemStackBuilder;
+struct ItemStackT;
+
+struct ItemStackOnTile;
+struct ItemStackOnTileBuilder;
+struct ItemStackOnTileT;
+
 struct SubmapBlock;
 struct SubmapBlockBuilder;
 struct SubmapBlockT;
@@ -248,6 +256,10 @@ inline const char *EnumNameFacing(Facing e) {
   return EnumNamesFacing()[index];
 }
 
+/// What kind of transient visual/audio effect this event is. Additive
+/// only: never renumber, never remove — old readers ignore unknown
+/// values (the wire enum is an open ubyte; see `transient::params_for`,
+/// whose `_` arm gives unknown kinds a visible generic flash).
 enum EffectKind : uint8_t {
   EffectKind_Animation = 0,
   EffectKind_Projectile = 1,
@@ -255,37 +267,47 @@ enum EffectKind : uint8_t {
   EffectKind_HitFlash = 3,
   EffectKind_Explosion = 4,
   EffectKind_Other = 5,
+  /// Directional melee slash (combat effects, D5=B, 2026-12-07):
+  /// `from_pos` is the attacker's tile, `to_pos` the victim's tile,
+  /// so the engine can draw the slash along the attacker->victim
+  /// axis. Kept separate from `HitFlash` (which means "victim
+  /// flashed", with `from_pos == to_pos == victim`) so gates can
+  /// assert on the kind, not on a string. The victim flash still
+  /// rides as its own `HitFlash` event in the same flush.
+  EffectKind_MeleeSlash = 6,
   EffectKind_MIN = EffectKind_Animation,
-  EffectKind_MAX = EffectKind_Other
+  EffectKind_MAX = EffectKind_MeleeSlash
 };
 
-inline const EffectKind (&EnumValuesEffectKind())[6] {
+inline const EffectKind (&EnumValuesEffectKind())[7] {
   static const EffectKind values[] = {
     EffectKind_Animation,
     EffectKind_Projectile,
     EffectKind_Sound,
     EffectKind_HitFlash,
     EffectKind_Explosion,
-    EffectKind_Other
+    EffectKind_Other,
+    EffectKind_MeleeSlash
   };
   return values;
 }
 
 inline const char * const *EnumNamesEffectKind() {
-  static const char * const names[7] = {
+  static const char * const names[8] = {
     "Animation",
     "Projectile",
     "Sound",
     "HitFlash",
     "Explosion",
     "Other",
+    "MeleeSlash",
     nullptr
   };
   return names;
 }
 
 inline const char *EnumNameEffectKind(EffectKind e) {
-  if (::flatbuffers::IsOutRange(e, EffectKind_Animation, EffectKind_Other)) return "";
+  if (::flatbuffers::IsOutRange(e, EffectKind_Animation, EffectKind_MeleeSlash)) return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesEffectKind()[index];
 }
@@ -1552,6 +1574,153 @@ inline ::flatbuffers::Offset<FieldOnTile> CreateFieldOnTile(
 
 ::flatbuffers::Offset<FieldOnTile> CreateFieldOnTile(::flatbuffers::FlatBufferBuilder &_fbb, const FieldOnTileT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
 
+struct ItemStackT : public ::flatbuffers::NativeTable {
+  typedef ItemStack TableType;
+  uint32_t item = 0;
+  uint16_t count = 0;
+};
+
+/// One item stack (Parity P3, decision D4=A): the ground model is a
+/// LIST of stacks per tile (`map::i_at`, map.h:1424) — identical
+/// items on a tile merge into one stack.
+struct ItemStack FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef ItemStackT NativeTableType;
+  typedef ItemStackBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_ITEM = 4,
+    VT_COUNT = 6
+  };
+  /// Item def id (a TileDef of kind Item), 0 = none.
+  uint32_t item() const {
+    return GetField<uint32_t>(VT_ITEM, 0);
+  }
+  /// Units in the stack; >1 means a pile of that item.
+  uint16_t count() const {
+    return GetField<uint16_t>(VT_COUNT, 0);
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyField<uint32_t>(verifier, VT_ITEM, 4) &&
+           VerifyField<uint16_t>(verifier, VT_COUNT, 2) &&
+           verifier.EndTable();
+  }
+  ItemStackT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(ItemStackT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<ItemStack> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const ItemStackT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct ItemStackBuilder {
+  typedef ItemStack Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_item(uint32_t item) {
+    fbb_.AddElement<uint32_t>(ItemStack::VT_ITEM, item, 0);
+  }
+  void add_count(uint16_t count) {
+    fbb_.AddElement<uint16_t>(ItemStack::VT_COUNT, count, 0);
+  }
+  explicit ItemStackBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<ItemStack> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<ItemStack>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<ItemStack> CreateItemStack(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    uint32_t item = 0,
+    uint16_t count = 0) {
+  ItemStackBuilder builder_(_fbb);
+  builder_.add_item(item);
+  builder_.add_count(count);
+  return builder_.Finish();
+}
+
+::flatbuffers::Offset<ItemStack> CreateItemStack(::flatbuffers::FlatBufferBuilder &_fbb, const ItemStackT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
+struct ItemStackOnTileT : public ::flatbuffers::NativeTable {
+  typedef ItemStackOnTile TableType;
+  uint16_t tile_index = 0;
+  uint32_t item = 0;
+  uint16_t count = 0;
+};
+
+/// One item stack on one tile (sparse, like FieldOnTile): a tile
+/// holding N stacks contributes N entries.
+struct ItemStackOnTile FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef ItemStackOnTileT NativeTableType;
+  typedef ItemStackOnTileBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_TILE_INDEX = 4,
+    VT_ITEM = 6,
+    VT_COUNT = 8
+  };
+  /// Index into the owning SubmapBlock's 12x12 tile arrays (row-major).
+  uint16_t tile_index() const {
+    return GetField<uint16_t>(VT_TILE_INDEX, 0);
+  }
+  /// Item def id (a TileDef of kind Item).
+  uint32_t item() const {
+    return GetField<uint32_t>(VT_ITEM, 0);
+  }
+  /// Units in the stack.
+  uint16_t count() const {
+    return GetField<uint16_t>(VT_COUNT, 0);
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyField<uint16_t>(verifier, VT_TILE_INDEX, 2) &&
+           VerifyField<uint32_t>(verifier, VT_ITEM, 4) &&
+           VerifyField<uint16_t>(verifier, VT_COUNT, 2) &&
+           verifier.EndTable();
+  }
+  ItemStackOnTileT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(ItemStackOnTileT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<ItemStackOnTile> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const ItemStackOnTileT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct ItemStackOnTileBuilder {
+  typedef ItemStackOnTile Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_tile_index(uint16_t tile_index) {
+    fbb_.AddElement<uint16_t>(ItemStackOnTile::VT_TILE_INDEX, tile_index, 0);
+  }
+  void add_item(uint32_t item) {
+    fbb_.AddElement<uint32_t>(ItemStackOnTile::VT_ITEM, item, 0);
+  }
+  void add_count(uint16_t count) {
+    fbb_.AddElement<uint16_t>(ItemStackOnTile::VT_COUNT, count, 0);
+  }
+  explicit ItemStackOnTileBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<ItemStackOnTile> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<ItemStackOnTile>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<ItemStackOnTile> CreateItemStackOnTile(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    uint16_t tile_index = 0,
+    uint32_t item = 0,
+    uint16_t count = 0) {
+  ItemStackOnTileBuilder builder_(_fbb);
+  builder_.add_item(item);
+  builder_.add_count(count);
+  builder_.add_tile_index(tile_index);
+  return builder_.Finish();
+}
+
+::flatbuffers::Offset<ItemStackOnTile> CreateItemStackOnTile(::flatbuffers::FlatBufferBuilder &_fbb, const ItemStackOnTileT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
 struct SubmapBlockT : public ::flatbuffers::NativeTable {
   typedef SubmapBlock TableType;
   std::unique_ptr<cdda::ipc::Vec3i> origin{};
@@ -1569,6 +1738,7 @@ struct SubmapBlockT : public ::flatbuffers::NativeTable {
   std::vector<bool> outside{};
   std::vector<uint8_t> light_frac{};
   std::vector<uint8_t> light_tint{};
+  std::vector<std::unique_ptr<cdda::ipc::ItemStackOnTileT>> item_stacks{};
   SubmapBlockT() = default;
   SubmapBlockT(const SubmapBlockT &o);
   SubmapBlockT(SubmapBlockT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -1595,7 +1765,8 @@ struct SubmapBlock FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_HAS_GRAFFITI = 26,
     VT_OUTSIDE = 28,
     VT_LIGHT_FRAC = 30,
-    VT_LIGHT_TINT = 32
+    VT_LIGHT_TINT = 32,
+    VT_ITEM_STACKS = 34
   };
   /// Absolute tile coordinates of the block's corner (x, y) and its z-level.
   const cdda::ipc::Vec3i *origin() const {
@@ -1671,6 +1842,17 @@ struct SubmapBlock FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   const ::flatbuffers::Vector<uint8_t> *light_tint() const {
     return GetPointer<const ::flatbuffers::Vector<uint8_t> *>(VT_LIGHT_TINT);
   }
+  /// Sparse: the FULL per-tile item stack lists (Parity P3,
+  /// decision D4=A). Every tile with at least one stack
+  /// contributes one entry per stack, so this field alone
+  /// reconstructs the ground model; `top_item`/`item_count`
+  /// above stay populated as the pile's uppermost stack for
+  /// older consumers (the engine's item billboards read only
+  /// the top). Appended last: additive/non-breaking, old data
+  /// reads as absent (= fall back to top_item/item_count).
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::ItemStackOnTile>> *item_stacks() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::ItemStackOnTile>> *>(VT_ITEM_STACKS);
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<cdda::ipc::Vec3i>(verifier, VT_ORIGIN, 4) &&
@@ -1703,6 +1885,9 @@ struct SubmapBlock FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            verifier.VerifyVector(light_frac()) &&
            VerifyOffset(verifier, VT_LIGHT_TINT) &&
            verifier.VerifyVector(light_tint()) &&
+           VerifyOffset(verifier, VT_ITEM_STACKS) &&
+           verifier.VerifyVector(item_stacks()) &&
+           verifier.VerifyVectorOfTables(item_stacks()) &&
            verifier.EndTable();
   }
   SubmapBlockT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -1759,6 +1944,9 @@ struct SubmapBlockBuilder {
   void add_light_tint(::flatbuffers::Offset<::flatbuffers::Vector<uint8_t>> light_tint) {
     fbb_.AddOffset(SubmapBlock::VT_LIGHT_TINT, light_tint);
   }
+  void add_item_stacks(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::ItemStackOnTile>>> item_stacks) {
+    fbb_.AddOffset(SubmapBlock::VT_ITEM_STACKS, item_stacks);
+  }
   explicit SubmapBlockBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -1786,8 +1974,10 @@ inline ::flatbuffers::Offset<SubmapBlock> CreateSubmapBlock(
     ::flatbuffers::Offset<::flatbuffers::Vector<uint8_t>> has_graffiti = 0,
     ::flatbuffers::Offset<::flatbuffers::Vector<uint8_t>> outside = 0,
     ::flatbuffers::Offset<::flatbuffers::Vector<uint8_t>> light_frac = 0,
-    ::flatbuffers::Offset<::flatbuffers::Vector<uint8_t>> light_tint = 0) {
+    ::flatbuffers::Offset<::flatbuffers::Vector<uint8_t>> light_tint = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::ItemStackOnTile>>> item_stacks = 0) {
   SubmapBlockBuilder builder_(_fbb);
+  builder_.add_item_stacks(item_stacks);
   builder_.add_light_tint(light_tint);
   builder_.add_light_frac(light_frac);
   builder_.add_outside(outside);
@@ -1822,7 +2012,8 @@ inline ::flatbuffers::Offset<SubmapBlock> CreateSubmapBlockDirect(
     const std::vector<uint8_t> *has_graffiti = nullptr,
     const std::vector<uint8_t> *outside = nullptr,
     const std::vector<uint8_t> *light_frac = nullptr,
-    const std::vector<uint8_t> *light_tint = nullptr) {
+    const std::vector<uint8_t> *light_tint = nullptr,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::ItemStackOnTile>> *item_stacks = nullptr) {
   auto terrain__ = terrain ? _fbb.CreateVector<uint32_t>(*terrain) : 0;
   auto furniture__ = furniture ? _fbb.CreateVector<uint32_t>(*furniture) : 0;
   auto trap__ = trap ? _fbb.CreateVector<uint32_t>(*trap) : 0;
@@ -1837,6 +2028,7 @@ inline ::flatbuffers::Offset<SubmapBlock> CreateSubmapBlockDirect(
   auto outside__ = outside ? _fbb.CreateVector<uint8_t>(*outside) : 0;
   auto light_frac__ = light_frac ? _fbb.CreateVector<uint8_t>(*light_frac) : 0;
   auto light_tint__ = light_tint ? _fbb.CreateVector<uint8_t>(*light_tint) : 0;
+  auto item_stacks__ = item_stacks ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::ItemStackOnTile>>(*item_stacks) : 0;
   return cdda::ipc::CreateSubmapBlock(
       _fbb,
       origin,
@@ -1853,7 +2045,8 @@ inline ::flatbuffers::Offset<SubmapBlock> CreateSubmapBlockDirect(
       has_graffiti__,
       outside__,
       light_frac__,
-      light_tint__);
+      light_tint__,
+      item_stacks__);
 }
 
 ::flatbuffers::Offset<SubmapBlock> CreateSubmapBlock(::flatbuffers::FlatBufferBuilder &_fbb, const SubmapBlockT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
@@ -2821,6 +3014,7 @@ struct TileChangeT : public ::flatbuffers::NativeTable {
   uint8_t light_tint_r = 0;
   uint8_t light_tint_g = 0;
   uint8_t light_tint_b = 0;
+  std::vector<std::unique_ptr<cdda::ipc::ItemStackT>> items{};
   TileChangeT() = default;
   TileChangeT(const TileChangeT &o);
   TileChangeT(TileChangeT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -2847,7 +3041,8 @@ struct TileChange FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_LIGHT_FRAC = 28,
     VT_LIGHT_TINT_R = 30,
     VT_LIGHT_TINT_G = 32,
-    VT_LIGHT_TINT_B = 34
+    VT_LIGHT_TINT_B = 34,
+    VT_ITEMS = 36
   };
   const cdda::ipc::Vec3i *pos() const {
     return GetStruct<const cdda::ipc::Vec3i *>(VT_POS);
@@ -2914,6 +3109,15 @@ struct TileChange FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   uint8_t light_tint_b() const {
     return GetField<uint8_t>(VT_LIGHT_TINT_B, 0);
   }
+  /// The tile's FULL item stack list after this change (Parity
+  /// P3, decision D4=A; replaces the tile's previous list, like
+  /// `fields` above). Absent = old data (fall back to the
+  /// top_item/item_count pair); present-but-empty = the pile is
+  /// gone. `top_item`/`item_count` above stay populated as the
+  /// uppermost stack. Appended last: additive/non-breaking.
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::ItemStack>> *items() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::ItemStack>> *>(VT_ITEMS);
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<cdda::ipc::Vec3i>(verifier, VT_POS, 4) &&
@@ -2934,6 +3138,9 @@ struct TileChange FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyField<uint8_t>(verifier, VT_LIGHT_TINT_R, 1) &&
            VerifyField<uint8_t>(verifier, VT_LIGHT_TINT_G, 1) &&
            VerifyField<uint8_t>(verifier, VT_LIGHT_TINT_B, 1) &&
+           VerifyOffset(verifier, VT_ITEMS) &&
+           verifier.VerifyVector(items()) &&
+           verifier.VerifyVectorOfTables(items()) &&
            verifier.EndTable();
   }
   TileChangeT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -2993,6 +3200,9 @@ struct TileChangeBuilder {
   void add_light_tint_b(uint8_t light_tint_b) {
     fbb_.AddElement<uint8_t>(TileChange::VT_LIGHT_TINT_B, light_tint_b, 0);
   }
+  void add_items(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::ItemStack>>> items) {
+    fbb_.AddOffset(TileChange::VT_ITEMS, items);
+  }
   explicit TileChangeBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -3021,8 +3231,10 @@ inline ::flatbuffers::Offset<TileChange> CreateTileChange(
     uint8_t light_frac = 0,
     uint8_t light_tint_r = 0,
     uint8_t light_tint_g = 0,
-    uint8_t light_tint_b = 0) {
+    uint8_t light_tint_b = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::ItemStack>>> items = 0) {
   TileChangeBuilder builder_(_fbb);
+  builder_.add_items(items);
   builder_.add_displayed_field(displayed_field);
   builder_.add_top_item(top_item);
   builder_.add_fields(fields);
@@ -3059,8 +3271,10 @@ inline ::flatbuffers::Offset<TileChange> CreateTileChangeDirect(
     uint8_t light_frac = 0,
     uint8_t light_tint_r = 0,
     uint8_t light_tint_g = 0,
-    uint8_t light_tint_b = 0) {
+    uint8_t light_tint_b = 0,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::ItemStack>> *items = nullptr) {
   auto fields__ = fields ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::FieldOnTile>>(*fields) : 0;
+  auto items__ = items ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::ItemStack>>(*items) : 0;
   return cdda::ipc::CreateTileChange(
       _fbb,
       pos,
@@ -3078,7 +3292,8 @@ inline ::flatbuffers::Offset<TileChange> CreateTileChangeDirect(
       light_frac,
       light_tint_r,
       light_tint_g,
-      light_tint_b);
+      light_tint_b,
+      items__);
 }
 
 ::flatbuffers::Offset<TileChange> CreateTileChange(::flatbuffers::FlatBufferBuilder &_fbb, const TileChangeT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
@@ -3440,6 +3655,14 @@ struct EffectEvent FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     return static_cast<cdda::ipc::EffectKind>(GetField<uint8_t>(VT_KIND, 0));
   }
   /// Tileset/animation id or sound id, depending on kind.
+  /// Conventions (combat effects, 2026-12-07; `effect_id` is a
+  /// contract, not free text — `transient::params_for` resolves
+  /// families by substring): `melee_scratch` (MeleeSlash),
+  /// `bullet` / `bullet_flame` / `bullet_shrapnel` (Projectile),
+  /// `arrow`, `bolt`, `thrown` (Projectile, slower duration),
+  /// `muzzle_flash` (a flash at the shooter, same flush as the
+  /// Projectile), `line_flame` (Projectile with DRAW_AS_LINE —
+  /// the line event, plus one bullet at the end).
   const ::flatbuffers::String *effect_id() const {
     return GetPointer<const ::flatbuffers::String *>(VT_EFFECT_ID);
   }
@@ -4876,6 +5099,67 @@ inline ::flatbuffers::Offset<FieldOnTile> CreateFieldOnTile(::flatbuffers::FlatB
       _intensity);
 }
 
+inline ItemStackT *ItemStack::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<ItemStackT>(new ItemStackT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void ItemStack::UnPackTo(ItemStackT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = item(); _o->item = _e; }
+  { auto _e = count(); _o->count = _e; }
+}
+
+inline ::flatbuffers::Offset<ItemStack> ItemStack::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const ItemStackT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateItemStack(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<ItemStack> CreateItemStack(::flatbuffers::FlatBufferBuilder &_fbb, const ItemStackT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const ItemStackT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _item = _o->item;
+  auto _count = _o->count;
+  return cdda::ipc::CreateItemStack(
+      _fbb,
+      _item,
+      _count);
+}
+
+inline ItemStackOnTileT *ItemStackOnTile::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<ItemStackOnTileT>(new ItemStackOnTileT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void ItemStackOnTile::UnPackTo(ItemStackOnTileT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = tile_index(); _o->tile_index = _e; }
+  { auto _e = item(); _o->item = _e; }
+  { auto _e = count(); _o->count = _e; }
+}
+
+inline ::flatbuffers::Offset<ItemStackOnTile> ItemStackOnTile::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const ItemStackOnTileT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateItemStackOnTile(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<ItemStackOnTile> CreateItemStackOnTile(::flatbuffers::FlatBufferBuilder &_fbb, const ItemStackOnTileT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const ItemStackOnTileT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _tile_index = _o->tile_index;
+  auto _item = _o->item;
+  auto _count = _o->count;
+  return cdda::ipc::CreateItemStackOnTile(
+      _fbb,
+      _tile_index,
+      _item,
+      _count);
+}
+
 inline SubmapBlockT::SubmapBlockT(const SubmapBlockT &o)
       : origin((o.origin) ? new cdda::ipc::Vec3i(*o.origin) : nullptr),
         terrain(o.terrain),
@@ -4893,6 +5177,8 @@ inline SubmapBlockT::SubmapBlockT(const SubmapBlockT &o)
         light_tint(o.light_tint) {
   fields.reserve(o.fields.size());
   for (const auto &fields_ : o.fields) { fields.emplace_back((fields_) ? new cdda::ipc::FieldOnTileT(*fields_) : nullptr); }
+  item_stacks.reserve(o.item_stacks.size());
+  for (const auto &item_stacks_ : o.item_stacks) { item_stacks.emplace_back((item_stacks_) ? new cdda::ipc::ItemStackOnTileT(*item_stacks_) : nullptr); }
 }
 
 inline SubmapBlockT &SubmapBlockT::operator=(SubmapBlockT o) FLATBUFFERS_NOEXCEPT {
@@ -4911,6 +5197,7 @@ inline SubmapBlockT &SubmapBlockT::operator=(SubmapBlockT o) FLATBUFFERS_NOEXCEP
   std::swap(outside, o.outside);
   std::swap(light_frac, o.light_frac);
   std::swap(light_tint, o.light_tint);
+  std::swap(item_stacks, o.item_stacks);
   return *this;
 }
 
@@ -4938,6 +5225,7 @@ inline void SubmapBlock::UnPackTo(SubmapBlockT *_o, const ::flatbuffers::resolve
   { auto _e = outside(); if (_e) { _o->outside.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { _o->outside[_i] = _e->Get(_i) != 0; } } else { _o->outside.resize(0); } }
   { auto _e = light_frac(); if (_e) { _o->light_frac.resize(_e->size()); std::copy(_e->begin(), _e->end(), _o->light_frac.begin()); } }
   { auto _e = light_tint(); if (_e) { _o->light_tint.resize(_e->size()); std::copy(_e->begin(), _e->end(), _o->light_tint.begin()); } }
+  { auto _e = item_stacks(); if (_e) { _o->item_stacks.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->item_stacks[_i]) { _e->Get(_i)->UnPackTo(_o->item_stacks[_i].get(), _resolver); } else { _o->item_stacks[_i] = std::unique_ptr<cdda::ipc::ItemStackOnTileT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->item_stacks.resize(0); } }
 }
 
 inline ::flatbuffers::Offset<SubmapBlock> SubmapBlock::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const SubmapBlockT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -4963,6 +5251,7 @@ inline ::flatbuffers::Offset<SubmapBlock> CreateSubmapBlock(::flatbuffers::FlatB
   auto _outside = _o->outside.size() ? _fbb.CreateVector(_o->outside) : 0;
   auto _light_frac = _o->light_frac.size() ? _fbb.CreateVector(_o->light_frac) : 0;
   auto _light_tint = _o->light_tint.size() ? _fbb.CreateVector(_o->light_tint) : 0;
+  auto _item_stacks = _o->item_stacks.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::ItemStackOnTile>> (_o->item_stacks.size(), [](size_t i, _VectorArgs *__va) { return CreateItemStackOnTile(*__va->__fbb, __va->__o->item_stacks[i].get(), __va->__rehasher); }, &_va ) : 0;
   return cdda::ipc::CreateSubmapBlock(
       _fbb,
       _origin,
@@ -4979,7 +5268,8 @@ inline ::flatbuffers::Offset<SubmapBlock> CreateSubmapBlock(::flatbuffers::FlatB
       _has_graffiti,
       _outside,
       _light_frac,
-      _light_tint);
+      _light_tint,
+      _item_stacks);
 }
 
 inline EntityT::EntityT(const EntityT &o)
@@ -5353,6 +5643,8 @@ inline TileChangeT::TileChangeT(const TileChangeT &o)
         light_tint_b(o.light_tint_b) {
   fields.reserve(o.fields.size());
   for (const auto &fields_ : o.fields) { fields.emplace_back((fields_) ? new cdda::ipc::FieldOnTileT(*fields_) : nullptr); }
+  items.reserve(o.items.size());
+  for (const auto &items_ : o.items) { items.emplace_back((items_) ? new cdda::ipc::ItemStackT(*items_) : nullptr); }
 }
 
 inline TileChangeT &TileChangeT::operator=(TileChangeT o) FLATBUFFERS_NOEXCEPT {
@@ -5372,6 +5664,7 @@ inline TileChangeT &TileChangeT::operator=(TileChangeT o) FLATBUFFERS_NOEXCEPT {
   std::swap(light_tint_r, o.light_tint_r);
   std::swap(light_tint_g, o.light_tint_g);
   std::swap(light_tint_b, o.light_tint_b);
+  std::swap(items, o.items);
   return *this;
 }
 
@@ -5400,6 +5693,7 @@ inline void TileChange::UnPackTo(TileChangeT *_o, const ::flatbuffers::resolver_
   { auto _e = light_tint_r(); _o->light_tint_r = _e; }
   { auto _e = light_tint_g(); _o->light_tint_g = _e; }
   { auto _e = light_tint_b(); _o->light_tint_b = _e; }
+  { auto _e = items(); if (_e) { _o->items.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->items[_i]) { _e->Get(_i)->UnPackTo(_o->items[_i].get(), _resolver); } else { _o->items[_i] = std::unique_ptr<cdda::ipc::ItemStackT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->items.resize(0); } }
 }
 
 inline ::flatbuffers::Offset<TileChange> TileChange::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const TileChangeT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -5426,6 +5720,7 @@ inline ::flatbuffers::Offset<TileChange> CreateTileChange(::flatbuffers::FlatBuf
   auto _light_tint_r = _o->light_tint_r;
   auto _light_tint_g = _o->light_tint_g;
   auto _light_tint_b = _o->light_tint_b;
+  auto _items = _o->items.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::ItemStack>> (_o->items.size(), [](size_t i, _VectorArgs *__va) { return CreateItemStack(*__va->__fbb, __va->__o->items[i].get(), __va->__rehasher); }, &_va ) : 0;
   return cdda::ipc::CreateTileChange(
       _fbb,
       _pos,
@@ -5443,7 +5738,8 @@ inline ::flatbuffers::Offset<TileChange> CreateTileChange(::flatbuffers::FlatBuf
       _light_frac,
       _light_tint_r,
       _light_tint_g,
-      _light_tint_b);
+      _light_tint_b,
+      _items);
 }
 
 inline DeltaT::DeltaT(const DeltaT &o)
