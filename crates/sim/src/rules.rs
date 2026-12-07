@@ -623,6 +623,27 @@ impl World {
                 if !input.pressed || self.ui.mode() != UiMode::UiInput {
                     return Vec::new();
                 }
+                // Right button (upstream MOUSE_RIGHT = QUIT
+                // in most menus): back out exactly as Escape
+                // does — never a row selection. `apply_click`
+                // is button-blind, so a right-click sent there
+                // would wrongly SELECT the clicked row.
+                // Every other value (0 = left, -1 = the schema
+                // default for "none") keeps the old behaviour:
+                // a click that selects. The engine always sets
+                // the button explicitly (0/2); -1 only arrives
+                // from senders that leave it unset.
+                if input.button == 2 {
+                    let view = self.ui_view(reg);
+                    let bounds = self.look_bounds();
+                    if self
+                        .ui
+                        .apply_ui_key(ui_share::input::KEY_ESCAPE, &view, bounds)
+                    {
+                        return self.ui_flush(reg);
+                    }
+                    return Vec::new();
+                }
                 let view = self.ui_view(reg);
                 if self.ui.apply_click(input.mouse_x, input.mouse_y, &view) {
                     return self.ui_flush(reg);

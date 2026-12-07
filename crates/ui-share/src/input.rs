@@ -17,6 +17,7 @@ pub const KEY_ENTER: i32 = 0x1002;
 pub const KEY_TAB: i32 = 0x1003;
 pub const KEY_BACKSPACE: i32 = 0x1004;
 pub const KEY_DELETE: i32 = 0x1005;
+pub const KEY_INSERT: i32 = 0x1006;
 pub const KEY_LEFT: i32 = 0x1010;
 pub const KEY_RIGHT: i32 = 0x1011;
 pub const KEY_UP: i32 = 0x1012;
@@ -27,6 +28,19 @@ pub const KEY_PAGE_UP: i32 = 0x1016;
 pub const KEY_PAGE_DOWN: i32 = 0x1017;
 /// F1..F12 are `KEY_F1 + (n-1)`.
 pub const KEY_F1: i32 = 0x1101;
+/// Numpad keys are upstream's `keyboard_code` KEYPAD_* —
+/// the numpad's own bindings, distinct from the main-row
+/// digits (e.g. KEYPAD_8 pans/moves where '8' does not):
+/// KEYPAD_0..KEYPAD_9 are `KEY_KEYPAD_0 + n`.
+/// KEYPAD_ENTER reuses KEY_ENTER (upstream binds it to
+/// CONFIRM/FIRE like Enter); NumpadComma/NumpadEqual have
+/// no upstream binding and stay unmapped.
+pub const KEY_KEYPAD_0: i32 = 0x1200;
+pub const KEY_KEYPAD_DIVIDE: i32 = 0x1210;
+pub const KEY_KEYPAD_MULTIPLY: i32 = 0x1211;
+pub const KEY_KEYPAD_MINUS: i32 = 0x1212;
+pub const KEY_KEYPAD_PLUS: i32 = 0x1213;
+pub const KEY_KEYPAD_PERIOD: i32 = 0x1214;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineKey {
