@@ -64,6 +64,25 @@ pub enum EffectFamily {
     Generic,
 }
 
+impl EffectFamily {
+    /// Families drawn as oriented quads (slice 4): a slash or a
+    /// streak has a direction worth drawing. Bursts, flashes,
+    /// smoke and blood stay field volumes; `Sound` has no visual.
+    pub fn is_oriented(self) -> bool {
+        matches!(
+            self,
+            EffectFamily::MeleeScratch
+                | EffectFamily::Bullet
+                | EffectFamily::BulletFlame
+                | EffectFamily::BulletShrapnel
+                | EffectFamily::Arrow
+                | EffectFamily::Bolt
+                | EffectFamily::Thrown
+                | EffectFamily::LineFlame
+        )
+    }
+}
+
 /// Resolve (kind, effect id) to a family.
 ///
 /// Resolution order: the kind names a known effect family first

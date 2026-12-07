@@ -346,3 +346,53 @@ fn seed_is_deterministic_per_effect_id() {
     assert_eq!(mk("bullet"), mk("bullet"));
     assert_ne!(mk("bullet"), mk("bullet_flame"));
 }
+
+/// Slice 4 (P1): the concurrent-emitter cap keeps
+/// player-involved emitters first (spawn order), then the newest
+/// non-player ones, up to the cap. A horde turn's flood of
+/// monster-vs-monster scratches must never evict the player's
+/// own.
+#[test]
+fn live_emitter_cap_keeps_player_involved_newest() {
+    let player = [5.0f32, 10.0, 0.0];
+    let mut sys = TransientSystem::new();
+    let mut evs = Vec::new();
+    // One player-involved scratch (the first spawned), then 9
+    // distant monster scratches.
+    evs.push(event(
+        EffectKind::MeleeSlash,
+        "melee_scratch",
+        (4, 10, 0),
+        (5, 10, 0),
+        180,
+    ));
+    for i in 0..9 {
+        evs.push(event(
+            EffectKind::MeleeSlash,
+            "melee_scratch",
+            (20 + i, 20, 0),
+            (21 + i, 20, 0),
+            180,
+        ));
+    }
+    sys.ingest(&effects(1, evs));
+    assert_eq!(sys.active().len(), 10);
+    sys.cap_concurrent(4, |e| e.from == [4.0, 10.0, 0.0] || e.to == player);
+    let kept = sys.active();
+    assert_eq!(kept.len(), 4, "cap is a hard cap");
+    assert!(
+        kept.iter().any(|e| e.to == player),
+        "the player-involved scratch survives the cap"
+    );
+    // The other three kept are the NEWEST non-player scratches.
+    let rest: Vec<[f32; 3]> = kept
+        .iter()
+        .filter(|e| e.to != player)
+        .map(|e| e.from)
+        .collect();
+    assert_eq!(
+        rest,
+        vec![[26.0, 20.0, 0.0], [27.0, 20.0, 0.0], [28.0, 20.0, 0.0]],
+        "non-player slots go to the newest emitters, in spawn order"
+    );
+}

@@ -317,6 +317,83 @@ pub enum AlphaMode {
 /// The reusable billboard pass. Owns pipelines + per-frame buffers;
 /// the engine keeps one of these and one for shadows alongside its
 /// world renderer.
+/// One uploaded packed atlas: its view and sampler, bound by
+/// the pass. The texture itself is retained by the cache (or by
+/// the one-shot prepare's bind group) — see below.
+pub struct AtlasTexture {
+    pub view: wgpu::TextureView,
+    pub sampler: wgpu::Sampler,
+}
+
+/// A packed-atlas texture uploaded once and reused while the
+/// packed image is unchanged (E1, slice 4): the engine's
+/// per-frame billboard draw used to re-upload the whole packed
+/// atlas every frame (`create_texture_with_data` in
+/// `prepare_with_view_proj`). The cache keys on the packed
+/// image's `Rc` identity — the same signal
+/// `build_frame_cached` uses — so a still frame uploads
+/// nothing. `uploads` counts real uploads (the gate's
+/// observable).
+#[derive(Default)]
+pub struct AtlasTextureCache {
+    current: Option<(std::rc::Rc<RgbaImage>, wgpu::Texture, AtlasTexture)>,
+    pub uploads: usize,
+}
+
+impl AtlasTextureCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The texture + sampler for `image`, uploading only when
+    /// the image is a different `Rc` from the cached one.
+    /// The returned reference is valid until the next upload.
+    pub fn texture_for(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        image: &std::rc::Rc<RgbaImage>,
+    ) -> &AtlasTexture {
+        let needs_upload = match &self.current {
+            Some((src, _, _)) => !std::rc::Rc::ptr_eq(src, image),
+            None => true,
+        };
+        if needs_upload {
+            use wgpu::util::DeviceExt;
+            let premul = premultiply(image);
+            let tex = device.create_texture_with_data(
+                queue,
+                &wgpu::TextureDescriptor {
+                    label: Some("bb-atlas"),
+                    size: wgpu::Extent3d {
+                        width: premul.width(),
+                        height: premul.height(),
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                premul.as_raw(),
+            );
+            let view = tex.create_view(&Default::default());
+            let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("bb-sampler"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            });
+            self.current = Some((image.clone(), tex, AtlasTexture { view, sampler }));
+            self.uploads += 1;
+        }
+        &self.current.as_ref().expect("atlas texture cached").2
+    }
+}
+
 pub struct BillboardPass {
     blend_pipeline: wgpu::RenderPipeline,
     cutout_pipeline: wgpu::RenderPipeline,
@@ -411,6 +488,12 @@ impl BillboardPass {
     /// both passes share one projection; instance generation
     /// (sorting, anchoring) depends only on the eye, which the
     /// caller also supplies.
+    ///
+    /// One-shot path: uploads `atlas_image` fresh (fixtures,
+    /// captures). The live frame loop uses
+    /// [`prepare_with_view_proj_and_texture`](Self::prepare_with_view_proj_and_texture)
+    /// with the session-scoped [`AtlasTextureCache`] instead, so
+    /// a still frame uploads nothing.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_with_view_proj(
         &mut self,
@@ -424,8 +507,6 @@ impl BillboardPass {
         shadows: &[ShadowInstance],
     ) {
         use wgpu::util::DeviceExt;
-        let uniforms = Uniforms { view_proj: view_proj.to_cols_array_2d(), eye: eye.to_array(), time: time_s };
-        let ubuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("bb-uniforms"), contents: bytemuck::bytes_of(&uniforms), usage: wgpu::BufferUsages::UNIFORM });
         let premul = premultiply(atlas_image);
         let tex = device.create_texture_with_data(queue, &wgpu::TextureDescriptor {
             label: Some("bb-atlas"),
@@ -437,6 +518,34 @@ impl BillboardPass {
         }, wgpu::util::TextureDataOrder::LayerMajor, premul.as_raw());
         let view = tex.create_view(&Default::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor { label: Some("bb-sampler"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
+        let texture = AtlasTexture { view, sampler };
+        self.prepare_with_view_proj_and_texture(device, queue, view_proj, eye, time_s, &texture, instances, shadows);
+        // `tex` is retained by the bind group the core just built
+        // (wgpu bind groups hold their resources by handle), so
+        // dropping the local handle here is safe.
+    }
+
+    /// The cached-texture form of [`prepare_with_view_proj`](Self::prepare_with_view_proj):
+    /// the caller supplies an already-uploaded atlas texture
+    /// (from [`AtlasTextureCache`]) instead of an image. The
+    /// uniforms, instance buffer, and shadow buffer are still
+    /// rebuilt per call (they carry the per-frame camera, bob,
+    /// and sort); only the atlas upload is skipped.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_with_view_proj_and_texture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view_proj: Mat4,
+        eye: Vec3,
+        time_s: f32,
+        texture: &AtlasTexture,
+        instances: &[BillboardInstance],
+        shadows: &[ShadowInstance],
+    ) {
+        use wgpu::util::DeviceExt;
+        let uniforms = Uniforms { view_proj: view_proj.to_cols_array_2d(), eye: eye.to_array(), time: time_s };
+        let ubuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("bb-uniforms"), contents: bytemuck::bytes_of(&uniforms), usage: wgpu::BufferUsages::UNIFORM });
         let gpu: Vec<InstGpu> = instances.iter().map(InstGpu::from).collect();
         let gpu = if gpu.is_empty() { vec![InstGpu { anchor: [0.0; 3], center_offset: 0.0, size: [0.0; 2], bottom: 0.0, mirrored: 0.0, uv_rect: [0.0; 4], tint: [0.0; 4] }] } else { gpu };
         let ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("bb-instances"), contents: bytemuck::cast_slice(&gpu), usage: wgpu::BufferUsages::STORAGE });
@@ -444,8 +553,8 @@ impl BillboardPass {
             label: Some("bb-bg"), layout: &self.layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: ubuf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sampler) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&texture.view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&texture.sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: ibuf.as_entire_binding() },
             ],
         }));

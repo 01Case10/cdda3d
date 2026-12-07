@@ -80,6 +80,8 @@ fn run_session(
             input: ConnectInput::Channel(rx),
             share: Some(share.clone()),
             ui_share: None,
+            transient_share: None,
+            clock_start: None,
             captures: None,
             models_dir: None,
             billboards_dir: None,
@@ -190,10 +192,10 @@ fn surround_luminance(img: &image::RgbaImage) -> f32 {
 
 #[test]
 fn live_session_seats_gi_companions() {
-    let live = run_session("seat-noon", scene_path("street_block"));
+    let mut live = run_session("seat-noon", scene_path("street_block"));
     let out = std::env::temp_dir().join(format!("wire-gi-gate-{}-seat.png", std::process::id()));
     let args = live
-        .capture_args(&out, (640, 360))
+        .capture_args(&out, (640, 360), 0)
         .expect("live state captures");
     assert!(
         args.sky.is_some(),
@@ -240,24 +242,24 @@ fn live_session_seats_gi_companions() {
 
 #[test]
 fn live_gi_day_night_and_ceiling() {
-    let noon_live = run_session("px-noon", scene_path("street_block"));
-    let night_live = run_session("px-midnight", midnight_scene());
+    let mut noon_live = run_session("px-noon", scene_path("street_block"));
+    let mut night_live = run_session("px-midnight", midnight_scene());
     let dir = std::env::temp_dir().join(format!("wire-gi-gate-{}-px", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
 
     for renderer in [RendererKind::Raster, RendererKind::Rt] {
-        let render = |live: &engine::client::LiveWorld, tag: &str| {
+        let render = |live: &mut engine::client::LiveWorld, tag: &str| {
             let mut args = live
-                .capture_args(&dir.join(format!("{tag}.png")), (640, 360))
+                .capture_args(&dir.join(format!("{tag}.png")), (640, 360), 0)
                 .expect("live state captures");
             args.renderer = renderer;
             capture(&args)
         };
-        let Some(noon) = render(&noon_live, &format!("noon-{}", renderer.name())) else {
+        let Some(noon) = render(&mut noon_live, &format!("noon-{}", renderer.name())) else {
             loud_skip("live_gi_day_night_and_ceiling");
             return;
         };
-        let night = render(&night_live, &format!("midnight-{}", renderer.name()))
+        let night = render(&mut night_live, &format!("midnight-{}", renderer.name()))
             .expect("adapter vanished between captures");
 
         let (noon_lum, night_lum) = (mean_luminance(&noon), mean_luminance(&night));

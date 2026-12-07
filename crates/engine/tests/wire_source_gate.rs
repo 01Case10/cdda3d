@@ -380,6 +380,8 @@ fn connect_session_captures_live_wire_world() {
             input: ConnectInput::Channel(rx),
             share: Some(share.clone()),
             ui_share: None,
+            transient_share: None,
+            clock_start: None,
             captures: Some(ConnectCaptures {
                 first: Some(first_png.clone()),
                 end: Some(end_png.clone()),

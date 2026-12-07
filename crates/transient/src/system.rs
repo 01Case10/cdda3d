@@ -177,6 +177,46 @@ impl TransientSystem {
         self.emitters.retain(|e| e.alive(now));
     }
 
+    /// Cap the concurrent emitters (P1, slice 4 — a horde turn
+    /// can queue dozens of effects in one flush, and the GPU
+    /// overdraw is the cost, not the ingest). Priority emitters
+    /// are kept first, in spawn order; the remaining slots go
+    /// to the newest non-priority ones. Spawn order is preserved
+    /// in the result, so rendering stays stable.
+    pub fn cap_concurrent(&mut self, max: usize, priority: impl Fn(&Emitter) -> bool) {
+        if self.emitters.len() <= max {
+            return;
+        }
+        let mut keep = vec![false; self.emitters.len()];
+        let mut kept = 0usize;
+        for (i, e) in self.emitters.iter().enumerate() {
+            if kept >= max {
+                break;
+            }
+            if priority(e) {
+                keep[i] = true;
+                kept += 1;
+            }
+        }
+        if kept < max {
+            for (i, e) in self.emitters.iter().enumerate().rev() {
+                if kept >= max {
+                    break;
+                }
+                if !priority(e) && !keep[i] {
+                    keep[i] = true;
+                    kept += 1;
+                }
+            }
+        }
+        let mut i = 0;
+        self.emitters.retain(|_| {
+            let k = keep[i];
+            i += 1;
+            k
+        });
+    }
+
     /// Emitters alive at the current clock, in spawn order.
     pub fn active(&self) -> &[Emitter] {
         &self.emitters

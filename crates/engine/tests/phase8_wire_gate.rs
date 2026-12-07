@@ -200,8 +200,11 @@ fn openair_columns_resolve_floors_and_feed_both_renderers() {
 fn transient_instances_carry_params_and_positions() {
     let scene = TransientScene::fixture_burst(500);
     assert_eq!(scene.emitters.len(), 2, "both fixture emitters alive at 500 ms");
+    // Slice 4 split: the explosion stays a field volume; the
+    // oriented projectile is a quad now, not a field volume —
+    // one draw per emitter, in the pass that can express it.
     let instances = engine::fxwire::transient_instances(&scene.emitters, scene.now_ms);
-    assert_eq!(instances.len(), 2);
+    assert_eq!(instances.len(), 1, "only the burst stays a field volume");
     // The explosion sits on its tile, in the flame class, with
     // the explosion's emissive strength.
     let boom = &instances[0];
@@ -211,9 +214,14 @@ fn transient_instances_carry_params_and_positions() {
     // The projectile is mid-flight: from (2,2) to (10,10) over
     // 1000 ms puts it on tile (6,6) at 500 ms — linear, because
     // the protocol carries endpoints + duration and no curve.
-    let tracer = &instances[1];
-    assert_eq!(tracer.class_id, transient::CLASS_ENERGY);
+    // It draws as a quad centred on that tile, along the flight.
+    let quads = engine::fxwire::effect_quad_instances(&scene.emitters, scene.now_ms);
+    assert_eq!(quads.len(), 1, "the projectile draws as one quad");
+    let tracer = &quads[0];
     assert_eq!(tracer.center, [6.5, 1.8, -6.5]);
+    assert!((tracer.axis[0] - 0.7071).abs() < 0.001 && tracer.axis[1] == 0.0 && (tracer.axis[2] + 0.7071).abs() < 0.001);
+    assert_eq!(tracer.length, engine::fxwire::STREAK_LEN_TILES);
+    assert_eq!(tracer.width, 0.22, "bullet streak thickness");
     // After every duration, the scene is empty (no leftovers).
     let expired = TransientScene::fixture_burst(5_000);
     assert!(expired.emitters.is_empty());
@@ -515,14 +523,20 @@ fn gate_wire_transients_in_frame_and_expiry() {
 
     // Live burst at 500 ms: the fields pass runs (no field defs
     // involved — transients alone seat the pass) and the frame
-    // changes around the explosion.
+    // changes around the explosion; the projectile seats the
+    // effect-quad pass (slice 4 split: 1 field volume + 1 quad).
     let mut live = plain.clone();
     live.transients = Some(TransientScene::fixture_burst(500));
     let (live_img, outcome) = render(&device, &queue, &live);
-    assert_eq!(outcome.stats.transients, 2);
+    assert_eq!(outcome.stats.transients, 1);
+    assert_eq!(outcome.stats.effect_quads, 1);
     assert!(
         outcome.stats.passes.contains(&frame::FramePass::Fields),
         "transients must seat the fields pass"
+    );
+    assert!(
+        outcome.stats.passes.contains(&frame::FramePass::EffectQuads),
+        "the projectile must seat the effect-quad pass"
     );
     let frac = mismatch_frac(&plain_img, &live_img);
     println!("wire-transients: live frame delta {:.3}%", frac * 100.0);
@@ -533,9 +547,14 @@ fn gate_wire_transients_in_frame_and_expiry() {
     dead.transients = Some(TransientScene::fixture_burst(5_000));
     let (dead_img, outcome) = render(&device, &queue, &dead);
     assert_eq!(outcome.stats.transients, 0);
+    assert_eq!(outcome.stats.effect_quads, 0);
     assert!(
         !outcome.stats.passes.contains(&frame::FramePass::Fields),
         "an expired scene must not seat the fields pass"
+    );
+    assert!(
+        !outcome.stats.passes.contains(&frame::FramePass::EffectQuads),
+        "an expired scene must not seat the effect-quad pass"
     );
     let frac = mismatch_frac(&plain_img, &dead_img);
     assert!(

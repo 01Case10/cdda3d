@@ -77,6 +77,12 @@ fn now_ms(start: Instant) -> u64 {
 
 /// The session's live wire state: the TileDefs from the
 /// handshake and the current Snapshot — the connect-time one
+/// Cap on concurrent live transient emitters (P1, slice 4):
+/// a horde turn can queue dozens of effects in one flush, and
+/// the GPU overdraw is the cost — player-involved effects are
+/// kept first (see [`LiveWorld::note_effects`]).
+const MAX_LIVE_EMITTERS: usize = 64;
+
 /// with every accepted Delta folded in via
 /// [`apply_delta_to_snapshot`]. This is the state the frame
 /// loop seats: [`LiveWorld::wire_scene`] builds the renderable
@@ -98,6 +104,13 @@ pub struct LiveWorld {
     /// billboards over it. `None` = no billboard pass in
     /// captures (the pre-billboard-seating behaviour).
     billboard_atlas: Option<billboard::atlas::SpriteAtlas>,
+    /// The live transient system (slice 4): every accepted
+    /// `Effects` message is ingested here, on the session
+    /// clock, and published to the transient share + seated
+    /// in captures. Before slice 4 the session observed the
+    /// `Effects` seq and threw the events away, so no live
+    /// scratch or tracer could ever render.
+    transients: transient::TransientSystem,
 }
 
 impl LiveWorld {
@@ -168,6 +181,41 @@ impl LiveWorld {
         }
     }
 
+    /// Ingest one accepted `Effects` message into the live
+    /// transient system (slice 4): advance the system clock to
+    /// the ingest instant first — ingest stamps emitters with
+    /// the system's current time, so the clock must be right
+    /// before the events land (the soak driver's recorded
+    /// advance-before-ingest lesson) — then cap concurrent
+    /// emitters (P1), keeping player-involved effects first.
+    pub fn note_effects(&mut self, fx: &proto::EffectsT, now_ms: u64) {
+        self.transients.advance(now_ms);
+        self.transients.ingest(fx);
+        let player = self.player_pos.map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]);
+        self.transients.cap_concurrent(MAX_LIVE_EMITTERS, |e| {
+            player.map_or(false, |p| e.from == p || e.to == p)
+        });
+    }
+
+    /// The transient emitters alive at the system's clock, as a
+    /// frame input (no clock movement — the caller re-stamps to
+    /// the frame clock with `TransientScene::at`).
+    pub fn transient_scene(&self) -> crate::frame::TransientScene {
+        crate::frame::TransientScene {
+            emitters: self.transients.active().to_vec(),
+            now_ms: self.transients.now_ms(),
+        }
+    }
+
+    /// The transient emitters alive at `now_ms` (advances the
+    /// system clock first): the capture path's snapshot, so a
+    /// wire-fed capture shows the tracer where it is when the
+    /// capture runs, not where it was at the last ingest.
+    pub fn transient_scene_at(&mut self, now_ms: u64) -> crate::frame::TransientScene {
+        self.transients.advance(now_ms);
+        self.transient_scene()
+    }
+
     /// The current wire environment sample (Lane H): the
     /// held snapshot's piggybacked `EnvironmentUpdate` — the
     /// connect-time one with every accepted Delta's
@@ -214,7 +262,11 @@ impl LiveWorld {
     /// lighting, Lane H), camera on the player (or the house
     /// centre before the player is known), cutaway at the
     /// player's z.
-    pub fn capture_args(&self, out: &Path, size: (u32, u32)) -> Option<CaptureArgs> {
+    ///
+    /// Slice 4: the live transients are seated too, advanced to
+    /// the capture instant — a wire-fed capture of a shot shows
+    /// the tracer mid-flight, not at its spawn tile.
+    pub fn capture_args(&mut self, out: &Path, size: (u32, u32), now_ms: u64) -> Option<CaptureArgs> {
         let wire = self.wire_scene()?;
         let mut args = CaptureArgs::default();
         args.snapshot = "wire".to_string();
@@ -232,6 +284,14 @@ impl LiveWorld {
         if let Some(atlas) = &self.billboard_atlas {
             args.billboards = wire.billboard_scene(atlas.clone());
         }
+        args.transients = {
+            let scene = self.transient_scene_at(now_ms);
+            if scene.emitters.is_empty() {
+                None
+            } else {
+                Some(scene)
+            }
+        };
         args.wire = Some(wire);
         args.out = out.to_path_buf();
         args.size = size;
@@ -255,6 +315,15 @@ pub type SharedWireScene = Arc<Mutex<Option<WireScene>>>;
 /// fixture, so no sim menu could ever appear in the live
 /// window (symptom 4 of the 2026-11-25 Launch-Sim report).
 pub type SharedUiScene = Arc<Mutex<Option<crate::frame::UiPrepared>>>;
+
+/// The published live transient snapshot a windowed/embedder
+/// consumer polls: the session replaces it after every
+/// `Effects` ingest (slice 4). The frame loop re-stamps it to
+/// the frame clock (`TransientScene::at`) and drops expired
+/// emitters, so a scratch plays out across frames even though
+/// publishes only happen per flush. `None` before the first
+/// combat `Effects` message.
+pub type SharedTransients = Arc<Mutex<Option<crate::frame::TransientScene>>>;
 
 /// The channel value that ends the session (the embedder's
 /// equivalent of the stdin `Q`): key codes are the
@@ -342,6 +411,17 @@ pub struct ConnectConfig {
     /// Publish the prepared UI frame after every validated
     /// `UiFrame` ingest (the windowed app's menu source).
     pub ui_share: Option<SharedUiScene>,
+    /// Publish the live transient snapshot after every
+    /// `Effects` ingest (slice 4 — the windowed app's live
+    /// scratch/tracer source).
+    pub transient_share: Option<SharedTransients>,
+    /// Session-clock epoch shared with the windowed app
+    /// (slice 4): when set, the session's `start` is this
+    /// Instant, so the app's frame clock for transients is
+    /// the same epoch as the emitters' start times. `None`
+    /// = the session anchors its own clock at connect time
+    /// (the gate/headless posture — no window reads it).
+    pub clock_start: Option<Instant>,
     pub captures: Option<ConnectCaptures>,
     /// Voxelizer output directory holding the furniture
     /// model table (Lane G): when set, the session loads it
@@ -367,6 +447,8 @@ impl Default for ConnectConfig {
             input: ConnectInput::Stdin,
             share: None,
             ui_share: None,
+            transient_share: None,
+            clock_start: None,
             captures: None,
             models_dir: None,
             billboards_dir: None,
@@ -416,6 +498,10 @@ struct Session {
     stats: Stats,
     live: LiveWorld,
     share: Option<SharedWireScene>,
+    /// The transient snapshot's channel (slice 4): replaced
+    /// after every `Effects` ingest, polled per frame by the
+    /// windowed app.
+    transient_share: Option<SharedTransients>,
     /// The UI lane's channel: `UiFrame` notes are handed off
     /// here (a cheap clone) and prepared + published on the
     /// UI thread — the world thread never touches the shm
@@ -559,12 +645,23 @@ impl Session {
         }
     }
 
+    /// Publish the live transient snapshot to the shared slot
+    /// a windowed consumer polls (no-op when not sharing).
+    /// Called after every `Effects` ingest — the wire scene
+    /// itself is untouched (a transient publish must not pay
+    /// for a world rebuild).
+    fn publish_transients(&self) {
+        if let Some(share) = &self.transient_share {
+            *share.lock().expect("transient share lock") = Some(self.live.transient_scene());
+        }
+    }
+
     /// Capture one frame from the live wire world to `out`
     /// and record the outcome. A missing adapter is an
     /// outcome, not a session failure — the session's job is
     /// the protocol; the capture is evidence about it.
     fn capture_live(&mut self, out: &Path, size: (u32, u32)) {
-        let outcome = match self.live.capture_args(out, size) {
+        let outcome = match self.live.capture_args(out, size, now_ms(self.start)) {
             Some(args) => crate::capture::run_capture(&args)
                 .map(|o| {
                     println!(
@@ -690,6 +787,13 @@ impl Session {
                 // the tracker never saw, and the next Delta
                 // read as a gap.
                 self.observe_carrier("effects", fx.seq, None);
+                // Slice 4: ingest AFTER the seq observation
+                // (the ordering above is load-bearing — the
+                // seq tracker decides what is stale), then
+                // publish the transient snapshot for the
+                // windowed frame loop.
+                self.live.note_effects(fx, now_ms(self.start));
+                self.publish_transients();
             }
             MessageT::UiFrame(note) => {
                 self.stats.ui_frames += 1;
@@ -859,7 +963,12 @@ pub fn run_connect_with(
     socket_path: &Path,
     config: ConnectConfig,
 ) -> Result<ConnectReport, String> {
-    let start = Instant::now();
+    // Slice 4: when the windowed app passes its own clock epoch,
+    // the session anchors to it, so the app's frame clock and the
+    // emitters' start times share an epoch (a skew here would
+    // freeze or stretch every live effect by the spawn-to-window
+    // delay). Otherwise the session anchors its own clock.
+    let start = config.clock_start.unwrap_or_else(Instant::now);
     // Poll-connect: the server may still be starting.
     let stream = {
         let deadline = Instant::now() + Duration::from_secs(15);
@@ -894,6 +1003,7 @@ pub fn run_connect_with(
         stats: Stats::default(),
         live: LiveWorld::new(),
         share: config.share,
+        transient_share: config.transient_share,
         ui_tx: Some(ui_tx),
         send_lock: send_lock.clone(),
         captures: config.captures,
