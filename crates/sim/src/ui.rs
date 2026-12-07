@@ -1195,6 +1195,24 @@ impl FontSet {
 // State machine
 // ---------------------------------------------------------------------
 
+/// Menu redesign (plan
+/// ~/workspace/your_files/menu-redesign-plan-2026-12-07.md):
+/// which presentation a menu renders in. Classic is CDDA
+/// 0.I-1 exactly — the parity oracle, never edited to match
+/// Modern. Modern is the voxel frontend's redesigned
+/// presentation of the same `UiView` data (search, detail
+/// pane, applicable verbs only). Presentation only: the
+/// state machine, the rules paths and the turn semantics
+/// are identical in both styles, and the setting is sim-side
+/// (the wire carries only the rendered grid, so no proto
+/// change). Inventory is the first Modern menu; every other
+/// state renders Classic until its own slice lands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuStyle {
+    Classic,
+    Modern,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiState {
     Gameplay,
@@ -1807,6 +1825,12 @@ fn litres(ml: u64) -> f64 {
 
 pub struct Ui {
     state: UiState,
+    /// Menu presentation style (menu redesign, slice 1):
+    /// Classic by default — the parity oracle is the
+    /// default until a Settings control exists to change
+    /// it (plan §3). Applies immediately when set; the
+    /// next render uses it, no reload.
+    menu_style: MenuStyle,
     store: UiShmStore,
     kind: StoreKind,
     width: u32,
@@ -1954,6 +1978,7 @@ impl Ui {
         let layout = Layout::new(width, height, font.cell_w, font.cell_h);
         Ui {
             state: UiState::Gameplay,
+            menu_style: MenuStyle::Classic,
             store,
             kind,
             width,
@@ -1997,6 +2022,19 @@ impl Ui {
 
     pub fn state(&self) -> UiState {
         self.state
+    }
+
+    /// The menu presentation style (menu redesign).
+    pub fn menu_style(&self) -> MenuStyle {
+        self.menu_style
+    }
+
+    /// Set the menu presentation style. Applies
+    /// immediately: the next render uses it. The cursor,
+    /// filter and marks are shared view state, so switching
+    /// styles mid-menu keeps the same cursor row.
+    pub fn set_menu_style(&mut self, style: MenuStyle) {
+        self.menu_style = style;
     }
 
     pub fn mode(&self) -> UiMode {
@@ -3276,6 +3314,16 @@ impl Ui {
             if self.sel_item_count() == 0 {
                 return false;
             }
+            // Modern inventory: a click on the detail pane
+            // selects nothing (the pane is read-only; the
+            // list is the left two-thirds).
+            if self.state == UiState::Inventory && self.menu_style == MenuStyle::Modern {
+                let layout = self.layout();
+                let col = (x.max(0) as usize) / layout.cell_w.max(1) as usize;
+                if col >= self.modern_detail_col(&layout) {
+                    return false;
+                }
+            }
             return self.apply_sel_click(x, y);
         }
         let len = self.list_len(view);
@@ -3938,7 +3986,262 @@ impl Ui {
     /// assigned in display order and select when typed; the
     /// "Item hotkeys assigned" line counts them. `;`
     /// category cycling is not implemented (declared, I6).
+    /// The Modern inventory's detail-pane divider column
+    /// (menu redesign): the window's left two-thirds are
+    /// the list, the right third is the detail pane. Shared
+    /// by the renderer and the click hit-test so the two
+    /// cannot drift.
+    fn modern_detail_col(&self, layout: &Layout) -> usize {
+        let win = self.sel_window(layout);
+        win.1 + (win.3 - win.1) * 2 / 3
+    }
+
+    /// Modern inventory (menu redesign, slice 2): the same
+    /// display model as Classic (`sel_rows`: category
+    /// headings + invlet rows, cursor indexes ITEM rows
+    /// only, live `/` filter on the same edit buffer) in a
+    /// two-pane layout — list left, detail pane right —
+    /// over the same inset window. The detail pane shows
+    /// only real fields from the cursor row (name, count,
+    /// category, per-unit and total weight/volume/length,
+    /// wielded/worn status from the view): `UiItemRow`
+    /// carries no description, so none is shown. The worn
+    /// pane moves into the detail pane (same content as
+    /// Classic's, same heading). Turn semantics, keys and
+    /// the Enter→ItemAction path are Classic's, untouched:
+    /// this function only lays out the same state.
+    fn render_inventory_modern(&mut self, view: &UiView, layout: &Layout) {
+        self.sel_ensure(view);
+        let win = self.sel_base(view, layout);
+        let (t, l, b, r) = win;
+        // Blank the window interior first: `sel_base` only
+        // repaints the background, so the gameplay sidebar's
+        // characters would otherwise show through wherever
+        // the Modern layout writes nothing (the detail pane
+        // lines are short). Classic does not need this —
+        // its long right-aligned header lines and full-width
+        // rows overwrite the same cells.
+        if r > l + 1 && b > t + 1 {
+            let blank: String = std::iter::repeat_n(' ', r - l - 1).collect();
+            for y in (t + 1)..b {
+                self.grid.text(l + 1, y, &blank, COL_FG, COL_BG);
+            }
+        }
+        let dx = self.modern_detail_col(layout);
+        let list_right = dx.saturating_sub(1);
+        // Resolve the cursor row and the worn/category data
+        // into owned values first (the grid borrow below is
+        // exclusive).
+        let cursor_row: Option<UiItemRow> = self.cursor_source().and_then(|src| {
+            view.carried_rows.get(src).cloned()
+        });
+        let vol_ml: u64 = view
+            .carried_rows
+            .iter()
+            .map(|x| x.volume_ml * x.count as u64)
+            .sum();
+        let longest_mm = view.carried_rows.iter().map(|x| x.length_mm).max().unwrap_or(0);
+        let filter_line = match &self.sel_edit {
+            Some(edit) => format!("Search [/]: {edit}"),
+            None if !self.sel_filter.is_empty() => {
+                format!("Search [/]: {}", self.sel_filter)
+            }
+            None => "Search [/]: (type to filter)".to_string(),
+        };
+        let capacity = format!(
+            "Weight (lbs): {:.1}/{:.1}   Volume (L): {:.2}   Longest (in.): {}",
+            lbs(view.carried_weight_g),
+            lbs(view.weight_capacity_g),
+            litres(vol_ml),
+            (longest_mm as f64 / 25.4).round() as i64
+        );
+        {
+            let g = &mut self.grid;
+            g.text_bold(l + 2, t + 1, "Inventory (Modern)", COL_ACCENT, COL_BG);
+            g.text(l + 2, t + 2, &capacity, COL_FG, COL_BG);
+            g.text(l + 2, t + 3, &filter_line, COL_DIM, COL_BG);
+            if r > l + 2 {
+                let div: String = std::iter::repeat_n('─', r - l - 3).collect();
+                g.text(l + 2, t + 4, &div, COL_DIM, COL_BG);
+            }
+            // Detail-pane divider.
+            for y in (t + 1)..b {
+                g.put(dx, y, '│', COL_DIM, COL_BG);
+            }
+        }
+        // -- List (same rows, same order, narrower) -------
+        let (lt, lb) = self.sel_list_area(win);
+        let page = lb.saturating_sub(lt) + 1;
+        self.sel_fit(page);
+        let item_count = self.sel_item_count();
+        if item_count == 0 {
+            self.grid
+                .text(l + 2, lt, "(nothing carried)", COL_DIM, COL_BG);
+        } else {
+            // Resolve visible lines into owned draw commands
+            // first (the grid borrow below is exclusive).
+            enum Draw {
+                Heading(String),
+                Item { ordinal: usize, src: usize },
+            }
+            let mut draws: Vec<(usize, Draw)> = Vec::new();
+            let mut ordinal = 0usize;
+            for (line_idx, row) in self.sel_rows.iter().enumerate() {
+                match row {
+                    SelRow::Heading(name) => {
+                        if line_idx >= self.sel_top && line_idx < self.sel_top + page {
+                            draws.push((lt + line_idx - self.sel_top, Draw::Heading(name.clone())));
+                        }
+                    }
+                    SelRow::Item(src_i) => {
+                        if line_idx >= self.sel_top && line_idx < self.sel_top + page {
+                            draws.push((
+                                lt + line_idx - self.sel_top,
+                                Draw::Item { ordinal, src: *src_i },
+                            ));
+                        }
+                        ordinal += 1;
+                    }
+                }
+            }
+            let g = &mut self.grid;
+            for (y, draw) in draws {
+                match draw {
+                    Draw::Heading(name) => {
+                        g.text(l + 2, y, &name, COL_PINK, COL_BG);
+                    }
+                    Draw::Item { ordinal, src: si } => {
+                        let Some(row) = view.carried_rows.get(si) else { continue };
+                        let selected = ordinal == self.cursor;
+                        let bg = if selected { COL_HILITE_BG } else { COL_BG };
+                        if selected && list_right > l + 1 {
+                            g.fill_bg(l + 1, y, list_right - l - 1, 1, COL_HILITE_BG);
+                        }
+                        let marker = if selected { ">" } else { " " };
+                        let letter = invlet_char(ordinal)
+                            .map(|c| c.to_string())
+                            .unwrap_or_else(|| " ".to_string());
+                        let mut line = format!("{marker} {letter} {}", row.name);
+                        if row.count > 1 {
+                            line.push_str(&format!(" × {}", row.count));
+                        }
+                        let wv = format!(
+                            "{:.1} lbs  {:.2} L",
+                            lbs(row.weight_g * row.count as u64),
+                            litres(row.volume_ml * row.count as u64)
+                        );
+                        // Name field ends where the columns
+                        // begin; truncate rather than bleed
+                        // into the detail pane.
+                        let name_w = list_right
+                            .saturating_sub(l + 2)
+                            .saturating_sub(wv.chars().count() + 1)
+                            .max(4);
+                        let line: String = line.chars().take(name_w).collect();
+                        let fg = if selected { COL_ACCENT } else { COL_FG };
+                        g.text(l + 2, y, &line, fg, bg);
+                        let x = list_right.saturating_sub(1 + wv.chars().count());
+                        g.text(x, y, &wv, COL_DIM, bg);
+                    }
+                }
+            }
+        }
+        // -- Detail pane -----------------------------------
+        let dx_text = dx + 2;
+        let detail_w = r.saturating_sub(dx_text + 1).max(8);
+        let mut dy = t + 1;
+        let put_line = |g: &mut CellGrid, y: usize, s: &str, fg: [u8; 4]| {
+            let s: String = s.chars().take(detail_w).collect();
+            g.text(dx_text, y, &s, fg, COL_BG);
+        };
+        {
+            let g = &mut self.grid;
+            match &cursor_row {
+                Some(row) => {
+                    put_line(g, dy, &row.name, COL_ACCENT);
+                    dy += 1;
+                    let cat = view
+                        .item_categories
+                        .iter()
+                        .find(|(id, _, _)| id == &row.category)
+                        .map(|c| c.1.clone())
+                        .unwrap_or_else(|| row.category.clone());
+                    put_line(g, dy, &format!("Category: {cat}"), COL_FG);
+                    dy += 1;
+                    put_line(g, dy, &format!("Count: {}", row.count), COL_FG);
+                    dy += 1;
+                    put_line(
+                        g,
+                        dy,
+                        &format!(
+                            "Weight: {:.2} lbs each, {:.2} lbs total",
+                            lbs(row.weight_g),
+                            lbs(row.weight_g * row.count as u64)
+                        ),
+                        COL_FG,
+                    );
+                    dy += 1;
+                    put_line(
+                        g,
+                        dy,
+                        &format!(
+                            "Volume: {:.2} L each, {:.2} L total",
+                            litres(row.volume_ml),
+                            litres(row.volume_ml * row.count as u64)
+                        ),
+                        COL_FG,
+                    );
+                    dy += 1;
+                    if row.length_mm > 0 {
+                        put_line(
+                            g,
+                            dy,
+                            &format!("Length: {:.1} in", row.length_mm as f64 / 25.4),
+                            COL_FG,
+                        );
+                        dy += 1;
+                    }
+                    if view.wielded_name.as_deref() == Some(row.name.as_str()) {
+                        put_line(g, dy, "Wielded: yes", COL_FG);
+                        dy += 1;
+                    }
+                    if view.worn_names.iter().any(|n| n == &row.name) {
+                        put_line(g, dy, "Worn: yes", COL_FG);
+                        dy += 1;
+                    }
+                }
+                None => {
+                    put_line(g, dy, "(nothing carried)", COL_DIM);
+                    dy += 1;
+                }
+            }
+            // Worn pane (same content as Classic's).
+            dy += 1;
+            if dy < b {
+                put_line(g, dy, "Items worn", COL_PINK);
+                dy += 1;
+                if view.worn_names.is_empty() {
+                    if dy < b {
+                        put_line(g, dy, "(none worn)", COL_DIM);
+                    }
+                } else {
+                    for name in &view.worn_names {
+                        if dy >= b {
+                            break;
+                        }
+                        put_line(g, dy, name, COL_FG);
+                        dy += 1;
+                    }
+                }
+            }
+        }
+        self.sel_footer(win, "j/k move  Enter: actions  Esc: back");
+    }
+
     fn render_inventory(&mut self, view: &UiView, layout: &Layout) {
+        if self.menu_style == MenuStyle::Modern {
+            return self.render_inventory_modern(view, layout);
+        }
         self.sel_ensure(view);
         let win = self.sel_base(view, layout);
         let (t, l, _b, r) = win;
