@@ -1273,7 +1273,7 @@ impl World {
         if let Some(start) = &scene.ui_start {
             let state = UiState::parse(start).ok_or_else(|| {
                 format!(
-                    "scene '{}': unknown ui_start '{start}' (use gameplay/inventory/crafting/look/main-menu/messages/extended_desc/pickup/drop/drop_adjacent)",
+                    "scene '{}': unknown ui_start '{start}' (use gameplay/inventory/crafting/look/main-menu/options/messages/extended_desc/pickup/drop/drop_adjacent)",
                     scene.name
                 )
             })?;

@@ -1213,6 +1213,45 @@ pub enum MenuStyle {
     Modern,
 }
 
+impl MenuStyle {
+    pub fn name(self) -> &'static str {
+        match self {
+            MenuStyle::Classic => "Classic",
+            MenuStyle::Modern => "Modern",
+        }
+    }
+}
+
+/// A menu that can carry a per-menu style override
+/// (plan §3, D3 recommended): the three pilot menus.
+/// Other states render Classic until their own slice
+/// lands, so they have no override row yet — adding one
+/// is a one-line change when a Modern renderer lands.
+/// (Character has no `UiState` yet — its override is
+/// stored and shown, and slice 4's renderer reads it.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MenuId {
+    Inventory,
+    Crafting,
+    Character,
+}
+
+impl MenuId {
+    pub const ALL: [MenuId; 3] = [MenuId::Inventory, MenuId::Crafting, MenuId::Character];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            MenuId::Inventory => "Inventory",
+            MenuId::Crafting => "Crafting",
+            MenuId::Character => "Character",
+        }
+    }
+
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiState {
     Gameplay,
@@ -1220,6 +1259,13 @@ pub enum UiState {
     Crafting,
     LookAround,
     MainMenu,
+    /// Options screen (menu redesign, slice 1): Main Menu
+    /// > Settings > Options > Interface — the "Menu
+    /// style" control (mockup 05). Also the in-game
+    /// Options entry's target when one lands (plan §3:
+    /// the same control, the same stored value). Esc / `q`
+    /// / `t` return to the MainMenu Settings tab. No turn.
+    Options,
     /// Message log (`P`): full-frame scrollable text over the
     /// world's message list (Lane M1).
     MessageLog,
@@ -1280,6 +1326,7 @@ impl UiState {
             "crafting" => Some(UiState::Crafting),
             "look" | "lookaround" | "look_around" => Some(UiState::LookAround),
             "main-menu" | "main_menu" | "menu" => Some(UiState::MainMenu),
+            "options" => Some(UiState::Options),
             "messages" | "message-log" | "message_log" | "log" => Some(UiState::MessageLog),
             "extended_desc" | "extended-desc" | "extended_description" => {
                 Some(UiState::ExtendedDesc)
@@ -1301,6 +1348,7 @@ impl UiState {
             UiState::Crafting => "crafting",
             UiState::LookAround => "look",
             UiState::MainMenu => "main-menu",
+            UiState::Options => "options",
             UiState::MessageLog => "messages",
             UiState::ExtendedDesc => "extended_desc",
             UiState::Pickup => "pickup",
@@ -1831,6 +1879,12 @@ pub struct Ui {
     /// it (plan §3). Applies immediately when set; the
     /// next render uses it, no reload.
     menu_style: MenuStyle,
+    /// Per-menu style overrides (plan §3, D3
+    /// recommended): one slot per `MenuId`, `None` =
+    /// follow the global default. Session-only, like the
+    /// global (D5 in-memory now — no save format exists
+    /// for Options yet).
+    menu_overrides: [Option<MenuStyle>; 3],
     store: UiShmStore,
     kind: StoreKind,
     width: u32,
@@ -1979,6 +2033,7 @@ impl Ui {
         Ui {
             state: UiState::Gameplay,
             menu_style: MenuStyle::Classic,
+            menu_overrides: [None; 3],
             store,
             kind,
             width,
@@ -2035,6 +2090,24 @@ impl Ui {
     /// styles mid-menu keeps the same cursor row.
     pub fn set_menu_style(&mut self, style: MenuStyle) {
         self.menu_style = style;
+    }
+
+    /// The style a menu renders in: its per-menu override
+    /// wins, else the global default (plan §3, D3).
+    pub fn effective_menu_style(&self, menu: MenuId) -> MenuStyle {
+        self.menu_overrides[menu.index()].unwrap_or(self.menu_style)
+    }
+
+    /// The per-menu override, if one is set (`None` =
+    /// follow the global default).
+    pub fn menu_override(&self, menu: MenuId) -> Option<MenuStyle> {
+        self.menu_overrides[menu.index()]
+    }
+
+    /// Set (or clear, with `None`) a per-menu override.
+    /// Applies immediately: the next render uses it.
+    pub fn set_menu_override(&mut self, menu: MenuId, style: Option<MenuStyle>) {
+        self.menu_overrides[menu.index()] = style;
     }
 
     pub fn mode(&self) -> UiMode {
@@ -2641,6 +2714,12 @@ impl Ui {
         // not the generic list cursor.
         if self.state == UiState::MainMenu {
             return self.apply_menu_key(key_code, view);
+        }
+        // The Options screen likewise (slice 1): its own
+        // key set — radios + per-menu overrides, Esc back
+        // to the MainMenu Settings tab.
+        if self.state == UiState::Options {
+            return self.apply_options_key(key_code);
         }
         // Look around likewise (Lane P5): CDDA's LOOK
         // context — cursor movement, fast scroll, and the
@@ -3308,6 +3387,12 @@ impl Ui {
         if self.state == UiState::MainMenu {
             return self.apply_menu_click(x, y, view);
         }
+        // The Options screen (slice 1): a click on a
+        // radio row selects that style; a click on an
+        // override row cycles it forward.
+        if self.state == UiState::Options {
+            return self.apply_options_click(x, y);
+        }
         // Parity P3: the inventory family's inset windows.
         if self.state.is_selector_family() {
             self.sel_ensure(view);
@@ -3317,7 +3402,9 @@ impl Ui {
             // Modern inventory: a click on the detail pane
             // selects nothing (the pane is read-only; the
             // list is the left two-thirds).
-            if self.state == UiState::Inventory && self.menu_style == MenuStyle::Modern {
+            if self.state == UiState::Inventory
+                && self.effective_menu_style(MenuId::Inventory) == MenuStyle::Modern
+            {
                 let layout = self.layout();
                 let col = (x.max(0) as usize) / layout.cell_w.max(1) as usize;
                 if col >= self.modern_detail_col(&layout) {
@@ -3368,6 +3455,11 @@ impl Ui {
         // newest lines, i.e. scroll_up decreases.
         if self.state == UiState::MessageLog {
             return self.scroll_log(view, -delta);
+        }
+        // The Options screen (slice 1): the wheel moves
+        // the cursor between the radios and override rows.
+        if self.state == UiState::Options {
+            return self.options_move(delta);
         }
         // Crafting (Parity P4): wheel over the detail pane
         // scrolls the detail text; over the list it moves
@@ -3597,6 +3689,7 @@ impl Ui {
             UiState::Crafting => self.render_crafting(view, &layout),
             UiState::LookAround => self.render_look(view, &layout),
             UiState::MainMenu => self.render_menu(view, &layout),
+            UiState::Options => self.render_options(view, &layout),
             UiState::MessageLog => self.render_messages(view, &layout),
             UiState::ExtendedDesc => self.render_extended_desc(view, &layout),
             UiState::Pickup | UiState::Drop | UiState::DropAdjacent => {
@@ -4239,7 +4332,7 @@ impl Ui {
     }
 
     fn render_inventory(&mut self, view: &UiView, layout: &Layout) {
-        if self.menu_style == MenuStyle::Modern {
+        if self.effective_menu_style(MenuId::Inventory) == MenuStyle::Modern {
             return self.render_inventory_modern(view, layout);
         }
         self.sel_ensure(view);
@@ -5617,6 +5710,18 @@ impl Ui {
             }
             k if k == KEY_UP => return self.menu_scroll_or_sub(-1, view),
             k if k == KEY_DOWN => return self.menu_scroll_or_sub(1, view),
+            k if k == KEY_ENTER => {
+                // Slice 1: Enter on the Settings tab's
+                // Options entry opens the Options screen
+                // (Main Menu > Settings > Options >
+                // Interface). Every other entry stays
+                // display-only (map M2, by design).
+                if self.cursor == TAB_SETTINGS && self.sub_cursor == 0 {
+                    self.open(UiState::Options, None);
+                    return true;
+                }
+                return false;
+            }
             k if k == KEY_PAGE_UP => return self.menu_scroll_or_sub(-22, view),
             k if k == KEY_PAGE_DOWN => return self.menu_scroll_or_sub(22, view),
             _ => {}
@@ -5664,6 +5769,158 @@ impl Ui {
             }
         }
         false
+    }
+
+    /// Options screen rows (slice 1): the selectable
+    /// rows' grid rows — the two style radios, then the
+    /// three per-menu override rows (Inventory / Crafting
+    /// / Character). Shared by the renderer, the key
+    /// handler's cursor math, and the click hit-test, so
+    /// the three can never disagree about which row is
+    /// which. The cursor indexes these rows (0..5).
+    const OPTIONS_SELECT_ROWS: [usize; 5] = [5, 8, 14, 15, 16];
+
+    /// Options keys (slice 1): Up/Down (or j/k) move
+    /// between the two style radios and the three
+    /// per-menu override rows; Enter/Space selects a
+    /// radio or cycles an override forward (Left cycles
+    /// it back, Right forward); the radios also answer
+    /// Left/Right directly (Left = Classic, Right =
+    /// Modern). Esc / `q` / `t` return to the MainMenu
+    /// Settings tab. Pure UI — no turn, and the style
+    /// flips the moment it is selected (no confirm).
+    fn apply_options_key(&mut self, key_code: i32) -> bool {
+        match key_code {
+            k if k == KEY_ESCAPE => return self.options_back(),
+            k if k == KEY_UP => return self.options_move(-1),
+            k if k == KEY_DOWN => return self.options_move(1),
+            k if k == KEY_LEFT => return self.options_set_left(),
+            k if k == KEY_RIGHT => return self.options_set_right(),
+            k if k == KEY_ENTER => return self.options_activate(),
+            _ => {}
+        }
+        let Some(ch) = char::from_u32(key_code as u32) else {
+            return false;
+        };
+        match ch {
+            'q' | 't' => self.options_back(),
+            'k' | 'w' => self.options_move(-1),
+            'j' => self.options_move(1),
+            ' ' => self.options_activate(),
+            _ => false,
+        }
+    }
+
+    /// Leave Options for the MainMenu Settings tab, with
+    /// the sub-menu cursor back on the Options entry it
+    /// came from (the `open` reset would land on MOTD).
+    fn options_back(&mut self) -> bool {
+        self.state = UiState::MainMenu;
+        self.cursor = TAB_SETTINGS;
+        self.sub_cursor = 0;
+        true
+    }
+
+    /// Move the Options cursor, wrapping (like the main
+    /// menu's sub-menu cursor).
+    fn options_move(&mut self, delta: i32) -> bool {
+        let n = Self::OPTIONS_SELECT_ROWS.len() as i32;
+        self.cursor = (self.cursor as i32 + delta).rem_euclid(n) as usize;
+        true
+    }
+
+    /// The override row under the cursor, if the cursor
+    /// is on one (rows 2..5 are Inventory / Crafting /
+    /// Character, in `MenuId::ALL` order).
+    fn options_override_menu(&self) -> Option<MenuId> {
+        match self.cursor {
+            2 => Some(MenuId::Inventory),
+            3 => Some(MenuId::Crafting),
+            4 => Some(MenuId::Character),
+            _ => None,
+        }
+    }
+
+    /// Cycle a per-menu override: Default -> Modern ->
+    /// Classic -> Default (forward), reversed backward.
+    fn options_cycle_override(&mut self, menu: MenuId, forward: bool) -> bool {
+        let next = match (self.menu_override(menu), forward) {
+            (None, true) => Some(MenuStyle::Modern),
+            (Some(MenuStyle::Modern), true) => Some(MenuStyle::Classic),
+            (Some(MenuStyle::Classic), true) => None,
+            (None, false) => Some(MenuStyle::Classic),
+            (Some(MenuStyle::Classic), false) => Some(MenuStyle::Modern),
+            (Some(MenuStyle::Modern), false) => None,
+        };
+        self.set_menu_override(menu, next);
+        true
+    }
+
+    /// Enter/Space on the cursor row: select the radio's
+    /// style, or cycle the override row forward.
+    fn options_activate(&mut self) -> bool {
+        if let Some(menu) = self.options_override_menu() {
+            return self.options_cycle_override(menu, true);
+        }
+        let style = if self.cursor == 0 {
+            MenuStyle::Modern
+        } else {
+            MenuStyle::Classic
+        };
+        if style == self.menu_style {
+            return false;
+        }
+        self.set_menu_style(style);
+        true
+    }
+
+    /// Left on the cursor row: Classic for a radio, cycle
+    /// back for an override row.
+    fn options_set_left(&mut self) -> bool {
+        if let Some(menu) = self.options_override_menu() {
+            return self.options_cycle_override(menu, false);
+        }
+        if self.menu_style == MenuStyle::Classic {
+            return false;
+        }
+        self.set_menu_style(MenuStyle::Classic);
+        true
+    }
+
+    /// Right on the cursor row: Modern for a radio, cycle
+    /// forward for an override row.
+    fn options_set_right(&mut self) -> bool {
+        if let Some(menu) = self.options_override_menu() {
+            return self.options_cycle_override(menu, true);
+        }
+        if self.menu_style == MenuStyle::Modern {
+            return false;
+        }
+        self.set_menu_style(MenuStyle::Modern);
+        true
+    }
+
+    /// Options clicks (slice 1): a click on a radio row
+    /// selects that style; a click on an override row
+    /// cycles it forward. A click that only moves the
+    /// cursor still counts as a change (the highlight
+    /// moves), so it returns true.
+    fn apply_options_click(&mut self, x: i32, y: i32) -> bool {
+        let layout = self.layout();
+        let col = (x.max(0) as usize) / layout.cell_w.max(1) as usize;
+        let row = (y.max(0) as usize) / layout.cell_h.max(1) as usize;
+        if col < 2 || col >= layout.cols.saturating_sub(2) {
+            return false;
+        }
+        let Some(idx) = Self::OPTIONS_SELECT_ROWS
+            .iter()
+            .position(|&r| r == row)
+        else {
+            return false;
+        };
+        let moved = idx != self.cursor;
+        self.cursor = idx;
+        moved || self.options_activate()
     }
 
     /// The main menu (Lane P6): CDDA 0.I-1's opening screen
@@ -5843,6 +6100,101 @@ impl Ui {
                 _ => COL_WHITE,
             };
             g.text(bx + 2, y, item, fg, bg);
+        }
+    }
+
+    /// The Options screen (slice 1, mockup 05): Main Menu
+    /// > Settings > Options > Interface. A full-frame
+    /// panel — title, the "Menu style" radio pair (with
+    /// the mockup's one-line description under each), the
+    /// "Applies immediately" note, and the per-menu
+    /// override rows (one per `MenuId`, showing the
+    /// effective style, tagged "(default)" while no
+    /// override is set). The cursor row is hilite-filled,
+    /// like the main menu's sub-menu box. The screen is
+    /// style-neutral — it is new, with no Classic version
+    /// (MNU-04 is a new capability, not a Classic one) —
+    /// so it renders identically in both styles, which is
+    /// what lets a Classic user reach the switch at all.
+    /// The mockup's "Default for new players: Modern"
+    /// line is NOT rendered: D4 is still Joey's to call,
+    /// and the default stays Classic until he calls it.
+    fn render_options(&mut self, _view: &UiView, layout: &Layout) {
+        let rows = layout.rows;
+        let cols = layout.cols;
+        // Row text is computed before the grid borrow:
+        // the radio marks and override lines read the
+        // style state, which the grid borrow would block.
+        let cursor = self.cursor;
+        let global = self.menu_style;
+        let mark = |style: MenuStyle| if global == style { "(*)" } else { "( )" };
+        let modern_line = format!(
+            "{} Modern  -  search, tabs, preview, command palette",
+            mark(MenuStyle::Modern)
+        );
+        let classic_line = format!(
+            "{} Classic  -  menus exactly as in CDDA 0.I-1",
+            mark(MenuStyle::Classic)
+        );
+        let override_lines: Vec<String> = MenuId::ALL
+            .iter()
+            .map(|menu| match self.menu_override(*menu) {
+                Some(style) => format!("{}: {}", menu.name(), style.name()),
+                None => format!("{}: Default ({})", menu.name(), global.name()),
+            })
+            .collect();
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        let lx = 2usize;
+        let put = |g: &mut CellGrid, y: usize, text: &str, fg: [u8; 4]| {
+            if y < rows {
+                g.text(lx, y, text, fg, COL_BG);
+            }
+        };
+        // The title is bold like the other full-frame
+        // screens' titles.
+        if rows > 1 {
+            g.text_bold(lx, 1, "Options / Interface", COL_ACCENT, COL_BG);
+        }
+        if rows > 3 {
+            g.text_bold(lx, 3, "Menu style", COL_FG, COL_BG);
+        }
+        // Selectable rows (see OPTIONS_SELECT_ROWS): the
+        // cursor row is hilite-filled before its text.
+        for (i, &y) in Self::OPTIONS_SELECT_ROWS.iter().enumerate() {
+            if y >= rows {
+                continue;
+            }
+            let selected = i == cursor;
+            if selected {
+                g.fill_bg(lx, y, cols.saturating_sub(lx + 2), 1, COL_HILITE_BG);
+            }
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            match i {
+                0 => g.text(lx, y, &modern_line, COL_FG, bg),
+                1 => g.text(lx, y, &classic_line, COL_FG, bg),
+                _ => g.text(lx + 2, y, &override_lines[i - 2], COL_FG, bg),
+            };
+        }
+        put(g, 6, "Same actions as Classic. Nothing removed.", COL_DIM);
+        put(
+            g,
+            9,
+            "Parity layout, hotkeys and footers unchanged.",
+            COL_DIM,
+        );
+        put(g, 11, "Applies immediately. No restart.", COL_FG);
+        if rows > 13 {
+            g.text_bold(lx, 13, "Per-menu override:", COL_FG, COL_BG);
+        }
+        if rows >= 1 && cols >= 4 {
+            g.text(
+                1,
+                rows - 1,
+                "j/k move   Enter: select   t: Settings   Esc: back",
+                COL_DIM,
+                COL_BG,
+            );
         }
     }
 }

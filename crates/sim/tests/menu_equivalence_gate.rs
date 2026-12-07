@@ -38,7 +38,7 @@
 use std::path::PathBuf;
 
 use proto::{InputKind, InputT, MessageT, UiFrameT, UiMode};
-use sim::ui::MenuStyle;
+use sim::ui::{MenuId, MenuStyle};
 use sim::{DefRegistry, Scene, World};
 
 fn defs_path() -> PathBuf {
@@ -752,10 +752,19 @@ fn t_tar_fire_targeting_modern() {
     );
 }
 
-/// MNU-04: the Menu style control (mockup 05). GAP — no
-/// Options state exists yet. Un-ignore in slice 1.
+/// MNU-04: the Menu style control (mockup 05, slice 1).
+/// Main Menu > Settings > Options > Interface. The
+/// control is reachable in Classic too — a Classic user
+/// must be able to switch to Modern. It flips the global
+/// style, offers per-menu overrides, applies immediately,
+/// and persists for the session. (The slice-0 version of
+/// this test asserted the fresh main-menu grid contained
+/// "Menu style"; that was written before the Options
+/// state existed. The control lives one Enter deeper —
+/// Settings tab > Options — so the test now drives that
+/// path, map MNU-04's 2–3 steps, and asserts the toggle
+/// behaviour the old assertion could not reach.)
 #[test]
-#[ignore]
 fn t_mnu_menu_style_control() {
     // (a) Classic: the main menu opens on its Settings tab
     // content (display-only list, no style control).
@@ -765,12 +774,223 @@ fn t_mnu_menu_style_control() {
         contains(&rows, "Settings"),
         "Classic main menu has a Settings tab: {rows:?}"
     );
-    // (b) Modern: the Menu style control exists.
-    let (modern, _reg) = build_lab_ui_start(MenuStyle::Modern, "main-menu");
-    let rows = modern.ui_grid().row_strings();
+    // (b) The Options screen, driven from Classic:
+    // Settings tab ('t'), Enter on the Options entry.
+    let (mut world, reg) = build_lab_ui_start(MenuStyle::Classic, "main-menu");
+    world.apply_input(&reg, &key_input('t'));
+    world.apply_input(&reg, &enter_input());
+    assert_eq!(
+        world.ui_state(),
+        sim::ui::UiState::Options,
+        "Enter on Settings > Options opens the Options screen"
+    );
+    let rows = world.ui_grid().row_strings();
+    for token in [
+        "Options / Interface",
+        "Menu style",
+        "Modern",
+        "Classic",
+        "Per-menu override",
+        "Inventory",
+        "Crafting",
+        "Character",
+        "Applies immediately",
+    ] {
+        assert!(
+            contains(&rows, token),
+            "Options screen shows {token}: {rows:?}"
+        );
+    }
+    // The override rows follow the global default while
+    // no override is set.
     assert!(
-        contains(&rows, "Menu style"),
-        "Modern Settings offers a Menu style control: {rows:?}"
+        contains(&rows, "Inventory: Default (Classic)"),
+        "Inventory override follows the global default: {rows:?}"
+    );
+    // (c) Toggle flips the global style immediately: the
+    // cursor starts on the Modern radio.
+    assert_eq!(world.ui.cursor(), 0, "Options cursor starts on the Modern radio");
+    world.apply_input(&reg, &enter_input());
+    assert_eq!(
+        world.ui.menu_style(),
+        MenuStyle::Modern,
+        "Enter on the Modern radio flips the global style"
+    );
+    let rows = world.ui_grid().row_strings();
+    assert!(
+        contains(&rows, "(*) Modern"),
+        "Options marks the selected style: {rows:?}"
+    );
+    assert!(
+        contains(&rows, "Inventory: Default (Modern)"),
+        "Override rows track the flipped global: {rows:?}"
+    );
+    // (d) The current menu re-renders at the same row:
+    // the cursor never moved across the toggle.
+    assert_eq!(
+        world.ui.cursor(),
+        0,
+        "toggle keeps the Options cursor row"
+    );
+    // Same guarantee for a menu opened in the other
+    // style: Inventory keeps its cursor item across a
+    // style flip (the control flips the same flag the
+    // setter flips, so the flip is driven through the
+    // setter here and re-rendered with `refresh_ui`).
+    let (mut inv, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut inv, &reg, "i");
+    drive(&mut inv, &reg, "jj");
+    let before = selected_name(&inv.ui_grid().row_strings());
+    assert!(
+        before.is_some(),
+        "cursor item selected: {:?}",
+        inv.ui_grid().row_strings()
+    );
+    inv.ui.set_menu_style(MenuStyle::Modern);
+    inv.refresh_ui(&reg);
+    let rows = inv.ui_grid().row_strings();
+    assert!(
+        contains(&rows, "(Modern)"),
+        "flipped Inventory renders Modern: {rows:?}"
+    );
+    assert_eq!(
+        selected_name(&rows),
+        before,
+        "style flip keeps the cursor item"
+    );
+    // The per-menu override wins over the global: with
+    // the global Modern, an Inventory override of Classic
+    // renders Classic, and clearing it restores Modern.
+    inv.ui
+        .set_menu_override(MenuId::Inventory, Some(MenuStyle::Classic));
+    inv.refresh_ui(&reg);
+    let rows = inv.ui_grid().row_strings();
+    assert!(
+        !contains(&rows, "(Modern)"),
+        "Inventory override Classic renders Classic: {rows:?}"
+    );
+    assert_eq!(
+        selected_name(&rows),
+        before,
+        "override flip keeps the cursor item"
+    );
+    inv.ui.set_menu_override(MenuId::Inventory, None);
+    inv.refresh_ui(&reg);
+    assert!(
+        contains(&inv.ui_grid().row_strings(), "(Modern)"),
+        "clearing the override restores the global Modern"
+    );
+    // (e) The choice persists for the session: leave
+    // Options, come back, it still holds.
+    world.apply_input(&reg, &esc_input());
+    assert_eq!(
+        world.ui_state(),
+        sim::ui::UiState::MainMenu,
+        "Esc leaves Options for the main menu"
+    );
+    assert_eq!(
+        world.ui.menu_style(),
+        MenuStyle::Modern,
+        "style survives leaving Options"
+    );
+    world.apply_input(&reg, &enter_input());
+    assert_eq!(
+        world.ui_state(),
+        sim::ui::UiState::Options,
+        "Enter on Settings > Options re-opens Options"
+    );
+    assert!(
+        contains(&world.ui_grid().row_strings(), "(*) Modern"),
+        "style survives re-entering Options"
+    );
+    // The override row cycles Default -> Modern ->
+    // Classic -> Default under Enter.
+    world.apply_input(&reg, &key_input('j'));
+    world.apply_input(&reg, &key_input('j'));
+    assert_eq!(
+        world.ui.cursor(),
+        2,
+        "j moves to the Inventory override row"
+    );
+    world.apply_input(&reg, &enter_input());
+    assert_eq!(
+        world.ui.menu_override(MenuId::Inventory),
+        Some(MenuStyle::Modern),
+        "first Enter sets the Inventory override to Modern"
+    );
+    assert!(
+        contains(&world.ui_grid().row_strings(), "Inventory: Modern"),
+        "override row shows Modern"
+    );
+    world.apply_input(&reg, &enter_input());
+    assert_eq!(
+        world.ui.menu_override(MenuId::Inventory),
+        Some(MenuStyle::Classic),
+        "second Enter sets the Inventory override to Classic"
+    );
+    world.apply_input(&reg, &enter_input());
+    assert_eq!(
+        world.ui.menu_override(MenuId::Inventory),
+        None,
+        "third Enter clears the Inventory override back to Default"
+    );
+    assert!(
+        contains(
+            &world.ui_grid().row_strings(),
+            "Inventory: Default (Modern)"
+        ),
+        "override row shows Default again"
+    );
+    // Opening another menu in between does not reset the
+    // style either (same session, Gameplay world — `inv`
+    // is still in Inventory from (d), so Esc out first).
+    inv.ui.set_menu_style(MenuStyle::Modern);
+    inv.refresh_ui(&reg);
+    inv.apply_input(&reg, &esc_input());
+    assert_eq!(
+        inv.ui_state(),
+        sim::ui::UiState::Gameplay,
+        "Esc leaves Inventory for Gameplay"
+    );
+    drive(&mut inv, &reg, "i");
+    assert!(
+        contains(&inv.ui_grid().row_strings(), "(Modern)"),
+        "Inventory opens Modern after the toggle"
+    );
+    inv.apply_input(&reg, &esc_input());
+    drive(&mut inv, &reg, "P");
+    assert_eq!(
+        inv.ui_state(),
+        sim::ui::UiState::MessageLog,
+        "P opens the message log"
+    );
+    assert_eq!(
+        inv.ui.menu_style(),
+        MenuStyle::Modern,
+        "style survives opening the message log"
+    );
+    // (f) Classic render is byte-identical before/after
+    // toggling: the same scene, the same cursor, the same
+    // grid — and identical to a fresh Classic world.
+    let (mut classic_inv, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut classic_inv, &reg, "i");
+    let r1 = classic_inv.ui_grid().row_strings();
+    classic_inv.ui.set_menu_style(MenuStyle::Modern);
+    classic_inv.refresh_ui(&reg);
+    assert!(
+        contains(&classic_inv.ui_grid().row_strings(), "(Modern)"),
+        "toggle to Modern changes the grid"
+    );
+    classic_inv.ui.set_menu_style(MenuStyle::Classic);
+    classic_inv.refresh_ui(&reg);
+    let r2 = classic_inv.ui_grid().row_strings();
+    assert_eq!(r1, r2, "Classic grid is identical after toggling away and back");
+    let (mut fresh, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut fresh, &reg, "i");
+    assert_eq!(
+        r1,
+        fresh.ui_grid().row_strings(),
+        "toggled Classic grid matches a fresh Classic world"
     );
 }
 
