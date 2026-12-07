@@ -522,6 +522,27 @@ struct App {
     pick_request_id: u64,
     cursor: (f64, f64),
     drag_from: Option<(f64, f64)>,
+    /// Middle-drag pan anchor (mouse-camera lane): set on a
+    /// middle press in MapInput, cleared on release. Separate
+    /// from `drag_from` (left-drag orbit) — the two gestures
+    /// must never mix.
+    pan_from: Option<(f64, f64)>,
+    /// Player tile the camera last followed (mouse-camera
+    /// lane): `sync_frame_args` recentres only when this
+    /// changes, so a middle-drag pan survives publishes
+    /// with the player standing still — and the pan offset
+    /// below is re-applied, so it survives player moves
+    /// too (Joey 2026-12-07).
+    last_follow_tile: Option<[i32; 3]>,
+    /// Middle-drag pan offset, world space (mouse-camera
+    /// lane, Joey 2026-12-07): the camera target is the
+    /// player position PLUS this offset. Every middle-drag
+    /// pan step adds its world delta here as well as to
+    /// the target, so the follow step can keep the pan
+    /// when the player moves instead of snapping back
+    /// onto them. Starts at zero: with no pan, follow
+    /// lands exactly on the player.
+    pan_offset: Vec3,
     started: Instant,
 }
 
@@ -669,6 +690,9 @@ impl App {
             pick_request_id: 0,
             cursor: (0.0, 0.0),
             drag_from: None,
+            pan_from: None,
+            last_follow_tile: None,
+            pan_offset: Vec3::ZERO,
             started: Instant::now(),
         }
     }
@@ -792,16 +816,34 @@ impl App {
                     // stayed at its default level, which —
                     // with the player invisible — made even
                     // working movement look dead).
+                    // Mouse-camera lane: recentre ONLY when the
+                    // player's tile changed — a fresh publish
+                    // with the player standing still must not
+                    // undo a middle-drag pan.
+                    //
+                    // Joey 2026-12-07 correction: the target
+                    // is the player PLUS the pan offset — the
+                    // camera follows the player, but the pan
+                    // does not change. A move shifts the
+                    // target by exactly the player's world
+                    // delta and the offset is untouched. The
+                    // first publish takes the same path, so a
+                    // pan made before the first Snapshot
+                    // survives it too.
                     if let Some(player) = w.entities.iter().find(|e| {
                         e.sprite_id == "player_male" || e.sprite_id == "player_female"
                     }) {
                         let p = player.pos;
-                        self.camera.follow(Vec3::new(
-                            p[0] as f32 + 0.5,
-                            1.0,
-                            -(p[1] as f32 + 0.5),
-                        ));
-                        self.cutaway.player_z = p[2];
+                        if self.last_follow_tile != Some(p) {
+                            self.last_follow_tile = Some(p);
+                            let player_world = Vec3::new(
+                                p[0] as f32 + 0.5,
+                                1.0,
+                                -(p[1] as f32 + 0.5),
+                            );
+                            self.camera.follow(player_world + self.pan_offset);
+                            self.cutaway.player_z = p[2];
+                        }
                     }
                     // Entity billboards: the seated billboard
                     // scene's ATLAS comes from `--billboards`
@@ -1038,6 +1080,67 @@ impl App {
                     self.drag_from = Some(self.cursor);
                 }
             }
+        }
+    }
+
+    /// Middle-drag pan is a MapInput gesture: in a live
+    /// session the sim's mode decides; in the stub fixture
+    /// the router's mode does (the stub frame is MapInput);
+    /// with neither, the map is showing, so panning is
+    /// allowed.
+    fn pan_allowed(&self) -> bool {
+        if self.live_input.is_some() {
+            self.live_mode == proto::UiMode::MapInput
+        } else {
+            self.router
+                .as_ref()
+                .map_or(true, |r| r.camera_drag_allowed())
+        }
+    }
+
+    /// Apply one middle-drag pan step: move the camera
+    /// target AND accumulate the same world delta in
+    /// `pan_offset`, so the two never drift apart and the
+    /// follow step can preserve the pan when the player
+    /// moves. The single path the winit handler and the
+    /// tests both use.
+    fn apply_pan(&mut self, right: f32, forward: f32) {
+        let delta = self.camera.pan_delta(right, forward);
+        self.camera.pan(right, forward);
+        self.pan_offset += delta;
+    }
+
+    /// Route one right-button press/release in the STUB
+    /// fixture (the live twin is `live_right_button_action`):
+    /// a MouseButton Input (button 2, balanced press /
+    /// release) in UI coordinates through the stub viewport,
+    /// into the input sink. A letterboxed click converts to
+    /// nothing.
+    fn handle_right_button(&mut self, pressed: bool) {
+        let Some(gpu) = &self.gpu else { return };
+        let window = ui_share::Size2 {
+            w: gpu.size.0,
+            h: gpu.size.1,
+        };
+        let ui_size = ui_share::Size2 { w: 640, h: 360 };
+        let viewport = ui_share::scaling::compute_viewport(
+            window,
+            ui_size,
+            ui_share::ScalingMode::StretchNearest,
+        );
+        if let Some((ux, uy)) = ui_share::scaling::window_click_to_ui(
+            self.cursor.0 as f32,
+            self.cursor.1 as f32,
+            &viewport,
+            ui_size,
+        ) {
+            self.input_sink.push(ui_share::input::mouse_button_to_input(
+                ux,
+                uy,
+                2,
+                pressed,
+                ui_share::input::Modifiers::default(),
+            ));
         }
     }
 
@@ -1307,7 +1410,24 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 let prev = self.cursor;
                 self.cursor = (position.x, position.y);
-                if let Some(from) = self.drag_from {
+                // Middle-drag pan (mouse-camera lane): grab
+                // the world and move it with the cursor — NOT
+                // an orbit, NOT a pick, NOT forwarded to the
+                // sim. The anchor is only a presence flag (the
+                // deltas are incremental, like the orbit drag
+                // below); a menu opening mid-drag stops the pan
+                // via `pan_allowed`.
+                if self.pan_from.is_some() {
+                    let height = self.gpu.as_ref().map(|g| g.size.1 as f32).unwrap_or(0.0);
+                    if self.pan_allowed() {
+                        if let Some((right, forward)) =
+                            middle_pan_step(&self.camera, prev, self.cursor, height)
+                        {
+                            self.apply_pan(right, forward);
+                            self.pacer.mark_camera_dirty();
+                        }
+                    }
+                } else if let Some(from) = self.drag_from {
                     let dx = (self.cursor.0 - prev.0) as f32;
                     let dy = (self.cursor.1 - prev.1) as f32;
                     let _ = from;
@@ -1318,8 +1438,9 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if button == winit::event::MouseButton::Left {
-                    match state {
+                use winit::event::MouseButton;
+                match button {
+                    MouseButton::Left => match state {
                         ElementState::Pressed => {
                             if self.live_input.is_some() {
                                 self.handle_live_click_press();
@@ -1328,40 +1449,115 @@ impl ApplicationHandler for App {
                             }
                         }
                         ElementState::Released => self.drag_from = None,
+                    },
+                    // Middle: pan anchor in MapInput only — a
+                    // menu open (UiInput) ignores the press
+                    // entirely: no pan, no forward (upstream
+                    // has no middle-button binding at all).
+                    // The release always clears, so a stale
+                    // anchor can never resume a pan.
+                    MouseButton::Middle => match state {
+                        ElementState::Pressed => {
+                            if self.live_input.is_some() {
+                                self.poll_live();
+                            }
+                            if self.pan_allowed() {
+                                self.pan_from = Some(self.cursor);
+                            }
+                        }
+                        ElementState::Released => self.pan_from = None,
+                    },
+                    // Right: forward press AND release as a
+                    // MouseButton Input (button 2, balanced
+                    // state — the fork distinguishes them) in
+                    // BOTH modes. Live sessions send it to the
+                    // sim; the stub fixture sinks it.
+                    MouseButton::Right => {
+                        let pressed = state == ElementState::Pressed;
+                        if let Some(tx) = self.live_input.clone() {
+                            self.poll_live();
+                            if let (Some(prepared), Some(window)) = (
+                                self.live_ui_prepared(),
+                                self.gpu.as_ref().map(|g| ui_share::Size2 {
+                                    w: g.size.0,
+                                    h: g.size.1,
+                                }),
+                            ) {
+                                let ui_size = ui_share::Size2 {
+                                    w: prepared.size.0,
+                                    h: prepared.size.1,
+                                };
+                                if let Some(input) = live_right_button_action(
+                                    self.live_mode,
+                                    pressed,
+                                    self.cursor,
+                                    window,
+                                    ui_size,
+                                ) {
+                                    let _ =
+                                        tx.send(engine::client::LiveInput::Input(input));
+                                }
+                            }
+                        } else {
+                            self.handle_right_button(pressed);
+                        }
                     }
+                    _ => {}
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                // Menu-mouse: in a live session with a menu
-                // open, the wheel scrolls the sim's selection
-                // (the pure `live_wheel_input` decides + does
-                // the sign/coordinate conversion). In MapInput
-                // — and in the fixture app — the wheel does
-                // nothing: there was NO MouseWheel handler at
-                // all before this, so there is no existing
-                // wheel behaviour to preserve (verified: no
-                // MouseWheel arm existed in this match).
+                // Menu-mouse + mouse-camera lane: in a live
+                // session with a menu open, the wheel scrolls
+                // the sim's selection; on the map it zooms the
+                // camera (the pure `live_wheel_input` decides
+                // + does the sign/coordinate conversion). The
+                // UI size comes from the freshest frame when
+                // one exists; before the first publish the
+                // window itself stands in (MapInput default —
+                // zoom only needs the viewport scale for pixel
+                // deltas). The stub fixture zooms the same way
+                // through its 640x360 viewport.
                 if let Some(tx) = self.live_input.clone() {
                     self.poll_live();
-                    let prepared = self.live_ui_prepared();
                     let window = self.gpu.as_ref().map(|g| ui_share::Size2 {
                         w: g.size.0,
                         h: g.size.1,
                     });
-                    if let (Some(prepared), Some(window)) = (prepared, window) {
-                        let ui_size = ui_share::Size2 {
-                            w: prepared.size.0,
-                            h: prepared.size.1,
-                        };
-                        if let Some(input) = live_wheel_input(
-                            self.live_mode,
-                            delta,
-                            self.cursor,
-                            window,
-                            ui_size,
-                        ) {
-                            let _ = tx.send(engine::client::LiveInput::Input(input));
+                    if let Some(window) = window {
+                        let ui_size = self.live_ui_prepared().map_or(window, |p| {
+                            ui_share::Size2 {
+                                w: p.size.0,
+                                h: p.size.1,
+                            }
+                        });
+                        match live_wheel_input(self.live_mode, delta, self.cursor, window, ui_size)
+                        {
+                            Some(LiveWheelAction::Forward(input)) => {
+                                let _ = tx.send(engine::client::LiveInput::Input(input));
+                            }
+                            Some(LiveWheelAction::Zoom(d)) => {
+                                self.camera.orbit(0.0, 0.0, d);
+                                self.pacer.mark_camera_dirty();
+                            }
+                            None => {}
                         }
+                    }
+                } else if let Some(window) =
+                    self.gpu.as_ref().map(|g| ui_share::Size2 {
+                        w: g.size.0,
+                        h: g.size.1,
+                    })
+                {
+                    let ui_size = ui_share::Size2 { w: 640, h: 360 };
+                    if let Some(LiveWheelAction::Zoom(d)) = live_wheel_input(
+                        proto::UiMode::MapInput,
+                        delta,
+                        self.cursor,
+                        window,
+                        ui_size,
+                    ) {
+                        self.camera.orbit(0.0, 0.0, d);
+                        self.pacer.mark_camera_dirty();
                     }
                 }
             }
@@ -1583,8 +1779,10 @@ enum LiveKeyAction {
 ///   returns to MapInput.
 fn live_key_action(mode: proto::UiMode, physical: KeyCode, ch: Option<char>) -> LiveKeyAction {
     use ui_share::input::{
-        KEY_BACKSPACE, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_LEFT, KEY_PAGE_DOWN, KEY_PAGE_UP,
-        KEY_RIGHT, KEY_TAB, KEY_UP,
+        KEY_BACKSPACE, KEY_DELETE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_F1, KEY_HOME,
+        KEY_INSERT, KEY_KEYPAD_0, KEY_KEYPAD_DIVIDE, KEY_KEYPAD_MINUS, KEY_KEYPAD_MULTIPLY,
+        KEY_KEYPAD_PERIOD, KEY_KEYPAD_PLUS, KEY_LEFT, KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_RIGHT,
+        KEY_TAB, KEY_UP,
     };
     let in_menu = mode == proto::UiMode::UiInput;
     match physical {
@@ -1610,6 +1808,42 @@ fn live_key_action(mode: proto::UiMode, physical: KeyCode, ch: Option<char>) -> 
                 LiveKeyAction::CutawayDown
             };
         }
+        // Mouse-camera lane: the rest of the game's keyboard
+        // forwards in both modes — F-keys, the navigation
+        // keys, and the numpad as upstream's distinct KEYPAD_*
+        // codes (the sim ignores unknown codes today; the
+        // fork resolves them when its adapter lands).
+        KeyCode::F1 => return LiveKeyAction::Forward(KEY_F1),
+        KeyCode::F2 => return LiveKeyAction::Forward(KEY_F1 + 1),
+        KeyCode::F3 => return LiveKeyAction::Forward(KEY_F1 + 2),
+        KeyCode::F4 => return LiveKeyAction::Forward(KEY_F1 + 3),
+        KeyCode::F5 => return LiveKeyAction::Forward(KEY_F1 + 4),
+        KeyCode::F6 => return LiveKeyAction::Forward(KEY_F1 + 5),
+        KeyCode::F7 => return LiveKeyAction::Forward(KEY_F1 + 6),
+        KeyCode::F8 => return LiveKeyAction::Forward(KEY_F1 + 7),
+        KeyCode::F9 => return LiveKeyAction::Forward(KEY_F1 + 8),
+        KeyCode::F10 => return LiveKeyAction::Forward(KEY_F1 + 9),
+        KeyCode::F11 => return LiveKeyAction::Forward(KEY_F1 + 10),
+        KeyCode::F12 => return LiveKeyAction::Forward(KEY_F1 + 11),
+        KeyCode::Home => return LiveKeyAction::Forward(KEY_HOME),
+        KeyCode::End => return LiveKeyAction::Forward(KEY_END),
+        KeyCode::Delete => return LiveKeyAction::Forward(KEY_DELETE),
+        KeyCode::Insert => return LiveKeyAction::Forward(KEY_INSERT),
+        KeyCode::Numpad0 => return LiveKeyAction::Forward(KEY_KEYPAD_0),
+        KeyCode::Numpad1 => return LiveKeyAction::Forward(KEY_KEYPAD_0 + 1),
+        KeyCode::Numpad2 => return LiveKeyAction::Forward(KEY_KEYPAD_0 + 2),
+        KeyCode::Numpad3 => return LiveKeyAction::Forward(KEY_KEYPAD_0 + 3),
+        KeyCode::Numpad4 => return LiveKeyAction::Forward(KEY_KEYPAD_0 + 4),
+        KeyCode::Numpad5 => return LiveKeyAction::Forward(KEY_KEYPAD_0 + 5),
+        KeyCode::Numpad6 => return LiveKeyAction::Forward(KEY_KEYPAD_0 + 6),
+        KeyCode::Numpad7 => return LiveKeyAction::Forward(KEY_KEYPAD_0 + 7),
+        KeyCode::Numpad8 => return LiveKeyAction::Forward(KEY_KEYPAD_0 + 8),
+        KeyCode::Numpad9 => return LiveKeyAction::Forward(KEY_KEYPAD_0 + 9),
+        KeyCode::NumpadDivide => return LiveKeyAction::Forward(KEY_KEYPAD_DIVIDE),
+        KeyCode::NumpadMultiply => return LiveKeyAction::Forward(KEY_KEYPAD_MULTIPLY),
+        KeyCode::NumpadSubtract => return LiveKeyAction::Forward(KEY_KEYPAD_MINUS),
+        KeyCode::NumpadAdd => return LiveKeyAction::Forward(KEY_KEYPAD_PLUS),
+        KeyCode::NumpadDecimal => return LiveKeyAction::Forward(KEY_KEYPAD_PERIOD),
         KeyCode::KeyE => {
             // `e`/`E` are the game's own keys (examine / eat,
             // 0.I-1 DEFAULTMODE) in EVERY mode — the camera
@@ -1755,21 +1989,42 @@ fn live_wheel_lines(delta: MouseScrollDelta, scale_y: f32, cell_h_px: f32) -> i3
     }
 }
 
-/// The live window's wheel routing: in UiInput only, build
-/// the Wheel Input at the cursor's display-buffer position
+/// What one live-window wheel notch should do — the wheel
+/// twin of [`LiveKeyAction`], extracted as a pure function
+/// for the same reason: the gates exercise the exact code
+/// the window handler runs.
+#[derive(Debug, Clone, PartialEq)]
+enum LiveWheelAction {
+    /// Send this Wheel Input to the sim (UiInput: the wheel
+    /// scrolls the menu's selection).
+    Forward(proto::InputT),
+    /// Zoom the camera by this many distance units
+    /// (MapInput): negative zooms in, positive zooms out.
+    /// One wheel line = 2.0 units, the fixture Q/E zoom step.
+    Zoom(f32),
+}
+
+/// One wheel line's camera zoom, in distance units: 2.0,
+/// the step the fixture's Q/E keys zoom by
+/// (`orbit(0, 0, ±2.0)`).
+const LIVE_WHEEL_ZOOM_STEP: f32 = 2.0;
+
+/// The live window's wheel routing: in UiInput, build the
+/// Wheel Input at the cursor's display-buffer position
 /// (converted through the real UI size + stretch viewport,
-/// like clicks). MapInput produces nothing — there is no
-/// map-mode wheel behaviour.
+/// like clicks). In MapInput, scroll UP (winit +y) zooms IN
+/// (distance decreases) and scroll down zooms OUT: the
+/// `live_wheel_lines` sign is pinned by
+/// `live_wheel_sign_and_conversion` (scroll up is -1 line),
+/// so one line up is `Zoom(-2.0)` — the distance shortens
+/// by the Q/E step.
 fn live_wheel_input(
     mode: proto::UiMode,
     delta: MouseScrollDelta,
     cursor_window: (f64, f64),
     window: ui_share::Size2,
     ui_size: ui_share::Size2,
-) -> Option<proto::InputT> {
-    if mode != proto::UiMode::UiInput {
-        return None;
-    }
+) -> Option<LiveWheelAction> {
     let viewport = ui_share::scaling::compute_viewport(
         window,
         ui_size,
@@ -1779,18 +2034,84 @@ fn live_wheel_input(
     if lines == 0 {
         return None;
     }
+    if mode != proto::UiMode::UiInput {
+        return Some(LiveWheelAction::Zoom(lines as f32 * LIVE_WHEEL_ZOOM_STEP));
+    }
     let (ux, uy) = ui_share::scaling::window_click_to_ui(
         cursor_window.0 as f32,
         cursor_window.1 as f32,
         &viewport,
         ui_size,
     )?;
-    Some(ui_share::input::wheel_to_input(
+    Some(LiveWheelAction::Forward(ui_share::input::wheel_to_input(
         ux,
         uy,
         lines,
         ui_share::input::Modifiers::default(),
+    )))
+}
+
+/// What a live-window right-button press/release should do:
+/// forward a MouseButton Input (button 2, balanced press /
+/// release) in display-buffer coordinates, in BOTH modes —
+/// the mode decides what the SIM does with it (UiInput
+/// backs out of the menu, MapInput ignores it), not whether
+/// the engine sends it. The fork resolves SEC_SELECT / FIRE
+/// per context when its adapter lands. A letterboxed click
+/// converts to nothing.
+fn live_right_button_action(
+    mode: proto::UiMode,
+    pressed: bool,
+    cursor_window: (f64, f64),
+    window: ui_share::Size2,
+    ui_size: ui_share::Size2,
+) -> Option<proto::InputT> {
+    let _ = mode;
+    let viewport = ui_share::scaling::compute_viewport(
+        window,
+        ui_size,
+        ui_share::ScalingMode::StretchNearest,
+    );
+    let (ux, uy) = ui_share::scaling::window_click_to_ui(
+        cursor_window.0 as f32,
+        cursor_window.1 as f32,
+        &viewport,
+        ui_size,
+    )?;
+    Some(ui_share::input::mouse_button_to_input(
+        ux,
+        uy,
+        2,
+        pressed,
+        ui_share::input::Modifiers::default(),
     ))
+}
+
+/// One middle-drag mouse move as (right, forward) world
+/// deltas for `OrbitCamera::pan` — grab-style: the world
+/// follows the cursor, so dragging right moves the target
+/// opposite the mouse laterally (target -= right * dx * k)
+/// and dragging down moves it along the ground forward axis
+/// (target += forward * dy * k), where k is the
+/// world-per-pixel scale at the camera's distance. None
+/// when the cursor did not move, or there is no window to
+/// scale against.
+fn middle_pan_step(
+    camera: &OrbitCamera,
+    prev: (f64, f64),
+    now: (f64, f64),
+    window_height_px: f32,
+) -> Option<(f32, f32)> {
+    let dx = (now.0 - prev.0) as f32;
+    let dy = (now.1 - prev.1) as f32;
+    if dx == 0.0 && dy == 0.0 {
+        return None;
+    }
+    let k = OrbitCamera::pan_world_per_pixel(camera.distance, window_height_px);
+    if k == 0.0 {
+        return None;
+    }
+    Some((-dx * k, dy * k))
 }
 
 /// Occupancy predicate over the LIVE wire scene, in tile
@@ -2118,6 +2439,97 @@ mod app_wiring_tests {
         }
     }
 
+    /// Mouse-camera lane: the rest of the game's keyboard
+    /// reaches the sim — F1..F12, Home/End/Delete/Insert,
+    /// and the numpad as upstream's distinct KEYPAD_* codes
+    /// (KEYPAD_8 pans/moves where the main-row '8' does
+    /// not; KEYPAD_ENTER is Enter, already routed). Before
+    /// this fix `live_key_action` dropped them all: F-keys
+    /// and the navigation keys have no character, and the
+    /// numpad keys fell through to the printable-char arm
+    /// with `ch == None`.
+    #[test]
+    fn live_key_routing_forwards_function_navigation_and_numpad_keys() {
+        use ui_share::input::{
+            KEY_DELETE, KEY_END, KEY_ENTER, KEY_F1, KEY_HOME, KEY_INSERT, KEY_KEYPAD_0,
+            KEY_KEYPAD_DIVIDE, KEY_KEYPAD_MINUS, KEY_KEYPAD_MULTIPLY, KEY_KEYPAD_PERIOD,
+            KEY_KEYPAD_PLUS,
+        };
+        let map = proto::UiMode::MapInput;
+        let ui = proto::UiMode::UiInput;
+        let fwd = |m: proto::UiMode, c: KeyCode| live_key_action(m, c, None);
+        // F-keys (no upstream default binding, but the fork
+        // resolves KEY_F* when its adapter lands; the sim
+        // ignores unknown codes today).
+        assert_eq!(fwd(map, KeyCode::F1), LiveKeyAction::Forward(KEY_F1));
+        assert_eq!(
+            fwd(map, KeyCode::F12),
+            LiveKeyAction::Forward(KEY_F1 + 11)
+        );
+        assert_eq!(fwd(ui, KeyCode::F1), LiveKeyAction::Forward(KEY_F1));
+        // Navigation keys.
+        assert_eq!(fwd(map, KeyCode::Home), LiveKeyAction::Forward(KEY_HOME));
+        assert_eq!(fwd(map, KeyCode::End), LiveKeyAction::Forward(KEY_END));
+        assert_eq!(
+            fwd(map, KeyCode::Delete),
+            LiveKeyAction::Forward(KEY_DELETE)
+        );
+        assert_eq!(
+            fwd(map, KeyCode::Insert),
+            LiveKeyAction::Forward(KEY_INSERT)
+        );
+        assert_eq!(
+            fwd(ui, KeyCode::Home),
+            LiveKeyAction::Forward(KEY_HOME),
+            "in a menu, Home is the sim's list key"
+        );
+        // Numpad digits as distinct KEYPAD_* codes, never
+        // the main-row digit chars.
+        assert_eq!(
+            fwd(map, KeyCode::Numpad8),
+            LiveKeyAction::Forward(KEY_KEYPAD_0 + 8),
+            "numpad 8 is KEYPAD_8, not '8'"
+        );
+        assert_eq!(
+            fwd(map, KeyCode::Numpad0),
+            LiveKeyAction::Forward(KEY_KEYPAD_0)
+        );
+        assert_eq!(
+            fwd(map, KeyCode::Numpad5),
+            LiveKeyAction::Forward(KEY_KEYPAD_0 + 5)
+        );
+        // Numpad operators.
+        assert_eq!(
+            fwd(map, KeyCode::NumpadDivide),
+            LiveKeyAction::Forward(KEY_KEYPAD_DIVIDE)
+        );
+        assert_eq!(
+            fwd(map, KeyCode::NumpadMultiply),
+            LiveKeyAction::Forward(KEY_KEYPAD_MULTIPLY)
+        );
+        assert_eq!(
+            fwd(map, KeyCode::NumpadSubtract),
+            LiveKeyAction::Forward(KEY_KEYPAD_MINUS)
+        );
+        assert_eq!(
+            fwd(map, KeyCode::NumpadAdd),
+            LiveKeyAction::Forward(KEY_KEYPAD_PLUS)
+        );
+        assert_eq!(
+            fwd(map, KeyCode::NumpadDecimal),
+            LiveKeyAction::Forward(KEY_KEYPAD_PERIOD)
+        );
+        // NumpadEnter was already Enter.
+        assert_eq!(
+            fwd(map, KeyCode::NumpadEnter),
+            LiveKeyAction::Forward(KEY_ENTER)
+        );
+        // NumpadComma / NumpadEqual have no upstream
+        // binding: unmappable, still ignored.
+        assert_eq!(fwd(map, KeyCode::NumpadComma), LiveKeyAction::Ignore);
+        assert_eq!(fwd(map, KeyCode::NumpadEqual), LiveKeyAction::Ignore);
+    }
+
     /// Regression (input round 2, defect 1 half): the
     /// character for a printable key comes from the LOGICAL
     /// key, with text only as a fallback — round 1 read
@@ -2364,6 +2776,198 @@ mod app_wiring_tests {
         );
     }
 
+    /// Mouse-camera lane: a camera pan survives a wire
+    /// publish whose player tile did not move — the pre-fix
+    /// follow recentred on the player on EVERY fresh publish,
+    /// instantly undoing any pan (and any middle-drag pan
+    /// with it). The camera recentres only when the player's
+    /// tile changes.
+    ///
+    /// Joey 2026-12-07 correction: the pan ALSO survives
+    /// the player moving — the target is the player PLUS
+    /// the pan offset, so a move shifts the target by
+    /// exactly the player's world delta and the offset is
+    /// unchanged. (The first version of this test asserted
+    /// the target snapped back onto the player on a move;
+    /// that was the bug Joey corrected.)
+    #[test]
+    fn live_app_pan_survives_player_moves() {
+        let (tx, _rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
+        let share: engine::client::SharedWireScene =
+            std::sync::Arc::new(std::sync::Mutex::new(None));
+        let mut app = App::new(WindowConfig {
+            renderer_kind: RendererKind::Rt,
+            textures_dir: None,
+            effects: None,
+            billboards: None,
+            ui_stub: false,
+            light_hour: None,
+            vehicle_fixture: false,
+            transient_fixture_ms: None,
+            render_scale: 1,
+            fine_props: false,
+            live: Some(LiveWindowLink {
+                share: share.clone(),
+                ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                input: tx,
+            }),
+        });
+        let publish = |app: &mut App, x: i32, y: i32| {
+            let mut snap = proto::SnapshotT::default();
+            let mut player = proto::EntityT::default();
+            player.id = 1;
+            player.sprite_id = Some("player_male".to_string());
+            player.pos = Some(proto::Vec3iT { x, y, z: 0 });
+            snap.entities = Some(vec![player]);
+            let wire = engine::wire::WireScene::from_map(
+                mesher::chunk::ChunkMap::new(mesher::scale::WorldScale::default()),
+                &snap,
+            );
+            *share.lock().expect("share lock") = Some(wire);
+            app.sync_frame_args();
+        };
+        publish(&mut app, 5, 5);
+        assert_eq!(app.camera.target, Vec3::new(5.5, 1.0, -5.5));
+        // Pan the camera off the player, through the real
+        // middle-drag path: at yaw 0, right is +x and
+        // forward is -z, so this is offset (10, 0, -10).
+        app.apply_pan(10.0, 10.0);
+        assert_eq!(app.camera.target, Vec3::new(15.5, 1.0, -15.5));
+        assert_eq!(app.pan_offset, Vec3::new(10.0, 0.0, -10.0));
+        // A fresh publish with the player still on (5, 5)
+        // must NOT recentre.
+        publish(&mut app, 5, 5);
+        assert_eq!(
+            app.camera.target,
+            Vec3::new(15.5, 1.0, -15.5),
+            "a same-tile publish must not undo the pan"
+        );
+        // The player moves (5, 5) -> (5, 9): the target
+        // shifts by exactly the player's world delta
+        // (0, 0, -4) — the pan offset (10, 0, -10) is
+        // preserved, NOT snapped back onto the player.
+        publish(&mut app, 5, 9);
+        assert_eq!(
+            app.camera.target,
+            Vec3::new(15.5, 1.0, -19.5),
+            "a player move follows the player but keeps the pan"
+        );
+        assert_eq!(app.pan_offset, Vec3::new(10.0, 0.0, -10.0));
+    }
+
+    /// Mouse-camera lane, Joey 2026-12-07 correction: the
+    /// camera follows the player, but the pan does not
+    /// change. Pan by a known offset, move the player by a
+    /// known delta, and require the target to move by
+    /// exactly that delta — twice, and with zero pan the
+    /// target still lands exactly on the player.
+    #[test]
+    fn live_app_follow_keeps_pan_offset() {
+        let (tx, _rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
+        let share: engine::client::SharedWireScene =
+            std::sync::Arc::new(std::sync::Mutex::new(None));
+        let mut app = App::new(WindowConfig {
+            renderer_kind: RendererKind::Rt,
+            textures_dir: None,
+            effects: None,
+            billboards: None,
+            ui_stub: false,
+            light_hour: None,
+            vehicle_fixture: false,
+            transient_fixture_ms: None,
+            render_scale: 1,
+            fine_props: false,
+            live: Some(LiveWindowLink {
+                share: share.clone(),
+                ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                input: tx,
+            }),
+        });
+        let publish = |app: &mut App, x: i32, y: i32| {
+            let mut snap = proto::SnapshotT::default();
+            let mut player = proto::EntityT::default();
+            player.id = 1;
+            player.sprite_id = Some("player_male".to_string());
+            player.pos = Some(proto::Vec3iT { x, y, z: 0 });
+            snap.entities = Some(vec![player]);
+            let wire = engine::wire::WireScene::from_map(
+                mesher::chunk::ChunkMap::new(mesher::scale::WorldScale::default()),
+                &snap,
+            );
+            *share.lock().expect("share lock") = Some(wire);
+            app.sync_frame_args();
+        };
+        publish(&mut app, 5, 5);
+        assert_eq!(app.camera.target, Vec3::new(5.5, 1.0, -5.5));
+        // Pan (10, 0, -4) at yaw 0: right +10, forward +4.
+        app.apply_pan(10.0, 4.0);
+        assert_eq!(app.camera.target, Vec3::new(15.5, 1.0, -9.5));
+        assert_eq!(app.pan_offset, Vec3::new(10.0, 0.0, -4.0));
+        // Move one: (5, 5) -> (5, 9), world delta (0, 0, -4).
+        let before = app.camera.target;
+        publish(&mut app, 5, 9);
+        assert_eq!(
+            app.camera.target - before,
+            Vec3::new(0.0, 0.0, -4.0),
+            "the target moves by exactly the player's world delta"
+        );
+        assert_eq!(app.camera.target, Vec3::new(15.5, 1.0, -13.5));
+        assert_eq!(app.pan_offset, Vec3::new(10.0, 0.0, -4.0));
+        // Move two: (5, 9) -> (8, 9), world delta (+3, 0, 0).
+        let before = app.camera.target;
+        publish(&mut app, 8, 9);
+        assert_eq!(
+            app.camera.target - before,
+            Vec3::new(3.0, 0.0, 0.0),
+            "the second move preserves the offset again"
+        );
+        assert_eq!(app.camera.target, Vec3::new(18.5, 1.0, -13.5));
+        assert_eq!(app.pan_offset, Vec3::new(10.0, 0.0, -4.0));
+        // Zero pan: a fresh app follows exactly onto the
+        // player (no regression in plain follow).
+        let (tx2, _rx2) = std::sync::mpsc::channel::<engine::client::LiveInput>();
+        let share2: engine::client::SharedWireScene =
+            std::sync::Arc::new(std::sync::Mutex::new(None));
+        let mut plain = App::new(WindowConfig {
+            renderer_kind: RendererKind::Rt,
+            textures_dir: None,
+            effects: None,
+            billboards: None,
+            ui_stub: false,
+            light_hour: None,
+            vehicle_fixture: false,
+            transient_fixture_ms: None,
+            render_scale: 1,
+            fine_props: false,
+            live: Some(LiveWindowLink {
+                share: share2.clone(),
+                ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                input: tx2,
+            }),
+        });
+        let publish2 = |app: &mut App, x: i32, y: i32| {
+            let mut snap = proto::SnapshotT::default();
+            let mut player = proto::EntityT::default();
+            player.id = 1;
+            player.sprite_id = Some("player_male".to_string());
+            player.pos = Some(proto::Vec3iT { x, y, z: 0 });
+            snap.entities = Some(vec![player]);
+            let wire = engine::wire::WireScene::from_map(
+                mesher::chunk::ChunkMap::new(mesher::scale::WorldScale::default()),
+                &snap,
+            );
+            *share2.lock().expect("share lock") = Some(wire);
+            app.sync_frame_args();
+        };
+        publish2(&mut plain, 5, 5);
+        publish2(&mut plain, 6, 7);
+        assert_eq!(
+            plain.camera.target,
+            Vec3::new(6.5, 1.0, -7.5),
+            "with zero pan the target lands exactly on the player"
+        );
+    }
+
     /// Menu-mouse: the wheel sign, pinned. winit positive y
     /// = the content moves down = the user scrolled UP; the
     /// sim's positive wheel delta = the selection moves
@@ -2406,25 +3010,199 @@ mod app_wiring_tests {
         assert_eq!(live_wheel_lines(px(-38.0), 2.0, cell), 1);
     }
 
-    /// Menu-mouse: the wheel forwards ONLY in a menu, as a
-    /// Wheel Input at the cursor's converted position.
+    /// Mouse-camera lane: the wheel zooms on the map and
+    /// still forwards in a menu. Scroll up (winit +y) zooms
+    /// IN (distance decreases by one 2.0 step), scroll down
+    /// zooms OUT; applying the step repeatedly clamps at
+    /// DIST_MIN/DIST_MAX via the camera's own clamping.
     #[test]
-    fn live_wheel_forwards_only_in_menus() {
+    fn live_wheel_zooms_on_the_map_and_forwards_in_menus() {
         let window = ui_share::Size2 { w: 2560, h: 1440 };
         let ui_size = ui_share::Size2 { w: 1280, h: 720 };
         let down = MouseScrollDelta::LineDelta(0.0, -1.0);
-        // MapInput: nothing (no map-mode wheel behaviour).
+        let up = MouseScrollDelta::LineDelta(0.0, 1.0);
+        // MapInput: a Zoom, not an Input — down zooms out
+        // (+2.0), up zooms in (-2.0).
         assert_eq!(
             live_wheel_input(proto::UiMode::MapInput, down, (200.0, 100.0), window, ui_size),
-            None
+            Some(LiveWheelAction::Zoom(2.0)),
+            "scroll down on the map zooms out one step"
+        );
+        assert_eq!(
+            live_wheel_input(proto::UiMode::MapInput, up, (200.0, 100.0), window, ui_size),
+            Some(LiveWheelAction::Zoom(-2.0)),
+            "scroll up on the map zooms in one step"
+        );
+        // Applying the zoom step repeatedly clamps at the
+        // camera's limits.
+        let mut cam = OrbitCamera::default();
+        for _ in 0..200 {
+            if let Some(LiveWheelAction::Zoom(d)) =
+                live_wheel_input(proto::UiMode::MapInput, up, (200.0, 100.0), window, ui_size)
+            {
+                cam.orbit(0.0, 0.0, d);
+            }
+        }
+        assert_eq!(
+            cam.distance,
+            engine::camera::DIST_MIN,
+            "repeated scroll-up clamps at DIST_MIN"
+        );
+        let mut cam = OrbitCamera::default();
+        for _ in 0..200 {
+            if let Some(LiveWheelAction::Zoom(d)) =
+                live_wheel_input(proto::UiMode::MapInput, down, (200.0, 100.0), window, ui_size)
+            {
+                cam.orbit(0.0, 0.0, d);
+            }
+        }
+        assert_eq!(
+            cam.distance,
+            engine::camera::DIST_MAX,
+            "repeated scroll-down clamps at DIST_MAX"
         );
         // UiInput: a Wheel Input, +1 (selection down), at the
-        // cursor converted through the 2x viewport.
-        let input = live_wheel_input(proto::UiMode::UiInput, down, (200.0, 100.0), window, ui_size)
-            .expect("menu wheel forwards");
-        assert_eq!(input.kind, proto::InputKind::Wheel);
-        assert_eq!(input.wheel_delta, 1, "scroll down = selection down");
-        assert_eq!((input.mouse_x, input.mouse_y), (100, 50));
+        // cursor converted through the 2x viewport — unchanged.
+        match live_wheel_input(proto::UiMode::UiInput, down, (200.0, 100.0), window, ui_size) {
+            Some(LiveWheelAction::Forward(input)) => {
+                assert_eq!(input.kind, proto::InputKind::Wheel);
+                assert_eq!(input.wheel_delta, 1, "scroll down = selection down");
+                assert_eq!((input.mouse_x, input.mouse_y), (100, 50));
+            }
+            other => panic!("menu wheel must forward to the sim, got {other:?}"),
+        }
+    }
+
+    /// Mouse-camera lane: the right button forwards as a
+    /// MouseButton Input (button 2, balanced press/release)
+    /// in display-buffer coordinates, in BOTH modes — the
+    /// mode decides what the sim does with it, not whether
+    /// the engine sends it.
+    #[test]
+    fn live_right_button_forwards_in_both_modes() {
+        let window = ui_share::Size2 { w: 2560, h: 1440 };
+        let ui_size = ui_share::Size2 { w: 1280, h: 720 };
+        for mode in [proto::UiMode::MapInput, proto::UiMode::UiInput] {
+            let press = live_right_button_action(mode, true, (200.0, 100.0), window, ui_size)
+                .expect("right press forwards");
+            assert_eq!(press.kind, proto::InputKind::MouseButton);
+            assert_eq!(press.button, 2, "right button is button 2");
+            assert!(press.pressed);
+            assert_eq!((press.mouse_x, press.mouse_y), (100, 50));
+            let release =
+                live_right_button_action(mode, false, (200.0, 100.0), window, ui_size)
+                    .expect("right release forwards");
+            assert_eq!(release.button, 2);
+            assert!(!release.pressed, "release is the balanced pair of the press");
+            assert_eq!((release.mouse_x, release.mouse_y), (100, 50));
+        }
+        // A letterboxed click converts to nothing.
+        assert_eq!(
+            live_right_button_action(
+                proto::UiMode::UiInput,
+                true,
+                (10000.0, 10000.0),
+                window,
+                ui_size
+            ),
+            None
+        );
+    }
+
+    /// Mouse-camera lane: a middle-drag step pans in the
+    /// grab direction — drag right moves the target opposite
+    /// the mouse laterally, drag down moves it along the
+    /// ground forward axis — at yaw 0 and yaw 90, and the
+    /// step grows with distance.
+    #[test]
+    fn live_middle_drag_pans_in_the_grab_direction() {
+        let height = 720.0;
+        let mut cam = OrbitCamera::default();
+        cam.distance = 28.0;
+        let k = OrbitCamera::pan_world_per_pixel(28.0, height);
+        // Yaw 0: drag right 10 px -> target -x by 10k;
+        // drag down 10 px -> target -z by 10k.
+        let step = middle_pan_step(&cam, (100.0, 100.0), (110.0, 100.0), height)
+            .expect("a rightward move is a pan step");
+        assert!((step.0 - -10.0 * k).abs() < 1e-6, "drag right: target moves -right");
+        assert_eq!(step.1, 0.0);
+        let step = middle_pan_step(&cam, (100.0, 100.0), (100.0, 110.0), height)
+            .expect("a downward move is a pan step");
+        assert_eq!(step.0, 0.0);
+        assert!((step.1 - 10.0 * k).abs() < 1e-6, "drag down: target moves +forward");
+        // Yaw 90 (right is -z, forward is -x): drag right
+        // moves the target +z, drag down moves it -x.
+        cam.yaw_deg = 90.0;
+        let step = middle_pan_step(&cam, (100.0, 100.0), (110.0, 100.0), height)
+            .expect("a rightward move is a pan step");
+        assert!((step.0 - -10.0 * k).abs() < 1e-6);
+        let mut panned = cam;
+        panned.pan(step.0, step.1);
+        assert!((panned.target.z - 10.0 * k).abs() < 1e-6, "yaw 90: drag right moves +z");
+        let step = middle_pan_step(&cam, (100.0, 100.0), (100.0, 110.0), height)
+            .expect("a downward move is a pan step");
+        let mut panned = cam;
+        panned.pan(step.0, step.1);
+        assert!((panned.target.x - -10.0 * k).abs() < 1e-6, "yaw 90: drag down moves -x");
+        // The step grows with distance (zoomed out, one pixel
+        // covers more world).
+        let mut far = OrbitCamera::default();
+        far.distance = 56.0;
+        let far_step = middle_pan_step(&far, (100.0, 100.0), (110.0, 100.0), height)
+            .expect("a rightward move is a pan step");
+        let near = OrbitCamera::default();
+        let near_step = middle_pan_step(&near, (100.0, 100.0), (110.0, 100.0), height)
+            .expect("a rightward move is a pan step");
+        assert!(
+            (far_step.0 - 2.0 * near_step.0).abs() < 1e-6,
+            "double the distance doubles the pan step"
+        );
+        // No movement, or no window to scale against: no step.
+        assert_eq!(middle_pan_step(&cam, (100.0, 100.0), (100.0, 100.0), height), None);
+        assert_eq!(middle_pan_step(&cam, (100.0, 100.0), (110.0, 100.0), 0.0), None);
+    }
+
+    /// Mouse-camera lane: the pan anchor is a MapInput-only
+    /// gesture — allowed on the map (live or stub), never
+    /// while a menu is open.
+    #[test]
+    fn live_middle_drag_pan_is_map_only() {
+        let (tx, _rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
+        let mut app = App::new(WindowConfig {
+            renderer_kind: RendererKind::Rt,
+            textures_dir: None,
+            effects: None,
+            billboards: None,
+            ui_stub: false,
+            light_hour: None,
+            vehicle_fixture: false,
+            transient_fixture_ms: None,
+            render_scale: 1,
+            fine_props: false,
+            live: Some(LiveWindowLink {
+                share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                input: tx,
+            }),
+        });
+        assert!(app.pan_allowed(), "MapInput: pan allowed");
+        app.live_mode = proto::UiMode::UiInput;
+        assert!(!app.pan_allowed(), "UiInput: middle-drag does nothing");
+        // The stub fixture's frame is MapInput: pan allowed.
+        let stub = App::new(WindowConfig {
+            renderer_kind: RendererKind::Rt,
+            textures_dir: None,
+            effects: None,
+            billboards: None,
+            ui_stub: true,
+            light_hour: None,
+            vehicle_fixture: false,
+            transient_fixture_ms: None,
+            render_scale: 1,
+            fine_props: false,
+            live: None,
+        });
+        assert!(stub.pan_allowed(), "stub fixture is MapInput: pan allowed");
     }
 
     /// Menu-mouse: click routing by mode, at a non-1:1

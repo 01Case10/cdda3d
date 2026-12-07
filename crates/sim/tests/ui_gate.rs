@@ -137,6 +137,18 @@ fn mouse_input(x: i32, y: i32) -> InputT {
     input
 }
 
+/// A RIGHT-button press (button 2, the engine's convention
+/// — `ui_share::input::mouse_button_to_input`).
+fn right_click_input(x: i32, y: i32) -> InputT {
+    let mut input = InputT::default();
+    input.kind = InputKind::MouseButton;
+    input.mouse_x = x;
+    input.mouse_y = y;
+    input.button = 2;
+    input.pressed = true;
+    input
+}
+
 #[test]
 fn t2_esc_returns_to_mapinput() {
     let (mut world, reg) = build("street_block");
@@ -526,6 +538,62 @@ fn wheel_input(delta: i32) -> InputT {
     input.kind = InputKind::Wheel;
     input.wheel_delta = delta;
     input
+}
+
+/// Mouse-camera lane: a RIGHT click in a menu backs out
+/// (upstream MOUSE_RIGHT = QUIT in most menus) and never
+/// selects a row. `apply_click` is button-blind, so before
+/// this fix a right-click on a list row SELECTED it (and the
+/// menu stayed open).
+#[test]
+fn t2_right_click_in_a_menu_backs_out_and_selects_nothing() {
+    let (mut world, reg) = build("street_block");
+    // MapInput right-click: accepted + ignored, no reply.
+    let msgs = world.apply_input(&reg, &right_click_input(100, 100));
+    assert!(msgs.is_empty(), "MapInput right-click: no reply: {msgs:?}");
+
+    // Open the inventory and find the stick row (the second
+    // carried stack — the same read-the-grid pattern as the
+    // left-click routing test above).
+    world.apply_input(&reg, &key_input('i'));
+    assert_eq!(world.ui.cursor(), 0);
+    let layout = world.ui.layout();
+    let rows = world.ui_grid().row_strings();
+    let stick_row = rows
+        .iter()
+        .position(|r| r.contains("stick"))
+        .expect("the rendered inventory spells the stick row");
+    let stick_byte = rows[stick_row].find("stick").expect("stick in its row");
+    let stick_col = rows[stick_row][..stick_byte].chars().count();
+    let x = (stick_col as u32 * layout.cell_w + 2) as i32;
+    let y = (stick_row as u32 * layout.cell_h + 2) as i32;
+    let msgs = world.apply_input(&reg, &right_click_input(x, y));
+    let frames = ui_frames(&msgs);
+    assert_eq!(
+        frames.len(),
+        1,
+        "right-click backs out: one UiFrame: {msgs:?}"
+    );
+    assert_eq!(
+        frames[0].mode,
+        UiMode::MapInput,
+        "right-click backs out of the menu like Esc"
+    );
+    assert_eq!(world.ui.cursor(), 0, "right-click never selects a row");
+    // And the world is live again: a movement key is a turn.
+    let msgs = world.apply_input(&reg, &key_input('l'));
+    assert!(
+        has_delta(&msgs),
+        "after right-click, movement is a world turn again"
+    );
+    // A right-click RELEASE is nothing (balanced button state
+    // is the engine's job; the sim only acts on presses).
+    let mut release = right_click_input(x, y);
+    release.pressed = false;
+    assert!(
+        world.apply_input(&reg, &release).is_empty(),
+        "right-click release: no reply"
+    );
 }
 
 fn pick_result(request_id: u64, hit: bool, pos: [i32; 3]) -> PickResultT {
