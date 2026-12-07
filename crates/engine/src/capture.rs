@@ -240,6 +240,12 @@ pub struct CaptureOutcome {
     pub size: (u32, u32),
     /// Raster: mesh quads drawn. RT: tree leaves (voxels) traced.
     pub quads: usize,
+    /// RT only (0 / 0.0 on the raster path): tree nodes,
+    /// tree-build time in ms, and chunks the slice-2 frustum
+    /// prune removed (D7).
+    pub rt_nodes: usize,
+    pub rt_build_ms: f64,
+    pub rt_culled_chunks: usize,
     pub distinct_colors: usize,
 }
 
@@ -305,6 +311,9 @@ async fn run_capture_async(args: &CaptureArgs) -> Result<CaptureOutcome, Capture
         out: args.out.clone(),
         size: frame.size,
         quads: frame.quads,
+        rt_nodes: frame.rt_nodes,
+        rt_build_ms: frame.rt_build_ms,
+        rt_culled_chunks: frame.rt_culled_chunks,
         distinct_colors: distinct,
     })
 }

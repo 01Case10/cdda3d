@@ -1406,6 +1406,12 @@ pub struct FrameOutcome {
     pub size: (u32, u32),
     /// Raster: mesh quads drawn. RT: tree leaves (voxels) traced.
     pub quads: usize,
+    /// RT only (0 / 0.0 on the raster path): tree nodes,
+    /// tree-build time in ms, and chunks the slice-2 frustum
+    /// prune removed (D7) — the capture CLI prints them for RT.
+    pub rt_nodes: usize,
+    pub rt_build_ms: f64,
+    pub rt_culled_chunks: usize,
     pub stats: FrameStats,
 }
 
@@ -1598,6 +1604,9 @@ fn render_frame_scaled(
         texture,
         size: (width, height),
         quads: inner.quads,
+        rt_nodes: inner.rt_nodes,
+        rt_build_ms: inner.rt_build_ms,
+        rt_culled_chunks: inner.rt_culled_chunks,
         stats: inner.stats,
     })
 }
@@ -1650,6 +1659,18 @@ fn render_frame_inner(
         // inner path.
         let emitter_uniforms = args.emitters.as_ref().map(|s| s.uniforms_grid_space());
         let sky_grid_uniforms = args.sky.as_ref().map(|s| s.uniforms_grid_space());
+        // Slice 2 (D2=A): the frame's frustum, built from the
+        // same camera values the tracer uses
+        // (`rt::capture_camera`), so the frustum and the traced
+        // rays agree by construction. The one-shot path below
+        // prunes the RT tree to it; the cached (live) path
+        // passes no frustum and keeps the full tree. The aspect
+        // comes from `args.size` — the size this inner call
+        // actually renders at (render_scale already applied by
+        // the caller) — exactly as `render_built_rt` computes it.
+        let camera = capture_camera(args);
+        let aspect = (args.size.0.max(1) as f32) / (args.size.1.max(1) as f32);
+        let frustum = Frustum::from_camera(&camera, aspect);
         // A caller-held cache (the live loop) traces from the
         // held scene — the cached entry subsumes the sky/emitter
         // call, since both are per-frame uniforms there.
@@ -1665,7 +1686,7 @@ fn render_frame_inner(
                 cache,
             )?,
             None if sky_grid_uniforms.is_none() && emitter_uniforms.is_none() => {
-                crate::rt::render_rt_frame(device, queue, args)?
+                crate::rt::render_rt_frame(device, queue, args, Some(&frustum))?
             }
             None => crate::rt::render_rt_frame_sky_emitters(
                 device,
@@ -1673,6 +1694,7 @@ fn render_frame_inner(
                 args,
                 sky_grid_uniforms.as_ref(),
                 emitter_uniforms.as_ref(),
+                Some(&frustum),
             )?,
         };
         let (width, height) = frame.size;
@@ -1746,12 +1768,10 @@ fn render_frame_inner(
                 .collect();
             stats.vehicle_tiles = tiles.len();
         }
-        let camera = capture_camera(args);
-        // Slice 4 (plan D3=A): the overlay frustum, built once
-        // from the same camera + aspect the RT frame was traced
-        // with — the same frustum the raster branch builds for
-        // its chunks, so chunks and overlays always agree.
-        let frustum = Frustum::from_camera(&camera, width as f32 / height as f32);
+        // Slice 4 (plan D3=A): the overlays reuse the frustum
+        // declared above for the slice-2 tree prune — same
+        // camera, same aspect (frame.size is args.size), one
+        // extraction, so tree and overlays always agree.
         let texture = composite_overlays(
             device,
             queue,
@@ -1769,6 +1789,9 @@ fn render_frame_inner(
             texture,
             size: (width, height),
             quads: frame.leaves,
+            rt_nodes: frame.nodes,
+            rt_build_ms: frame.build_ms,
+            rt_culled_chunks: frame.culled_chunks,
             stats,
         });
     }
@@ -1984,6 +2007,9 @@ fn render_frame_inner(
         texture,
         size: (width, height),
         quads,
+        rt_nodes: 0,
+        rt_build_ms: 0.0,
+        rt_culled_chunks: 0,
         stats,
     })
 }

@@ -23,6 +23,7 @@ use treebuild::world::VoxelWorld;
 use crate::camera::OrbitCamera;
 use crate::capture::{CaptureArgs, CaptureError};
 use crate::cutaway::CutawayMode;
+use crate::frustum::{ChunkAabb, Frustum};
 use crate::world;
 
 /// Fake-data material resolution: mesher fake tile id -> UltiCa
@@ -576,6 +577,13 @@ pub struct RtCapture {
     pub leaves: usize,
     pub nodes: usize,
     pub build_ms: f64,
+    /// Slice 2 (D7): chunks the frustum prune removed from the
+    /// built tree (0 on the unpruned / cached path).
+    pub culled_chunks: usize,
+    /// Phase 9 (9.5): fine-tree leaf/node counts when the frame
+    /// carried props (0 on the coarse-only path).
+    pub fine_leaves: usize,
+    pub fine_nodes: usize,
     pub distinct_colors: usize,
     /// Texture hookup stats when `args.textures` was set.
     pub texture_stats: Option<crate::textures::TextureStats>,
@@ -597,6 +605,9 @@ pub struct RtFrameOut {
     pub fine_leaves: usize,
     pub fine_nodes: usize,
     pub build_ms: f64,
+    /// Slice 2 (D7): chunks the frustum prune removed from the
+    /// built tree (0 on the unpruned / cached path).
+    pub culled_chunks: usize,
     pub texture_stats: Option<crate::textures::TextureStats>,
 }
 
@@ -617,6 +628,9 @@ pub struct BuiltRtScene {
     fine_leaves: usize,
     fine_nodes: usize,
     build_ms: f64,
+    /// Slice 2 (D7): chunks the frustum prune removed from the
+    /// built tree (0 on the unpruned / cached path).
+    culled_chunks: usize,
     texture_stats: Option<crate::textures::TextureStats>,
 }
 
@@ -672,6 +686,7 @@ fn render_built_rt(
         fine_leaves: built.fine_leaves,
         fine_nodes: built.fine_nodes,
         build_ms,
+        culled_chunks: built.culled_chunks,
         texture_stats: built.texture_stats.clone(),
     }
 }
@@ -886,7 +901,7 @@ pub fn render_rt_frame_cached(
         .as_ref()
         .map(|c| c.dispatch_cap)
         .unwrap_or(SOFTWARE_DISPATCH_CAP);
-    let built = build_rt_scene(device, queue, args, dispatch_cap)?;
+    let built = build_rt_scene(device, queue, args, dispatch_cap, None)?;
     let out = render_built_rt(&built, device, queue, args, sky, emitters, built.build_ms);
     *cache = Some(RtSceneCache {
         key,
@@ -900,12 +915,17 @@ pub fn render_rt_frame_cached(
 /// Render one RT frame on an already-created device/queue,
 /// returning the GPU frame (color texture + linear depth
 /// buffer). [`capture_rt_with_device`] is this plus readback.
+///
+/// Slice 2 (D2=A): `frustum` prunes the built tree to the
+/// camera frustum (`Some` = one-shot capture, `None` = the
+/// full tree, which is what the live cached path builds).
 pub fn render_rt_frame(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     args: &CaptureArgs,
+    frustum: Option<&Frustum>,
 ) -> Result<RtFrameOut, CaptureError> {
-    render_rt_frame_inner(device, queue, args, None, None, SOFTWARE_DISPATCH_CAP)
+    render_rt_frame_inner(device, queue, args, None, None, SOFTWARE_DISPATCH_CAP, frustum)
 }
 
 /// Phase 10 (10.4): [`render_rt_frame`] with the shared sky
@@ -928,8 +948,9 @@ pub fn render_rt_frame_sky(
     queue: &wgpu::Queue,
     args: &CaptureArgs,
     sky: &lighting::SkyUniforms,
+    frustum: Option<&Frustum>,
 ) -> Result<RtFrameOut, CaptureError> {
-    render_rt_frame_inner(device, queue, args, Some(sky), None, SOFTWARE_DISPATCH_CAP)
+    render_rt_frame_inner(device, queue, args, Some(sky), None, SOFTWARE_DISPATCH_CAP, frustum)
 }
 
 /// Addendum 11 (emitter prototype): [`render_rt_frame`] with the
@@ -945,8 +966,9 @@ pub fn render_rt_frame_sky_emitters(
     args: &CaptureArgs,
     sky: Option<&lighting::SkyUniforms>,
     emitters: Option<&lighting::EmitterUniforms>,
+    frustum: Option<&Frustum>,
 ) -> Result<RtFrameOut, CaptureError> {
-    render_rt_frame_inner(device, queue, args, sky, emitters, SOFTWARE_DISPATCH_CAP)
+    render_rt_frame_inner(device, queue, args, sky, emitters, SOFTWARE_DISPATCH_CAP, frustum)
 }
 
 /// [`render_rt_frame_sky_emitters`] with an explicit per-dispatch
@@ -961,8 +983,9 @@ pub fn render_rt_frame_sky_emitters_capped(
     sky: Option<&lighting::SkyUniforms>,
     emitters: Option<&lighting::EmitterUniforms>,
     dispatch_cap: u32,
+    frustum: Option<&Frustum>,
 ) -> Result<RtFrameOut, CaptureError> {
-    render_rt_frame_inner(device, queue, args, sky, emitters, dispatch_cap)
+    render_rt_frame_inner(device, queue, args, sky, emitters, dispatch_cap, frustum)
 }
 
 fn render_rt_frame_inner(
@@ -972,8 +995,9 @@ fn render_rt_frame_inner(
     sky: Option<&lighting::SkyUniforms>,
     emitters: Option<&lighting::EmitterUniforms>,
     dispatch_cap: u32,
+    frustum: Option<&Frustum>,
 ) -> Result<RtFrameOut, CaptureError> {
-    let built = build_rt_scene(device, queue, args, dispatch_cap)?;
+    let built = build_rt_scene(device, queue, args, dispatch_cap, frustum)?;
     Ok(render_built_rt(
         &built,
         device,
@@ -985,15 +1009,132 @@ fn render_rt_frame_inner(
     ))
 }
 
+/// Frustum culling for RT worlds (frustum plan, slice 2, D2=A).
+///
+/// Removes from `world` every cell whose containing chunk column
+/// fails the slice-1 `ChunkAabb` test against `frustum`, and
+/// returns the number of chunks removed. Chunk granularity, not
+/// per-cell: one AABB test per chunk present in the world, so a
+/// 144-chunk city costs 144 tests, not one per voxel.
+///
+/// `levels` is the chunk column's z-level count (the same for
+/// the coarse world and the fine world of one scene — the two
+/// trees are pruned by the same chunk set, so a prop whose
+/// coarse tile is culled cannot leave a floating fine tree
+/// behind). `fine` selects the cell-to-chunk mapping: a coarse
+/// cell's chunk is `pos / 12`, a fine cell's is the chunk of
+/// its containing tile (`pos / FINE / 12`).
+///
+/// Callers prune AFTER variant / shore / blend preparation and
+/// after the lit rewrite, just before `build_tree` — variant
+/// prep reads neighbours across chunk borders, so pruning
+/// before it would change on-screen walls at chunk edges.
+/// `build_tree` itself is untouched: it derives origin /
+/// extent / depth from the included cells, so a pruned world
+/// builds a smaller tree.
+///
+/// Empty-world rule (plan §5): if pruning would leave the world
+/// empty, `allow_empty` decides. `false` (the coarse world):
+/// nothing is removed and 0 is returned — `build_tree` errors
+/// on an empty flatten, and an empty world must still present a
+/// sky frame, not panic, so the caller builds the full tree for
+/// that frame instead. `true` (the fine world): the world is
+/// emptied and the culled count returned — an empty fine world
+/// simply means no fine tree, which is the correct answer when
+/// every prop chunk is culled.
+pub fn prune_world_to_frustum(
+    world: &mut VoxelWorld,
+    frustum: &Frustum,
+    levels: usize,
+    scale: mesher::scale::WorldScale,
+    fine: bool,
+    allow_empty: bool,
+) -> usize {
+    use std::collections::HashSet;
+    // A cell's containing chunk: coarse cells are one per
+    // block (`pos / 12`), fine cells one per 1/32 block, so
+    // their chunk is the containing tile's chunk
+    // (`pos / FINE / 12` — div_euclid composes, so a single
+    // divisor of `FINE * 12` is the same mapping).
+    let dx = if fine {
+        mesher::fine::FINE * mesher::chunk::CHUNK_W as i32
+    } else {
+        mesher::chunk::CHUNK_W as i32
+    };
+    let dy = if fine {
+        mesher::fine::FINE * mesher::chunk::CHUNK_H as i32
+    } else {
+        mesher::chunk::CHUNK_H as i32
+    };
+    // One AABB test per chunk present in the world — 144
+    // tests for a city, not one per voxel.
+    let mut kept: HashSet<[i32; 2]> = HashSet::new();
+    let mut culled: HashSet<[i32; 2]> = HashSet::new();
+    for (pos, _) in world.iter() {
+        let coord = [pos[0].div_euclid(dx), pos[1].div_euclid(dy)];
+        if kept.contains(&coord) || culled.contains(&coord) {
+            continue;
+        }
+        let (min, max) = ChunkAabb::for_chunk(coord, levels, scale);
+        if frustum.intersects_aabb(min, max) {
+            kept.insert(coord);
+        } else {
+            culled.insert(coord);
+        }
+    }
+    if kept.is_empty() && !allow_empty {
+        // Empty-world rule (plan §5): pruning would leave
+        // nothing for build_tree, which errors on an empty
+        // flatten — keep the whole world and report 0.
+        return 0;
+    }
+    if culled.is_empty() {
+        return 0;
+    }
+    // Rebuild from the kept cells rather than removing the
+    // culled ones one by one: a city prune removes ~29k cells
+    // and keeps ~1k, so per-cell `HashMap::remove` costs more
+    // than the tree-build saving it buys (measured: build_ms
+    // rose 244 -> 536 with the remove loop).
+    let mut kept_world = VoxelWorld::new();
+    for (pos, cell) in world.iter() {
+        let coord = [pos[0].div_euclid(dx), pos[1].div_euclid(dy)];
+        if kept.contains(&coord) {
+            kept_world.set(*pos, *cell);
+        }
+    }
+    *world = kept_world;
+    culled.len()
+}
+
+/// The chunk level count of a coarse `VoxelWorld`, derived from
+/// its own highest cell: chunk columns span `levels *
+/// blocks_per_z_level` blocks from z = 0 (`Chunk::origin` has
+/// z = 0), so `max_z / blocks_per_z_level + 1`. 0 for an empty
+/// world. The coarse world's count is the one the fine world's
+/// prune takes too (same chunk set, same AABB height).
+pub fn voxel_world_levels(world: &VoxelWorld) -> usize {
+    let per = mesher::scale::WorldScale::default().blocks_per_z_level as i32;
+    match world.iter().map(|(pos, _)| pos[2]).max() {
+        Some(max_z) => (max_z.div_euclid(per) + 1) as usize,
+        None => 0,
+    }
+}
+
 /// Build the RT scene for `args` (dispatch + world builds +
 /// tree builds + texture attach), without tracing. The
 /// one-shot entry points build, trace once and drop it;
 /// [`render_rt_frame_cached`] holds it in an [`RtSceneCache`].
+///
+/// Slice 2 (D2=A): `frustum` prunes the built tree(s) to the
+/// camera frustum (`Some` = one-shot capture, `None` = the
+/// full tree, which is what the live cached path builds).
 fn build_rt_scene(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     args: &CaptureArgs,
     dispatch_cap: u32,
+    frustum: Option<&Frustum>,
 ) -> Result<BuiltRtScene, CaptureError> {
     // Phase 9 (9.5): the effective prop scene — an explicit
     // `props` scene wins regardless of the flag; with only
@@ -1029,12 +1170,12 @@ fn build_rt_scene(
             || wire.trees.is_some()
             || (args.textures.is_some() && wire.material_ids.is_some())
         {
-            return build_rt_scene_wire_props(device, queue, args, wire, dispatch_cap);
+            return build_rt_scene_wire_props(device, queue, args, wire, dispatch_cap, frustum);
         }
     }
     if args.wire.is_none() {
         if let Some(props) = args.props.as_ref().or(fixture_props.as_ref()) {
-            return build_rt_scene_props(device, queue, args, props, dispatch_cap);
+            return build_rt_scene_props(device, queue, args, props, dispatch_cap, frustum);
         }
     }
     let t0 = Instant::now();
@@ -1134,6 +1275,25 @@ fn build_rt_scene(
         },
         _ => Vec::new(),
     };
+    // Slice 2 (D2=A): one-shot captures prune the tree to the
+    // camera frustum — after variant/shore/blend prep and the
+    // lit rewrite, just before the tree build, so neighbour
+    // reads at chunk borders are unaffected. The live cached
+    // path passes `None` and builds the full tree.
+    let culled_chunks = match frustum {
+        Some(f) => {
+            let levels = voxel_world_levels(&voxel_world);
+            prune_world_to_frustum(
+                &mut voxel_world,
+                f,
+                levels,
+                mesher::scale::WorldScale::default(),
+                false,
+                false,
+            )
+        }
+        None => 0,
+    };
     let built = build_tree(&voxel_world, BuildConfig::default())
         .map_err(|e| CaptureError::Device(format!("treebuild: {e}")))?;
     let build_ms = t0.elapsed().as_secs_f64() * 1000.0;
@@ -1178,6 +1338,7 @@ fn build_rt_scene(
         fine_leaves: 0,
         fine_nodes: 0,
         build_ms,
+        culled_chunks,
         texture_stats,
     })
 }
@@ -1326,6 +1487,7 @@ fn build_rt_scene_props(
     args: &CaptureArgs,
     props: &crate::frame::PropScene,
     dispatch_cap: u32,
+    frustum: Option<&Frustum>,
 ) -> Result<BuiltRtScene, CaptureError> {
     let t0 = Instant::now();
     let levels = capture_visible_levels(args.cutaway_z);
@@ -1474,6 +1636,23 @@ fn build_rt_scene_props(
             }
         }
     };
+    // Slice 2 (D2=A): prune coarse and fine worlds by the SAME
+    // chunk set (same frustum, same levels, derived from the
+    // coarse world), after the lit rewrites and variant prep —
+    // a prop whose coarse tile is culled cannot leave a
+    // floating fine tree behind. The live cached path passes
+    // `None` and builds both trees whole.
+    let culled_chunks = match frustum {
+        Some(f) => {
+            let levels = voxel_world_levels(&coarse_world);
+            let scale = mesher::scale::WorldScale::default();
+            let culled =
+                prune_world_to_frustum(&mut coarse_world, f, levels, scale, false, false);
+            prune_world_to_frustum(&mut fine_world, f, levels, scale, true, true);
+            culled
+        }
+        None => 0,
+    };
     let built = build_tree(&coarse_world, BuildConfig::default())
         .map_err(|e| CaptureError::Device(format!("treebuild: {e}")))?;
     let fine_built = if fine_world.is_empty() {
@@ -1503,6 +1682,7 @@ fn build_rt_scene_props(
         fine_leaves: fine_built.as_ref().map(|b| b.leaf_count()).unwrap_or(0),
         fine_nodes: fine_built.as_ref().map(|b| b.node_count()).unwrap_or(0),
         build_ms,
+        culled_chunks,
         texture_stats,
     })
 }
@@ -1528,6 +1708,7 @@ fn build_rt_scene_wire_props(
     args: &CaptureArgs,
     wire: &crate::wire::WireScene,
     dispatch_cap: u32,
+    frustum: Option<&Frustum>,
 ) -> Result<BuiltRtScene, CaptureError> {
     let t0 = Instant::now();
     let levels = capture_visible_levels(args.cutaway_z);
@@ -1699,6 +1880,23 @@ fn build_rt_scene_wire_props(
             }
         }
     };
+    // Slice 2 (D2=A): prune coarse and fine worlds by the SAME
+    // chunk set (same frustum, same levels, derived from the
+    // coarse world), after the lit rewrites and variant prep —
+    // a prop whose coarse tile is culled cannot leave a
+    // floating fine tree behind. The live cached path passes
+    // `None` and builds both trees whole.
+    let culled_chunks = match frustum {
+        Some(f) => {
+            let levels = voxel_world_levels(&coarse_world);
+            let scale = mesher::scale::WorldScale::default();
+            let culled =
+                prune_world_to_frustum(&mut coarse_world, f, levels, scale, false, false);
+            prune_world_to_frustum(&mut fine_world, f, levels, scale, true, true);
+            culled
+        }
+        None => 0,
+    };
     let built = build_tree(&coarse_world, BuildConfig::default())
         .map_err(|e| CaptureError::Device(format!("treebuild: {e}")))?;
     let fine_built = if fine_world.is_empty() {
@@ -1728,6 +1926,7 @@ fn build_rt_scene_wire_props(
         fine_leaves: fine_built.as_ref().map(|b| b.leaf_count()).unwrap_or(0),
         fine_nodes: fine_built.as_ref().map(|b| b.node_count()).unwrap_or(0),
         build_ms,
+        culled_chunks,
         texture_stats,
     })
 }
@@ -1787,7 +1986,7 @@ pub fn capture_rt_with_device_sky_emitters_capped(
     dispatch_cap: u32,
 ) -> Result<RtCapture, CaptureError> {
     let frame =
-        render_rt_frame_sky_emitters_capped(device, queue, args, sky, emitters, dispatch_cap)?;
+        render_rt_frame_sky_emitters_capped(device, queue, args, sky, emitters, dispatch_cap, None)?;
     let (width, height) = frame.size;
 
     let pixels = read_texture_rgba(device, queue, &frame.color, (width, height))?;
@@ -1806,6 +2005,9 @@ pub fn capture_rt_with_device_sky_emitters_capped(
         leaves: frame.leaves,
         nodes: frame.nodes,
         build_ms: frame.build_ms,
+        culled_chunks: frame.culled_chunks,
+        fine_leaves: frame.fine_leaves,
+        fine_nodes: frame.fine_nodes,
         distinct_colors: distinct.len(),
         texture_stats: frame.texture_stats,
     })
