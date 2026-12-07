@@ -810,7 +810,7 @@ DRAW = {
     "bio_radio_pat": f_radio_pat,
 }
 
-IDS = [l.strip() for l in open("/tmp/item_batches/02.txt") if l.strip()]
+IDS = [l.strip() for l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "item-batches", "02.txt")) if l.strip()]
 
 
 def main():

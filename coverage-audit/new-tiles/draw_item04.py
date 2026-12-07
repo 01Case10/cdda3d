@@ -27,7 +27,7 @@ CREDITS = ("Drawn from the item's in-game description for the CDDA Voxel "
            "coverage audit (2026-11-15). License: CC BY-SA 3.0, as the "
            "tileset.\n")
 
-IDS = [l.strip() for l in open("/tmp/item_batches/04.txt") if l.strip()]
+IDS = [l.strip() for l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "item-batches", "04.txt")) if l.strip()]
 
 # CDDA color names -> sprite RGB.
 COL = {

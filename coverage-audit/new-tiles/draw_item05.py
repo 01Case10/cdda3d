@@ -2,7 +2,7 @@
 """Batch ITEM05 (Phase 2g.4 scope extension): generic items, second set.
 
 52 ids from data/json/items/generic.json (authoritative list:
-/tmp/item_batches/05.txt). Each sprite drawn from its entry's
+~/workspace/item-batches/05.txt). Each sprite drawn from its entry's
 name/description/material/color. Items are objects on transparency,
 native 32x32, flat UltiCa style, bodies fully opaque (alpha {0,255};
 glass/water faked with pale opaque colors).
@@ -31,7 +31,7 @@ BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 CREDITS = ("Drawn from the item's in-game description for the CDDA Voxel "
            "coverage audit (2026-11-15). License: CC BY-SA 3.0, as the "
            "tileset.\n")
-IDS = [l.strip() for l in open("/tmp/item_batches/05.txt") if l.strip()]
+IDS = [l.strip() for l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "item-batches", "05.txt")) if l.strip()]
 
 # CDDA-ish palette
 WHITE = (232, 232, 228, 255)

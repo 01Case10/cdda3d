@@ -2,7 +2,7 @@
 """Batch ITEM07 (Phase 2g.4 scope extension): eggs, first set.
 
 52 ids from data/json/items/comestibles/egg.json (authoritative
-list: /tmp/item_batches/07.txt). One parameterized renderer per
+list: ~/workspace/item-batches/07.txt). One parameterized renderer per
 family, driven by each entry's resolved data (copy-from chains
 resolved by hand against egg.json):
 
@@ -48,7 +48,7 @@ BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 CREDITS = ("Drawn from the item's in-game description for the CDDA Voxel "
            "coverage audit (2026-11-15). License: CC BY-SA 3.0, as the "
            "tileset.\n")
-IDS = [l.strip() for l in open("/tmp/item_batches/07.txt") if l.strip()]
+IDS = [l.strip() for l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "item-batches", "07.txt")) if l.strip()]
 assert len(IDS) == 52, len(IDS)
 
 
