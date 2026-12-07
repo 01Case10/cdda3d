@@ -2,6 +2,6 @@
   {
     "id": "mon_zombie_child_fungalize",
     "fg": "mon_zombie_child_fungalize",
-    "bg": ""
+    "bg": "shadow_32x32_normal"
   }
 ]

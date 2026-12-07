@@ -197,11 +197,17 @@ def draw_cocoon_moth(size):
                         px[xi, yi] = col
     return img
 
+def place(small, canvas, top):
+    """A7'' (ratified 2026-12-01): flyers raised like UltiCa's own."""
+    img = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
+    img.alpha_composite(small, ((canvas - small.width) // 2, top))
+    return img
+
 JOBS = [
     ("pngs_normal_32x32/monsters/mon_moth/mon_moth", 32,
-     draw_moth(32), "shadow_32x32_normal"),
+     place(draw_moth(22), 32, 2), "shadow_32x32_normal"),
     ("pngs_large_64x64/monsters/mon_moth_giant/mon_moth_giant", 64,
-     draw_moth(64), "shadow_64x64_normal"),
+     place(draw_moth(56), 64, 5), "shadow_64x64_normal"),
     ("pngs_large_64x64/monsters/mon_caterpillar_moth/mon_caterpillar_moth", 64,
      draw_caterpillar_moth(64), "shadow_64x64_normal"),
     ("pngs_large_64x64/monsters/mon_moth_cocoon/mon_moth_cocoon", 64,

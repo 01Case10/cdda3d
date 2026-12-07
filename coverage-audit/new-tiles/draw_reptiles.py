@@ -962,8 +962,11 @@ def main():
         folder = os.path.join(BASE, os.path.dirname(rel))
         os.makedirs(folder, exist_ok=True)
         img.save(os.path.join(BASE, rel + ".png"))
+        # style audit 2026-12-01: shadow bg per UltiCa guide where a
+        # template exists for the size (96x96 has none -> bg stays "")
+        bg = {32: "shadow_32x32_normal", 64: "shadow_64x64_normal"}.get(size, "")
         with open(os.path.join(BASE, rel + ".json"), "w") as fh:
-            json.dump([{"id": mid, "fg": mid, "bg": ""}], fh, indent=2)
+            json.dump([{"id": mid, "fg": mid, "bg": bg}], fh, indent=2)
             fh.write("\n")
         with open(os.path.join(folder, "credits.txt"), "w") as fh:
             fh.write(CREDITS)

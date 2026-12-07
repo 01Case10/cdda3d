@@ -2,6 +2,6 @@
   {
     "id": "mon_spawn_raptor_fungalize",
     "fg": "mon_spawn_raptor_fungalize",
-    "bg": ""
+    "bg": "shadow_32x32_normal"
   }
 ]

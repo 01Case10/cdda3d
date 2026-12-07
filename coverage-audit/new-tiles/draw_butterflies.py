@@ -163,13 +163,21 @@ REGAL = dict(base=(232, 168, 18, 255), hi=(255, 217, 77, 255), border=(52, 26, 8
              vein=(74, 40, 110, 255), spot=(255, 240, 190, 255), body=(38, 24, 52, 255),
              body_hi=(110, 78, 150, 255))
 
+def place(small, canvas, top):
+    """A7'' (ratified 2026-12-01): flyers are drawn raised in the tile
+    like UltiCa's own (bat/bee/wasp bottom gaps 11-21 px), not centred.
+    Render small at native resolution, paste high on the full canvas."""
+    img = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
+    img.alpha_composite(small, ((canvas - small.width) // 2, top))
+    return img
+
 JOBS = [
     ("pngs_normal_32x32/monsters/mon_butterfly/mon_butterfly", 32,
-     draw_butterfly(32, **MONARCH), "shadow_32x32_normal"),
+     place(draw_butterfly(20, **MONARCH), 32, 1), "shadow_32x32_normal"),
     ("pngs_large_64x64/monsters/mon_butterfly_giant/mon_butterfly_giant", 64,
-     draw_butterfly(64, **MONARCH), "shadow_64x64_normal"),
+     place(draw_butterfly(56, **MONARCH), 64, 4), "shadow_64x64_normal"),
     ("pngs_giant_96x96/monsters/mon_butterfly_titan/mon_butterfly_titan", 96,
-     draw_butterfly(96, dust=True, **REGAL), None),
+     place(draw_butterfly(80, dust=True, **REGAL), 96, 6), None),
     ("pngs_large_64x64/monsters/mon_caterpillar_butterfly/mon_caterpillar_butterfly", 64,
      draw_caterpillar(64), "shadow_64x64_normal"),
     ("pngs_large_64x64/monsters/mon_butterfly_cocoon/mon_butterfly_cocoon", 64,
@@ -180,9 +188,7 @@ for rel, size, img, bg in JOBS:
     os.makedirs(folder, exist_ok=True)
     name = os.path.basename(rel)
     img.save(os.path.join(BASE, rel + ".png"))
-    entry = {"id": name, "fg": name}
-    if bg:
-        entry["bg"] = bg
+    entry = {"id": name, "fg": name, "bg": bg or ""}
     with open(os.path.join(BASE, rel + ".json"), "w") as f:
         json.dump([entry], f, indent=2)
         f.write("\n")

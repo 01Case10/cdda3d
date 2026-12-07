@@ -179,11 +179,16 @@ def head_dog(snout=0.105, ear="point", eye=(20, 16, 12, 255), jaw=None,
                         (hx + 0.036 + sw, hy + 0.086), (hx + 0.004, hy + 0.078)],
                  shade(body, 0.88))
         if teeth or grin:  # tooth row along the mouth line
-            n = 6 if grin else 4
-            for i in range(n):
-                tx = hx + 0.045 + (sw - 0.01) * (i / max(n - 1, 1))
-                poly(d, S, [(tx, hy + 0.048), (tx + 0.011, hy + 0.048),
-                            (tx + 0.005, hy + 0.068)], (248, 246, 238, 255))
+            # self-review 2026-12-01: the old overlapping triangles
+            # merged into a solid white block at 32px; draw a white
+            # band and cut dark notches so individual teeth read
+            x0, x1 = hx + 0.042, hx + 0.038 + sw
+            poly(d, S, [(x0, hy + 0.046), (x1, hy + 0.046),
+                        (x1, hy + 0.066), (x0, hy + 0.066)], (248, 246, 238, 255))
+            n = 4 if grin else 3
+            for i in range(1, n + 1):
+                tx = x0 + (x1 - x0) * i / (n + 1)
+                line(d, S, [(tx, hy + 0.046), (tx, hy + 0.066)], dark, w=wline(S))
         if drool:  # slavering strands from the mouth
             for i, dx in enumerate((0.05, 0.085, 0.12)):
                 ln = 0.045 + 0.02 * ((i * 7) % 3) / 2.0
@@ -206,9 +211,11 @@ def head_cat(eye=(46, 140, 60, 255), kitten=False):
         poly(d, S, [(hx + 0.03, hy + 0.01), (hx + 0.085, hy + 0.028),
                     (hx + 0.03, hy + 0.045)], shade(body, 0.92))  # short muzzle
         ell(d, S, hx + 0.082, hy + 0.026, 0.010, 0.008, (30, 22, 24, 255))
-        er = max(1.4, S * 0.022)  # the prominent eye
+        er = max(1.1, S * 0.017)  # the prominent eye (self-review
+        # 2026-12-01: the old pupil dot at er*0.5 made the eye read
+        # as a green bullseye badge on the cheek at 32px; a smaller
+        # solid eye reads as an eye)
         ell(d, S, hx + 0.030, hy - 0.012, er / S, er / S, eye)
-        ell(d, S, hx + 0.030, hy - 0.012, er * 0.5 / S, er * 0.5 / S, (12, 20, 10, 255))
     return f
 
 def head_beaver(teeth=True, ear_col=None):
@@ -661,7 +668,10 @@ JOBS = [
     J("mon_moorhen_chick", lambda S, r: draw_chick(
         S, r, (50, 46, 46, 255), DARK, bill_col=(208, 72, 46, 255))),
     J("mon_pigeon_chick", lambda S, r: draw_chick(
-        S, r, (208, 180, 112, 255), DARK, scruffy=True, bill_col=(72, 60, 50, 255))),
+        # self-review 2026-12-01: def name is "brown chick", text
+        # "tiny darkly-colored chick" -- the old tan-yellow palette
+        # contradicted both; dark brown now
+        S, r, (116, 92, 62, 255), DARK, scruffy=True, bill_col=(72, 60, 50, 255))),
     J("mon_turkey_domestic_chick", lambda S, r: draw_chick(
         S, r, (170, 140, 98, 255), DARK, belly=(208, 184, 142, 255))),
     J("mon_guinea_fowl_chick", lambda S, r: draw_chick(
@@ -692,8 +702,11 @@ JOBS = [
         S, r, (150, 128, 100, 255), DARK, bulk=0.50, leg_h=0.16,
         belly=(228, 220, 202, 255), tail=tail_cotton, head=head_rabbit())),
     J("mon_rabbit_baby", lambda S, r: quadruped(
-        S, r, (198, 188, 174, 255), (118, 110, 98, 255), bulk=0.48, leg_h=0.15,
-        belly=(238, 232, 222, 255), tail=tail_cotton, head=head_rabbit())),
+        # self-review 2026-12-01: def colour field is brown (and the
+        # wild sibling is drawn brown); the old pale grey-cream read
+        # as a white rabbit
+        S, r, (150, 120, 88, 255), (96, 78, 58, 255), bulk=0.48, leg_h=0.15,
+        belly=(216, 196, 168, 255), tail=tail_cotton, head=head_rabbit())),
     J("mon_wild_rabbit_baby", lambda S, r: quadruped(
         S, r, (142, 116, 84, 255), DARK, bulk=0.48, leg_h=0.15,
         belly=(216, 202, 178, 255), tail=tail_cotton, head=head_rabbit())),
@@ -767,8 +780,11 @@ def main():
         folder = os.path.join(BASE, os.path.dirname(rel))
         os.makedirs(folder, exist_ok=True)
         img.save(os.path.join(BASE, rel + ".png"))
+        # style audit 2026-12-01: shadow bg per UltiCa guide where a
+        # template exists for the size (96x96 has none -> bg stays "")
+        bg = {32: "shadow_32x32_normal", 64: "shadow_64x64_normal"}.get(size, "")
         with open(os.path.join(BASE, rel + ".json"), "w") as fh:
-            json.dump([{"id": mid, "fg": mid, "bg": ""}], fh, indent=2)
+            json.dump([{"id": mid, "fg": mid, "bg": bg}], fh, indent=2)
             fh.write("\n")
         with open(os.path.join(folder, "credits.txt"), "w") as fh:
             fh.write(CREDITS)

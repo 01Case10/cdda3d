@@ -2,6 +2,6 @@
   {
     "id": "mon_fungal_mound",
     "fg": "mon_fungal_mound",
-    "bg": ""
+    "bg": "shadow_32x32_normal"
   }
 ]

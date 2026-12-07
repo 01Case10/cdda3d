@@ -1,6 +1,7 @@
 [
   {
     "id": "mon_butterfly_titan",
-    "fg": "mon_butterfly_titan"
+    "fg": "mon_butterfly_titan",
+    "bg": ""
   }
 ]

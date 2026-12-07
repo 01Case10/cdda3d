@@ -2,6 +2,6 @@
   {
     "id": "mon_zombie_rot_dusted",
     "fg": "mon_zombie_rot_dusted",
-    "bg": ""
+    "bg": "shadow_32x32_normal"
   }
 ]

@@ -2,6 +2,6 @@
   {
     "id": "mon_cat_black",
     "fg": "mon_cat_black",
-    "bg": ""
+    "bg": "shadow_32x32_normal"
   }
 ]

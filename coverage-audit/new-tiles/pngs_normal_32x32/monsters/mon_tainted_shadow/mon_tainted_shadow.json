@@ -2,6 +2,6 @@
   {
     "id": "mon_tainted_shadow",
     "fg": "mon_tainted_shadow",
-    "bg": ""
+    "bg": "shadow_32x32_normal"
   }
 ]

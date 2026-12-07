@@ -2,6 +2,6 @@
   {
     "id": "mon_tail_frog",
     "fg": "mon_tail_frog",
-    "bg": ""
+    "bg": "shadow_32x32_normal"
   }
 ]

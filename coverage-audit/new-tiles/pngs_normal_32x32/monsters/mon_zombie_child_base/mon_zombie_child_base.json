@@ -2,6 +2,6 @@
   {
     "id": "mon_zombie_child_base",
     "fg": "mon_zombie_child_base",
-    "bg": ""
+    "bg": "shadow_32x32_normal"
   }
 ]

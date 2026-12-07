@@ -1,0 +1,1 @@
+Collage derived from shipped UltiCa sprites -- mon_zombie_hulk (body), mon_zombie_2 (head, leg), mon_skeleton (skull), mon_zomborg (cybernetic arm) and mon_zombie_brute (arm) (UltiCa tileset, CC BY-SA 3.0) -- fused per its def by draw_finisher_undead.py for the CDDA Voxel coverage audit (2026-12-01). License: CC BY-SA 3.0, as the tileset.

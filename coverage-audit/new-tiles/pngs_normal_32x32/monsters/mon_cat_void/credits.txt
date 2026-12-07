@@ -1,2 +1,1 @@
-Drawn from the monster's in-game description for the CDDA Voxel
-coverage audit (2026-11-15). License: CC BY-SA 3.0, as the tileset.
+Derived from the overlay's own mon_cat_black sprite (CDDA Voxel coverage audit) with the alteration its def states applied by draw_finisher_undead.py (2026-12-01). License: CC BY-SA 3.0, as the tileset.

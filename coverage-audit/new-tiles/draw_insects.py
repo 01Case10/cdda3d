@@ -886,13 +886,54 @@ JOBS = [
 CREDITS = ("Drawn from the monster's in-game description for the CDDA Voxel\n"
            "coverage audit (2026-11-15). License: CC BY-SA 3.0, as the tileset.\n")
 
+BG_OVERRIDE = {  # style audit 2026-12-01: shadow bg per UltiCa guide,
+    # for every id whose size dir has an UltiCa shadow template
+    # (96x96 has none -- giant entries keep bg:"" like all UltiCa giants)
+    "mon_moth_fly": "shadow_32x32_normal",
+    "mon_moth_fly_larva": "shadow_32x32_normal",
+    "mon_moth_titan": "shadow_64x64_normal",
+    "mon_cicada": "shadow_64x64_normal",
+    "mon_cicada_nymph": "shadow_32x32_normal",
+    "mon_dermatik_incubator_deer": "shadow_64x64_normal",
+    "mon_dermatik_midwife": "shadow_32x32_normal",
+    "mon_firefly_larva": "shadow_32x32_normal",
+    "mon_fly_larva": "shadow_32x32_normal",
+    "mon_fly_small": "shadow_32x32_normal",
+    "mon_grasshopper_giant": "shadow_32x32_normal",
+    "mon_grasshopper_nymph": "shadow_32x32_normal",
+    "mon_halfworm_small": "shadow_64x64_normal",
+    "mon_mantis_giant": "shadow_64x64_normal",
+    "mon_mantis_nymph": "shadow_32x32_normal",
+    "mon_mosquito_larva": "shadow_32x32_normal",
+    "mon_spider_cellar_leg": "shadow_32x32_normal",
+    "mon_spider_cellar_mom": "shadow_64x64_normal",
+    "mon_spider_jumping_giant_s": "shadow_32x32_normal",
+    "mon_spider_trapdoor_s": "shadow_32x32_normal",
+    "mon_spider_wolf_giant_s": "shadow_32x32_normal",
+    "mon_water_scorpion_larva": "shadow_32x32_normal",
+    "mon_worm_larva": "shadow_32x32_normal",
+}
+
+RAISED = {  # A7'' (ratified 2026-12-01): flyers rendered small + raised
+    "mon_moth_titan": (50, 2),
+    "mon_moth_fly": (24, 3),
+    "mon_fly_small": (20, 2),
+    "mon_fly_mega": (80, 6),
+    "mon_cicada": (52, 3),
+}
+
 for rel, size, make in JOBS:
     folder = os.path.join(BASE, os.path.dirname(rel))
     os.makedirs(folder, exist_ok=True)
     name = os.path.basename(rel)
-    img = make(size)
+    if name in RAISED:
+        rsize, top = RAISED[name]
+        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        img.alpha_composite(make(rsize), ((size - rsize) // 2, top))
+    else:
+        img = make(size)
     img.save(os.path.join(BASE, rel + ".png"))
-    entry = {"id": name, "fg": name, "bg": ""}
+    entry = {"id": name, "fg": name, "bg": BG_OVERRIDE.get(name, "")}
     with open(os.path.join(BASE, rel + ".json"), "w") as f:
         json.dump([entry], f, indent=2)
         f.write("\n")

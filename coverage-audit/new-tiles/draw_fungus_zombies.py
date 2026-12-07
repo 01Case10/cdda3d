@@ -446,8 +446,18 @@ def quadruped(size, tiger, mid):
         ctx.P([(lx - 0.032, 0.55), (lx + 0.032, 0.55), (lx + 0.028, 0.86), (lx - 0.028, 0.86)],
               fill=body_dk if lx in (0.38, 0.64) else body, outline=OUTLINE)
         # fungal bulbs extending the pawpads
-        ctx.E([lx - 0.052, 0.825, lx + 0.052, 0.905], fill=(206, 204, 192, 255), outline=OUTLINE,
-              width=ctx.w(0.009))
+        if tiger:  # self-review 2026-12-01: ziger's bulbs read as
+            # white socks; the def says LARGE bulbs extending the
+            # pawpads thoroughly -- wider, two-lobed, fungal gray-green
+            ctx.E([lx - 0.070, 0.815, lx + 0.012, 0.905], fill=(168, 176, 150, 255), outline=OUTLINE,
+                  width=ctx.w(0.009))
+            ctx.E([lx - 0.012, 0.815, lx + 0.070, 0.905], fill=(182, 188, 162, 255), outline=OUTLINE,
+                  width=ctx.w(0.009))
+            ctx.E([lx - 0.030, 0.845, lx - 0.014, 0.868], fill=(120, 128, 104, 255))
+            ctx.E([lx + 0.026, 0.850, lx + 0.042, 0.872], fill=(120, 128, 104, 255))
+        else:
+            ctx.E([lx - 0.052, 0.825, lx + 0.052, 0.905], fill=(206, 204, 192, 255), outline=OUTLINE,
+                  width=ctx.w(0.009))
         if not tiger:  # zougar spews spores from its pawpads
             spore_motes(ctx, rng, n=4, region=(lx - 0.07, 0.84, lx + 0.07, 0.97))
     # body
@@ -472,93 +482,306 @@ def quadruped(size, tiger, mid):
     # fungal growth on the back
     stalk(ctx, 0.45, 0.315, h=0.075, lean=-0.01, cap_r=0.024)
     sprout_cluster(ctx, 0.62, 0.33, 0.03, rng, n=6)
+    if tiger:  # self-review 2026-12-01: the single thin stalk was
+        # invisible against the orange; the def's ziger is ROTTING
+        # and fungus-ridden -- dull rot patches on flank and head,
+        # plus a proper bulb cluster along the back
+        for (rx, ry, rw, rh) in ((0.30, 0.44, 0.10, 0.09), (0.55, 0.50, 0.12, 0.08),
+                                 (0.70, 0.40, 0.08, 0.07), (0.84, 0.30, 0.07, 0.06)):
+            ctx.E([rx, ry, rx + rw, ry + rh], fill=(122, 106, 84, 255))
+        for (bx, by, br) in ((0.38, 0.315, 0.045), (0.52, 0.305, 0.055), (0.66, 0.315, 0.042)):
+            ctx.E([bx - br, by - br * 0.8, bx + br, by + br * 0.8], fill=(172, 180, 152, 255),
+                  outline=OUTLINE, width=ctx.w(0.008))
+            ctx.E([bx - br * 0.4, by - br * 0.35, bx + br * 0.1, by + br * 0.15],
+                  fill=(128, 136, 110, 255))
     return ctx.img
 
 def H(arch, treat):
     return lambda size, mid: humanoid(size, arch, treat, mid)
 
-JOBS = [
-    # --- 32x32: standard humanoids and small creatures ---
-    ("mon_zombie_dusted", 32, H("zombie", "dusted")),
-    ("mon_zombie_fungalize", 32, H("zombie", "stalk")),
-    ("mon_zombie_smoker_dusted", 32, H("smoker", "dusted")),
-    ("mon_zombie_smoker_fungalize", 32, H("smoker", "stalk")),
-    ("mon_skeleton_dusted", 32, H("skeleton", "dusted")),
-    ("mon_skeleton_fungalize", 32, H("skeleton", "stalk")),
-    ("mon_skeleton_fungus", 32, H("skeleton", "bloom")),
-    ("mon_zombie_child_dusted", 32, H("child", "dusted")),
-    ("mon_zombie_child_fungalize", 32, H("child", "stalk")),
-    ("mon_zombie_wretch_dusted", 32, lambda s, m: wretch(s, "dusted", m)),
-    ("mon_zombie_wretch_fungalize", 32, lambda s, m: wretch(s, "stalk", m)),
-    ("mon_spawn_raptor_dusted", 32, lambda s, m: raptor(s, "dusted", m)),
-    ("mon_spawn_raptor_fungalize", 32, lambda s, m: raptor(s, "stalk", m)),
-    ("mon_zombie_runner_dusted", 32, H("runner", "dusted")),
-    ("mon_zombie_runner_fungalize", 32, H("runner", "stalk")),
-    ("mon_zombie_rot_dusted", 32, H("rot", "dusted")),
-    ("mon_zombie_rot_fungalize", 32, H("rot", "stalk")),
-    ("mon_zombie_tough_dusted", 32, H("tough", "dusted")),
-    ("mon_zombie_tough_fungalize", 32, H("tough", "stalk")),
-    ("mon_zombie_crawler_dusted", 32, lambda s, m: crawler(s, "dusted", m)),
-    ("mon_zombie_crawler_fungalize", 32, lambda s, m: crawler(s, "stalk", m)),
-    ("mon_zombie_fat_dusted", 32, H("fat", "dusted")),
-    ("mon_zombie_fat_fungalize", 32, H("fat", "stalk")),
-    ("mon_beekeeper_dusted", 32, H("scarred", "dusted")),
-    ("mon_beekeeper_fungalize", 32, H("scarred", "stalk")),
-    ("mon_zombie_acidic_dusted", 32, H("acidic", "dusted")),
-    ("mon_zombie_acidic_fungalize", 32, H("acidic", "stalk")),
+
+# =====================================================================
+# DERIVATION (2026-12-01, Joey's direction: "reference existing
+# sprites and alter them") -- the 44 List B fungal variants are no
+# longer drawn from scratch: each is its base monster's shipped
+# UltiCa sprite with the fungal treatment applied (powder wash for
+# *_dusted, a gray stalk bursting from the skull for *_fungalize,
+# full bloom for *_fungus/*_fungal, pawpad bulbs for the two
+# animals). Canvas = the base sprite's native canvas. Deterministic:
+# all randomness seeds from the variant id via rng_for.
+# =====================================================================
+import glob as _glob
+ULTICA = os.path.normpath(os.path.join(
+    BASE, "..", "..", "fork-src", "tilesets", "gfx", "UltimateCataclysm"))
+
+# variant -> (base sprite file under UltiCa, treatment, face_bloom)
+DERIVE = {
+    "mon_beekeeper_dusted": ("pngs_human_body_plus_32x48/monsters/mon_zombie_variants/mon_beekeeper.png", "dusted", False),
+    "mon_beekeeper_fungalize": ("pngs_human_body_plus_32x48/monsters/mon_zombie_variants/mon_beekeeper.png", "stalk", False),
+    "mon_boomer_dusted": ("pngs_human_body_plus_32x48/monsters/mon_boomer/mon_boomer.png", "dusted", False),
+    "mon_boomer_fungalize": ("pngs_human_body_plus_32x48/monsters/mon_boomer/mon_boomer.png", "stalk", False),
+    "mon_gasbag_dusted": ("pngs_human_body_plus_32x48/monsters/mon_zombie_gasbag/mon_zombie_gasbag.png", "dusted", False),
+    "mon_gasbag_fungalize": ("pngs_human_body_plus_32x48/monsters/mon_zombie_gasbag/mon_zombie_gasbag.png", "stalk", False),
+    "mon_skeleton_brute_dusted": ("pngs_human_body_plus_32x48/monsters/mon_skeleton/mon_skeleton_brute.png", "dusted", False),
+    "mon_skeleton_brute_fungalize": ("pngs_human_body_plus_32x48/monsters/mon_skeleton/mon_skeleton_brute.png", "stalk", False),
+    "mon_skeleton_brute_fungus": ("pngs_human_body_plus_32x48/monsters/mon_skeleton/mon_skeleton_brute.png", "bloom", False),
+    "mon_skeleton_dusted": ("pngs_human_body_plus_32x48/monsters/mon_skeleton/mon_skeleton.png", "dusted", False),
+    "mon_skeleton_fungalize": ("pngs_human_body_plus_32x48/monsters/mon_skeleton/mon_skeleton.png", "stalk", False),
+    "mon_skeleton_fungus": ("pngs_human_body_plus_32x48/monsters/mon_skeleton/mon_skeleton.png", "bloom", False),
+    "mon_skeleton_hulk_dusted": ("pngs_huge_64x96/monsters/hulks/mon_skeletal_juggernaut.png", "dusted", False),
+    "mon_skeleton_hulk_fungalize": ("pngs_huge_64x96/monsters/hulks/mon_skeletal_juggernaut.png", "stalk", False),
+    "mon_spawn_raptor_dusted": ("pngs_normal_32x32/monsters/mon_spawn_raptor/mon_spawn_raptor.png", "dusted", False),
+    "mon_spawn_raptor_fungalize": ("pngs_normal_32x32/monsters/mon_spawn_raptor/mon_spawn_raptor.png", "stalk", False),
+    "mon_ziger_fungus": ("pngs_large_64x64/monsters/mon_ziger/mon_ziger.png", "animal_tiger", False),
+    "mon_zombie_acidic_dusted": ("pngs_human_body_plus_32x48/monsters/mon_zombie_acid_types/mon_zombie_acidic.png", "dusted", False),
+    "mon_zombie_acidic_fungalize": ("pngs_human_body_plus_32x48/monsters/mon_zombie_acid_types/mon_zombie_acidic.png", "stalk", False),
+    "mon_zombie_brute_dusted": ("pngs_human_body_plus_32x48/monsters/mon_zombie_brute/mon_zombie_brute.png", "dusted", False),
+    "mon_zombie_brute_fungalize": ("pngs_human_body_plus_32x48/monsters/mon_zombie_brute/mon_zombie_brute.png", "stalk", False),
+    "mon_zombie_brute_fungal": ("pngs_human_body_plus_32x48/monsters/mon_zombie_brute/mon_zombie_brute.png", "bloom", True),
+    "mon_zombie_child_dusted": ("pngs_normal_32x32/monsters/zombie_children/mon_zombie_child/mon_zombie_child_1.png", "dusted", False),
+    "mon_zombie_child_fungalize": ("pngs_normal_32x32/monsters/zombie_children/mon_zombie_child/mon_zombie_child_1.png", "stalk", False),
+    "mon_zombie_crawler_dusted": ("pngs_normal_32x32/monsters/mon_zombie_crawler_variants/mon_zombie_crawler.png", "dusted", False),
+    "mon_zombie_crawler_fungalize": ("pngs_normal_32x32/monsters/mon_zombie_crawler_variants/mon_zombie_crawler.png", "stalk", False),
+    "mon_zombie_dusted": ("pngs_human_body_plus_32x48/monsters/mon_zombie_variants/mon_zombie_2.png", "dusted", False),
+    "mon_zombie_fungalize": ("pngs_human_body_plus_32x48/monsters/mon_zombie_variants/mon_zombie_2.png", "stalk", False),
+    "mon_zombie_fat_dusted": ("pngs_human_body_plus_32x48/monsters/mon_zombie_fat/mon_zombie_fat.png", "dusted", False),
+    "mon_zombie_fat_fungalize": ("pngs_human_body_plus_32x48/monsters/mon_zombie_fat/mon_zombie_fat.png", "stalk", False),
+    "mon_zombie_hulk_dusted": ("pngs_huge_64x96/monsters/hulks/mon_zombie_hulk.png", "dusted", False),
+    "mon_zombie_hulk_fungalize": ("pngs_huge_64x96/monsters/hulks/mon_zombie_hulk.png", "stalk", False),
+    "mon_zombie_hulk_fungal": ("pngs_huge_64x96/monsters/hulks/mon_zombie_hulk.png", "bloom", True),
+    "mon_zombie_rot_dusted": ("pngs_normal_32x32/monsters/mon_zombie_rot/mon_zombie_rot.png", "dusted", False),
+    "mon_zombie_rot_fungalize": ("pngs_normal_32x32/monsters/mon_zombie_rot/mon_zombie_rot.png", "stalk", False),
+    "mon_zombie_runner_dusted": ("pngs_human_body_plus_32x48/monsters/mon_zombie_runner/mon_zombie_runner.png", "dusted", False),
+    "mon_zombie_runner_fungalize": ("pngs_human_body_plus_32x48/monsters/mon_zombie_runner/mon_zombie_runner.png", "stalk", False),
+    "mon_zombie_smoker_dusted": ("pngs_large_64x64/monsters/mon_zombie_smoker/mon_zombie_smoker.png", "dusted", False),
+    "mon_zombie_smoker_fungalize": ("pngs_large_64x64/monsters/mon_zombie_smoker/mon_zombie_smoker.png", "stalk", False),
+    "mon_zombie_tough_dusted": ("pngs_human_body_plus_32x48/monsters/mon_zombie_variants/mon_zombie_tough.png", "dusted", False),
+    "mon_zombie_tough_fungalize": ("pngs_human_body_plus_32x48/monsters/mon_zombie_variants/mon_zombie_tough.png", "stalk", False),
+    "mon_zombie_wretch_dusted": ("pngs_normal_32x32/monsters/mon_zombie_wretch/mon_zombie_wretch.png", "dusted", False),
+    "mon_zombie_wretch_fungalize": ("pngs_normal_32x32/monsters/mon_zombie_wretch/mon_zombie_wretch.png", "stalk", False),
+    "mon_zougar_fungus": ("pngs_human_body_plus_32x48/monsters/mon_zougar/mon_zougar.png", "animal_cat", False),
+}
+
+# stalk anchor overrides as (x, y) fractions of the opaque bbox, for
+# bases whose head is not at the top-centre (prone / flying / shrouded)
+ANCHOR_OVERRIDE = {
+    "mon_zombie_crawler": (0.80, 0.10),
+    "mon_zombie_wretch": (0.30, 0.12),
+    "mon_spawn_raptor": (0.50, 0.36),
+    "mon_zombie_smoker": (0.47, 0.20),
+}
+BASE_OF = {v: DERIVE[v][0].split("/")[-1].replace(".png", "") for v in DERIVE}
+
+def _bbox(img):
+    return img.getchannel("A").point(lambda a: 255 if a >= 128 else 0).getbbox()
+
+def _anchor(img, base_id):
+    bb = _bbox(img)
+    x0, y0, x1, y1 = bb
+    if base_id in ANCHOR_OVERRIDE:
+        fx, fy = ANCHOR_OVERRIDE[base_id]
+        return (x0 + fx * (x1 - x0), y0 + fy * (y1 - y0)), bb
+    band = img.crop((x0, y0, x1, max(y0 + 1, y0 + int(0.14 * (y1 - y0))))).getchannel("A")
+    px = band.load(); xs = []
+    for yy in range(band.height):
+        for xx in range(band.width):
+            if px[xx, yy] >= 128: xs.append(xx)
+    cx = x0 + (sum(xs) / len(xs) if xs else (x1 - x0) / 2)
+    return (cx, y0 + 1), bb
+
+def _powder(img, rng):
+    px = img.load()
+    for yy in range(img.height):
+        for xx in range(img.width):
+            r, g, b, a = px[xx, yy]
+            if a == 0: continue
+            f = 0.55 if a == 255 else 0.45
+            roll = rng.random()
+            if roll < 0.14: f = 0.85
+            elif roll < 0.19: f = 0.30
+            t = (188, 186, 178) if f > 0.4 else (120, 118, 110)
+            px[xx, yy] = (int(r + (t[0] - r) * f), int(g + (t[1] - g) * f),
+                          int(b + (t[2] - b) * f), a)
+    return img
+
+def _blend_toward(img, target, frac):
+    px = img.load()
+    for yy in range(img.height):
+        for xx in range(img.width):
+            r, g, b, a = px[xx, yy]
+            if a == 0: continue
+            px[xx, yy] = (int(r + (target[0] - r) * frac), int(g + (target[1] - g) * frac),
+                          int(b + (target[2] - b) * frac), a)
+    return img
+
+STALK_BODY = (150, 150, 142, 255); STALK_CAP = (174, 172, 160, 255)
+STALK_SHADE = (138, 138, 128, 255); OUTL = (56, 54, 50, 255)
+DOME = (170, 176, 152, 255); DOME_DOT = (126, 134, 108, 255)
+
+def _stalk(img, cx, by, h, r, rng):
+    d = ImageDraw.Draw(img)
+    w0 = max(1.2, r * 0.55)
+    d.polygon([(cx - w0, by), (cx + w0, by), (cx + w0 * 0.55, by - h), (cx - w0 * 0.55, by - h)], fill=STALK_BODY, outline=OUTL)
+    d.ellipse([cx - r, by - h - r, cx + r, by - h + r], fill=STALK_CAP, outline=OUTL)
+    d.ellipse([cx - r * 0.45, by - h - r * 0.45, cx + r * 0.1, by - h + r * 0.1], fill=STALK_SHADE)
+    for _ in range(3):
+        sx = cx + rng.uniform(-r * 0.7, r * 0.7); sy = by - h + rng.uniform(-r * 0.6, r * 0.6)
+        d.ellipse([sx - 0.7, sy - 0.7, sx + 0.7, sy + 0.7], fill=DOME_DOT)
+    # two mini sprouts at the base
+    for dx in (-r * 1.5, r * 1.4):
+        d.ellipse([cx + dx - r * 0.32, by - r * 0.55, cx + dx + r * 0.32, by + r * 0.1], fill=DOME, outline=OUTL)
+    return img
+
+def _cluster(img, cx, cy, R, rng, n=4):
+    d = ImageDraw.Draw(img)
+    for _ in range(n):
+        ang = rng.uniform(0, 6.283); dist = rng.uniform(0, R * 0.7)
+        x, y = cx + dist * 0.9 * (1 if rng.random() < 0.8 else -1), cy + dist * 0.5
+        rr = max(1.2, R * rng.uniform(0.35, 0.62))
+        d.ellipse([x - rr, y - rr * 0.8, x + rr, y + rr * 0.8], fill=DOME, outline=OUTL)
+        d.ellipse([x - rr * 0.3, y - rr * 0.25, x + rr * 0.2, y + rr * 0.25], fill=DOME_DOT)
+    return img
+
+def _motes(img, bb, rng, n=16):
+    d = ImageDraw.Draw(img)
+    x0, y0, x1, y1 = bb
+    px = img.load(); placed = 0; tries = 0
+    while placed < n and tries < n * 12:
+        tries += 1
+        x = rng.uniform(x0 - 3, x1 + 3); y = rng.uniform(y0 - 2, y1 + 2)
+        if 0 <= x < img.width and 0 <= y < img.height and px[int(x), int(y)][3] < 128:
+            d.ellipse([x - 0.8, y - 0.8, x + 0.8, y + 0.8], fill=(228, 230, 216, 190))
+            placed += 1
+    return img
+
+def _feet_bulbs(img, rng, spores=False):
+    bb = _bbox(img)
+    x0, y0, x1, y1 = bb
+    band_top = y1 - max(2, int(0.10 * (y1 - y0)))
+    px = img.load()
+    runs = []; cur = None
+    for xx in range(x0, x1):
+        filled = any(px[xx, yy][3] >= 128 for yy in range(band_top, y1))
+        if filled and cur is None: cur = [xx, xx]
+        elif filled: cur[1] = xx
+        elif cur: runs.append(tuple(cur)); cur = None
+    if cur: runs.append(tuple(cur))
+    d = ImageDraw.Draw(img)
+    bh = max(3, int(0.11 * (y1 - y0)))
+    for (a, b) in runs:
+        if b - a < 2: continue
+        cx = (a + b) / 2; hw = (b - a) / 2 + max(2, img.width * 0.03)
+        d.ellipse([cx - hw, y1 - bh, cx + hw, y1 + 1], fill=DOME, outline=OUTL)
+        for _ in range(3):
+            sx = cx + rng.uniform(-hw * 0.6, hw * 0.6); sy = y1 - bh * rng.uniform(0.25, 0.7)
+            d.ellipse([sx - 0.8, sy - 0.8, sx + 0.8, sy + 0.8], fill=DOME_DOT)
+        if spores:
+            for _ in range(5):
+                sx = cx + rng.uniform(-hw * 1.5, hw * 1.5); sy = y1 + rng.uniform(0, 2.5)
+                if sy < img.height:
+                    d.ellipse([sx - 0.8, sy - 0.8, sx + 0.8, sy + 0.8], fill=(228, 230, 216, 200))
+    return img
+
+def derive(mid):
+    rel, treat, face = DERIVE[mid]
+    img = Image.open(os.path.join(ULTICA, rel)).convert("RGBA")
+    rng = rng_for(mid)
+    base_id = BASE_OF[mid]
+    if treat == "dusted":
+        return _powder(img, rng)
+    if treat == "stalk":
+        (cx, by), bb = _anchor(img, base_id)
+        h = max(5, min(18, int(0.20 * (bb[3] - bb[1]))))
+        r = max(2.0, img.width * 0.06)
+        return _stalk(img, cx, by + h * 0.25, h, r, rng)
+    if treat == "bloom":
+        img = _blend_toward(img, (146, 154, 132), 0.16)
+        (cx, by), bb = _anchor(img, base_id)
+        h = max(6, min(20, int(0.22 * (bb[3] - bb[1]))))
+        r = max(2.4, img.width * 0.07)
+        img = _stalk(img, cx, by + h * 0.25, h, r, rng)
+        img = _cluster(img, cx, by + r * 1.6, r * 1.5, rng, n=5 if face else 4)
+        px = img.load()
+        opaque = [(x, y) for y in range(bb[1] + (bb[3] - bb[1]) // 4, bb[3] - 2)
+                  for x in range(bb[0] + 2, bb[2] - 2) if px[x, y][3] >= 200]
+        for _ in range(5):
+            if opaque:
+                x, y = opaque[rng.randrange(len(opaque))]
+                img = _cluster(img, x, y, r * rng.uniform(0.8, 1.3), rng, n=3)
+        return _motes(img, bb, rng)
+    if treat in ("animal_cat", "animal_tiger"):
+        if treat == "animal_tiger":
+            # rot patches: dull ellipses clipped to the body alpha
+            bb = _bbox(img)
+            ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
+            od = ImageDraw.Draw(ov)
+            for _ in range(3):
+                x = rng.uniform(bb[0] + (bb[2] - bb[0]) * 0.2, bb[2] - (bb[2] - bb[0]) * 0.15)
+                y = rng.uniform(bb[1] + (bb[3] - bb[1]) * 0.3, bb[1] + (bb[3] - bb[1]) * 0.6)
+                rr = rng.uniform(3, 6)
+                od.ellipse([x - rr, y - rr * 0.7, x + rr, y + rr * 0.7], fill=(112, 98, 80, 120))
+            img = Image.alpha_composite(img, ov)
+            # domes along the back
+            for fx in (0.32, 0.50, 0.66):
+                x = bb[0] + fx * (bb[2] - bb[0])
+                img = _cluster(img, x, bb[1] + 2, 4.2, rng, n=3)
+        img = _feet_bulbs(img, rng, spores=(treat == "animal_cat"))
+        return img
+    raise ValueError(treat)
+
+JOBS = [(mid, 0, (lambda s, m, _mid=mid: derive(_mid))) for mid in DERIVE]
+JOBS += [
     ("mon_fungal_mound", 32, lambda s, m: mound(s, False, 1, m)),
     ("mon_fungal_construct", 32, lambda s, m: mound(s, True, 1, m)),
-    ("mon_zougar_fungus", 32, lambda s, m: quadruped(s, False, m)),
-    # --- 64x64: bulky bodies ---
-    ("mon_gasbag_dusted", 64, H("gasbag", "dusted")),
-    ("mon_gasbag_fungalize", 64, H("gasbag", "stalk")),
-    ("mon_boomer_dusted", 64, H("boomer", "dusted")),
-    ("mon_boomer_fungalize", 64, H("boomer", "stalk")),
-    ("mon_skeleton_brute_dusted", 64, H("skel_brute", "dusted")),
-    ("mon_skeleton_brute_fungalize", 64, H("skel_brute", "stalk")),
-    ("mon_skeleton_brute_fungus", 64, H("skel_brute", "bloom")),
-    ("mon_zombie_brute_dusted", 64, H("brute", "dusted")),
-    ("mon_zombie_brute_fungalize", 64, H("brute", "stalk")),
-    ("mon_zombie_brute_fungal", 64, H("brute", "bloom")),
     ("mon_fungal_mound_large", 64, lambda s, m: mound(s, False, 2, m)),
     ("mon_fungal_construct_large", 64, lambda s, m: mound(s, True, 2, m)),
-    ("mon_ziger_fungus", 64, lambda s, m: quadruped(s, True, m)),
-    # --- 96x96: hulks and massive mounds ---
-    ("mon_skeleton_hulk_dusted", 96, H("skel_hulk", "dusted")),
-    ("mon_skeleton_hulk_fungalize", 96, H("skel_hulk", "stalk")),
-    ("mon_zombie_hulk_dusted", 96, H("hulk", "dusted")),
-    ("mon_zombie_hulk_fungalize", 96, H("hulk", "stalk")),
-    ("mon_zombie_hulk_fungal", 96, H("hulk", "bloom")),
     ("mon_fungal_mound_massive", 96, lambda s, m: mound(s, False, 3, m)),
     ("mon_fungal_construct_massive", 96, lambda s, m: mound(s, True, 3, m)),
 ]
 
-SHEET = {32: "pngs_normal_32x32", 64: "pngs_large_64x64", 96: "pngs_giant_96x96"}
+DIR_BY_SIZE = {(32, 32): "pngs_normal_32x32", (64, 64): "pngs_large_64x64",
+               (96, 96): "pngs_giant_96x96", (32, 48): "pngs_human_body_plus_32x48",
+               (64, 96): "pngs_huge_64x96"}
+BG_BY_SIZE = {(32, 32): "shadow_32x32_normal", (64, 64): "shadow_64x64_normal",
+              (96, 96): "", (32, 48): "shadow_32x48_normal",
+              (64, 96): "shadow_64x96_large"}
+BG_OVERRIDE = {"mon_skeleton_hulk_dusted": "", "mon_skeleton_hulk_fungalize": ""}
 CREDITS = ("Drawn from the monster's in-game description for the CDDA Voxel\n"
            "coverage audit (2026-11-15). License: CC BY-SA 3.0, as the tileset.\n")
+CREDITS_DERIVED = ("Derived from the base monster's UltiCa sprite (UltiCa "
+                   "tileset, CC BY-SA 3.0) with the fungal treatment applied "
+                   "by draw_fungus_zombies.py for the CDDA Voxel coverage "
+                   "audit (2026-12-01). License: CC BY-SA 3.0, as the tileset.\n")
 
 for mid, size, draw in JOBS:
-    folder = os.path.join(BASE, SHEET[size], "monsters", mid)
-    os.makedirs(folder, exist_ok=True)
     img = draw(size, mid)
+    sheet = DIR_BY_SIZE[(img.width, img.height)]
+    # remove any stale copy of this sprite in another size dir
+    for other in set(DIR_BY_SIZE.values()):
+        stale = os.path.join(BASE, other, "monsters", mid)
+        if other != sheet and os.path.isdir(stale):
+            import shutil; shutil.rmtree(stale)
+    folder = os.path.join(BASE, sheet, "monsters", mid)
+    os.makedirs(folder, exist_ok=True)
     img.save(os.path.join(folder, mid + ".png"))
+    bg = BG_OVERRIDE.get(mid, BG_BY_SIZE[(img.width, img.height)])
     with open(os.path.join(folder, mid + ".json"), "w") as f:
-        json.dump([{"id": mid, "fg": mid, "bg": ""}], f, indent=2)
+        json.dump([{"id": mid, "fg": mid, "bg": bg}], f, indent=2)
         f.write("\n")
     with open(os.path.join(folder, "credits.txt"), "w") as f:
-        f.write(CREDITS)
-    print("wrote", mid, img.size)
+        f.write(CREDITS_DERIVED if mid in DERIVE else CREDITS)
+    print("wrote", mid, img.size, sheet)
 
 # contact sheet: every sprite over a neutral backdrop, 10 per row
 cols = 10
 rows = (len(JOBS) + cols - 1) // cols
 cell = 64
-sheet = Image.new("RGBA", (cols * cell, rows * cell), (58, 62, 54, 255))
+sheet_img = Image.new("RGBA", (cols * cell, rows * cell), (58, 62, 54, 255))
 for i, (mid, size, _draw) in enumerate(JOBS):
-    p = os.path.join(BASE, SHEET[size], "monsters", mid, mid + ".png")
-    im = Image.open(p)
-    if im.width != cell:
+    hits = _glob.glob(os.path.join(BASE, "pngs_*", "monsters", mid, mid + ".png"))
+    im = Image.open(hits[0])
+    if im.width != cell or im.height != cell:
         im = im.resize((cell, cell), Image.NEAREST)
-    sheet.alpha_composite(im, ((i % cols) * cell, (i // cols) * cell))
-sheet.save(os.path.join(BASE, "preview_fungus_zombies.png"))
-print("wrote preview_fungus_zombies.png", sheet.size, "jobs:", len(JOBS))
+    sheet_img.alpha_composite(im, ((i % cols) * cell, (i // cols) * cell))
+sheet_img.save(os.path.join(BASE, "preview_fungus_zombies.png"))
+print("wrote preview_fungus_zombies.png", sheet_img.size, "jobs:", len(JOBS))

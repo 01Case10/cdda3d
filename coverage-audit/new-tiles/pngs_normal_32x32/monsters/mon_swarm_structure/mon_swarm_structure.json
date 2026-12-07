@@ -2,6 +2,6 @@
   {
     "id": "mon_swarm_structure",
     "fg": "mon_swarm_structure",
-    "bg": ""
+    "bg": "shadow_32x32_normal"
   }
 ]

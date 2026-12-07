@@ -2,6 +2,6 @@
   {
     "id": "mon_carrion_grub",
     "fg": "mon_carrion_grub",
-    "bg": ""
+    "bg": "shadow_32x32_normal"
   }
 ]

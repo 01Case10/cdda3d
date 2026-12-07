@@ -1,2 +1,1 @@
-Drawn from the monster's in-game description for the CDDA Voxel
-coverage audit (2026-11-15). License: CC BY-SA 3.0, as the tileset.
+Derived from the overlay's own mon_foul_bigfrog sprite (drawn from its description for the CDDA Voxel coverage audit, reptile batch) with the alteration its def states applied by draw_ferals_zeds.py (2026-12-01). License: CC BY-SA 3.0, as the tileset.

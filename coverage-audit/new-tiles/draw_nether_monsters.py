@@ -1179,22 +1179,74 @@ def void_spider(ctx):
 
 
 def void_spider_limb(ctx):
-    # strands of shadow snapping from their ordained positions
-    ctx.rect(0.0, 0.0, 1.0, 0.16, (22, 20, 30, 255))  # darkness above
-    ctx.rect(0.0, 0.86, 1.0, 1.0, (22, 20, 30, 255))  # and below
-    for x0, bend in ((0.16, 1), (0.38, -1), (0.62, 1), (0.84, -1)):
-        tip = (x0 + bend * 0.10, 0.52)
-        ctx.curve([(x0, 0.10), (x0 + bend * 0.03, 0.30), tip], (16, 14, 24, 255), 0.055)
-        ctx.curve([(x0 + 0.03, 0.90), (x0 + 0.05, 0.72), (tip[0] + 0.02, 0.60)],
-                  (16, 14, 24, 255), 0.042)
-        # snapping jagged tip
-        ctx.poly([(tip[0] - 0.02, tip[1]), (tip[0] + 0.025, tip[1] - 0.015),
-                  (tip[0] + 0.005, tip[1] + 0.035)], (16, 14, 24, 255))
-    for _ in range(10):  # faint threads they snapped from
-        x = ctx.rng.uniform(0.08, 0.92)
-        ctx.line([(x, 0.16), (x + ctx.rng.uniform(-0.03, 0.03), 0.30)],
-                 (150, 154, 168, 255), 0.006)
-    ctx.glow(0.5, 0.52, 0.10, (90, 80, 130), 45)
+    # a limb of shadow, a small reflection of a greater horror: three
+    # articulated near-black limbs hang from the top edge, echoing the
+    # parent void spider's thin legs; kaleidoscope glints (the maw's
+    # teal/magenta) sit at the joints, and the limbs fade into shadow
+    # where they enter the canvas. Drawn hard-pixel on a layer so the
+    # fade can be applied per pixel; no bars, no blur.
+    s = ctx.size
+    rng = ctx.rng
+    layer = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    dark, shade = (14, 12, 20, 255), (24, 20, 34, 255)
+    glints = [(64, 200, 190, 255), (190, 80, 170, 255)]
+
+    def seg(p0, p1, w0, w1, col):
+        dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+        ln = max(1.0, math.hypot(dx, dy))
+        nx, ny = -dy / ln, dx / ln
+        d.polygon([(p0[0] + nx * w0 / 2, p0[1] + ny * w0 / 2),
+                   (p0[0] - nx * w0 / 2, p0[1] - ny * w0 / 2),
+                   (p1[0] - nx * w1 / 2, p1[1] - ny * w1 / 2),
+                   (p1[0] + nx * w1 / 2, p1[1] + ny * w1 / 2)], fill=col)
+
+    def joint(p, r):
+        d.ellipse([p[0] - r, p[1] - r, p[0] + r, p[1] + r], fill=dark)
+        hr = r * 0.45
+        d.ellipse([p[0] - hr, p[1] - hr, p[0] + hr, p[1] + hr], fill=shade)
+        gi = rng.randrange(2)  # kaleidoscope glint: 2 px + 1 accent px
+        gx, gy = int(p[0] + r * 0.62), int(p[1] - r * 0.62)
+        d.point((gx, gy), fill=glints[gi])
+        d.point((gx + 1, gy), fill=glints[gi])
+        d.point((gx, gy + 1), fill=glints[1 - gi])
+
+    def limb(pts):
+        widths = [(3.8, 3.0), (3.0, 2.2), (2.2, 1.6)]
+        for i in range(3):
+            seg(pts[i], pts[i + 1], widths[i][0], widths[i][1], dark)
+            seg(pts[i], pts[i + 1], widths[i][0] * 0.42, widths[i][1] * 0.42, shade)
+        joint(pts[1], 3.2)
+        joint(pts[2], 2.6)
+        fx, fy = pts[3]  # foot ends in three small claw points
+        for cdx in (-4, 0, 4):
+            cl = rng.uniform(5.0, 7.0)
+            d.line([(fx, fy), (fx + cdx, fy + cl)], fill=dark, width=1)
+
+    xs = [rng.uniform(0.14, 0.26) * s, rng.uniform(0.44,  0.56) * s,
+          rng.uniform(0.72, 0.86) * s]
+    def j(v):
+        return rng.uniform(-v, v)
+    # one mostly vertical, one diagonal, one bent twice
+    limb([(xs[0], -3), (xs[0] + j(3), 26 + j(4)), (xs[0] + j(5), 52 + j(5)),
+          (xs[0] + j(6), 76 + j(6))])
+    limb([(xs[1], -3), (xs[1] + 10 + j(3), 24 + j(4)), (xs[1] + 20 + j(4), 48 + j(5)),
+          (xs[1] + 29 + j(5), 68 + j(6))])
+    limb([(xs[2], -3), (xs[2] - 9 + j(3), 22 + j(4)), (xs[2] + 7 + j(3), 46 + j(5)),
+          (xs[2] - 4 + j(4), 70 + j(6))])
+
+    # shadow fade at the entry: three alpha steps (150 / 190 / 225)
+    # keep the palette tight; full opacity from y=20 down
+    px = layer.load()
+    for y in range(20):
+        a_top = 150 if y < 7 else (190 if y < 14 else 225)
+        f = a_top / 255.0
+        for x in range(s):
+            r, g, b, a = px[x, y]
+            if a:
+                px[x, y] = (r, g, b, int(a * f))
+    ctx.img = Image.alpha_composite(ctx.img, layer)
+    ctx.d = ImageDraw.Draw(ctx.img)
 
 
 def void_spider_maw(ctx):
@@ -1252,6 +1304,330 @@ def spiderling(ctx):
 
 def spiderling_skewered(ctx):
     void_spider_spiderling(ctx, skewered=True)
+
+
+# =====================================================================
+# DERIVATION -- the reflections are all "you" seen wrong, and the
+# hallucinator is a person exactly as a person looks: ONE silhouette,
+# the shipped UltiCa mon_zombie_2, recoloured per def. Mirrors the
+# DERIVE machinery of draw_ferals_zeds.py / draw_fungus_zombies.py.
+# =====================================================================
+import glob as _glob
+import shutil as _shutil
+
+ULTICA = os.path.normpath(os.path.join(
+    BASE, "..", "..", "fork-src", "tilesets", "gfx", "UltimateCataclysm"))
+SRC_ZOMBIE2 = ("pngs_human_body_plus_32x48/monsters/"
+               "mon_zombie_variants/mon_zombie_2.png")
+# loaded at script start, before any job writes
+ZOMBIE2 = Image.open(os.path.join(ULTICA, SRC_ZOMBIE2)).convert("RGBA")
+SRC_OFFICER = ("pngs_human_body_plus_32x48/monsters/"
+               "mon_zombie_soldier_variants/mon_zombie_soldier_1.png")
+# most officer-like suited figure in shipped UltiCa: military uniform,
+# helmet, gear. (mon_zombie_officer has no shipped sprite; the cop's
+# semi-transparent pixels would muddy the prism edges.)
+OFFICER = Image.open(os.path.join(ULTICA, SRC_OFFICER)).convert("RGBA")
+
+HB_DIR = "pngs_human_body_plus_32x48"
+SIZE_DIRS = ["pngs_normal_32x32", "pngs_large_64x64", "pngs_giant_96x96",
+             "pngs_huge_64x96", HB_DIR]
+BG_BY_SIZE = {(32, 32): "shadow_32x32_normal",
+              (32, 48): "shadow_32x48_normal",
+              (64, 64): "shadow_64x64_normal",
+              (96, 96): ""}
+CREDITS_DERIVED = ("Derived from the base monster's UltiCa sprite (UltiCa "
+                   "tileset, CC BY-SA 3.0) with the alteration its def "
+                   "states applied by draw_nether_monsters.py for the CDDA "
+                   "Voxel coverage audit (2026-12-01). License: CC BY-SA "
+                   "3.0, as the tileset.\n")
+
+DERIVE = {"mon_hallucinator", "mon_better_half", "mon_dark_reflection",
+          "mon_twisted_reflection", "mon_pale_reflection",
+          "mon_XEDRA_officer"}
+
+# the 27-sprite census batch this script serves (bg follows canvas)
+BATCH = {"mon_better_half", "mon_carrion_grub", "mon_dark_reflection",
+         "mon_flatlander", "mon_guilt", "mon_hallucinator",
+         "mon_hanging_roper", "mon_nether_cucumber", "mon_nether_spearfisher",
+         "mon_nether_unviable_bug", "mon_nether_unviable_root",
+         "mon_nether_unviable_stomper", "mon_pale_reflection",
+         "mon_shrapnel_swarm", "mon_sloth", "mon_star_vampire",
+         "mon_star_vampire_coiling", "mon_structural_spur",
+         "mon_swarm_structure", "mon_tainted_shadow", "mon_twisted_reflection",
+         "mon_unseen_hunter", "mon_void_spider", "mon_void_spider_limb",
+         "mon_void_spider_maw", "mon_void_spider_spiderling",
+         "mon_void_spider_spiderling_skewered"}
+
+
+def rng_for(name):
+    return random.Random(zlib.crc32(name.encode()))
+
+
+def _sat_val(r, g, b):
+    mx, mn = max(r, g, b), min(r, g, b)
+    sat = 0 if mx == 0 else (mx - mn) * 255 // mx
+    return sat, mx
+
+
+def _skin_interp(lum):
+    """Living-skin palette by luminance: dark -> mid -> light."""
+    dark, mid, light = (146, 102, 74), (205, 164, 128), (238, 205, 170)
+    t = lum / 255.0
+    if t < 0.5:
+        a, b, f = dark, mid, t * 2
+    else:
+        a, b, f = mid, light, (t - 0.5) * 2
+    return tuple(int(a[i] + (b[i] - a[i]) * f) for i in range(3))
+
+
+def living_skin(img):
+    """Remap zombie skin to living skin tones (from draw_ferals_zeds.py).
+
+    A pixel counts as skin when it is desaturated gray-green -- the
+    shipped zombies' skin (sat < 90, value 60..230, green the max
+    channel and strictly above blue). Luminance is preserved via the
+    skin palette interpolation, blended 65% toward the living tone.
+    Alpha preserved."""
+    px = img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            sat, val = _sat_val(r, g, b)
+            if sat >= 90 or not (60 <= val <= 230):
+                continue
+            if not (g >= r - 10 and g >= b - 10 and g >= r and g > b):
+                continue
+            lum = int(0.299 * r + 0.587 * g + 0.114 * b)
+            tint = _skin_interp(lum)
+            px[x, y] = (int(r + (tint[0] - r) * 0.65),
+                        int(g + (tint[1] - g) * 0.65),
+                        int(b + (tint[2] - b) * 0.65), a)
+    return img
+
+
+def _bbox(img):
+    return img.getchannel("A").point(lambda a: 255 if a >= 128 else 0).getbbox()
+
+
+def _reclothe(img):
+    """Re-clothe the hallucinator after living_skin.
+
+    The shipped zombie_2 paints skin, shirt and trousers in a single
+    corpse-tone family (every opaque colour is a desaturated
+    green-gray), so the living_skin predicate alone warms the whole
+    figure into one tan mass and the clothes stop reading as clothes.
+    The shirt and trouser regions -- taken from the base's own bbox:
+    torso rows/columns for the shirt, the leg rows for the trousers --
+    instead take natural clothes ramps shaded by each pixel's current
+    luminance. Face, arms and hair keep the living_skin result; the
+    darkest pixels (shoes, deep shade) are left alone."""
+    x0, y0, x1, y1 = _bbox(img)
+    shirt = ((88, 92, 104), (150, 154, 164), (206, 208, 216))
+    pants = ((44, 48, 62), (84, 90, 108), (128, 134, 152))
+    px = img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            lum = 0.299 * r + 0.587 * g + 0.114 * b
+            if y0 + 18 <= y <= y1 and lum >= 45:
+                px[x, y] = _ramp_interp(lum, *pants) + (a,)
+            elif (y0 + 8 <= y < y0 + 19 and x0 + 4 <= x <= x1 - 6
+                    and lum >= 40):
+                px[x, y] = _ramp_interp(lum, *shirt) + (a,)
+    return img
+
+
+def _clothes_tidy(img):
+    """A common human has no blood on them: dark red/brown flecks
+    (r > g+25, r > b+25, r < 120) are replaced by the average colour
+    of their opaque, non-fleck row neighbours."""
+    px = img.load()
+    snap = {(x, y): px[x, y] for y in range(img.height) for x in range(img.width)}
+
+    def is_fleck(c):
+        r, g, b, a = c
+        return a >= 128 and r > g + 25 and r > b + 25 and r < 120
+
+    for (x, y), c in snap.items():
+        if not is_fleck(c):
+            continue
+        neigh = []
+        for dx in range(-6, 7):
+            if dx == 0:
+                continue
+            n = snap.get((x + dx, y))
+            if n and n[3] >= 128 and not is_fleck(n):
+                neigh.append(n)
+        if neigh:
+            px[x, y] = tuple(sum(n[i] for n in neigh) // len(neigh)
+                             for i in range(3)) + (c[3],)
+    return img
+
+
+def _ramp_interp(lum, dark, mid, light):
+    t = max(0.0, min(1.0, lum / 255.0))
+    if t < 0.5:
+        a, b, f = dark, mid, t * 2
+    else:
+        a, b, f = mid, light, (t - 0.5) * 2
+    return tuple(int(a[i] + (b[i] - a[i]) * f) for i in range(3))
+
+
+def silhouette(ramp, alpha):
+    """The base's opaque silhouette, its internal shading kept by
+    mapping luminance onto a three-stop shade ramp, at a flat alpha."""
+    dark, mid, light = ramp
+    img = Image.new("RGBA", ZOMBIE2.size, (0, 0, 0, 0))
+    src, dst = ZOMBIE2.load(), img.load()
+    for y in range(ZOMBIE2.height):
+        for x in range(ZOMBIE2.width):
+            r, g, b, a = src[x, y]
+            if a < 128:
+                continue
+            lum = 0.299 * r + 0.587 * g + 0.114 * b
+            dst[x, y] = _ramp_interp(lum, dark, mid, light) + (alpha,)
+    return img
+
+
+def _twist(img, rng):
+    """Unstable form: seeded horizontal row bands (2-4 px tall) shift
+    1-3 px left/right, and ~4% of silhouette pixels drop out."""
+    out = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    y = 0
+    while y < img.height:
+        h = rng.randint(2, 4)
+        shift = rng.choice((-3, -2, -1, 1, 2, 3))
+        band = img.crop((0, y, img.width, min(img.height, y + h)))
+        out.paste(band, (shift, y))
+        y += h
+    px = out.load()
+    cells = [(x, y) for y in range(out.height) for x in range(out.width)
+             if px[x, y][3] > 0]
+    for x, y in cells:
+        if rng.random() < 0.04:
+            px[x, y] = (0, 0, 0, 0)
+    return out
+
+
+def _prism(img, rng):
+    """Chromatic aberration, dialled up so the figure reads as prism-split
+    at a glance (1x): the red channel shifted +1px right and the cyan
+    (green+blue) channels -1px left THROUGH the whole body, a 2px-wide
+    full-alpha red fringe outside the right edge and cyan fringe outside
+    the left edge, faint red/cyan ghost copies of the silhouette shifted
+    +-3px behind the figure (see note in the ghost step: +-2 would hide
+    under the 2px fringe), and a seeded +-16 luminance shimmer over
+    ~20% of the body. The khaki officer stays recognisable underneath.
+    The base's alpha is binary (0/255)."""
+    px = img.load()
+    w, h = img.size
+    opaque = [[px[x, y][3] >= 128 for x in range(w)] for y in range(h)]
+    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    opx = out.load()
+
+    def src(x, y):
+        return px[x, y] if 0 <= x < w and 0 <= y < h else (0, 0, 0, 0)
+
+    # ghost copies behind the figure: red-only shifted +3px right,
+    # cyan-only shifted -3px left, alpha ~70. NOTE: the spec said +-2px,
+    # but a +-2 ghost is entirely covered by the 2px opaque fringe
+    # (both occupy the same band), so it would be invisible; +-3 puts
+    # a 1px afterimage visibly beyond the fringe.
+    for y in range(h):
+        for x in range(w):
+            if not opaque[y][x]:
+                continue
+            r, g, b, _ = px[x, y]
+            gx = x + 3
+            if gx < w and not opaque[y][gx]:
+                opx[gx, y] = (r, 0, 0, 70)
+            gx = x - 3
+            if gx >= 0 and not opaque[y][gx]:
+                opx[gx, y] = (0, g, b, 70)
+    # main figure: interior channel split -- red from the pixel 1px to
+    # the left, green+blue from the pixel 1px to the right, masked to
+    # the silhouette
+    for y in range(h):
+        for x in range(w):
+            if not opaque[y][x]:
+                continue
+            r = src(x - 1, y)[0] if x > 0 and opaque[y][x - 1] else px[x, y][0]
+            g = src(x + 1, y)[1] if x < w - 1 and opaque[y][x + 1] else px[x, y][1]
+            b = src(x + 1, y)[2] if x < w - 1 and opaque[y][x + 1] else px[x, y][2]
+            opx[x, y] = (r, g, b, 255)
+    # 2px-wide full-alpha fringe outside the silhouette: red on the
+    # right edge, cyan on the left edge (nearest opaque neighbour's
+    # channels; the other channels suppressed, not zeroed, so the
+    # fringe keeps the source's tone)
+    for y in range(h):
+        for x in range(w):
+            if opaque[y][x]:
+                continue
+            d_left = None
+            for d in (1, 2):
+                if x - d >= 0 and opaque[y][x - d]:
+                    d_left = d
+                    break
+            d_right = None
+            for d in (1, 2):
+                if x + d < w and opaque[y][x + d]:
+                    d_right = d
+                    break
+            if d_left is not None and (d_right is None or d_left <= d_right):
+                r, g, b, _ = px[x - d_left, y]
+                opx[x, y] = (r, int(g * 0.2), int(b * 0.2), 255)
+            elif d_right is not None:
+                r, g, b, _ = px[x + d_right, y]
+                opx[x, y] = (int(r * 0.2), g, b, 255)
+    # the silhouette's own edge pixels get the same channel tint,
+    # stronger than the interior split so the outline reads
+    for y in range(h):
+        for x in range(w):
+            if not opaque[y][x]:
+                continue
+            left_open = x == 0 or not opaque[y][x - 1]
+            right_open = x == w - 1 or not opaque[y][x + 1]
+            r, g, b, a = opx[x, y]
+            if left_open and not right_open:
+                opx[x, y] = (int(r * 0.45), min(255, int(g * 1.25)),
+                             min(255, int(b * 1.25)), a)
+            elif right_open and not left_open:
+                opx[x, y] = (min(255, int(r * 1.25)), int(g * 0.45),
+                             int(b * 0.45), a)
+    # luminance shimmer over ~20% of the body
+    for y in range(h):
+        for x in range(w):
+            if opaque[y][x] and rng.random() < 0.20:
+                r, g, b, a = opx[x, y]
+                d = rng.randint(-16, 16)
+                opx[x, y] = (max(0, min(255, r + d)), max(0, min(255, g + d)),
+                             max(0, min(255, b + d)), a)
+    return out
+
+
+def derive(mid):
+    if mid == "mon_XEDRA_officer":
+        # mercenary officer in a high-tech suit, seen through a prism
+        return _prism(OFFICER.copy(), rng_for(mid))
+    if mid == "mon_hallucinator":
+        # a common human. it looks exactly like a human looks.
+        return _clothes_tidy(_reclothe(living_skin(ZOMBIE2.copy())))
+    if mid == "mon_better_half":
+        # the most solid reflection: what you've dreamed you could be
+        return silhouette(((52, 54, 62), (128, 130, 140), (196, 198, 206)), 240)
+    if mid == "mon_dark_reflection":
+        return silhouette(((16, 16, 20), (44, 44, 52), (84, 84, 94)), 205)
+    if mid == "mon_twisted_reflection":
+        img = silhouette(((30, 30, 36), (88, 88, 98), (140, 140, 150)), 170)
+        return _twist(img, rng_for(mid))
+    if mid == "mon_pale_reflection":
+        # barely real: the faintest reflection
+        return silhouette(((168, 170, 180), (216, 218, 226), (244, 244, 248)), 105)
+    raise ValueError(mid)
 
 
 # ------------------------------------------------------------------ jobs ---
@@ -1320,15 +1696,47 @@ JOBS = [
 ]
 
 for sheet, mid, size, fn in JOBS:
+    derived = mid in DERIVE
+    if derived:
+        img = derive(mid)
+        sheet = HB_DIR + "/monsters"
+        # remove any stale copy of this sprite in another size dir
+        for other in SIZE_DIRS:
+            if other == HB_DIR:
+                continue
+            stale = os.path.join(BASE, other, "monsters", mid)
+            if os.path.isdir(stale):
+                _shutil.rmtree(stale)
+    else:
+        # A7'' (ratified 2026-12-01): the unviable butterfly is a flyer --
+        # render small and raise it in the tile like UltiCa's own flyers.
+        eff = 20 if mid == "mon_nether_unviable_butterfly" else size
+        ctx = Ctx(eff, mid)
+        fn(ctx)
+        if eff != size:
+            canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+            canvas.alpha_composite(ctx.img, ((size - eff) // 2, 2))
+            ctx.img = canvas
+        img = ctx.img
     folder = os.path.join(BASE, sheet, mid)
     os.makedirs(folder, exist_ok=True)
-    ctx = Ctx(size, mid)
-    fn(ctx)
-    ctx.img.save(os.path.join(folder, mid + ".png"))
+    img.save(os.path.join(folder, mid + ".png"))
     with open(os.path.join(folder, mid + ".json"), "w") as f:
-        json.dump([{"id": mid, "fg": mid, "bg": ""}], f, indent=2)
+        if derived or mid in BATCH:
+            bg = BG_BY_SIZE[(img.width, img.height)]
+        elif mid == "mon_nether_unviable_butterfly":
+            bg = "shadow_32x32_normal"  # pilot entry value, preserved
+        else:
+            bg = ""
+        json.dump([{"id": mid, "fg": mid, "bg": bg}], f, indent=2)
         f.write("\n")
     with open(os.path.join(folder, "credits.txt"), "w") as f:
-        f.write(CREDITS)
-    print("wrote", sheet + "/" + mid, ctx.img.size)
+        f.write(CREDITS_DERIVED if derived else CREDITS)
+    print("wrote", sheet + "/" + mid, img.size)
 print("total", len(JOBS))
+
+# shared credits for the derived sprites' size dir (UltiCa base art)
+_hb_credits = os.path.join(BASE, HB_DIR, "monsters", "credits.txt")
+if not os.path.exists(_hb_credits):
+    with open(_hb_credits, "w") as f:
+        f.write(CREDITS_DERIVED)

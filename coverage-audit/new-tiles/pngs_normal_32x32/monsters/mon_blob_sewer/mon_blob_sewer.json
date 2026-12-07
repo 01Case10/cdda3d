@@ -2,6 +2,6 @@
   {
     "id": "mon_blob_sewer",
     "fg": "mon_blob_sewer",
-    "bg": ""
+    "bg": "shadow_32x32_normal"
   }
 ]

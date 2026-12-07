@@ -116,6 +116,25 @@ class Ctx:
             self.poly([b1, tip, b2], fill)
 
 
+def _grad(c0, c1, t):
+    """Two-stop colour gradient, t clamped to [0, 1]."""
+    t = max(0.0, min(1.0, t))
+    return tuple(int(c0[i] + (c1[i] - c0[i]) * t) for i in range(3)) + (255,)
+
+
+def _erase_poly(img, pts):
+    """Cut a unit-space polygon out of an image (alpha -> 0)."""
+    s = img.width
+    mask = Image.new("L", (s, s), 0)
+    ImageDraw.Draw(mask).polygon([(x * s, y * s) for (x, y) in pts], fill=255)
+    px, mp = img.load(), mask.load()
+    x0, y0, x1, y1 = mask.getbbox()
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            if mp[x, y]:
+                px[x, y] = (0, 0, 0, 0)
+
+
 # ---------------------------------------------------------------- palettes
 GOLD = (216, 164, 52, 255)
 GOLD_L = (246, 208, 96, 255)
@@ -274,15 +293,54 @@ def yrax_sphenocorona(c):
 def golden_monolith(c):
     slab = [(0.38, 0.05), (0.60, 0.03), (0.635, 0.30), (0.615, 0.34), (0.65, 0.62),
             (0.625, 0.93), (0.365, 0.95), (0.345, 0.60), (0.375, 0.56), (0.35, 0.28)]
-    c.poly(slab, GOLD, DARK, 0.012)
-    c.poly([(0.38, 0.05), (0.50, 0.04), (0.50, 0.94), (0.365, 0.95), (0.345, 0.60),
-            (0.375, 0.56), (0.35, 0.28)], GOLD_L)
-    c.poly([(0.50, 0.04), (0.60, 0.03), (0.635, 0.30), (0.615, 0.34), (0.65, 0.62),
-            (0.625, 0.93), (0.50, 0.94)], GOLD_D)
-    for y in (0.22, 0.48, 0.74):
-        c.line([(0.40, y), (0.58, y - 0.015)], GOLD_X, 0.009)
-    c.line([(0.44, 0.10), (0.43, 0.86)], GOLD_P, 0.008)
-    c.rect(0.30, 0.945, 0.68, 0.965, GOLD_X)
+    # silhouette in a flat mid gold, then the two faces are shaded
+    # per-pixel: a broad main face lit from the top-left and a
+    # narrower, darker bevelled face on the right
+    c.poly(slab, (216, 180, 80, 255))
+    px = c.img.load()
+    s = c.size
+    split = 0.505 * s
+    for y in range(s):
+        for x in range(s):
+            r, g, b, a = px[x, y]
+            if a != 255 or (r, g, b) != (216, 180, 80):
+                continue
+            v = y / s
+            if x < split:      # main face: bright top-left -> warm base
+                col = _grad((240, 205, 95), (176, 136, 48),
+                            0.55 * v + 0.45 * (x / split))
+            else:              # bevelled right face, darker throughout
+                col = _grad((194, 150, 54), (144, 104, 32),
+                            0.6 * v + 0.4 * ((x - split) / (0.66 * s - split)))
+            if v < 0.09:       # the top face catches the light,
+                # fading down so no hard band edge shows
+                col = _grad(col[:3], (250, 226, 138), 0.6 * (1 - v / 0.09))
+            px[x, y] = col
+    c.poly(slab, None, DARK, 0.012)
+    # one subtle seam across the face (the old full-width bands are gone)
+    c.line([(0.375, 0.50), (0.615, 0.485)], (172, 134, 52, 255), 0.008)
+    # carved glyph lines, faint against the gold
+    glyph = (150, 112, 40, 255)
+    c.line([(0.425, 0.28), (0.475, 0.28), (0.475, 0.36), (0.44, 0.36)], glyph, 0.010)
+    c.line([(0.42, 0.60), (0.48, 0.66), (0.425, 0.72)], glyph, 0.010)
+    c.poly([(0.545, 0.66), (0.575, 0.70), (0.545, 0.74), (0.52, 0.70)], glyph)
+    # carved asymmetric edge notches: dark 1-2px steps biting into
+    # both edges at seeded heights
+    for side, uy in (("l", c.rng.uniform(0.16, 0.36)),
+                     ("r", c.rng.uniform(0.38, 0.58)),
+                     ("l", c.rng.uniform(0.62, 0.84)),
+                     ("r", c.rng.uniform(0.70, 0.90))):
+        y0 = int(uy * s)
+        for dy in (0, 1):
+            y = y0 + dy
+            xs = [x for x in range(s) if px[x, y][3] == 255]
+            if not xs:
+                continue
+            ex = xs[0] if side == "l" else xs[-1]
+            for dx in range(3 - dy):     # deeper at the top row: a step
+                x = ex + dx if side == "l" else ex - dx
+                if 0 <= x < s:
+                    px[x, y] = (120, 90, 32, 255)
 
 
 # ---------------------------------------------------------------- devourers
@@ -376,7 +434,7 @@ def devourer_lab_sec(c):
 
 
 # ---------------------------------------------------------------- cephalopods & sea
-def _octo_arms(c, cx, base_y, spread, count, w0, col, dark):
+def _octo_arms(c, cx, base_y, spread, count, w0, col, dark, suckers=False):
     for i in range(count):
         f = i / (count - 1) if count > 1 else 0.5
         ax = cx + (f - 0.5) * spread
@@ -384,15 +442,28 @@ def _octo_arms(c, cx, base_y, spread, count, w0, col, dark):
         spine = c.curve((cx + (f - 0.5) * spread * 0.4, base_y - 0.06),
                         (ax, base_y + 0.08), (ax + curl, base_y + 0.16 - abs(f - 0.5) * 0.08), 7)
         c.taper(spine, w0, w0 * 0.35, col, dark, 0.008)
+        if suckers:
+            for t in (0.45, 0.65, 0.85):
+                p = spine[int(t * 7)]
+                c.ell(p[0], p[1] + 0.010, 0.015, 0.011, (240, 235, 225, 255))
 
 
 def octupus_stalker(c):
-    _octo_arms(c, 0.5, 0.66, 0.62, 7, 0.075, OCTO, OCTO_D)
+    _octo_arms(c, 0.5, 0.66, 0.62, 7, 0.075, OCTO, OCTO_D, suckers=True)
     c.ell(0.5, 0.38, 0.27, 0.30, OCTO, DARK, 0.012)
-    # camouflage mottling: magenta patches mimicking surroundings
-    for (px, py, pr) in [(0.38, 0.24, 0.075), (0.60, 0.30, 0.09), (0.46, 0.46, 0.07),
-                         (0.66, 0.48, 0.055), (0.33, 0.44, 0.05)]:
-        c.blob(px, py, pr, pr * 0.8, OCTO_P, None, n=7, jit=0.25)
+    # camouflage mottling: high-contrast patches -- it mimics its
+    # surroundings, so the pattern breaks up the whole mantle
+    for (px, py, pr, col) in [(0.36, 0.22, 0.085, (240, 235, 225, 255)),
+                              (0.62, 0.28, 0.10, (200, 170, 160, 255)),
+                              (0.44, 0.45, 0.075, (170, 120, 115, 255)),
+                              (0.65, 0.47, 0.06, (240, 235, 225, 255)),
+                              (0.32, 0.42, 0.055, (200, 170, 160, 255)),
+                              (0.55, 0.15, 0.06, (170, 120, 115, 255)),
+                              (0.70, 0.36, 0.05, OCTO_P),
+                              (0.29, 0.29, 0.045, (170, 120, 115, 255))]:
+        c.blob(px, py, pr, pr * 0.8, col, None, n=7, jit=0.25)
+    # shading under the mantle
+    c.ell(0.5, 0.615, 0.185, 0.05, (200, 170, 160, 255))
     c.ell(0.40, 0.40, 0.030, 0.038, DARK)
     c.ell(0.60, 0.40, 0.030, 0.038, DARK)
     c.ell(0.5, 0.20, 0.09, 0.045, (246, 240, 246, 255))
@@ -417,35 +488,82 @@ def kraken_guard(c):
         for t in (0.45, 0.65, 0.85):
             sx = spine[int(t * 8)][0] + 0.02
             sy = spine[int(t * 8)][1]
-            c.ell(sx, sy, 0.020, 0.016, SUCKER)
+            c.ell(sx, sy, 0.020, 0.016, (238, 190, 170, 255))
     c.ell(0.5, 0.36, 0.31, 0.30, KRAK, DARK, 0.012)
-    for _ in range(9):
-        x, y = c.rng.uniform(0.28, 0.72), c.rng.uniform(0.14, 0.42)
-        c.ell(x, y, 0.020, 0.015, KRAK_D)
-    c.ell(0.5, 0.18, 0.11, 0.05, (240, 156, 140, 255))
-    # fierce eyes under angled brows
+    # mottled light-red shading: darker patches seeded inside the
+    # head, kept off the rim so none spill onto the background
+    for _ in range(16):
+        x, y = c.rng.uniform(0.26, 0.74), c.rng.uniform(0.12, 0.56)
+        if ((x - 0.5) / 0.30) ** 2 + ((y - 0.36) / 0.29) ** 2 > 0.60:
+            continue
+        c.ell(x, y, c.rng.uniform(0.018, 0.044), c.rng.uniform(0.014, 0.032),
+              (156, 74, 62, 255))
+    for _ in range(6):
+        x, y = c.rng.uniform(0.30, 0.62), c.rng.uniform(0.14, 0.40)
+        if ((x - 0.5) / 0.30) ** 2 + ((y - 0.36) / 0.29) ** 2 > 0.60:
+            continue
+        c.ell(x, y, c.rng.uniform(0.016, 0.034), c.rng.uniform(0.012, 0.024),
+              (226, 150, 130, 255))
+    # crown highlight, lit from the top-left
+    c.ell(0.42, 0.20, 0.13, 0.06, (226, 150, 130, 255))
+    c.ell(0.40, 0.185, 0.07, 0.03, (242, 182, 162, 255))
+    # shading under the head: one small soft band tucked inside
+    # the head's lower curve (a wide arc read as a grin, wide flat
+    # bands read as a mouth -- keep it small and high)
+    c.ell(0.5, 0.618, 0.11, 0.026, (166, 86, 74, 255))
+    # fierce eyes under angled brows: small dark ovals with a glint
     c.limb([(0.34, 0.36), (0.44, 0.41)], 0.022, DARK)
     c.limb([(0.66, 0.36), (0.56, 0.41)], 0.022, DARK)
-    c.ell(0.40, 0.45, 0.030, 0.036, DARK)
-    c.ell(0.60, 0.45, 0.030, 0.036, DARK)
+    c.ell(0.40, 0.45, 0.020, 0.027, DARK)
+    c.ell(0.60, 0.45, 0.020, 0.027, DARK)
+    c.ell(0.393, 0.440, 0.007, 0.009, (255, 255, 255, 255))
+    c.ell(0.593, 0.440, 0.007, 0.009, (255, 255, 255, 255))
 
 
 def kraken_queen(c):
     # a great bulk of tentacles breaching; beak rises above the mass
+    shades = [(204, 64, 54, 255), (188, 56, 48, 255),
+              (216, 76, 62, 255), (196, 60, 50, 255)]
     for i in range(7):
         f = i / 6
         bx = 0.14 + f * 0.72
         sway = (f - 0.5) * 0.30
         spine = c.curve((bx, 0.86), (bx + sway * 0.4, 0.55), (bx + sway, 0.30 + abs(f - 0.5) * 0.22), 8)
-        c.taper(spine, 0.105, 0.045, KRAK_Q, DARK, 0.009)
+        c.taper(spine, 0.105, 0.045, shades[i % 4], DARK, 0.009)
+        # a darker shade line down each tentacle's inner side
+        inner = [(x + (0.022 if x < 0.5 else -0.022), y) for (x, y) in spine]
+        c.line(inner, KRAK_QD, 0.012)
         for t in (0.4, 0.6, 0.8):
             p = spine[int(t * 8)]
             c.ell(p[0] - 0.018, p[1], 0.016, 0.013, SUCKER)
     c.ell(0.5, 0.60, 0.20, 0.20, KRAK_Q, DARK, 0.011)
+    # the dome is shaded per-pixel: lit crown -> deep red base,
+    # with darker mottle seeded inside it
+    px = c.img.load()
+    s = c.size
+    for y in range(s):
+        for x in range(s):
+            r, g, b, a = px[x, y]
+            if a != 255:
+                continue
+            ux, uy = x / s, y / s
+            if (r, g, b) == DARK[:3]:
+                continue    # keep the dome's dark outline
+            if ((ux - 0.5) / 0.205) ** 2 + ((uy - 0.60) / 0.205) ** 2 <= 1.0:
+                px[x, y] = _grad((234, 118, 106), (158, 40, 36), (uy - 0.395) / 0.41)
+    for _ in range(11):
+        x, y = c.rng.uniform(0.33, 0.67), c.rng.uniform(0.44, 0.75)
+        if ((x - 0.5) / 0.20) ** 2 + ((y - 0.60) / 0.20) ** 2 > 0.68:
+            continue
+        c.ell(x, y, c.rng.uniform(0.014, 0.030), c.rng.uniform(0.010, 0.022),
+              (148, 36, 34, 255))
     c.blob(0.42, 0.46, 0.08, 0.06, KRAK_QD, None, n=8, jit=0.2)
-    # the beak, open in a shriek
-    c.poly([(0.435, 0.30), (0.565, 0.30), (0.50, 0.46)], (40, 26, 22, 255), DARK, 0.008)
-    c.poly([(0.45, 0.30), (0.55, 0.30), (0.50, 0.20)], (52, 34, 28, 255), DARK, 0.008)
+    # the beak: two curved horns of dark keratin, open in a shriek --
+    # the upper hooks down, the lower juts up to meet it
+    c.poly([(0.44, 0.285), (0.56, 0.285), (0.545, 0.35), (0.50, 0.435),
+            (0.468, 0.365), (0.452, 0.325)], (60, 40, 36, 255), DARK, 0.008)
+    c.line([(0.458, 0.30), (0.478, 0.36)], (116, 84, 66, 255), 0.009)
+    c.poly([(0.462, 0.475), (0.538, 0.475), (0.50, 0.405)], (74, 50, 42, 255), DARK, 0.008)
     for r in (0.13, 0.19):
         c.arc(0.5, 0.26, r, r * 0.8, 200, 340, SUCKER, 0.010)
     # water froth along the base
@@ -453,6 +571,11 @@ def kraken_queen(c):
         x = 0.05 + i * 0.058 + c.rng.uniform(-0.012, 0.012)
         c.ell(x, 0.90 + c.rng.uniform(-0.012, 0.012), c.rng.uniform(0.022, 0.042),
               c.rng.uniform(0.014, 0.026), (244, 248, 250, 255))
+    # pale foam flecks kicked up along the waterline between tentacles
+    for _ in range(14):
+        x = c.rng.uniform(0.06, 0.94)
+        c.ell(x, c.rng.uniform(0.83, 0.90), c.rng.uniform(0.006, 0.013),
+              c.rng.uniform(0.005, 0.010), (244, 248, 250, 255))
     c.rect(0.02, 0.925, 0.98, 0.945, (210, 232, 240, 255))
 
 
@@ -460,24 +583,47 @@ def ocean_zhark(c):
     body = [(0.06, 0.48), (0.16, 0.36), (0.38, 0.28), (0.62, 0.27), (0.80, 0.33),
             (0.90, 0.24), (0.86, 0.44), (0.95, 0.60), (0.88, 0.66), (0.64, 0.66),
             (0.38, 0.68), (0.16, 0.62), (0.07, 0.55)]
-    c.poly(body, (204, 184, 202, 255), DARK, 0.012)
-    belly = [(0.10, 0.55), (0.20, 0.63), (0.42, 0.675), (0.66, 0.655), (0.84, 0.63),
-             (0.80, 0.50), (0.60, 0.55), (0.34, 0.56), (0.16, 0.53)]
-    c.poly(belly, (240, 238, 240, 255))
-    c.poly([(0.44, 0.28), (0.56, 0.10), (0.62, 0.28)], (204, 184, 202, 255), DARK, 0.010)
-    c.poly([(0.52, 0.62), (0.62, 0.80), (0.68, 0.62)], (190, 168, 188, 255), DARK, 0.010)
+    # silhouette in a flat mid tone, then countershading per-pixel:
+    # slate back -> soft boundary -> white belly
+    c.poly(body, (176, 172, 180, 255))
+    px = c.img.load()
+    s = c.size
+    for y in range(s):
+        for x in range(s):
+            r, g, b, a = px[x, y]
+            if a != 255 or (r, g, b) != (176, 172, 180):
+                continue
+            t = (y / s - 0.27) / 0.41        # the body spans ~0.27..0.68
+            if t < 0.42:
+                col = _grad((118, 122, 128), (172, 168, 178), t / 0.42)
+            else:
+                col = _grad((172, 168, 178), (243, 241, 243), (t - 0.42) / 0.58)
+            px[x, y] = col
+    c.poly(body, None, DARK, 0.012)
+    # dorsal fin, slate-shaded, with a torn notch bitten out of it
+    c.poly([(0.44, 0.28), (0.56, 0.10), (0.62, 0.28)], (118, 122, 128, 255), DARK, 0.010)
+    c.line([(0.47, 0.265), (0.565, 0.125)], (148, 152, 158, 255), 0.012)
+    _erase_poly(c.img, [(0.578, 0.155), (0.608, 0.245), (0.545, 0.225)])
+    c.poly([(0.52, 0.62), (0.62, 0.80), (0.68, 0.62)], (150, 146, 156, 255), DARK, 0.010)
+    c.line([(0.545, 0.64), (0.615, 0.775)], (104, 102, 110, 255), 0.010)
+    # three dark gill slits
     for gx in (0.30, 0.345, 0.39):
-        c.arc(gx, 0.47, 0.030, 0.075, 300, 120, (120, 100, 118, 255), 0.012)
-    # dead milky eye and jagged undead grin
-    c.ell(0.155, 0.44, 0.024, 0.024, (236, 240, 236, 255), DARK, 0.008)
+        c.arc(gx, 0.47, 0.030, 0.075, 300, 120, (70, 66, 74, 255), 0.013)
+    # dead eye: pale and clouded, dark pupil, no glint
+    c.ell(0.155, 0.44, 0.024, 0.024, (228, 232, 228, 255))
+    c.ell(0.160, 0.445, 0.011, 0.011, (38, 36, 42, 255))
     mouth = [(0.065, 0.545), (0.14, 0.575), (0.22, 0.565), (0.28, 0.585)]
     c.line(mouth, (90, 40, 44, 255), 0.014)
     for i, (tx, ty) in enumerate([(0.10, 0.565), (0.16, 0.585), (0.22, 0.575)]):
         c.poly([(tx, ty), (tx + 0.022, ty), (tx + 0.011, ty + 0.028)], BONE)
-    # rot wounds on the flank
+    # rot wounds on the flank, recessed: pale torn rim, dark red
+    # core, deeper centre -- not flat red stickers
     for (wx, wy) in [(0.55, 0.42), (0.68, 0.50)]:
-        c.blob(wx, wy, 0.045, 0.028, (168, 58, 58, 255), None, n=7, jit=0.3)
-        c.blob(wx, wy, 0.022, 0.013, (120, 36, 40, 255), None, n=7, jit=0.3)
+        c.blob(wx, wy, 0.052, 0.032, (210, 190, 180, 255), None, n=7, jit=0.3)
+        c.blob(wx, wy, 0.036, 0.020, (120, 30, 28, 255), None, n=7, jit=0.3)
+        c.blob(wx - 0.008, wy - 0.004, 0.016, 0.009, (86, 20, 20, 255), None, n=6, jit=0.3)
+        for (fx, fy) in [(wx - 0.055, wy + 0.01), (wx + 0.045, wy - 0.02), (wx + 0.01, wy + 0.032)]:
+            c.ell(fx, fy, 0.008, 0.005, (210, 190, 180, 255))
 
 
 # ---------------------------------------------------------------- snails
@@ -578,36 +724,59 @@ def beetle_solar_starving(c):
 
 
 # ---------------------------------------------------------------- biollante
-def _biollante(c, tall, buds):
-    stalk = (86, 150, 74, 255)
+def _biollante(c, tall, buds, purple=False):
     stalk_d = (58, 110, 50, 255)
     leaf = (64, 128, 58, 255)
+    leaf_d = (44, 92, 40, 255)
     top_y = 0.30 if tall else 0.52
     base_y = 0.90
     w0 = 0.055 if tall else 0.075
     spine = c.curve((0.5, base_y), (0.47, (top_y + base_y) / 2), (0.5, top_y), 7)
-    c.taper(spine, w0 * 2, w0 * 1.1, stalk, stalk_d, 0.010)
-    # broad leaves at the base
-    for (lx, ly, sgn) in [(0.30, 0.82, -1), (0.70, 0.82, 1), (0.38, 0.88, -1), (0.62, 0.88, 1)]:
+    # cylindrical stalk shading in three bands: shaded right side,
+    # mid body, light left face (light from the top-left)
+    c.taper(spine, w0 * 2, w0 * 1.1, (84, 158, 66, 255), stalk_d, 0.010)
+    c.taper([(x + w0 * 0.34, y) for (x, y) in spine], w0 * 0.62, w0 * 0.36,
+            (60, 130, 55, 255), None)
+    c.taper([(x - w0 * 0.36, y) for (x, y) in spine], w0 * 0.7, w0 * 0.4,
+            (110, 190, 90, 255), None)
+    # broad leaves at the base (the sprout's are heavier), each with
+    # a darker centre vein running base -> tip
+    leaves = [(0.30, 0.82, -1), (0.70, 0.82, 1), (0.38, 0.88, -1), (0.62, 0.88, 1)]
+    if tall:
+        leaves += [(0.20, 0.86, -1), (0.80, 0.86, 1)]
+    for (lx, ly, sgn) in leaves:
         leaf_pts = [(0.5, ly + 0.03), (lx + sgn * 0.10, ly - 0.06), (lx - sgn * 0.06, ly + 0.015),
                     (lx + sgn * 0.05, ly + 0.06)]
         c.poly(leaf_pts, leaf, stalk_d, 0.010)
-    bud_cols = [(216, 90, 180, 255), (168, 84, 204, 255), (226, 120, 200, 255)]
-    for i in range(buds):
-        a = -0.9 + i * (1.8 / max(1, buds - 1)) if buds > 1 else 0
-        bx = 0.5 + math.sin(a) * 0.075
-        by = top_y - 0.03 - abs(math.cos(a)) * 0.015 + (0.01 if abs(a) > 0.6 else -0.015)
-        r = 0.036 if tall else 0.028
-        c.ell(bx, by, r, r * 1.2, bud_cols[i % 3], stalk_d, 0.009)
-        c.ell(bx - r * 0.3, by - r * 0.35, r * 0.3, r * 0.3, (246, 190, 235, 255))
+        c.line([(0.5, ly + 0.025), (lx + sgn * 0.065, ly - 0.032)], leaf_d, 0.009)
+    if purple:
+        # the sprout's def-named purple flower buds: shaded lower
+        # right, a small highlight at the top-left
+        for i in range(buds):
+            a = -0.9 + i * (1.8 / max(1, buds - 1)) if buds > 1 else 0
+            bx = 0.5 + math.sin(a) * 0.075
+            by = top_y - 0.03 - abs(math.cos(a)) * 0.015 + (0.01 if abs(a) > 0.6 else -0.015)
+            r = 0.034
+            c.ell(bx, by, r, r * 1.2, (150, 90, 180, 255), stalk_d, 0.009)
+            c.ell(bx + r * 0.34, by + r * 0.32, r * 0.52, r * 0.58, (110, 60, 140, 255))
+            c.ell(bx - r * 0.3, by - r * 0.35, r * 0.28, r * 0.28, (198, 152, 222, 255))
+    else:
+        bud_cols = [(216, 90, 180, 255), (168, 84, 204, 255), (226, 120, 200, 255)]
+        for i in range(buds):
+            a = -0.9 + i * (1.8 / max(1, buds - 1)) if buds > 1 else 0
+            bx = 0.5 + math.sin(a) * 0.075
+            by = top_y - 0.03 - abs(math.cos(a)) * 0.015 + (0.01 if abs(a) > 0.6 else -0.015)
+            r = 0.028
+            c.ell(bx, by, r, r * 1.2, bud_cols[i % 3], stalk_d, 0.009)
+            c.ell(bx - r * 0.3, by - r * 0.35, r * 0.3, r * 0.3, (246, 190, 235, 255))
 
 
 def biollante_sprig(c):
-    _biollante(c, False, 3)
+    _biollante(c, False, 2)
 
 
 def biollante_sprout(c):
-    _biollante(c, True, 5)
+    _biollante(c, True, 4, purple=True)
 
 
 # ---------------------------------------------------------------- linelanders
@@ -842,23 +1011,29 @@ def inner_cabins_horror(c):
 
 def black_ratkin(c):
     fur = (50, 50, 57, 255)
-    fur_l = (84, 84, 92, 255)
-    # long rough tail, segmented
+    # long rough tail, segmented, shaded pink-gray: a lighter run
+    # along its top, a darker run beneath, three segment bands
     tail = c.curve((0.72, 0.66), (0.90, 0.60), (0.94, 0.38), 9)
     c.taper(tail, 0.035, 0.012, (148, 108, 108, 255), None)
+    c.line([(x, y - 0.011) for (x, y) in tail], (178, 140, 140, 255), 0.009)
+    c.line([(x, y + 0.011) for (x, y) in tail], (116, 84, 84, 255), 0.009)
     for t in (0.3, 0.55, 0.8):
         p = tail[int(t * 9)]
         c.ell(p[0], p[1], 0.020, 0.012, (120, 86, 86, 255))
     c.ell(0.46, 0.64, 0.27, 0.135, fur, DARK, 0.013)
-    c.ell(0.40, 0.585, 0.17, 0.06, fur_l)
+    # fur sheen along the back, lit from the top-left: a muted
+    # highlight kept low and narrow -- the fur stays sheer black
+    c.ell(0.44, 0.582, 0.15, 0.040, (64, 60, 70, 255))
+    c.ell(0.40, 0.560, 0.09, 0.018, (84, 80, 92, 255))
     # head and snout
     c.poly([(0.24, 0.56), (0.10, 0.63), (0.13, 0.70), (0.27, 0.71)], fur, DARK, 0.011)
     c.ell(0.115, 0.665, 0.016, 0.013, (196, 130, 130, 255))
-    c.ell(0.235, 0.585, 0.020, 0.020, (240, 240, 240, 255))
-    c.ell(0.238, 0.588, 0.010, 0.010, DARK)
+    # dark eye with a single glint
+    c.ell(0.235, 0.585, 0.024, 0.024, (14, 12, 16, 255))
+    c.ell(0.228, 0.577, 0.009, 0.009, (255, 255, 255, 255))
     for (ex, ey) in [(0.27, 0.52), (0.33, 0.535)]:
         c.ell(ex, ey, 0.030, 0.034, fur, DARK, 0.009)
-        c.ell(ex, ey, 0.016, 0.019, (150, 110, 112, 255))
+        c.ell(ex, ey, 0.016, 0.019, (150, 100, 100, 255))
     for wy in (0.635, 0.66, 0.685):
         c.line([(0.115, wy), (0.03, wy - 0.012)], (200, 200, 200, 255), 0.007)
     for fx in (0.30, 0.58):
@@ -893,20 +1068,27 @@ def mutant_camouflaged(c):
     for pts in legs:
         c.limb(list(pts), 0.034, skin)
         fx, fy = pts[-1]
-        for f in (-0.028, 0.0, 0.028):
-            c.poly([(fx, fy), (fx + f * 1.6, fy + 0.012), (fx + f * 0.8, fy + 0.045)], BONE)
+        # talons: one long forward spike and one side spike per foot
+        c.poly([(fx - 0.010, fy + 0.002), (fx + 0.055, fy + 0.014), (fx, fy + 0.030)], BONE)
+        c.poly([(fx - 0.016, fy), (fx - 0.034, fy + 0.036), (fx + 0.006, fy + 0.020)], BONE)
     # lean body in camouflage patches
     c.poly([(0.24, 0.36), (0.52, 0.28), (0.78, 0.34), (0.80, 0.50), (0.52, 0.58), (0.28, 0.54)],
            fur_b, DARK, 0.011)
     c.poly([(0.24, 0.36), (0.44, 0.30), (0.46, 0.50), (0.28, 0.54)], fur_a)
     c.poly([(0.60, 0.30), (0.78, 0.34), (0.80, 0.50), (0.62, 0.54)], fur_c)
     c.poly([(0.46, 0.38), (0.60, 0.36), (0.62, 0.50), (0.48, 0.52)], fur_a)
-    # neck and head, mouth held open by knife-sized fangs
+    # a spine ridge shading line along the back, with short ticks
+    c.line([(0.27, 0.345), (0.50, 0.278), (0.76, 0.328)], (72, 82, 68, 255), 0.016)
+    for (rx, ry) in [(0.36, 0.312), (0.48, 0.285), (0.60, 0.292), (0.70, 0.308)]:
+        c.line([(rx, ry), (rx + 0.012, ry - 0.024)], (72, 82, 68, 255), 0.012)
+    # neck and head; the mouth is held perpetually open by a set of
+    # knife-sharp teeth: a dark wedge with white tooth spikes
     c.poly([(0.76, 0.36), (0.90, 0.30), (0.95, 0.40), (0.82, 0.50), (0.74, 0.46)], skin, DARK, 0.010)
-    c.poly([(0.86, 0.415), (0.945, 0.405), (0.90, 0.475), (0.845, 0.465)], (60, 26, 26, 255))
-    for i, tx in enumerate((0.865, 0.895, 0.925)):
-        c.poly([(tx, 0.412), (tx + 0.014, 0.412), (tx + 0.007, 0.455)], BONE)
-        c.poly([(tx, 0.472), (tx + 0.014, 0.472), (tx + 0.007, 0.435)], BONE)
+    c.poly([(0.845, 0.395), (0.955, 0.385), (0.92, 0.49), (0.835, 0.475)], (52, 22, 22, 255))
+    for tx in (0.862, 0.892, 0.922):       # upper fangs hang down
+        c.poly([(tx, 0.398), (tx + 0.020, 0.398), (tx + 0.010, 0.442)], (245, 245, 240, 255))
+    for tx in (0.878, 0.908):              # lower teeth jut up
+        c.poly([(tx, 0.472), (tx + 0.020, 0.472), (tx + 0.010, 0.432)], (245, 245, 240, 255))
     c.ell(0.815, 0.365, 0.015, 0.015, DARK)
     c.limb([(0.26, 0.40), (0.14, 0.34), (0.06, 0.38)], 0.020, fur_c)
 
@@ -1018,6 +1200,313 @@ def whisper_fungus(c):
         c.ell(x, y, 0.010, 0.010, (246, 230, 170, 255))
 
 
+# ---------------------------------------------------------------- derive
+# DERIVATION (2026-12-01, Joey's direction: "reference existing
+# sprites and alter them") -- five List B sprites are no longer drawn
+# from scratch: each is a shipped UltiCa sprite, altered only as its
+# def states (the two secubots plain -- UltiCa ships the exact TALON
+# UGV and its flag-decal Liberty Edition; an olive tint for the CROWS
+# turret, whose def colour field is green; sickly gray mold + spore
+# mist for the fungal wasp queen; and the melded task force as a
+# collage of the zombie cop / soldier / zombie sprites, mirroring
+# derive_zomborg_devourer in draw_finisher_undead.py). Canvas = the
+# base sprite's native canvas. Deterministic: all randomness seeds
+# from the variant id via rng_for.
+ULTICA = os.path.normpath(os.path.join(
+    BASE, "..", "..", "fork-src", "tilesets", "gfx", "UltimateCataclysm"))
+
+
+def rng_for(name):
+    return random.Random(zlib.crc32(name.encode()))
+
+
+# variant -> (base sprite file under UltiCa, treatment)
+DERIVE = {
+    "mon_secubot_balthazar": ("pngs_large_64x64/monsters/ugvs/mon_secubot.png", "plain"),
+    "mon_secubot_america_refurbished": ("pngs_large_64x64/monsters/ugvs/mon_secubot_america/mon_secubot_america.png", "plain"),
+    "mon_turret_rifle_balthazar": ("pngs_large_64x64/monsters/turrets/mon_turret_rifle.png", "olive"),
+    "mon_wasp_queen_fungus": ("pngs_large_64x64/monsters/mon_wasp_queen/mon_wasp_queen.png", "mold"),
+    "mon_devourer_lab_sec": ("", "collage"),
+}
+
+DIR_BY_SIZE = {(32, 32): "pngs_normal_32x32", (64, 64): "pngs_large_64x64",
+               (96, 96): "pngs_giant_96x96", (32, 48): "pngs_human_body_plus_32x48",
+               (64, 96): "pngs_huge_64x96"}
+BG_BY_SIZE = {(32, 32): "shadow_32x32_normal", (64, 64): "shadow_64x64_normal",
+              (96, 96): "", (32, 48): "shadow_32x48_normal",
+              (64, 96): "shadow_64x96_large"}
+CREDITS_DERIVED = ("Derived from the base monster's UltiCa sprite (UltiCa "
+                   "tileset, CC BY-SA 3.0) by draw_finisher_cosmic.py for "
+                   "the CDDA Voxel coverage audit (2026-12-01). License: "
+                   "CC BY-SA 3.0, as the tileset.\n")
+CREDITS_DERIVED_MULTI = ("Collage derived from shipped UltiCa sprites -- "
+                         "mon_zombie_cop (body, helmet, limbs), "
+                         "mon_zombie_soldier_1 (body, rifle arm) and "
+                         "mon_zombie_2 (the pitch-black centre figure) "
+                         "(UltiCa tileset, CC BY-SA 3.0) -- fused per its "
+                         "def by draw_finisher_cosmic.py for the CDDA "
+                         "Voxel coverage audit (2026-12-01). License: "
+                         "CC BY-SA 3.0, as the tileset.\n")
+MULTI_DERIVED = {"mon_devourer_lab_sec"}
+
+# the 27 List B ids of this batch: kept sprites' tile entries carry
+# the size-matched shadow template instead of the historical bg:""
+BATCH = {
+    "mon_biollante_sprig", "mon_biollante_sprout", "mon_black_ratkin",
+    "mon_blob_sewer", "mon_devourer_lab_sec", "mon_golden_monolith",
+    "mon_kraken_guard", "mon_kraken_queen", "mon_mutant_camouflaged",
+    "mon_ocean_zhark", "mon_octupus_stalker", "mon_octupus_stalker_spawn",
+    "mon_secubot_america_refurbished", "mon_secubot_balthazar",
+    "mon_snail_giant", "mon_snail_river", "mon_snail_small",
+    "mon_turret_rifle_balthazar", "mon_wasp_queen_fungus",
+    "mon_whisper_fungus", "mon_yrax_apeirogon", "mon_yrax_delta",
+    "mon_yrax_quadraphract", "mon_yrax_quadraphract_leg",
+    "mon_yrax_sphenocorona", "mon_yrax_triakis", "mon_yrax_trifacet",
+}
+
+
+def _olive(img):
+    """Blend every opaque pixel 22% toward olive drab (104,112,72);
+    the shading ratios of the metal survive the tint."""
+    px = img.load()
+    t = (104, 112, 72)
+    for yy in range(img.height):
+        for xx in range(img.width):
+            r, g, b, a = px[xx, yy]
+            if a != 255:
+                continue
+            px[xx, yy] = (int(r + (t[0] - r) * 0.22),
+                          int(g + (t[1] - g) * 0.22),
+                          int(b + (t[2] - b) * 0.22), a)
+    return img
+
+
+MOLD = [(122, 124, 112), (98, 100, 90), (148, 148, 134)]
+
+
+def _mold(img, rng):
+    """Sickly gray mold consuming the wasp queen: seeded 2-3px blob
+    clusters over ~35% of the body (thorax/abdomen heaviest, head
+    less, dark legs/stinger mostly bare), sparser spotting on the
+    translucent wings (alpha kept), and a spore mist drifting from
+    the mandibles. The base faces right: head ~x44..55, mouth ~y43,
+    so the mist lands on transparent cells in front of/below it."""
+    px = img.load()
+    W, H = img.size
+    body = [(x, y) for y in range(H) for x in range(W) if px[x, y][3] == 255]
+    wings = [(x, y) for y in range(H) for x in range(W) if 0 < px[x, y][3] < 255]
+    bodyset = set(body)
+
+    def weight(x, y):
+        r, g, b, _a = px[x, y]
+        w = 0.45 if x >= 44 else 1.0       # head less than thorax/abdomen
+        if r + g + b < 210:                # legs / stinger / dark outline
+            w *= 0.25
+        return w
+
+    weights = [weight(x, y) for (x, y) in body]
+    target = int(0.35 * len(body))
+    covered = set()
+    tries = 0
+    # grow organic patches: most cluster centres sprout right beside
+    # existing mold (tight radius, so colonies consolidate into
+    # patches instead of speckle), the rest land fresh (weighted to
+    # thorax/abdomen)
+    while len(covered) < target and tries < target * 40:
+        tries += 1
+        if covered and rng.random() < 0.72:
+            cx, cy = rng.choice(sorted(covered))
+            centre = (cx + rng.randint(-1, 1), cy + rng.randint(-1, 1))
+            if centre not in bodyset or centre in covered:
+                continue
+        else:
+            centre = rng.choices(body, weights)[0]
+            if centre in covered:
+                continue
+        col = rng.choice(MOLD)
+        blob = [centre]
+        for _ in range(rng.randint(2, 3)):
+            nb = (centre[0] + rng.randint(-1, 1), centre[1] + rng.randint(-1, 1))
+            if nb in bodyset:
+                blob.append(nb)
+        for (x, y) in blob:
+            px[x, y] = (col[0], col[1], col[2], 255)
+            covered.add((x, y))
+    if len(covered) < target:  # pragma: no cover - safety fill
+        rest = [p for p in body if p not in covered]
+        rng.shuffle(rest)
+        for (x, y) in rest[:target - len(covered)]:
+            col = rng.choice(MOLD)
+            px[x, y] = (col[0], col[1], col[2], 255)
+            covered.add((x, y))
+    # wings: mold at a 30% rate, translucency kept
+    for (x, y) in wings:
+        if rng.random() < 0.30:
+            col = rng.choice(MOLD)
+            r, g, b, a = px[x, y]
+            px[x, y] = (col[0], col[1], col[2], a)
+    # spore mist at the mandibles, on transparent cells only
+    placed, tries = 0, 0
+    while placed < 14 and tries < 400:
+        tries += 1
+        x, y = rng.randint(45, 61), rng.randint(43, 53)
+        if px[x, y][3] == 0:
+            px[x, y] = (210, 208, 190, rng.randint(150, 190))
+            placed += 1
+    return img
+
+
+# ---------------------------------------------------------------- collage
+# mon_devourer_lab_sec is a COLLAGE derivation (mirroring
+# derive_zomborg_devourer in draw_finisher_undead.py): shipped
+# UltiCa bodies fused together, altered only as the def states.
+def _darken(img, f):
+    px = img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a:
+                px[x, y] = (int(r * f), int(g * f), int(b * f), a)
+    return img
+
+
+def _shear(img, rng, amp=2, top=0):
+    """Seeded horizontal row shear: below `top`, rows drift sideways
+    by a clamped random walk, warping the figure out of true --
+    fused limbs should not hang straight."""
+    out = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    drift = 0.0
+    for y in range(img.height):
+        if y > top:
+            drift = max(-amp, min(amp, drift + rng.uniform(-0.7, 0.7)))
+        row = img.crop((0, y, img.width, y + 1))
+        out.paste(row, (int(round(drift)), y), row)
+    return out
+
+
+def _graft(canvas, crop, x0, y0, angle=0, seam=(30, 22, 20, 255)):
+    """Paste a cropped graft onto the canvas with a 1 px dark seam
+    outline around its silhouette, so the fusion reads (mirrors
+    draw_finisher_undead._graft)."""
+    if angle:
+        crop = crop.rotate(angle, resample=Image.NEAREST, expand=True)
+    cp = crop.load()
+    sil = {(x, y) for y in range(crop.height) for x in range(crop.width)
+           if cp[x, y][3] >= 128}
+    for (x, y) in sil:
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                nx, ny = x + dx, y + dy
+                if (nx, ny) not in sil \
+                        and 0 <= x0 + nx < canvas.width \
+                        and 0 <= y0 + ny < canvas.height:
+                    canvas.putpixel((x0 + nx, y0 + ny), seam)
+    canvas.alpha_composite(crop, (x0, y0))
+
+
+def derive_lab_sec():
+    """Melded task force: a tangle of security personnel fused with
+    their gear and with each other. The source bodies are scaled
+    1.5x (NEAREST) so the fused mass fills its 96px tile. The
+    zombie soldier forms the lower mass (darkened, sheared out of
+    true); the zombie cop interpenetrates it from the left; a rifle
+    arm and a leg jut out at wrong angles; a helmet and dark gear
+    are fused into the mass; flesh bridges the seams. At the centre
+    stands the def's signature: a pitch-black figure, limbs
+    mirroring the mass, with one of the cop's limbs lying across
+    its lower body."""
+    rng = rng_for("mon_devourer_lab_sec")
+    hb = "pngs_human_body_plus_32x48/monsters/"
+    cop = Image.open(os.path.join(
+        ULTICA, hb + "mon_zombie_variants/mon_zombie_cop.png")).convert("RGBA")
+    soldier = Image.open(os.path.join(
+        ULTICA, hb + "mon_zombie_soldier_variants/mon_zombie_soldier_1.png")).convert("RGBA")
+    zombie = Image.open(os.path.join(
+        ULTICA, hb + "mon_zombie_variants/mon_zombie_2.png")).convert("RGBA")
+    cop = cop.resize((48, 72), Image.NEAREST)
+    soldier = soldier.resize((48, 72), Image.NEAREST)
+    canvas = Image.new("RGBA", (96, 96), (0, 0, 0, 0))
+    # lower body: the soldier, darkened 15%, warped by row shear
+    soldier_w = _shear(_darken(soldier.copy(), 0.85), rng, amp=3, top=27)
+    canvas.alpha_composite(soldier_w, (40, 4))
+    # upper body: the cop, warped the other way, pasted over the
+    # soldier so the two interpenetrate at the centre
+    cop_w = _shear(cop.copy(), rng, amp=3, top=30)
+    # seam shading: soldier pixels bordering the cop's silhouette
+    # are darkened, so the overlap reads as fusion, not layering
+    mp = cop_w.load()
+    px = canvas.load()
+    for y in range(96):
+        for x in range(96):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            lx, ly = x - 8, y - 12
+            if 0 <= lx < 48 and 0 <= ly < 72 and mp[lx, ly][3] >= 128:
+                continue    # under the cop: covered anyway
+            near = any(0 <= lx + dx < 48 and 0 <= ly + dy < 72
+                       and mp[lx + dx, ly + dy][3] >= 128
+                       for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+            if near:
+                px[x, y] = (int(r * 0.6), int(g * 0.6), int(b * 0.6), a)
+    canvas.alpha_composite(cop_w, (8, 12))
+    d = ImageDraw.Draw(canvas)
+    # flesh bridging the seams where the bodies fuse: clusters of
+    # small patches along the cop/soldier overlap and over gear,
+    # never one clean geometric blob
+    for (x0, y0, x1, y1, col) in [(38, 50, 50, 59, FLESH), (44, 56, 58, 64, FLESH_P),
+                                  (30, 54, 42, 61, FLESH_D), (22, 42, 36, 50, FLESH_L),
+                                  (28, 47, 39, 54, FLESH), (64, 38, 77, 47, FLESH),
+                                  (58, 66, 72, 74, FLESH_P), (68, 44, 79, 51, FLESH_D)]:
+        d.ellipse([x0, y0, x1, y1], fill=col)
+    # gear fused into the mass: a helmet from the cop's own head,
+    # worn on the mass's left shoulder, clear of the centre figure;
+    # two dark equipment plates, a radio box with knobs and antenna
+    _graft(canvas, cop.crop((10, 9, 30, 30)), 26, 18, angle=-12)
+    d.rectangle([22, 64, 38, 78], fill=(34, 38, 48, 255), outline=(16, 16, 20, 255))
+    d.rectangle([25, 67, 35, 71], fill=(52, 58, 70, 255))
+    d.rectangle([64, 60, 76, 71], fill=(26, 28, 34, 255), outline=(14, 14, 16, 255))
+    for kx in (67, 72):
+        d.ellipse([kx, 63, kx + 3, 66], fill=(96, 100, 108, 255))
+    d.line([75, 60, 81, 48], fill=(20, 20, 24, 255), width=1)
+    # limbs jutting out of the mass at wrong angles: the soldier's
+    # rifle arm on the right, one of the cop's legs at the bottom
+    _graft(canvas, soldier.crop((25, 24, 46, 54)), 60, 44, angle=40)
+    _graft(canvas, cop.crop((12, 42, 31, 66)), 6, 56, angle=-35)
+    # the pitch-black figure at the centre: zombie_2's silhouette
+    # filled flat black, standing in front of the mass with its
+    # limbs mirroring it
+    sil = Image.new("RGBA", zombie.size, (0, 0, 0, 0))
+    zp, sp = zombie.load(), sil.load()
+    for y in range(zombie.height):
+        for x in range(zombie.width):
+            if zp[x, y][3] >= 128:
+                sp[x, y] = (8, 8, 10, 255)
+    sil = sil.resize((34, 50), Image.NEAREST)
+    # the figure sits right of centre, mostly against the khaki
+    # soldier, and its seam is a touch lighter than the graft
+    # default so the black shape separates from the cop's navy
+    _graft(canvas, sil, 36, 26, seam=(58, 46, 38, 255))
+    # one of the cop's limbs lies across the figure's lower body,
+    # tying it into the mass instead of leaving it pasted on top
+    _graft(canvas, cop.crop((6, 30, 18, 57)), 35, 52, angle=65)
+    return canvas
+
+
+def derive(mid):
+    rel, treat = DERIVE[mid]
+    if treat == "collage":
+        return derive_lab_sec()
+    img = Image.open(os.path.join(ULTICA, rel)).convert("RGBA")
+    if treat == "plain":
+        return img
+    if treat == "olive":
+        return _olive(img)
+    if treat == "mold":
+        return _mold(img, rng_for(mid))
+    raise ValueError(treat)
+
+
 # ---------------------------------------------------------------- table
 # (id, sheet, resolved volume L, renderer) -- volumes resolved through
 # copy-from chains in fork-src/cdda/data/json/monsters/*.json.
@@ -1073,6 +1562,28 @@ def main():
     assert len(SPRITES) == 42, len(SPRITES)
     rendered = {}
     for mid, size, _vol, fn in SPRITES:
+        if mid in DERIVE:
+            img = derive(mid)
+            sheet = DIR_BY_SIZE[(img.width, img.height)]
+            # remove any stale copy of this sprite in another size dir
+            for other in set(DIR_BY_SIZE.values()):
+                stale = os.path.join(BASE, other, "monsters", mid)
+                if other != sheet and os.path.isdir(stale):
+                    import shutil; shutil.rmtree(stale)
+            folder = os.path.join(BASE, sheet, "monsters", mid)
+            os.makedirs(folder, exist_ok=True)
+            png_path = os.path.join(folder, mid + ".png")
+            img.save(png_path)
+            with open(os.path.join(folder, mid + ".json"), "w") as f:
+                json.dump([{"id": mid, "fg": mid,
+                            "bg": BG_BY_SIZE[(img.width, img.height)]}], f, indent=2)
+                f.write("\n")
+            with open(os.path.join(folder, "credits.txt"), "w") as f:
+                f.write(CREDITS_DERIVED_MULTI if mid in MULTI_DERIVED
+                        else CREDITS_DERIVED)
+            rendered[mid] = img
+            print("wrote", os.path.relpath(png_path, BASE), img.size, "(derived)")
+            continue
         ctx = Ctx(size, mid)
         fn(ctx)
         alphas = set(ctx.img.getchannel("A").getdata())
@@ -1081,8 +1592,9 @@ def main():
         os.makedirs(folder, exist_ok=True)
         png_path = os.path.join(folder, mid + ".png")
         ctx.img.save(png_path)
+        bg = BG_BY_SIZE[(size, size)] if mid in BATCH else ""
         with open(os.path.join(folder, mid + ".json"), "w") as f:
-            json.dump([{"id": mid, "fg": mid, "bg": ""}], f, indent=2)
+            json.dump([{"id": mid, "fg": mid, "bg": bg}], f, indent=2)
             f.write("\n")
         with open(os.path.join(folder, "credits.txt"), "w") as f:
             f.write(CREDITS)

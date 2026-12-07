@@ -1,2 +1,1 @@
-Drawn from the monster's in-game description for the CDDA Voxel
-coverage audit (2026-11-15). License: CC BY-SA 3.0, as the tileset.
+Collage derived from shipped UltiCa sprites -- mon_zombie_cop (body, helmet, limbs), mon_zombie_soldier_1 (body, rifle arm) and mon_zombie_2 (the pitch-black centre figure) (UltiCa tileset, CC BY-SA 3.0) -- fused per its def by draw_finisher_cosmic.py for the CDDA Voxel coverage audit (2026-12-01). License: CC BY-SA 3.0, as the tileset.

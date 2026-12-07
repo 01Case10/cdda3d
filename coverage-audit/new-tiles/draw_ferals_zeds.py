@@ -48,6 +48,27 @@ never semi-transparent body pixels. Dark outline, flat fills + one
 highlight pass -- UltiCa monster style. Output is UltiCa decomposed
 layout (png + tile-entry json per folder). This script only ever
 creates/overwrites its own 40 folders.
+
+DERIVATION (2026-12-01, Joey's standing rule: derive where possible):
+nine of the feral/ocular sprites are no longer drawn from scratch --
+each is a shipped UltiCa sprite (zombie cop / marine / soldier /
+zombie_2) with only the alteration its def states applied: living
+skin for the ferals (they are alive), blood, uniform recolour,
+prison stripes, fungal overgrowth, and the def's weapon drawn at the
+source's hand. Canvas = the base sprite's native 32x48. Alpha is
+preserved from the source everywhere; all randomness seeds from the
+variant id via rng_for, so re-runs are byte-identical.
+
+The twelve zombie frogs/toads also derive, from the overlay's OWN
+signed-off reptile-batch sprites (same tree, drawn by
+draw_reptiles.py): each loads its base frog (foul megafrog / bigfrog
+/ giganfrog, strange / odd giganfrog, foul toad, gray treefrog) and
+applies only its def's alteration -- zombify, desiccate, bandages,
+shadow aura, electric arcs, smoke, acid, bloat, the bone death mask,
+bursting warts, pale empty eyes. The bases are front-facing: the
+head is the TOP of the sprite (eye bumps at the top corners, mouth
+line below them). Toad/treefrog bases upscale 2x NEAREST to the
+64 tier; the husk keeps its base's native 32.
 """
 from PIL import Image, ImageDraw
 import json, math, os, random, zlib
@@ -977,6 +998,859 @@ def soldier(size, mid):
                   fill=(22, 21, 22, 255), outline=OUTLINE)
     return ctx.img
 
+# =====================================================================
+# DERIVATION -- load the base monster's shipped UltiCa sprite and
+# apply only the alteration the variant's def states. Mirrors the
+# DERIVE machinery of draw_fungus_zombies.py.
+# =====================================================================
+import glob as _glob
+ULTICA = os.path.normpath(os.path.join(
+    BASE, "..", "..", "fork-src", "tilesets", "gfx", "UltimateCataclysm"))
+_HB = "pngs_human_body_plus_32x48/monsters/"
+SRC_COP = _HB + "mon_zombie_variants/mon_zombie_cop.png"
+SRC_MARINE = _HB + "mon_zombie_soldier_variants/mon_zombie_marine.png"
+SRC_SOLDIER = _HB + "mon_zombie_soldier_variants/mon_zombie_soldier_1.png"
+SRC_ZOMBIE2 = _HB + "mon_zombie_variants/mon_zombie_2.png"
+
+# variant -> base sprite file under UltiCa
+DERIVE = {
+    "mon_feral_cop_fungal_infected": SRC_COP,
+    "mon_feral_marine_bayonet": SRC_MARINE,
+    "mon_feral_officer": SRC_SOLDIER,
+    "mon_feral_prisoner": SRC_ZOMBIE2,
+    "mon_feral_sailor_axe": SRC_MARINE,
+    "mon_feral_sailor_lug_wrench": SRC_MARINE,
+    "mon_feral_sailor_mop": SRC_MARINE,
+    "mon_feral_sailor_wrench": SRC_MARINE,
+    "mon_zombie_ocular": SRC_ZOMBIE2,
+}
+
+def _bbox(img):
+    return img.getchannel("A").point(lambda a: 255 if a >= 128 else 0).getbbox()
+
+def _sat_val(r, g, b):
+    mx, mn = max(r, g, b), min(r, g, b)
+    sat = 0 if mx == 0 else (mx - mn) * 255 // mx
+    return sat, mx
+
+def _skin_interp(lum):
+    """Living-skin palette by luminance: dark -> mid -> light."""
+    dark, mid, light = (146, 102, 74), (205, 164, 128), (238, 205, 170)
+    t = lum / 255.0
+    if t < 0.5:
+        a, b, f = dark, mid, t * 2
+    else:
+        a, b, f = mid, light, (t - 0.5) * 2
+    return tuple(int(a[i] + (b[i] - a[i]) * f) for i in range(3))
+
+def living_skin(img):
+    """Ferals are ALIVE: remap zombie skin to living skin tones.
+
+    A pixel counts as skin when it is desaturated gray-green -- the
+    shipped zombies' skin (sat < 90, value 60..230, green the max
+    channel and strictly above blue). The green-max test is what
+    keeps the khaki/olive uniforms (red-dominant, hue ~45) and the
+    cop's neutral-gray visor (g == b) from being remapped; very dark
+    or saturated pixels (eyes, helmet, visor glass) are untouched.
+    Luminance is preserved via the skin palette interpolation,
+    blended 65% toward the living tone. Alpha preserved."""
+    px = img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            sat, val = _sat_val(r, g, b)
+            if sat >= 90 or not (60 <= val <= 230):
+                continue
+            if not (g >= r - 10 and g >= b - 10 and g >= r and g > b):
+                continue
+            lum = int(0.299 * r + 0.587 * g + 0.114 * b)
+            tint = _skin_interp(lum)
+            px[x, y] = (int(r + (tint[0] - r) * 0.65),
+                        int(g + (tint[1] - g) * 0.65),
+                        int(b + (tint[2] - b) * 0.65), a)
+    return img
+
+def _region_pixels(img, y_lo, y_hi, alpha_min=128):
+    px = img.load()
+    return [(x, y) for y in range(max(0, y_lo), min(img.height, y_hi))
+            for x in range(img.width) if px[x, y][3] >= alpha_min]
+
+def _flecks(img, rng, n, region, palette):
+    """Seeded 1-2 px flecks of `palette` colours on opaque pixels."""
+    if not region:
+        return img
+    px = img.load()
+    for _ in range(n):
+        x, y = region[rng.randrange(len(region))]
+        col = palette[rng.randrange(len(palette))]
+        px[x, y] = (col[0], col[1], col[2], px[x, y][3])
+        if rng.random() < 0.5:  # grow to 2 px
+            dx, dy = rng.choice(((1, 0), (0, 1)))
+            nx, ny = x + dx, y + dy
+            if 0 <= nx < img.width and 0 <= ny < img.height and px[nx, ny][3] >= 128:
+                px[nx, ny] = (col[0], col[1], col[2], px[nx, ny][3])
+    return img
+
+BLOOD = [(122, 24, 20), (96, 16, 14), (140, 40, 30)]
+BLOOD_BROWN = [(110, 44, 30), (88, 32, 22), (122, 24, 20)]
+
+def blood(img, rng, n, face=0, palette=BLOOD):
+    """Dark-red flecks on torso/legs; `face` of them land on the head."""
+    x0, y0, x1, y1 = _bbox(img)
+    head_bot = y0 + int(0.30 * (y1 - y0))
+    torso = _region_pixels(img, head_bot, y1)
+    img = _flecks(img, rng, n, torso, palette)
+    if face:
+        head = _region_pixels(img, y0, head_bot)
+        img = _flecks(img, rng, face, head, palette)
+    return img
+
+def _hand(img, row_lo, row_hi):
+    """Rightmost opaque pixel in rows row_lo..row_hi (the extended hand)."""
+    px = img.load()
+    best = None
+    for y in range(row_lo, row_hi + 1):
+        for x in range(img.width):
+            if px[x, y][3] >= 128 and (best is None or x > best[0]):
+                best = (x, y)
+    return best
+
+def _prop_line(img, pts, col, width=2, under=(38, 36, 34, 255)):
+    d = ImageDraw.Draw(img)
+    d.line(pts, fill=under, width=width + 1)
+    d.line(pts, fill=col, width=width)
+    return img
+
+# --- individual treatments -------------------------------------------
+def _cop_fungal(img, rng):
+    """Fungal overgrowth on the armor: gray-green bulbs clustered on
+    torso/shoulders + a few spore motes just off the shoulders."""
+    x0, y0, x1, y1 = _bbox(img)
+    region = _region_pixels(img, y0 + int(0.20 * (y1 - y0)),
+                            y0 + int(0.62 * (y1 - y0)))
+    d = ImageDraw.Draw(img)
+    palette = [(96, 104, 76), (110, 116, 88), (84, 94, 66)]
+    # patches, not a carpet: 4 cluster centres on the armor, 2-3
+    # small bulbs each (~10 blobs, ~30% of the torso) so the armor
+    # still reads underneath the overgrowth
+    for _ in range(4):
+        cx, cy = region[rng.randrange(len(region))]
+        for _ in range(rng.choice((2, 3))):
+            x = min(31, max(0, cx + rng.choice((-2, -1, 0, 1, 2))))
+            y = min(47, max(0, cy + rng.choice((-1, 0, 1))))
+            col = palette[rng.randrange(len(palette))]
+            d.ellipse([x - 1, y - 1, x + 1, y + 1], fill=col + (255,))
+            d.point((x, y - 1), fill=(140, 144, 110, 255))
+    px = img.load()
+    placed, tries = 0, 0
+    while placed < 5 and tries < 60:
+        tries += 1
+        side = rng.choice((x0 - 1, x0 - 2, x1, x1 + 1))
+        y = rng.randrange(y0, y0 + int(0.34 * (y1 - y0)))
+        if 0 <= side < img.width and px[side, y][3] < 128:
+            px[side, y] = (228, 230, 216, 190)
+            placed += 1
+    return img
+
+def _marine_rifle(img, rng):
+    """Rifle with bayonet at the extended hand. The hand sits at the
+    canvas's right edge, so the rifle is drawn at low ready: stock at
+    the hand, barrel angled steeply right-down, bayonet triangle at
+    the muzzle pointing down -- a shallow right-down line would clip
+    to a 3 px stub and read as nothing."""
+    hx, hy = _hand(img, 16, 24)
+    d = ImageDraw.Draw(img)
+    # stock back over the forearm, then barrel right-down
+    d.line([(hx - 6, hy - 2), (hx, hy)], fill=(74, 58, 44, 255), width=3)
+    d.line([(hx, hy), (hx + 2, hy + 7)], fill=(40, 40, 44, 255), width=2)
+    # bayonet: pale steel triangle beyond the muzzle, pointing down
+    d.polygon([(hx + 1, hy + 7), (hx + 3, hy + 7), (hx + 2, hy + 11)],
+              fill=(150, 152, 158, 255))
+    return img
+
+def _officer_navy(img, rng):
+    """Uniform recolour to navy (luminance preserved); blood flecks."""
+    x0, y0, x1, y1 = _bbox(img)
+    head_bot = y0 + int(0.30 * (y1 - y0))
+    px = img.load()
+    dark, mid, light = (26, 32, 54), (44, 56, 92), (74, 90, 128)
+    for y in range(head_bot, img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            sat, val = _sat_val(r, g, b)
+            if sat < 130 and r > b + 15 and g > b:
+                lum = int(0.299 * r + 0.587 * g + 0.114 * b)
+                t = lum / 255.0
+                if t < 0.5:
+                    c0, c1, f = dark, mid, t * 2
+                else:
+                    c0, c1, f = mid, light, (t - 0.5) * 2
+                px[x, y] = tuple(int(c0[i] + (c1[i] - c0[i]) * f)
+                                 for i in range(3)) + (a,)
+    return blood(img, rng, 6)
+
+def _prisoner(img, rng):
+    """Prison stripes over the torso + heavy blood + shiv glint."""
+    x0, y0, x1, y1 = _bbox(img)
+    h = y1 - y0
+    top = y0 + int(0.26 * h)
+    bot = y0 + int(0.75 * h)
+    px = img.load()
+    for y in range(top, bot):
+        if (y - top) % 4 >= 2:
+            continue
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            px[x, y] = (int(r + (196 - r) * 0.55), int(g + (192 - g) * 0.55),
+                        int(b + (184 - b) * 0.55), a)
+    img = blood(img, rng, 16)
+    hx, hy = _hand(img, int(0.35 * img.height), int(0.55 * img.height))
+    d = ImageDraw.Draw(img)
+    for dx, dy in ((1, -1), (1, 0), (2, 0)):
+        if hx + dx < img.width:
+            d.point((hx + dx, hy + dy), fill=(200, 204, 210, 255))
+    return img
+
+def _sailor_axe(img, rng):
+    img = blood(img, rng, 26, palette=BLOOD_BROWN)
+    hx, hy = _hand(img, 16, 24)
+    img = _prop_line(img, [(hx, hy), (hx - 7, hy + 7)], (104, 74, 48, 255), width=2)
+    d = ImageDraw.Draw(img)
+    # fire-axe head at the hand: red body, pale steel blade at the edge
+    d.polygon([(hx - 3, hy - 5), (hx + 2, hy - 3), (hx + 2, hy + 1), (hx - 2, hy + 1)],
+              fill=(140, 60, 50, 255))
+    d.polygon([(hx + 1, hy - 3), (hx + 2, hy - 3), (hx + 2, hy + 1), (hx + 1, hy + 1)],
+              fill=(170, 172, 178, 255))
+    return img
+
+def _sailor_lug(img, rng):
+    x0, y0, x1, y1 = _bbox(img)
+    torso = _region_pixels(img, y0 + int(0.30 * (y1 - y0)), y1)
+    img = _flecks(img, rng, 18, torso, [(30, 28, 26), (44, 40, 36)])
+    hx, hy = _hand(img, 16, 24)
+    d = ImageDraw.Draw(img)
+    # four-way lug wrench: fat 5x5 cross, dark rim then gray core
+    for dx in (-1, 0, 1):
+        for dy in (-2, -1, 0, 1, 2):
+            d.point((hx + dx, hy + dy), fill=(40, 40, 44, 255))
+            d.point((hx + dy, hy + dx), fill=(40, 40, 44, 255))
+    for dx, dy in ((0, -2), (0, -1), (0, 0), (0, 1), (0, 2),
+                   (-2, 0), (-1, 0), (1, 0), (2, 0)):
+        d.point((hx + dx, hy + dy), fill=(128, 130, 136, 255))
+    return img
+
+def _sailor_mop(img, rng):
+    img = blood(img, rng, 4)
+    hx, hy = _hand(img, 16, 24)
+    img = _prop_line(img, [(hx - 1, hy), (hx + 2, hy + 17)], (150, 124, 90, 255), width=2)
+    d = ImageDraw.Draw(img)
+    for off in (-2, -1, 0, 1, 2):  # mop head: pale strands hanging down
+        x_end = hx + 2 + off
+        if 0 <= x_end < img.width:
+            d.line([(hx + 2 + off // 2, hy + 17), (x_end, hy + 21)],
+                   fill=(206, 198, 178, 255), width=1)
+    return img
+
+def _sailor_wrench(img, rng):
+    x0, y0, x1, y1 = _bbox(img)
+    torso = _region_pixels(img, y0 + int(0.30 * (y1 - y0)), y1)
+    img = _flecks(img, rng, 12, torso, [(88, 76, 64), (104, 92, 76), (70, 62, 52)])
+    hx, hy = _hand(img, 16, 24)
+    # massive wrench held along the arm: from the hand back over the
+    # forearm (forward would clip off-canvas), open jaw at the far end
+    img = _prop_line(img, [(hx, hy), (hx - 8, hy + 2)], (130, 132, 138, 255), width=2)
+    d = ImageDraw.Draw(img)
+    jx, jy = hx - 8, hy + 2
+    d.point((jx - 1, jy - 1), fill=(130, 132, 138, 255))
+    d.point((jx - 1, jy + 1), fill=(130, 132, 138, 255))
+    d.point((jx - 1, jy), fill=(40, 40, 44, 255))  # the jaw notch
+    return img
+
+def _ocular_eyes(img, rng):
+    """Pack ~11 eyes across the head: white + pupil, 1/3 bloodshot."""
+    x0, y0, x1, y1 = _bbox(img)
+    band_bot = y0 + int(0.26 * (y1 - y0))
+    px = img.load()
+    cand = [(x, y) for y in range(y0, band_bot - 1)
+            for x in range(x0, x1 - 2) if px[x, y][3] >= 128]
+    rng.shuffle(cand)
+    d = ImageDraw.Draw(img)
+    placed = []
+    for (x, y) in cand:
+        if len(placed) >= 11:
+            break
+        if any(abs(x - ex) < 3 and abs(y - ey) < 3 for ex, ey in placed):
+            continue
+        w, h = (3, 2) if len(placed) < 3 else (2, 2)
+        if x + w > x1 or y + h > band_bot:
+            w, h = 2, 2
+        d.rectangle([x, y, x + w - 1, y + h - 1], fill=(232, 230, 224, 255))
+        d.point((x + w // 2, y + h // 2), fill=(24, 20, 28, 255))
+        if rng.random() < 1.0 / 3:  # bloodshot rim pixel
+            d.point((x, y), fill=(168, 60, 54, 255))
+        placed.append((x, y))
+    return img
+
+def derive(mid):
+    img = Image.open(os.path.join(ULTICA, DERIVE[mid])).convert("RGBA")
+    rng = rng_for(mid)
+    if mid == "mon_feral_cop_fungal_infected":
+        img = living_skin(img)
+        return _cop_fungal(img, rng)
+    if mid == "mon_feral_marine_bayonet":
+        img = living_skin(img)
+        img = blood(img, rng, 14, face=4)
+        return _marine_rifle(img, rng)
+    if mid == "mon_feral_officer":
+        img = living_skin(img)
+        return _officer_navy(img, rng)
+    if mid == "mon_feral_prisoner":
+        img = living_skin(img)
+        return _prisoner(img, rng)
+    if mid == "mon_feral_sailor_axe":
+        img = living_skin(img)
+        return _sailor_axe(img, rng)
+    if mid == "mon_feral_sailor_lug_wrench":
+        img = living_skin(img)
+        return _sailor_lug(img, rng)
+    if mid == "mon_feral_sailor_mop":
+        img = living_skin(img)
+        return _sailor_mop(img, rng)
+    if mid == "mon_feral_sailor_wrench":
+        img = living_skin(img)
+        return _sailor_wrench(img, rng)
+    if mid == "mon_zombie_ocular":
+        return _ocular_eyes(img, rng)  # a zombie: NO living_skin
+    raise ValueError(mid)
+
+# --- frog/toad derivations -------------------------------------------
+# Bases are the overlay's own reptile-batch sprites in this same
+# tree; they are loaded into memory NOW, before any job writes, so
+# no derivation ever reads a half-written tree (the bases are not
+# targets of this script, but the load-at-start pattern is kept).
+FROG_DERIVE = {
+    "mon_frog_dad": "mon_foul_megafrog",
+    "mon_frog_husk": "mon_foul_bigfrog",
+    "mon_frog_mummy": "mon_foul_giganfrog",
+    "mon_frog_shadow": "mon_strange_giganfrog",
+    "mon_frog_shocker": "mon_odd_giganfrog",
+    "mon_frog_smoker_hulk": "mon_foul_megafrog",
+    "mon_gastro_bufo": "mon_foul_toad",
+    "mon_toad_bloat": "mon_foul_toad",
+    "mon_toad_bone": "mon_foul_toad",
+    "mon_toad_wart": "mon_foul_toad",
+    "mon_toad_zombie": "mon_foul_toad",
+    "mon_zombtreefrog": "mon_gray_frog",
+}
+# 32px bases that upscale 2x NEAREST to the 64 tier (the husk's base
+# stays at its native 32)
+FROG_UPSCALE = {"mon_gastro_bufo", "mon_toad_bloat", "mon_toad_bone",
+                "mon_toad_wart", "mon_toad_zombie", "mon_zombtreefrog"}
+
+def _load_overlay_sprite(mid):
+    hits = sorted(_glob.glob(os.path.join(
+        BASE, "pngs_*", "monsters", mid, mid + ".png")))
+    assert len(hits) == 1, (mid, hits)
+    return Image.open(hits[0]).convert("RGBA")
+
+FROG_BASES = {b: _load_overlay_sprite(b)
+              for b in sorted(set(FROG_DERIVE.values()))}
+
+CREDITS_DERIVED_FROG = ("Derived from the overlay's own {base} sprite "
+                        "(drawn from its description for the CDDA Voxel "
+                        "coverage audit, reptile batch) with the "
+                        "alteration its def states applied by "
+                        "draw_ferals_zeds.py (2026-12-01). License: "
+                        "CC BY-SA 3.0, as the tileset.\n")
+
+def _lum(r, g, b):
+    return 0.299 * r + 0.587 * g + 0.114 * b
+
+def _mix(c, target, f):
+    return tuple(int(c[i] + (target[i] - c[i]) * f) for i in range(3))
+
+def _clusters(cells):
+    """Group (x, y) cells into 8-connected clusters (sorted lists)."""
+    cells = set(cells)
+    out = []
+    while cells:
+        seed = cells.pop()
+        comp = [seed]
+        stack = [seed]
+        while stack:
+            x, y = stack.pop()
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    n = (x + dx, y + dy)
+                    if n in cells:
+                        cells.discard(n)
+                        comp.append(n)
+                        stack.append(n)
+        out.append(sorted(comp))
+    return out
+
+def _eye_clusters(img, max_sum=70):
+    """The eyes of these front-facing bases are the near-black blobs
+    (24,18,10)/(12,10,6) in the head third; returns their clusters."""
+    px = img.load()
+    x0, y0, x1, y1 = _bbox(img)
+    head_bot = y0 + (y1 - y0) // 3
+    cells = [(x, y) for y in range(y0, head_bot) for x in range(x0, x1)
+             if px[x, y][3] >= 128 and sum(px[x, y][:3]) < max_sum]
+    return [c for c in _clusters(cells) if len(c) >= 3]
+
+def _zombify(img, rng, blend=0.45, flecks=10):
+    """Desaturate toward dull gray-green: each pixel blended toward
+    its own luminance tinted (0.92, 1.0, 0.88). Then ~10 seeded dark
+    wound flecks, and bright/saturated eye spots in the head third
+    (amber eyes, white eye rings) clouded pale."""
+    px = img.load()
+    x0, y0, x1, y1 = _bbox(img)
+    head_bot = y0 + (y1 - y0) // 3
+    eye_cells = []
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            lum = _lum(r, g, b)
+            tint = (lum * 0.92, lum, lum * 0.88)
+            px[x, y] = (int(r + (tint[0] - r) * blend),
+                        int(g + (tint[1] - g) * blend),
+                        int(b + (tint[2] - b) * blend), a)
+            if y < head_bot:
+                sat, val = _sat_val(r, g, b)
+                if sat > 110 or val > 205:
+                    eye_cells.append((x, y))
+    region = _region_pixels(img, y0, y1)
+    img = _flecks(img, rng, flecks, region, [(58, 52, 44), (74, 44, 40)])
+    for comp in _clusters(eye_cells):
+        if 2 <= len(comp) <= 40:
+            for (x, y) in comp:
+                r, g, b, a = px[x, y]
+                px[x, y] = _mix((r, g, b), (196, 200, 178), 0.6) + (a,)
+    return img
+
+def _crack_lines(img, rng, n, col=(88, 72, 52)):
+    """Short 2-3 px dark crack lines over opaque pixels."""
+    px = img.load()
+    region = _region_pixels(img, 0, img.height)
+    if not region:
+        return img
+    for _ in range(n):
+        x, y = region[rng.randrange(len(region))]
+        dx, dy = rng.choice(((1, 0), (0, 1), (1, 1), (-1, 1)))
+        for k in range(rng.choice((2, 3))):
+            nx, ny = x + dx * k, y + dy * k
+            if (0 <= nx < img.width and 0 <= ny < img.height
+                    and px[nx, ny][3] >= 128):
+                px[nx, ny] = col + (px[nx, ny][3],)
+    return img
+
+def _desiccate(img, rng, strength, cracks=0, patchy=False):
+    """Desaturate 30%, then blend toward dry tan (176,152,116) by
+    strength. Patchy (smoker hulk, dried unevenly): full strength on
+    a seeded 60% of body pixels, 0.15 on the rest."""
+    px = img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            lum = _lum(r, g, b)
+            c = _mix((r, g, b), (lum, lum, lum), 0.30)
+            s = strength
+            if patchy:
+                s = strength if rng.random() < 0.6 else 0.15
+            px[x, y] = _mix(c, (176, 152, 116), s) + (a,)
+    if cracks:
+        img = _crack_lines(img, rng, cracks)
+    return img
+
+def _bandages(img):
+    """Three pale wrap bands (206,196,168) with a darker lower edge
+    (150,138,112) across the body at 35/55/75% of its height, 3 px
+    tall, slightly diagonal, only over opaque pixels."""
+    px = img.load()
+    x0, y0, x1, y1 = _bbox(img)
+    h = y1 - y0
+    cx = (x0 + x1) / 2.0
+    slope = 2.0 / max(1, x1 - x0)
+    for frac in (0.35, 0.55, 0.75):
+        ybase = y0 + frac * h
+        for y in range(img.height):
+            for x in range(img.width):
+                if px[x, y][3] < 128:
+                    continue
+                dd = y - (ybase + slope * (x - cx))
+                if -1.5 <= dd <= 1.5:
+                    col = (150, 138, 112) if dd > 0.5 else (206, 196, 168)
+                    px[x, y] = col + (px[x, y][3],)
+    return img
+
+def _drips(img, rng, starts, palette):
+    """Vertical drip trails from (x, y, len) starts, over body
+    pixels only (a trail stops where the body ends)."""
+    px = img.load()
+    for (x, y, ln) in starts:
+        col = palette[rng.randrange(len(palette))]
+        for k in range(ln):
+            ny = y + k
+            if ny >= img.height or px[x, ny][3] < 128:
+                break
+            px[x, ny] = col + (px[x, ny][3],)
+    return img
+
+def _mouth_starts(img, rng, n, len_lo, len_hi):
+    """Seeded drip starts on the mouth line: the dark-line pixels in
+    the band below the eyes of a front-facing base."""
+    px = img.load()
+    x0, y0, x1, y1 = _bbox(img)
+    eyes = _eye_clusters(img)
+    if not eyes:
+        return []
+    ecy = (sum(y for c in eyes for (_, y) in c)
+           / sum(len(c) for c in eyes))
+    cand = [(x, y) for y in range(int(ecy) + 12, int(ecy) + 26)
+            for x in range(x0, x1)
+            if y < img.height and px[x, y][3] >= 128
+            and sum(px[x, y][:3]) < 170]
+    rng.shuffle(cand)
+    starts, used_x = [], []
+    for (x, y) in cand:
+        if len(starts) >= n:
+            break
+        if any(abs(x - ux) < 4 for ux in used_x):
+            continue
+        used_x.append(x)
+        starts.append((x, y, rng.randint(len_lo, len_hi)))
+    return starts
+
+def _notch_beads(img, rng, n, col):
+    """Droplet beads on the transparent cells in the notch between
+    the feet, under the body's centre -- where drips off the chin
+    land. (The bases are front-facing: below the mouth is body, so
+    the beads sit where the drips leave it.)"""
+    px = img.load()
+    x0, y0, x1, y1 = _bbox(img)
+    cx = (x0 + x1) // 2
+    cand = [(x, y) for y in range(max(y0, y1 - 10), min(img.height, y1 + 2))
+            for x in range(max(0, cx - 7), min(img.width, cx + 7))
+            if px[x, y][3] < 128]
+    cand.sort(key=lambda p: (-p[1], abs(p[0] - cx)))
+    placed = []
+    for (x, y) in cand:
+        if len(placed) >= n:
+            break
+        if any(abs(x - bx) < 3 and abs(y - by) < 2 for bx, by in placed):
+            continue
+        px[x, y] = col + (255,)
+        placed.append((x, y))
+    return img
+
+def _frog_dad(img, rng):
+    """Colossal zombie bullfrog: full zombify + slight darkening."""
+    img = _zombify(img, rng)
+    px = img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a >= 128:
+                px[x, y] = (int(r * 0.92), int(g * 0.92), int(b * 0.92), a)
+    return img
+
+def _shadow_form(img, rng):
+    """Wreathed in darkness: darken hard (x0.34, shifted toward
+    (52,62,54)); a semi-transparent shadow pool (alpha 125) pooled
+    under and around the body, extending ~30% beyond its width so a
+    dark halo rings the form; ~14 wispy semi pixels (alpha 90)
+    rising at the top edge."""
+    px = img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            c = (r * 0.34, g * 0.34, b * 0.34)
+            px[x, y] = tuple(int(c[i] + ((52, 62, 54)[i] - c[i]) * 0.35)
+                             for i in range(3)) + (a,)
+    x0, y0, x1, y1 = _bbox(img)
+    cx = (x0 + x1) / 2.0
+    half = (x1 - x0) / 2.0 * 1.30
+    out = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(out)
+    d.ellipse([cx - half, y1 - 14, cx + half, min(img.height, y1 + 4)],
+              fill=(10, 12, 10, 125))
+    out.alpha_composite(img)
+    px = out.load()
+    cand = [(x, y) for y in range(max(0, y0 - 4), y0 + 1)
+            for x in range(x0, x1) if px[x, y][3] < 128]
+    rng.shuffle(cand)
+    for (x, y) in cand[:14]:
+        px[x, y] = (10, 12, 10, 90)
+    return out
+
+def _shocker(img, rng):
+    """Blend toward cyan (150,220,228) 35%, shading kept; ~14 opaque
+    white-cyan arc pixels in 2-3 px zigzags on and just above the
+    skin, concentrated near the head/mouth (top) end."""
+    px = img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            px[x, y] = _mix((r, g, b), (150, 220, 228), 0.35) + (a,)
+    x0, y0, x1, y1 = _bbox(img)
+    head = [(x, y) for y in range(y0, y0 + (y1 - y0) // 2)
+            for x in range(x0, x1) if px[x, y][3] >= 128]
+    cols = [(225, 252, 255), (160, 235, 245)]
+    drawn, tries = 0, 0
+    while drawn < 14 and tries < 40 and head:
+        tries += 1
+        x, y = head[rng.randrange(len(head))]
+        col = cols[rng.randrange(len(cols))]
+        dx = rng.choice((1, -1))
+        for k in range(3):
+            nx, ny = x + dx * k, y + (k % 2)
+            if 0 <= nx < img.width and 0 <= ny < img.height and drawn < 14:
+                px[nx, ny] = col + (255,)
+                drawn += 1
+    return img
+
+def _smoker_hulk(img, rng):
+    """Dried out unevenly (patchy desiccate 0.35); a thin smoke haze
+    blended over the top body rows; ~120 semi-transparent smoke
+    pixels (alpha 110-140) in plumes above/behind the body."""
+    img = _desiccate(img, rng, 0.35, patchy=True)
+    px = img.load()
+    x0, y0, x1, y1 = _bbox(img)
+    for y in range(y0, min(img.height, y0 + 5)):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a >= 128:
+                px[x, y] = _mix((r, g, b), (150, 148, 140), 0.55) + (a,)
+    cand = [(x, y) for y in range(max(0, y0 - 6), y0 + int(0.45 * (y1 - y0)))
+            for x in range(max(0, x0 - 5), min(img.width, x1 + 5))
+            if px[x, y][3] < 128]
+    top_cand = [c for c in cand if c[1] < y0 + 6]
+    rng.shuffle(top_cand)
+    seeds = top_cand[:6]
+    plume = [c for c in cand
+             if any((c[0] - sx) ** 2 + (c[1] - sy) ** 2 <= 20
+                    for sx, sy in seeds)]
+    rng.shuffle(plume)
+    for (x, y) in plume[:120]:
+        px[x, y] = (150, 148, 140, rng.choice((110, 120, 130, 140)))
+    return img
+
+def _gastro(img, rng):
+    """Massive toad leaking acid: light zombify (30% blend); five
+    yellow-green drip trails from the back running down the skin;
+    three acid beads dripped below the mouth end."""
+    img = _zombify(img, rng, blend=0.30)
+    px = img.load()
+    x0, y0, x1, y1 = _bbox(img)
+    region = [(x, y) for y in range(y0, y0 + int(0.4 * (y1 - y0)))
+              for x in range(x0, x1) if px[x, y][3] >= 128]
+    rng.shuffle(region)
+    starts = []
+    for (x, y) in region:
+        if len(starts) >= 5:
+            break
+        if any(abs(x - sx) < 5 for (sx, _, _) in starts):
+            continue
+        starts.append((x, y, rng.randint(3, 6)))
+    img = _drips(img, rng, starts, [(168, 196, 64), (140, 172, 52)])
+    img = _notch_beads(img, rng, 3, (168, 196, 64))
+    return img
+
+def _bloat(img, rng):
+    """Immense inflated form: scale the body 1.12x about its
+    centroid if it has room; the foul toad already touches the
+    canvas edges, so instead its belly/lower half is lightened
+    toward pale swollen (188,186,150). Then yellow-brown sludge
+    dribbling from the mouth + two beads below."""
+    x0, y0, x1, y1 = _bbox(img)
+    touches = x0 <= 0 or y0 <= 0 or x1 >= img.width or y1 >= img.height
+    if not touches:
+        body = img.crop((x0, y0, x1, y1))
+        nw, nh = int((x1 - x0) * 1.12), int((y1 - y0) * 1.12)
+        body = body.resize((nw, nh), Image.NEAREST)
+        out = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+        out.alpha_composite(body, (int(cx - nw / 2), int(cy - nh / 2)))
+        img = out
+    else:
+        px = img.load()
+        mid = (y0 + y1) / 2.0
+        for y in range(img.height):
+            for x in range(img.width):
+                r, g, b, a = px[x, y]
+                if a >= 128 and y > mid:
+                    px[x, y] = _mix((r, g, b), (188, 186, 150), 0.30) + (a,)
+    starts = _mouth_starts(img, rng, 3, 4, 5)
+    img = _drips(img, rng, starts, [(150, 128, 62), (128, 108, 52)])
+    img = _notch_beads(img, rng, 2, (150, 128, 62))
+    return img
+
+def _bone_mask(img, rng):
+    """Death mask: the face and head encased in ossified tissue.
+    The base faces front, so the plate covers the face region (an
+    ellipse spanning both eyes and the mouth at the top-centre of
+    the body), painted in bone shades by luminance at 88% so a hint
+    of the form shows. One dark socket per eye (two: front-facing)
+    with a pale dead-eye dot; the mouth line darkened under the
+    plate; three downward bone triangles jag the plate's lower rim
+    into a beak; warts on the back stiffened into osteoderms."""
+    px = img.load()
+    x0, y0, x1, y1 = _bbox(img)
+    w, h = x1 - x0, y1 - y0
+    cx = (x0 + x1) / 2.0
+    eyes = _eye_clusters(img)
+    ecy = (sum(y for c in eyes for (_, y) in c)
+           / sum(len(c) for c in eyes)) if eyes else y0 + h * 0.2
+    mouth = [(x, y) for y in range(int(ecy) + 8, int(ecy) + 26)
+             for x in range(x0, x1)
+             if y < img.height and px[x, y][3] >= 128
+             and sum(px[x, y][:3]) < 130]
+    fcy = y0 + h * 0.30
+    rx, ry = w * 0.30, h * 0.27
+    bone_lo, bone_hi = (172, 164, 146), (224, 218, 200)
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            if ((x - cx) / rx) ** 2 + ((y - fcy) / ry) ** 2 <= 1.0:
+                t = _lum(r, g, b) / 255.0
+                bone = tuple(int(bone_lo[i] + (bone_hi[i] - bone_lo[i]) * t)
+                             for i in range(3))
+                px[x, y] = _mix((r, g, b), bone, 0.88) + (a,)
+    for (x, y) in mouth:
+        if px[x, y][3] >= 128:
+            px[x, y] = (56, 48, 40, px[x, y][3])
+    d = ImageDraw.Draw(img)
+    for comp in eyes:
+        exi = int(round(sum(x for (x, _) in comp) / len(comp)))
+        eyi = int(round(sum(y for (_, y) in comp) / len(comp)))
+        d.rectangle([exi - 1, eyi - 1, exi + 1, eyi + 1],
+                    fill=(30, 26, 22, 255))
+        d.point((exi, eyi), fill=(200, 204, 190, 255))
+    by = int(fcy + ry) - 2
+    for bx in (int(cx) - 6, int(cx), int(cx) + 6):
+        d.polygon([(bx - 2, by), (bx + 2, by), (bx, by + 4)],
+                  fill=(172, 164, 146, 255))
+    region = [(x, y) for y in range(y0, y0 + h // 2)
+              for x in range(x0, x1)
+              if px[x, y][3] >= 128
+              and ((x - cx) / rx) ** 2 + ((y - fcy) / ry) ** 2 > 1.2]
+    rng.shuffle(region)
+    placed = []
+    for (x, y) in region:
+        if len(placed) >= 5:
+            break
+        if any(abs(x - qx) < 5 and abs(y - qy) < 5 for qx, qy in placed):
+            continue
+        px[x, y] = (224, 218, 200, px[x, y][3])
+        if x + 1 < img.width and px[x + 1, y][3] >= 128:
+            px[x + 1, y] = (172, 164, 146, px[x + 1, y][3])
+        placed.append((x, y))
+    return img
+
+def _wart(img, rng):
+    """Warts fit to burst: nine seeded clusters on the back (upper
+    half) -- base colour lightened 25%, a yellow sludge head
+    (196,172,84) on the largest dot of each; sludge flows from the
+    mouth and from the rear (bottom edge) too."""
+    px = img.load()
+    x0, y0, x1, y1 = _bbox(img)
+    region = [(x, y) for y in range(y0, y0 + (y1 - y0) // 2)
+              for x in range(x0, x1) if px[x, y][3] >= 128]
+    rng.shuffle(region)
+    placed = []
+    for (x, y) in region:
+        if len(placed) >= 9:
+            break
+        if any(abs(x - qx) < 5 and abs(y - qy) < 4 for qx, qy in placed):
+            continue
+        cells = [(x, y)]
+        for dx, dy in ((1, 0), (0, 1), (-1, 0), (0, -1), (1, 1)):
+            nx, ny = x + dx, y + dy
+            if (0 <= nx < img.width and 0 <= ny < img.height
+                    and px[nx, ny][3] >= 128 and rng.random() < 0.7):
+                cells.append((nx, ny))
+        for (nx, ny) in cells:
+            r, g, b, a = px[nx, ny]
+            px[nx, ny] = tuple(int(c + (255 - c) * 0.25)
+                               for c in (r, g, b)) + (a,)
+        px[x, y] = (196, 172, 84, px[x, y][3])
+        placed.append((x, y))
+    starts = _mouth_starts(img, rng, 2, 3, 4)
+    img = _drips(img, rng, starts, [(150, 128, 62)])
+    rear = [(x, y) for y in range(y1 - 6, y1) for x in range(x0, x1)
+            if px[x, y][3] >= 128]
+    rng.shuffle(rear)
+    img = _drips(img, rng, [(x, y, 3) for (x, y) in rear[:2]],
+                 [(150, 128, 62)])
+    return img
+
+def _treefrog(img, rng):
+    """Light zombify, then the pale empty eyes: each eye cluster
+    repainted (216,220,204) with its dark pupil kept at the centre
+    -- they still swivel in their sockets."""
+    img = _zombify(img, rng, blend=0.30)
+    px = img.load()
+    for comp in _eye_clusters(img):
+        for (x, y) in comp:
+            px[x, y] = (216, 220, 204, px[x, y][3])
+        ex = int(round(sum(x for (x, _) in comp) / len(comp)))
+        ey = int(round(sum(y for (_, y) in comp) / len(comp)))
+        for dx in (0, 1):
+            for dy in (0, 1):
+                nx, ny = ex + dx, ey + dy
+                if (0 <= nx < img.width and 0 <= ny < img.height
+                        and px[nx, ny][3] >= 128):
+                    px[nx, ny] = (38, 36, 32, px[nx, ny][3])
+    return img
+
+def derive_frog(mid):
+    img = FROG_BASES[FROG_DERIVE[mid]].copy()
+    if mid in FROG_UPSCALE and img.width == 32:
+        img = img.resize((64, 64), Image.NEAREST)
+    rng = rng_for(mid)
+    if mid == "mon_frog_dad":
+        return _frog_dad(img, rng)
+    if mid == "mon_frog_husk":
+        return _desiccate(img, rng, 0.45, cracks=14)
+    if mid == "mon_frog_mummy":
+        return _bandages(_desiccate(img, rng, 0.50, cracks=8))
+    if mid == "mon_frog_shadow":
+        return _shadow_form(img, rng)
+    if mid == "mon_frog_shocker":
+        return _shocker(img, rng)
+    if mid == "mon_frog_smoker_hulk":
+        return _smoker_hulk(img, rng)
+    if mid == "mon_gastro_bufo":
+        return _gastro(img, rng)
+    if mid == "mon_toad_bloat":
+        return _bloat(img, rng)
+    if mid == "mon_toad_bone":
+        return _bone_mask(img, rng)
+    if mid == "mon_toad_wart":
+        return _wart(img, rng)
+    if mid == "mon_toad_zombie":
+        return _zombify(img, rng)
+    if mid == "mon_zombtreefrog":
+        return _treefrog(img, rng)
+    raise ValueError(mid)
+
 # ------------------------------------------------------------------- jobs
 FERAL_SKIN = dict(skin=HSKIN, skin_hi=HSKIN_HI, skin_dk=HSKIN_DK, living=True)
 NAVY_U = dict(shirt=NAVY, shirt_dk=NAVY_DK, pants=(44, 48, 60, 255))
@@ -986,29 +1860,14 @@ def HF(cfg):
 
 JOBS = [
     # --- feral humans (all 62.5 L -> 32) ---
-    ("mon_feral_sailor_wrench", 32, HF({**FERAL_SKIN, **NAVY_U, "weapon": "wrench",
-                                        "veins": True, "bloodshot": True, "hunch": 0.7})),
-    ("mon_feral_sailor_axe", 32, HF({**FERAL_SKIN, **NAVY_U, "weapon": "axe",
-                                     "veins": True, "bloodshot": True, "stains": True, "hunch": 0.75})),
-    ("mon_feral_sailor_mop", 32, HF({**FERAL_SKIN, "shirt": (92, 104, 128, 255),
-                                     "shirt_dk": (66, 76, 96, 255), "pants": (52, 56, 66, 255),
-                                     "weapon": "mop", "bloodshot": True, "veins": True, "hunch": 0.65})),
-    ("mon_feral_sailor_lug_wrench", 32, HF({**FERAL_SKIN, **NAVY_U, "weapon": "lug",
-                                            "oil": True, "hair_wild": True, "bloodshot": True, "hunch": 0.7})),
-    ("mon_feral_marine_bayonet", 32, HF({**FERAL_SKIN, "shirt": (76, 82, 54, 255),
-                                         "shirt_dk": (54, 60, 38, 255), "pants": (60, 64, 44, 255),
-                                         "weapon": "rifle", "stains": True, "tattoo": True,
-                                         "bloodshot": True, "hunch": 0.6})),
-    ("mon_feral_officer", 32, HF({**FERAL_SKIN, "shirt": (34, 48, 88, 255),
-                                  "shirt_dk": (24, 34, 64, 255), "pants": (40, 44, 58, 255),
-                                  "weapon": "pistol", "bloodshot": True, "hunch": 0.8})),
-    ("mon_feral_cop_fungal_infected", 32, HF({**FERAL_SKIN, "shirt": (46, 66, 122, 255),
-                                              "shirt_dk": (32, 46, 86, 255), "pants": (36, 40, 52, 255),
-                                              "weapon": "baton", "vest": True, "fungal": True,
-                                              "bloodshot": True, "hunch": 0.6})),
-    ("mon_feral_prisoner", 32, HF({**FERAL_SKIN, "shirt": (112, 102, 90, 255),
-                                   "shirt_dk": (84, 76, 66, 255), "pants": (70, 64, 56, 255),
-                                   "weapon": "shiv", "stains": True, "bloodshot": True, "hunch": 0.75})),
+    ("mon_feral_sailor_wrench", 0, lambda s, m: derive(m)),
+    ("mon_feral_sailor_axe", 0, lambda s, m: derive(m)),
+    ("mon_feral_sailor_mop", 0, lambda s, m: derive(m)),
+    ("mon_feral_sailor_lug_wrench", 0, lambda s, m: derive(m)),
+    ("mon_feral_marine_bayonet", 0, lambda s, m: derive(m)),
+    ("mon_feral_officer", 0, lambda s, m: derive(m)),
+    ("mon_feral_cop_fungal_infected", 0, lambda s, m: derive(m)),
+    ("mon_feral_prisoner", 0, lambda s, m: derive(m)),
     ("mon_feral_serum_user_locutus", 32, HF({"skin": HEALTHY, "skin_hi": HEALTHY_HI,
                                              "skin_dk": (182, 134, 96, 255), "living": True,
                                              "shirt": ORANGE, "shirt_dk": ORANGE_DK,
@@ -1036,7 +1895,7 @@ JOBS = [
                                         hunch=0.08))),
     ("mon_zombie_regenerating_hunter", 32, lambda s, m: quadruped_red(s, False, m)),
     ("mon_zombie_regenerating_final", 32, lambda s, m: quadruped_red(s, True, m)),
-    ("mon_zombie_ocular", 32, ocular),
+    ("mon_zombie_ocular", 0, lambda s, m: derive(m)),
     ("mon_zombie_fursuit", 32, fursuit),
     ("mon_zombie_rot_grabber", 32, crawler),
     ("mon_zombie_rot_diseased", 32, HF(dict(skin=(168, 178, 110, 255), skin_hi=(196, 204, 140, 255),
@@ -1051,60 +1910,65 @@ JOBS = [
     ("mon_amalgamation_jumper", 32, jumper),                                      # 90 L
     ("mon_amalgamation_zapper", 64, zapper),                                      # 120 L
     ("mon_amalgamation_soldier", 64, soldier),                                    # 200 L
-    # --- zed_amphibian ---
-    ("mon_frog_husk", 32, lambda s, m: frog(s, dict(                          # 80 L
-        body=(128, 116, 84, 255), hi=(156, 144, 108, 255), dk=(96, 86, 60, 255),
-        belly=(148, 134, 100, 255), eyes="dead", cracks=True), m)),
-    ("mon_frog_dad", 64, lambda s, m: frog(s, dict(                           # 200 L
-        body=(116, 178, 84, 255), hi=(148, 204, 110, 255), dk=(84, 138, 58, 255),
-        belly=(196, 220, 150, 255), mouth="wail"), m)),
-    ("mon_toad_zombie", 64, lambda s, m: frog(s, dict(                         # 120 L
-        body=(110, 116, 70, 255), hi=(140, 146, 96, 255), dk=(80, 86, 48, 255),
-        belly=(160, 162, 118, 255), warts=1, eyes="dead"), m)),
-    ("mon_frog_shocker", 64, lambda s, m: frog(s, dict(                        # 120 L
-        body=(128, 188, 192, 255), hi=(168, 220, 222, 255), dk=(92, 148, 152, 255),
-        belly=(196, 232, 230, 255), arcs=True), m)),
-    ("mon_toad_bloat", 64, lambda s, m: frog(s, dict(                          # 120 L
-        body=(56, 72, 46, 255), hi=(84, 102, 66, 255), dk=(36, 48, 30, 255),
-        belly=(96, 110, 74, 255), warts=1, sludge=True), m)),
-    ("mon_zombtreefrog", 64, lambda s, m: frog(s, dict(                        # 108.5 L
-        body=(110, 116, 70, 255), hi=(142, 148, 96, 255), dk=(80, 86, 48, 255),
-        belly=(168, 170, 122, 255), eyes="pale", lean=True), m)),
-    ("mon_frog_shadow", 64, lambda s, m: frog(s, dict(                         # 108.5 L
-        body=(66, 76, 58, 255), hi=(90, 100, 78, 255), dk=(44, 52, 38, 255),
-        belly=(84, 94, 72, 255), flat=True, shadow=True), m)),
-    ("mon_toad_wart", 64, lambda s, m: frog(s, dict(                           # 300 L
-        body=(106, 112, 68, 255), hi=(136, 142, 94, 255), dk=(76, 82, 46, 255),
-        belly=(156, 158, 114, 255), warts=2, wart_sludge=True, sludge=True), m)),
-    ("mon_toad_bone", 64, lambda s, m: frog(s, dict(                           # 240 L
-        body=(52, 64, 42, 255), hi=(80, 96, 62, 255), dk=(34, 44, 28, 255),
-        belly=(92, 104, 70, 255), eyes="mask", osteo=True), m)),
-    ("mon_frog_mummy", 64, lambda s, m: frog(s, dict(                          # 120 L
-        body=(140, 126, 96, 255), hi=(168, 154, 122, 255), dk=(104, 92, 66, 255),
-        belly=(158, 144, 114, 255), eyes="dead", wraps=True), m)),
-    ("mon_frog_smoker_hulk", 64, lambda s, m: frog(s, dict(                    # 200 L
-        body=(120, 110, 84, 255), hi=(148, 138, 108, 255), dk=(88, 80, 58, 255),
-        belly=(140, 130, 102, 255), eyes="dead", folds=True, smoke=True), m)),
-    ("mon_gastro_bufo", 64, lambda s, m: frog(s, dict(                         # 200 L
-        body=(54, 70, 44, 255), hi=(84, 102, 64, 255), dk=(36, 48, 30, 255),
-        belly=(96, 110, 72, 255), warts=1, acid=True), m)),
+    # --- zed_amphibian: all twelve DERIVE from the overlay's own
+    # reptile-batch frog sprites (see FROG_DERIVE above) ---
+    ("mon_frog_husk", 0, lambda s, m: derive_frog(m)),          # 80 L
+    ("mon_frog_dad", 0, lambda s, m: derive_frog(m)),           # 200 L
+    ("mon_toad_zombie", 0, lambda s, m: derive_frog(m)),        # 120 L
+    ("mon_frog_shocker", 0, lambda s, m: derive_frog(m)),       # 120 L
+    ("mon_toad_bloat", 0, lambda s, m: derive_frog(m)),         # 120 L
+    ("mon_zombtreefrog", 0, lambda s, m: derive_frog(m)),       # 108.5 L
+    ("mon_frog_shadow", 0, lambda s, m: derive_frog(m)),        # 108.5 L
+    ("mon_toad_wart", 0, lambda s, m: derive_frog(m)),          # 300 L
+    ("mon_toad_bone", 0, lambda s, m: derive_frog(m)),          # 240 L
+    ("mon_frog_mummy", 0, lambda s, m: derive_frog(m)),         # 120 L
+    ("mon_frog_smoker_hulk", 0, lambda s, m: derive_frog(m)),   # 200 L
+    ("mon_gastro_bufo", 0, lambda s, m: derive_frog(m)),        # 200 L
 ]
 
-SHEET = {32: "pngs_normal_32x32", 64: "pngs_large_64x64", 96: "pngs_giant_96x96"}
+DIR_BY_SIZE = {(32, 32): "pngs_normal_32x32", (64, 64): "pngs_large_64x64",
+               (96, 96): "pngs_giant_96x96", (32, 48): "pngs_human_body_plus_32x48",
+               (64, 96): "pngs_huge_64x96"}
+BG_BY_SIZE = {(32, 32): "shadow_32x32_normal", (64, 64): "shadow_64x64_normal",
+              (96, 96): "", (32, 48): "shadow_32x48_normal",
+              (64, 96): "shadow_64x96_large"}
 CREDITS = ("Drawn from the monster's in-game description for the CDDA Voxel\n"
            "coverage audit (2026-11-15). License: CC BY-SA 3.0, as the tileset.\n")
+CREDITS_DERIVED = ("Derived from the base monster's UltiCa sprite (UltiCa "
+                   "tileset, CC BY-SA 3.0) with the alteration its def "
+                   "states applied by draw_ferals_zeds.py for the CDDA "
+                   "Voxel coverage audit (2026-12-01). License: CC BY-SA "
+                   "3.0, as the tileset.\n")
 
 for mid, size, draw in JOBS:
-    folder = os.path.join(BASE, SHEET[size], "monsters", mid)
-    os.makedirs(folder, exist_ok=True)
     img = draw(size, mid)
+    sheet = DIR_BY_SIZE[(img.width, img.height)]
+    if mid in DERIVE or mid in FROG_DERIVE:
+        # remove any stale copy of this sprite in another size dir
+        for other in set(DIR_BY_SIZE.values()):
+            stale = os.path.join(BASE, other, "monsters", mid)
+            if other != sheet and os.path.isdir(stale):
+                import shutil; shutil.rmtree(stale)
+    folder = os.path.join(BASE, sheet, "monsters", mid)
+    os.makedirs(folder, exist_ok=True)
     img.save(os.path.join(folder, mid + ".png"))
     with open(os.path.join(folder, mid + ".json"), "w") as f:
-        json.dump([{"id": mid, "fg": mid, "bg": ""}], f, indent=2)
+        json.dump([{"id": mid, "fg": mid, "bg": BG_BY_SIZE[(img.width, img.height)]}], f, indent=2)
         f.write("\n")
     with open(os.path.join(folder, "credits.txt"), "w") as f:
-        f.write(CREDITS)
-    print("wrote", mid, img.size)
+        if mid in FROG_DERIVE:
+            f.write(CREDITS_DERIVED_FROG.format(base=FROG_DERIVE[mid]))
+        elif mid in DERIVE:
+            f.write(CREDITS_DERIVED)
+        else:
+            f.write(CREDITS)
+    print("wrote", mid, img.size, sheet)
+
+# shared credits for the derived sprites' size dir (UltiCa base art)
+_hb_credits = os.path.join(BASE, "pngs_human_body_plus_32x48", "monsters", "credits.txt")
+if not os.path.exists(_hb_credits):
+    with open(_hb_credits, "w") as f:
+        f.write(CREDITS_DERIVED)
 
 # contact sheet: every sprite over a neutral backdrop, 8 per row
 cols = 8
@@ -1112,9 +1976,9 @@ rows = (len(JOBS) + cols - 1) // cols
 cell = 64
 sheet = Image.new("RGBA", (cols * cell, rows * cell), (58, 62, 54, 255))
 for i, (mid, size, _draw) in enumerate(JOBS):
-    p = os.path.join(BASE, SHEET[size], "monsters", mid, mid + ".png")
-    im = Image.open(p)
-    if im.width != cell:
+    hits = _glob.glob(os.path.join(BASE, "pngs_*", "monsters", mid, mid + ".png"))
+    im = Image.open(hits[0])
+    if im.width != cell or im.height != cell:
         im = im.resize((cell, cell), Image.NEAREST)
     sheet.alpha_composite(im, ((i % cols) * cell, (i // cols) * cell))
 sheet.save(os.path.join(BASE, "preview_ferals_zeds.png"))

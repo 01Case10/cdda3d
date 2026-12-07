@@ -2,6 +2,6 @@
   {
     "id": "mon_zombie_regenerating_final",
     "fg": "mon_zombie_regenerating_final",
-    "bg": ""
+    "bg": "shadow_32x32_normal"
   }
 ]

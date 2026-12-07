@@ -1,0 +1,1 @@
+Derived from the base monster's UltiCa sprite (UltiCa tileset, CC BY-SA 3.0) with the alteration its def states applied by draw_ferals_zeds.py for the CDDA Voxel coverage audit (2026-12-01). License: CC BY-SA 3.0, as the tileset.

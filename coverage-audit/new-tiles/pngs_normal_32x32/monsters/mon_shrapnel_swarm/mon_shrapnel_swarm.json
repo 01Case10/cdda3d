@@ -2,6 +2,6 @@
   {
     "id": "mon_shrapnel_swarm",
     "fg": "mon_shrapnel_swarm",
-    "bg": ""
+    "bg": "shadow_32x32_normal"
   }
 ]

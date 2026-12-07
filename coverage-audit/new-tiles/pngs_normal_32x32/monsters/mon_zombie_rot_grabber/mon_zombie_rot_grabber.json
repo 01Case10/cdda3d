@@ -2,6 +2,6 @@
   {
     "id": "mon_zombie_rot_grabber",
     "fg": "mon_zombie_rot_grabber",
-    "bg": ""
+    "bg": "shadow_32x32_normal"
   }
 ]

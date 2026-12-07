@@ -2,6 +2,6 @@
   {
     "id": "mon_gray_frog",
     "fg": "mon_gray_frog",
-    "bg": ""
+    "bg": "shadow_32x32_normal"
   }
 ]

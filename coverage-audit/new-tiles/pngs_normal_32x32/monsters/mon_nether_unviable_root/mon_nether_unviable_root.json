@@ -2,6 +2,6 @@
   {
     "id": "mon_nether_unviable_root",
     "fg": "mon_nether_unviable_root",
-    "bg": ""
+    "bg": "shadow_32x32_normal"
   }
 ]

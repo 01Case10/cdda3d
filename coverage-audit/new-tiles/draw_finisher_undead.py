@@ -1049,60 +1049,1062 @@ def pseudo_weakpoint(c):
     c.line([(0.528, 0.545), (0.472, 0.60)], (40, 38, 44, 255), 0.013)
 
 
-# ================================================================ table + main
-# (id, sheet, size, renderer) -- volume resolved through copy-from chains:
-# 32x32 (<100 L): necro 62.5, slasher 62.5, scorched lasher/rust 62.5,
-#   fireproof 62.5, fireproof grappler 62.5, soldier/survivor nw 62.5,
-#   child base 62.5, xedra 62.5, zomborg boss 62.5, dogs 30, cats 4,
-#   ghouls 42.5-48.6, pseudo pair 62.5
-# 64x64 (100-400 L): executioner 108.5, reaper 120, scorched brute 100,
-#   fiend rust 100, fireproof brute 100, mummified brute 100,
-#   zomborg devourers 120, brute pupae 100
-# 96x96 (>400 L): zombie horses 550, grue 435, scorched dog hulk 440,
-#   hive hulk pupae 875
-ENTRIES = [
-    ("mon_skeleton_necro", "pngs_normal_32x32", 32, skel_necro),
-    ("mon_skeleton_slasher", "pngs_normal_32x32", 32, skel_slasher),
-    ("mon_zombie_scorched_lasher", "pngs_normal_32x32", 32, scorched_lasher),
-    ("mon_zombie_scorched_rust", "pngs_normal_32x32", 32, scorched_rust),
-    ("mon_zombie_fireproof", "pngs_normal_32x32", 32, fireproof),
-    ("mon_zombie_fireproof_grappler", "pngs_normal_32x32", 32, fireproof_grappler),
-    ("mon_zombie_soldier_no_weakpoints", "pngs_normal_32x32", 32, soldier_nw),
-    ("mon_zombie_survivor_no_weakpoints", "pngs_normal_32x32", 32, survivor_nw),
-    ("mon_zombie_child_base", "pngs_normal_32x32", 32, zombie_child),
+# ================================================================ DERIVE
+# The 31 batch sprites below are DERIVED: the base monster's existing
+# sprite (shipped UltiCa art, or the overlay's own mon_cat_black) is
+# loaded and only the alteration the variant's def states is applied.
+# Mirrors the DERIVE machinery of draw_fungus_zombies.py /
+# draw_ferals_zeds.py / draw_nether_monsters.py. Canvas = the base's
+# native size; folder and shadow follow the actual canvas.
+import glob as _glob
+import shutil
+
+ULTICA = os.path.normpath(os.path.join(
+    BASE, "..", "..", "fork-src", "tilesets", "gfx", "UltimateCataclysm"))
+_HB = "pngs_human_body_plus_32x48/monsters/"
+BASE_FILES = {
+    "zombie_brute": _HB + "mon_zombie_brute/mon_zombie_brute.png",
+    "zombie_hulk": "pngs_huge_64x96/monsters/hulks/mon_zombie_hulk.png",
+    "zombie_dog": "pngs_normal_32x32/monsters/animals/dogs/mon_zombie_dog.png",
+    "dog_zombie_hulk": "pngs_large_64x64/monsters/hulking_horror/mon_dog_zombie_hulk.png",
+    "skeleton": _HB + "mon_skeleton/mon_skeleton.png",
+    "skeleton_brute": _HB + "mon_skeleton/mon_skeleton_brute.png",
+    "zombie_child": "pngs_normal_32x32/monsters/zombie_children/mon_zombie_child/mon_zombie_child_1.png",
+    "zombie_fiend": _HB + "mon_zombie_fiend/mon_zombie_fiend.png",
+    "zombie_grappler": _HB + "mon_zombie_grappler/mon_zombie_grappler.png",
+    "zombie_fireman": _HB + "mon_zombie_variants/mon_zombie_fireman.png",
+    "zombie_2": _HB + "mon_zombie_variants/mon_zombie_2.png",
+    "zomborg": _HB + "mon_zomborg/mon_zomborg.png",
+    "zombie_soldier": _HB + "mon_zombie_soldier_variants/mon_zombie_soldier_1.png",
+    "zombie_horse": "pngs_large_64x64/monsters/mon_horse/mon_zombie_horse.png",
+}
+# all bases are loaded now, before anything is written
+BASES = {k: Image.open(os.path.join(ULTICA, v)).convert("RGBA")
+         for k, v in BASE_FILES.items()}
+BASES["cat_black"] = Image.open(os.path.join(
+    BASE, "pngs_normal_32x32", "monsters", "mon_cat_black",
+    "mon_cat_black.png")).convert("RGBA")
+
+
+def rng_for(seed):
+    return random.Random(zlib.crc32(seed.encode()))
+
+
+def _bbox(img):
+    return img.getchannel("A").point(lambda a: 255 if a >= 128 else 0).getbbox()
+
+
+def _lum(r, g, b):
+    return int(0.299 * r + 0.587 * g + 0.114 * b)
+
+
+def _ramp(lum, dark, mid, light):
+    t = lum / 255.0
+    if t < 0.5:
+        a, b, f = dark, mid, t * 2
+    else:
+        a, b, f = mid, light, (t - 0.5) * 2
+    return tuple(int(a[i] + (b[i] - a[i]) * f) for i in range(3))
+
+
+def _lerp(c0, c1, f):
+    return tuple(int(c0[i] + (c1[i] - c0[i]) * f) for i in range(3))
+
+
+def _opaque(img, alpha_min=128):
+    px = img.load()
+    return [(x, y) for y in range(img.height) for x in range(img.width)
+            if px[x, y][3] >= alpha_min]
+
+
+def _tri(img, p0, p1, p2, fill):
+    """Filled triangle, painted over whatever is there."""
+    px = img.load()
+    xs = [p[0] for p in (p0, p1, p2)]
+    ys = [p[1] for p in (p0, p1, p2)]
+    (x0, y0), (x1, y1), (x2, y2) = p0, p1, p2
+    den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
+    if den == 0:
+        return
+    for y in range(max(0, min(ys)), min(img.height - 1, max(ys)) + 1):
+        for x in range(max(0, min(xs)), min(img.width - 1, max(xs)) + 1):
+            w0 = ((y1 - y2) * (x - x2) + (x2 - x1) * (y - y2)) / den
+            w1 = ((y2 - y0) * (x - x2) + (x0 - x2) * (y - y2)) / den
+            w2 = 1 - w0 - w1
+            if w0 >= 0 and w1 >= 0 and w2 >= 0:
+                a = px[x, y][3]
+                px[x, y] = (fill[0], fill[1], fill[2], max(a, 255))
+
+
+# ---------------------------------------------------------------- shared
+CHAR_RAMP = ((12, 10, 10), (52, 44, 38), (96, 84, 70))
+CRACK_COLS = [(128, 54, 38), (104, 40, 30)]
+
+
+def char(img, seed, shards=False, heavy=False, blend=1.0):
+    """Charred shell: every opaque pixel is mapped toward the char
+    ramp by luminance, then cracks of dark muscle red are walked
+    across the torso. With shards, small metal triangles are stuck
+    into the torso/arms. `blend` < 1 keeps some of the base colour
+    (the smoldering stallion's light char)."""
+    rng = rng_for(seed)
+    px = img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            c = _ramp(_lum(r, g, b), *CHAR_RAMP)
+            if blend < 1.0:
+                c = _lerp((r, g, b), c, blend)
+            px[x, y] = (c[0], c[1], c[2], a)
+    x0, y0, x1, y1 = _bbox(img)
+    h = y1 - y0
+    torso = [(x, y) for (x, y) in _opaque(img)
+             if y0 + 0.28 * h <= y <= y0 + 0.80 * h]
+    for _ in range(20 if heavy else 12):
+        if not torso:
+            break
+        x, y = torso[rng.randrange(len(torso))]
+        col = CRACK_COLS[rng.randrange(len(CRACK_COLS))]
+        for _step in range(rng.randint(2, 4)):
+            if 0 <= x < img.width and 0 <= y < img.height and px[x, y][3] >= 128:
+                px[x, y] = (col[0], col[1], col[2], px[x, y][3])
+            x += rng.choice((-1, 0, 1))
+            y += rng.choice((0, 1))
+    if shards:
+        for _ in range(7):
+            if not torso:
+                break
+            cx, cy = torso[rng.randrange(len(torso))]
+            for dy in range(-3, 2):
+                hw = round(2 * (dy + 3) / 4)
+                for dx in range(-hw, hw + 1):
+                    x, y = cx + dx, cy + dy
+                    if not (0 <= x < img.width and 0 <= y < img.height):
+                        continue
+                    if dy == -3:
+                        col = (40, 38, 36)          # dark tip
+                    elif dx == hw:
+                        col = (110, 108, 102)       # shaded edge
+                    else:
+                        col = (150, 148, 140)
+                    px[x, y] = (col[0], col[1], col[2], 255)
+    return img
+
+
+def fiber_wrap(img, seed):
+    """Pupae: everything below the neck line becomes sticky black
+    fiber -- near-black fill, subtle bulges pressing out (the
+    rhythmic movement beneath), and seeded horizontal fiber streaks.
+    Head and shoulders above the line keep the base's corpse look."""
+    rng = rng_for(seed)
+    px = img.load()
+    x0, y0, x1, y1 = _bbox(img)
+    neck = y0 + int(0.24 * (y1 - y0))
+    below = [(x, y) for (x, y) in _opaque(img) if y > neck]
+    for (x, y) in below:
+        px[x, y] = (16, 14, 18, px[x, y][3])
+    below_set = set(below)
+    for _ in range(5):  # bulge patches
+        if not below:
+            break
+        cx, cy = below[rng.randrange(len(below))]
+        for dy in range(-2, 3):
+            for dx in range(-4, 5):
+                if (dx / 4.0) ** 2 + (dy / 2.0) ** 2 <= 1 and (cx + dx, cy + dy) in below_set:
+                    px[cx + dx, cy + dy] = (30, 26, 34, px[cx + dx, cy + dy][3])
+    for _ in range(46):  # horizontal fiber streaks
+        if not below:
+            break
+        sx, sy = below[rng.randrange(len(below))]
+        col = (40, 36, 44) if rng.random() < 0.5 else (8, 8, 10)
+        for i in range(rng.randint(2, 5)):
+            if (sx + i, sy) in below_set:
+                px[sx + i, sy] = (col[0], col[1], col[2], px[sx + i, sy][3])
+    return img
+
+
+def silhouette(img, colour, alpha):
+    """Antimemetic: the shape remains, every feature is gone."""
+    px = img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a == 0:
+                continue
+            na = alpha if a >= 128 else max(1, int(a * alpha / 255))
+            px[x, y] = (colour[0], colour[1], colour[2], na)
+    return img
+
+
+FIBER_COLS = [(206, 196, 150), (176, 164, 120)]
+
+
+def fibers(img, seed, n, band=(0.22, 0.75)):
+    """Fireproof fibers: short pale vertical runs through the flesh,
+    like roots of Nomex. Painted only over opaque pixels."""
+    rng = rng_for(seed)
+    px = img.load()
+    x0, y0, x1, y1 = _bbox(img)
+    h = y1 - y0
+    region = [(x, y) for (x, y) in _opaque(img)
+              if y0 + band[0] * h <= y <= y0 + band[1] * h]
+    for _ in range(n):
+        if not region:
+            break
+        x, y = region[rng.randrange(len(region))]
+        col = FIBER_COLS[rng.randrange(len(FIBER_COLS))]
+        for _step in range(rng.randint(3, 6)):
+            if 0 <= x < img.width and 0 <= y < img.height and px[x, y][3] >= 128:
+                px[x, y] = (col[0], col[1], col[2], px[x, y][3])
+            y += 1
+            x += rng.choice((0, 0, 0, 1, -1))
+    return img
+
+
+
+# ---------------------------------------------------------------- cats
+CAT_EYE = (46, 140, 60)  # the base cat's eye colour
+
+
+def derive_cat_void(mid):
+    """Void cat: fur absorbs light -- luminance crushed toward
+    near-black blue-gray; the eyes stay, dimmed 30%."""
+    img = BASES["cat_black"].copy()
+    px = img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            if (r, g, b) == CAT_EYE:
+                px[x, y] = (32, 98, 42, a)
+                continue
+            t = min(1.0, (_lum(r, g, b) * 0.45) / 40.0)
+            c = _lerp((10, 10, 14), (44, 44, 52), t)
+            px[x, y] = (c[0], c[1], c[2], a)
+    return img
+
+
+def derive_cat_liquid(mid):
+    """Liquid cat: lightened to light gray, then melt-warped -- rows
+    slide sideways more the lower they sit -- and the bottom pools
+    outward. It must still read as a cat, quivering and twisted."""
+    img = BASES["cat_black"].copy()
+    px = img.load()
+    lums = [_lum(*px[x, y][:3]) for (x, y) in _opaque(img)
+            if px[x, y][:3] != CAT_EYE]
+    lo, hi = min(lums), max(lums)
+    span = max(1, hi - lo)
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            t = (_lum(r, g, b) - lo) / span
+            if (r, g, b) == CAT_EYE:
+                c = _lerp((120, 160, 120), (190, 225, 190), t)
+            else:
+                c = _lerp((120, 120, 124), (205, 205, 208), t)
+            px[x, y] = (c[0], c[1], c[2], a)
+    out = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    opx, npx = img.load(), out.load()
+    H = img.height
+    for y in range(H):
+        shift = round(2.2 * math.sin(y * 0.55 + 1.3) * (y / H))
+        for x in range(img.width):
+            nx = x + shift
+            if 0 <= nx < img.width and opx[x, y][3] > 0:
+                npx[nx, y] = opx[x, y]
+    # pool: the bottom two rows spread 1 px outward on each side
+    bx0, by0, bx1, by1 = _bbox(out)
+    for y in range(by1 - 2, by1):
+        xs = [x for x in range(out.width) if npx[x, y][3] >= 128]
+        if not xs:
+            continue
+        for nx, src in ((min(xs) - 1, min(xs)), (max(xs) + 1, max(xs))):
+            if 0 <= nx < out.width and npx[nx, y][3] == 0:
+                npx[nx, y] = npx[src, y]
+    return out
+
+
+# ---------------------------------------------------------------- dogs
+def _dog_head(img):
+    """The shipped zombie dog faces right: head box, snout tip row,
+    forehead point, jaw underside -- from the alpha shape."""
+    px = img.load()
+    x0, y0, x1, y1 = _bbox(img)
+    tip_x = x1 - 1
+    tip_rows = [y for y in range(img.height) if px[tip_x, y][3] >= 128]
+    tip_y = round(sum(tip_rows) / len(tip_rows))
+    head_cols = range(x1 - 8, x1)
+    top = min(y for x in head_cols for y in range(img.height)
+              if px[x, y][3] >= 128)
+    top_x = max(x for x in head_cols if px[x, top][3] >= 128)
+    under = {}
+    for x in head_cols:
+        rows = [y for y in range(img.height) if px[x, y][3] >= 128]
+        if rows:
+            under[x] = max(rows)
+    return {"tip_x": tip_x, "tip_y": tip_y, "top": top, "top_x": top_x,
+            "under": under, "bbox": (x0, y0, x1, y1)}
+
+
+def derive_dog_antimemetic(mid):
+    return silhouette(BASES["zombie_dog"].copy(), (128, 128, 134), 235)
+
+
+def derive_dog_cuspated(mid):
+    """Cuspated dog: snout and jaw fused into one jagged bony point
+    extending from the snout, flesh strands at its base."""
+    img = BASES["zombie_dog"].copy()
+    px = img.load()
+    hd = _dog_head(img)
+    rng = rng_for(mid)
+    base_x, tip_x, cy = hd["tip_x"] - 3, min(img.width - 1, hd["tip_x"] + 5), hd["tip_y"]
+    span = max(1, tip_x - base_x)
+    for dx in range(span + 1):
+        t = dx / span
+        hh = max(0, round(3 * (1 - t)))
+        for dy in range(-hh, hh + 1):
+            x, y = base_x + dx, cy + dy
+            if 0 <= x < img.width and 0 <= y < img.height:
+                col = (206, 198, 178) if dy < 0 else (172, 162, 142)
+                px[x, y] = (col[0], col[1], col[2], 255)
+    # jaggedness: knock two notches out of the cone's edges
+    edge = [(base_x + dx, cy + sgn * max(0, round(3 * (1 - dx / span))))
+            for dx in range(1, span) for sgn in (-1, 1)]
+    for _ in range(2):
+        if edge:
+            x, y = edge.pop(rng.randrange(len(edge)))
+            if 0 <= x < img.width and 0 <= y < img.height:
+                px[x, y] = (0, 0, 0, 0)
+    # flesh strands hanging at the beak's base
+    for dy in (-3, 3, 4):
+        x, y = base_x, cy + dy
+        if 0 <= x < img.width and 0 <= y < img.height and px[x, y][3] == 0:
+            px[x, y] = (150, 110, 100, 255)
+    return img
+
+
+def derive_dog_howling(mid):
+    """Howling dog: rot flecks, and a pale distended throat sac
+    under the jaw -- the snout and throat are far too large."""
+    img = BASES["zombie_dog"].copy()
+    px = img.load()
+    rng = rng_for(mid)
+    body = _opaque(img)
+    for _ in range(10):
+        x, y = body[rng.randrange(len(body))]
+        col = (70, 60, 44) if rng.random() < 0.5 else (96, 104, 84)
+        px[x, y] = (col[0], col[1], col[2], px[x, y][3])
+    hd = _dog_head(img)
+    cx = hd["tip_x"] - 4
+    cy = max(hd["under"].get(cx, hd["tip_y"]), hd["tip_y"]) + 2
+    for dy in range(-3, 4):
+        for dx in range(-4, 5):
+            if (dx / 3.4) ** 2 + (dy / 2.6) ** 2 > 1:
+                continue
+            x, y = cx + dx, cy + dy
+            if not (0 <= x < img.width and 0 <= y < img.height):
+                continue
+            col = (196, 170, 160) if dy < 1 else (168, 140, 132)
+            r, g, b, a = px[x, y]
+            if a == 0:
+                px[x, y] = (col[0], col[1], col[2], 255)
+            else:
+                c = _lerp((r, g, b), col, 0.45)
+                px[x, y] = (c[0], c[1], c[2], a)
+    return img
+
+
+def derive_dog_incorporeal(mid):
+    """Incorporeal dog: every alpha scaled to 110, colours lifted
+    toward pale. It casts no shadow -- the writer gives it bg ""."""
+    img = BASES["zombie_dog"].copy()
+    px = img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a == 0:
+                continue
+            c = _lerp((r, g, b), (235, 238, 244), 0.35)
+            na = 110 if a >= 128 else max(1, int(a * 110 / 255))
+            px[x, y] = (c[0], c[1], c[2], na)
+    return img
+
+
+def derive_dog_telekenetic(mid):
+    """Triclopean dog: an average dog, plus the third eye on its
+    forehead under a thick eyelid, and dust motes swirling up
+    around the head whenever the eye opens."""
+    img = BASES["zombie_dog"].copy()
+    px = img.load()
+    rng = rng_for(mid)
+    hd = _dog_head(img)
+    ex, ey = hd["top_x"] - 1, hd["top"] + 1
+    lid = (68, 56, 34)      # base fur, darkened
+    outline = (30, 26, 22)
+    iris = (210, 200, 170)
+    for dx in (-1, 0, 1):   # thick eyelid line over the top
+        if 0 <= ex + dx < img.width and 0 <= ey - 1 < img.height:
+            px[ex + dx, ey - 1] = (lid[0], lid[1], lid[2], 255)
+    for (dx, dy, col) in [(-1, 0, outline), (0, 0, (20, 16, 14)), (1, 0, iris),
+                          (-1, 1, outline), (0, 1, iris), (1, 1, outline)]:
+        x, y = ex + dx, ey + dy
+        if 0 <= x < img.width and 0 <= y < img.height:
+            px[x, y] = (col[0], col[1], col[2], 255)
+    # dust motes on transparent cells below/around the head
+    placed, tries = 0, 0
+    while placed < 10 and tries < 200:
+        tries += 1
+        x = rng.randint(hd["tip_x"] - 17, img.width - 1)
+        y = rng.randint(hd["top"] + 9, img.height - 3)
+        if px[x, y][3] == 0:
+            px[x, y] = (220, 214, 200, 200)
+            placed += 1
+    return img
+
+
+
+# ---------------------------------------------------------------- skeletons
+BONE_DERIVE = (216, 210, 196)
+MASK_PLATE = (240, 236, 222)
+BONE_BRIGHT = (233, 227, 210)
+SOCKET_DARK = (20, 16, 14)
+
+
+def skeletalize(img):
+    """Map every opaque pixel by its own luminance onto a bone
+    ramp -- no flesh tone or cloth colour survives, while the
+    base's shading keeps the anatomy (skull, ribcage, limbs)
+    readable. Alpha preserved."""
+    px = img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a > 0:
+                c = _ramp(_lum(r, g, b), (34, 30, 26),
+                          (172, 164, 146), (233, 227, 210))
+                px[x, y] = (c[0], c[1], c[2], a)
+    return img
+
+
+def _skull(img):
+    """Cut a skull into a skeletalized head: two dark eye sockets,
+    a nasal dot, and a jaw line when the head is wide enough.
+    Returns (left, right, y) of the socket centres for props."""
+    px = img.load()
+    hx0, hy0, hx1, hy1 = _head_box(img)
+    hcx = (hx0 + hx1) // 2
+    # widen to the broadest run through the head's centre column
+    # in the upper head rows -- the crown run alone is too narrow
+    # to place two sockets on
+    for y in range(hy0, min(hy1 + 1, hy0 + 6)):
+        xs = [x for x in range(img.width) if px[x, y][3] >= 128]
+        runs = []
+        for x in xs:
+            if runs and x == runs[-1][-1] + 1:
+                runs[-1].append(x)
+            else:
+                runs.append([x])
+        for run in runs:
+            if run[0] <= hcx <= run[-1] and len(run) <= 12 \
+                    and len(run) > hx1 - hx0 + 1:
+                hx0, hx1 = run[0], run[-1]
+    w = hx1 - hx0 + 1
+    sy = hy0 + round(0.45 * (hy1 - hy0))
+    c1 = hx0 + round(0.30 * (w - 1))
+    c2 = hx0 + round(0.70 * (w - 1))
+    for cx, x_lo in ((c1, c1), (c2, c2 - 1)):
+        for x in (x_lo, x_lo + 1):
+            for y in (sy, sy + 1):
+                if 0 <= x < img.width and 0 <= y < img.height \
+                        and px[x, y][3] >= 128:
+                    px[x, y] = (SOCKET_DARK[0], SOCKET_DARK[1],
+                                SOCKET_DARK[2], px[x, y][3])
+    nx, ny = (c1 + c2) // 2, sy + 2
+    if 0 <= nx < img.width and 0 <= ny < img.height \
+            and px[nx, ny][3] >= 128:
+        px[nx, ny] = (SOCKET_DARK[0], SOCKET_DARK[1], SOCKET_DARK[2],
+                      px[nx, ny][3])
+    if w >= 10:  # jaw line across the middle of the head
+        jy = sy + 4
+        for x in range(hx0 + round(0.2 * (w - 1)),
+                       hx0 + round(0.8 * (w - 1)) + 1):
+            if 0 <= x < img.width and 0 <= jy < img.height \
+                    and px[x, jy][3] >= 128:
+                px[x, jy] = (SOCKET_DARK[0], SOCKET_DARK[1],
+                             SOCKET_DARK[2], px[x, jy][3])
+    return c1, c2, sy
+
+
+def _hands(img):
+    """Arm ends: extreme opaque pixels in the band below the head."""
+    px = img.load()
+    x0, y0, x1, y1 = _bbox(img)
+    band = range(y0 + 7, min(img.height, y0 + 17))
+    pts = [(x, y) for y in band for x in range(img.width) if px[x, y][3] >= 128]
+    hand_r = max(pts, key=lambda p: p[0])
+    hand_l = min(pts, key=lambda p: p[0])
+    return hand_l, hand_r
+
+
+def _head_box(img):
+    """The head: the contiguous opaque run in the top rows nearest
+    the body's horizontal centre (shoulders and raised arms in the
+    same rows must not widen it)."""
+    px = img.load()
+    x0, y0, x1, y1 = _bbox(img)
+    cxm = (x0 + x1) / 2
+    best = None
+    for y in range(y0, min(img.height, y0 + 4)):
+        xs = [x for x in range(img.width) if px[x, y][3] >= 128]
+        runs = []
+        for x in xs:
+            if runs and x == runs[-1][-1] + 1:
+                runs[-1].append(x)
+            else:
+                runs.append([x])
+        for run in runs:
+            c = sum(run) / len(run)
+            if best is None or abs(c - cxm) < abs(best[0] - cxm):
+                best = (c, run[0], run[-1])
+    return best[1], y0, best[2], y0 + 7
+
+
+def _mask(img, thick=False):
+    """Bone mask: pale plate over the face, dark gaps left in it.
+    Returns the head box centre for placing features."""
+    px = img.load()
+    hx0, hy0, hx1, hy1 = _head_box(img)
+    hx0, hx1 = hx0 - 1, hx1 + 1  # the plate overhangs the skull a touch
+    for y in range(hy0, hy1 + 1):
+        xs = [x for x in range(max(0, hx0), min(img.width, hx1 + 1))
+              if px[x, y][3] >= 128]
+        for x in xs:
+            px[x, y] = (MASK_PLATE[0], MASK_PLATE[1], MASK_PLATE[2], px[x, y][3])
+        if thick and xs:  # a thicker plate grows 1 px past the face
+            for nx in (min(xs) - 1, max(xs) + 1):
+                if 0 <= nx < img.width and px[nx, y][3] == 0:
+                    px[nx, y] = (MASK_PLATE[0], MASK_PLATE[1], MASK_PLATE[2], 255)
+    return (hx0 + hx1) // 2, hy0, hy1
+
+
+def _raised_hands(img):
+    """Fists raised beside the head: extreme opaque pixels in the
+    top rows (the reaper's base holds its arms up and wide)."""
+    px = img.load()
+    x0, y0, x1, y1 = _bbox(img)
+    pts = [(x, y) for y in range(y0, min(img.height, y0 + 7))
+           for x in range(img.width) if px[x, y][3] >= 128]
+    fist_l = min(pts, key=lambda p: p[0])
+    fist_r = max(pts, key=lambda p: p[0])
+    return fist_l, fist_r
+
+
+def derive_skeleton_slasher(mid):
+    """Slasher: knife fingers fan from each hand; the exposed skull
+    is significantly thickened."""
+    img = BASES["skeleton"].copy()
+    skeletalize(img)
+    _skull(img)
+    px = img.load()
+    # thicken the skull: 1 px of bone around the head's sides and top
+    hx0, hy0, hx1, hy1 = _head_box(img)
+    for y in range(hy0, hy0 + 7):
+        xs = [x for x in range(img.width) if px[x, y][3] >= 128]
+        if not xs:
+            continue
+        for nx in (min(xs) - 1, max(xs) + 1):
+            if 0 <= nx < img.width and px[nx, y][3] == 0:
+                px[nx, y] = (BONE_DERIVE[0], BONE_DERIVE[1], BONE_DERIVE[2], 255)
+    for x in range(hx0, hx1 + 1):
+        if px[x, hy0][3] >= 128 and hy0 > 0 and px[x, hy0 - 1][3] == 0:
+            px[x, hy0 - 1] = (BONE_DERIVE[0], BONE_DERIVE[1], BONE_DERIVE[2], 255)
+    # knife fingers: three bone spikes fanning down/out of each hand
+    for (hx, hy), sgn in zip(_hands(img), (-1, 1)):
+        for dx in (-1, 1, 3):
+            _tri(img, (hx - 1, hy), (hx + 1, hy),
+                 (hx + dx * sgn, hy + 4), BONE_DERIVE)
+    return img
+
+
+def derive_skeleton_executioner(mid):
+    """Executioner: bone mask fused to the jaw, and both forearms
+    transformed into long sword-like ossified blades."""
+    img = BASES["skeleton"].copy()
+    skeletalize(img)
+    px = img.load()
+    hcx, hy0, hy1 = _mask(img)
+    _skull(img)  # re-cut the sockets through the brighter mask
+    for ex in (hcx - 2, hcx + 2):  # sinister dark gaps: eyes
+        if 0 <= ex < img.width:
+            px[ex, hy0 + 3] = (26, 22, 20, 255)
+    for x in range(hcx - 2, hcx + 3):  # jaw slit
+        if 0 <= x < img.width and px[x, hy1 - 1][3] >= 128:
+            px[x, hy1 - 1] = (26, 22, 20, 255)
+    d = ImageDraw.Draw(img)
+    for (hx, hy), sgn in zip(_hands(img), (-1, 1)):
+        tip_x = max(1, min(img.width - 2, hx + sgn))
+        d.polygon([(hx - 1, hy), (hx + 2, hy), (tip_x + 1, hy + 11),
+                   (tip_x - 1, hy + 11)],
+                  fill=(BONE_BRIGHT[0], BONE_BRIGHT[1], BONE_BRIGHT[2], 255))
+        for i in range(1, 11):  # darker seam down the blade
+            x, y = hx + round(sgn * i / 11), hy + i
+            if 0 <= x < img.width and 0 <= y < img.height and px[x, y][3] >= 128:
+                px[x, y] = (170, 164, 148, px[x, y][3])
+    return img
+
+
+def derive_skeleton_reaper(mid):
+    """Reaper: thicker ossified mask, eyes oozing black goo, and
+    scythe blades in place of hands, sweeping up and out."""
+    img = BASES["skeleton_brute"].copy()
+    skeletalize(img)
+    px = img.load()
+    hcx, hy0, hy1 = _mask(img, thick=True)
+    sc1, sc2, ssy = _skull(img)  # re-cut the sockets through the mask
+    for ex in (sc1, sc2):  # black goo eyes on the mask, dripping
+        for dy in (0, 1, 2):
+            if 0 <= ex < img.width and 0 <= ssy + dy < img.height:
+                px[ex, ssy + dy] = (10, 8, 10, 255)
+    for (hx, hy), sgn in zip(_raised_hands(img), (-1, 1)):
+        for rad in (7, 6):  # scythe arc, 2 px thick, sweeping up-out
+            for deg in range(15, 106, 4):
+                a = math.radians(deg)
+                x = hx + round(sgn * rad * math.cos(a))
+                y = hy - round(rad * math.sin(a))
+                if 0 <= x < img.width and 0 <= y < img.height:
+                    px[x, y] = (BONE_BRIGHT[0], BONE_BRIGHT[1], BONE_BRIGHT[2], 255)
+    return img
+
+
+def derive_skeleton_necro(mid):
+    """Zombie lich: a skeleton wearing a dark tattered robe --
+    the torso is draped in dark cloth, but skull, limbs and a
+    front strip of ribs stay bright bone; bone dominates."""
+    img = BASES["skeleton"].copy()
+    skeletalize(img)
+    _skull(img)
+    px = img.load()
+    x0, y0, x1, y1 = _bbox(img)
+    hx0, hy0, hx1, hy1 = _head_box(img)
+    hcx = (hx0 + hx1) // 2
+    band_top = y0 + round(0.30 * (y1 - y0))
+    band_bot = y0 + round(0.75 * (y1 - y0))
+    for y in range(band_top, band_bot):
+        xs = [x for x in range(img.width) if px[x, y][3] >= 128]
+        runs = []
+        for x in xs:
+            if runs and x == runs[-1][-1] + 1:
+                runs[-1].append(x)
+            else:
+                runs.append([x])
+        for run in runs:
+            if len(run) <= 5:
+                continue  # narrow runs are limbs -- they stay bone
+            for x in run[2:-2]:  # silhouette edges stay bone too
+                if abs(x - hcx) <= 2:
+                    continue  # the front strip of ribs
+                r, g, b, a = px[x, y]
+                c = _ramp(_lum(r, g, b), (30, 28, 40), (46, 43, 59),
+                          (62, 58, 78))
+                px[x, y] = (c[0], c[1], c[2], a)
+    return img
+
+
+# ---------------------------------------------------------------- zed specials
+def derive_plain(base):
+    return BASES[base].copy()
+
+
+def derive_fireproof(mid):
+    """Fireproof zombie: fibrous streaks run through its flesh
+    like roots."""
+    return fibers(BASES["zombie_fireman"].copy(), mid, 14)
+
+
+def derive_fireproof_brute(mid):
+    """Fireproof brute: turnout-gear remnants (saturated reds and
+    oranges gone to turnout tan) and flesh marbled with fibers."""
+    img = BASES["zombie_brute"].copy()
+    px = img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            mx, mn = max(r, g, b), min(r, g, b)
+            if mx > 110 and mx - mn > 60 and r >= g >= b:
+                c = _lerp((r, g, b), (168, 138, 92), 0.7)
+                px[x, y] = (c[0], c[1], c[2], a)
+    return fibers(img, mid, 18, band=(0.10, 0.68))
+
+
+def derive_fireproof_grappler(mid):
+    """Fireproof grappler: muscles marbled with knotted Nomex
+    growths, densest on the swollen torso."""
+    img = fibers(BASES["zombie_grappler"].copy(), mid, 14, band=(0.22, 0.55))
+    return fibers(img, mid + "/arms", 8, band=(0.10, 0.80))
+
+
+
+# ---------------------------------------------------------------- horses
+def _horse_body(img):
+    """Body pixels of the shipped zombie horse (it faces right,
+    head high at the right): opaque, above the legs, left of the
+    neck/head."""
+    px = img.load()
+    return [(x, y) for (x, y) in _opaque(img)
+            if y <= 44 and not (x >= 33 and y <= 32)]
+
+
+def derive_horse_black(mid):
+    """Smoldering stallion: light char over the whole hide, gashes
+    along the underside, and pillars of black smoke pouring from
+    the wounds."""
+    img = char(BASES["zombie_horse"].copy(), mid, blend=0.55)
+    px = img.load()
+    rng = rng_for(mid)
+    # gashes: dark holes at the body's underside
+    gashes = []
+    for gx in (24, 28, 31, 34):
+        rows = [y for y in range(38, 47) if px[gx, y][3] >= 128]
+        if not rows:
+            continue
+        gy = max(rows)
+        gashes.append((gx, gy))
+        for dy in range(-1, 2):
+            for dx in range(-1, 2):
+                x, y = gx + dx, gy + dy
+                if 0 <= x < img.width and 0 <= y < img.height and px[x, y][3] >= 128:
+                    col = (10, 9, 9) if dy > -1 else (66, 54, 48)
+                    px[x, y] = (col[0], col[1], col[2], px[x, y][3])
+    # smoke plumes rise from back gash spots into the clear air
+    spots = []
+    for sx in (23, 29, 35):
+        rows = [y for y in range(img.height) if px[sx, y][3] >= 128]
+        if rows:
+            spots.append((sx, min(rows)))
+    for (sx, sy) in spots:
+        x, y = sx, sy
+        for _step in range(rng.randint(11, 15)):
+            y -= rng.randint(1, 2)
+            x += rng.choice((-1, 0, 0))
+            for _p in range(rng.randint(2, 3)):
+                nx, ny = x + rng.randint(-1, 1), y + rng.randint(-1, 1)
+                if 0 <= nx < img.width and 0 <= ny < img.height and px[nx, ny][3] == 0:
+                    px[nx, ny] = (18, 16, 18, rng.randint(120, 160))
+    return img
+
+
+def derive_horse_pale(mid):
+    """Pale charger: slight pale tint overall, then eight
+    overlapping plates of asymmetrical bone tissue over the body."""
+    img = BASES["zombie_horse"].copy()
+    px = img.load()
+    rng = rng_for(mid)
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a >= 128:
+                c = _lerp((r, g, b), (200, 198, 188), 0.20)
+                px[x, y] = (c[0], c[1], c[2], a)
+    region = [(x, y) for (x, y) in _horse_body(img) if 30 <= y <= 43 and 19 <= x <= 37]
+    for _ in range(8):
+        if not region:
+            break
+        cx, cy = region[rng.randrange(len(region))]
+        rx, ry = rng.randint(4, 6), rng.randint(3, 4)
+        pts = set()
+        n = 7
+        for i in range(n):
+            a_ = 2 * math.pi * i / n
+            jr = rng.uniform(0.75, 1.15)
+            pts.add((cx + round(math.cos(a_) * rx * jr),
+                     cy + round(math.sin(a_) * ry * jr)))
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        blob = set()
+        for y in range(min(ys), max(ys) + 1):
+            for x in range(min(xs), max(xs) + 1):
+                if ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 0.81:
+                    blob.add((x, y))
+        for (x, y) in blob:
+            if 0 <= x < img.width and 0 <= y < img.height:
+                col = (216, 208, 190) if rng.random() > 0.18 else (184, 176, 158)
+                a = px[x, y][3]
+                px[x, y] = (col[0], col[1], col[2], max(a, 255))
+        for (x, y) in blob:  # dark seam along the lower-right edge
+            if (x + 1, y) not in blob or (x, y + 1) not in blob:
+                if rng.random() < 0.7 and 0 <= x < img.width and 0 <= y < img.height:
+                    px[x, y] = (120, 112, 96, 255)
+    return img
+
+
+def derive_horse_red(mid):
+    """Sinewy warhorse: no skin -- the hide is remapped to bloody
+    musculature by luminance; bone and near-black parts stay, and
+    bright tears fleck the body."""
+    img = BASES["zombie_horse"].copy()
+    px = img.load()
+    rng = rng_for(mid)
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            L = _lum(r, g, b)
+            mx, mn = max(r, g, b), min(r, g, b)
+            if L <= 25 or (L > 150 and mx - mn < 40):
+                continue  # near-black and pale bone stay
+            t = min(1.0, L / 200.0)
+            c = _ramp(int(t * 255), (96, 26, 22), (168, 54, 44), (216, 110, 92))
+            px[x, y] = (c[0], c[1], c[2], a)
+    body = _horse_body(img)
+    for _ in range(6):
+        if not body:
+            break
+        x, y = body[rng.randrange(len(body))]
+        for (nx, ny) in ((x, y), (x + 1, y)):
+            if 0 <= nx < img.width and px[nx, ny][3] >= 128:
+                px[nx, ny] = (226, 130, 110, px[nx, ny][3])
+    return img
+
+
+def derive_horse_white(mid):
+    """Acidic zombie horse: a WHITE horse -- the hide is remapped
+    to a pale ramp by luminance (near-black hooves, outline and
+    eyes stay dark) -- with a translucent reservoir of caustic
+    bile showing through the abdomen; the belly bulges below it."""
+    img = BASES["zombie_horse"].copy()
+    px = img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            L = _lum(r, g, b)
+            if L < 40:
+                continue  # hooves, outline, eyes stay near-black
+            c = _ramp(L, (120, 118, 112), (196, 194, 186),
+                      (242, 240, 234))
+            px[x, y] = (c[0], c[1], c[2], a)
+    cx, cy, rx, ry = 30, 40, 8, 4
+    for y in range(img.height):
+        for x in range(img.width):
+            d = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2
+            if d > 1:
+                continue
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            if d <= 0.32:
+                col, na = (196, 224, 110), 220
+            else:
+                col, na = (150, 180, 70), 200
+            c = _lerp((r, g, b), col, 0.78)
+            px[x, y] = (c[0], c[1], c[2], na)
+    for x in range(cx - rx, cx + rx + 1):  # the belly bulges 1 px down
+        rows = [y for y in range(38, 52) if px[x, y][3] >= 128]
+        if not rows:
+            continue
+        yb = max(rows)
+        if yb + 1 < img.height and px[x, yb + 1][3] == 0:
+            r, g, b, a = px[x, yb]
+            px[x, yb + 1] = (r, g, b, a)
+    return img
+
+
+def _graft(canvas, crop, x0, y0, angle=0):
+    """Paste a cropped graft onto the canvas with a 1 px dark seam
+    outline around its silhouette, so the fusion reads."""
+    if angle:
+        crop = crop.rotate(angle, resample=Image.NEAREST, expand=False)
+    cp = crop.load()
+    sil = {(x, y) for y in range(crop.height) for x in range(crop.width)
+           if cp[x, y][3] >= 128}
+    for (x, y) in sil:
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                nx, ny = x + dx, y + dy
+                if (nx, ny) not in sil \
+                        and 0 <= x0 + nx < canvas.width \
+                        and 0 <= y0 + ny < canvas.height:
+                    canvas.putpixel((x0 + nx, y0 + ny), (30, 22, 20, 255))
+    canvas.alpha_composite(crop, (x0, y0))
+
+
+def derive_zomborg_devourer(mid):
+    """Zomborg devourer: a collage derivation -- a fleshed hulk
+    body as the bloated central mass, with heads, limbs and a
+    cybernetic arm cropped from other UltiCa sprites grafted on
+    at grotesque angles, seams outlined."""
+    rng = rng_for(mid)
+    body = BASES["zombie_hulk"].copy()
+    px = body.load()
+    for y in range(body.height):
+        for x in range(body.width):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            c = _lerp((r, g, b), (196, 130, 110), 0.35)  # raw flesh
+            if y >= 64:  # the legs sink into the mass
+                c = _lerp(c, (90, 58, 50), 0.45)
+            px[x, y] = (c[0], c[1], c[2], a)
+    opaque = [(x, y) for y in range(body.height) for x in range(body.width)
+              if px[x, y][3] >= 128]
+    for col, f, n, rmin, rmax in (((120, 70, 58), 0.35, 14, 3, 6),
+                                  ((226, 180, 150), 0.30, 6, 2, 4)):
+        for _ in range(n):  # seeded bulge shading: bruised + pale
+            cx, cy = opaque[rng.randrange(len(opaque))]
+            rad = rng.randint(rmin, rmax)
+            for y in range(cy - rad, cy + rad + 1):
+                for x in range(cx - rad, cx + rad + 1):
+                    if 0 <= x < body.width and 0 <= y < body.height \
+                            and (x - cx) ** 2 + (y - cy) ** 2 <= rad * rad:
+                        r, g, b, a = px[x, y]
+                        if a >= 128:
+                            c = _lerp((r, g, b), col, f)
+                            px[x, y] = (c[0], c[1], c[2], a)
+    canvas = Image.new("RGBA", (96, 96), (0, 0, 0, 0))
+    canvas.alpha_composite(body, (16, 0))
+    # grafts: crops from shipped UltiCa sprites, native pixel scale
+    head_z = BASES["zombie_2"].crop((5, 11, 16, 23))
+    _graft(canvas, head_z, 21, 45, angle=-30)      # out of the left side
+    sk = BASES["skeleton"].copy()
+    skeletalize(sk)
+    _skull(sk)
+    _graft(canvas, sk.crop((10, 8, 21, 18)), 58, 18, angle=-25)  # right shoulder
+    cyber = BASES["zomborg"].crop((16, 11, 31, 34))
+    _graft(canvas, cyber, 60, 36)                  # robotic limb, right
+    arm_b = BASES["zombie_brute"].crop((2, 13, 13, 36))
+    _graft(canvas, arm_b, 16, 28)                  # hanging off the left
+    leg_z = BASES["zombie_2"].crop((15, 29, 24, 42))
+    _graft(canvas, leg_z, 30, 74, angle=70)        # sideways, out of the leg
+    px = canvas.load()
+    opaque = [(x, y) for y in range(96) for x in range(96)
+              if px[x, y][3] >= 128]
+    for _ in range(10):  # dark wound flecks on the mass
+        x, y = opaque[rng.randrange(len(opaque))]
+        col = (60, 30, 26) if rng.random() < 0.5 else (80, 40, 34)
+        px[x, y] = (col[0], col[1], col[2], px[x, y][3])
+        if rng.random() < 0.5 and x + 1 < 96 and px[x + 1, y][3] >= 128:
+            px[x + 1, y] = (col[0], col[1], col[2], px[x + 1, y][3])
+    torso = [(x, y) for (x, y) in opaque if 30 <= x <= 62 and 30 <= y <= 70]
+    for _ in range(3):  # metal plates fused into the body
+        cx, cy = torso[rng.randrange(len(torso))]
+        w, h = rng.randint(4, 5), rng.randint(3, 4)
+        for y in range(cy, cy + h):
+            for x in range(cx, cx + w):
+                if 0 <= x < 96 and 0 <= y < 96 and px[x, y][3] >= 128:
+                    edge = x in (cx, cx + w - 1) or y in (cy, cy + h - 1)
+                    px[x, y] = (90, 92, 98, 255) if edge else (140, 142, 148, 255)
+        for (rx, ry) in ((cx + 1, cy + 1), (cx + w - 2, cy + h - 2)):
+            if 0 <= rx < 96 and 0 <= ry < 96 and px[rx, ry][3] >= 128:
+                px[rx, ry] = (60, 60, 66, 255)  # rivets
+    return canvas
+
+
+# ================================================================ tables
+DIR_BY_SIZE = {(32, 32): "pngs_normal_32x32", (64, 64): "pngs_large_64x64",
+               (96, 96): "pngs_giant_96x96", (32, 48): "pngs_human_body_plus_32x48",
+               (64, 96): "pngs_huge_64x96"}
+BG_BY_SIZE = {(32, 32): "shadow_32x32_normal", (64, 64): "shadow_64x64_normal",
+              (96, 96): "", (32, 48): "shadow_32x48_normal",
+              (64, 96): "shadow_64x96_large"}
+BG_EXCEPTION = {"mon_dog_incorporeal": ""}  # it casts no shadow
+CREDITS_DERIVED = ("Derived from the base monster's UltiCa sprite (UltiCa "
+                   "tileset, CC BY-SA 3.0) with the alteration its def "
+                   "states applied by draw_finisher_undead.py for the CDDA "
+                   "Voxel coverage audit (2026-12-01). License: CC BY-SA "
+                   "3.0, as the tileset.\n")
+CREDITS_DERIVED_MULTI = ("Collage derived from shipped UltiCa sprites -- "
+                         "mon_zombie_hulk (body), mon_zombie_2 (head, leg), "
+                         "mon_skeleton (skull), mon_zomborg (cybernetic arm) "
+                         "and mon_zombie_brute (arm) (UltiCa tileset, "
+                         "CC BY-SA 3.0) -- fused per its def by "
+                         "draw_finisher_undead.py for the CDDA Voxel "
+                         "coverage audit (2026-12-01). License: CC BY-SA "
+                         "3.0, as the tileset.\n")
+CREDITS_DERIVED_CAT = ("Derived from the overlay's own mon_cat_black sprite "
+                       "(CDDA Voxel coverage audit) with the alteration its "
+                       "def states applied by draw_finisher_undead.py "
+                       "(2026-12-01). License: CC BY-SA 3.0, as the tileset.\n")
+
+DERIVE = {
+    # pupae: decoys share the non-decoy's seed, so the PNGs are identical
+    "mon_brute_pupa": lambda mid: fiber_wrap(BASES["zombie_brute"].copy(), "mon_brute_pupa"),
+    "mon_brute_pupa_decoy": lambda mid: fiber_wrap(BASES["zombie_brute"].copy(), "mon_brute_pupa"),
+    "mon_hulk_pupa": lambda mid: fiber_wrap(BASES["zombie_hulk"].copy(), "mon_hulk_pupa"),
+    "mon_hulk_pupa_decoy": lambda mid: fiber_wrap(BASES["zombie_hulk"].copy(), "mon_hulk_pupa"),
+    "mon_cat_void": derive_cat_void,
+    "mon_cat_liquid": derive_cat_liquid,
+    "mon_dog_antimemetic": derive_dog_antimemetic,
+    "mon_dog_cuspated": derive_dog_cuspated,
+    "mon_dog_howling": derive_dog_howling,
+    "mon_dog_incorporeal": derive_dog_incorporeal,
+    "mon_dog_scorched": lambda mid: char(BASES["zombie_dog"].copy(), mid),
+    "mon_dog_scorched_hulk": lambda mid: char(BASES["dog_zombie_hulk"].copy(), mid, heavy=True),
+    "mon_dog_telekenetic": derive_dog_telekenetic,
+    "mon_skeleton_slasher": derive_skeleton_slasher,
+    "mon_skeleton_executioner": derive_skeleton_executioner,
+    "mon_skeleton_reaper": derive_skeleton_reaper,
+    "mon_skeleton_necro": derive_skeleton_necro,
+    "mon_zombie_child_base": lambda mid: derive_plain("zombie_child"),
+    "mon_zombie_fiend_rust": lambda mid: char(BASES["zombie_fiend"].copy(), mid, shards=True),
+    "mon_zombie_scorched_brute": lambda mid: char(BASES["zombie_brute"].copy(), mid),
+    "mon_zombie_scorched_rust": lambda mid: char(BASES["zombie_2"].copy(), mid, shards=True),
+    "mon_zombie_scorched_lasher": lambda mid: char(BASES["zombie_grappler"].copy(), mid),
+    "mon_zombie_fireproof": derive_fireproof,
+    "mon_zombie_fireproof_brute": derive_fireproof_brute,
+    "mon_zombie_fireproof_grappler": derive_fireproof_grappler,
+    "mon_zombie_horse_black": derive_horse_black,
+    "mon_zombie_horse_pale": derive_horse_pale,
+    "mon_zombie_horse_red": derive_horse_red,
+    "mon_zombie_horse_white": derive_horse_white,
+    "mon_zombie_soldier_no_weakpoints": lambda mid: derive_plain("zombie_soldier"),
+    "mon_zombie_survivor_no_weakpoints": lambda mid: derive_plain("zombie_2"),
+    # test fixture like the no_weakpoints pair: its def asks for nothing
+    # visual, so plain by design -- no treatment at all
+    "pseudo_weakpoint_mon": lambda mid: derive_plain("zombie_2"),
+    "mon_zomborg_devourer": derive_zomborg_devourer,
+}
+CAT_DERIVED = {"mon_cat_void", "mon_cat_liquid"}
+MULTI_DERIVED = {"mon_zomborg_devourer"}
+
+# procedural holdouts: the non-batch sprites this script has always
+# owned.
+PROCEDURAL = [
     ("mon_zombie_xedra_scarlet_sea", "pngs_normal_32x32", 32, xedra_scarlet),
     ("mon_zomborg_boss_string_dimension", "pngs_normal_32x32", 32, zomborg_boss),
-    ("mon_dog_antimemetic", "pngs_normal_32x32", 32, dog_antimemetic),
-    ("mon_dog_cuspated", "pngs_normal_32x32", 32, dog_cuspated),
-    ("mon_dog_howling", "pngs_normal_32x32", 32, dog_howling),
-    ("mon_dog_incorporeal", "pngs_normal_32x32", 32, dog_incorporeal),
-    ("mon_dog_scorched", "pngs_normal_32x32", 32, dog_scorched),
-    ("mon_dog_telekenetic", "pngs_normal_32x32", 32, dog_telekenetic),
-    ("mon_cat_liquid", "pngs_normal_32x32", 32, cat_liquid),
-    ("mon_cat_void", "pngs_normal_32x32", 32, cat_void),
     ("mon_ghoul_lab_adult", "pngs_normal_32x32", 32, ghoul_adult),
     ("mon_ghoul_lab_baby", "pngs_normal_32x32", 32, ghoul_baby),
     ("mon_ghoul_lab_juvenile", "pngs_normal_32x32", 32, ghoul_juvenile),
     ("pseudo_debug_bullet_sponge", "pngs_normal_32x32", 32, pseudo_sponge),
-    ("pseudo_weakpoint_mon", "pngs_normal_32x32", 32, pseudo_weakpoint),
-    ("mon_skeleton_executioner", "pngs_large_64x64", 64, skel_executioner),
-    ("mon_skeleton_reaper", "pngs_large_64x64", 64, skel_reaper),
-    ("mon_zombie_scorched_brute", "pngs_large_64x64", 64, scorched_brute),
-    ("mon_zombie_fiend_rust", "pngs_large_64x64", 64, fiend_rust),
-    ("mon_zombie_fireproof_brute", "pngs_large_64x64", 64, fireproof_brute),
-    ("mon_zombie_brute_string_dimension", "pngs_large_64x64", 64, brute_string),
-    ("mon_zomborg_devourer", "pngs_large_64x64", 64, zomborg_devourer),
     ("mon_zomborg_devourer_string_dimension", "pngs_large_64x64", 64, zomborg_devourer_string),
-    ("mon_brute_pupa", "pngs_large_64x64", 64, brute_pupa),
-    ("mon_brute_pupa_decoy", "pngs_large_64x64", 64, brute_pupa_decoy),
-    ("mon_zombie_horse_black", "pngs_giant_96x96", 96, horse_black),
-    ("mon_zombie_horse_pale", "pngs_giant_96x96", 96, horse_pale),
-    ("mon_zombie_horse_red", "pngs_giant_96x96", 96, horse_red),
-    ("mon_zombie_horse_white", "pngs_giant_96x96", 96, horse_white),
+    ("mon_zombie_brute_string_dimension", "pngs_large_64x64", 64, brute_string),
     ("mon_zombie_inner_cabins_grue", "pngs_giant_96x96", 96, grue),
-    ("mon_dog_scorched_hulk", "pngs_giant_96x96", 96, dog_scorched_hulk),
-    ("mon_hulk_pupa", "pngs_giant_96x96", 96, hulk_pupa),
-    ("mon_hulk_pupa_decoy", "pngs_giant_96x96", 96, hulk_pupa_decoy),
+]
+PREVIEW_ORDER = [
+    "mon_skeleton_necro", "mon_skeleton_slasher", "mon_zombie_scorched_lasher",
+    "mon_zombie_scorched_rust", "mon_zombie_fireproof", "mon_zombie_fireproof_grappler",
+    "mon_zombie_soldier_no_weakpoints", "mon_zombie_survivor_no_weakpoints",
+    "mon_zombie_child_base", "mon_zombie_xedra_scarlet_sea",
+    "mon_zomborg_boss_string_dimension", "mon_dog_antimemetic", "mon_dog_cuspated",
+    "mon_dog_howling", "mon_dog_incorporeal", "mon_dog_scorched",
+    "mon_dog_telekenetic", "mon_cat_liquid", "mon_cat_void",
+    "mon_ghoul_lab_adult", "mon_ghoul_lab_baby", "mon_ghoul_lab_juvenile",
+    "pseudo_debug_bullet_sponge", "pseudo_weakpoint_mon",
+    "mon_skeleton_executioner", "mon_skeleton_reaper", "mon_zombie_scorched_brute",
+    "mon_zombie_fiend_rust", "mon_zombie_fireproof_brute",
+    "mon_zombie_brute_string_dimension", "mon_zomborg_devourer",
+    "mon_zomborg_devourer_string_dimension", "mon_brute_pupa", "mon_brute_pupa_decoy",
+    "mon_zombie_horse_black", "mon_zombie_horse_pale", "mon_zombie_horse_red",
+    "mon_zombie_horse_white", "mon_zombie_inner_cabins_grue", "mon_dog_scorched_hulk",
+    "mon_hulk_pupa", "mon_hulk_pupa_decoy",
 ]
 
 
@@ -1114,29 +2116,48 @@ def render(mid, size, fn):
     return c.img
 
 
+def _write(folder, mid, img, bg, credits):
+    os.makedirs(folder, exist_ok=True)
+    img.save(os.path.join(folder, mid + ".png"))
+    with open(os.path.join(folder, mid + ".json"), "w") as f:
+        f.write(json.dumps([{"id": mid, "fg": mid, "bg": bg}], indent=2) + "\n")
+    with open(os.path.join(folder, "credits.txt"), "w") as f:
+        f.write(credits)
+
+
 def main():
-    imgs = {}
-    for mid, sheet, size, fn in ENTRIES:
+    for mid, sheet, size, fn in PROCEDURAL:
         img = render(mid, size, fn)
-        imgs[mid] = img
-        folder = os.path.join(BASE, sheet, "monsters", mid)
-        os.makedirs(folder, exist_ok=True)
-        img.save(os.path.join(folder, mid + ".png"))
-        with open(os.path.join(folder, mid + ".json"), "w") as f:
-            f.write(json.dumps([{"id": mid, "fg": mid, "bg": ""}], indent=2) + "\n")
-        with open(os.path.join(folder, "credits.txt"), "w") as f:
-            f.write(CREDITS)
+        _write(os.path.join(BASE, sheet, "monsters", mid), mid, img, "", CREDITS)
         print(f"wrote {sheet}/monsters/{mid}/{mid}.png ({size}, {size})")
-    # contact sheet: 7 x 6 grid of 96px cells
+    for mid, derive in DERIVE.items():
+        img = derive(mid)
+        sheet = DIR_BY_SIZE[(img.width, img.height)]
+        for other in set(DIR_BY_SIZE.values()):
+            stale = os.path.join(BASE, other, "monsters", mid)
+            if other != sheet and os.path.isdir(stale):
+                shutil.rmtree(stale)
+        bg = BG_EXCEPTION.get(mid, BG_BY_SIZE[(img.width, img.height)])
+        credits = CREDITS_DERIVED_CAT if mid in CAT_DERIVED else \
+            CREDITS_DERIVED_MULTI if mid in MULTI_DERIVED else CREDITS_DERIVED
+        _write(os.path.join(BASE, sheet, "monsters", mid), mid, img, bg, credits)
+        print(f"wrote {sheet}/monsters/{mid}/{mid}.png {img.size} derived")
+    # shared credits for the derived sprites' main size dir (UltiCa base art)
+    _hb_credits = os.path.join(BASE, "pngs_human_body_plus_32x48", "monsters", "credits.txt")
+    if not os.path.exists(_hb_credits):
+        with open(_hb_credits, "w") as f:
+            f.write(CREDITS_DERIVED)
+    # contact sheet: 7 x 6 grid of 96px cells, sprites as written on disk
     cell, cols = 96, 7
-    rows = (len(ENTRIES) + cols - 1) // cols
+    rows = (len(PREVIEW_ORDER) + cols - 1) // cols
     sheet_img = Image.new("RGBA", (cols * cell, rows * cell), (34, 36, 44, 255))
     sd = ImageDraw.Draw(sheet_img)
-    for i, (mid, _sheet, size, _fn) in enumerate(ENTRIES):
+    for i, mid in enumerate(PREVIEW_ORDER):
         cx, cy = (i % cols) * cell, (i // cols) * cell
         sd.rectangle([cx, cy, cx + cell - 1, cy + cell - 1], outline=(58, 60, 70, 255))
-        im = imgs[mid]
-        if size != cell:
+        hits = _glob.glob(os.path.join(BASE, "pngs_*", "monsters", mid, mid + ".png"))
+        im = Image.open(hits[0]).convert("RGBA")
+        if im.size != (cell, cell):
             im = im.resize((cell, cell), Image.NEAREST)
         sheet_img.alpha_composite(im, (cx, cy))
     sheet_img.save(os.path.join(BASE, "preview_finisher_undead.png"))
