@@ -88,6 +88,23 @@ impl OrbitCamera {
         )
     }
 
+    /// World-space target delta for a pan step, with the
+    /// same per-component finite guards as `pan()` — the
+    /// App keeps this delta as its pan offset, so the
+    /// follow step can re-apply it after the player moves
+    /// without the offset drifting from the camera target.
+    pub fn pan_delta(&self, right_delta: f32, forward_delta: f32) -> Vec3 {
+        let (right, forward) = self.ground_axes();
+        let mut delta = Vec3::ZERO;
+        if right_delta.is_finite() {
+            delta += right * right_delta;
+        }
+        if forward_delta.is_finite() {
+            delta += forward * forward_delta;
+        }
+        delta
+    }
+
     /// Pan the follow target along the camera-relative
     /// ground-plane axes (mouse-camera lane: middle-drag
     /// pan): `right_delta` moves the target along the
@@ -96,13 +113,7 @@ impl OrbitCamera {
     /// units; each non-finite component is ignored and the
     /// target is re-clamped, like orbit()/follow().
     pub fn pan(&mut self, right_delta: f32, forward_delta: f32) {
-        let (right, forward) = self.ground_axes();
-        if right_delta.is_finite() {
-            self.target += right * right_delta;
-        }
-        if forward_delta.is_finite() {
-            self.target += forward * forward_delta;
-        }
+        self.target += self.pan_delta(right_delta, forward_delta);
         self.clamp();
     }
 
@@ -272,6 +283,27 @@ mod tests {
         bad.pan(1.0, 1.0);
         assert!(bad.target.is_finite(), "a NaN yaw must not poison the target");
         assert!(bad.eye().is_finite());
+    }
+
+    /// Mouse-camera lane (Joey 2026-12-07 correction):
+    /// `pan_delta` is exactly the target movement `pan`
+    /// applies for the same step — the App accumulates it
+    /// as its pan offset, so the offset can never drift
+    /// from the target. Non-finite components are ignored
+    /// in both, identically.
+    #[test]
+    fn test_pan_delta_matches_pan() {
+        for yaw in [0.0f32, 45.0, 90.0, 180.0, 270.0] {
+            let mut cam = OrbitCamera::default();
+            cam.yaw_deg = yaw;
+            let before = cam.target;
+            let delta = cam.pan_delta(3.0, -2.0);
+            cam.pan(3.0, -2.0);
+            assert!((cam.target - before - delta).length() < 1e-6);
+        }
+        let cam = OrbitCamera::default();
+        assert_eq!(cam.pan_delta(f32::NAN, 2.0), Vec3::new(0.0, 0.0, -2.0));
+        assert_eq!(cam.pan_delta(f32::INFINITY, f32::NAN), Vec3::ZERO);
     }
 
     /// Mouse-camera lane: the pan scale is the visible

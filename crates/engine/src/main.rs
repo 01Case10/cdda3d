@@ -530,8 +530,19 @@ struct App {
     /// Player tile the camera last followed (mouse-camera
     /// lane): `sync_frame_args` recentres only when this
     /// changes, so a middle-drag pan survives publishes
-    /// until the player actually moves.
+    /// with the player standing still — and the pan offset
+    /// below is re-applied, so it survives player moves
+    /// too (Joey 2026-12-07).
     last_follow_tile: Option<[i32; 3]>,
+    /// Middle-drag pan offset, world space (mouse-camera
+    /// lane, Joey 2026-12-07): the camera target is the
+    /// player position PLUS this offset. Every middle-drag
+    /// pan step adds its world delta here as well as to
+    /// the target, so the follow step can keep the pan
+    /// when the player moves instead of snapping back
+    /// onto them. Starts at zero: with no pan, follow
+    /// lands exactly on the player.
+    pan_offset: Vec3,
     started: Instant,
 }
 
@@ -681,6 +692,7 @@ impl App {
             drag_from: None,
             pan_from: None,
             last_follow_tile: None,
+            pan_offset: Vec3::ZERO,
             started: Instant::now(),
         }
     }
@@ -808,17 +820,28 @@ impl App {
                     // player's tile changed — a fresh publish
                     // with the player standing still must not
                     // undo a middle-drag pan.
+                    //
+                    // Joey 2026-12-07 correction: the target
+                    // is the player PLUS the pan offset — the
+                    // camera follows the player, but the pan
+                    // does not change. A move shifts the
+                    // target by exactly the player's world
+                    // delta and the offset is untouched. The
+                    // first publish takes the same path, so a
+                    // pan made before the first Snapshot
+                    // survives it too.
                     if let Some(player) = w.entities.iter().find(|e| {
                         e.sprite_id == "player_male" || e.sprite_id == "player_female"
                     }) {
                         let p = player.pos;
                         if self.last_follow_tile != Some(p) {
                             self.last_follow_tile = Some(p);
-                            self.camera.follow(Vec3::new(
+                            let player_world = Vec3::new(
                                 p[0] as f32 + 0.5,
                                 1.0,
                                 -(p[1] as f32 + 0.5),
-                            ));
+                            );
+                            self.camera.follow(player_world + self.pan_offset);
                             self.cutaway.player_z = p[2];
                         }
                     }
@@ -1073,6 +1096,18 @@ impl App {
                 .as_ref()
                 .map_or(true, |r| r.camera_drag_allowed())
         }
+    }
+
+    /// Apply one middle-drag pan step: move the camera
+    /// target AND accumulate the same world delta in
+    /// `pan_offset`, so the two never drift apart and the
+    /// follow step can preserve the pan when the player
+    /// moves. The single path the winit handler and the
+    /// tests both use.
+    fn apply_pan(&mut self, right: f32, forward: f32) {
+        let delta = self.camera.pan_delta(right, forward);
+        self.camera.pan(right, forward);
+        self.pan_offset += delta;
     }
 
     /// Route one right-button press/release in the STUB
@@ -1388,7 +1423,7 @@ impl ApplicationHandler for App {
                         if let Some((right, forward)) =
                             middle_pan_step(&self.camera, prev, self.cursor, height)
                         {
-                            self.camera.pan(right, forward);
+                            self.apply_pan(right, forward);
                             self.pacer.mark_camera_dirty();
                         }
                     }
@@ -2747,8 +2782,16 @@ mod app_wiring_tests {
     /// instantly undoing any pan (and any middle-drag pan
     /// with it). The camera recentres only when the player's
     /// tile changes.
+    ///
+    /// Joey 2026-12-07 correction: the pan ALSO survives
+    /// the player moving — the target is the player PLUS
+    /// the pan offset, so a move shifts the target by
+    /// exactly the player's world delta and the offset is
+    /// unchanged. (The first version of this test asserted
+    /// the target snapped back onto the player on a move;
+    /// that was the bug Joey corrected.)
     #[test]
-    fn live_app_pan_survives_until_the_player_moves() {
+    fn live_app_pan_survives_player_moves() {
         let (tx, _rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
         let share: engine::client::SharedWireScene =
             std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -2785,8 +2828,12 @@ mod app_wiring_tests {
         };
         publish(&mut app, 5, 5);
         assert_eq!(app.camera.target, Vec3::new(5.5, 1.0, -5.5));
-        // Pan the camera off the player (a middle-drag pan).
-        app.camera.target = Vec3::new(15.5, 1.0, -15.5);
+        // Pan the camera off the player, through the real
+        // middle-drag path: at yaw 0, right is +x and
+        // forward is -z, so this is offset (10, 0, -10).
+        app.apply_pan(10.0, 10.0);
+        assert_eq!(app.camera.target, Vec3::new(15.5, 1.0, -15.5));
+        assert_eq!(app.pan_offset, Vec3::new(10.0, 0.0, -10.0));
         // A fresh publish with the player still on (5, 5)
         // must NOT recentre.
         publish(&mut app, 5, 5);
@@ -2795,12 +2842,129 @@ mod app_wiring_tests {
             Vec3::new(15.5, 1.0, -15.5),
             "a same-tile publish must not undo the pan"
         );
-        // The player moves: the camera follows again.
+        // The player moves (5, 5) -> (5, 9): the target
+        // shifts by exactly the player's world delta
+        // (0, 0, -4) — the pan offset (10, 0, -10) is
+        // preserved, NOT snapped back onto the player.
         publish(&mut app, 5, 9);
         assert_eq!(
             app.camera.target,
-            Vec3::new(5.5, 1.0, -9.5),
-            "the camera follows the player once they move"
+            Vec3::new(15.5, 1.0, -19.5),
+            "a player move follows the player but keeps the pan"
+        );
+        assert_eq!(app.pan_offset, Vec3::new(10.0, 0.0, -10.0));
+    }
+
+    /// Mouse-camera lane, Joey 2026-12-07 correction: the
+    /// camera follows the player, but the pan does not
+    /// change. Pan by a known offset, move the player by a
+    /// known delta, and require the target to move by
+    /// exactly that delta — twice, and with zero pan the
+    /// target still lands exactly on the player.
+    #[test]
+    fn live_app_follow_keeps_pan_offset() {
+        let (tx, _rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
+        let share: engine::client::SharedWireScene =
+            std::sync::Arc::new(std::sync::Mutex::new(None));
+        let mut app = App::new(WindowConfig {
+            renderer_kind: RendererKind::Rt,
+            textures_dir: None,
+            effects: None,
+            billboards: None,
+            ui_stub: false,
+            light_hour: None,
+            vehicle_fixture: false,
+            transient_fixture_ms: None,
+            render_scale: 1,
+            fine_props: false,
+            live: Some(LiveWindowLink {
+                share: share.clone(),
+                ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                input: tx,
+            }),
+        });
+        let publish = |app: &mut App, x: i32, y: i32| {
+            let mut snap = proto::SnapshotT::default();
+            let mut player = proto::EntityT::default();
+            player.id = 1;
+            player.sprite_id = Some("player_male".to_string());
+            player.pos = Some(proto::Vec3iT { x, y, z: 0 });
+            snap.entities = Some(vec![player]);
+            let wire = engine::wire::WireScene::from_map(
+                mesher::chunk::ChunkMap::new(mesher::scale::WorldScale::default()),
+                &snap,
+            );
+            *share.lock().expect("share lock") = Some(wire);
+            app.sync_frame_args();
+        };
+        publish(&mut app, 5, 5);
+        assert_eq!(app.camera.target, Vec3::new(5.5, 1.0, -5.5));
+        // Pan (10, 0, -4) at yaw 0: right +10, forward +4.
+        app.apply_pan(10.0, 4.0);
+        assert_eq!(app.camera.target, Vec3::new(15.5, 1.0, -9.5));
+        assert_eq!(app.pan_offset, Vec3::new(10.0, 0.0, -4.0));
+        // Move one: (5, 5) -> (5, 9), world delta (0, 0, -4).
+        let before = app.camera.target;
+        publish(&mut app, 5, 9);
+        assert_eq!(
+            app.camera.target - before,
+            Vec3::new(0.0, 0.0, -4.0),
+            "the target moves by exactly the player's world delta"
+        );
+        assert_eq!(app.camera.target, Vec3::new(15.5, 1.0, -13.5));
+        assert_eq!(app.pan_offset, Vec3::new(10.0, 0.0, -4.0));
+        // Move two: (5, 9) -> (8, 9), world delta (+3, 0, 0).
+        let before = app.camera.target;
+        publish(&mut app, 8, 9);
+        assert_eq!(
+            app.camera.target - before,
+            Vec3::new(3.0, 0.0, 0.0),
+            "the second move preserves the offset again"
+        );
+        assert_eq!(app.camera.target, Vec3::new(18.5, 1.0, -13.5));
+        assert_eq!(app.pan_offset, Vec3::new(10.0, 0.0, -4.0));
+        // Zero pan: a fresh app follows exactly onto the
+        // player (no regression in plain follow).
+        let (tx2, _rx2) = std::sync::mpsc::channel::<engine::client::LiveInput>();
+        let share2: engine::client::SharedWireScene =
+            std::sync::Arc::new(std::sync::Mutex::new(None));
+        let mut plain = App::new(WindowConfig {
+            renderer_kind: RendererKind::Rt,
+            textures_dir: None,
+            effects: None,
+            billboards: None,
+            ui_stub: false,
+            light_hour: None,
+            vehicle_fixture: false,
+            transient_fixture_ms: None,
+            render_scale: 1,
+            fine_props: false,
+            live: Some(LiveWindowLink {
+                share: share2.clone(),
+                ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                input: tx2,
+            }),
+        });
+        let publish2 = |app: &mut App, x: i32, y: i32| {
+            let mut snap = proto::SnapshotT::default();
+            let mut player = proto::EntityT::default();
+            player.id = 1;
+            player.sprite_id = Some("player_male".to_string());
+            player.pos = Some(proto::Vec3iT { x, y, z: 0 });
+            snap.entities = Some(vec![player]);
+            let wire = engine::wire::WireScene::from_map(
+                mesher::chunk::ChunkMap::new(mesher::scale::WorldScale::default()),
+                &snap,
+            );
+            *share2.lock().expect("share lock") = Some(wire);
+            app.sync_frame_args();
+        };
+        publish2(&mut plain, 5, 5);
+        publish2(&mut plain, 6, 7);
+        assert_eq!(
+            plain.camera.target,
+            Vec3::new(6.5, 1.0, -7.5),
+            "with zero pan the target lands exactly on the player"
         );
     }
 
