@@ -39,6 +39,13 @@ slab whose top reproduces the texture pixel-for-pixel, so
 the fine path seats it like any furniture prop and the
 gate's model requirement is met by a model that renders.
 
+Void rows (the four open-air defs) emit as an EMPTY entry —
+see README "Void rows": a zero-solid-voxel model plus fully
+transparent layers, so the def seats and renders as nothing
+on both paths. The void branch takes precedence over the
+texture branch; see models.py batch-12 header for the
+loader evidence.
+
 Usage:
     python3 generate.py [--base DIR] [--out DIR] [--ids a,b,c]
 
@@ -46,9 +53,11 @@ Default ids: every entity with a builder in models.py (i.e.
 every QA batch landed so far). An id is refused unless it is
 in the entity table, in the pinned fallback list, has a
 builder for its table asset kind ("3D model" in BUILDERS,
-"Texture" in TEXTURE_BUILDERS), and has NO entry in the base
-run (a base entry would mean the def was never a fallback
-def).
+"Texture" in TEXTURE_BUILDERS, "void" in VOID_IDS), and has
+NO modelled entry in the base run (a modelled base entry
+would mean the def was never a fallback def; a model-less
+base entry — the three t_open_air* defs — is exactly the
+fallback condition, and the generated entry supersedes it).
 """
 
 import argparse
@@ -193,12 +202,22 @@ def main():
         ids = [s.strip() for s in args.ids.split(",") if s.strip()]
     else:
         ids = sorted(set(model_lib.BUILDERS)
-                     | set(model_lib.TEXTURE_BUILDERS))
+                     | set(model_lib.TEXTURE_BUILDERS)
+                     | set(model_lib.VOID_IDS))
 
     print(f"loading base materials.json from {base} ...")
     with open(os.path.join(base, "materials.json")) as f:
         mats = json.load(f)
-    base_ids = {m["id"] for m in mats["materials"]}
+    # A base entry only disqualifies an id when it already
+    # carries a MODEL (then the def resolves and was never a
+    # fallback def). A model-less base entry is exactly the
+    # fallback condition: the three t_open_air* defs have
+    # base entries (transparent, no model) and are pinned
+    # fallback ids. The generated entry supersedes the base
+    # one by last-wins in the loader's by_id map (see the
+    # void branch below).
+    base_modelled = {mats["materials"][m["material_index"]]["id"]
+                     for m in mats.get("models", [])}
     with open(os.path.join(base, "blocks.json")) as f:
         blocks_meta = json.load(f)
     layer_count = blocks_meta["layer_count"]
@@ -211,8 +230,17 @@ def main():
         asset, desc = table[sid]
         if sid not in pinned:
             sys.exit(f"{sid}: not in the pinned fallback list")
-        if sid in base_ids:
-            sys.exit(f"{sid}: already has a base-run entry — not a fallback def")
+        if sid in base_modelled:
+            sys.exit(f"{sid}: already has a modelled base-run entry — "
+                     "not a fallback def")
+        if sid in model_lib.VOID_IDS:
+            # A void is neither a model nor a texture: the
+            # entry is an empty model + fully transparent
+            # layers (see models.py batch-12 header). The
+            # table rows are Texture rows; the void branch
+            # takes precedence over the texture branch.
+            jobs.append((sid, 12, desc, asset, model_lib.build_void_model()))
+            continue
         if asset == "3D model":
             if sid not in model_lib.BUILDERS:
                 sys.exit(f"{sid}: no builder in models.py (batch not landed)")
@@ -253,7 +281,17 @@ def main():
     next_layer = layer_count
     manifest = []
     for sid, batch, desc, asset, payload in jobs:
-        if asset == "Texture":
+        if sid in model_lib.VOID_IDS:
+            # Void: no model content, no layers — a single
+            # fully transparent image serves all three views
+            # (and the sprite). The model itself is the
+            # empty Model from build_void_model().
+            from PIL import Image
+            model = payload
+            blank = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
+            images = {"side": blank, "top": blank, "bottom": blank}
+            sprite_view = "top"
+        elif asset == "Texture":
             pixels, base_col = payload
             model = model_lib.build_texture_slab(pixels, base_col)
             imgs = texture_layers(pixels, base_col)
@@ -275,7 +313,7 @@ def main():
             next_layer += 1
         mi = next_index
         next_index += 1
-        mats["materials"].append({
+        mat_entry = {
             "bottom_layer": layers["bottom"],
             "cutout": True,
             "generated": True,
@@ -294,7 +332,14 @@ def main():
             "top_layer": layers["top"],
             "transparency": "cutout",
             "transparent": False,
-        })
+        }
+        if sid in model_lib.VOID_IDS:
+            # Mirror the base run's own t_open_air entry:
+            # a transparent material, not a cutout one.
+            mat_entry["transparency"] = "transparent"
+            mat_entry["transparent"] = True
+            mat_entry["cutout"] = False
+        mats["materials"].append(mat_entry)
         mats.setdefault("models", []).append({
             "material_index": mi,
             "palette": model.palette,
@@ -315,6 +360,15 @@ def main():
         if asset == "Texture":
             entry["mechanism"] = ("tileable texture layers + "
                                   "ground-slab model")
+        if sid in getattr(model_lib, "VOID_IDS", ()):
+            entry["void"] = True
+            entry["void_note"] = (
+                "void: the def is open air — the entry is an "
+                "empty model (0 solid voxels) + fully "
+                "transparent layers, so it seats and renders as "
+                "nothing on both paths by design")
+            entry["mechanism"] = ("empty model + fully transparent "
+                                  "layers — renders as nothing")
         manifest.append(entry)
         print(f"generated {sid}: material_index {mi}, layers "
               f"{layers['side']}/{layers['top']}/{layers['bottom']}, "
@@ -339,9 +393,10 @@ def main():
                 "re-running the generator; batches land by adding "
                 "builders to `tools/fallback-assets/models.py`.\n\n")
         for e in manifest:
+            void = " [VOID — renders as nothing]" if e.get("void") else ""
             f.write(f"- `{e['id']}` (batch {e['batch']}, {e['asset']}, "
                     f"material_index {e['material_index']}, "
-                    f"{e['solid_voxels']} solid voxels) — "
+                    f"{e['solid_voxels']} solid voxels){void} — "
                     f"{e['description']}\n")
     print(f"done: {len(manifest)} generated entries -> {out}")
 

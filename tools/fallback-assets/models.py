@@ -8124,3 +8124,785 @@ BUILDERS.update({
     "t_unfolded_wall": (11, build_unfolded_wall),
     "t_wall_warped": (11, build_wall_warped),
 })
+
+
+# ---------------------------------------------------------------- batch 12
+# FINAL BATCH — the last 19 unresolved terrain defs. Scope derived
+# from the entity table (entities.md) alone: the gate's unresolved
+# list after batch 11 was exactly these 19.
+#  (a) MISC TERRAIN SINGLES (15): t_beehive_natural,
+#  t_brick_oven_base, t_cvdbody, t_elevator_control_no_roof,
+#  t_elevator_control_off_no_roof, t_gates_boom_barrier,
+#  t_intercom_balthazar, t_leanto, t_milking_machine, t_missile,
+#  t_missile_exploded, t_nanofab_body, t_nuclear_reactor,
+#  t_rad_platform, t_saltwater_cube.
+#  (b) VOID DEFS (4): t_floor_brood_fake, t_open_air,
+#  t_open_air_rooved, t_open_air_rooved_outside — Joey's called
+#  decision (2026-12-01): an EMPTY entry that seats and renders
+#  as nothing, so the gate goes fully green.
+#
+# The void mechanism, established empirically in this batch
+# (see generate.py's void branch + crates/engine/tests/
+# void_entry_gate.rs):
+#  * The loader ACCEPTS a zero-solid-voxel model:
+#    PropModelData::parse only requires a non-zero size
+#    product and a voxels hex string whose length matches
+#    it; the palette may be empty because no index is ever
+#    referenced. The entry therefore carries model: Some,
+#    so the gate's model test passes.
+#  * The fine path stamps nothing: stamp_terrain's Standing
+#    branch clears the tile's standing volume, then stamps
+#    the model's cells — zero of them — so the tile
+#    contributes no fine-layer blocks at all.
+#  * The coarse path samples nothing: the entry's layers are
+#    fully transparent 32x32 RGBA (alpha 0 everywhere).
+#  * Material fields mirror the base run's OWN t_open_air
+#    entry (transparency "transparent", transparent true,
+#    cutout false) — the voxelizer already marks open air
+#    exactly this way.
+#  The void path lives in generate.py (VOID_IDS), not in
+#  BUILDERS/TEXTURE_BUILDERS: a void is neither a model nor
+#  a texture, and the generator refuses to emit an id that
+#  is not in the table / pinned list / builder set, so the
+#  void branch is the only way these four land.
+
+import math as _math12
+
+VOID_IDS = {
+    "t_floor_brood_fake",
+    "t_open_air",
+    "t_open_air_rooved",
+    "t_open_air_rooved_outside",
+}
+
+
+def build_void_model():
+    """The void entry's model: a 32x1x32 grid with NO solid
+    voxels and an empty palette. solid_count is 0 by
+    construction — that is the point of the entry."""
+    return Model([32, 1, 32], [], [EMPTY] * (32 * 1 * 32))
+
+
+# t_beehive_natural — "A natural beehive tucked into a cavity
+# in a tree trunk: layered golden-yellow wax comb bulging from
+# a dark hollow in rough bark, its surface a dense pattern of
+# hexagonal cells. Bees swarm in and out of the opening..."
+BEE_BARK = (96, 74, 52)
+BEE_BARK_D = (74, 56, 40)
+BEE_BARK_L = (120, 94, 66)
+BEE_HOLLOW = (28, 20, 14)
+BEE_COMB = (214, 168, 62)
+BEE_COMB_D = (178, 134, 44)
+BEE_COMB_L = (236, 196, 96)
+BEE_BEE = (40, 32, 20)
+
+
+def build_beehive_natural():
+    b = Builder(28)
+    # Trunk: rough bark column with vertical striping.
+    for x in range(6, 26):
+        for z in range(6, 26):
+            r = (x * 7 + z * 13) % 100
+            c = BEE_BARK_D if r < 30 else (BEE_BARK_L if r > 82
+                                           else BEE_BARK)
+            for y in range(0, 28):
+                # slight taper at the top
+                if y > 22 and (x < 8 or x > 23 or z < 8 or z > 23):
+                    continue
+                b.set(x, y, z, c)
+    # Dark hollow on the front face (high z).
+    for x in range(11, 21):
+        for y in range(8, 21):
+            b.set(x, y, 25, BEE_HOLLOW)
+    # Golden comb bulging out of the hollow: layered, with
+    # hex-cell dots and soft honey-light rims.
+    for y in range(9, 20):
+        for x in range(12, 20):
+            for z in range(26, 30):
+                c = BEE_COMB_D if y % 3 == 0 else BEE_COMB
+                if (x * 3 + y * 5 + z * 2) % 7 == 0:
+                    c = BEE_COMB_D
+                if (x * 3 + y * 5 + z * 2) % 11 == 0:
+                    c = BEE_COMB_L
+                b.set(x, y, z, c)
+    for y in range(9, 20):
+        b.set(12, y, 29, BEE_COMB_L)
+        b.set(19, y, 29, BEE_COMB_L)
+    # Bees swarming at the opening — each one touching the
+    # comb or the trunk face, never floating.
+    for (x, y, z) in [(13, 19, 30), (17, 12, 30), (15, 18, 30),
+                      (11, 15, 29), (20, 19, 30), (14, 10, 30)]:
+        b.set(x, y, z, BEE_BEE)
+    return b.build()
+
+
+# t_brick_oven_base — "A low, flat-topped platform of carefully
+# stacked fired bricks, yellowish-tan in color, laid in neat
+# level courses to form the base of an oven that was never
+# finished... no firebox opening or chimney."
+OVEN_BRICK = (188, 162, 108)
+OVEN_BRICK_D = (168, 142, 92)
+OVEN_BRICK_L = (204, 178, 124)
+OVEN_MORTAR = (148, 128, 94)
+
+
+def build_brick_oven_base():
+    b = Builder(8)
+    for y in range(0, 7):
+        for z in range(2, 30):
+            for x in range(2, 30):
+                course = y // 2
+                joint = ((x + (4 if course % 2 else 0)) % 8 == 0)
+                seam = (y % 2 == 1)
+                if joint or seam:
+                    c = OVEN_MORTAR
+                elif (x * 5 + z * 3 + y) % 9 == 0:
+                    c = OVEN_BRICK_D
+                elif (x + z) % 11 == 0:
+                    c = OVEN_BRICK_L
+                else:
+                    c = OVEN_BRICK
+                b.set(x, y, z, c)
+    # flat even top: brick tops with a mortar grid
+    for z in range(2, 30):
+        for x in range(2, 30):
+            joint = ((x + 4) % 8 == 0) or (z % 8 == 0)
+            b.set(x, 7, z, OVEN_MORTAR if joint else OVEN_BRICK)
+    return b.build()
+
+
+# t_cvdbody — "The main body of a chemical vapor deposition
+# machine: a bulky dark-gray industrial apparatus, a large
+# sealed metal chamber with heavy flanges, pipes and cable
+# conduits running into its sides, and status fittings on its
+# face."
+CVD_DARK = (70, 72, 78)
+CVD_DARK2 = (56, 58, 64)
+CVD_STEEL = (120, 124, 130)
+CVD_STEEL_D = (96, 100, 106)
+CVD_PIPE = (88, 90, 96)
+
+
+def build_cvdbody():
+    b = Builder(28)
+    # sealed chamber
+    b.box(4, 0, 4, 27, 24, 27, CVD_DARK)
+    # plinth
+    b.box(3, 0, 3, 28, 1, 28, CVD_DARK2)
+    # heavy flange bands, proud of the chamber
+    b.box(3, 8, 3, 28, 9, 28, CVD_STEEL_D)
+    b.box(3, 18, 3, 28, 19, 28, CVD_STEEL_D)
+    # flange bolts on the front face
+    for x in range(4, 28, 4):
+        b.set(x, 8, 28, CVD_STEEL)
+        b.set(x, 19, 28, CVD_STEEL)
+    # pipes running into the sides
+    b.box(0, 12, 12, 4, 14, 16, CVD_PIPE)
+    b.box(27, 14, 10, 31, 16, 14, CVD_PIPE)
+    b.box(12, 25, 12, 16, 27, 16, CVD_PIPE)
+    # cable conduit down the front face
+    b.box(24, 2, 28, 25, 22, 28, CVD_DARK2)
+    # status fittings: small panel with a dark display and
+    # three indicator lights, front face
+    b.box(18, 14, 28, 23, 19, 28, CVD_STEEL_D)
+    b.box(19, 17, 28, 22, 18, 28, (20, 24, 30))
+    b.set(19, 15, 28, (90, 220, 110))
+    b.set(21, 15, 28, (225, 165, 45))
+    b.set(23, 15, 28, (200, 60, 50))
+    return b.build()
+
+
+# t_elevator_control_no_roof / t_elevator_control_off_no_roof —
+# "An elevator control panel: a dark-gray metal faceplate
+# mounted at standing height, with a column of floor buttons,
+# a small indicator display, and a key switch." The _off
+# twin is identical in form but dead: dark display, no lit
+# button, duller face.
+ELEV_FACE = (92, 94, 98)
+ELEV_FACE_D = (70, 72, 76)
+ELEV_POST = (60, 62, 66)
+ELEV_BTN = (180, 180, 185)
+ELEV_LIT = (90, 220, 110)
+ELEV_AMBER = (225, 165, 45)
+ELEV_DARK = (28, 28, 32)
+
+
+def _elevator_panel(powered):
+    b = Builder(27)
+    # mounting post
+    b.box(14, 0, 14, 17, 10, 17, ELEV_POST)
+    # faceplate at standing height
+    face = ELEV_FACE if powered else ELEV_FACE_D
+    b.box(11, 10, 14, 20, 26, 17, face)
+    # column of floor buttons on the front face
+    for i, y in enumerate((13, 16, 19, 22)):
+        c = ELEV_AMBER if (powered and i == 1) else ELEV_BTN
+        b.box(14, y, 18, 15, y + 1, 18, c)
+    # indicator display
+    if powered:
+        b.box(13, 24, 18, 18, 25, 18, ELEV_LIT)
+        b.set(15, 24, 18, ELEV_DARK)
+        b.set(16, 25, 18, ELEV_DARK)
+    else:
+        b.box(13, 24, 18, 18, 25, 18, ELEV_DARK)
+    # key switch, bottom right of the plate
+    b.box(18, 11, 18, 19, 12, 18, ELEV_DARK)
+    b.set(18, 12, 18, (220, 220, 220))
+    return b.build()
+
+
+def build_elevator_control_no_roof():
+    return _elevator_panel(True)
+
+
+def build_elevator_control_off_no_roof():
+    return _elevator_panel(False)
+
+
+# t_gates_boom_barrier — "A control pedestal for a parking
+# boom barrier: a compact post-mounted control box with a
+# red-and-cyan marked face, buttons and a key switch for
+# raising and lowering a nearby barrier arm."
+BOOM_POST = (70, 74, 80)
+BOOM_BOX = (142, 150, 158)
+BOOM_RED = (200, 60, 55)
+BOOM_CYAN = (60, 180, 200)
+BOOM_GREEN = (40, 200, 80)
+
+
+def build_gates_boom_barrier():
+    b = Builder(26)
+    # mounting post
+    b.box(14, 0, 14, 18, 12, 18, BOOM_POST)
+    # control box with a stepped lid
+    b.box(11, 12, 13, 20, 24, 19, BOOM_BOX)
+    b.box(12, 25, 14, 19, 25, 18, BOOM_BOX)
+    # red-and-cyan marked face (front, proud of the box)
+    b.box(12, 21, 20, 19, 23, 20, BOOM_RED)
+    b.box(12, 20, 20, 19, 20, 20, BOOM_CYAN)
+    # buttons + key switch below the stripe
+    b.box(13, 16, 20, 14, 17, 20, BOOM_GREEN)
+    b.box(16, 16, 20, 17, 17, 20, BOOM_RED)
+    b.box(18, 16, 20, 19, 17, 20, (30, 30, 34))
+    b.set(18, 17, 20, (220, 220, 220))
+    return b.build()
+
+
+# t_intercom_balthazar — "A hastily installed intercom panel:
+# a plain light-gray metal box with a speaker grille and a
+# push-to-talk button, with the microphone and speaker left
+# dangling on their wires beside it instead of properly
+# mounted. The wiring is exposed and improvised."
+INTERCOM_BOX = (178, 180, 184)
+INTERCOM_POST = (90, 92, 96)
+INTERCOM_DARK = (40, 42, 46)
+INTERCOM_WIRE = (30, 30, 34)
+
+
+def build_intercom_balthazar():
+    b = Builder(26)
+    # mounting post + light-gray box
+    b.box(14, 0, 14, 17, 12, 17, INTERCOM_POST)
+    b.box(12, 12, 14, 20, 24, 17, INTERCOM_BOX)
+    # speaker grille: dark dotted grid on the face
+    for x in range(13, 20, 2):
+        for y in range(18, 23, 2):
+            b.set(x, y, 18, INTERCOM_DARK)
+    # push-to-talk button below the grille
+    b.box(15, 14, 18, 16, 15, 18, (195, 70, 60))
+    # improvised wiring: a diagonal run across the face
+    for i in range(4):
+        b.set(12 + i, 23 - i, 18, INTERCOM_WIRE)
+    # dangling microphone on its wire, left of the box
+    for y in range(7, 12):
+        b.set(12, y, 16, INTERCOM_WIRE)
+    b.box(11, 4, 15, 13, 6, 17, (50, 52, 56))
+    # dangling speaker on its wire, right of the box
+    for y in range(9, 12):
+        b.set(21, y, 16, INTERCOM_WIRE)
+    b.box(20, 6, 15, 22, 8, 17, (60, 62, 66))
+    return b.build()
+
+
+# t_leanto — "A pine lean-to shelter: a slanted roof of
+# layered pine branches and boughs, green-brown with needles,
+# propped on poles against a support so one side is open."
+LEANTO_NEEDLE = (70, 92, 56)
+LEANTO_NEEDLE_L = (96, 108, 62)
+LEANTO_BRANCH = (110, 88, 58)
+LEANTO_POLE = (110, 88, 60)
+
+
+def build_leanto():
+    b = Builder(22)
+    # support poles: tall pair at the back, short pair at
+    # the front (the roof's low edge)
+    for (x, z, h) in [(3, 4, 20), (28, 4, 20),
+                      (3, 26, 9), (28, 26, 9)]:
+        b.box(x, 0, z, x + 1, h, z + 1, LEANTO_POLE)
+    # slanted roof: y 20 at the back (z=3) down to y 8 at
+    # the front (z=27), three voxels thick, pine masses
+    for z in range(3, 29):
+        t = (z - 3) / 25.0
+        ytop = round(20 - 12 * t)
+        for x in range(2, 30):
+            for dy in range(0, 3):
+                y = ytop - dy
+                if y < 0:
+                    continue
+                r = (x * 5 + z * 11 + y * 3) % 100
+                c = (LEANTO_NEEDLE if r < 45 else
+                     (LEANTO_NEEDLE_L if r < 80 else LEANTO_BRANCH))
+                b.set(x, y, z, c)
+    return b.build()
+
+
+# t_milking_machine — "A dairy milking machine: a light-gray
+# stainless steel unit with a cylindrical collection vessel,
+# rubber-lined suction cups on flexible hoses, and a small
+# pump housing with dials and fittings."
+MILK_STEEL = (172, 177, 182)
+MILK_STEEL_D = (140, 145, 150)
+MILK_HOUSING = (150, 154, 158)
+MILK_RUBBER = (26, 26, 30)
+MILK_CUP = (30, 30, 34)
+
+
+def build_milking_machine():
+    b = Builder(20)
+    # cylindrical collection vessel, brushed steel
+    b.cyl_y(14, 15, 6, 0, 15, MILK_STEEL)
+    b.cyl_y(14, 15, 6, 0, 1, MILK_STEEL_D)
+    b.cyl_y(14, 15, 6, 14, 15, (150, 155, 160))
+    # lid handle
+    b.box(13, 16, 14, 15, 17, 16, (120, 124, 130))
+    # pump housing with dials on top
+    b.box(21, 0, 10, 28, 10, 20, MILK_HOUSING)
+    for (x, z) in [(23, 13), (26, 16)]:
+        b.box(x, 11, z, x + 1, 11, z + 1, (235, 235, 235))
+        b.set(x, 11, z, (200, 60, 50))
+    # black rubber hoses: stepped runs from the housing to
+    # the vessel rim
+    for i in range(6):
+        b.box(21 - i, 8 + i, 15, 22 - i, 9 + i, 16, MILK_RUBBER)
+    for i in range(5):
+        b.box(21 - i, 4 + i, 12, 22 - i, 5 + i, 13, MILK_RUBBER)
+    # suction cups at the vessel top rim
+    for (x, z) in [(10, 12), (18, 12), (10, 18), (18, 18)]:
+        b.box(x, 16, z, x + 1, 17, z + 1, MILK_CUP)
+    # coiled tubing at the side, rings stacked against the
+    # housing so each ring is attached
+    for y in range(2, 9, 2):
+        b.cyl_y(29, 15, 2, y, y, MILK_RUBBER)
+    return b.build()
+
+
+# t_missile — "A section of an intercontinental ballistic
+# missile: a huge cylindrical segment of pale blue-gray
+# missile body, smooth painted metal with panel seams, rivet
+# lines, and stenciled markings."
+MISSILE = (166, 180, 190)
+MISSILE_D = (140, 156, 166)
+MISSILE_L = (190, 202, 210)
+MISSILE_RIVET = (120, 134, 144)
+
+
+def _missile_surface_z(x):
+    """Front-surface z of the r=13 cylinder at column x."""
+    dx = x - 16
+    return 16 + int(round(_math12.sqrt(max(0, 169 - dx * dx))))
+
+
+def build_missile():
+    b = Builder(32)
+    # base ring
+    b.cyl_y(16, 16, 14, 0, 2, (120, 128, 134))
+    # main body
+    b.cyl_y(16, 16, 13, 3, 30, MISSILE)
+    # panel seams: darker rings
+    for y in (10, 20):
+        b.cyl_y(16, 16, 13, y, y, MISSILE_D)
+    # rivet lines along the seams, on the cylinder surface
+    for k in range(24):
+        ang = k * _math12.pi / 12
+        x = 16 + int(round(13 * _math12.cos(ang)))
+        z = 16 + int(round(13 * _math12.sin(ang)))
+        for y in (10, 20):
+            b.set(x, y, z, MISSILE_RIVET)
+    # stenciled markings: a pale panel with dark letter
+    # blocks, hugging the front surface
+    for x in range(13, 20):
+        z = _missile_surface_z(x)
+        for y in range(22, 26):
+            b.set(x, y, z, MISSILE_L)
+    for x in range(14, 18):
+        z = _missile_surface_z(x)
+        b.set(x, 23, z, (52, 58, 64))
+        b.set(x, 24, z, (52, 58, 64))
+    # top cap
+    b.cyl_y(16, 16, 11, 31, 31, MISSILE_L)
+    return b.build()
+
+
+# t_missile_exploded — "A blown-out section of an ICBM: a huge
+# cylindrical missile body segment in light gray, ruptured and
+# peeled open with blackened, twisted metal around the breach.
+# Scorch marks, torn panel seams, and exposed internal
+# structure show this rocket is never going anywhere."
+MISSILE_X = (170, 170, 172)
+MISSILE_X_SCORCH = (58, 48, 42)
+MISSILE_X_DARK = (34, 30, 28)
+MISSILE_X_TORN = (92, 88, 82)
+MISSILE_X_STEEL = (110, 112, 118)
+
+
+def build_missile_exploded():
+    b = Builder(32)
+    # base ring
+    b.cyl_y(16, 16, 14, 0, 2, (110, 112, 116))
+    # lower body intact
+    b.cyl_y(16, 16, 13, 3, 17, MISSILE_X)
+    # upper shell (r 12..13): the front-right quadrant is
+    # peeled away above a jagged edge that varies with angle
+    for y in range(18, 31):
+        for x in range(3, 30):
+            for z in range(3, 30):
+                dx, dz = x - 16, z - 16
+                r2 = dx * dx + dz * dz
+                if not (144 <= r2 <= 169):
+                    continue
+                ang = _math12.atan2(dz, dx)
+                top = 20 + int(4 * _math12.sin(ang * 3.0))
+                if 0 < ang < _math12.pi / 2 and y >= top:
+                    continue  # peeled away by the blast
+                c = MISSILE_X
+                # scorch on the shell just outside the breach
+                if (y >= top - 2 and
+                        ((-0.35 < ang <= 0) or
+                         (_math12.pi / 2 <= ang <
+                          _math12.pi / 2 + 0.35))):
+                    if (x * 3 + y * 7 + z * 5) % 3 == 0:
+                        c = MISSILE_X_SCORCH
+                b.set(x, y, z, c)
+    # blackened interior ring (r 10..11), breached in the
+    # same quadrant so the guts show through
+    for y in range(18, 31):
+        for x in range(5, 28):
+            for z in range(5, 28):
+                dx, dz = x - 16, z - 16
+                r2 = dx * dx + dz * dz
+                if not (100 <= r2 <= 121):
+                    continue
+                ang = _math12.atan2(dz, dx)
+                top = 18 + int(4 * _math12.sin(ang * 3.0))
+                if 0 < ang < _math12.pi / 2 and y >= top:
+                    continue
+                b.set(x, y, z, MISSILE_X_DARK)
+    # exposed internal structure: steel ring bands at the
+    # breach levels + a central pipe rising through the gap
+    for y in (18, 26):
+        for x in range(3, 30):
+            for z in range(3, 30):
+                dx, dz = x - 16, z - 16
+                if 144 <= dx * dx + dz * dz <= 169:
+                    b.set(x, y, z, MISSILE_X_STEEL)
+    b.cyl_y(16, 16, 2, 10, 26, MISSILE_X_STEEL)
+    # twisted flaps bent outward from the breach rims
+    # (three voxels long: the shell rim is at 29, the grid
+    # ends at 31)
+    for i in range(3):
+        b.set(29 + i, 22 - i // 2, 16, MISSILE_X_TORN)
+        b.set(29 + i, 22 - i // 2, 17, MISSILE_X_TORN)
+        b.set(16, 22 - i // 2, 29 + i, MISSILE_X_TORN)
+        b.set(17, 22 - i // 2, 29 + i, MISSILE_X_TORN)
+    b.set(31, 20, 16, MISSILE_X_SCORCH)
+    b.set(16, 20, 31, MISSILE_X_SCORCH)
+    return b.build()
+
+
+# t_nanofab_body — "A nanofabricator: a great dark-gray column
+# of advanced machinery, a self-contained miniature factory
+# with a sealed build chamber, articulated robotic assembler
+# arms visible behind a viewing panel, and layered printer
+# gantries stacked inside."
+NANO_DARK = (76, 79, 86)
+NANO_DARK2 = (60, 63, 70)
+NANO_BAND = (88, 91, 98)
+NANO_GLASS = (150, 182, 192)
+NANO_ARM = (52, 54, 60)
+
+
+def build_nanofab_body():
+    b = Builder(31)
+    # main column + plinth
+    b.box(8, 0, 8, 23, 30, 23, NANO_DARK)
+    b.box(7, 0, 7, 24, 2, 24, NANO_DARK2)
+    # layered printer gantries: proud bands
+    b.box(7, 6, 7, 24, 8, 24, NANO_BAND)
+    b.box(7, 24, 7, 24, 26, 24, NANO_BAND)
+    # viewing panel on the front face, glassy
+    for x in range(12, 20):
+        for y in range(14, 23):
+            b.set(x, y, 24, NANO_GLASS)
+    # robotic assembler arms visible through the panel
+    b.box(13, 15, 24, 13, 19, 24, NANO_ARM)
+    b.box(13, 19, 24, 16, 19, 24, NANO_ARM)
+    b.box(17, 16, 24, 17, 20, 24, NANO_ARM)
+    b.box(17, 20, 24, 19, 20, 24, NANO_ARM)
+    # status lights along the top edge
+    for i, c in enumerate([(90, 220, 110), (225, 165, 45),
+                           (80, 140, 230)]):
+        b.set(12 + i * 3, 29, 24, c)
+    # ports at the base front
+    for x in (10, 20):
+        b.box(x, 3, 24, x + 1, 4, 24, (40, 42, 48))
+    # subtle vertical seams on the front
+    for y in range(3, 30):
+        b.set(9, y, 24, (64, 67, 74))
+        b.set(22, y, 24, (64, 67, 74))
+    return b.build()
+
+
+# t_nuclear_reactor — "A naval nuclear reactor core
+# installation: a massive cylindrical pressure vessel of heavy
+# steel with a pale green painted finish, ringed with coolant
+# pipes, valve wheels, and armored conduit. Bolted flanges,
+# warning placards, and thick shielding walls..."
+REACTOR_GREEN = (150, 176, 150)
+REACTOR_GREEN_D = (120, 144, 120)
+REACTOR_PIPE = (100, 118, 100)
+REACTOR_SHIELD = (110, 130, 110)
+
+
+def build_nuclear_reactor():
+    b = Builder(30)
+    # thick shielding skirt
+    b.box(2, 0, 2, 29, 4, 29, REACTOR_SHIELD)
+    # pressure vessel
+    b.cyl_y(16, 16, 14, 5, 28, REACTOR_GREEN)
+    # bolted flanges with bolt dots
+    b.cyl_y(16, 16, 15, 6, 7, REACTOR_GREEN_D)
+    b.cyl_y(16, 16, 15, 20, 21, REACTOR_GREEN_D)
+    for k in range(16):
+        ang = k * _math12.pi / 8
+        x = 16 + int(round(15 * _math12.cos(ang)))
+        z = 16 + int(round(15 * _math12.sin(ang)))
+        b.set(x, 6, z, (90, 108, 90))
+        b.set(x, 21, z, (90, 108, 90))
+    # coolant pipes ringing the vessel
+    for (px, pz) in [(16, 2), (16, 30), (2, 16), (30, 16)]:
+        b.cyl_y(px, pz, 2, 5, 26, REACTOR_PIPE)
+    # valve wheels on the pipe fronts
+    for (px, pz) in [(16, 0), (16, 31), (0, 16), (31, 16)]:
+        b.box(px - 1, 15, pz - 1, px + 1, 17, pz + 1,
+              (150, 60, 55))
+    # armored conduit across the front
+    b.box(4, 24, 30, 27, 25, 31, (96, 112, 96))
+    # warning placards on the front: yellow, flush on the
+    # r=14 surface (the r=13 helper + 1 lands on it)
+    for x in range(12, 16):
+        z = _missile_surface_z(x) + 1  # r=14 surface
+        for y in range(12, 15):
+            b.set(x, y, z, (225, 190, 60))
+    # stepped top cap
+    b.cyl_y(16, 16, 12, 29, 29, (140, 164, 140))
+    return b.build()
+
+
+# t_rad_platform — "A radiation exposure platform: a pale blue
+# industrial platform apparatus with a containment housing at
+# its center, a hoist mechanism above it for raising a
+# radioactive source from a shielded well, and heavy sealed
+# doors. Warning trefoils and thick shielding..."
+RAD_BLUE = (142, 172, 196)
+RAD_HOUSING = (160, 186, 205)
+RAD_FRAME = (110, 132, 152)
+RAD_DOOR = (52, 58, 64)
+RAD_TREFOIL = (225, 190, 60)
+
+
+def build_rad_platform():
+    b = Builder(20)
+    # pale blue platform slab
+    b.box(4, 0, 4, 27, 3, 27, RAD_BLUE)
+    # containment housing at the center
+    b.box(12, 4, 12, 19, 12, 19, RAD_HOUSING)
+    # heavy sealed door on the housing front
+    b.box(12, 5, 20, 15, 11, 20, RAD_DOOR)
+    # hoist frame: posts at the housing corners
+    for (x, z) in [(11, 11), (20, 11), (11, 20), (20, 20)]:
+        b.box(x, 4, z, x, 18, z, RAD_FRAME)
+    # crossbeam + cable + hook above the housing
+    b.box(11, 18, 15, 20, 19, 16, RAD_FRAME)
+    b.box(15, 13, 15, 16, 17, 16, (40, 44, 48))
+    b.box(15, 12, 15, 16, 12, 16, (40, 44, 48))
+    b.set(16, 11, 15, (40, 44, 48))
+    # warning trefoil on the housing front
+    for (x, y) in [(13, 8), (14, 9), (15, 8), (14, 7)]:
+        b.set(x, y, 20, RAD_TREFOIL)
+    b.set(14, 8, 20, (30, 30, 30))
+    # trefoil on the platform top near the front edge
+    for (x, y) in [(6, 4), (7, 4), (8, 4), (7, 4)]:
+        b.set(x, 4, 26, RAD_TREFOIL)
+    b.set(7, 4, 26, (30, 30, 30))
+    return b.build()
+
+
+# t_saltwater_cube — "A full volume of deep salt water:
+# translucent blue water filling the whole space from surface
+# to bottom, deep enough that feet cannot touch ground. Light
+# fades with depth and faint suspended particles drift in the
+# blue."
+# Voxels cannot be translucent, so this is the honest
+# approximation the format supports: a full 32^3 volume whose
+# blue darkens with depth, with pale suspended specks. It
+# reads as a solid block of deep water, not as a container.
+def build_saltwater_cube():
+    b = Builder(32)
+    for y in range(32):
+        t = y / 31.0
+        c = _lerp3((96, 164, 212), (10, 48, 108), 1.0 - t)
+        for z in range(32):
+            for x in range(32):
+                cc = c
+                if (x * 7 + y * 13 + z * 17) % 67 == 0:
+                    cc = _lerp3(c, (220, 235, 245), 0.5)
+                b.set(x, y, z, cc)
+    return b.build()
+
+
+# batch 12 registrations — the 15 singles. The 4 void ids are
+# NOT registered here: generate.py handles VOID_IDS on its own
+# branch (a void is neither a model nor a texture).
+BUILDERS.update({
+    "t_beehive_natural": (12, build_beehive_natural),
+    "t_brick_oven_base": (12, build_brick_oven_base),
+    "t_cvdbody": (12, build_cvdbody),
+    "t_elevator_control_no_roof": (12, build_elevator_control_no_roof),
+    "t_elevator_control_off_no_roof": (12,
+                                       build_elevator_control_off_no_roof),
+    "t_gates_boom_barrier": (12, build_gates_boom_barrier),
+    "t_intercom_balthazar": (12, build_intercom_balthazar),
+    "t_leanto": (12, build_leanto),
+    "t_milking_machine": (12, build_milking_machine),
+    "t_missile": (12, build_missile),
+    "t_missile_exploded": (12, build_missile_exploded),
+    "t_nanofab_body": (12, build_nanofab_body),
+    "t_nuclear_reactor": (12, build_nuclear_reactor),
+    "t_rad_platform": (12, build_rad_platform),
+    "t_saltwater_cube": (12, build_saltwater_cube),
+})
+
+
+# t_nl_broken_metal_floor — "A metal floor plate surface, pale
+# cyan-gray steel, cratered and ruptured by impact with torn
+# curled edges and radial cracks — and through the cracks and
+# dents emanates a faint, eerie glow."
+#
+# This id is pinned in the 282 census but chain-resolves via
+# looks_like to batch 10's t_broken_metal_floor, so it never
+# appeared in any batch's unresolved list — and the gate's
+# end state demands an OWN marked entry for every pinned id
+# (282/282), not just resolution. It lands here, in the
+# final batch, as its own asset: the same cratered plate
+# geometry as the plain floor (same crater centre, same
+# rupture shape — it IS the same plate type), with the eerie
+# glow emanating through the cracks, the gash, and the
+# deepest part of the bowl. Without the glow it would be a
+# duplicate registration; with it, the two plates are
+# blind-distinguishable.
+def tex_nl_broken_metal_floor():
+    base = (96, 106, 110)
+    p = _field((150, 164, 168), (166, 180, 184), 10231,
+               speckle=(138, 152, 156), speckle_amt=0.35)
+    # panel seams + rivets (same plate as the plain floor)
+    for i in range(32):
+        for s in (0, 16):
+            p.set(s, i, (110, 122, 126))
+            p.set(i, s, (110, 122, 126))
+    for (rx, rz) in ((2, 2), (14, 2), (18, 2), (30, 2), (2, 14),
+                     (2, 18), (2, 30), (14, 30), (30, 30),
+                     (30, 14), (18, 30), (30, 18)):
+        p.set(rx, rz, (96, 108, 112))
+    rng = _random10.Random(10232)
+    for _ in range(90):  # dents and scuffs
+        x, z = rng.randrange(32), rng.randrange(32)
+        p.set(x, z, (128, 140, 144))
+
+    # the same irregular rupture as the plain floor
+    cx, cz = 12, 10
+    for dz in range(-11, 12):
+        for dx in range(-11, 12):
+            d = _math10.sqrt(dx * dx + dz * dz)
+            a = _math10.atan2(dz, dx)
+            r = 6.0 + 1.8 * _math10.sin(3 * a + 1.7) \
+                + 1.2 * _math10.sin(7 * a + 0.4)
+            if d > r + 0.5:
+                continue
+            x, z = cx + dx, cz + dz
+            if d < r - 1.2:  # dished, scorched bowl
+                t = 1.0 - d / max(1.0, r)
+                c = _lerp3((110, 118, 122), (56, 58, 62),
+                           0.30 + 0.55 * t)
+                if _h(10233, x, z) % 5 == 0:
+                    c = (40, 38, 40)  # scorch blotch
+                p.set(x, z, c)
+            else:  # torn bright rim
+                if _h(10234, x, z) % 3:
+                    p.set(x, z, (198, 208, 212))
+    for a in (0.4, 1.5, 2.6, 3.8, 5.3):  # radial cracks
+        for t in range(1, 12):
+            x = int(round(cx + t * _math10.cos(a)))
+            z = int(round(cz + t * _math10.sin(a)))
+            p.set(x, z, (58, 60, 64))
+    # the torn gash, running off toward the corner
+    for t in range(0, 15):
+        x, z = 16 + t, 15 + t
+        if x > 30 or z > 30:
+            break
+        p.set(x, z, (52, 54, 58))
+        p.set(x + 1, z, (188, 198, 202))
+        if t % 3 == 0:
+            p.set(x, z + 1, (70, 74, 78))
+    # a soft dented scorch patch instead of a second hole
+    p.disc(28, 4, 2.6, (104, 110, 114))
+    p.disc(28, 4, 1.4, (88, 94, 98))
+
+    # THE GLOW: eerie pale-green light emanating through the
+    # cracks, the gash, and the deepest part of the bowl.
+    # Crack cores go bright; a one-pixel halo beside each
+    # crack line goes dim, so the light reads as coming
+    # THROUGH the metal rather than painted on it.
+    GLOW = (150, 235, 205)
+    GLOW_DIM = (80, 160, 130)
+    for a in (0.4, 1.5, 2.6, 3.8, 5.3):
+        for t in range(1, 12):
+            x = int(round(cx + t * _math10.cos(a)))
+            z = int(round(cz + t * _math10.sin(a)))
+            p.set(x, z, GLOW)
+            for (nx, nz) in ((x + 1, z), (x - 1, z),
+                             (x, z + 1), (x, z - 1)):
+                if 0 <= nx < 32 and 0 <= nz < 32:
+                    if _h(10235, nx, nz) % 2 == 0:
+                        p.set(nx, nz, GLOW_DIM)
+    for t in range(0, 15):  # glow along the gash
+        x, z = 16 + t, 15 + t
+        if x > 30 or z > 30:
+            break
+        if t % 2 == 0:
+            p.set(x, z, GLOW)
+    # glow flecks in the deepest part of the bowl
+    for dz in range(-3, 4):
+        for dx in range(-3, 4):
+            if dx * dx + dz * dz <= 9 and _h(10236, cx + dx,
+                                            cz + dz) % 3 == 0:
+                p.set(cx + dx, cz + dz, GLOW_DIM)
+    return p.rows(), base
+
+
+# The nl floor is a Texture row in the table; it registers
+# here, in the final batch, for the reason in the builder
+# comment above (gate end state: an own entry per pinned id).
+TEXTURE_BUILDERS.update({
+    "t_nl_broken_metal_floor": (12, tex_nl_broken_metal_floor),
+})

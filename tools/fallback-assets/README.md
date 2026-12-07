@@ -57,8 +57,12 @@ active-set rule: generated dir when present, else base). The
 seaters resolve generated defs as OWN entries — resolution
 order (own → looks_like chain → nothing) is unchanged, so if a
 future tileset pin ships real art for one of these ids, the
-base run gains the entry, the id leaves the fallback census,
-and the generator refuses to emit it (asserted in generate.py).
+base run gains a modelled entry, the id leaves the fallback census,
+and the generator refuses to emit it (asserted in generate.py — the
+refusal keys on a *modelled* base entry; a model-less base entry,
+like the three t_open_air* defs carry, is exactly the fallback
+condition and the generated entry supersedes it by last-wins in
+the loader's by_id map).
 
 ## Texture rows
 
@@ -102,6 +106,45 @@ because it genuinely renders on both paths — the manifest
 records these entries with `"asset": "Texture"` and a
 `"mechanism"` note so they stay distinguishable from the
 3D-model entries.
+
+## Void rows
+
+Established in batch 12 (the final batch) for the four
+open-air defs — `t_open_air`, `t_open_air_rooved`,
+`t_open_air_rooved_outside`, `t_floor_brood_fake` — under
+Joey's called decision (2026-12-01): an EMPTY entry that
+seats and renders as nothing, so the gate goes fully green.
+The table rows are Texture rows, but a void is neither a
+model nor a texture: the generator handles `VOID_IDS` on
+its own branch in `generate.py`, which takes precedence
+over the texture branch.
+
+The mechanism, verified empirically (see
+`crates/engine/tests/void_entry_gate.rs`):
+
+- **The loader accepts a zero-solid-voxel model.**
+  `PropModelData::parse` only requires a non-zero size
+  product and a voxels hex string whose length matches
+  it; the palette may be empty because no index is ever
+  referenced. The void model is size [32, 1, 32] with an
+  empty palette and every voxel `EMPTY`, so the entry
+  carries `model: Some(...)` with `solid_count() == 0`
+  and the gate's model test passes.
+- **The fine path stamps nothing.** `stamp_terrain`'s
+  Standing branch clears the tile's standing volume,
+  then stamps the model's cells — zero of them — so the
+  tile contributes no fine-layer blocks at all.
+- **The coarse path samples nothing.** The entry's
+  side/top/bottom/sprite layers are fully transparent
+  32x32 RGBA (alpha 0 everywhere), so no face draws.
+- **Material fields mirror the base run's own
+  `t_open_air` entry** — `transparency: "transparent"`,
+  `transparent: true`, `cutout: false` — the voxelizer
+  already marks open air exactly this way.
+
+The manifest records void entries with `"void": true`, a
+`"void_note"`, and a `"mechanism"` note, so a later reader
+knows the emptiness is deliberate, not a missing asset.
 
 ## Landing a batch
 
