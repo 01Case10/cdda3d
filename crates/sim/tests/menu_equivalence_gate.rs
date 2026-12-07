@@ -1,0 +1,876 @@
+//! Menu-equivalence gate (plan
+//! ~/workspace/your_files/menu-redesign-plan-2026-12-07.md §6,
+//! REVISED 2026-12-07 — system-level equivalence, D6 DECIDED;
+//! capability map
+//! ~/workspace/your_files/menu-capability-map-2026-12-07.md).
+//!
+//! ONE suite is the gate. It folds in `menu_mockup_gate.rs`
+//! (the 7 passing-mockup inventory tests, commit 9d85247 —
+//! that file is deleted by slice 0) as its live shared-path
+//! rows, and adds one `#[ignore]`d test per capability group
+//! from the map. The gate is dual-drive equivalence plus
+//! Modern-only grid assertions. It compares world effects and
+//! capability outcomes between Classic and Modern, never
+//! pixels, layout, or keystrokes: the two scripts for a
+//! capability are allowed to differ — that is the point of
+//! system-level equivalence. Classic is the parity oracle and
+//! is never edited to match Modern.
+//!
+//! Conventions (see the map §1/§6.2):
+//! - A live test drives a capability whose Classic and Modern
+//!   scripts coincide (open, Esc, cursor move, Enter menu).
+//! - An ignored test drives the Classic path (which must work
+//!   today — if it does not, the capability is
+//!   SIM-CLASSIC-MISSING and the test says so) and the Modern
+//!   path from the map, and asserts (a) the shared capability
+//!   outcome and (b) at least one Modern-distinct element from
+//!   that menu's mockup (a tab row, a search box, a detail
+//!   pane, a palette state, a "(Modern)" title — the 07
+//!   inventory renderer marks its title "Inventory (Modern)",
+//!   and later Modern renderers follow the same convention).
+//!   (b) is what fails today: no Modern renderer exists for
+//!   those menus yet. (a) passing while (b) fails is the
+//!   failing-first evidence, not a pass.
+//! - `#[ignore]`d tests name the slice that un-ignores them.
+//!   Run them with `cargo test -p sim --test
+//!   menu_equivalence_gate -- --ignored`.
+
+use std::path::PathBuf;
+
+use proto::{InputKind, InputT, MessageT, UiFrameT, UiMode};
+use sim::ui::MenuStyle;
+use sim::{DefRegistry, Scene, World};
+
+fn defs_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/sim-defs/generated/defs.json")
+}
+
+fn scene_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("scenes/{name}.toml"))
+}
+
+const KEY_ENTER: i32 = 0x1002;
+const KEY_ESCAPE: i32 = 0x1001;
+
+fn key_input(c: char) -> InputT {
+    let mut input = InputT::default();
+    input.kind = InputKind::Key;
+    input.key_code = c as i32;
+    input.pressed = true;
+    input
+}
+
+fn key_code_input(code: i32) -> InputT {
+    let mut input = InputT::default();
+    input.kind = InputKind::Key;
+    input.key_code = code;
+    input.pressed = true;
+    input
+}
+
+fn enter_input() -> InputT {
+    key_code_input(KEY_ENTER)
+}
+
+fn esc_input() -> InputT {
+    key_code_input(KEY_ESCAPE)
+}
+
+fn build_lab(style: MenuStyle) -> (World, DefRegistry) {
+    let reg = DefRegistry::load(&defs_path()).expect("registry loads");
+    let scene = Scene::load_file(&scene_path("parity_lab")).expect("parity_lab loads");
+    let mut world = World::from_scene(&reg, &scene).expect("world builds");
+    world.snapshot(&reg);
+    world.ui.set_menu_style(style);
+    (world, reg)
+}
+
+/// Drive a char-key script and return the resulting grid rows.
+fn drive(world: &mut World, reg: &DefRegistry, keys: &str) -> Vec<String> {
+    for c in keys.chars() {
+        world.apply_input(reg, &key_input(c));
+    }
+    world.ui_grid().row_strings()
+}
+
+fn ui_frames(msgs: &[MessageT]) -> Vec<&UiFrameT> {
+    msgs.iter()
+        .filter_map(|m| match m {
+            MessageT::UiFrame(f) => Some(&**f),
+            _ => None,
+        })
+        .collect()
+}
+
+fn has_delta(msgs: &[MessageT]) -> bool {
+    msgs.iter().any(|m| matches!(m, MessageT::Delta(_)))
+}
+
+fn contains(rows: &[String], token: &str) -> bool {
+    rows.iter().any(|r| r.contains(token))
+}
+
+/// Display names of the pinned carried set (parity_lab
+/// header; the same names both styles render).
+const CARRIED_NAMES: [&str; 8] = [
+    "Glock carry pistol",
+    "9x19mm",
+    "screwdriver",
+    "cracker",
+    "The Baker's Companion",
+    "rock",
+    "t-shirt",
+    "backpack",
+];
+
+/// The cursor item: the row carrying the `>` selection
+/// marker (both styles draw `"> {invlet} {name}"`).
+fn selected_name(rows: &[String]) -> Option<&'static str> {
+    for row in rows {
+        if row.contains('>') {
+            for name in CARRIED_NAMES {
+                if row.contains(name) {
+                    return Some(name);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Which of CDDA's item-action verb labels appear in the grid.
+fn action_verbs_present(rows: &[String]) -> Vec<&'static str> {
+    const LABELS: [&str; 9] = [
+        "wield", "wear", "take off", "eat", "activate", "read", "disassemble", "throw", "drop",
+    ];
+    LABELS
+        .into_iter()
+        .filter(|label| contains(rows, label))
+        .collect()
+}
+
+// ---------------------------------------------------------------------
+// Dual-drive equivalence: Classic vs Modern, same script.
+// ---------------------------------------------------------------------
+
+#[test]
+fn modern_opens_inventory_like_classic() {
+    for style in [MenuStyle::Classic, MenuStyle::Modern] {
+        let (mut world, reg) = build_lab(style);
+        let msgs = world.apply_input(&reg, &key_input('i'));
+        let frames = ui_frames(&msgs);
+        assert_eq!(frames.len(), 1, "{style:?}: 'i' must produce exactly one UiFrame");
+        assert_eq!(
+            frames[0].mode,
+            UiMode::UiInput,
+            "{style:?}: inventory frame must flip the mode to UiInput"
+        );
+        assert!(!has_delta(&msgs), "{style:?}: opening the UI is not a turn");
+        assert_eq!(
+            world.ui_state(),
+            sim::ui::UiState::Inventory,
+            "{style:?}: state must be Inventory"
+        );
+    }
+    // Both grids carry the same pinned set.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let classic_rows = drive(&mut classic, &reg, "i");
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let modern_rows = drive(&mut modern, &reg, "i");
+    for name in CARRIED_NAMES {
+        assert!(contains(&classic_rows, name), "Classic grid carries {name}");
+        assert!(contains(&modern_rows, name), "Modern grid carries {name}");
+    }
+}
+
+#[test]
+fn modern_cursor_moves_select_the_same_item() {
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let classic_rows = drive(&mut classic, &reg, "ij");
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let modern_rows = drive(&mut modern, &reg, "ij");
+    assert_eq!(
+        selected_name(&classic_rows),
+        selected_name(&modern_rows),
+        "after 'j' both styles select the same item"
+    );
+    assert_eq!(
+        selected_name(&classic_rows),
+        Some("9x19mm"),
+        "'j' from the first row selects the second carried stack"
+    );
+    // And back up again.
+    let classic_rows = drive(&mut classic, &reg, "k");
+    let modern_rows = drive(&mut modern, &reg, "k");
+    assert_eq!(
+        selected_name(&classic_rows),
+        selected_name(&modern_rows),
+        "after 'k' both styles select the same item again"
+    );
+    assert_eq!(selected_name(&classic_rows), Some("Glock carry pistol"));
+}
+
+#[test]
+fn modern_enter_opens_the_same_item_action_menu() {
+    // Enter in Inventory is intercepted by the world
+    // (rules.rs `open_action_menu`), so compare the
+    // post-Enter grids from fresh builds per style.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut classic, &reg, "i");
+    classic.apply_input(&reg, &enter_input());
+    let classic_rows = classic.ui_grid().row_strings();
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    drive(&mut modern, &reg, "i");
+    modern.apply_input(&reg, &enter_input());
+    let modern_rows = modern.ui_grid().row_strings();
+    assert_eq!(
+        classic.ui_state(),
+        sim::ui::UiState::ItemAction,
+        "Classic Enter opens ItemAction"
+    );
+    assert_eq!(
+        modern.ui_state(),
+        sim::ui::UiState::ItemAction,
+        "Modern Enter opens ItemAction"
+    );
+    let classic_verbs = action_verbs_present(&classic_rows);
+    let modern_verbs = action_verbs_present(&modern_rows);
+    assert!(
+        !classic_verbs.is_empty(),
+        "Classic item-action menu lists verbs: {classic_rows:?}"
+    );
+    assert_eq!(
+        classic_verbs, modern_verbs,
+        "Modern lists exactly Classic's verbs for the Glock"
+    );
+}
+
+#[test]
+fn modern_esc_returns_to_gameplay_like_classic() {
+    for style in [MenuStyle::Classic, MenuStyle::Modern] {
+        let (mut world, reg) = build_lab(style);
+        drive(&mut world, &reg, "i");
+        world.apply_input(&reg, &esc_input());
+        assert_eq!(
+            world.ui_state(),
+            sim::ui::UiState::Gameplay,
+            "{style:?}: Esc returns to Gameplay"
+        );
+        assert_eq!(
+            world.ui.mode(),
+            UiMode::MapInput,
+            "{style:?}: mode returns to MapInput"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------
+// Modern-only grid assertions: the mockup's visible structure,
+// on the real grid.
+// ---------------------------------------------------------------------
+
+#[test]
+fn modern_inventory_grid_has_search_detail_and_worn_pane() {
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let rows = drive(&mut world, &reg, "i");
+    assert!(contains(&rows, "Inventory"), "title present");
+    assert!(contains(&rows, "Modern"), "style marker present");
+    assert!(contains(&rows, "Search"), "search/filter line present");
+    assert!(contains(&rows, "Guns"), "category heading present");
+    assert!(contains(&rows, "Items worn"), "worn pane present");
+    // Invlets: the first row carries `a`.
+    assert!(contains(&rows, "a Glock"), "invlet 'a' on the first row");
+    // Detail pane: the cursor item (Glock) with its real
+    // fields — name, category, weight and volume from the
+    // def's item summary, never an invented description.
+    assert!(contains(&rows, "Glock carry pistol"), "detail pane names the cursor item");
+    assert!(contains(&rows, "Weight"), "detail pane shows weight");
+    assert!(contains(&rows, "Volume"), "detail pane shows volume");
+    // Footer: the real keys.
+    assert!(contains(&rows, "j/k"), "footer shows movement keys");
+    assert!(contains(&rows, "Esc"), "footer shows Esc");
+}
+
+#[test]
+fn modern_filter_narrows_the_list_and_clears() {
+    // Filter semantics, as implemented (not as assumed):
+    // '/' opens filter entry and typing filters LIVE on
+    // the edit buffer (sel_ensure reads the buffer); Enter
+    // does NOT commit it in Inventory — rules.rs
+    // intercepts Enter first and opens the item-action
+    // menu — and Esc cancels the edit, restoring the full
+    // list. Both styles share this exactly, so the test
+    // drives both and compares.
+    for style in [MenuStyle::Classic, MenuStyle::Modern] {
+        let (mut world, reg) = build_lab(style);
+        drive(&mut world, &reg, "i");
+        world.apply_input(&reg, &key_input('/'));
+        for c in "rock".chars() {
+            world.apply_input(&reg, &key_input(c));
+        }
+        let rows = world.ui_grid().row_strings();
+        assert!(contains(&rows, "rock"), "{style:?}: filtered list still shows rock x3");
+        assert!(
+            !contains(&rows, "screwdriver"),
+            "{style:?}: filtered list hides screwdriver"
+        );
+        assert!(!contains(&rows, "Glock"), "{style:?}: filtered list hides the Glock");
+        // Esc cancels the edit: the full list returns.
+        world.apply_input(&reg, &esc_input());
+        let rows = world.ui_grid().row_strings();
+        assert_eq!(
+            world.ui_state(),
+            sim::ui::UiState::Inventory,
+            "{style:?}: Esc from filter entry stays in Inventory"
+        );
+        assert!(contains(&rows, "screwdriver"), "{style:?}: cancelled filter restores screwdriver");
+        assert!(contains(&rows, "Glock"), "{style:?}: cancelled filter restores the Glock");
+        assert!(contains(&rows, "rock"), "{style:?}: cancelled filter restores rock");
+    }
+}
+
+#[test]
+fn classic_inventory_is_unchanged_by_the_modern_addition() {
+    // The Classic renderer is the parity oracle: its grid
+    // must still carry the parity pins (ui_parity_gate's
+    // inventory rows, header and worn pane) with Modern
+    // compiled in but unselected.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let rows = drive(&mut world, &reg, "i");
+    assert!(contains(&rows, "Inventory"), "Classic title present");
+    assert!(contains(&rows, "Weight (lbs):"), "Classic capacity header present");
+    assert!(contains(&rows, "Items worn"), "Classic worn pane present");
+    assert!(contains(&rows, "a Glock"), "Classic invlet row present");
+    assert!(!contains(&rows, "Modern"), "Classic grid carries no Modern marker");
+}
+
+// ---------------------------------------------------------------------
+// Slice-0 helpers for the ignored group tests.
+// ---------------------------------------------------------------------
+
+/// World snapshot for dual-drive comparison: carried stacks,
+/// UI state, wielded item id. Turn count is read off
+/// `has_delta` on the messages each drive returns; the message
+/// log is compared through the grid, never through pixels.
+fn snapshot(world: &World) -> (Vec<(u32, u16)>, sim::ui::UiState, Option<u32>) {
+    (
+        world.carried_items().to_vec(),
+        world.ui_state(),
+        world.wielded_item(),
+    )
+}
+
+fn ctrl_k_input() -> InputT {
+    // Ctrl+K: key 'k' with the ctrl modifier bit (ui-share
+    // `Modifiers`, bit 1; `schema/cdda_ipc.fbs` Input.modifiers).
+    // The sim never reads `modifiers` today — that is GAP
+    // PAL-00, and this input is how the palette test drives it.
+    let mut input = InputT::default();
+    input.kind = InputKind::Key;
+    input.key_code = 'k' as i32;
+    input.modifiers = 2;
+    input.pressed = true;
+    input
+}
+
+fn build_lab_ui_start(style: MenuStyle, start: &str) -> (World, DefRegistry) {
+    let reg = DefRegistry::load(&defs_path()).expect("registry loads");
+    let mut scene = Scene::load_file(&scene_path("parity_lab")).expect("parity_lab loads");
+    scene.ui_start = Some(start.to_string());
+    let mut world = World::from_scene(&reg, &scene).expect("world builds");
+    world.snapshot(&reg);
+    world.ui.set_menu_style(style);
+    (world, reg)
+}
+
+// ---------------------------------------------------------------------
+// Ignored group tests (one per capability group in the map).
+// Each names the slice that un-ignores it. See the header for
+// the (a)/(b) convention: (a) the shared capability outcome
+// (must work today) and (b) one Modern-distinct element from
+// that menu's mockup (fails today — no Modern renderer yet).
+// ---------------------------------------------------------------------
+
+/// INV-05: navigate by category. Classic `;` is NOT
+/// implemented (declared I6); Classic navigates by headings
+/// only. Modern navigates by tabs (mockup 01).
+/// Un-ignore in slice 2 (Inventory, 01 look).
+#[test]
+#[ignore]
+fn t_inv_tabs_navigate_categories() {
+    // (a) Classic: the category headings are present.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let rows = drive(&mut classic, &reg, "i");
+    assert!(contains(&rows, "Guns"), "Classic inventory groups under headings");
+    // (b) Modern: a tab row exists.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let rows = drive(&mut modern, &reg, "i");
+    assert!(
+        contains(&rows, "[All]"),
+        "Modern inventory has a tab row starting [All]: {rows:?}"
+    );
+}
+
+/// INV-09: read item detail. Modern detail pane shows prose
+/// (mockup 01) — plumbing `Def.description` into the view.
+/// Un-ignore in slice 2.
+#[test]
+#[ignore]
+fn t_inv_detail_pane_shows_description() {
+    // (a) Classic: the cursor item is present in the grid.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let rows = drive(&mut classic, &reg, "i");
+    assert!(contains(&rows, "Glock"), "Classic inventory carries the Glock");
+    // (b) Modern: the detail pane labels its prose.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let rows = drive(&mut modern, &reg, "i");
+    assert!(
+        contains(&rows, "Description"),
+        "Modern detail pane shows a Description field: {rows:?}"
+    );
+}
+
+/// CRA-01..05, CRA-07: crafting opens, moves, tabs, filters,
+/// favorites — via the Modern renderer (mockup 02).
+/// Un-ignore in slice 3.
+#[test]
+#[ignore]
+fn t_cra_filter_favorite_tabs() {
+    // (a) Classic: '&' opens Crafting, Tab cycles tabs, no turn.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let msgs = classic.apply_input(&reg, &key_input('&'));
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Crafting);
+    assert!(!has_delta(&msgs), "opening crafting is not a turn");
+    // (b) Modern: the Modern crafting renderer exists.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let rows = drive(&mut modern, &reg, "&");
+    assert!(
+        contains(&rows, "(Modern)"),
+        "Modern crafting marks its title (Modern): {rows:?}"
+    );
+}
+
+/// CRA-06, CRA-14: the Modern detail pane names missing
+/// ingredients and shows the result description (mockup 02).
+/// Un-ignore in slice 3.
+#[test]
+#[ignore]
+fn t_cra_detail_names_missing_ingredients() {
+    // (a) Classic: '&' opens Crafting and the cursor recipe's
+    // detail pane renders.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let rows = drive(&mut classic, &reg, "&");
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Crafting);
+    assert!(!rows.is_empty(), "Classic crafting renders a grid");
+    // (b) Modern: the can-craft filter checkbox from mockup 02.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let rows = drive(&mut modern, &reg, "&");
+    assert!(
+        contains(&rows, "Can craft now only"),
+        "Modern crafting names its can-craft filter: {rows:?}"
+    );
+}
+
+/// CRA-08: batch crafting. SIM-CLASSIC-MISSING (no `b` arm in
+/// the sim crafting handler); mockup 02 shows "Batch: x1 [b]".
+/// Un-ignore in slice 3 (with the Classic `b` arm, or as a
+/// Modern-only control with a recorded decision).
+#[test]
+#[ignore]
+fn t_cra_batch_control() {
+    // (a) Classic documents the gap: 'b' does not change the
+    // crafting state or selection.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let before = drive(&mut classic, &reg, "&");
+    classic.apply_input(&reg, &key_input('b'));
+    let after = classic.ui_grid().row_strings();
+    assert_eq!(before, after, "Classic 'b' is a no-op in crafting today");
+    // (b) Modern: a batch control exists.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let rows = drive(&mut modern, &reg, "&");
+    assert!(
+        contains(&rows, "Batch"),
+        "Modern crafting shows a Batch control: {rows:?}"
+    );
+}
+
+/// CHA-01..06: Character screen, 7 tabs, clickable body map
+/// (mockup 03, corrected to 7 tabs). SIM-CLASSIC-MISSING: no
+/// `@` state and no `@` key arm in the sim.
+/// Un-ignore in slice 4 (after the M3 Character stub lands).
+#[test]
+#[ignore]
+fn t_cha_body_map_and_seven_tabs() {
+    // (a) Classic documents the gap: '@' opens nothing.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    classic.apply_input(&reg, &key_input('@'));
+    assert_eq!(
+        classic.ui_state(),
+        sim::ui::UiState::Gameplay,
+        "Classic '@' is unbound in the sim today"
+    );
+    // (b) Modern: a Character screen exists.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    modern.apply_input(&reg, &key_input('@'));
+    let rows = modern.ui_grid().row_strings();
+    assert!(
+        contains(&rows, "Character"),
+        "Modern '@' opens a Character screen: {rows:?}"
+    );
+    assert!(contains(&rows, "Proficiencies"), "all 7 tabs present");
+}
+
+/// PAL-00..05: the command palette opens on Ctrl+K and its
+/// Eat entry runs Consume. GAP: the sim never reads
+/// `Input.modifiers`, so Ctrl+K has no handler yet.
+/// Un-ignore in slice 5.
+#[test]
+#[ignore]
+fn t_pal_opens_and_eat_entry() {
+    // (a) Classic: 'E' opens the Consume selector (crackers
+    // are eligible in parity_lab).
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    classic.apply_input(&reg, &key_input('E'));
+    assert_eq!(
+        classic.ui_state(),
+        sim::ui::UiState::VerbSelect,
+        "Classic 'E' opens the Consume selector"
+    );
+    // (b) Modern: Ctrl+K opens the palette.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    modern.apply_input(&reg, &ctrl_k_input());
+    let rows = modern.ui_grid().row_strings();
+    assert!(
+        contains(&rows, "Command palette"),
+        "Modern Ctrl+K opens the command palette: {rows:?}"
+    );
+}
+
+/// PIC-01..03, PIC-08, PIC-09: pickup opens, marks, filters,
+/// shows weight/volume — via the Modern renderer (mockup 06).
+/// Un-ignore in slice 5.
+#[test]
+#[ignore]
+fn t_pic_search_and_marks() {
+    // (a) Classic: step west onto the hammer tile ('h') and
+    // 'g' opens Pickup over the tile's stacks (parity_lab
+    // drive "hg" — the player's own tile (8,8) has no stacks).
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let rows = drive(&mut classic, &reg, "hg");
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Pickup);
+    assert!(contains(&rows, "[ ] hammer"), "Classic pickup lists the hammer");
+    // (b) Modern: a search box exists in Pickup (same tile).
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let rows = drive(&mut modern, &reg, "hg");
+    assert!(
+        contains(&rows, "Search"),
+        "Modern pickup has a Search box: {rows:?}"
+    );
+}
+
+/// PIC-05, DRO-05: quantity prompts. SIM-CLASSIC-MISSING
+/// (parity P4/Dp2 — the sim selector has no count prompt);
+/// mockup 06 shows `[ 3 / 12 ]`. Un-ignore in slice 5.
+#[test]
+#[ignore]
+fn t_pic_quantity_prompt() {
+    // (a) Classic documents today's one-unit rule: walk four
+    // west to the rock x5 tile (4,8), open Pickup, mark the
+    // rock, Enter takes ONE unit per chosen stack
+    // (`confirm_selector` / `pickup_from_stack`) — carried
+    // rock x3 -> x4, pile 5 -> 4, one turn. Taking more than
+    // one unit is exactly what the Modern prompt must add.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut classic, &reg, "hhhhg");
+    classic.apply_input(&reg, &key_input(' '));
+    classic.apply_input(&reg, &enter_input());
+    let (carried, state, _) = snapshot(&classic);
+    assert_eq!(state, sim::ui::UiState::Gameplay, "confirm closes the selector");
+    assert!(
+        carried.iter().any(|&(_, n)| n == 4),
+        "Classic takes one unit of the rock stack (carried rock x3 -> x4): {carried:?}"
+    );
+    assert_eq!(
+        classic.tile_items([4, 8, 0]).map(|t| t.1),
+        Some(4),
+        "the rock pile on (4,8) shrank 5 -> 4"
+    );
+    // (b) Modern: a quantity prompt exists on the same tile.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let rows = drive(&mut modern, &reg, "hhhhg");
+    assert!(
+        contains(&rows, "Quantity"),
+        "Modern pickup offers a Quantity prompt: {rows:?}"
+    );
+}
+
+/// DRO-02, DRO-04: drop-to-adjacent with a direction prompt.
+/// Un-ignore in slice 5.
+#[test]
+#[ignore]
+fn t_dro_adjacent_destination() {
+    // (a) Classic: 'D', Enter, direction 'l' drops the cursor
+    // stack (the Glock) east; carried shrinks by one stack.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let before = snapshot(&classic).0.len();
+    drive(&mut classic, &reg, "D");
+    classic.apply_input(&reg, &enter_input());
+    classic.apply_input(&reg, &key_input('l'));
+    let (carried, state, _) = snapshot(&classic);
+    assert_eq!(state, sim::ui::UiState::Gameplay);
+    assert_eq!(carried.len(), before - 1, "one stack dropped adjacent: {carried:?}");
+    // (b) Modern: the Modern drop renderer exists.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let rows = drive(&mut modern, &reg, "D");
+    assert!(
+        contains(&rows, "(Modern)"),
+        "Modern drop marks its title (Modern): {rows:?}"
+    );
+}
+
+/// VER-02..09, ACT-01/02/04: verbs via the detail-pane button
+/// path (mockups 01/06) instead of only the Enter menu.
+/// Un-ignore in slice 5 (button path); the Enter-menu path is
+/// already LIVE in the folded rows.
+#[test]
+#[ignore]
+fn t_ver_detail_button_executes_wear() {
+    // (a) Classic: 'i', six 'j's to the t-shirt, Enter opens
+    // the item-action menu listing "wear".
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let rows = drive(&mut classic, &reg, "ijjjjjj");
+    assert_eq!(selected_name(&rows), Some("t-shirt"));
+    classic.apply_input(&reg, &enter_input());
+    let rows = classic.ui_grid().row_strings();
+    assert!(
+        contains(&rows, "wear"),
+        "Classic item-action menu lists wear for the t-shirt"
+    );
+    // (b) Modern: a [Wear] button exists on the detail pane.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let rows = drive(&mut modern, &reg, "ijjjjjj");
+    assert!(
+        contains(&rows, "[Wear]"),
+        "Modern detail pane has a [Wear] button: {rows:?}"
+    );
+}
+
+/// LOG-01..04: message log opens, scrolls, filters — via the
+/// Modern renderer. Un-ignore in slice 6.
+#[test]
+#[ignore]
+fn t_log_filter_search() {
+    // (a) Classic: 'P' opens the Message log.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    classic.apply_input(&reg, &key_input('P'));
+    assert_eq!(classic.ui_state(), sim::ui::UiState::MessageLog);
+    // (b) Modern: a Search box exists in the log.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let rows = drive(&mut modern, &reg, "P");
+    assert!(
+        contains(&rows, "Search"),
+        "Modern message log has a Search box: {rows:?}"
+    );
+}
+
+/// LOK-01..04, LOK-06: look-around and extended description —
+/// via the Modern renderer. Un-ignore in slice 6.
+#[test]
+#[ignore]
+fn t_lok_extended_desc_tabs() {
+    // (a) Classic: ';' opens LookAround, 'e' opens the
+    // extended description for the cursor tile.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut classic, &reg, ";");
+    assert_eq!(classic.ui_state(), sim::ui::UiState::LookAround);
+    classic.apply_input(&reg, &key_input('e'));
+    assert_eq!(
+        classic.ui_state(),
+        sim::ui::UiState::ExtendedDesc,
+        "Classic 'e' in Look opens ExtendedDesc"
+    );
+    // (b) Modern: the Modern look renderer exists.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let rows = drive(&mut modern, &reg, ";");
+    assert!(
+        contains(&rows, "(Modern)"),
+        "Modern look marks its title (Modern): {rows:?}"
+    );
+}
+
+/// WAI-01..04: wait / sleep pickers — via the Modern renderer.
+/// Un-ignore in slice 6.
+#[test]
+#[ignore]
+fn t_wai_sleep_picker() {
+    // (a) Classic: '$' opens the sleep picker.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    classic.apply_input(&reg, &key_input('$'));
+    assert_eq!(classic.ui_state(), sim::ui::UiState::WaitMenu);
+    // (b) Modern: the Modern wait renderer exists.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let rows = drive(&mut modern, &reg, "$");
+    assert!(
+        contains(&rows, "(Modern)"),
+        "Modern wait marks its title (Modern): {rows:?}"
+    );
+}
+
+/// TAR-01..05: targeting confirms, refusals — via the Modern
+/// renderer. TAR-06/07 (aim, ammo/mode) are
+/// SIM-CLASSIC-MISSING and MAP-ONLY in this test.
+/// Un-ignore in slice 6.
+#[test]
+#[ignore]
+fn t_tar_fire_targeting_modern() {
+    // (a) Classic: wield the Glock ('w', 'j' past "Nothing",
+    // Enter), then 'f' opens Targeting.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut classic, &reg, "w");
+    classic.apply_input(&reg, &key_input('j'));
+    classic.apply_input(&reg, &enter_input());
+    assert!(
+        classic.wielded_item().is_some(),
+        "Classic wields the Glock before firing"
+    );
+    classic.apply_input(&reg, &key_input('f'));
+    assert_eq!(
+        classic.ui_state(),
+        sim::ui::UiState::Targeting,
+        "Classic 'f' with a wielded gun opens Targeting"
+    );
+    // (b) Modern: the Modern targeting renderer exists.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    drive(&mut modern, &reg, "w");
+    modern.apply_input(&reg, &key_input('j'));
+    modern.apply_input(&reg, &enter_input());
+    modern.apply_input(&reg, &key_input('f'));
+    let rows = modern.ui_grid().row_strings();
+    assert!(
+        contains(&rows, "(Modern)"),
+        "Modern targeting marks its title (Modern): {rows:?}"
+    );
+}
+
+/// MNU-04: the Menu style control (mockup 05). GAP — no
+/// Options state exists yet. Un-ignore in slice 1.
+#[test]
+#[ignore]
+fn t_mnu_menu_style_control() {
+    // (a) Classic: the main menu opens on its Settings tab
+    // content (display-only list, no style control).
+    let (classic, _reg) = build_lab_ui_start(MenuStyle::Classic, "main-menu");
+    let rows = classic.ui_grid().row_strings();
+    assert!(
+        contains(&rows, "Settings"),
+        "Classic main menu has a Settings tab: {rows:?}"
+    );
+    // (b) Modern: the Menu style control exists.
+    let (modern, _reg) = build_lab_ui_start(MenuStyle::Modern, "main-menu");
+    let rows = modern.ui_grid().row_strings();
+    assert!(
+        contains(&rows, "Menu style"),
+        "Modern Settings offers a Menu style control: {rows:?}"
+    );
+}
+
+/// OVM-01/02/06: overmap opens, cursor travels, closes.
+/// SIM-CLASSIC-MISSING: no `m` state or key arm in the sim.
+/// Un-ignore in slice M4 (after the synthetic overmap lands).
+#[test]
+#[ignore]
+fn t_ovm_open_and_cursor() {
+    // (a) Classic documents the gap: 'm' opens nothing.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    classic.apply_input(&reg, &key_input('m'));
+    assert_eq!(
+        classic.ui_state(),
+        sim::ui::UiState::Gameplay,
+        "Classic 'm' is unbound in the sim today"
+    );
+    // (b) Modern: an Overmap screen exists.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    modern.apply_input(&reg, &key_input('m'));
+    let rows = modern.ui_grid().row_strings();
+    assert!(
+        contains(&rows, "Overmap"),
+        "Modern 'm' opens an Overmap screen: {rows:?}"
+    );
+}
+
+/// ADV-01..03: advanced inventory opens, picks a source,
+/// moves items. SIM-CLASSIC-MISSING: no `/` state in the sim
+/// (`/` is the selector-family filter key).
+/// Un-ignore in slice M4.
+#[test]
+#[ignore]
+fn t_adv_two_pane_move() {
+    // (a) Classic documents the gap: '/' opens nothing from
+    // Gameplay (it is a no-op turn there).
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    classic.apply_input(&reg, &key_input('/'));
+    assert_eq!(
+        classic.ui_state(),
+        sim::ui::UiState::Gameplay,
+        "Classic '/' is unbound from Gameplay in the sim today"
+    );
+    // (b) Modern: an Advanced inventory screen exists.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    modern.apply_input(&reg, &key_input('/'));
+    let rows = modern.ui_grid().row_strings();
+    assert!(
+        contains(&rows, "Advanced"),
+        "Modern '/' opens an Advanced inventory: {rows:?}"
+    );
+}
+
+/// MIS-01..06, MIS-09: the M3 stub menus (missions, factions,
+/// bionics, mutations, medical, sort armor, list items).
+/// SIM-CLASSIC-MISSING: no states or key arms in the sim.
+/// Un-ignore in slice M3 (after the stubs land).
+#[test]
+#[ignore]
+fn t_mis_stubs_open() {
+    // (a) Classic documents the gap: 'M' and 'p' open nothing.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    classic.apply_input(&reg, &key_input('M'));
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
+    classic.apply_input(&reg, &key_input('p'));
+    assert_eq!(
+        classic.ui_state(),
+        sim::ui::UiState::Gameplay,
+        "Classic 'M'/'p' are unbound in the sim today"
+    );
+    // (b) Modern: a Missions screen exists.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    modern.apply_input(&reg, &key_input('M'));
+    let rows = modern.ui_grid().row_strings();
+    assert!(
+        contains(&rows, "Missions"),
+        "Modern 'M' opens a Missions screen: {rows:?}"
+    );
+}
+
+/// HLP-01/02: searchable Help (keybinding list) and real
+/// Options. SIM-CLASSIC-MISSING: no Help state; Options is
+/// display-only. Un-ignore in slice M3 / slice 1.
+#[test]
+#[ignore]
+fn t_hlp_searchable_help() {
+    // (a) Classic documents the gap: '?' opens nothing.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    classic.apply_input(&reg, &key_input('?'));
+    assert_eq!(
+        classic.ui_state(),
+        sim::ui::UiState::Gameplay,
+        "Classic '?' is unbound in the sim today"
+    );
+    // (b) Modern: a Help screen listing keybindings exists.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    modern.apply_input(&reg, &key_input('?'));
+    let rows = modern.ui_grid().row_strings();
+    assert!(
+        contains(&rows, "Keybindings"),
+        "Modern '?' opens Help with a keybinding list: {rows:?}"
+    );
+}
