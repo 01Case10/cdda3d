@@ -302,10 +302,10 @@ fn textured_wire_mesh_gains_the_shrub_geometry() {
     let (_defs, _snap, full, trees_only) = shrub_walk_wire();
     let visible: Vec<i32> = (-10..=0).collect();
     let (_m, stats_trees, _) =
-        prepare_raster_wire(&visible, &trees_only, None, None, Some(&ultica_dir()))
+        prepare_raster_wire(&visible, &trees_only, None, None, Some(&ultica_dir()), None)
             .expect("trees-only prep");
     let (_m, stats_full, _) =
-        prepare_raster_wire(&visible, &full, None, None, Some(&ultica_dir()))
+        prepare_raster_wire(&visible, &full, None, None, Some(&ultica_dir()), None)
             .expect("full prep");
     assert!(
         stats_full.quads > stats_trees.quads + 50,
