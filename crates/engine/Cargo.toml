@@ -48,6 +48,24 @@ tileset = { path = "../tileset" }
 # in-process and compare their wire-ingested worlds against the
 # proto sample fixtures.
 sim = { path = "../sim" }
+# Slice 1B step-1 proof (blitz_options_doc test): build a blitz-dom
+# document from live sim Options state. DOM + HTML parsing only — no
+# wgpu, no Dioxus, no window. Pinned to Blitz main 6aa1f6b
+# (blitz 0.3.0-beta.6). Steps 2-4 are NO-GO on this branch: current
+# Blitz needs wgpu 30 and the engine is on wgpu 24; see
+# docs/blitz-slice-1b-go-no-go.md. Do not add blitz-paint /
+# anyrender here until the wgpu-30 retry — they would pull a second
+# wgpu major into the graph.
+blitz-dom = { git = "https://github.com/DioxusLabs/blitz", rev = "6aa1f6b7a803eaae564507c1c172661e395143c8" }
+blitz-html = { git = "https://github.com/DioxusLabs/blitz", rev = "6aa1f6b7a803eaae564507c1c172661e395143c8" }
+# Slice 1B redo (Joey 2026-12-07): the headless harness for the
+# document-driven T-MNU assertions — layout, hit-testing, hover and
+# click dispatch without a window and without wgpu. Same pin as above.
+# Plus keyboard-types (Key values for the forwarded-key assertions)
+# and blitz-traits (UiEvent for dispatch_recorded).
+blitz-test-harness = { git = "https://github.com/DioxusLabs/blitz", rev = "6aa1f6b7a803eaae564507c1c172661e395143c8" }
+blitz-traits = { git = "https://github.com/DioxusLabs/blitz", rev = "6aa1f6b7a803eaae564507c1c172661e395143c8" }
+keyboard-types = "0.8"
 
 [target.'cfg(windows)'.dependencies]
 uds_windows = "1"

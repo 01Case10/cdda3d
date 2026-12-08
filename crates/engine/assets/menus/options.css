@@ -1,0 +1,66 @@
+/* Slice 1B — Options screen stylesheet (Blitz, real CSS, no inline styles).
+   Loaded by crates/engine/tests/blitz_options_doc.rs via include_str!.
+   Palette mirrors the grid menu: dark background, accent title, green
+   selection mark, dim descriptions. Layout is flexbox column; the menu
+   is a panel, not fullscreen text — the 3D world stays visible around it
+   once the texture is composited (step 3, blocked on wgpu 30; see
+   docs/blitz-slice-1b-go-no-go.md). */
+body {
+  background: #121218;
+  color: #d2d2c8;
+  font-family: monospace;
+  font-size: 15px;
+  margin: 0;
+}
+
+main#options {
+  display: flex;
+  flex-direction: column;
+  padding: 16px 24px;
+  gap: 4px;
+}
+
+h1 {
+  color: #5ab4ff;
+  font-size: 18px;
+  margin: 0 0 8px 0;
+}
+
+h2 {
+  color: #d2d2c8;
+  font-size: 15px;
+  margin: 8px 0 4px 0;
+}
+
+.radio {
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.radio.selected {
+  background: #32465e;
+  color: #78dc8c;
+}
+
+.desc {
+  color: #96968e;
+  margin: 0 0 0 8px;
+}
+
+.note {
+  margin: 8px 0 0 0;
+}
+
+.override-row {
+  padding: 2px 8px 2px 24px;
+  border-radius: 4px;
+}
+
+.override-row.selected {
+  background: #32465e;
+}
+
+footer {
+  color: #96968e;
+  margin-top: 16px;
+}
