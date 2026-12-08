@@ -570,6 +570,16 @@ pub struct World {
     /// chargen baseline. Feeds the sidebar stat lines and the
     /// derived speed / weight capacity.
     pub player_stats: PlayerStats,
+    /// The player's skill levels (the skill model, Joey
+    /// 2026-12-08): skill id -> level, seeded from the
+    /// scene's `skills` key at world creation. Absent id =
+    /// level 0, the baseline every skill starts at (at
+    /// baseline, the 1,192 of 5,629 corpus recipes with no
+    /// difficulty are skill-met; the rest gate on their
+    /// difficulty). No XP gain or learning yet — named
+    /// follow-ups; `set_player_skill` is the fixture /
+    /// future-progression write path.
+    pub player_skills: HashMap<String, i32>,
     /// Next entity id to allocate (runtime spawns, S5). Ids
     /// are never reused: a removed id stays removed, exactly
     /// like the game's creature tracker.
@@ -1341,6 +1351,7 @@ impl World {
                 intelligence: s[2],
                 perception: s[3],
             }),
+            player_skills: scene.skills.iter().cloned().collect(),
             next_entity_id,
             rng: Rng::new(scene.seed),
             effects: Vec::new(),
@@ -2050,6 +2061,11 @@ impl World {
             } else {
                 (Default::default(), Default::default(), false)
             };
+        let craft_skills = if self.ui.state() == UiState::Crafting {
+            self.player_skills.clone()
+        } else {
+            Default::default()
+        };
         UiView {
             scene_name: self.name.clone(),
             player_pos,
@@ -2126,6 +2142,7 @@ impl World {
             craft_have,
             craft_qualities,
             craft_too_dark,
+            craft_skills,
         }
     }
 
@@ -2588,6 +2605,61 @@ impl World {
         }
     }
 
+    /// The player's level in a skill (0 when untrained —
+    /// the baseline).
+    pub fn player_skill(&self, skill: &str) -> i32 {
+        self.player_skills.get(skill).copied().unwrap_or(0)
+    }
+
+    /// Set a skill level (fixture state today; the future
+    /// progression system's write path). Invalidates the
+    /// crafting list cache so verdicts rebuild.
+    pub fn set_player_skill(&mut self, skill: &str, level: i32) {
+        self.player_skills.insert(skill.to_string(), level);
+        self.ui.invalidate_craft_cache();
+    }
+
+    /// The crafting requirements verdict message for the
+    /// cursor recipe, when Crafting is open with a recipe
+    /// selected (Joey 2026-12-08: "just send over the wire
+    /// requirements met or not"). Published immediately
+    /// before its UiFrame, both styles — Classic peers may
+    /// ignore it; the Modern document renders button state
+    /// and the requirements menu from it.
+    pub fn craft_requirements_message(&mut self, reg: &DefRegistry) -> Option<MessageT> {
+        if self.ui.state() != UiState::Crafting {
+            return None;
+        }
+        // The verdict needs the crafting index; install it
+        // exactly as refresh_ui does.
+        if !self.ui.has_crafting_index() && reg.recipe_count() > 0 {
+            self.ui.set_crafting_index(std::sync::Arc::new(
+                crate::ui::CraftingIndex::build(reg),
+            ));
+        }
+        let view = self.ui_view(reg);
+        self.ui
+            .craft_verdict_view(&view)
+            .map(|v| MessageT::CraftRequirementsView(Box::new(v.to_proto())))
+    }
+
+    /// Publish the UI as messages: the crafting verdict
+    /// (when Crafting is open) immediately before its
+    /// UiFrame, else exactly the one UiFrame as always. A
+    /// store-write failure drops both (no frame, no
+    /// verdict — the pairing never dangles).
+    pub fn ui_messages(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let Some(frame) = self.refresh_ui(reg) else {
+            return Vec::new();
+        };
+        let mut msgs = Vec::new();
+        if let Some(verdict) = self.craft_requirements_message(reg) {
+            msgs.push(verdict);
+        }
+        msgs.push(MessageT::UiFrame(Box::new(frame)));
+        msgs
+    }
+
     /// Attach the server-side file store (after the handshake
     /// told us the screen size) and publish the current state
     /// into it; returns the UiFrame notification to send.
@@ -2615,9 +2687,7 @@ impl World {
             eprintln!("sim: ui resize failed: {e}");
             return Vec::new();
         }
-        self.refresh_ui(reg)
-            .map(|f| vec![MessageT::UiFrame(Box::new(f))])
-            .unwrap_or_default()
+        self.ui_messages(reg)
     }
 
     /// Record a PickResult from the engine. A pick is a query

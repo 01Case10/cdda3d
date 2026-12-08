@@ -680,6 +680,100 @@ fn craft_trim_name(name: &str) -> String {
     s
 }
 
+/// Which family an unmet crafting requirement belongs
+/// to (Joey 2026-12-08: the requirements menu groups
+/// Skills / Materials / Tools; darkness is its own kind
+/// so it is never mislabelled as a tool).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CraftMissingKind {
+    Skill,
+    Material,
+    Tool,
+    Light,
+}
+
+impl CraftMissingKind {
+    /// The requirements-menu group heading.
+    pub fn group_label(&self) -> &'static str {
+        match self {
+            CraftMissingKind::Skill => "SKILLS",
+            CraftMissingKind::Material => "MATERIALS",
+            CraftMissingKind::Tool => "TOOLS",
+            CraftMissingKind::Light => "LIGHT",
+        }
+    }
+
+    fn to_proto(&self) -> proto::CraftRequirementKind {
+        match self {
+            CraftMissingKind::Skill => proto::CraftRequirementKind::Skill,
+            CraftMissingKind::Material => proto::CraftRequirementKind::Material,
+            CraftMissingKind::Tool => proto::CraftRequirementKind::Tool,
+            CraftMissingKind::Light => proto::CraftRequirementKind::Light,
+        }
+    }
+}
+
+/// One unmet requirement, structured for the requirements
+/// menu and the wire: kind, label, have/need counts, and
+/// the display text (alternatives with have-counts, as
+/// the detail pane prints them). For an alternative group
+/// the have/need pair is the closest alternative's (the
+/// one with the most on hand); the label/text carry every
+/// alternative, so nothing is hidden by the pair.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CraftMissingEntry {
+    pub kind: CraftMissingKind,
+    pub label: String,
+    pub have: i64,
+    pub need: i64,
+    pub text: String,
+}
+
+/// The sim's requirements verdict for one recipe — the
+/// ONE structure the Craft button state, the requirements
+/// menu, and the wire payload all render from (Joey
+/// 2026-12-08: "just send over the wire requirements met
+/// or not"). `to_proto` is the wire form; the engine
+/// document builder consumes that same form, so a peer
+/// with no sim state renders identically.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CraftVerdictView {
+    pub recipe_id: String,
+    pub recipe_name: String,
+    pub met: bool,
+    pub verdict: String,
+    pub missing: Vec<CraftMissingEntry>,
+    pub requirements_open: bool,
+}
+
+impl CraftVerdictView {
+    pub fn to_proto(&self) -> proto::CraftRequirementsViewT {
+        // Generated types are #[non_exhaustive] outside the
+        // proto crate: Default + field assignment.
+        let mut out = proto::CraftRequirementsViewT::default();
+        out.recipe_id = Some(self.recipe_id.clone());
+        out.recipe_name = Some(self.recipe_name.clone());
+        out.met = self.met;
+        out.verdict = Some(self.verdict.clone());
+        out.missing = Some(
+            self.missing
+                .iter()
+                .map(|m| {
+                    let mut e = proto::CraftRequirementMissingT::default();
+                    e.kind = m.kind.to_proto();
+                    e.label = Some(m.label.clone());
+                    e.have = m.have.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+                    e.need = m.need.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+                    e.text = Some(m.text.clone());
+                    e
+                })
+                .collect(),
+        );
+        out.requirements_open = self.requirements_open;
+        out
+    }
+}
+
 /// One requirement group of a recipe, evaluated against
 /// the crafting inventory (slice 3): display text in the
 /// Classic detail pane's shape (alternatives with
@@ -710,22 +804,32 @@ pub struct CraftRequirement {
 /// but are not enforced, the P4 named simplification);
 /// qualities need the best available level to meet the
 /// requirement. Darkness refuses unless the recipe is
-/// BLIND_EASY. Skill/difficulty are NOT checked: the
-/// sim has no player skill model (named gap, shown in
-/// the pane, never invented).
+/// BLIND_EASY. Skill IS checked (Joey 2026-12-08, the
+/// skill model): the recipe corpus carries only
+/// `skill_used` + `difficulty` (no `skills_required` in
+/// defs), so the requirement is the player's level in
+/// `skill_used` meeting `difficulty` (absent difficulty
+/// = 0, met at the baseline level 0). No failure rolls,
+/// no XP, no learning — named follow-ups.
 #[derive(Debug, Clone)]
 pub struct CraftRequirements {
+    pub skills: Vec<CraftRequirement>,
     pub components: Vec<CraftRequirement>,
     pub tools: Vec<CraftRequirement>,
+    /// Structured unmet entries for the requirements menu
+    /// and the wire verdict (grouped Skills / Materials /
+    /// Tools / Light by `kind`).
+    pub missing_entries: Vec<CraftMissingEntry>,
     /// Human names of everything missing, for the
     /// refusal message and the disabled-button reason.
     pub missing: Vec<String>,
+    pub skills_ok: bool,
     pub components_ok: bool,
     pub tools_ok: bool,
     pub too_dark: bool,
     pub can_craft: bool,
     /// CDDA's can-craft indicator, as text.
-    pub verdict: &'static str,
+    pub verdict: String,
 }
 
 pub fn craft_requirements(r: &CraftRecipe, view: &UiView) -> CraftRequirements {
@@ -734,6 +838,29 @@ pub fn craft_requirements(r: &CraftRecipe, view: &UiView) -> CraftRequirements {
         working.get(id).copied().unwrap_or(0) as i64
     };
     let mut missing: Vec<String> = Vec::new();
+    let mut missing_entries: Vec<CraftMissingEntry> = Vec::new();
+    // Skill (the skill model, Joey 2026-12-08): defs carry
+    // only `skill_used` + `difficulty`, so the requirement
+    // is level >= difficulty (absent difficulty = 0).
+    let mut skills: Vec<CraftRequirement> = Vec::new();
+    if let Some(skill) = &r.skill_used {
+        let need = r.difficulty.unwrap_or(0).max(0) as i64;
+        let level = view.craft_skills.get(skill).copied().unwrap_or(0) as i64;
+        let ok = level >= need;
+        let text = format!("{skill} {level} / {need} required");
+        if !ok {
+            missing.push(format!("{skill} skill {level} / {need} required"));
+            missing_entries.push(CraftMissingEntry {
+                kind: CraftMissingKind::Skill,
+                label: skill.clone(),
+                have: level,
+                need,
+                text: text.clone(),
+            });
+        }
+        skills.push(CraftRequirement { text, ok });
+    }
+    let skills_ok = skills.iter().all(|s| s.ok);
     let mut components: Vec<CraftRequirement> = Vec::new();
     for group in &r.components {
         let alts: Vec<String> = group
@@ -749,13 +876,26 @@ pub fn craft_requirements(r: &CraftRecipe, view: &UiView) -> CraftRequirements {
             let entry = working.entry(id).or_default();
             *entry = entry.saturating_sub(n.max(1) as u32);
         } else {
-            missing.push(
-                group
-                    .iter()
-                    .map(|(_, name, n)| format!("{n} {name}"))
-                    .collect::<Vec<_>>()
-                    .join(" or "),
-            );
+            let label = group
+                .iter()
+                .map(|(_, name, n)| format!("{n} {name}"))
+                .collect::<Vec<_>>()
+                .join(" or ");
+            missing.push(label.clone());
+            // Closest alternative (most on hand) carries the
+            // have/need pair; label/text carry every option.
+            let (have_best, need_best) = group
+                .iter()
+                .map(|(id, _, n)| (have(&working, id), (*n).max(1)))
+                .max_by_key(|(h, _)| *h)
+                .unwrap_or((0, 1));
+            missing_entries.push(CraftMissingEntry {
+                kind: CraftMissingKind::Material,
+                label,
+                have: have_best,
+                need: need_best,
+                text: alts.join(" OR "),
+            });
         }
         components.push(CraftRequirement {
             text: alts.join(" OR "),
@@ -767,13 +907,18 @@ pub fn craft_requirements(r: &CraftRecipe, view: &UiView) -> CraftRequirements {
     for (qid, qname, lvl) in &r.qualities {
         let avail = view.craft_qualities.get(qid).copied().unwrap_or(0);
         let ok = avail >= *lvl;
+        let text = format!("tool with {qname} of {lvl} or more (have {avail})");
         if !ok {
             missing.push(format!("tool with {qname} of {lvl} or more"));
+            missing_entries.push(CraftMissingEntry {
+                kind: CraftMissingKind::Tool,
+                label: format!("tool with {qname} of {lvl} or more"),
+                have: avail as i64,
+                need: *lvl as i64,
+                text: text.clone(),
+            });
         }
-        tools.push(CraftRequirement {
-            text: format!("tool with {qname} of {lvl} or more (have {avail})"),
-            ok,
-        });
+        tools.push(CraftRequirement { text, ok });
     }
     for group in &r.tools {
         let alts: Vec<String> = group
@@ -794,43 +939,77 @@ pub fn craft_requirements(r: &CraftRecipe, view: &UiView) -> CraftRequirements {
         let ok = group
             .iter()
             .any(|(id, _, _)| view.craft_have.get(id).copied().unwrap_or(0) >= 1);
+        let text = format!("{} (have {have_max})", alts.join(" OR "));
         if !ok {
-            missing.push(
-                group
-                    .iter()
-                    .map(|(_, name, _)| name.clone())
-                    .collect::<Vec<_>>()
-                    .join(" or "),
-            );
+            let label = group
+                .iter()
+                .map(|(_, name, _)| name.clone())
+                .collect::<Vec<_>>()
+                .join(" or ");
+            missing.push(label.clone());
+            missing_entries.push(CraftMissingEntry {
+                kind: CraftMissingKind::Tool,
+                label,
+                have: have_max as i64,
+                need: 1,
+                text: text.clone(),
+            });
         }
-        tools.push(CraftRequirement {
-            text: format!("{} (have {have_max})", alts.join(" OR ")),
-            ok,
-        });
+        tools.push(CraftRequirement { text, ok });
     }
     let tools_ok = tools.iter().all(|t| t.ok);
     let too_dark = view.craft_too_dark && !r.flags.iter().any(|f| f == "BLIND_EASY");
     if too_dark {
         missing.push("light to craft by".to_string());
+        missing_entries.push(CraftMissingEntry {
+            kind: CraftMissingKind::Light,
+            label: "light to craft by".to_string(),
+            have: 0,
+            need: 1,
+            text: "light to craft by (have 0)".to_string(),
+        });
     }
-    let verdict = if too_dark {
-        "too dark to craft"
+    // Verdict parts in components/tools/skill order (the
+    // pre-skill-model wording is preserved when skill is
+    // met: "missing components", "missing components and
+    // tools", ...).
+    let mut parts: Vec<&str> = Vec::new();
+    if !components_ok {
+        parts.push("components");
+    }
+    if !tools_ok {
+        parts.push("tools");
+    }
+    if !skills_ok {
+        parts.push("skill");
+    }
+    let verdict = if too_dark && parts.is_empty() {
+        "too dark to craft".to_string()
+    } else if parts.is_empty() {
+        "craftable".to_string()
     } else {
-        match (components_ok, tools_ok) {
-            (true, true) => "craftable",
-            (false, false) => "missing components and tools",
-            (false, true) => "missing components",
-            (true, false) => "missing tools",
-        }
+        let joined = match parts.len() {
+            1 => parts[0].to_string(),
+            2 => format!("{} and {}", parts[0], parts[1]),
+            _ => format!(
+                "{} and {}",
+                parts[..parts.len() - 1].join(", "),
+                parts[parts.len() - 1]
+            ),
+        };
+        format!("missing {joined}")
     };
     CraftRequirements {
+        skills,
         components,
         tools,
+        missing_entries,
         missing,
+        skills_ok,
         components_ok,
         tools_ok,
         too_dark,
-        can_craft: components_ok && tools_ok && !too_dark,
+        can_craft: skills_ok && components_ok && tools_ok && !too_dark,
         verdict,
     }
 }
@@ -844,7 +1023,7 @@ fn craft_can_craft(r: &CraftRecipe, view: &UiView) -> bool {
 
 /// The head-row availability verdict for the selected
 /// recipe: CDDA's can-craft indicator, as text.
-fn craft_verdict(r: &CraftRecipe, view: &UiView) -> (&'static str, [u8; 4]) {
+fn craft_verdict(r: &CraftRecipe, view: &UiView) -> (String, [u8; 4]) {
     let req = craft_requirements(r, view);
     let col = if req.can_craft { COL_GREEN } else { COL_RED };
     (req.verdict, col)
@@ -875,6 +1054,16 @@ fn craft_view_fp(view: &UiView) -> u64 {
         mix(&mut h, view.craft_qualities[id] as u64);
     }
     mix(&mut h, view.craft_too_dark as u64);
+    // Skill levels shape the verdict tier too (the skill
+    // model): raising a skill must rebuild the list.
+    let mut sids: Vec<&String> = view.craft_skills.keys().collect();
+    sids.sort();
+    for id in sids {
+        for b in id.bytes() {
+            mix(&mut h, b as u64);
+        }
+        mix(&mut h, view.craft_skills[id] as u64);
+    }
     h
 }
 
@@ -972,7 +1161,7 @@ pub struct CraftRowView {
     /// (CDDA prints no time for them) and timeless ones.
     pub time_text: Option<String>,
     pub can_craft: bool,
-    pub verdict: &'static str,
+    pub verdict: String,
     pub favorite: bool,
 }
 
@@ -999,8 +1188,10 @@ pub enum CraftDisplayRow {
 /// detail fields, structured, plus the requirement
 /// evaluation the Craft button keys off. Every value is
 /// real sim/defs data; fields the sim does not model
-/// (player skill level, learned state) are absent here
-/// and named as gaps by the renderers.
+/// (failure chance, learned state) are absent here and
+/// named as gaps by the renderers. Player skill level IS
+/// modelled (Joey 2026-12-08) and rides in `skills` /
+/// `verdict_view`.
 #[derive(Debug, Clone)]
 pub struct CraftDetailView {
     pub recipe_id: String,
@@ -1013,12 +1204,17 @@ pub struct CraftDetailView {
     pub dark_text: &'static str,
     /// Result units already on hand (carried + nearby).
     pub nearby: u32,
-    pub verdict: &'static str,
+    pub verdict: String,
     pub can_craft: bool,
     pub favorite: bool,
+    pub skills: Vec<CraftRequirement>,
     pub components: Vec<CraftRequirement>,
     pub tools: Vec<CraftRequirement>,
     pub missing: Vec<String>,
+    /// The structured verdict (met/not + missing entries):
+    /// the button state, requirements menu, and wire
+    /// payload all render from this one evaluation.
+    pub verdict_view: CraftVerdictView,
     pub materials: Vec<String>,
     pub volume_text: Option<String>,
     pub weight_text: Option<String>,
@@ -1045,6 +1241,10 @@ pub struct CraftDisplay {
     pub rows: Vec<CraftDisplayRow>,
     pub cursor: usize,
     pub selected: Option<CraftDetailView>,
+    /// The Modern requirements menu is open over the
+    /// crafting menu (an attempt with unmet requirements
+    /// opened it). Modern only; Classic never sets it.
+    pub requirements_open: bool,
     /// Why the list is empty, when it is.
     pub empty_message: Option<String>,
 }
@@ -2020,6 +2220,11 @@ pub struct UiView {
     /// CDDA's "too dark to craft" input (its crafting light
     /// check reads the player's own tile).
     pub craft_too_dark: bool,
+    /// The skill model (Joey 2026-12-08): the player's
+    /// skill levels by skill id, filled by the world only
+    /// while the Crafting state is up. Absent id = level 0
+    /// (the baseline every skill starts at).
+    pub craft_skills: HashMap<String, i32>,
 }
 
 /// Layout numbers shared by the renderer and the click
@@ -2323,6 +2528,16 @@ pub struct Ui {
     /// can-craft toggle, consumed by the next list rebuild
     /// (the inventory `inv_cursor_restore` shape).
     craft_cursor_restore: Option<usize>,
+    /// The Modern requirements menu (Joey 2026-12-08):
+    /// open over the crafting menu after an attempt with
+    /// unmet requirements, listing what is missing grouped
+    /// Skills / Materials / Tools. Modal while open: Esc /
+    /// Enter / q / Close / click-outside dismisses it back
+    /// to crafting with the cursor intact; other keys and
+    /// clicks are swallowed. Modern view state only —
+    /// Classic keeps the refusal message and never opens
+    /// it. Cleared on `open` (a screen change dismisses).
+    craft_requirements_open: bool,
 }
 
 impl std::fmt::Debug for Ui {
@@ -2399,6 +2614,7 @@ impl Ui {
             craft_collapsed: std::collections::HashSet::new(),
             craft_can_craft_only: false,
             craft_cursor_restore: None,
+            craft_requirements_open: false,
         }
     }
 
@@ -2491,6 +2707,7 @@ impl Ui {
         // keeps it for the session).
         self.craft_edit = None;
         self.craft_cursor_restore = None;
+        self.craft_requirements_open = false;
         if state == UiState::LookAround || state == UiState::Targeting {
             self.look_cursor = player_pos.unwrap_or([0, 0, 0]);
         }
@@ -5201,7 +5418,7 @@ impl Ui {
         }
         if let Some((text, col)) = verdict {
             let x = layout.cols.saturating_sub(2 + text.chars().count());
-            g.text(x, 4, text, col, COL_BG);
+            g.text(x, 4, &text, col, COL_BG);
         }
         // Recipe list.
         if len == 0 {
@@ -5269,7 +5486,7 @@ impl Ui {
             g.text(
                 2,
                 layout.rows - 2,
-                "Skills and failure chances are not simulated.",
+                "Failure chances are not simulated.",
                 COL_DIM,
                 COL_BG,
             );
@@ -5390,6 +5607,18 @@ impl Ui {
                 format!("Craftable in the dark?  {}", d.dark_text),
             );
             push(&mut detail_lines, format!("Nearby: {}", d.nearby));
+            if !d.skills.is_empty() {
+                detail_lines.push(("Skills required:".to_string(), COL_FG, true));
+                for sk in &d.skills {
+                    craft_wrap(
+                        &mut detail_lines,
+                        &format!("> {}", sk.text),
+                        detail_w,
+                        if sk.ok { COL_FG } else { COL_DIM },
+                        false,
+                    );
+                }
+            }
             if !d.tools.is_empty() {
                 detail_lines.push(("Tools required:".to_string(), COL_FG, true));
                 for t in &d.tools {
@@ -5446,7 +5675,7 @@ impl Ui {
                 push(&mut detail_lines, format!("Price: {price}"));
             }
             detail_lines.push((
-                "Player skill level: not simulated".to_string(),
+                "Failure chance and learned state are not simulated.".to_string(),
                 COL_DIM,
                 false,
             ));
@@ -5486,7 +5715,7 @@ impl Ui {
         if let Some(d) = &display.selected {
             let vcol = if d.can_craft { COL_GREEN } else { COL_RED };
             let x = layout.cols.saturating_sub(2 + d.verdict.chars().count());
-            g.text(x, 5, d.verdict, vcol, COL_BG);
+            g.text(x, 5, &d.verdict, vcol, COL_BG);
         }
         if layout.cols > 4 {
             let div: String = std::iter::repeat_n('─', layout.cols - 4).collect();
@@ -5534,7 +5763,7 @@ impl Ui {
                     };
                     g.text(2, y, &line, fg, bg);
                     let x = detail_col.saturating_sub(1 + r.verdict.chars().count());
-                    g.text(x, y, r.verdict, if r.can_craft { COL_GREEN } else { COL_DIM }, bg);
+                    g.text(x, y, &r.verdict, if r.can_craft { COL_GREEN } else { COL_DIM }, bg);
                 }
             }
         }
@@ -5556,10 +5785,57 @@ impl Ui {
             g.text(
                 2,
                 layout.rows - 2,
-                "Skills and failure chances are not simulated.",
+                "Failure chances are not simulated.",
                 COL_DIM,
                 COL_BG,
             );
+        }
+        // The requirements menu (Joey 2026-12-08): a modal
+        // panel over the crafting screen listing exactly
+        // what is missing, grouped Skills / Materials /
+        // Tools (/ Light), from the same verdict structure
+        // the wire carries. Esc / Close / click dismisses.
+        if display.requirements_open {
+            if let Some(d) = &display.selected {
+                let v = &d.verdict_view;
+                let mut lines: Vec<(String, [u8; 4], bool)> = Vec::new();
+                lines.push(("Requirements not met".to_string(), COL_ACCENT, true));
+                lines.push((v.recipe_name.clone(), COL_FG, true));
+                lines.push((v.verdict.clone(), COL_RED, false));
+                for kind in [
+                    CraftMissingKind::Skill,
+                    CraftMissingKind::Material,
+                    CraftMissingKind::Tool,
+                    CraftMissingKind::Light,
+                ] {
+                    let entries: Vec<&CraftMissingEntry> =
+                        v.missing.iter().filter(|m| m.kind == kind).collect();
+                    if entries.is_empty() {
+                        continue;
+                    }
+                    lines.push((kind.group_label().to_string(), COL_ACCENT, true));
+                    for e in entries {
+                        lines.push((format!("✗ {}", e.text), COL_RED, false));
+                    }
+                }
+                lines.push((String::new(), COL_FG, false));
+                lines.push(("[ Close ]   Esc: back".to_string(), COL_FG, true));
+                let w = (layout.cols * 3 / 5).clamp(36, layout.cols.saturating_sub(4).max(36));
+                let h = (lines.len() + 2).min(layout.rows.saturating_sub(2).max(3));
+                let x0 = layout.cols.saturating_sub(w) / 2;
+                let y0 = layout.rows.saturating_sub(h) / 2;
+                let g = &mut self.grid;
+                g.fill_bg(x0, y0, w, h, COL_BG);
+                g.border(x0, y0, w, h, COL_ACCENT, COL_BG);
+                for (i, (text, fg, bold)) in lines.iter().take(h.saturating_sub(2)).enumerate() {
+                    let clipped: String = text.chars().take(w.saturating_sub(4)).collect();
+                    if *bold {
+                        g.text_bold(x0 + 2, y0 + 1 + i, &clipped, *fg, COL_BG);
+                    } else {
+                        g.text(x0 + 2, y0 + 1 + i, &clipped, *fg, COL_BG);
+                    }
+                }
+            }
         }
     }
 
@@ -5868,6 +6144,59 @@ impl Ui {
         self.craft_edit.is_some()
     }
 
+    /// Whether the Modern requirements menu is open over
+    /// the crafting menu.
+    pub fn craft_requirements_open(&self) -> bool {
+        self.craft_requirements_open
+    }
+
+    /// Open the Modern requirements menu (an attempt with
+    /// unmet requirements — the world calls this from
+    /// `confirm_craft`'s refusal path, Modern only).
+    /// Returns true when it opened.
+    pub fn open_craft_requirements(&mut self) -> bool {
+        if self.state != UiState::Crafting || !self.craft_modern() {
+            return false;
+        }
+        if self.craft_requirements_open {
+            return false;
+        }
+        self.craft_requirements_open = true;
+        true
+    }
+
+    /// Dismiss the requirements menu back to crafting
+    /// (Esc / Enter / q / Close / click-outside). The
+    /// cursor never moved while it was open.
+    pub fn close_craft_requirements(&mut self) -> bool {
+        if !self.craft_requirements_open {
+            return false;
+        }
+        self.craft_requirements_open = false;
+        true
+    }
+
+    /// The cursor recipe's requirements verdict — the
+    /// structure the wire publishes before its UiFrame
+    /// while Crafting is open (Joey: "just send over the
+    /// wire requirements met or not"). None when no recipe
+    /// is selected (empty list).
+    pub fn craft_verdict_view(&mut self, view: &UiView) -> Option<CraftVerdictView> {
+        if self.state != UiState::Crafting {
+            return None;
+        }
+        let r = self.craft_selected_recipe(view)?;
+        let req = craft_requirements(&r, view);
+        Some(CraftVerdictView {
+            recipe_id: r.id.clone(),
+            recipe_name: r.result_name.clone(),
+            met: req.can_craft,
+            verdict: req.verdict.clone(),
+            missing: req.missing_entries.clone(),
+            requirements_open: self.craft_requirements_open,
+        })
+    }
+
     /// The effective filter text (edit buffer while
     /// typing, else the committed filter).
     pub fn craft_filter_text(&self) -> String {
@@ -6002,12 +6331,21 @@ impl Ui {
                 time_text: r.time_seconds.map(fmt_craft_duration),
                 dark_text,
                 nearby: view.craft_have.get(&r.result).copied().unwrap_or(0),
-                verdict: req.verdict,
+                verdict: req.verdict.clone(),
                 can_craft: req.can_craft,
                 favorite: self.craft_favorites.contains(&r.id),
-                components: req.components,
-                tools: req.tools,
-                missing: req.missing,
+                skills: req.skills.clone(),
+                components: req.components.clone(),
+                tools: req.tools.clone(),
+                missing: req.missing.clone(),
+                verdict_view: CraftVerdictView {
+                    recipe_id: r.id.clone(),
+                    recipe_name: r.result_name.clone(),
+                    met: req.can_craft,
+                    verdict: req.verdict.clone(),
+                    missing: req.missing_entries.clone(),
+                    requirements_open: self.craft_requirements_open,
+                },
                 materials: r.materials.clone(),
                 volume_text: r.volume_ml.map(fmt_craft_volume),
                 weight_text: r.weight_g.map(fmt_craft_weight),
@@ -6043,6 +6381,7 @@ impl Ui {
             rows,
             cursor: self.cursor,
             selected,
+            requirements_open: self.craft_requirements_open,
             empty_message,
         }
     }
@@ -6151,6 +6490,19 @@ impl Ui {
     /// Enter commits the filter). While filter entry is active
     /// every printable key edits the buffer instead.
     fn apply_craft_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        // The requirements menu is modal: Esc / Enter / q
+        // dismisses it back to crafting (cursor intact);
+        // every other key is swallowed so the cursor and
+        // filter cannot move underneath it.
+        if self.craft_requirements_open {
+            let dismiss = key_code == KEY_ESCAPE
+                || key_code == KEY_ENTER
+                || char::from_u32(key_code as u32) == Some('q');
+            if dismiss {
+                self.craft_requirements_open = false;
+            }
+            return true;
+        }
         let len = self.craft_ensure_list(view).len();
         if self.craft_edit.is_some() {
             match key_code {
@@ -6341,6 +6693,15 @@ impl Ui {
     /// the Blitz Craft button, which sends Enter) is the
     /// execution path.
     fn apply_craft_click_modern(&mut self, x: i32, y: i32, view: &UiView) -> bool {
+        // Requirements menu open: any grid click dismisses
+        // it (Close and click-outside are the same gesture
+        // in the grid fallback; the Blitz document keeps
+        // panel clicks inert and only Close/backdrop
+        // dismiss — named simplification).
+        if self.craft_requirements_open {
+            self.craft_requirements_open = false;
+            return true;
+        }
         let layout = self.layout();
         let cx = x as usize / layout.cell_w.max(1) as usize;
         let cy = y as usize / layout.cell_h.max(1) as usize;
@@ -6528,6 +6889,15 @@ impl Ui {
         );
         if let Some(d) = r.difficulty {
             line(&mut out, format!("Difficulty: {d}"), COL_FG);
+        }
+        // The skill model (Joey 2026-12-08): the player's
+        // level against the requirement, have-vs-need.
+        for sk in &craft_requirements(r, view).skills {
+            line(
+                &mut out,
+                format!("Your skill: {}", sk.text),
+                if sk.ok { COL_FG } else { COL_DIM },
+            );
         }
         if !r.nested {
             if let Some(t) = r.time_seconds {

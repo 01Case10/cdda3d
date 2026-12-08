@@ -841,6 +841,12 @@ fn describe(msg: &MessageT) -> String {
             fx.events.as_ref().map_or(0, |v| v.len())
         ),
         MessageT::UiFrame(fr) => format!("UiFrame seq={} mode={:?}", fr.seq, fr.mode),
+        MessageT::CraftRequirementsView(v) => format!(
+            "CraftRequirementsView recipe={:?} met={} missing={}",
+            v.recipe_id,
+            v.met,
+            v.missing.as_ref().map_or(0, |m| m.len())
+        ),
         MessageT::Ping(p) => format!("Ping nonce={}", p.nonce),
         MessageT::Pong(p) => format!("Pong nonce={}", p.nonce),
         MessageT::Input(_) => "Input".to_string(),

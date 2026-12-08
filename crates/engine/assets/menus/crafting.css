@@ -319,3 +319,68 @@ main#crafting {
   margin-top: 12px;
   line-height: 1.35;
 }
+
+/* Requirements menu (Joey 2026-12-08): modal panel over
+   the crafting screen after an attempt with unmet
+   requirements — Skills / Materials / Tools groups,
+   have-vs-need, Close button. The backdrop covers the
+   viewport so a click outside the panel dismisses. */
+#craft-req-backdrop {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(8, 8, 12, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#craft-req-menu {
+  background: #161c24;
+  min-width: 420px;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+}
+
+#craft-req-menu h1 {
+  color: #ffffff;
+  font-size: 20px;
+  margin: 0 0 6px 0;
+}
+
+#craft-req-menu h2 {
+  color: #5ab4ff;
+  font-size: 14px;
+  margin: 12px 0 4px 0;
+}
+
+#craft-req-menu .req-recipe {
+  font-weight: bold;
+  color: #d2d2c8;
+}
+
+#craft-req-verdict {
+  font-weight: bold;
+  margin-bottom: 4px;
+}
+
+#craft-req-verdict.missing {
+  color: #e05252;
+}
+
+#craft-req-close {
+  border: 1px solid #5a6a7a;
+  background: #121218;
+  padding: 8px 14px;
+  color: #ffffff;
+  font-weight: bold;
+  margin-top: 16px;
+  text-align: center;
+}
+
+#craft-req-close:hover {
+  background: #22303f;
+}

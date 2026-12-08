@@ -290,6 +290,11 @@ fn serve_one(
     let frame = world
         .ui_attach_file(reg, ui_shm_path.to_path_buf(), ui_w, ui_h)
         .map_err(proto::ProtoError::Malformed)?;
+    // Crafting verdict before its UiFrame, when the scene
+    // starts in Crafting (the ui_messages pairing rule).
+    if let Some(verdict) = world.craft_requirements_message(reg) {
+        send(&mut stream, &verdict)?;
+    }
     send(&mut stream, &MessageT::UiFrame(Box::new(frame)))?;
     eprintln!(
         "sim-server: initial UiFrame sent (shm {}, {}x{})",

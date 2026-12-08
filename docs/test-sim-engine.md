@@ -381,8 +381,9 @@ hash. Add a state machine on top:
   sim's per-tile top stack), drives the list's craftable-first
   order and row greying, and shows as a head-row verdict
   (`craftable` / `missing components` / `missing tools` /
-  `too dark to craft` — the darkness input is the player
-  tile's BLANK lit level). Tool satisfaction is presence-based
+  `missing components, tools and skill` / `too dark to
+  craft` — the darkness input is the player tile's BLANK
+  lit level). Tool satisfaction is presence-based
   (no charge model — charge counts display but are not
   enforced). Keys follow CDDA's CRAFTING context: Tab cycles
   the category (Shift-Tab is not representable — no modifiers
@@ -399,15 +400,28 @@ hash. Add a state machine on top:
   first covered alternative per group, consumed carried-first
   then from ground piles in the crafting radius; tools
   present, qualities at level, light enough unless
-  BLIND_EASY); the result is one unit into carried (the
-  corpus has no result-count/charges/byproduct fields); the
-  turn spans the recipe's `time_seconds` (1 turn = 1 second,
-  clamped to a day like reading/wait; no interruptible
-  activity, no batch); refusal consumes nothing, costs no
-  turn, and names everything missing. Not carried: skill levels
-  and failure chances (no skill model), NEW!/learned marking
-  (no learned state — the full corpus shows), batch mode,
-  Describe/Related/Choose-crafter popups. The static corpus
+  BLIND_EASY; and the skill model — Joey 2026-12-08: player
+  skill levels are real sim state seeded from the scene
+  `skills` key, baseline 0 for every skill, and a recipe
+  requires level >= its `difficulty` in `skill_used`, the
+  only skill fields the corpus carries); the result is one
+  unit into carried (the corpus has no
+  result-count/charges/byproduct fields); the turn spans the
+  recipe's `time_seconds` (1 turn = 1 second, clamped to a
+  day like reading/wait; no interruptible activity, no
+  batch); refusal consumes nothing, costs no turn, and names
+  everything missing — in Modern the attempt also opens the
+  requirements menu over the crafting screen (Skills /
+  Materials / Tools groups, have-vs-need; Esc/Close/
+  click-outside dismisses), while Classic keeps the message
+  only. The verdict crosses the wire as
+  `CraftRequirementsView` immediately before its `UiFrame`
+  (met/not + missing entries; the engine renders button
+  state and the menu from the payload alone). Not carried:
+  failure chances, XP gain/learning (no progression system
+  yet), NEW!/learned marking (no learned state — the full
+  corpus shows), batch mode, Describe/Related/Choose-crafter
+  popups. The static corpus
   is organised once into a `CraftingIndex` when the world
   first publishes (never per frame); the per-frame list is a
   cache keyed by (tab, subtab, filter, favourites, inventory

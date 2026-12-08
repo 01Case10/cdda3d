@@ -820,9 +820,9 @@ impl World {
     /// UiFrame message (or none if the store write failed —
     /// `refresh_ui` logs it).
     fn ui_flush(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
-        self.refresh_ui(reg)
-            .map(|f| vec![MessageT::UiFrame(Box::new(f))])
-            .unwrap_or_default()
+        // The crafting verdict rides immediately before its
+        // UiFrame while Crafting is open (ui_messages).
+        self.ui_messages(reg)
     }
 
     /// One pressed Key, routed by the UI mode (S4).
@@ -875,6 +875,7 @@ impl World {
             if key_code == ui_share::input::KEY_ENTER
                 && self.ui.state() == UiState::Crafting
                 && !self.ui.craft_editing()
+                && !self.ui.craft_requirements_open()
             {
                 return self.confirm_craft(reg);
             }
@@ -1929,9 +1930,10 @@ impl World {
     ///   BLIND_EASY.
     /// - Tools are not consumed and charges are not spent
     ///   (no charge model — the P4 simplification).
-    /// - Skill/difficulty are not checked and there is no
-    ///   failure roll (no player skill model — named gap,
-    ///   shown in the pane).
+    /// - Skill IS checked (the skill model, Joey
+    ///   2026-12-08): level in `skill_used` must meet
+    ///   `difficulty`. There is no failure roll, XP gain,
+    ///   or learning yet — named follow-ups.
     /// - Time: the recipe's `time_seconds` is the turn
     ///   span (1 turn = 1 second; the reading/wait
     ///   `set_turn_seconds` mechanism, so fields and
@@ -1946,9 +1948,14 @@ impl World {
     ///   enforces no carry cap anywhere; overweight only
     ///   slows the player).
     /// - Refusal: nothing consumed, no turn, message
-    ///   naming everything missing. The menu stays open
-    ///   either way (CDDA returns to the crafting screen
-    ///   after a craft; batch/repeat is one more Enter).
+    ///   naming everything missing. In Modern the attempt
+    ///   also opens the requirements menu over the crafting
+    ///   screen (Joey 2026-12-08), grouped Skills /
+    ///   Materials / Tools; Classic keeps the message only
+    ///   (same capability, presentation differs). The menu
+    ///   stays open either way (CDDA returns to the
+    ///   crafting screen after a craft; batch/repeat is one
+    ///   more Enter).
     fn confirm_craft(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
         let view = self.ui_view(reg);
         let Some(recipe) = self.ui.craft_selected_recipe(&view) else {
@@ -1961,6 +1968,10 @@ impl World {
                 recipe.result_name,
                 req.missing.join(", ")
             ));
+            // Modern: the attempt opens the requirements
+            // menu (the message still fires for the log).
+            // Classic: message only, look unchanged.
+            self.ui.open_craft_requirements();
             return self.ui_flush(reg);
         }
         // Consume the allocated components: re-derive the

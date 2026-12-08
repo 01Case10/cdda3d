@@ -82,6 +82,18 @@ implementation is `crates/proto`; the reference C++ peer for tests is
   reference implementation is `SeqTracker` in
   `crates/proto/src/sync.rs` (gate test 1.14; the live round trip is
   `crates/engine/tests/wire_smash_gate.rs`).
+- **Crafting requirements verdict (additive, 2026-12-08):**
+  `CraftRequirementsView` is appended last in the `Message`
+  union; no version bump. While the Crafting menu is open the
+  sim sends it immediately before its `UiFrame` — met/not for
+  the cursor recipe plus the missing entries (kind
+  skill/material/tool/light, label, have, need, display text)
+  and whether the Modern requirements menu is open. The sim
+  evaluates; the wire carries the verdict, so a peer with no
+  sim state renders the Craft button state and the
+  requirements menu from the payload alone. A `UiFrame` with
+  no preceding verdict means no crafting menu. Old readers
+  ignore the unknown member and render the grid as before.
 - **Heartbeat:** either side may `Ping` at any time; the peer answers
   `Pong` with the same nonce. Expected cadence is 1 s; a peer that sends
   nothing for 3 s is considered dead and the other side shuts down

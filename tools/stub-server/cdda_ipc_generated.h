@@ -96,6 +96,14 @@ struct UiFrame;
 struct UiFrameBuilder;
 struct UiFrameT;
 
+struct CraftRequirementMissing;
+struct CraftRequirementMissingBuilder;
+struct CraftRequirementMissingT;
+
+struct CraftRequirementsView;
+struct CraftRequirementsViewBuilder;
+struct CraftRequirementsViewT;
+
 struct Input;
 struct InputBuilder;
 struct InputT;
@@ -344,6 +352,46 @@ inline const char *EnumNameUiMode(UiMode e) {
   return EnumNamesUiMode()[index];
 }
 
+/// Which requirement family a missing crafting requirement
+/// belongs to. Additive only: never renumber, never remove.
+enum CraftRequirementKind : uint8_t {
+  CraftRequirementKind_Skill = 0,
+  CraftRequirementKind_Material = 1,
+  CraftRequirementKind_Tool = 2,
+  /// Not enough light to craft by (the recipe is not
+  /// BLIND_EASY and the player stands in darkness).
+  CraftRequirementKind_Light = 3,
+  CraftRequirementKind_MIN = CraftRequirementKind_Skill,
+  CraftRequirementKind_MAX = CraftRequirementKind_Light
+};
+
+inline const CraftRequirementKind (&EnumValuesCraftRequirementKind())[4] {
+  static const CraftRequirementKind values[] = {
+    CraftRequirementKind_Skill,
+    CraftRequirementKind_Material,
+    CraftRequirementKind_Tool,
+    CraftRequirementKind_Light
+  };
+  return values;
+}
+
+inline const char * const *EnumNamesCraftRequirementKind() {
+  static const char * const names[5] = {
+    "Skill",
+    "Material",
+    "Tool",
+    "Light",
+    nullptr
+  };
+  return names;
+}
+
+inline const char *EnumNameCraftRequirementKind(CraftRequirementKind e) {
+  if (::flatbuffers::IsOutRange(e, CraftRequirementKind_Skill, CraftRequirementKind_Light)) return "";
+  const size_t index = static_cast<size_t>(e);
+  return EnumNamesCraftRequirementKind()[index];
+}
+
 enum InputKind : uint8_t {
   InputKind_Key = 0,
   InputKind_Text = 1,
@@ -404,11 +452,12 @@ enum Message : uint8_t {
   Message_Shutdown = 14,
   Message_EnvironmentUpdate = 15,
   Message_ResyncRequest = 16,
+  Message_CraftRequirementsView = 17,
   Message_MIN = Message_NONE,
-  Message_MAX = Message_ResyncRequest
+  Message_MAX = Message_CraftRequirementsView
 };
 
-inline const Message (&EnumValuesMessage())[17] {
+inline const Message (&EnumValuesMessage())[18] {
   static const Message values[] = {
     Message_NONE,
     Message_Hello,
@@ -426,13 +475,14 @@ inline const Message (&EnumValuesMessage())[17] {
     Message_Pong,
     Message_Shutdown,
     Message_EnvironmentUpdate,
-    Message_ResyncRequest
+    Message_ResyncRequest,
+    Message_CraftRequirementsView
   };
   return values;
 }
 
 inline const char * const *EnumNamesMessage() {
-  static const char * const names[18] = {
+  static const char * const names[19] = {
     "NONE",
     "Hello",
     "HelloAck",
@@ -450,13 +500,14 @@ inline const char * const *EnumNamesMessage() {
     "Shutdown",
     "EnvironmentUpdate",
     "ResyncRequest",
+    "CraftRequirementsView",
     nullptr
   };
   return names;
 }
 
 inline const char *EnumNameMessage(Message e) {
-  if (::flatbuffers::IsOutRange(e, Message_NONE, Message_ResyncRequest)) return "";
+  if (::flatbuffers::IsOutRange(e, Message_NONE, Message_CraftRequirementsView)) return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesMessage()[index];
 }
@@ -529,6 +580,10 @@ template<> struct MessageTraits<cdda::ipc::ResyncRequest> {
   static const Message enum_value = Message_ResyncRequest;
 };
 
+template<> struct MessageTraits<cdda::ipc::CraftRequirementsView> {
+  static const Message enum_value = Message_CraftRequirementsView;
+};
+
 template<typename T> struct MessageUnionTraits {
   static const Message enum_value = Message_NONE;
 };
@@ -595,6 +650,10 @@ template<> struct MessageUnionTraits<cdda::ipc::EnvironmentUpdateT> {
 
 template<> struct MessageUnionTraits<cdda::ipc::ResyncRequestT> {
   static const Message enum_value = Message_ResyncRequest;
+};
+
+template<> struct MessageUnionTraits<cdda::ipc::CraftRequirementsViewT> {
+  static const Message enum_value = Message_CraftRequirementsView;
 };
 
 struct MessageUnion {
@@ -754,6 +813,14 @@ struct MessageUnion {
   const cdda::ipc::ResyncRequestT *AsResyncRequest() const {
     return type == Message_ResyncRequest ?
       reinterpret_cast<const cdda::ipc::ResyncRequestT *>(value) : nullptr;
+  }
+  cdda::ipc::CraftRequirementsViewT *AsCraftRequirementsView() {
+    return type == Message_CraftRequirementsView ?
+      reinterpret_cast<cdda::ipc::CraftRequirementsViewT *>(value) : nullptr;
+  }
+  const cdda::ipc::CraftRequirementsViewT *AsCraftRequirementsView() const {
+    return type == Message_CraftRequirementsView ?
+      reinterpret_cast<const cdda::ipc::CraftRequirementsViewT *>(value) : nullptr;
   }
 };
 
@@ -4109,6 +4176,293 @@ inline ::flatbuffers::Offset<UiFrame> CreateUiFrame(
 
 ::flatbuffers::Offset<UiFrame> CreateUiFrame(::flatbuffers::FlatBufferBuilder &_fbb, const UiFrameT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
 
+struct CraftRequirementMissingT : public ::flatbuffers::NativeTable {
+  typedef CraftRequirementMissing TableType;
+  cdda::ipc::CraftRequirementKind kind = cdda::ipc::CraftRequirementKind_Skill;
+  std::string label{};
+  int32_t have = 0;
+  int32_t need = 0;
+  std::string text{};
+};
+
+/// One unmet crafting requirement, evaluated sim-side:
+/// the label, the have/need counts, and the display text
+/// (alternatives with have-counts, as the detail pane
+/// prints them). The engine renders this verbatim — it
+/// runs no requirement logic of its own.
+struct CraftRequirementMissing FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef CraftRequirementMissingT NativeTableType;
+  typedef CraftRequirementMissingBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_KIND = 4,
+    VT_LABEL = 6,
+    VT_HAVE = 8,
+    VT_NEED = 10,
+    VT_TEXT = 12
+  };
+  cdda::ipc::CraftRequirementKind kind() const {
+    return static_cast<cdda::ipc::CraftRequirementKind>(GetField<uint8_t>(VT_KIND, 0));
+  }
+  /// e.g. "firstaid", "1 medical gauze",
+  /// "tool with cutting of 2 or more".
+  const ::flatbuffers::String *label() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_LABEL);
+  }
+  int32_t have() const {
+    return GetField<int32_t>(VT_HAVE, 0);
+  }
+  int32_t need() const {
+    return GetField<int32_t>(VT_NEED, 0);
+  }
+  /// Display line, e.g. "firstaid 0 / 1 required",
+  /// "1 medical gauze (have 0)".
+  const ::flatbuffers::String *text() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_TEXT);
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyField<uint8_t>(verifier, VT_KIND, 1) &&
+           VerifyOffset(verifier, VT_LABEL) &&
+           verifier.VerifyString(label()) &&
+           VerifyField<int32_t>(verifier, VT_HAVE, 4) &&
+           VerifyField<int32_t>(verifier, VT_NEED, 4) &&
+           VerifyOffset(verifier, VT_TEXT) &&
+           verifier.VerifyString(text()) &&
+           verifier.EndTable();
+  }
+  CraftRequirementMissingT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(CraftRequirementMissingT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<CraftRequirementMissing> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const CraftRequirementMissingT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct CraftRequirementMissingBuilder {
+  typedef CraftRequirementMissing Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_kind(cdda::ipc::CraftRequirementKind kind) {
+    fbb_.AddElement<uint8_t>(CraftRequirementMissing::VT_KIND, static_cast<uint8_t>(kind), 0);
+  }
+  void add_label(::flatbuffers::Offset<::flatbuffers::String> label) {
+    fbb_.AddOffset(CraftRequirementMissing::VT_LABEL, label);
+  }
+  void add_have(int32_t have) {
+    fbb_.AddElement<int32_t>(CraftRequirementMissing::VT_HAVE, have, 0);
+  }
+  void add_need(int32_t need) {
+    fbb_.AddElement<int32_t>(CraftRequirementMissing::VT_NEED, need, 0);
+  }
+  void add_text(::flatbuffers::Offset<::flatbuffers::String> text) {
+    fbb_.AddOffset(CraftRequirementMissing::VT_TEXT, text);
+  }
+  explicit CraftRequirementMissingBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<CraftRequirementMissing> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<CraftRequirementMissing>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<CraftRequirementMissing> CreateCraftRequirementMissing(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    cdda::ipc::CraftRequirementKind kind = cdda::ipc::CraftRequirementKind_Skill,
+    ::flatbuffers::Offset<::flatbuffers::String> label = 0,
+    int32_t have = 0,
+    int32_t need = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> text = 0) {
+  CraftRequirementMissingBuilder builder_(_fbb);
+  builder_.add_text(text);
+  builder_.add_need(need);
+  builder_.add_have(have);
+  builder_.add_label(label);
+  builder_.add_kind(kind);
+  return builder_.Finish();
+}
+
+inline ::flatbuffers::Offset<CraftRequirementMissing> CreateCraftRequirementMissingDirect(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    cdda::ipc::CraftRequirementKind kind = cdda::ipc::CraftRequirementKind_Skill,
+    const char *label = nullptr,
+    int32_t have = 0,
+    int32_t need = 0,
+    const char *text = nullptr) {
+  auto label__ = label ? _fbb.CreateString(label) : 0;
+  auto text__ = text ? _fbb.CreateString(text) : 0;
+  return cdda::ipc::CreateCraftRequirementMissing(
+      _fbb,
+      kind,
+      label__,
+      have,
+      need,
+      text__);
+}
+
+::flatbuffers::Offset<CraftRequirementMissing> CreateCraftRequirementMissing(::flatbuffers::FlatBufferBuilder &_fbb, const CraftRequirementMissingT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
+struct CraftRequirementsViewT : public ::flatbuffers::NativeTable {
+  typedef CraftRequirementsView TableType;
+  std::string recipe_id{};
+  std::string recipe_name{};
+  bool met = false;
+  std::string verdict{};
+  std::vector<std::unique_ptr<cdda::ipc::CraftRequirementMissingT>> missing{};
+  bool requirements_open = false;
+  CraftRequirementsViewT() = default;
+  CraftRequirementsViewT(const CraftRequirementsViewT &o);
+  CraftRequirementsViewT(CraftRequirementsViewT&&) FLATBUFFERS_NOEXCEPT = default;
+  CraftRequirementsViewT &operator=(CraftRequirementsViewT o) FLATBUFFERS_NOEXCEPT;
+};
+
+/// The sim's crafting-requirements verdict for the cursor
+/// recipe, sent immediately before its UiFrame whenever
+/// the Crafting menu is open (the MenuView pairing rule:
+/// a UiFrame with no preceding verdict means no crafting
+/// menu). Joey 2026-12-08: "just send over the wire
+/// requirements met or not" — the sim evaluates, the wire
+/// carries the verdict, and a peer with no sim state
+/// renders the Craft button state and the requirements
+/// menu from this payload alone. Additive: appended last
+/// in the Message union, PROTOCOL_VERSION unchanged; old
+/// readers ignore the unknown member. At the menu-stack
+/// landing this table can ride as an appended optional
+/// field on MenuView (menu-menuview branch) without
+/// changing its shape.
+struct CraftRequirementsView FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef CraftRequirementsViewT NativeTableType;
+  typedef CraftRequirementsViewBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_RECIPE_ID = 4,
+    VT_RECIPE_NAME = 6,
+    VT_MET = 8,
+    VT_VERDICT = 10,
+    VT_MISSING = 12,
+    VT_REQUIREMENTS_OPEN = 14
+  };
+  const ::flatbuffers::String *recipe_id() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_RECIPE_ID);
+  }
+  const ::flatbuffers::String *recipe_name() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_RECIPE_NAME);
+  }
+  /// Requirements met: the Craft button is enabled and an
+  /// attempt executes. Not met: `missing` lists exactly
+  /// what is short and an attempt opens the requirements
+  /// menu (Modern) / refuses with a message (Classic).
+  bool met() const {
+    return GetField<uint8_t>(VT_MET, 0) != 0;
+  }
+  /// The head-row verdict text, e.g. "craftable",
+  /// "missing components, tools and skill".
+  const ::flatbuffers::String *verdict() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_VERDICT);
+  }
+  /// Unmet requirements only; empty when `met`.
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::CraftRequirementMissing>> *missing() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::CraftRequirementMissing>> *>(VT_MISSING);
+  }
+  /// The Modern requirements menu is open over the
+  /// crafting menu (an attempt with unmet requirements
+  /// opened it; Esc / Close / click-outside dismisses).
+  bool requirements_open() const {
+    return GetField<uint8_t>(VT_REQUIREMENTS_OPEN, 0) != 0;
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyOffset(verifier, VT_RECIPE_ID) &&
+           verifier.VerifyString(recipe_id()) &&
+           VerifyOffset(verifier, VT_RECIPE_NAME) &&
+           verifier.VerifyString(recipe_name()) &&
+           VerifyField<uint8_t>(verifier, VT_MET, 1) &&
+           VerifyOffset(verifier, VT_VERDICT) &&
+           verifier.VerifyString(verdict()) &&
+           VerifyOffset(verifier, VT_MISSING) &&
+           verifier.VerifyVector(missing()) &&
+           verifier.VerifyVectorOfTables(missing()) &&
+           VerifyField<uint8_t>(verifier, VT_REQUIREMENTS_OPEN, 1) &&
+           verifier.EndTable();
+  }
+  CraftRequirementsViewT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(CraftRequirementsViewT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<CraftRequirementsView> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const CraftRequirementsViewT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct CraftRequirementsViewBuilder {
+  typedef CraftRequirementsView Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_recipe_id(::flatbuffers::Offset<::flatbuffers::String> recipe_id) {
+    fbb_.AddOffset(CraftRequirementsView::VT_RECIPE_ID, recipe_id);
+  }
+  void add_recipe_name(::flatbuffers::Offset<::flatbuffers::String> recipe_name) {
+    fbb_.AddOffset(CraftRequirementsView::VT_RECIPE_NAME, recipe_name);
+  }
+  void add_met(bool met) {
+    fbb_.AddElement<uint8_t>(CraftRequirementsView::VT_MET, static_cast<uint8_t>(met), 0);
+  }
+  void add_verdict(::flatbuffers::Offset<::flatbuffers::String> verdict) {
+    fbb_.AddOffset(CraftRequirementsView::VT_VERDICT, verdict);
+  }
+  void add_missing(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::CraftRequirementMissing>>> missing) {
+    fbb_.AddOffset(CraftRequirementsView::VT_MISSING, missing);
+  }
+  void add_requirements_open(bool requirements_open) {
+    fbb_.AddElement<uint8_t>(CraftRequirementsView::VT_REQUIREMENTS_OPEN, static_cast<uint8_t>(requirements_open), 0);
+  }
+  explicit CraftRequirementsViewBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<CraftRequirementsView> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<CraftRequirementsView>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<CraftRequirementsView> CreateCraftRequirementsView(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    ::flatbuffers::Offset<::flatbuffers::String> recipe_id = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> recipe_name = 0,
+    bool met = false,
+    ::flatbuffers::Offset<::flatbuffers::String> verdict = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::CraftRequirementMissing>>> missing = 0,
+    bool requirements_open = false) {
+  CraftRequirementsViewBuilder builder_(_fbb);
+  builder_.add_missing(missing);
+  builder_.add_verdict(verdict);
+  builder_.add_recipe_name(recipe_name);
+  builder_.add_recipe_id(recipe_id);
+  builder_.add_requirements_open(requirements_open);
+  builder_.add_met(met);
+  return builder_.Finish();
+}
+
+inline ::flatbuffers::Offset<CraftRequirementsView> CreateCraftRequirementsViewDirect(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    const char *recipe_id = nullptr,
+    const char *recipe_name = nullptr,
+    bool met = false,
+    const char *verdict = nullptr,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::CraftRequirementMissing>> *missing = nullptr,
+    bool requirements_open = false) {
+  auto recipe_id__ = recipe_id ? _fbb.CreateString(recipe_id) : 0;
+  auto recipe_name__ = recipe_name ? _fbb.CreateString(recipe_name) : 0;
+  auto verdict__ = verdict ? _fbb.CreateString(verdict) : 0;
+  auto missing__ = missing ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::CraftRequirementMissing>>(*missing) : 0;
+  return cdda::ipc::CreateCraftRequirementsView(
+      _fbb,
+      recipe_id__,
+      recipe_name__,
+      met,
+      verdict__,
+      missing__,
+      requirements_open);
+}
+
+::flatbuffers::Offset<CraftRequirementsView> CreateCraftRequirementsView(::flatbuffers::FlatBufferBuilder &_fbb, const CraftRequirementsViewT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
 struct InputT : public ::flatbuffers::NativeTable {
   typedef Input TableType;
   cdda::ipc::InputKind kind = cdda::ipc::InputKind_Key;
@@ -4778,6 +5132,9 @@ struct Envelope FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   const cdda::ipc::ResyncRequest *message_as_ResyncRequest() const {
     return message_type() == cdda::ipc::Message_ResyncRequest ? static_cast<const cdda::ipc::ResyncRequest *>(message()) : nullptr;
   }
+  const cdda::ipc::CraftRequirementsView *message_as_CraftRequirementsView() const {
+    return message_type() == cdda::ipc::Message_CraftRequirementsView ? static_cast<const cdda::ipc::CraftRequirementsView *>(message()) : nullptr;
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<uint8_t>(verifier, VT_MESSAGE_TYPE, 1) &&
@@ -4852,6 +5209,10 @@ template<> inline const cdda::ipc::EnvironmentUpdate *Envelope::message_as<cdda:
 
 template<> inline const cdda::ipc::ResyncRequest *Envelope::message_as<cdda::ipc::ResyncRequest>() const {
   return message_as_ResyncRequest();
+}
+
+template<> inline const cdda::ipc::CraftRequirementsView *Envelope::message_as<cdda::ipc::CraftRequirementsView>() const {
+  return message_as_CraftRequirementsView();
 }
 
 struct EnvelopeBuilder {
@@ -6080,6 +6441,105 @@ inline ::flatbuffers::Offset<UiFrame> CreateUiFrame(::flatbuffers::FlatBufferBui
       _look_cursor_z);
 }
 
+inline CraftRequirementMissingT *CraftRequirementMissing::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<CraftRequirementMissingT>(new CraftRequirementMissingT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void CraftRequirementMissing::UnPackTo(CraftRequirementMissingT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = kind(); _o->kind = _e; }
+  { auto _e = label(); if (_e) _o->label = _e->str(); }
+  { auto _e = have(); _o->have = _e; }
+  { auto _e = need(); _o->need = _e; }
+  { auto _e = text(); if (_e) _o->text = _e->str(); }
+}
+
+inline ::flatbuffers::Offset<CraftRequirementMissing> CraftRequirementMissing::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const CraftRequirementMissingT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateCraftRequirementMissing(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<CraftRequirementMissing> CreateCraftRequirementMissing(::flatbuffers::FlatBufferBuilder &_fbb, const CraftRequirementMissingT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const CraftRequirementMissingT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _kind = _o->kind;
+  auto _label = _o->label.empty() ? 0 : _fbb.CreateString(_o->label);
+  auto _have = _o->have;
+  auto _need = _o->need;
+  auto _text = _o->text.empty() ? 0 : _fbb.CreateString(_o->text);
+  return cdda::ipc::CreateCraftRequirementMissing(
+      _fbb,
+      _kind,
+      _label,
+      _have,
+      _need,
+      _text);
+}
+
+inline CraftRequirementsViewT::CraftRequirementsViewT(const CraftRequirementsViewT &o)
+      : recipe_id(o.recipe_id),
+        recipe_name(o.recipe_name),
+        met(o.met),
+        verdict(o.verdict),
+        requirements_open(o.requirements_open) {
+  missing.reserve(o.missing.size());
+  for (const auto &missing_ : o.missing) { missing.emplace_back((missing_) ? new cdda::ipc::CraftRequirementMissingT(*missing_) : nullptr); }
+}
+
+inline CraftRequirementsViewT &CraftRequirementsViewT::operator=(CraftRequirementsViewT o) FLATBUFFERS_NOEXCEPT {
+  std::swap(recipe_id, o.recipe_id);
+  std::swap(recipe_name, o.recipe_name);
+  std::swap(met, o.met);
+  std::swap(verdict, o.verdict);
+  std::swap(missing, o.missing);
+  std::swap(requirements_open, o.requirements_open);
+  return *this;
+}
+
+inline CraftRequirementsViewT *CraftRequirementsView::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<CraftRequirementsViewT>(new CraftRequirementsViewT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void CraftRequirementsView::UnPackTo(CraftRequirementsViewT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = recipe_id(); if (_e) _o->recipe_id = _e->str(); }
+  { auto _e = recipe_name(); if (_e) _o->recipe_name = _e->str(); }
+  { auto _e = met(); _o->met = _e; }
+  { auto _e = verdict(); if (_e) _o->verdict = _e->str(); }
+  { auto _e = missing(); if (_e) { _o->missing.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->missing[_i]) { _e->Get(_i)->UnPackTo(_o->missing[_i].get(), _resolver); } else { _o->missing[_i] = std::unique_ptr<cdda::ipc::CraftRequirementMissingT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->missing.resize(0); } }
+  { auto _e = requirements_open(); _o->requirements_open = _e; }
+}
+
+inline ::flatbuffers::Offset<CraftRequirementsView> CraftRequirementsView::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const CraftRequirementsViewT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateCraftRequirementsView(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<CraftRequirementsView> CreateCraftRequirementsView(::flatbuffers::FlatBufferBuilder &_fbb, const CraftRequirementsViewT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const CraftRequirementsViewT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _recipe_id = _o->recipe_id.empty() ? 0 : _fbb.CreateString(_o->recipe_id);
+  auto _recipe_name = _o->recipe_name.empty() ? 0 : _fbb.CreateString(_o->recipe_name);
+  auto _met = _o->met;
+  auto _verdict = _o->verdict.empty() ? 0 : _fbb.CreateString(_o->verdict);
+  auto _missing = _o->missing.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::CraftRequirementMissing>> (_o->missing.size(), [](size_t i, _VectorArgs *__va) { return CreateCraftRequirementMissing(*__va->__fbb, __va->__o->missing[i].get(), __va->__rehasher); }, &_va ) : 0;
+  auto _requirements_open = _o->requirements_open;
+  return cdda::ipc::CreateCraftRequirementsView(
+      _fbb,
+      _recipe_id,
+      _recipe_name,
+      _met,
+      _verdict,
+      _missing,
+      _requirements_open);
+}
+
 inline InputT *Input::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
   auto _o = std::unique_ptr<InputT>(new InputT());
   UnPackTo(_o.get(), _resolver);
@@ -6421,6 +6881,10 @@ inline bool VerifyMessage(::flatbuffers::Verifier &verifier, const void *obj, Me
       auto ptr = reinterpret_cast<const cdda::ipc::ResyncRequest *>(obj);
       return verifier.VerifyTable(ptr);
     }
+    case Message_CraftRequirementsView: {
+      auto ptr = reinterpret_cast<const cdda::ipc::CraftRequirementsView *>(obj);
+      return verifier.VerifyTable(ptr);
+    }
     default: return true;
   }
 }
@@ -6504,6 +6968,10 @@ inline void *MessageUnion::UnPack(const void *obj, Message type, const ::flatbuf
       auto ptr = reinterpret_cast<const cdda::ipc::ResyncRequest *>(obj);
       return ptr->UnPack(resolver);
     }
+    case Message_CraftRequirementsView: {
+      auto ptr = reinterpret_cast<const cdda::ipc::CraftRequirementsView *>(obj);
+      return ptr->UnPack(resolver);
+    }
     default: return nullptr;
   }
 }
@@ -6575,6 +7043,10 @@ inline ::flatbuffers::Offset<void> MessageUnion::Pack(::flatbuffers::FlatBufferB
       auto ptr = reinterpret_cast<const cdda::ipc::ResyncRequestT *>(value);
       return CreateResyncRequest(_fbb, ptr, _rehasher).Union();
     }
+    case Message_CraftRequirementsView: {
+      auto ptr = reinterpret_cast<const cdda::ipc::CraftRequirementsViewT *>(value);
+      return CreateCraftRequirementsView(_fbb, ptr, _rehasher).Union();
+    }
     default: return 0;
   }
 }
@@ -6643,6 +7115,10 @@ inline MessageUnion::MessageUnion(const MessageUnion &u) : type(u.type), value(n
     }
     case Message_ResyncRequest: {
       value = new cdda::ipc::ResyncRequestT(*reinterpret_cast<cdda::ipc::ResyncRequestT *>(u.value));
+      break;
+    }
+    case Message_CraftRequirementsView: {
+      value = new cdda::ipc::CraftRequirementsViewT(*reinterpret_cast<cdda::ipc::CraftRequirementsViewT *>(u.value));
       break;
     }
     default:
@@ -6729,6 +7205,11 @@ inline void MessageUnion::Reset() {
     }
     case Message_ResyncRequest: {
       auto ptr = reinterpret_cast<cdda::ipc::ResyncRequestT *>(value);
+      delete ptr;
+      break;
+    }
+    case Message_CraftRequirementsView: {
+      auto ptr = reinterpret_cast<cdda::ipc::CraftRequirementsViewT *>(value);
       delete ptr;
       break;
     }

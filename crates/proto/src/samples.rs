@@ -4,10 +4,11 @@
 //! cross-language golden checks so all sides assert against the same data.
 
 use crate::{
-    DeltaT, EffectEventT, EffectKind, EffectsT, EntityT, EnvironmentUpdateT, Facing, FieldOnTileT,
-    HelloAckT, HelloT, InputKind, InputT, LightUpdateT, LitLevel, MessageT, PickResultT, PingT,
-    PongT, ResizeT, ShutdownT, SnapshotT, SubmapBlockT, TileChangeT, TileDefT, TileDefsT, TileKind,
-    UiFrameT, UiMode, VehiclePartStateT, VehicleT, PROTOCOL_VERSION,
+    CraftRequirementKind, CraftRequirementMissingT, CraftRequirementsViewT, DeltaT, EffectEventT,
+    EffectKind, EffectsT, EntityT, EnvironmentUpdateT, Facing, FieldOnTileT, HelloAckT, HelloT,
+    InputKind, InputT, LightUpdateT, LitLevel, MessageT, PickResultT, PingT, PongT, ResizeT,
+    ShutdownT, SnapshotT, SubmapBlockT, TileChangeT, TileDefT, TileDefsT, TileKind, UiFrameT,
+    UiMode, VehiclePartStateT, VehicleT, PROTOCOL_VERSION,
 };
 
 /// The canonical sample environment: noon, clear, spring (Phase 10).
@@ -811,6 +812,33 @@ pub fn all_sample_messages() -> Vec<MessageT> {
         })),
         MessageT::Shutdown(Box::new(ShutdownT {
             reason: Some("test done".into()),
+        })),
+        // Crafting requirements verdict (menu redesign,
+        // 2026-12-08): appended last in the union, so it is
+        // appended last here too — the golden order is the
+        // union order.
+        MessageT::CraftRequirementsView(Box::new(CraftRequirementsViewT {
+            recipe_id: Some("adhesive_bandages".into()),
+            recipe_name: Some("adhesive bandage".into()),
+            met: false,
+            verdict: Some("missing components, tools and skill".into()),
+            missing: Some(vec![
+                CraftRequirementMissingT {
+                    kind: CraftRequirementKind::Skill,
+                    label: Some("firstaid".into()),
+                    have: 0,
+                    need: 1,
+                    text: Some("firstaid 0 / 1 required".into()),
+                },
+                CraftRequirementMissingT {
+                    kind: CraftRequirementKind::Material,
+                    label: Some("1 medical gauze".into()),
+                    have: 0,
+                    need: 1,
+                    text: Some("1 medical gauze (have 0)".into()),
+                },
+            ]),
+            requirements_open: true,
         })),
     ]
 }

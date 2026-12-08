@@ -27,7 +27,7 @@ use blitz_html::HtmlDocument;
 use blitz_paint::paint_scene;
 use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::Viewport;
-use proto::{InputKind, InputT};
+use proto::{CraftRequirementKind, CraftRequirementsViewT, InputKind, InputT};
 use sim::ui::{
     CraftDisplayRow, ItemVerb, MenuId, MenuStyle, SelRow, Ui, INVENTORY_TABS,
 };
@@ -384,6 +384,11 @@ pub enum CraftingHit {
     CanCraftOnly,
     Favorite(Option<usize>),
     Craft,
+    /// The requirements menu's Close button or its
+    /// backdrop (click-outside): dismiss back to crafting.
+    RequirementsClose,
+    /// Inside the requirements panel (not Close): inert.
+    RequirementsPanel,
 }
 
 fn crafting_hit_from_id(id: &str) -> Option<CraftingHit> {
@@ -398,6 +403,12 @@ fn crafting_hit_from_id(id: &str) -> Option<CraftingHit> {
     }
     if id == "craft-button" {
         return Some(CraftingHit::Craft);
+    }
+    if id == "craft-req-close" || id == "craft-req-backdrop" {
+        return Some(CraftingHit::RequirementsClose);
+    }
+    if id == "craft-req-menu" {
+        return Some(CraftingHit::RequirementsPanel);
     }
     if let Some(slug) = id.strip_prefix("craft-tab-") {
         return Some(CraftingHit::Tab(slug.to_string()));
@@ -467,6 +478,15 @@ pub fn forward_crafting_click(
         return None;
     }
     let hit = crafting_hit_at(doc, x, y)?;
+    // The requirements menu is modal: Close/backdrop
+    // dismisses, panel clicks are inert, and every other
+    // hit is swallowed so nothing moves underneath it.
+    if world.ui.craft_requirements_open() {
+        if hit == CraftingHit::RequirementsClose {
+            world.ui.close_craft_requirements();
+        }
+        return Some(hit);
+    }
     let view = world.ui_view(reg);
     match &hit {
         CraftingHit::Tab(slug) => {
@@ -514,6 +534,7 @@ pub fn forward_crafting_click(
         CraftingHit::Craft => {
             world.apply_input(reg, &enter_input());
         }
+        CraftingHit::RequirementsClose | CraftingHit::RequirementsPanel => {}
     }
     Some(hit)
 }
@@ -555,6 +576,74 @@ fn craft_slug(id: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
+/// The requirements menu overlay, rendered from the wire
+/// verdict alone (Joey 2026-12-08: "just send over the
+/// wire requirements met or not") — a peer with no sim
+/// state produces exactly this. Empty when the verdict is
+/// met or the menu is not open. Groups list only what is
+/// missing: Skills / Materials / Tools (/ Light), each
+/// entry have-vs-need as the sim evaluated it. No
+/// requirement logic lives engine-side.
+pub fn requirements_overlay_html(view: &CraftRequirementsViewT) -> String {
+    if view.met || !view.requirements_open {
+        return String::new();
+    }
+    let missing = view.missing.as_deref().unwrap_or(&[]);
+    let mut groups = String::new();
+    for (kind, label) in [
+        (CraftRequirementKind::Skill, "SKILLS"),
+        (CraftRequirementKind::Material, "MATERIALS"),
+        (CraftRequirementKind::Tool, "TOOLS"),
+        (CraftRequirementKind::Light, "LIGHT"),
+    ] {
+        let entries: Vec<String> = missing
+            .iter()
+            .filter(|m| m.kind == kind)
+            .map(|m| {
+                let text = m
+                    .text
+                    .clone()
+                    .unwrap_or_else(|| m.label.clone().unwrap_or_default());
+                format!(r#"<div class="req-row missing">✗ {}</div>"#, escape_html(&text))
+            })
+            .collect();
+        if entries.is_empty() {
+            continue;
+        }
+        groups.push_str(&format!(
+            "<h2>{label}</h2>\n{}\n",
+            entries.join("\n")
+        ));
+    }
+    format!(
+        r#"<div id="craft-req-backdrop"><section id="craft-req-menu" class="panel">
+<h1>Requirements not met</h1>
+<div class="req-recipe">{}</div>
+<div id="craft-req-verdict" class="missing">{}</div>
+{groups}<div id="craft-req-close">[ Close ]</div>
+<p class="craft-note">Esc: back</p>
+</section></div>"#,
+        escape_html(view.recipe_name.as_deref().unwrap_or("")),
+        escape_html(view.verdict.as_deref().unwrap_or("")),
+    )
+}
+
+/// The Craft button, rendered from the wire verdict alone:
+/// enabled exactly when `met`, visibly disabled otherwise
+/// (clicking it still attempts — the sim opens the
+/// requirements menu and logs the refusal).
+pub fn craft_button_html(view: &CraftRequirementsViewT) -> String {
+    let class = if view.met {
+        "craft-button"
+    } else {
+        "craft-button disabled"
+    };
+    format!(
+        r#"<div id="craft-button" class="{class}">[ Enter ] Craft {}</div>"#,
+        escape_html(view.recipe_name.as_deref().unwrap_or(""))
+    )
+}
+
 /// Slice 3 — build the Modern Crafting document's HTML
 /// from live sim state (mockup 02 look; Joey 2026-12-08:
 /// the Craft button is real and executes — D2=A
@@ -571,10 +660,15 @@ fn craft_slug(id: &str) -> String {
 ///
 /// Everything shown is read from the sim's display model
 /// (`Ui::craft_display`) — no recipe text is written
-/// here. Named gaps declared in the pane: player skill
-/// level / failure chance and learned/unread state are
-/// not simulated/tracked, so neither is shown as a
-/// value. No batch control (CRA-08 stays a GAP).
+/// here. The skill model is real (Joey 2026-12-08):
+/// the pane shows skill have-vs-need, and the button +
+/// requirements menu render from the sim's verdict
+/// structure — the same `CraftRequirementsView` the wire
+/// carries (`requirements_overlay_html` /
+/// `craft_button_html` consume the payload form). Named
+/// gaps declared in the pane: failure chance and
+/// learned/unread state are not simulated/tracked. No
+/// batch control (CRA-08 stays a GAP).
 pub fn crafting_html(world: &mut World, reg: &DefRegistry) -> String {
     let view = world.ui_view(reg);
     let display = world.ui.craft_display(&view);
@@ -736,6 +830,11 @@ pub fn crafting_html(world: &mut World, reg: &DefRegistry) -> String {
                     .collect::<Vec<_>>()
                     .join("\n")
             };
+            let skills = if d.skills.is_empty() {
+                r#"<div class="req-row ok">✓ none required</div>"#.to_string()
+            } else {
+                req_rows(&d.skills)
+            };
             let components = if d.components.is_empty() {
                 r#"<div class="req-row ok">✓ none required</div>"#.to_string()
             } else {
@@ -772,16 +871,14 @@ pub fn crafting_html(world: &mut World, reg: &DefRegistry) -> String {
                     ));
                 }
             }
-            let button_class = if d.can_craft {
-                "craft-button"
-            } else {
-                "craft-button disabled"
-            };
+            // Button state from the verdict structure — the
+            // same payload the wire carries.
+            let button = craft_button_html(&d.verdict_view.to_proto());
             let note = if d.can_craft {
                 "Requirements met. Crafting takes the recipe time.".to_string()
             } else {
                 format!(
-                    "Missing: {}. The button refuses until requirements are met.",
+                    "Missing: {}. Attempting the craft lists what is missing.",
                     escape_html(&d.missing.join(", "))
                 )
             };
@@ -790,6 +887,8 @@ pub fn crafting_html(world: &mut World, reg: &DefRegistry) -> String {
 <div id="craft-verdict" class="{verdict_class}">{}</div>
 <div id="craft-favorite">{fav_star} Favorite</div>
 <div class="detail-stats">{stats}</div>
+<h2>SKILLS</h2>
+{skills}
 <h2>COMPONENTS</h2>
 {components}
 <h2>TOOLS</h2>
@@ -797,15 +896,18 @@ pub fn crafting_html(world: &mut World, reg: &DefRegistry) -> String {
 <h2>RESULT</h2>
 <p id="craft-description">{description}</p>
 <div class="detail-stats">{result_stats}</div>
-<div id="craft-button" class="{button_class}">[ Enter ] Craft {}</div>
+{button}
 <p class="craft-note">{note}</p>
-<p class="craft-note">Player skill level, failure chance and learned state are not simulated.</p>"#,
+<p class="craft-note">Failure chance and learned state are not simulated.</p>"#,
                 escape_html(&d.name),
                 d.verdict,
-                escape_html(&d.name),
             )
         }
         None => "<h1>(no recipe selected)</h1>".to_string(),
+    };
+    let overlay = match &display.selected {
+        Some(d) => requirements_overlay_html(&d.verdict_view.to_proto()),
+        None => String::new(),
     };
     format!(
         r#"<!DOCTYPE html>
@@ -821,7 +923,7 @@ pub fn crafting_html(world: &mut World, reg: &DefRegistry) -> String {
     <footer>j/k move&nbsp;&nbsp;/ search&nbsp;&nbsp;* favorite&nbsp;&nbsp;Tab: category&nbsp;&nbsp;Left/Right: subcategory<br>Enter: craft&nbsp;&nbsp;Esc: back</footer>
   </section>
   <aside id="craft-detail" class="panel">{detail_html}</aside>
-</main></body></html>"#,
+</main>{overlay}</body></html>"#,
         display.match_count,
         tabs.join("\n"),
         subs.join("\n"),
@@ -887,6 +989,64 @@ pub fn open_crafting_world(
     world.apply_input(&reg, &enter_input());
     if world.ui_state() != sim::ui::UiState::Crafting {
         return Err("staging did not leave the Crafting screen open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Drive a live sim world to the Modern requirements
+/// menu over Crafting for the headless captures (Joey
+/// 2026-12-08). Two stagings, both ending with a real
+/// Enter attempt that opens the menu:
+/// - "materials": adhesive bandage with the skill and
+///   tool requirements met by fixture state (firstaid
+///   set to 1, scissors added to carried for CUT 2), so
+///   the menu lists the missing MATERIALS only.
+/// - "skill": steel awl (using file) with materials and
+///   tools present (screwdriver in the lab set, metal
+///   fileset added for FILE 1) at baseline fabrication 0
+///   against difficulty 1, so the menu lists the SKILL
+///   shortfall only.
+/// Fixture state is named here, never hidden: no recipe
+/// in the corpus is materials/tools-met but skill-unmet
+/// from the parity lab set alone.
+pub fn open_crafting_requirements_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+    kind: &str,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    let search = match kind {
+        "materials" => {
+            world.set_player_skill("firstaid", 1);
+            let scissors = reg.id_of(sim::defs::Kind::Item, "scissors");
+            if scissors == 0 {
+                return Err("scissors def missing".to_string());
+            }
+            world.carried_add(scissors);
+            "bandage"
+        }
+        "skill" => {
+            let file = reg.id_of(sim::defs::Kind::Item, "metal_file");
+            if file == 0 {
+                return Err("metal_file def missing".to_string());
+            }
+            world.carried_add(file);
+            "awl_steel_using_file"
+        }
+        other => return Err(format!("unknown requirements staging {other:?}")),
+    };
+    world.apply_input(&reg, &key_input('&'));
+    for c in format!("/{search}").chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input()); // commit filter
+    world.apply_input(&reg, &enter_input()); // attempt: opens the menu
+    if world.ui_state() != sim::ui::UiState::Crafting || !world.ui.craft_requirements_open() {
+        return Err("staging did not open the requirements menu".to_string());
     }
     Ok((world, reg))
 }
@@ -1033,9 +1193,18 @@ pub fn render_menu_frame(
             let (mut world, reg) = open_crafting_world(&defs, &scene)?;
             build_crafting_document(&mut world, &reg, size.0, size.1)
         }
+        "crafting-req-materials" => {
+            let (mut world, reg) =
+                open_crafting_requirements_world(&defs, &scene, "materials")?;
+            build_crafting_document(&mut world, &reg, size.0, size.1)
+        }
+        "crafting-req-skill" => {
+            let (mut world, reg) = open_crafting_requirements_world(&defs, &scene, "skill")?;
+            build_crafting_document(&mut world, &reg, size.0, size.1)
+        }
         other => {
             return Err(format!(
-                "unknown Blitz menu {other:?} (\"options\", \"inventory\", \"inventory-collapsed\" or \"crafting\")"
+                "unknown Blitz menu {other:?} (\"options\", \"inventory\", \"inventory-collapsed\", \"crafting\", \"crafting-req-materials\" or \"crafting-req-skill\")"
             ))
         }
     };

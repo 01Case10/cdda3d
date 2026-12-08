@@ -494,6 +494,72 @@ table UiFrame {
   look_cursor_z: int32;
 }
 
+
+// ---------------------------------------------------------------------------
+// Crafting requirements verdict (menu redesign, Joey 2026-12-08)
+// ---------------------------------------------------------------------------
+
+/// Which requirement family a missing crafting requirement
+/// belongs to. Additive only: never renumber, never remove.
+enum CraftRequirementKind : ubyte {
+  Skill = 0,
+  Material = 1,
+  Tool = 2,
+  /// Not enough light to craft by (the recipe is not
+  /// BLIND_EASY and the player stands in darkness).
+  Light = 3,
+}
+
+/// One unmet crafting requirement, evaluated sim-side:
+/// the label, the have/need counts, and the display text
+/// (alternatives with have-counts, as the detail pane
+/// prints them). The engine renders this verbatim — it
+/// runs no requirement logic of its own.
+table CraftRequirementMissing {
+  kind: CraftRequirementKind;
+  /// e.g. "firstaid", "1 medical gauze",
+  /// "tool with cutting of 2 or more".
+  label: string;
+  have: int32;
+  need: int32;
+  /// Display line, e.g. "firstaid 0 / 1 required",
+  /// "1 medical gauze (have 0)".
+  text: string;
+}
+
+/// The sim's crafting-requirements verdict for the cursor
+/// recipe, sent immediately before its UiFrame whenever
+/// the Crafting menu is open (the MenuView pairing rule:
+/// a UiFrame with no preceding verdict means no crafting
+/// menu). Joey 2026-12-08: "just send over the wire
+/// requirements met or not" — the sim evaluates, the wire
+/// carries the verdict, and a peer with no sim state
+/// renders the Craft button state and the requirements
+/// menu from this payload alone. Additive: appended last
+/// in the Message union, PROTOCOL_VERSION unchanged; old
+/// readers ignore the unknown member. At the menu-stack
+/// landing this table can ride as an appended optional
+/// field on MenuView (menu-menuview branch) without
+/// changing its shape.
+table CraftRequirementsView {
+  recipe_id: string;
+  recipe_name: string;
+  /// Requirements met: the Craft button is enabled and an
+  /// attempt executes. Not met: `missing` lists exactly
+  /// what is short and an attempt opens the requirements
+  /// menu (Modern) / refuses with a message (Classic).
+  met: bool;
+  /// The head-row verdict text, e.g. "craftable",
+  /// "missing components, tools and skill".
+  verdict: string;
+  /// Unmet requirements only; empty when `met`.
+  missing: [CraftRequirementMissing];
+  /// The Modern requirements menu is open over the
+  /// crafting menu (an attempt with unmet requirements
+  /// opened it; Esc / Close / click-outside dismisses).
+  requirements_open: bool;
+}
+
 // ---------------------------------------------------------------------------
 // Engine -> game
 // ---------------------------------------------------------------------------
@@ -603,6 +669,10 @@ union Message {
   // (the client then stays wedged, exactly the pre-fix
   // behaviour — no worse).
   ResyncRequest,
+  // Menu redesign (2026-12-08): appended LAST for the same
+  // reason. Old readers see an unknown member and ignore
+  // the verdict (the grid menu still renders).
+  CraftRequirementsView,
 }
 
 table Envelope {

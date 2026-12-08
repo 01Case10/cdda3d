@@ -37,7 +37,10 @@
 
 use std::path::PathBuf;
 
-use proto::{InputKind, InputT, MessageT, UiFrameT, UiMode};
+use proto::{
+    decode_message, encode_message, CraftRequirementKind, CraftRequirementsViewT, InputKind,
+    InputT, MessageT, UiFrameT, UiMode,
+};
 use sim::ui::{MenuId, MenuStyle};
 use sim::{DefRegistry, Scene, World};
 
@@ -652,6 +655,209 @@ fn t_cra_execute_craft_dual_drive() {
         refusals[0].as_deref().unwrap_or("").contains("medical gauze"),
         "refusal names what's missing: {:?}",
         refusals[0]
+    );
+}
+
+
+/// Skill model + requirements menu (Joey 2026-12-08:
+/// "We need to add the skill model. We need a menu for
+/// when the skill requirements are not met, and when the
+/// user does not have enough materials. You dont need a
+/// deep simulation, just send over the wire requirements
+/// met or not"). Dual-drive: a recipe whose materials
+/// and tools are present but whose skill requirement
+/// exceeds the player's level refuses identically in
+/// Classic and Modern — nothing consumed, no turn,
+/// message naming the skill shortfall. Modern also opens
+/// the requirements menu; Classic keeps the message only
+/// (same capability, presentation differs). Raising the
+/// skill in fixture state makes the same recipe craft in
+/// both styles with identical world effect.
+/// Staging: a metal fileset is added to carried (fixture
+/// inventory) so the FILE quality is met and skill is
+/// the ONLY missing requirement; the screwdriver
+/// component is in the lab carried set.
+#[test]
+fn t_cra_skill_gate_dual_drive() {
+    let mut outcomes = Vec::new();
+    for style in [MenuStyle::Classic, MenuStyle::Modern] {
+        let (mut world, reg) = build_lab(style);
+        assert_eq!(world.player_skill("fabrication"), 0, "baseline skill level");
+        let file = reg.id_of(sim::defs::Kind::Item, "metal_file");
+        assert_ne!(file, 0, "metal_file def exists");
+        world.carried_add(file);
+        drive(&mut world, &reg, "&/awl_steel_using_file");
+        world.apply_input(&reg, &enter_input()); // commit filter
+        let turn = world.game_turn;
+        let carried = world.carried_items().to_vec();
+        let cursor = world.ui.cursor();
+        let msgs = world.apply_input(&reg, &enter_input()); // attempt: skill unmet
+        assert!(!has_delta(&msgs), "{style:?}: skill refusal is not a turn");
+        assert_eq!(world.game_turn, turn, "{style:?}: no time spent");
+        assert_eq!(
+            world.carried_items(),
+            carried.as_slice(),
+            "{style:?}: nothing consumed"
+        );
+        let msg = world
+            .messages
+            .last()
+            .map(|m| m.text.clone())
+            .unwrap_or_default();
+        assert!(
+            msg.contains("fabrication skill 0 / 1 required"),
+            "{style:?}: refusal names the skill shortfall: {msg}"
+        );
+        // Modern opens the requirements menu over crafting;
+        // Classic does not (message only). Esc in Modern
+        // dismisses the menu, cursor intact, still crafting;
+        // Esc in Classic leaves crafting (its own script).
+        if style == MenuStyle::Modern {
+            assert!(
+                world.ui.craft_requirements_open(),
+                "Modern attempt opens the requirements menu"
+            );
+            let rows = world.ui_grid().row_strings();
+            assert!(
+                contains(&rows, "Requirements not met"),
+                "requirements menu title: {rows:?}"
+            );
+            assert!(
+                contains(&rows, "fabrication 0 / 1 required"),
+                "menu lists skill have-vs-required: {rows:?}"
+            );
+            world.apply_input(&reg, &esc_input());
+            assert!(
+                !world.ui.craft_requirements_open(),
+                "Esc dismisses the requirements menu"
+            );
+            assert_eq!(
+                world.ui_state(),
+                sim::ui::UiState::Crafting,
+                "dismiss returns to crafting"
+            );
+            assert_eq!(world.ui.cursor(), cursor, "cursor intact after dismiss");
+        } else {
+            assert!(
+                !world.ui.craft_requirements_open(),
+                "Classic keeps the refusal message only"
+            );
+            world.apply_input(&reg, &esc_input());
+            assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay);
+            drive(&mut world, &reg, "&");
+            assert_eq!(world.ui_state(), sim::ui::UiState::Crafting);
+        }
+        // Raising the skill makes the same recipe craftable.
+        world.set_player_skill("fabrication", 1);
+        assert_eq!(world.player_skill("fabrication"), 1);
+        let msgs = world.apply_input(&reg, &enter_input()); // craft
+        assert!(has_delta(&msgs), "{style:?}: craft flushes a turn");
+        assert_eq!(world.game_turn, turn + 3000, "{style:?}: recipe time spent");
+        outcomes.push((
+            world.carried_items().to_vec(),
+            world.messages.last().map(|m| m.text.clone()),
+        ));
+    }
+    assert_eq!(
+        outcomes[0], outcomes[1],
+        "Classic and Modern skill-gated crafting have identical world effect"
+    );
+    assert_eq!(
+        outcomes[0].1.as_deref(),
+        Some("You craft the steel sewing awl."),
+        "craft message after skill raised"
+    );
+}
+
+/// The wire verdict (Joey: "just send over the wire
+/// requirements met or not"): while Crafting is open the
+/// sim publishes a CraftRequirementsView immediately
+/// before its UiFrame — met/not for the cursor recipe
+/// plus the missing entries (kind, label, have, need) —
+/// so a peer with no sim state renders button state and
+/// the requirements menu from the payload alone. The
+/// payload round-trips through the proto codec.
+#[test]
+fn t_cra_requirements_wire_verdict() {
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    drive(&mut world, &reg, "&/bandage");
+    let msgs = world.apply_input(&reg, &enter_input()); // commit filter
+    let verdicts: Vec<&CraftRequirementsViewT> = msgs
+        .iter()
+        .filter_map(|m| match m {
+            MessageT::CraftRequirementsView(v) => Some(&**v),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(verdicts.len(), 1, "one verdict per crafting flush: {msgs:?}");
+    // The verdict precedes its UiFrame (MenuView pairing rule).
+    let vpos = msgs
+        .iter()
+        .position(|m| matches!(m, MessageT::CraftRequirementsView(_)))
+        .unwrap();
+    let fpos = msgs
+        .iter()
+        .position(|m| matches!(m, MessageT::UiFrame(_)))
+        .unwrap();
+    assert!(vpos < fpos, "verdict immediately before its UiFrame");
+    let v = verdicts[0];
+    assert_eq!(v.recipe_id.as_deref(), Some("adhesive_bandages"));
+    assert_eq!(v.met, false, "bandage requirements unmet at baseline");
+    assert_eq!(v.requirements_open, false, "menu not open until an attempt");
+    let missing = v.missing.as_deref().unwrap_or(&[]);
+    let skill = missing
+        .iter()
+        .find(|m| m.kind == CraftRequirementKind::Skill)
+        .expect("skill missing entry on the wire");
+    assert_eq!(skill.label.as_deref(), Some("firstaid"));
+    assert_eq!((skill.have, skill.need), (0, 1), "skill have-vs-need");
+    assert!(
+        missing
+            .iter()
+            .any(|m| m.kind == CraftRequirementKind::Material
+                && m.label.as_deref().unwrap_or("").contains("medical gauze")
+                && m.have == 0
+                && m.need == 1),
+        "material missing entry with have/need: {missing:?}"
+    );
+    assert!(
+        missing
+            .iter()
+            .any(|m| m.kind == CraftRequirementKind::Tool),
+        "tool missing entry on the wire: {missing:?}"
+    );
+    // Round-trip through the codec: a peer decodes the
+    // same verdict with no sim state.
+    let bytes = encode_message(&MessageT::CraftRequirementsView(Box::new(v.clone())));
+    match decode_message(&bytes).expect("verdict decodes") {
+        MessageT::CraftRequirementsView(back) => assert_eq!(*back, *v),
+        other => panic!("expected CraftRequirementsView, got {other:?}"),
+    }
+    // Attempting the craft opens the menu; the next verdict
+    // says so. Met requirements publish met=true, no missing.
+    let msgs = world.apply_input(&reg, &enter_input()); // attempt: opens menu
+    let v = msgs
+        .iter()
+        .find_map(|m| match m {
+            MessageT::CraftRequirementsView(v) => Some(&**v),
+            _ => None,
+        })
+        .expect("verdict on attempt flush");
+    assert_eq!(v.requirements_open, true, "attempt opens the menu");
+    world.apply_input(&reg, &esc_input()); // dismiss menu
+    drive(&mut world, &reg, "r/pebble");
+    let msgs = world.apply_input(&reg, &enter_input()); // commit filter
+    let v = msgs
+        .iter()
+        .find_map(|m| match m {
+            MessageT::CraftRequirementsView(v) => Some(&**v),
+            _ => None,
+        })
+        .expect("verdict for pebble");
+    assert_eq!(v.met, true, "pebble requirements met at baseline");
+    assert!(
+        v.missing.as_deref().unwrap_or(&[]).is_empty(),
+        "no missing entries when met"
     );
 }
 

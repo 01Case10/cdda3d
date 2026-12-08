@@ -208,6 +208,11 @@ pub struct Scene {
     /// D1=A): `[str, dex, int, per]` from the scene's `stats`
     /// key. `None` = the CDDA chargen baseline (8/8/8/8).
     pub stats: Option<[i32; 4]>,
+    /// Player skill levels (the skill model, Joey
+    /// 2026-12-08): `skills = { fabrication = 2, ... }`
+    /// inline table. Absent skills are level 0 — the
+    /// baseline every skill starts at.
+    pub skills: Vec<(String, i32)>,
 }
 
 /// Parse a document that must consist of top-level key/value
@@ -804,6 +809,21 @@ impl RawDoc {
         let ui_start = opt_string(top, "ui_start", "scene")?;
         let place = opt_string(top, "place", "scene")?;
         let stats = opt_stats(top, "stats", "scene")?;
+        let skills = match get(top, "skills") {
+            Some(Value::Table(entries)) => {
+                let mut out = Vec::new();
+                for (k, v) in entries {
+                    out.push((k.clone(), as_int(v, "scene.skills")? as i32));
+                }
+                out
+            }
+            Some(_) => {
+                return Err(
+                    "scene: scene.skills must be an inline table { skill = level }".to_string(),
+                )
+            }
+            None => Vec::new(),
+        };
 
         let mut zsections = Vec::new();
         for (z, map) in &self.zsections {
@@ -997,6 +1017,7 @@ impl RawDoc {
             ui_start,
             place,
             stats,
+            skills,
         })
     }
 }

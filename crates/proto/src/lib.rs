@@ -48,7 +48,8 @@ pub mod generated_v1 {
 }
 
 pub use generated::cdda::ipc::{
-    DeltaT, DisplayedField, DisplayedFieldT, EffectEventT, EffectKind, EffectsT, EntityT,
+    CraftRequirementKind, CraftRequirementMissingT, CraftRequirementsViewT, DeltaT,
+    DisplayedField, DisplayedFieldT, EffectEventT, EffectKind, EffectsT, EntityT,
     EnvironmentUpdateT, EnvelopeT, Facing, FieldOnTileT, HelloAckT, HelloT, InputKind, InputT,
     ItemStackOnTileT, ItemStackT, LightUpdateT, LitLevel, MessageT, PickResultT, PingT, PongT,
     ResizeT, ResyncRequestT, ShutdownT, SnapshotT, SubmapBlockT, TileChangeT, TileDefT,

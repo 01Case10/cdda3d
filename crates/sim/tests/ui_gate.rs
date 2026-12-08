@@ -862,6 +862,7 @@ fn t2_torn_frame_race() {
                 craft_have: Default::default(),
                 craft_qualities: Default::default(),
                 craft_too_dark: false,
+                craft_skills: Default::default(),
             };
             ui.publish(&view).expect("publish");
             if n % 3 == 0 {

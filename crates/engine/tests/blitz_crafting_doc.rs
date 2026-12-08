@@ -452,3 +452,236 @@ fn blitz_crafting_button_executes_and_refuses() {
     );
     assert_eq!(world.ui_state(), UiState::Crafting, "still crafting");
 }
+
+/// Requirements menu (Joey 2026-12-08): attempting a
+/// craft with unmet requirements opens a menu over the
+/// crafting screen listing exactly what is missing,
+/// grouped Skills / Materials / Tools with have-vs-need.
+/// Esc, the Close button, and a click outside dismiss it
+/// back to crafting with the cursor intact. Met
+/// requirements execute with no menu (pebble leg in
+/// `blitz_crafting_button_executes_and_refuses`).
+#[test]
+fn blitz_crafting_requirements_menu_materials() {
+    let (mut world, reg) = open_crafting();
+    search(&mut world, &reg, "bandage");
+    let cursor = world.ui.cursor();
+    let turn = world.game_turn;
+    // Detail pane shows the skill have-vs-need.
+    let html = blitz_menu::crafting_html(&mut world, &reg);
+    assert!(
+        html.contains("firstaid 0 / 1 required"),
+        "detail pane skill have-vs-need: {html}"
+    );
+    assert!(
+        !html.contains("id=\"craft-req-menu\""),
+        "no requirements menu before an attempt"
+    );
+
+    // Clicking the disabled Craft button opens the menu.
+    let hit = click(&mut world, &reg, "#craft-button", 0);
+    assert_eq!(hit, Some(CraftingHit::Craft));
+    assert!(
+        world.ui.craft_requirements_open(),
+        "attempt opens the requirements menu"
+    );
+    assert_eq!(world.game_turn, turn, "attempt costs no turn");
+    let html = blitz_menu::crafting_html(&mut world, &reg);
+    for token in [
+        "id=\"craft-req-menu\"",
+        "Requirements not met",
+        "adhesive bandage",
+        "SKILLS",
+        "firstaid 0 / 1 required",
+        "MATERIALS",
+        "medical gauze (have 0)",
+        "TOOLS",
+        "id=\"craft-req-close\"",
+    ] {
+        assert!(html.contains(token), "requirements menu shows {token}: {html}");
+    }
+    let doc = blitz_menu::build_crafting_document(&mut world, &reg, W, H);
+    for sel in ["#craft-req-menu", "#craft-req-close", "#craft-req-backdrop"] {
+        assert!(
+            doc.query_selector(sel).unwrap().is_some(),
+            "{sel} in document"
+        );
+    }
+
+    // Close button dismisses; cursor intact, still crafting.
+    let hit = click(&mut world, &reg, "#craft-req-close", 0);
+    assert_eq!(hit, Some(CraftingHit::RequirementsClose));
+    assert!(!world.ui.craft_requirements_open(), "Close dismisses");
+    assert_eq!(world.ui_state(), UiState::Crafting);
+    assert_eq!(world.ui.cursor(), cursor, "cursor intact");
+
+    // Enter attempt reopens; Esc dismisses (not crafting).
+    world.apply_input(&reg, &key_code_input(KEY_ENTER));
+    assert!(world.ui.craft_requirements_open(), "Enter attempt reopens");
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    assert!(!world.ui.craft_requirements_open(), "Esc dismisses the menu");
+    assert_eq!(world.ui_state(), UiState::Crafting, "Esc does not leave crafting");
+    assert_eq!(world.ui.cursor(), cursor, "cursor intact after Esc");
+
+    // Click outside the panel dismisses.
+    world.apply_input(&reg, &key_code_input(KEY_ENTER));
+    assert!(world.ui.craft_requirements_open());
+    let mut doc = blitz_menu::build_crafting_document(&mut world, &reg, W, H);
+    let hit = blitz_menu::forward_crafting_click(&mut world, &reg, &mut doc, 6.0, 6.0, 0);
+    assert_eq!(hit, Some(CraftingHit::RequirementsClose), "outside click: {hit:?}");
+    assert!(!world.ui.craft_requirements_open(), "outside click dismisses");
+    assert_eq!(world.ui.cursor(), cursor, "cursor intact after outside click");
+}
+
+/// Skill shortfall menu: materials and tools present,
+/// skill below the recipe difficulty — the menu lists
+/// the skill group only. Raising the skill (fixture
+/// state) then crafts through the same button.
+/// Staging: a metal fileset is added to carried so the
+/// FILE quality is met; the screwdriver component is in
+/// the lab set. Baseline fabrication is 0, recipe
+/// difficulty 1.
+#[test]
+fn blitz_crafting_requirements_menu_skill() {
+    let (mut world, reg) = open_crafting();
+    assert_eq!(world.player_skill("fabrication"), 0, "baseline skill");
+    let file = reg.id_of(sim::defs::Kind::Item, "metal_file");
+    world.carried_add(file);
+    search(&mut world, &reg, "awl_steel_using_file");
+    let html = blitz_menu::crafting_html(&mut world, &reg);
+    assert!(html.contains("<h1>steel sewing awl</h1>"), "awl selected: {html}");
+    assert!(
+        html.contains("fabrication 0 / 1 required"),
+        "detail skill have-vs-need: {html}"
+    );
+    assert!(
+        html.contains("craft-button disabled"),
+        "button disabled on skill alone: {html}"
+    );
+    let turn = world.game_turn;
+    let hit = click(&mut world, &reg, "#craft-button", 0);
+    assert_eq!(hit, Some(CraftingHit::Craft));
+    assert!(world.ui.craft_requirements_open(), "skill attempt opens menu");
+    assert_eq!(world.game_turn, turn, "no turn spent");
+    let html = blitz_menu::crafting_html(&mut world, &reg);
+    assert!(html.contains("SKILLS"), "skills group: {html}");
+    assert!(
+        html.contains("fabrication 0 / 1 required"),
+        "skill have-vs-required in menu: {html}"
+    );
+    // Only missing groups list: materials/tools are met.
+    let menu = html
+        .split("id=\"craft-req-menu\"")
+        .nth(1)
+        .expect("menu html present");
+    assert!(!menu.contains("MATERIALS"), "met materials not listed: {menu}");
+    assert!(!menu.contains("TOOLS"), "met tools not listed: {menu}");
+
+    // Dismiss, raise the skill, craft for real.
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    assert!(!world.ui.craft_requirements_open());
+    world.set_player_skill("fabrication", 1);
+    let html = blitz_menu::crafting_html(&mut world, &reg);
+    assert!(
+        !html.contains("craft-button disabled"),
+        "button enables once skill met: {html}"
+    );
+    let hit = click(&mut world, &reg, "#craft-button", 0);
+    assert_eq!(hit, Some(CraftingHit::Craft));
+    assert!(
+        !world.ui.craft_requirements_open(),
+        "met requirements execute with no menu"
+    );
+    assert_eq!(carried_count(&world, &reg, "awl_steel"), 1, "awl produced");
+    assert_eq!(world.game_turn, turn + 3000, "recipe time spent");
+}
+
+/// The document consumes the wire verdict structure: a
+/// peer with no sim state renders the requirements menu
+/// and the Craft button state from the payload alone
+/// (Joey: "just send over the wire requirements met or
+/// not" — one evaluation, sim-side; the engine renders
+/// met/not + the missing list, no requirement logic
+/// duplicated engine-side).
+#[test]
+fn blitz_crafting_requirements_from_wire_payload_alone() {
+    use proto::{CraftRequirementKind, CraftRequirementMissingT, CraftRequirementsViewT};
+    let entry = |kind, label: &str, have, need, text: &str| {
+        let mut e = CraftRequirementMissingT::default();
+        e.kind = kind;
+        e.label = Some(label.into());
+        e.have = have;
+        e.need = need;
+        e.text = Some(text.into());
+        e
+    };
+    let mut missing = CraftRequirementsViewT::default();
+    missing.recipe_id = Some("adhesive_bandages".into());
+    missing.recipe_name = Some("adhesive bandage".into());
+    missing.met = false;
+    missing.verdict = Some("missing components, tools and skill".into());
+    missing.missing = Some(vec![
+        entry(
+            CraftRequirementKind::Skill,
+            "firstaid",
+            0,
+            1,
+            "firstaid 0 / 1 required",
+        ),
+        entry(
+            CraftRequirementKind::Material,
+            "1 medical gauze",
+            0,
+            1,
+            "1 medical gauze (have 0)",
+        ),
+        entry(
+            CraftRequirementKind::Tool,
+            "tool with cutting of 2 or more",
+            0,
+            2,
+            "tool with cutting of 2 or more (have 0)",
+        ),
+    ]);
+    missing.requirements_open = true;
+    let overlay = blitz_menu::requirements_overlay_html(&missing);
+    for token in [
+        "id=\"craft-req-menu\"",
+        "Requirements not met",
+        "adhesive bandage",
+        "SKILLS",
+        "firstaid 0 / 1 required",
+        "MATERIALS",
+        "medical gauze (have 0)",
+        "TOOLS",
+        "cutting of 2",
+        "id=\"craft-req-close\"",
+    ] {
+        assert!(overlay.contains(token), "overlay from payload shows {token}: {overlay}");
+    }
+    let button = blitz_menu::craft_button_html(&missing);
+    assert!(
+        button.contains("craft-button disabled"),
+        "button disabled from payload verdict: {button}"
+    );
+    assert!(button.contains("Craft adhesive bandage"), "button label: {button}");
+
+    // Met verdict: no menu, enabled button — payload alone.
+    let mut met = CraftRequirementsViewT::default();
+    met.recipe_id = Some("pebble".into());
+    met.recipe_name = Some("pebble".into());
+    met.met = true;
+    met.verdict = Some("craftable".into());
+    met.missing = Some(Vec::new());
+    met.requirements_open = false;
+    assert_eq!(
+        blitz_menu::requirements_overlay_html(&met),
+        "",
+        "met verdict renders no menu"
+    );
+    let button = blitz_menu::craft_button_html(&met);
+    assert!(
+        !button.contains("disabled"),
+        "button enabled from payload verdict: {button}"
+    );
+}
