@@ -660,7 +660,7 @@ fn render_built_rt(
             .renderer
             .render(device, queue, &built.scene, &camera, (width, height), true)
     };
-    device.poll(wgpu::Maintain::Wait);
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
     RtFrameOut {
         color: frame.color,
         depth: frame.depth,
@@ -1815,27 +1815,28 @@ pub fn capture_rt_with_device_sky_emitters_capped(
 /// (same clean `NoAdapter` failure as the raster capture).
 pub fn capture_rt_standalone(args: &CaptureArgs) -> Result<RtCapture, CaptureError> {
     pollster::block_on(async {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::all(),
-            ..Default::default()
-        });
+        let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        instance_desc.backends = wgpu::Backends::all();
+        let instance = wgpu::Instance::new(instance_desc);
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::default(),
                 compatible_surface: None,
                 force_fallback_adapter: false,
+                apply_limit_buckets: false,
             })
             .await
-            .ok_or(CaptureError::NoAdapter)?;
+            .map_err(|_| CaptureError::NoAdapter)?;
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
                     label: Some("rt-capture-device"),
                     required_features: wgpu::Features::empty(),
-                    required_limits: wgpu::Limits::default(),
+                    required_limits: treebuild::render::rt_device_limits(),
                     memory_hints: Default::default(),
+                    experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                    trace: wgpu::Trace::Off,
                 },
-                None,
             )
             .await
             .map_err(|e| CaptureError::Device(e.to_string()))?;
@@ -1895,19 +1896,21 @@ fn read_texture_rgba(
         },
     );
     queue.submit([encoder.finish()]);
-    device.poll(wgpu::Maintain::Wait);
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
     let slice = staging.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
     slice.map_async(wgpu::MapMode::Read, move |r| {
         let _ = tx.send(r);
     });
-    device.poll(wgpu::Maintain::Wait);
-    rx.recv()
-        .map_err(|_| CaptureError::Readback("map channel closed".into()))?
-        .map_err(|e| CaptureError::Readback(e.to_string()))?;
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let map_result: Result<(), wgpu::BufferAsyncError> = rx.recv()
+        .map_err(|_| CaptureError::Readback("map channel closed".into()))?;
+    map_result.map_err(|e| CaptureError::Readback(e.to_string()))?;
     let mut pixels = Vec::with_capacity((unpadded * height) as usize);
     {
-        let data = slice.get_mapped_range();
+        let data = slice
+        .get_mapped_range()
+        .map_err(|e| CaptureError::Readback(e.to_string()))?;
         for row in 0..height as usize {
             let start = row * padded as usize;
             pixels.extend_from_slice(&data[start..start + unpadded as usize]);
@@ -1934,17 +1937,19 @@ fn read_buffer_f32(
     });
     encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, (count * 4) as u64);
     queue.submit([encoder.finish()]);
-    device.poll(wgpu::Maintain::Wait);
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
     let slice = staging.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
     slice.map_async(wgpu::MapMode::Read, move |r| {
         let _ = tx.send(r);
     });
-    device.poll(wgpu::Maintain::Wait);
-    rx.recv()
-        .map_err(|_| CaptureError::Readback("map channel closed".into()))?
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let map_result: Result<(), wgpu::BufferAsyncError> = rx.recv()
+        .map_err(|_| CaptureError::Readback("map channel closed".into()))?;
+    map_result.map_err(|e| CaptureError::Readback(e.to_string()))?;
+    let data = slice
+        .get_mapped_range()
         .map_err(|e| CaptureError::Readback(e.to_string()))?;
-    let data = slice.get_mapped_range();
     let out: Vec<f32> = bytemuck::cast_slice(&data).to_vec();
     drop(data);
     staging.unmap();
@@ -2020,8 +2025,8 @@ impl RtBlit {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("rt-blit-pipeline-layout"),
-            bind_group_layouts: &[&layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("rt-blit-pipeline"),
@@ -2048,7 +2053,7 @@ impl RtBlit {
             },
             depth_stencil: None,
             multisample: Default::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -2099,10 +2104,12 @@ impl RtBlit {
                         load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
                     },
+                    depth_slice: None,
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &bind_group, &[]);

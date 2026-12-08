@@ -975,8 +975,9 @@ impl App {
         let world = self.render_world_frame(&device, &queue);
         let Some(gpu) = &self.gpu else { return };
         let frame = match gpu.surface.get_current_texture() {
-            Ok(f) => f,
-            Err(_) => return,
+            wgpu::CurrentSurfaceTexture::Success(f)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
+            _ => return,
         };
         let view = frame
             .texture
@@ -988,7 +989,7 @@ impl App {
             }
             Err(e) => eprintln!("voxel-engine: frame failed: {e}"),
         }
-        frame.present();
+        gpu.queue.present(frame);
         self.overlay.fps = self.fps_counter.tick(Instant::now());
         let scene_label = if self.live_share.is_some() {
             "live session"
@@ -1288,10 +1289,9 @@ impl ApplicationHandler for App {
         );
         let size = window.inner_size();
         let size = (size.width.max(1), size.height.max(1));
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::all(),
-            ..Default::default()
-        });
+        let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        instance_desc.backends = wgpu::Backends::all();
+        let instance = wgpu::Instance::new(instance_desc);
         let surface = instance
             .create_surface(window.clone())
             .expect("create surface");
@@ -1299,16 +1299,18 @@ impl ApplicationHandler for App {
             power_preference: wgpu::PowerPreference::default(),
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
+            apply_limit_buckets: false,
         }))
         .expect("no wgpu adapter available for windowed mode");
         let (device, queue) = pollster::block_on(adapter.request_device(
             &wgpu::DeviceDescriptor {
                 label: Some("windowed-device"),
                 required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::default(),
+                required_limits: treebuild::render::rt_device_limits(),
                 memory_hints: Default::default(),
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                trace: wgpu::Trace::Off,
             },
-            None,
         ))
         .expect("request device");
         // The RT dispatch cap follows the adapter: uncapped on
@@ -1332,6 +1334,7 @@ impl ApplicationHandler for App {
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
+            color_space: wgpu::SurfaceColorSpace::Auto,
         };
         surface.configure(&device, &config);
         let blit = engine::frame::PresentBlit::new(&device, format);
@@ -2186,22 +2189,22 @@ mod app_wiring_tests {
     #[test]
     fn windowed_render_path_builds_the_rt_scene_once() {
         let gpu = pollster::block_on(async {
-            let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-                backends: wgpu::Backends::all(),
-                ..Default::default()
-            });
+            let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+            instance_desc.backends = wgpu::Backends::all();
+            let instance = wgpu::Instance::new(instance_desc);
             let adapter = instance
                 .request_adapter(&wgpu::RequestAdapterOptions::default())
-                .await?;
+                .await.ok()?;
             adapter
                 .request_device(
                     &wgpu::DeviceDescriptor {
                         label: Some("app-wiring-test"),
                         required_features: wgpu::Features::empty(),
-                        required_limits: wgpu::Limits::default(),
+                        required_limits: treebuild::render::rt_device_limits(),
                         memory_hints: Default::default(),
+                        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                        trace: wgpu::Trace::Off,
                     },
-                    None,
                 )
                 .await
                 .ok()

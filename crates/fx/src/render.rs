@@ -740,18 +740,18 @@ pub fn render_frame(req: &CaptureRequest) -> Result<image::RgbaImage, FxError> {
 
 async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<image::RgbaImage, FxError> {
     use wgpu::util::DeviceExt;
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::all(),
-        ..Default::default()
-    });
+    let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    instance_desc.backends = wgpu::Backends::all();
+    let instance = wgpu::Instance::new(instance_desc);
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::default(),
             compatible_surface: None,
             force_fallback_adapter: false,
+            apply_limit_buckets: false,
         })
         .await
-        .ok_or(FxError::NoAdapter)?;
+        .map_err(|_| FxError::NoAdapter)?;
     let (device, queue) = adapter
         .request_device(
             &wgpu::DeviceDescriptor {
@@ -759,8 +759,9 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<image::RgbaImage
                 required_features: wgpu::Features::empty(),
                 required_limits: wgpu::Limits::default(),
                 memory_hints: Default::default(),
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                trace: wgpu::Trace::Off,
             },
-            None,
         )
         .await
         .map_err(|e| FxError::Device(e.to_string()))?;
@@ -872,13 +873,13 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<image::RgbaImage
         label: Some("fx-base-pipeline"),
         layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("fx-base-pl"),
-            bind_group_layouts: &[&base_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&base_layout)],
+            immediate_size: 0,
         })),
         vertex: wgpu::VertexState {
             module: &base_shader,
             entry_point: Some("vs_main"),
-            buffers: &[Vertex::layout()],
+            buffers: &[Some(Vertex::layout())],
             compilation_options: Default::default(),
         },
         fragment: Some(wgpu::FragmentState {
@@ -898,13 +899,13 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<image::RgbaImage
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
-            depth_write_enabled: true,
-            depth_compare: wgpu::CompareFunction::Less,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
             stencil: Default::default(),
             bias: Default::default(),
         }),
         multisample: Default::default(),
-        multiview: None,
+        multiview_mask: None,
         cache: None,
     });
     let (verts, indices) = boxes_to_vertices(req.boxes);
@@ -967,8 +968,8 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<image::RgbaImage
         label: Some("fx-field-pipeline"),
         layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("fx-field-pl"),
-            bind_group_layouts: &[&field_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&field_layout)],
+            immediate_size: 0,
         })),
         vertex: wgpu::VertexState {
             module: &field_shader,
@@ -993,13 +994,13 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<image::RgbaImage
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
-            depth_write_enabled: false,
-            depth_compare: wgpu::CompareFunction::LessEqual,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
             stencil: Default::default(),
             bias: Default::default(),
         }),
         multisample: Default::default(),
-        multiview: None,
+        multiview_mask: None,
         cache: None,
     });
 
@@ -1135,8 +1136,8 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<image::RgbaImage
         label: Some("fx-post-pipeline"),
         layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("fx-post-pl"),
-            bind_group_layouts: &[&post_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&post_layout)],
+            immediate_size: 0,
         })),
         vertex: wgpu::VertexState {
             module: &post_shader,
@@ -1160,7 +1161,7 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<image::RgbaImage
         },
         depth_stencil: None,
         multisample: Default::default(),
-        multiview: None,
+        multiview_mask: None,
         cache: None,
     });
 
@@ -1187,6 +1188,7 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<image::RgbaImage
                     }),
                     store: wgpu::StoreOp::Store,
                 },
+                depth_slice: None,
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &depth_view,
@@ -1198,6 +1200,7 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<image::RgbaImage
             }),
             timestamp_writes: None,
             occlusion_query_set: None,
+            multiview_mask: None,
         });
         rpass.set_pipeline(&base_pipeline);
         rpass.set_bind_group(0, &base_bg, &[]);
@@ -1220,10 +1223,12 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<image::RgbaImage
                     load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                     store: wgpu::StoreOp::Store,
                 },
+                depth_slice: None,
             })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
+            multiview_mask: None,
         });
         rpass.set_pipeline(&post_pipeline);
         rpass.set_bind_group(0, &post_bg, &[]);
@@ -1261,19 +1266,21 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<image::RgbaImage
         },
     );
     queue.submit([encoder.finish()]);
-    device.poll(wgpu::Maintain::Wait);
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
     let slice = staging.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
     slice.map_async(wgpu::MapMode::Read, move |r| {
         let _ = tx.send(r);
     });
-    device.poll(wgpu::Maintain::Wait);
-    rx.recv()
-        .map_err(|_| FxError::Readback("map channel closed".into()))?
-        .map_err(|e| FxError::Readback(e.to_string()))?;
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let map_result: Result<(), wgpu::BufferAsyncError> = rx.recv()
+        .map_err(|_| FxError::Readback("map channel closed".into()))?;
+    map_result.map_err(|e| FxError::Readback(e.to_string()))?;
     let mut pixels = Vec::with_capacity((unpadded * height) as usize);
     {
-        let data = slice.get_mapped_range();
+        let data = slice
+        .get_mapped_range()
+        .map_err(|e| FxError::Readback(e.to_string()))?;
         for row in 0..height as usize {
             let start = row * padded as usize;
             pixels.extend_from_slice(&data[start..start + unpadded as usize]);
