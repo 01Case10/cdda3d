@@ -121,7 +121,7 @@ fn gate_2f_3_shared_spec_builder_is_deterministic() {
 // ---------------------------------------------------------------- 2f.4 (data half)
 #[test]
 fn gate_2f_4_unstamped_meshes_are_all_flat() {
-    let (_map, meshes, _stats) = engine::world::mesh_fake_house(&[0, 1]);
+    let (_map, meshes, _stats) = engine::world::mesh_fake_house(&[0, 1], None);
     assert!(meshes.total_quads() > 0);
     for mesh in meshes.meshes.iter() {
         assert_eq!(mesh.layers.len(), mesh.positions.len());

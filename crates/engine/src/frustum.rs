@@ -46,7 +46,7 @@
 //! slices 2–4, after the remaining decisions are called).
 
 use glam::{Mat4, Vec3};
-use mesher::chunk::{CHUNK_H, CHUNK_W};
+use mesher::chunk::{ChunkMap, CHUNK_H, CHUNK_W};
 use mesher::scale::WorldScale;
 
 use crate::camera::OrbitCamera;
@@ -162,6 +162,26 @@ impl Frustum {
         }
         true
     }
+}
+
+/// Chunk-granularity frustum test shared by the raster funnels
+/// (slice 3, plan §1.3/§1.4): a chunk is kept iff its column
+/// AABB — `ChunkAabb::for_chunk` with the chunk's own level
+/// count, so the test spans the whole column even when the
+/// cutaway emptied some of its levels — intersects the frustum.
+/// `None` keeps everything (the old behaviour, exactly). The
+/// chunk is never removed from the map: neighbours still read
+/// it through the sampler for face culling, and stamping ran
+/// over the whole map before meshing.
+pub fn chunk_visible(map: &ChunkMap, coord: [i32; 2], frustum: Option<&Frustum>) -> bool {
+    let Some(f) = frustum else {
+        return true;
+    };
+    let Some(chunk) = map.chunks.get(&coord) else {
+        return true;
+    };
+    let (min, max) = ChunkAabb::for_chunk(coord, chunk.levels, map.scale);
+    f.intersects_aabb(min, max)
 }
 
 /// The world-space AABB of a chunk column.

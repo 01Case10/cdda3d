@@ -188,7 +188,7 @@ fn openair_columns_resolve_floors_and_feed_both_renderers() {
         "RT world has no phantom floor in the shaft"
     );
     // And it meshes (raster form) with real quads.
-    let (meshes, stats) = engine::world::mesh_world(&map, 0, &[0, 1, 2]);
+    let (meshes, stats) = engine::world::mesh_world(&map, 0, &[0, 1, 2], None);
     assert!(meshes.total_quads() > 0 && stats.quads > 0);
     println!("openair wiring: floors resolve per the roof rule in both world forms");
 }

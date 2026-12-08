@@ -266,7 +266,7 @@ fn spec_carries_vehicle_material_layers() {
     let dir = fixture_dir("spec");
     let scene = fixture_scene();
     let (_meshes, _stats, spec) =
-        engine::scene_prep::prepare_raster_sample_v(&[0], Some(&dir), Some(&scene)).unwrap();
+        engine::scene_prep::prepare_raster_sample_v(&[0], Some(&dir), Some(&scene), None).unwrap();
     let spec = spec.expect("textured prepare returns a spec");
     // Present flags at every allocation; the compact layers are
     // the fixture's own (distinct solid layers compact in load

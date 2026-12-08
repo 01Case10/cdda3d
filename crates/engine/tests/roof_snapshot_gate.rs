@@ -205,9 +205,9 @@ fn explicit_roof_cutaway_at_player_z_shows_the_interior() {
 
     // And the cut map meshes (raster form) with real quads —
     // the interior is a drawn scene, not an empty world.
-    let (cut_meshes, _) = mesh_world(&map, -1, &inside);
+    let (cut_meshes, _) = mesh_world(&map, -1, &inside, None);
     assert!(cut_meshes.total_quads() > 0);
-    let (full_meshes, _) = mesh_world(&map, -1, &outside);
+    let (full_meshes, _) = mesh_world(&map, -1, &outside, None);
     assert_ne!(cut_meshes.total_quads(), full_meshes.total_quads());
     println!("roof wire gate: explicit roof removed by the player-z cutaway in both world forms");
 }

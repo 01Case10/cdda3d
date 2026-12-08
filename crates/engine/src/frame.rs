@@ -62,6 +62,7 @@ use glam::Vec3;
 use crate::camera::OrbitCamera;
 use crate::capture::{CaptureArgs, CaptureError, RendererKind};
 use crate::cutaway::CutawayMode;
+use crate::frustum::Frustum;
 use crate::overlay::MeshStats;
 use crate::render::{self, Renderer, CAPTURE_FORMAT};
 
@@ -1772,6 +1773,16 @@ fn render_frame_inner(
     // lit preparation (visibility mask + per-vertex bake, 2h.3).
     let visible = CutawayMode::HideAbove(0).visible_levels(args.cutaway_z);
     let mut renderer = Renderer::new(device, CAPTURE_FORMAT);
+    // Slice 3 (plan D1=A, mesh-time culling): the camera is
+    // built BEFORE the `prepare_raster_*` dispatch (it was
+    // built after meshing before this slice) and its frustum
+    // is passed into the wire / fixture preparation, so
+    // off-screen chunks are never meshed. The RT branch above
+    // is untouched; the sky pass and the overlay passes are
+    // not chunk geometry and take no frustum.
+    let camera = capture_camera(args);
+    let aspect = (args.size.0.max(1) as f32) / (args.size.1.max(1) as f32);
+    let frustum = Frustum::from_camera(&camera, aspect);
     // Wire-fed source (Phase 11 follow-up, Lane A): a seated
     // `wire` scene replaces the fixture-name dispatch below —
     // its map was built from wire data by the caller, and its
@@ -1789,6 +1800,7 @@ fn render_frame_inner(
                 args.lighting.as_ref(),
                 args.vehicles.as_ref(),
                 args.textures.as_deref(),
+                Some(&frustum),
             )
             .map_err(CaptureError::Device)?,
         ),
@@ -1821,6 +1833,7 @@ fn render_frame_inner(
             lit,
             args.vehicles.as_ref(),
             Some(p),
+            Some(&frustum),
         )
         .map_err(CaptureError::Device)?,
         (Some(lit), true, Some(p)) => crate::scene_prep::prepare_raster_sample_lit_vp(
@@ -1829,6 +1842,7 @@ fn render_frame_inner(
             lit,
             args.vehicles.as_ref(),
             Some(p),
+            Some(&frustum),
         )
         .map_err(CaptureError::Device)?,
         (None, false, Some(p)) => crate::scene_prep::prepare_raster_house_vp(
@@ -1836,6 +1850,7 @@ fn render_frame_inner(
             args.textures.as_deref(),
             args.vehicles.as_ref(),
             Some(p),
+            Some(&frustum),
         )
         .map_err(CaptureError::Device)?,
         (None, true, Some(p)) => crate::scene_prep::prepare_raster_sample_vp(
@@ -1843,6 +1858,7 @@ fn render_frame_inner(
             args.textures.as_deref(),
             args.vehicles.as_ref(),
             Some(p),
+            Some(&frustum),
         )
         .map_err(CaptureError::Device)?,
         (Some(lit), false, None) => crate::scene_prep::prepare_raster_house_lit_v(
@@ -1850,6 +1866,7 @@ fn render_frame_inner(
             args.textures.as_deref(),
             lit,
             args.vehicles.as_ref(),
+            Some(&frustum),
         )
         .map_err(CaptureError::Device)?,
         (Some(lit), true, None) => crate::scene_prep::prepare_raster_sample_lit_v(
@@ -1857,18 +1874,21 @@ fn render_frame_inner(
             args.textures.as_deref(),
             lit,
             args.vehicles.as_ref(),
+            Some(&frustum),
         )
         .map_err(CaptureError::Device)?,
         (None, false, None) => crate::scene_prep::prepare_raster_house_v(
             &visible,
             args.textures.as_deref(),
             args.vehicles.as_ref(),
+            Some(&frustum),
         )
         .map_err(CaptureError::Device)?,
         (None, true, None) => crate::scene_prep::prepare_raster_sample_v(
             &visible,
             args.textures.as_deref(),
             args.vehicles.as_ref(),
+            Some(&frustum),
         )
         .map_err(CaptureError::Device)?,
         },
@@ -1919,8 +1939,6 @@ fn render_frame_inner(
     let color_view = color_texture.create_view(&Default::default());
     let (depth_texture, depth_view) = render::create_depth_texture(device, (width, height));
 
-    let camera = capture_camera(args);
-    let aspect = width as f32 / height as f32;
     let view_proj = camera.view_projection(aspect);
     renderer.set_view_projection(queue, view_proj, camera.eye());
     // Phase 10 slice 10.3: the frame's sky (background pass +

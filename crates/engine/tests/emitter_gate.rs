@@ -415,6 +415,7 @@ fn raster_blank_tile_has_no_geometry() {
         None,
         lit,
         args.vehicles.as_ref(),
+        None,
     )
     .expect("scene prep");
     let (bx, by) = BLANK_TILE;

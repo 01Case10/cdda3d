@@ -224,7 +224,7 @@ fn gate_2g_2_windowed_remesh_preparation() {
 
     // The exact preparation main.rs's windowed remesh runs.
     let (meshes, _stats, spec) =
-        engine::scene_prep::prepare_raster_house(&visible, Some(&fixture)).unwrap();
+        engine::scene_prep::prepare_raster_house(&visible, Some(&fixture), None).unwrap();
     let spec = spec.expect("textures dir must yield a spec");
     assert!(!spec.layers.is_empty(), "spec must carry layers");
     let textured_verts = meshes
@@ -240,7 +240,7 @@ fn gate_2g_2_windowed_remesh_preparation() {
 
     // Without a textures dir: flat, no spec (pre-2g behavior).
     let (flat_meshes, _s, flat_spec) =
-        engine::scene_prep::prepare_raster_house(&visible, None).unwrap();
+        engine::scene_prep::prepare_raster_house(&visible, None, None).unwrap();
     assert!(flat_spec.is_none());
     assert!(flat_meshes
         .meshes

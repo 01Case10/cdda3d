@@ -137,9 +137,9 @@ fn seated_street_block_car_derives_with_vpart_names() {
     assert!(bare.vehicles.is_none(), "no vehicles in, no scene out");
     let visible: Vec<i32> = (-10..=0).collect();
     let (_m, stats_car, _) =
-        prepare_raster_wire(&visible, &wire, None, None, None).expect("car prep");
+        prepare_raster_wire(&visible, &wire, None, None, None, None).expect("car prep");
     let (_m, stats_bare, _) =
-        prepare_raster_wire(&visible, &bare, None, None, None).expect("bare prep");
+        prepare_raster_wire(&visible, &bare, None, None, None, None).expect("bare prep");
     assert!(
         stats_car.quads > stats_bare.quads,
         "seating the car adds geometry: {} quads vs bare {}",
@@ -339,8 +339,8 @@ fn no_vehicle_snapshot_yields_no_scene_and_the_same_world() {
     // second, independent build of the same snapshot.
     let bare2 = seat(&bare_snap, &defs);
     let visible: Vec<i32> = (-10..=0).collect();
-    let (_m, a, _) = prepare_raster_wire(&visible, &bare, None, None, None).expect("prep a");
-    let (_m, b, _) = prepare_raster_wire(&visible, &bare2, None, None, None).expect("prep b");
+    let (_m, a, _) = prepare_raster_wire(&visible, &bare, None, None, None, None).expect("prep a");
+    let (_m, b, _) = prepare_raster_wire(&visible, &bare2, None, None, None, None).expect("prep b");
     assert_eq!(a.quads, b.quads, "vehicle-less prep is deterministic");
     // And the base map itself is untouched by the derivation:
     // a grass tile far from the car reads identically in the

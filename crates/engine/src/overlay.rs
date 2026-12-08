@@ -13,15 +13,21 @@ use mesher::mesh::PassMeshes;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MeshStats {
     pub chunks: usize,
+    /// Chunks skipped by the frustum (slice 3, plan D7):
+    /// `chunks` keeps its existing meaning (chunks actually
+    /// meshed). 0 when no frustum was passed (`None` = no
+    /// culling, old behaviour exactly).
+    pub culled_chunks: usize,
     pub vertices: usize,
     pub quads: usize,
     pub triangles: usize,
 }
 
 impl MeshStats {
-    pub fn from_pass_meshes(chunks: usize, meshes: &PassMeshes) -> Self {
+    pub fn from_pass_meshes(chunks: usize, culled_chunks: usize, meshes: &PassMeshes) -> Self {
         Self {
             chunks,
+            culled_chunks,
             vertices: meshes.total_vertices(),
             quads: meshes.total_quads(),
             triangles: meshes.meshes.iter().map(|m| m.triangle_count()).sum(),
@@ -65,9 +71,10 @@ impl DebugOverlay {
             );
         }
         format!(
-            "fps {:.0} | chunks {} | verts {} | quads {} | tris {} | borders {}",
+            "fps {:.0} | chunks {} | culled {} | verts {} | quads {} | tris {} | borders {}",
             self.fps,
             self.stats.chunks,
+            self.stats.culled_chunks,
             self.stats.vertices,
             self.stats.quads,
             self.stats.triangles,
@@ -212,6 +219,7 @@ mod tests {
         let mut o = DebugOverlay::new();
         o.stats = MeshStats {
             chunks: 3,
+            culled_chunks: 1,
             vertices: 40,
             quads: 10,
             triangles: 20,

@@ -251,9 +251,9 @@ fn phase9_face_count_budget_sample_scene() {
     let visible = [0];
     let scene = PropScene::fixture("sample-scene").expect("fixture scene");
     let (_cm, coarse_stats, _) =
-        engine::scene_prep::prepare_raster_sample_v(&visible, None, None).unwrap();
+        engine::scene_prep::prepare_raster_sample_v(&visible, None, None, None).unwrap();
     let (fine_meshes, fine_stats, spec) =
-        engine::scene_prep::prepare_raster_sample_vp(&visible, None, None, Some(&scene)).unwrap();
+        engine::scene_prep::prepare_raster_sample_vp(&visible, None, None, Some(&scene), None).unwrap();
     let fine_quads = count_fine_quads(&fine_meshes);
     println!(
         "phase9 face budget: coarse-only total {} quads; with fixture props total {} quads \
