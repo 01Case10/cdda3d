@@ -454,9 +454,9 @@ fn textured_wire_world_seats_fine_vehicle_models() {
     let visible: Vec<i32> = (-10..=0).collect();
     let dir = ultica_dir();
     let (_m, stats_car, _) =
-        prepare_raster_wire(&visible, &wire, None, None, Some(&dir)).expect("car prep");
+        prepare_raster_wire(&visible, &wire, None, None, Some(&dir), None).expect("car prep");
     let (_m, stats_bare, _) =
-        prepare_raster_wire(&visible, &bare, None, None, Some(&dir)).expect("bare prep");
+        prepare_raster_wire(&visible, &bare, None, None, Some(&dir), None).expect("bare prep");
     let delta = stats_car.quads as i64 - stats_bare.quads as i64;
     assert!(
         delta > 1000,
