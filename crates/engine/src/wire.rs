@@ -494,6 +494,20 @@ pub struct WireScene {
     /// tiles slab-only too) — through
     /// `snapshot_world::stamp_slab_top_standing`.
     pub trees: Option<crate::frame::PropScene>,
+    /// Wire ids of the roof defs TREE terrain resolves to
+    /// (`t_treetop`, `t_treetop_evergreen`, ...): the column
+    /// builder stamps a one-block roof slab of that id at the
+    /// base of the level above every tree, and the tree
+    /// stamper clears exactly that slab when the tree's fine
+    /// model seats — the model IS the canopy, and the slab
+    /// has no material in the pack (Ultica defines no
+    /// treetop sprite), so it otherwise renders as a flat
+    /// palette-colour cube hiding the canopy top
+    /// (2026-12-08). Derived from `defs` in
+    /// [`WireScene::from_wire`]; empty for
+    /// [`WireScene::from_map`] scenes, which have no def
+    /// table (their slabs stay, as a model-less tree's do).
+    pub tree_roof_ids: std::collections::HashSet<u32>,
     /// Vehicle models for this world (Lane V), derived
     /// from the snapshot's vehicle list by
     /// [`vehicle_scene_for_wire`]: one model per wire
@@ -559,6 +573,7 @@ impl WireScene {
         scene.roof_cuts = cuts;
         scene.roof_cut_player_z = cut_pz;
         scene.material_ids = Some(material_ids_for(defs, snapshot));
+        scene.tree_roof_ids = tree_roof_ids_for(defs);
         scene.vehicles = vehicle_scene_for_wire(defs, snapshot);
         // Seated-player lift (Lane V, Joey's call 2026-11-30):
         // while the player entity's tile is one of a vehicle's
@@ -618,6 +633,7 @@ impl WireScene {
             roof_cuts,
             roof_cut_player_z,
             trees: None,
+            tree_roof_ids: std::collections::HashSet::new(),
             vehicles: None,
         }
     }
@@ -1159,6 +1175,29 @@ fn material_ids_for(
         }
     }
     out
+}
+
+/// The roof-def wire ids of every TREE-flagged terrain def
+/// (see [`WireScene::tree_roof_ids`]): a tree's `roof_result`
+/// is its canopy tile (`t_treetop` and kin), which the column
+/// builder stamps as a one-block slab above the tree.
+fn tree_roof_ids_for(defs: &proto::TileDefsT) -> std::collections::HashSet<u32> {
+    let list = defs.defs.as_deref().unwrap_or(&[]);
+    let by_string: std::collections::HashMap<&str, u32> = list
+        .iter()
+        .filter(|d| d.kind == proto::TileKind::Terrain)
+        .filter_map(|d| d.string_id.as_deref().map(|s| (s, d.id)))
+        .collect();
+    list.iter()
+        .filter(|d| d.kind == proto::TileKind::Terrain)
+        .filter(|d| {
+            d.flags
+                .as_ref()
+                .is_some_and(|fs| fs.iter().any(|f| f == "TREE"))
+        })
+        .filter_map(|d| d.roof_result.as_deref())
+        .filter_map(|roof| by_string.get(roof).copied())
+        .collect()
 }
 
 /// CDDA colour NAME -> RGB (Phase 11 follow-up, Lane J),

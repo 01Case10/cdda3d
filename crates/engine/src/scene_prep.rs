@@ -866,7 +866,11 @@ pub(crate) fn wire_color_scene(
 /// verbatim — colour and texture layers travel with it), so
 /// the tree stands on the same surface the surrounding
 /// ground presents. The stamper itself skips tiles the
-/// cutaway/mask aired. Errors: a model exceeding its tile.
+/// cutaway/mask aired. Each seated tree's treetop roof slab
+/// above it is cleared (`WireScene::tree_roof_ids` — the
+/// model is the canopy; the slab has no material and
+/// rendered as a flat green cube). Errors: a model exceeding
+/// its tile.
 pub(crate) fn stamp_wire_trees_into(
     map: &mut mesher::chunk::ChunkMap,
     layer: &mut mesher::fine::FineLayer,
@@ -913,6 +917,20 @@ pub(crate) fn stamp_wire_trees_into(
             .find(|(fid, _)| *fid == id)
             .map(|(_, a)| a as &dyn mesher::fine::ModelCells)
     };
+    // The placements carrying a model: exactly these trees
+    // get their treetop roof slab cleared below. A placement
+    // the stamper skips (tile aired by the cutaway/mask)
+    // clears too — its tile is hidden, so the slab would
+    // otherwise float as a green cube over the hole (the
+    // city oblique's edge dots, 2026-12-08). A tree with no
+    // model has no placement and keeps its slab as the
+    // fallback canopy.
+    let modelled: Vec<(i32, i32, u32)> = trees
+        .placements
+        .iter()
+        .filter(|p| resolve(p.furn_id).is_some())
+        .map(|p| (p.x, p.y, p.level))
+        .collect();
     crate::snapshot_world::stamp_slab_top_standing(
         map,
         layer,
@@ -922,6 +940,27 @@ pub(crate) fn stamp_wire_trees_into(
         grass_block,
     )
     .map_err(|e| format!("wire tree stamp: {e}"))?;
+    // Clear each seated tree's treetop roof slab (see
+    // `WireScene::tree_roof_ids`): the column builder stamps
+    // the tree def's `roof_result` (`t_treetop` and kin) as a
+    // one-block slab at the base of the level above, the pack
+    // has no material for it (Ultica defines no treetop
+    // sprite), and it rendered as a flat palette-colour cube
+    // hiding the fine model's canopy top (2026-12-08). The
+    // model IS the canopy. Guarded by id: only a block whose
+    // id is a tree roof id is cleared, never a real roof.
+    if !wire.tree_roof_ids.is_empty() {
+        let per = scale.blocks_per_z_level.max(1);
+        let slab = scale.floor_slab_blocks.min(per).max(1) as i32;
+        for (x, y, level) in modelled {
+            let base = scale.level_base_block(level + 1) as i32;
+            for bz in base..base + slab {
+                if wire.tree_roof_ids.contains(&map.block_at(x, y, bz).id) {
+                    map.set_global_block(x, y, bz, mesher::block::Block::AIR);
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -2515,6 +2554,7 @@ mod fence_composition_gate {
             ),
             entities: Vec::new(),
             trees: None,
+            tree_roof_ids: std::collections::HashSet::new(),
             vehicles: None,
             // Conditional cutaway (main): this hermetic scene
             // derives no roof cuts.
@@ -2558,3 +2598,110 @@ mod fence_composition_gate {
     }
 }
 
+
+#[cfg(test)]
+mod tree_top_gate {
+    //! Regression gate (2026-12-08): a seated tree model
+    //! clears the treetop roof slab the column builder
+    //! stamped above it. The slab (`t_treetop` /
+    //! `t_treetop_evergreen`, a tree def's `roof_result`) has
+    //! no material in the pack — Ultica defines no treetop
+    //! sprite — so it rendered as a flat palette-colour
+    //! (neon-green) cube hiding the fine model's canopy top
+    //! whenever the roof level was visible. The model IS the
+    //! canopy; the slab is redundant wherever a tree model
+    //! exists for the tile (seated or masked out), and stays
+    //! only where the block above is a real roof. A tree
+    //! with no model has no placement and keeps its slab.
+
+    use super::*;
+
+    #[test]
+    fn seated_tree_clears_its_treetop_slab_only() {
+        let scale = mesher::scale::WorldScale::default();
+        let block = |id: u32| mesher::block::Block {
+            id,
+            ..mesher::block::block_for_tile(mesher::block::TILE_GROUND)
+        };
+        // 1000 t_grass, 1002 the tree, 1003 its treetop roof,
+        // 1004 a real roof (not a tree roof id).
+        let mut map = mesher::chunk::ChunkMap::new(scale);
+        map.add_chunk([0, 0], 2);
+        map.set_global_block(0, 0, 0, block(1000));
+        // Seated tree at (2, 2): full column + treetop slab
+        // at the base of the level above (bz 3).
+        for bz in 0..3 {
+            map.set_global_block(2, 2, bz, block(1002));
+        }
+        map.set_global_block(2, 2, 3, block(1003));
+        // Masked-out tree at (5, 2): base aired by the
+        // cutaway/mask, so its model is skipped — and its
+        // treetop slab must clear too, or it floats as a
+        // green cube over the hidden tile.
+        map.set_global_block(5, 2, 3, block(1003));
+        // Tree under a real roof at (8, 2): the block above
+        // is not a tree roof id and must not be cleared.
+        for bz in 0..3 {
+            map.set_global_block(8, 2, bz, block(1002));
+        }
+        map.set_global_block(8, 2, 3, block(1004));
+
+        let wire = crate::wire::WireScene {
+            map: std::sync::Arc::new(mesher::chunk::ChunkMap::new(scale)),
+            min_game_z: 0,
+            props: None,
+            environment: None,
+            lighting: None,
+            material_ids: Some(
+                [(1000u32, "t_grass".to_string())].into_iter().collect(),
+            ),
+            entities: Vec::new(),
+            trees: None,
+            tree_roof_ids: [1003u32].into_iter().collect(),
+            vehicles: None,
+            roof_cuts: std::collections::HashSet::new(),
+            roof_cut_player_z: None,
+        };
+        let model = crate::materials::PropModelData {
+            size: [2, 4, 2],
+            palette: vec![[40, 120, 40]],
+            voxels: vec![0; 2 * 4 * 2],
+        };
+        let placement = |x: i32| FurniturePlacement {
+            x,
+            y: 2,
+            level: 0,
+            furn_id: 1,
+            quarter_turns: 0,
+        };
+        let trees = crate::frame::PropScene {
+            models: vec![(1, model)],
+            placements: vec![placement(2), placement(5), placement(8)],
+        };
+        let prep = prep_prop_spec(&trees, &mut None);
+        let mut layer = FineLayer::new(
+            scale.blocks_per_z_level as i32 * mesher::fine::FINE,
+        );
+        stamp_wire_trees_into(&mut map, &mut layer, &wire, &trees, &prep, scale)
+            .expect("tree stamp");
+
+        assert!(
+            map.block_at(2, 2, 3).is_air(),
+            "seated tree's treetop slab is cleared (got id {})",
+            map.block_at(2, 2, 3).id
+        );
+        assert!(
+            map.block_at(5, 2, 3).is_air(),
+            "masked-out tree's treetop slab clears too (got id {})",
+            map.block_at(5, 2, 3).id
+        );
+        assert_eq!(
+            map.block_at(8, 2, 3).id, 1004,
+            "a real roof above a tree is never cleared"
+        );
+        assert_eq!(
+            map.block_at(2, 2, 0).id, 1000,
+            "seated tree still stands on the grass slab"
+        );
+    }
+}
