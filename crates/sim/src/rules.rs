@@ -1003,7 +1003,7 @@ impl World {
         // UI-open keys (i/&/;) stay live under control — they
         // are not turns — so they bypass this block and reach
         // their match arms below.
-        if self.controlling_vehicle.is_some() && !matches!(key, 'i' | '&' | ';' | 'x' | 'P') {
+        if self.controlling_vehicle.is_some() && !matches!(key, 'i' | '&' | ';' | 'x' | 'P' | '@') {
             if let Some(dir) = arrow_dir.or_else(|| direction_for_key(key)) {
                 self.pldrive(dir);
             }
@@ -1021,6 +1021,12 @@ impl World {
             }
             '&' => {
                 self.ui.open(UiState::Crafting, self.player_pos());
+                self.ui_flush(reg)
+            }
+            // Character (slice 4; CDDA "player_data" = '@'):
+            // not a turn — one UiFrame.
+            '@' => {
+                self.ui.open(UiState::Character, self.player_pos());
                 self.ui_flush(reg)
             }
             // Look around ("look" = ';' and 'x' in 0.I-1's

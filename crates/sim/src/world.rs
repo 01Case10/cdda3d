@@ -580,6 +580,20 @@ pub struct World {
     /// follow-ups; `set_player_skill` is the fixture /
     /// future-progression write path.
     pub player_skills: HashMap<String, i32>,
+    /// Character systems (slice 4, Joey 2026-12-08:
+    /// "Anything the sim does not have should be added").
+    /// Bounded state models, like the skill model: real
+    /// seeded state the Character screen reads; deep
+    /// mechanics (mutation progression, bionic activation /
+    /// power economy, effect ticking/modifiers, proficiency
+    /// learning, metabolism) are named follow-ups.
+    pub player_vitals: PlayerVitals,
+    pub player_traits: Vec<CharacterEntry>,
+    pub player_bionics: Vec<BionicEntry>,
+    pub player_effects: Vec<EffectEntry>,
+    pub player_proficiencies: Vec<ProficiencyEntry>,
+    /// Bionic power pool (current, max).
+    pub player_power: (i64, i64),
     /// Next entity id to allocate (runtime spawns, S5). Ids
     /// are never reused: a removed id stays removed, exactly
     /// like the game's creature tracker.
@@ -656,6 +670,94 @@ impl Default for PlayerStats {
             intelligence: 8,
             perception: 8,
         }
+    }
+}
+
+/// Player vitals (slice 4): the header/sidebar facts
+/// CDDA shows. Defaults are a fresh, unhurt survivor;
+/// no metabolism/ticking simulation yet (follow-up).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerVitals {
+    pub focus: i64,
+    pub mood: i64,
+    pub weariness: i64,
+    pub pain: i64,
+    pub thirst: i64,
+    pub hunger: i64,
+    pub rest: i64,
+    pub stamina_percent: i64,
+    pub safe_mode: bool,
+}
+impl Default for PlayerVitals {
+    fn default() -> Self {
+        PlayerVitals { focus: 100, mood: 0, weariness: 0, pain: 0, thirst: 0, hunger: 0, rest: 0, stamina_percent: 100, safe_mode: true }
+    }
+}
+impl PlayerVitals {
+    pub fn set(&mut self, key: &str, value: i64) {
+        match key {
+            "focus" => self.focus = value,
+            "mood" | "morale" => self.mood = value,
+            "weariness" => self.weariness = value,
+            "pain" => self.pain = value,
+            "thirst" => self.thirst = value,
+            "hunger" => self.hunger = value,
+            "rest" => self.rest = value,
+            "stamina" | "stamina_percent" => self.stamina_percent = value,
+            "safe_mode" => self.safe_mode = value != 0,
+            _ => {}
+        }
+    }
+}
+
+/// One trait entry. Trait defs are not in the imported
+/// corpus (0 trait defs), so name defaults to the id and
+/// description is empty until that import lands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CharacterEntry {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+}
+impl CharacterEntry {
+    pub fn from_id(id: &str) -> Self {
+        CharacterEntry { id: id.to_string(), name: id.to_string(), description: String::new() }
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BionicEntry {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub activated: bool,
+}
+impl BionicEntry {
+    pub fn from_id(id: &str) -> Self {
+        BionicEntry { id: id.to_string(), name: id.to_string(), description: String::new(), activated: false }
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectEntry {
+    pub id: String,
+    pub name: String,
+    pub intensity: i64,
+    pub duration_seconds: Option<i64>,
+}
+impl EffectEntry {
+    pub fn from_id(id: &str) -> Self {
+        EffectEntry { id: id.to_string(), name: id.to_string(), intensity: 1, duration_seconds: None }
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProficiencyEntry {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub known: bool,
+}
+impl ProficiencyEntry {
+    pub fn from_id(id: &str) -> Self {
+        ProficiencyEntry { id: id.to_string(), name: id.to_string(), description: String::new(), known: true }
     }
 }
 
@@ -1352,6 +1454,16 @@ impl World {
                 perception: s[3],
             }),
             player_skills: scene.skills.iter().cloned().collect(),
+            player_vitals: {
+                let mut v = PlayerVitals::default();
+                for (k, value) in &scene.vitals { v.set(k, *value); }
+                v
+            },
+            player_traits: scene.traits.iter().map(|id| CharacterEntry::from_id(id)).collect(),
+            player_bionics: scene.bionics.iter().map(|id| BionicEntry::from_id(id)).collect(),
+            player_effects: scene.effects.iter().map(|id| EffectEntry::from_id(id)).collect(),
+            player_proficiencies: scene.proficiencies.iter().map(|id| ProficiencyEntry::from_id(id)).collect(),
+            player_power: scene.power.map(|p| (p[0], p[1])).unwrap_or((0, 0)),
             next_entity_id,
             rng: Rng::new(scene.seed),
             effects: Vec::new(),
@@ -2066,6 +2178,65 @@ impl World {
         } else {
             Default::default()
         };
+        // Character data (slice 4): skill universe is the
+        // recipe corpus's skill ids (14) plus any seeded
+        // skill outside it; worn armor portions from defs.
+        let character = {
+            let in_character = self.ui.state() == UiState::Character;
+            let skills = if in_character {
+                let mut ids: std::collections::BTreeSet<String> = reg
+                    .recipes()
+                    .iter()
+                    .filter_map(|r| r.skill_used.clone())
+                    .collect();
+                ids.extend(self.player_skills.keys().cloned());
+                ids.into_iter()
+                    .map(|id| {
+                        let level = self.player_skill(&id);
+                        (id, level)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let worn_armor = if in_character {
+                self.worn_items()
+                    .iter()
+                    .map(|&id| crate::ui::UiWornArmor {
+                        name: Self::item_display_name(reg, id),
+                        portions: reg
+                            .def_by_id(Kind::Item, id)
+                            .and_then(|d| d.item.as_ref())
+                            .map(|info| {
+                                info.armor
+                                    .iter()
+                                    .map(|p| crate::ui::UiArmorPortion {
+                                        covers: p.covers.clone(),
+                                        coverage: p.coverage,
+                                        encumbrance_min: p.encumbrance_min,
+                                        encumbrance_max: p.encumbrance_max,
+                                        material_thickness: p.material_thickness,
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            crate::ui::UiCharacterView {
+                skills,
+                worn_armor,
+                traits: self.player_traits.clone(),
+                bionics: self.player_bionics.clone(),
+                effects: self.player_effects.clone(),
+                proficiencies: self.player_proficiencies.clone(),
+                vitals: self.player_vitals,
+                power: self.player_power,
+                moon_phase: self.moon_phase().to_string(),
+            }
+        };
         UiView {
             scene_name: self.name.clone(),
             player_pos,
@@ -2143,6 +2314,7 @@ impl World {
             craft_qualities,
             craft_too_dark,
             craft_skills,
+            character,
         }
     }
 
@@ -2617,6 +2789,37 @@ impl World {
     pub fn set_player_skill(&mut self, skill: &str, level: i32) {
         self.player_skills.insert(skill.to_string(), level);
         self.ui.invalidate_craft_cache();
+    }
+
+    pub fn add_player_trait(&mut self, id: &str) {
+        if !self.player_traits.iter().any(|t| t.id == id) {
+            self.player_traits.push(CharacterEntry::from_id(id));
+        }
+    }
+    pub fn add_player_bionic(&mut self, id: &str) {
+        if !self.player_bionics.iter().any(|b| b.id == id) {
+            self.player_bionics.push(BionicEntry::from_id(id));
+        }
+    }
+    pub fn add_player_effect(&mut self, effect: EffectEntry) {
+        self.player_effects.retain(|e| e.id != effect.id);
+        self.player_effects.push(effect);
+    }
+    pub fn add_player_proficiency(&mut self, id: &str) {
+        if !self.player_proficiencies.iter().any(|p| p.id == id) {
+            self.player_proficiencies.push(ProficiencyEntry::from_id(id));
+        }
+    }
+    pub fn set_player_power(&mut self, current: i64, max: i64) {
+        self.player_power = (current, max);
+    }
+    /// Moon phase from the calendar: 29.53-day cycle,
+    /// turn 0 = new moon (declared epoch; CDDA's lunar
+    /// epoch is not in the sim calendar data).
+    pub fn moon_phase(&self) -> &'static str {
+        const CYCLE: i64 = 29 * 86_400 + 45_792; // 29.53 days in seconds
+        let phase = self.game_turn.rem_euclid(CYCLE) * 8 / CYCLE;
+        ["New", "Waxing Crescent", "First Quarter", "Waxing Gibbous", "Full", "Waning Gibbous", "Last Quarter", "Waning Crescent"][phase as usize]
     }
 
     /// The crafting requirements verdict message for the

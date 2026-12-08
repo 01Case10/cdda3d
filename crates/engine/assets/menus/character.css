@@ -1,0 +1,140 @@
+/* Slice 4 — Modern Character stylesheet (Blitz, real CSS).
+   Mockup 03 corrected to CDDA's 7 tabs. Two panels over
+   the live 3D world; mouse-first, no letter keys next to
+   entries; collapsible [-]/[+] sections. */
+body {
+  background: transparent;
+  color: #d2d2c8;
+  font-family: sans-serif;
+  font-size: 15px;
+  margin: 0;
+}
+main#character {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 18px;
+  margin: 28px;
+}
+.panel {
+  background: #121218;
+  border: 1px solid #5a6a7a;
+  border-radius: 6px;
+  padding: 14px 18px;
+}
+#char-main-panel {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 2;
+  min-width: 560px;
+}
+#char-detail {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-width: 320px;
+  background: #161c24;
+}
+#char-main-panel h1, #char-detail h1 {
+  color: #ffffff;
+  font-size: 20px;
+  margin: 0 0 8px 0;
+}
+#char-tabs {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 10px 0;
+}
+.tab {
+  border: 1px solid #5a6a7a;
+  padding: 3px 10px;
+  color: #d2d2c8;
+  background: #161c24;
+  font-size: 13px;
+}
+.tab.selected {
+  background: #2f4f7f;
+  color: #ffffff;
+  font-weight: bold;
+}
+.tab:hover { background: #22303f; color: #ffffff; }
+#char-body-map {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 10px 0;
+}
+.body-row {
+  display: flex;
+  flex-direction: row;
+  gap: 8px;
+  justify-content: center;
+}
+.body-part {
+  border: 1px solid #8a97a5;
+  background: #161c24;
+  color: #d2d2c8;
+  padding: 10px 12px;
+  min-width: 86px;
+  text-align: center;
+  border-radius: 4px;
+}
+.body-part.head { border-radius: 50%; min-width: 64px; padding: 18px 10px; }
+.body-part.selected { background: #2f4f7f; color: #ffffff; font-weight: bold; }
+.body-part:hover { background: #22303f; color: #ffffff; }
+.body-part .part-hp { display: block; font-size: 12px; color: #96968e; }
+.body-part.selected .part-hp { color: #d2d2c8; }
+.category-heading {
+  color: #5ab4ff;
+  font-weight: bold;
+  text-transform: uppercase;
+  margin: 10px 0 2px 0;
+  font-size: 14px;
+}
+.category-heading:hover { color: #8fc9ff; }
+.section-toggle {
+  color: #d2d2c8;
+  border: 1px solid #5a6a7a;
+  background: #161c24;
+  padding: 0 4px;
+  margin-right: 6px;
+  font-size: 12px;
+}
+.category-heading:hover .section-toggle, .section-toggle:hover {
+  background: #22303f;
+  color: #ffffff;
+}
+.char-row { padding: 2px 8px; border-radius: 3px; }
+.char-row.part-row:hover { background: #22303f; }
+.char-row.selected { background: #2f4f7f; color: #ffffff; }
+.hp-bar {
+  height: 12px;
+  border: 1px solid #5a6a7a;
+  background: #0c0c12;
+  margin: 4px 0 12px 0;
+  display: flex;
+  flex-direction: row;
+}
+.hp-fill { background: #58c472; height: 12px; }
+.hp-fill.hurt { background: #e0a83c; }
+.hp-fill.critical { background: #e05252; }
+#char-detail h2 {
+  color: #5ab4ff;
+  font-size: 14px;
+  margin: 12px 0 4px 0;
+}
+.detail-stats {
+  color: #96968e;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.detail-stats .stat-value { color: #d2d2c8; }
+#char-main-panel footer {
+  color: #96968e;
+  margin-top: 14px;
+}
+.char-note { color: #e0a83c; margin-top: 12px; line-height: 1.35; }

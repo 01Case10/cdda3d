@@ -887,30 +887,70 @@ fn t_cra_batch_control() {
     );
 }
 
-/// CHA-01..06: Character screen, 7 tabs, clickable body map
-/// (mockup 03, corrected to 7 tabs). SIM-CLASSIC-MISSING: no
-/// `@` state and no `@` key arm in the sim.
-/// Un-ignore in slice 4 (after the M3 Character stub lands).
+/// CHA-01..08: Character screen, 7 tabs, body-part HP,
+/// stats/speed, armor/encumbrance, effects, close
+/// (mockup 03 corrected to 7 tabs). Slice 4 adds the
+/// shared Character state (was SIM-CLASSIC-MISSING: no
+/// `@` state at all), the Classic grid screen, the
+/// Modern grid fallback + Blitz document, and the
+/// bounded trait/bionic/effect/proficiency/vitals/power
+/// state models (Joey: "Anything the sim does not have
+/// should be added"). Dual-drive: both styles open on
+/// `@`, switch all 7 tabs, and read the same values;
+/// Modern is distinct (title, collapsible sections, no
+/// tab letters).
 #[test]
-#[ignore]
 fn t_cha_body_map_and_seven_tabs() {
-    // (a) Classic documents the gap: '@' opens nothing.
+    // (a) Classic: '@' opens Character, all 7 tabs with
+    // CDDA tab keys, stats/HP values, Esc closes.
     let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let turn = classic.game_turn;
     classic.apply_input(&reg, &key_input('@'));
-    assert_eq!(
-        classic.ui_state(),
-        sim::ui::UiState::Gameplay,
-        "Classic '@' is unbound in the sim today"
-    );
-    // (b) Modern: a Character screen exists.
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Character);
+    let rows = classic.ui_grid().row_strings();
+    for tab in ["[w] Stats", "[e] Encumbrance", "[r] Skills", "[t] Traits", "[x] Bionics", "[c] Effects", "[v] Proficiencies"] {
+        assert!(contains(&rows, tab), "Classic tab {tab}: {rows:?}");
+    }
+    assert!(contains(&rows, "Strength: 8"), "Classic stats value");
+    assert!(contains(&rows, "100 / 100 HP"), "Classic body-part HP");
+    // Switch every tab by its CDDA key; content follows.
+    for (key, token) in [
+        ('e', "Encumbrance (def range total)"),
+        ('r', "fabrication: 0"),
+        ('t', "No traits"),
+        ('x', "No bionics installed"),
+        ('c', "No active effects"),
+        ('v', "No proficiencies known"),
+        ('w', "Strength: 8"),
+    ] {
+        classic.apply_input(&reg, &key_input(key));
+        let rows = classic.ui_grid().row_strings();
+        assert!(contains(&rows, token), "Classic tab {key} shows {token}: {rows:?}");
+    }
+    classic.apply_input(&reg, &esc_input());
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay, "Classic Esc closes");
+    assert_eq!(classic.game_turn, turn, "Character costs no turn (Classic)");
+
+    // (b) Modern: same state/values, Modern presentation.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    modern.set_player_skill("fabrication", 2);
     modern.apply_input(&reg, &key_input('@'));
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Character);
     let rows = modern.ui_grid().row_strings();
-    assert!(
-        contains(&rows, "Character"),
-        "Modern '@' opens a Character screen: {rows:?}"
-    );
-    assert!(contains(&rows, "Proficiencies"), "all 7 tabs present");
+    assert!(contains(&rows, "Character (Modern)"), "Modern title: {rows:?}");
+    for tab in ["Stats", "Encumbrance", "Skills", "Traits", "Bionics", "Effects", "Proficiencies"] {
+        assert!(contains(&rows, tab), "Modern tab {tab}");
+    }
+    assert!(!contains(&rows, "[w] Stats"), "no tab letters in Modern");
+    assert!(contains(&rows, "[-] Attributes"), "collapsible sections in Modern");
+    assert!(contains(&rows, "Strength: 8"), "same stats value as Classic");
+    modern.apply_input(&reg, &key_input('r'));
+    let rows = modern.ui_grid().row_strings();
+    assert!(contains(&rows, "fabrication: 2"), "skill level from skill model");
+    assert!(contains(&rows, "cooking: 0"), "untrained zeroes shown");
+    modern.apply_input(&reg, &esc_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay, "Modern Esc closes");
+    assert_eq!(modern.game_turn, turn, "Character costs no turn (Modern)");
 }
 
 /// PAL-00..05: the command palette opens on Ctrl+K and its

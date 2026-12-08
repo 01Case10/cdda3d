@@ -213,6 +213,20 @@ pub struct Scene {
     /// inline table. Absent skills are level 0 — the
     /// baseline every skill starts at.
     pub skills: Vec<(String, i32)>,
+    /// Character systems (slice 4, Joey: "Anything the sim
+    /// does not have should be added"): seeded id lists.
+    /// Trait/bionic/proficiency/effect defs are not in the
+    /// imported corpus, so entries carry their id as the
+    /// display name until that import lands (named data
+    /// follow-up; no trait text is invented here).
+    pub traits: Vec<String>,
+    pub bionics: Vec<String>,
+    pub proficiencies: Vec<String>,
+    pub effects: Vec<String>,
+    /// Vitals overrides: `vitals = { focus = 100, pain = 0 }`.
+    pub vitals: Vec<(String, i64)>,
+    /// Bionic power pool `[current, max]`.
+    pub power: Option<[i64; 2]>,
 }
 
 /// Parse a document that must consist of top-level key/value
@@ -809,6 +823,35 @@ impl RawDoc {
         let ui_start = opt_string(top, "ui_start", "scene")?;
         let place = opt_string(top, "place", "scene")?;
         let stats = opt_stats(top, "stats", "scene")?;
+        let opt_ids = |key: &str| -> Result<Vec<String>, String> {
+            match get(top, key) {
+                Some(v) => as_str_array(v, &format!("scene.{key}")),
+                None => Ok(Vec::new()),
+            }
+        };
+        let traits = opt_ids("traits")?;
+        let bionics = opt_ids("bionics")?;
+        let proficiencies = opt_ids("proficiencies")?;
+        let effects = opt_ids("effects")?;
+        let vitals = match get(top, "vitals") {
+            Some(Value::Table(entries)) => {
+                let mut out = Vec::new();
+                for (k, v) in entries {
+                    out.push((k.clone(), as_int(v, "scene.vitals")?));
+                }
+                out
+            }
+            Some(_) => return Err("scene: scene.vitals must be an inline table { vital = value }".to_string()),
+            None => Vec::new(),
+        };
+        let power = match get(top, "power") {
+            Some(Value::Array(items)) if items.len() == 2 => Some([
+                as_int(&items[0], "scene.power")?,
+                as_int(&items[1], "scene.power")?,
+            ]),
+            Some(_) => return Err("scene: scene.power must be [current, max]".to_string()),
+            None => None,
+        };
         let skills = match get(top, "skills") {
             Some(Value::Table(entries)) => {
                 let mut out = Vec::new();
@@ -1018,6 +1061,12 @@ impl RawDoc {
             place,
             stats,
             skills,
+            traits,
+            bionics,
+            proficiencies,
+            effects,
+            vitals,
+            power,
         })
     }
 }

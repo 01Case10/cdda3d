@@ -29,7 +29,8 @@ use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::Viewport;
 use proto::{CraftRequirementKind, CraftRequirementsViewT, InputKind, InputT};
 use sim::ui::{
-    CraftDisplayRow, ItemVerb, MenuId, MenuStyle, SelRow, Ui, INVENTORY_TABS,
+    character_encumbrance, body_part_index, CharacterTab, CraftDisplayRow, ItemVerb, MenuId,
+    MenuStyle, SelRow, Ui, INVENTORY_TABS,
 };
 use sim::{DefRegistry, World};
 use vello_gpu::{RenderOptions, RenderTarget, RenderTargetConfig, Renderer as VelloRenderer};
@@ -38,6 +39,7 @@ use wgpu_context::DeviceHandle;
 pub const OPTIONS_CSS: &str = include_str!("../assets/menus/options.css");
 pub const INVENTORY_CSS: &str = include_str!("../assets/menus/inventory.css");
 pub const CRAFTING_CSS: &str = include_str!("../assets/menus/crafting.css");
+pub const CHARACTER_CSS: &str = include_str!("../assets/menus/character.css");
 
 /// Build the Options document's HTML from the live `Ui` state.
 /// Same model as `render_options`: two radios, three override rows,
@@ -952,6 +954,311 @@ pub fn build_crafting_document(
     doc
 }
 
+
+/// What a click in the Modern Character document hit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CharacterHit {
+    Tab(CharacterTab),
+    SectionToggle(String),
+    Part(usize),
+}
+
+fn character_hit_from_id(id: &str) -> Option<CharacterHit> {
+    if let Some(slug) = id.strip_prefix("char-tab-") {
+        return CharacterTab::ALL
+            .iter()
+            .find(|t| t.slug() == slug)
+            .map(|t| CharacterHit::Tab(*t));
+    }
+    if let Some(key) = id
+        .strip_prefix("char-heading-")
+        .or_else(|| id.strip_prefix("char-toggle-"))
+    {
+        return Some(CharacterHit::SectionToggle(key.to_string()));
+    }
+    if let Some(rest) = id
+        .strip_prefix("char-part-")
+        .or_else(|| id.strip_prefix("char-row-part-"))
+    {
+        return rest.parse().ok().map(CharacterHit::Part);
+    }
+    None
+}
+
+pub fn character_hit_at(doc: &mut HtmlDocument, x: f32, y: f32) -> Option<CharacterHit> {
+    doc.set_hover_to(x, y);
+    let mut node = doc.hit(x, y)?.node_id;
+    for _ in 0..6 {
+        let current = doc.get_node(node)?;
+        if let Some(id) = current.attr("id".into()) {
+            if let Some(hit) = character_hit_from_id(id) {
+                return Some(hit);
+            }
+        }
+        node = current.parent_node()?.id;
+    }
+    None
+}
+
+/// Forward a Character document click to the sim display
+/// state (tab / section collapse / body-part selection).
+/// Display-only screen: no turn, no world change.
+pub fn forward_character_click(
+    world: &mut World,
+    _reg: &DefRegistry,
+    doc: &mut HtmlDocument,
+    x: f32,
+    y: f32,
+    button: u8,
+) -> Option<CharacterHit> {
+    if button != 0 {
+        return None;
+    }
+    let hit = character_hit_at(doc, x, y)?;
+    match &hit {
+        CharacterHit::Tab(tab) => {
+            world.ui.set_character_tab(*tab);
+        }
+        CharacterHit::SectionToggle(key) => {
+            world.ui.toggle_character_section(key);
+        }
+        CharacterHit::Part(part) => {
+            world.ui.select_character_part(*part);
+        }
+    }
+    Some(hit)
+}
+
+/// Slice 4 — Modern Character document (mockup 03
+/// corrected to CDDA's 7 tabs): clickable tabs, clickable
+/// body map on Stats/Encumbrance, collapsible sections
+/// from the shared sim display model
+/// (`Ui::character_sections`), and a detail pane for the
+/// selected body part. Every value is real sim state —
+/// stats, per-part HP, skills (skill model), worn armor
+/// encumbrance ranges from defs, traits/bionics/effects/
+/// proficiencies/vitals/power state added in this slice
+/// (Joey: "Anything the sim does not have should be
+/// added"). Empty lists display as empty. No search box:
+/// tabs are the navigation (marked decision).
+pub fn character_html(world: &mut World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    let tab = world.ui.character_tab();
+    let selected_part = world.ui.character_part();
+    let parts = view.body_parts.unwrap_or([0; 6]);
+    let tabs: Vec<String> = CharacterTab::ALL
+        .iter()
+        .map(|t| {
+            let sel = if *t == tab { " selected" } else { "" };
+            format!(
+                r#"<div class="tab{sel}" id="char-tab-{}">{}</div>"#,
+                t.slug(),
+                t.name()
+            )
+        })
+        .collect();
+    let part_box = |part: usize, class: &str| {
+        let sel = if part == selected_part { " selected" } else { "" };
+        format!(
+            r#"<div class="body-part {class}{sel}" id="char-part-{part}">{}<span class="part-hp">{}%</span></div>"#,
+            sim::world::BODY_PART_NAMES[part], parts[part]
+        )
+    };
+    let body_map = if matches!(tab, CharacterTab::Stats | CharacterTab::Encumbrance) {
+        format!(
+            r#"<div id="char-body-map">
+<div class="body-row">{}</div>
+<div class="body-row">{}{}{}</div>
+<div class="body-row">{}{}</div>
+</div>"#,
+            part_box(sim::world::BP_HEAD, "head"),
+            part_box(sim::world::BP_L_ARM, "arm"),
+            part_box(sim::world::BP_TORSO, "torso"),
+            part_box(sim::world::BP_R_ARM, "arm"),
+            part_box(sim::world::BP_L_LEG, "leg"),
+            part_box(sim::world::BP_R_LEG, "leg"),
+        )
+    } else {
+        String::new()
+    };
+    let mut sections_html = String::new();
+    for sec in world.ui.character_sections(&view) {
+        let collapsed = world.ui.character_section_collapsed(&sec.key);
+        let glyph = if collapsed { "[+]" } else { "[-]" };
+        let count = if collapsed {
+            format!(" ({})", sec.lines.len())
+        } else {
+            String::new()
+        };
+        sections_html.push_str(&format!(
+            r#"<h3 class="category-heading" id="char-heading-{}"><span class="section-toggle" id="char-toggle-{}">{glyph}</span> {}{count}</h3>"#,
+            sec.key,
+            sec.key,
+            escape_html(&sec.title)
+        ));
+        if !collapsed {
+            for line in &sec.lines {
+                match line.part {
+                    Some(part) => {
+                        let sel = if part == selected_part { " selected" } else { "" };
+                        sections_html.push_str(&format!(
+                            r#"<div class="char-row part-row{sel}" id="char-row-part-{part}">{}</div>"#,
+                            escape_html(&line.text)
+                        ));
+                    }
+                    None => sections_html.push_str(&format!(
+                        r#"<div class="char-row">{}</div>"#,
+                        escape_html(&line.text)
+                    )),
+                }
+            }
+        }
+    }
+    // Detail pane: selected part, exact HP + bar, stats,
+    // armor worn on the part, encumbrance range, effects.
+    let hp = parts[selected_part];
+    let fill_class = if hp > 50 { "" } else if hp > 25 { " hurt" } else { " critical" };
+    let enc = character_encumbrance(&view)[selected_part];
+    let mut armor_lines = String::new();
+    for item in &view.character.worn_armor {
+        for portion in &item.portions {
+            if portion.covers.iter().any(|c| body_part_index(c) == Some(selected_part)) {
+                let cov = portion
+                    .coverage
+                    .map(|c| format!("coverage {c}%"))
+                    .unwrap_or_else(|| "coverage not in defs".to_string());
+                let enc_txt = match (portion.encumbrance_min, portion.encumbrance_max) {
+                    (Some(lo), Some(hi)) => format!("encumbrance {lo}-{hi}"),
+                    (Some(v), None) | (None, Some(v)) => format!("encumbrance {v}"),
+                    (None, None) => "encumbrance not in defs".to_string(),
+                };
+                armor_lines.push_str(&format!(
+                    r#"<div class="char-row">{} - {cov}, {enc_txt}</div>"#,
+                    escape_html(&item.name)
+                ));
+            }
+        }
+    }
+    if armor_lines.is_empty() {
+        armor_lines.push_str(r#"<div class="char-row">No armor worn on this part</div>"#);
+    }
+    let effects_html = if view.character.effects.is_empty() {
+        r#"<div class="char-row">No active effects</div>"#.to_string()
+    } else {
+        view.character
+            .effects
+            .iter()
+            .map(|e| {
+                format!(
+                    r#"<div class="char-row">{} - intensity {}</div>"#,
+                    escape_html(&e.name),
+                    e.intensity
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let st = view.stats;
+    let v = view.character.vitals;
+    let detail_html = format!(
+        r#"<h1>{} - {}%</h1>
+<div class="hp-bar"><div class="hp-fill{fill_class}" style="width: {}%"></div></div>
+<div class="detail-stats">
+<div>Str <span class="stat-value">{}</span> Dex <span class="stat-value">{}</span> Int <span class="stat-value">{}</span> Per <span class="stat-value">{}</span></div>
+<div>Speed <span class="stat-value">{}</span></div>
+<div>Encumbrance (def range) <span class="stat-value">{}-{}</span></div>
+<div>Focus <span class="stat-value">{}</span> Mood <span class="stat-value">{}</span> Pain <span class="stat-value">{}</span></div>
+<div>Thirst <span class="stat-value">{}</span> Hunger <span class="stat-value">{}</span> Weariness <span class="stat-value">{}</span></div>
+</div>
+<h2>ARMOR ON THIS PART</h2>
+{armor_lines}
+<h2>EFFECTS</h2>
+{effects_html}"#,
+        sim::world::BODY_PART_NAMES[selected_part],
+        hp,
+        hp.clamp(0, 100),
+        st.strength,
+        st.dexterity,
+        st.intelligence,
+        st.perception,
+        view.speed,
+        enc.min,
+        enc.max,
+        v.focus,
+        v.mood,
+        v.pain,
+        v.thirst,
+        v.hunger,
+        v.weariness,
+    );
+    format!(
+        r#"<!DOCTYPE html>
+<html><head><style>{CHARACTER_CSS}</style></head>
+<body><main id="character">
+  <section id="char-main-panel" class="panel">
+    <h1>Character</h1>
+    <nav id="char-tabs">{}</nav>
+    {body_map}
+    <div id="char-sections">{sections_html}</div>
+    <footer>Tab/Left/Right: tab&nbsp;&nbsp;j/k: body part&nbsp;&nbsp;Esc: back</footer>
+  </section>
+  <aside id="char-detail" class="panel">{detail_html}</aside>
+</main></body></html>"#,
+        tabs.join("\n")
+    )
+}
+
+pub fn build_character_document(
+    world: &mut World,
+    reg: &DefRegistry,
+    width: u32,
+    height: u32,
+) -> HtmlDocument {
+    let config = DocumentConfig {
+        viewport: Some(Viewport {
+            window_size: (width, height),
+            hidpi_scale: 1.0,
+            zoom: 1.0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut doc = HtmlDocument::from_html(&character_html(world, reg), config);
+    doc.resolve_and_settle(0.0, None);
+    doc
+}
+
+/// Drive a live sim world to Modern Character (Skills
+/// tab) for the headless capture. Staging, named: wear
+/// t-shirt + backpack by real inputs (armor/encumbrance
+/// content), fixture skill levels fabrication 2 /
+/// survival 1 (skill-model state), open `@`, switch to
+/// Skills with `r`. Everything displayed is sim state.
+pub fn open_character_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    for _ in 0..2 {
+        world.apply_input(&reg, &key_input('W'));
+        world.apply_input(&reg, &enter_input());
+    }
+    world.set_player_skill("fabrication", 2);
+    world.set_player_skill("survival", 1);
+    world.apply_input(&reg, &key_input('@'));
+    world.apply_input(&reg, &key_input('r'));
+    if world.ui_state() != sim::ui::UiState::Character
+        || world.ui.character_tab() != CharacterTab::Skills
+    {
+        return Err("staging did not leave Character/Skills open".to_string());
+    }
+    Ok((world, reg))
+}
+
 /// Drive a live sim world to the Modern Crafting screen
 /// for the headless capture, staged to mockup 02's
 /// composition by real inputs only, with the Craft
@@ -1202,9 +1509,13 @@ pub fn render_menu_frame(
             let (mut world, reg) = open_crafting_requirements_world(&defs, &scene, "skill")?;
             build_crafting_document(&mut world, &reg, size.0, size.1)
         }
+        "character" => {
+            let (mut world, reg) = open_character_world(&defs, &scene)?;
+            build_character_document(&mut world, &reg, size.0, size.1)
+        }
         other => {
             return Err(format!(
-                "unknown Blitz menu {other:?} (\"options\", \"inventory\", \"inventory-collapsed\", \"crafting\", \"crafting-req-materials\" or \"crafting-req-skill\")"
+                "unknown Blitz menu {other:?} (\"options\", \"inventory\", \"inventory-collapsed\", \"crafting\", \"crafting-req-materials\", \"crafting-req-skill\" or \"character\")"
             ))
         }
     };

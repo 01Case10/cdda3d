@@ -1649,8 +1649,8 @@ impl MenuStyle {
 /// Other states render Classic until their own slice
 /// lands, so they have no override row yet — adding one
 /// is a one-line change when a Modern renderer lands.
-/// (Character has no `UiState` yet — its override is
-/// stored and shown, and slice 4's renderer reads it.)
+/// (Slice 4 adds Character's `UiState` and renderer;
+/// its override now drives the effective style.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MenuId {
     Inventory,
@@ -1679,6 +1679,12 @@ pub enum UiState {
     Gameplay,
     Inventory,
     Crafting,
+    /// Character (`@`, slice 4): CDDA PLAYER_INFO's seven
+    /// tabs. The sim had no Classic Character state before
+    /// this slice (capability map CHA-*: SIM-CLASSIC-
+    /// MISSING), so slice 4 adds the shared state, a
+    /// Classic grid screen, and the Modern Blitz screen.
+    Character,
     LookAround,
     MainMenu,
     /// Options screen (menu redesign, slice 1): Main Menu
@@ -1746,6 +1752,7 @@ impl UiState {
             "gameplay" => Some(UiState::Gameplay),
             "inventory" => Some(UiState::Inventory),
             "crafting" => Some(UiState::Crafting),
+            "character" => Some(UiState::Character),
             "look" | "lookaround" | "look_around" => Some(UiState::LookAround),
             "main-menu" | "main_menu" | "menu" => Some(UiState::MainMenu),
             "options" => Some(UiState::Options),
@@ -1768,6 +1775,7 @@ impl UiState {
             UiState::Gameplay => "gameplay",
             UiState::Inventory => "inventory",
             UiState::Crafting => "crafting",
+            UiState::Character => "character",
             UiState::LookAround => "look",
             UiState::MainMenu => "main-menu",
             UiState::Options => "options",
@@ -2092,6 +2100,162 @@ fn desc_tab_spans() -> Vec<(DescTab, usize, usize)> {
     spans
 }
 
+/// Character tabs (slice 4): CDDA PLAYER_INFO's seven, in
+/// order, with CDDA's tab keys (capability map CHA-02).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CharacterTab {
+    Stats,
+    Encumbrance,
+    Skills,
+    Traits,
+    Bionics,
+    Effects,
+    Proficiencies,
+}
+impl CharacterTab {
+    pub const ALL: [CharacterTab; 7] = [
+        CharacterTab::Stats,
+        CharacterTab::Encumbrance,
+        CharacterTab::Skills,
+        CharacterTab::Traits,
+        CharacterTab::Bionics,
+        CharacterTab::Effects,
+        CharacterTab::Proficiencies,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            CharacterTab::Stats => "Stats",
+            CharacterTab::Encumbrance => "Encumbrance",
+            CharacterTab::Skills => "Skills",
+            CharacterTab::Traits => "Traits",
+            CharacterTab::Bionics => "Bionics",
+            CharacterTab::Effects => "Effects",
+            CharacterTab::Proficiencies => "Proficiencies",
+        }
+    }
+    pub fn slug(self) -> &'static str {
+        match self {
+            CharacterTab::Stats => "stats",
+            CharacterTab::Encumbrance => "encumbrance",
+            CharacterTab::Skills => "skills",
+            CharacterTab::Traits => "traits",
+            CharacterTab::Bionics => "bionics",
+            CharacterTab::Effects => "effects",
+            CharacterTab::Proficiencies => "proficiencies",
+        }
+    }
+    pub fn key(self) -> char {
+        match self {
+            CharacterTab::Stats => 'w',
+            CharacterTab::Encumbrance => 'e',
+            CharacterTab::Skills => 'r',
+            CharacterTab::Traits => 't',
+            CharacterTab::Bionics => 'x',
+            CharacterTab::Effects => 'c',
+            CharacterTab::Proficiencies => 'v',
+        }
+    }
+    pub fn index(self) -> usize { self as usize }
+    pub fn from_index(i: usize) -> CharacterTab { CharacterTab::ALL[i % 7] }
+}
+
+/// One worn item's armor portions (slice 4 Encumbrance):
+/// real def data (`ArmorPortion`), world-built.
+#[derive(Debug, Clone, Default)]
+pub struct UiArmorPortion {
+    pub covers: Vec<String>,
+    pub coverage: Option<i32>,
+    pub encumbrance_min: Option<i32>,
+    pub encumbrance_max: Option<i32>,
+    pub material_thickness: Option<f32>,
+}
+#[derive(Debug, Clone, Default)]
+pub struct UiWornArmor {
+    pub name: String,
+    pub portions: Vec<UiArmorPortion>,
+}
+
+/// Character-screen data (slice 4): every value is real
+/// sim state. Skills/worn-armor are filled only while
+/// Character is open; vitals/power/lists are cheap clones
+/// filled always so the sidebar reads the same state.
+#[derive(Debug, Clone, Default)]
+pub struct UiCharacterView {
+    pub skills: Vec<(String, i32)>,
+    pub worn_armor: Vec<UiWornArmor>,
+    pub traits: Vec<crate::world::CharacterEntry>,
+    pub bionics: Vec<crate::world::BionicEntry>,
+    pub effects: Vec<crate::world::EffectEntry>,
+    pub proficiencies: Vec<crate::world::ProficiencyEntry>,
+    pub vitals: crate::world::PlayerVitals,
+    pub power: (i64, i64),
+    pub moon_phase: String,
+}
+
+/// One line of a Character section. `part` marks a
+/// body-part row (clickable / j-k selectable); `hp` is
+/// the part's exact HP for bars.
+#[derive(Debug, Clone)]
+pub struct CharacterLine {
+    pub text: String,
+    pub part: Option<usize>,
+    pub hp: Option<i32>,
+}
+impl CharacterLine {
+    fn plain(text: String) -> Self { CharacterLine { text, part: None, hp: None } }
+}
+#[derive(Debug, Clone)]
+pub struct CharacterSection {
+    pub key: String,
+    pub title: String,
+    pub lines: Vec<CharacterLine>,
+}
+
+/// Per-part encumbrance computed from worn armor defs:
+/// the summed def range (min..max) over portions
+/// covering the part, plus how many covering portions
+/// carry no encumbrance values in defs (data gap count).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PartEncumbrance {
+    pub min: i32,
+    pub max: i32,
+    pub unknown_portions: usize,
+    pub portions: usize,
+}
+
+/// Map a def `covers` id to the sim's six-part index.
+/// Hands/feet/eyes/mouth are not in the six-part model.
+pub fn body_part_index(cover: &str) -> Option<usize> {
+    match cover {
+        "head" => Some(crate::world::BP_HEAD),
+        "torso" => Some(crate::world::BP_TORSO),
+        "arm_l" => Some(crate::world::BP_L_ARM),
+        "arm_r" => Some(crate::world::BP_R_ARM),
+        "leg_l" => Some(crate::world::BP_L_LEG),
+        "leg_r" => Some(crate::world::BP_R_LEG),
+        _ => None,
+    }
+}
+
+pub fn character_encumbrance(view: &UiView) -> [PartEncumbrance; 6] {
+    let mut out = [PartEncumbrance::default(); 6];
+    for item in &view.character.worn_armor {
+        for portion in &item.portions {
+            for cover in &portion.covers {
+                if let Some(part) = body_part_index(cover) {
+                    out[part].portions += 1;
+                    match (portion.encumbrance_min, portion.encumbrance_max) {
+                        (Some(lo), Some(hi)) => { out[part].min += lo; out[part].max += hi; }
+                        (Some(v), None) | (None, Some(v)) => { out[part].min += v; out[part].max += v; }
+                        (None, None) => out[part].unknown_portions += 1,
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Everything the renderer needs from the world, as plain data
 /// (the world assembles it; ui.rs never touches world state).
 #[derive(Debug, Clone, Default)]
@@ -2225,6 +2389,8 @@ pub struct UiView {
     /// while the Crafting state is up. Absent id = level 0
     /// (the baseline every skill starts at).
     pub craft_skills: HashMap<String, i32>,
+    /// Slice 4 Character data (see `UiCharacterView`).
+    pub character: UiCharacterView,
 }
 
 /// Layout numbers shared by the renderer and the click
@@ -2538,6 +2704,12 @@ pub struct Ui {
     /// Classic keeps the refusal message and never opens
     /// it. Cleared on `open` (a screen change dismisses).
     craft_requirements_open: bool,
+    /// Character (slice 4): active tab, selected body
+    /// part, collapsed Modern section keys (session
+    /// state, survives close/reopen like inventory's).
+    char_tab: CharacterTab,
+    char_part: usize,
+    char_collapsed: std::collections::HashSet<String>,
 }
 
 impl std::fmt::Debug for Ui {
@@ -2615,6 +2787,9 @@ impl Ui {
             craft_can_craft_only: false,
             craft_cursor_restore: None,
             craft_requirements_open: false,
+            char_tab: CharacterTab::Stats,
+            char_part: crate::world::BP_TORSO,
+            char_collapsed: std::collections::HashSet::new(),
         }
     }
 
@@ -2655,6 +2830,367 @@ impl Ui {
 
     pub fn mode(&self) -> UiMode {
         self.state.mode()
+    }
+
+    // ---- Character (slice 4) -------------------------------
+    pub fn character_tab(&self) -> CharacterTab { self.char_tab }
+    pub fn character_part(&self) -> usize { self.char_part }
+    pub fn character_modern(&self) -> bool {
+        self.effective_menu_style(MenuId::Character) == MenuStyle::Modern
+    }
+    pub fn set_character_tab(&mut self, tab: CharacterTab) -> bool {
+        if self.state != UiState::Character || tab == self.char_tab { return false; }
+        self.char_tab = tab;
+        true
+    }
+    pub fn select_character_part(&mut self, part: usize) -> bool {
+        if self.state != UiState::Character || part >= 6 || part == self.char_part { return false; }
+        self.char_part = part;
+        true
+    }
+    pub fn character_section_collapsed(&self, key: &str) -> bool {
+        self.char_collapsed.contains(key)
+    }
+    pub fn toggle_character_section(&mut self, key: &str) -> bool {
+        if self.state != UiState::Character || !self.character_modern() { return false; }
+        if !self.char_collapsed.remove(key) {
+            self.char_collapsed.insert(key.to_string());
+        }
+        true
+    }
+
+    /// Shared Character content model: Classic grid,
+    /// Modern grid fallback and Blitz all read these
+    /// sections, so values cannot drift between styles.
+    pub fn character_sections(&self, view: &UiView) -> Vec<CharacterSection> {
+        let plain = CharacterLine::plain;
+        let section = |key: &str, title: &str, lines: Vec<CharacterLine>| CharacterSection {
+            key: key.to_string(), title: title.to_string(), lines,
+        };
+        let parts = view.body_parts.unwrap_or([0; 6]);
+        let part_line = |part: usize| CharacterLine {
+            text: format!("{}  {} / 100 HP", crate::world::BODY_PART_NAMES[part], parts[part]),
+            part: Some(part),
+            hp: Some(parts[part]),
+        };
+        match self.char_tab {
+            CharacterTab::Stats => {
+                let st = view.stats;
+                let mean = parts.iter().sum::<i32>() / 6;
+                let v = view.character.vitals;
+                vec![
+                    section("attributes", "Attributes", vec![
+                        plain(format!("Strength: {}", st.strength)),
+                        plain(format!("Dexterity: {}", st.dexterity)),
+                        plain(format!("Intelligence: {}", st.intelligence)),
+                        plain(format!("Perception: {}", st.perception)),
+                    ]),
+                    section("body", "Body", (0..6).map(part_line).collect()),
+                    section("derived", "Derived", vec![
+                        plain(format!("Speed: {}", view.speed)),
+                        plain(format!("Move balance: {}", view.move_balance)),
+                        plain(format!("Overall HP (mean of parts): {mean} / 100")),
+                        plain(format!("Carried weight: {:.1} / {:.1} lbs", lbs(view.carried_weight_g), lbs(view.weight_capacity_g))),
+                        plain(format!("Stamina: {}%", v.stamina_percent)),
+                        plain(format!("Power: {} / {}", view.character.power.0, view.character.power.1)),
+                    ]),
+                    section("vitals", "Vitals", vec![
+                        plain(format!("Focus: {}", v.focus)),
+                        plain(format!("Mood: {}", v.mood)),
+                        plain(format!("Weariness: {}", v.weariness)),
+                        plain(format!("Pain: {}", v.pain)),
+                        plain(format!("Thirst: {}", v.thirst)),
+                        plain(format!("Hunger: {}", v.hunger)),
+                        plain(format!("Rest: {}", v.rest)),
+                        plain(format!("Moon: {}", view.character.moon_phase)),
+                    ]),
+                ]
+            }
+            CharacterTab::Encumbrance => {
+                let enc = character_encumbrance(view);
+                let mut sections = Vec::new();
+                for part in 0..6 {
+                    let mut lines = vec![part_line(part)];
+                    let mut any = false;
+                    for item in &view.character.worn_armor {
+                        for portion in &item.portions {
+                            if portion.covers.iter().any(|c| body_part_index(c) == Some(part)) {
+                                any = true;
+                                let cov = portion.coverage.map(|c| format!("coverage {c}%")).unwrap_or_else(|| "coverage not in defs".to_string());
+                                let enc_txt = match (portion.encumbrance_min, portion.encumbrance_max) {
+                                    (Some(lo), Some(hi)) => format!("encumbrance {lo}-{hi}"),
+                                    (Some(v), None) | (None, Some(v)) => format!("encumbrance {v}"),
+                                    (None, None) => "encumbrance not in defs".to_string(),
+                                };
+                                lines.push(plain(format!("{} - {cov}, {enc_txt}", item.name)));
+                            }
+                        }
+                    }
+                    if !any {
+                        lines.push(plain("No armor worn on this part".to_string()));
+                    }
+                    let e = enc[part];
+                    let mut total = if e.min == e.max {
+                        format!("Encumbrance (def range total): {}", e.min)
+                    } else {
+                        format!("Encumbrance (def range total): {}-{}", e.min, e.max)
+                    };
+                    if e.unknown_portions > 0 {
+                        total.push_str(&format!(" (+{} portion(s) without encumbrance in defs)", e.unknown_portions));
+                    }
+                    lines.push(plain(total));
+                    sections.push(section(
+                        &format!("enc-{}", crate::world::BODY_PART_NAMES[part].to_ascii_lowercase().replace(' ', "-")),
+                        crate::world::BODY_PART_NAMES[part],
+                        lines,
+                    ));
+                }
+                // Covers outside the six-part model.
+                let mut other: Vec<CharacterLine> = Vec::new();
+                for item in &view.character.worn_armor {
+                    for portion in &item.portions {
+                        let extra: Vec<&String> = portion.covers.iter().filter(|c| body_part_index(c).is_none()).collect();
+                        if !extra.is_empty() {
+                            other.push(plain(format!("{} covers {}", item.name, extra.iter().map(|c| c.as_str()).collect::<Vec<_>>().join(", "))));
+                        }
+                    }
+                }
+                if !other.is_empty() {
+                    other.push(plain("Hands/feet/eyes/mouth are not in the six-part body model".to_string()));
+                    sections.push(section("enc-other", "Other covered parts", other));
+                }
+                sections
+            }
+            CharacterTab::Skills => {
+                let trained: Vec<CharacterLine> = view.character.skills.iter()
+                    .filter(|(_, level)| *level > 0)
+                    .map(|(id, level)| plain(format!("{id}: {level}")))
+                    .collect();
+                let untrained: Vec<CharacterLine> = view.character.skills.iter()
+                    .filter(|(_, level)| *level <= 0)
+                    .map(|(id, level)| plain(format!("{id}: {level}")))
+                    .collect();
+                vec![
+                    section("skills-trained", "Trained skills", if trained.is_empty() {
+                        vec![plain("No trained skills yet".to_string())]
+                    } else { trained }),
+                    section("skills-untrained", "Untrained skills", untrained),
+                ]
+            }
+            CharacterTab::Traits => {
+                let lines = if view.character.traits.is_empty() {
+                    vec![plain("No traits".to_string())]
+                } else {
+                    view.character.traits.iter().map(|t| {
+                        if t.description.is_empty() {
+                            plain(format!("{} - no description in defs (trait defs not imported)", t.name))
+                        } else {
+                            plain(format!("{} - {}", t.name, t.description))
+                        }
+                    }).collect()
+                };
+                vec![section("traits", "Traits", lines)]
+            }
+            CharacterTab::Bionics => {
+                let lines = if view.character.bionics.is_empty() {
+                    vec![plain("No bionics installed".to_string())]
+                } else {
+                    view.character.bionics.iter().map(|b| {
+                        plain(format!("{} - {}", b.name, if b.activated { "active" } else { "inactive" }))
+                    }).collect()
+                };
+                vec![
+                    section("power", "Power", vec![
+                        plain(format!("Power: {} / {}", view.character.power.0, view.character.power.1)),
+                    ]),
+                    section("bionics", "Installed bionics", lines),
+                ]
+            }
+            CharacterTab::Effects => {
+                let lines = if view.character.effects.is_empty() {
+                    vec![plain("No active effects".to_string())]
+                } else {
+                    view.character.effects.iter().map(|e| {
+                        let dur = e.duration_seconds.map(|d| format!(", {d}s remaining")).unwrap_or_default();
+                        plain(format!("{} - intensity {}{dur}", e.name, e.intensity))
+                    }).collect()
+                };
+                let v = view.character.vitals;
+                vec![
+                    section("effects", "Active effects", lines),
+                    section("effects-vitals", "Vitals", vec![
+                        plain(format!("Pain: {}", v.pain)),
+                        plain(format!("Mood: {}", v.mood)),
+                        plain(format!("Focus: {}", v.focus)),
+                        plain(format!("Thirst: {}", v.thirst)),
+                        plain(format!("Hunger: {}", v.hunger)),
+                        plain(format!("Weariness: {}", v.weariness)),
+                    ]),
+                ]
+            }
+            CharacterTab::Proficiencies => {
+                let lines = if view.character.proficiencies.is_empty() {
+                    vec![plain("No proficiencies known".to_string())]
+                } else {
+                    view.character.proficiencies.iter().map(|p| {
+                        plain(format!("{} - {}", p.name, if p.known { "known" } else { "learning" }))
+                    }).collect()
+                };
+                vec![section("proficiencies", "Proficiencies", lines)]
+            }
+        }
+    }
+
+    fn apply_character_key(&mut self, key_code: i32) -> bool {
+        match key_code {
+            k if k == KEY_ESCAPE => { self.state = UiState::Gameplay; return true; }
+            k if k == KEY_TAB || k == KEY_RIGHT => {
+                self.char_tab = CharacterTab::from_index(self.char_tab.index() + 1);
+                return true;
+            }
+            k if k == KEY_LEFT => {
+                self.char_tab = CharacterTab::from_index(self.char_tab.index() + 6);
+                return true;
+            }
+            k if k == KEY_DOWN => {
+                return self.select_character_part((self.char_part + 1) % 6);
+            }
+            k if k == KEY_UP => {
+                return self.select_character_part((self.char_part + 5) % 6);
+            }
+            _ => {}
+        }
+        let Some(ch) = char::from_u32(key_code as u32) else { return false };
+        if ch == 'q' {
+            self.state = UiState::Gameplay;
+            return true;
+        }
+        if let Some(tab) = CharacterTab::ALL.iter().find(|t| t.key() == ch) {
+            return self.set_character_tab(*tab);
+        }
+        match ch {
+            'j' => self.select_character_part((self.char_part + 1) % 6),
+            'k' => self.select_character_part((self.char_part + 5) % 6),
+            _ => false,
+        }
+    }
+
+    /// Character tab-bar spans (tab, first col, end col),
+    /// shared by grid renderer + click hit-test.
+    fn character_tab_spans(&self) -> Vec<(CharacterTab, usize, usize)> {
+        let modern = self.character_modern();
+        let mut spans = Vec::new();
+        let mut col = 2usize;
+        for tab in CharacterTab::ALL {
+            let label = if modern {
+                format!(" {} ", tab.name())
+            } else {
+                format!("[{}] {}", tab.key(), tab.name())
+            };
+            let w = label.chars().count();
+            spans.push((tab, col, col + w));
+            col += w + 1;
+        }
+        spans
+    }
+
+    /// Grid content lines with click metadata:
+    /// (text, heading key, part).
+    fn character_grid_lines(&self, view: &UiView) -> Vec<(String, Option<String>, Option<usize>)> {
+        let modern = self.character_modern();
+        let mut out = Vec::new();
+        for sec in self.character_sections(view) {
+            let collapsed = modern && self.character_section_collapsed(&sec.key);
+            let heading = if modern {
+                if collapsed {
+                    format!("[+] {} ({})", sec.title, sec.lines.len())
+                } else {
+                    format!("[-] {}", sec.title)
+                }
+            } else {
+                sec.title.clone()
+            };
+            out.push((heading, Some(sec.key.clone()), None));
+            if !collapsed {
+                for line in sec.lines {
+                    let marker = if line.part == Some(self.char_part) { "> " } else { "  " };
+                    out.push((format!("{marker}{}", line.text), None, line.part));
+                }
+            }
+            out.push((String::new(), None, None));
+        }
+        out
+    }
+
+    fn apply_character_click(&mut self, x: i32, y: i32, view: &UiView) -> bool {
+        let layout = self.layout();
+        if x < 0 || y < 0 { return false; }
+        let col = (x as usize) / layout.cell_w.max(1) as usize;
+        let row = (y as usize) / layout.cell_h.max(1) as usize;
+        if row == 3 {
+            for (tab, start, end) in self.character_tab_spans() {
+                if col >= start && col < end {
+                    return self.set_character_tab(tab);
+                }
+            }
+            return false;
+        }
+        if row < 5 { return false; }
+        let lines = self.character_grid_lines(view);
+        let Some((_, heading, part)) = lines.get(row - 5) else { return false };
+        if let Some(key) = heading.clone() {
+            return self.toggle_character_section(&key);
+        }
+        if let Some(part) = *part {
+            return self.select_character_part(part);
+        }
+        false
+    }
+
+    fn render_character(&mut self, view: &UiView, layout: &Layout) {
+        let modern = self.character_modern();
+        let lines = self.character_grid_lines(view);
+        let spans = self.character_tab_spans();
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.cols >= 4 && layout.rows >= 8 {
+            g.border(0, 0, layout.cols, layout.rows, COL_FG, COL_BG);
+        }
+        let title = if modern { "Character (Modern)" } else { "Character" };
+        g.text_bold(2, 1, title, COL_ACCENT, COL_BG);
+        for (tab, start, _) in spans {
+            let label = if modern {
+                format!(" {} ", tab.name())
+            } else {
+                format!("[{}] {}", tab.key(), tab.name())
+            };
+            if tab == self.char_tab {
+                g.text_bold(start, 3, &label, COL_ACCENT, COL_HILITE_BG);
+            } else {
+                g.text(start, 3, &label, COL_FG, COL_BG);
+            }
+        }
+        let bottom = layout.rows.saturating_sub(3);
+        for (i, (text, heading, part)) in lines.iter().enumerate() {
+            let y = 5 + i;
+            if y > bottom { break; }
+            if heading.is_some() {
+                g.text_bold(2, y, text, COL_PINK, COL_BG);
+            } else if *part == Some(self.char_part) {
+                g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, COL_HILITE_BG);
+                g.text(2, y, text, COL_ACCENT, COL_HILITE_BG);
+            } else {
+                g.text(2, y, text, COL_FG, COL_BG);
+            }
+        }
+        if layout.rows >= 4 {
+            let footer = if modern {
+                "Tab/Left/Right: tab  j/k: body part  Esc: back"
+            } else {
+                "w/e/r/t/x/c/v: tab  Tab: next tab  j/k: body part  Esc: back"
+            };
+            g.text(2, layout.rows - 2, footer, COL_DIM, COL_BG);
+        }
     }
 
     pub fn store(&self) -> &UiShmStore {
@@ -2708,6 +3244,9 @@ impl Ui {
         self.craft_edit = None;
         self.craft_cursor_restore = None;
         self.craft_requirements_open = false;
+        if state == UiState::Character {
+            self.char_tab = CharacterTab::Stats;
+        }
         if state == UiState::LookAround || state == UiState::Targeting {
             self.look_cursor = player_pos.unwrap_or([0, 0, 0]);
         }
@@ -3438,6 +3977,9 @@ impl Ui {
         if self.state == UiState::Crafting {
             return self.apply_craft_key(key_code, view);
         }
+        if self.state == UiState::Character {
+            return self.apply_character_key(key_code);
+        }
         // The main menu likewise (Lane P6): tab navigation,
         // not the generic list cursor.
         if self.state == UiState::MainMenu {
@@ -4106,6 +4648,9 @@ impl Ui {
         if self.state == UiState::Crafting {
             return self.apply_craft_click(x, y, view);
         }
+        if self.state == UiState::Character {
+            return self.apply_character_click(x, y, view);
+        }
         // Extended description (Lane P5): a click on the
         // tab bar selects that tab (the renderer's spans).
         if self.state == UiState::ExtendedDesc {
@@ -4439,6 +4984,7 @@ impl Ui {
             UiState::Gameplay => self.render_gameplay(view, &layout),
             UiState::Inventory => self.render_inventory(view, &layout),
             UiState::Crafting => self.render_crafting(view, &layout),
+            UiState::Character => self.render_character(view, &layout),
             UiState::LookAround => self.render_look(view, &layout),
             UiState::MainMenu => self.render_menu(view, &layout),
             UiState::Options => self.render_options(view, &layout),
@@ -4477,7 +5023,6 @@ impl Ui {
         // Sub-columns, CDDA's three-abreast stat layout.
         let (ca, cb, cc) = (x, x + 16, x + 32);
         let cb2 = x + 24;
-        const NS: &str = "not simulated";
 
         // -- Body-part HP grid (S1) --------------------------
         // CDDA's arrangement: arms/head row, legs/torso row.
@@ -4518,7 +5063,7 @@ impl Ui {
 
         // -- Stat block (S2) ---------------------------------
         let s = view.stats;
-        g.text(ca, 2, "Stam: n/s", COL_FG, COL_BG);
+        g.text(ca, 2, &format!("Stam: {}%", view.character.vitals.stamina_percent), COL_FG, COL_BG);
         g.text(cb, 2, &format!("Speed: {}", view.speed), COL_FG, COL_BG);
         let move_line = if view.in_vehicle {
             format!("Move: {}", view.move_balance)
@@ -4528,27 +5073,28 @@ impl Ui {
         g.text(cc, 2, &move_line, COL_FG, COL_BG);
         g.text(ca, 3, &format!("Str: {}", s.strength), COL_FG, COL_BG);
         g.text(cb, 3, &format!("Dex: {}", s.dexterity), COL_FG, COL_BG);
-        g.text(cc, 3, "Power: --", COL_FG, COL_BG);
+        g.text(cc, 3, &format!("Power: {}/{}", view.character.power.0, view.character.power.1), COL_FG, COL_BG);
         g.text(ca, 4, &format!("Int: {}", s.intelligence), COL_FG, COL_BG);
         g.text(cb, 4, &format!("Per: {}", s.perception), COL_FG, COL_BG);
-        g.text(cc, 4, "Safe: n/s", COL_FG, COL_BG);
+        g.text(cc, 4, if view.character.vitals.safe_mode { "Safe: On" } else { "Safe: Off" }, COL_FG, COL_BG);
 
-        // -- Not-simulated cluster (S3, D1=A) ----------------
-        // CDDA's inputs for these — morale, weariness, pain,
-        // hunger/thirst, rest, focus — are systems the sim
-        // does not have. The fields render, labelled; no
-        // values are invented. (Activity is the exception:
-        // the sim has no activity system at all, so "None"
-        // is true by construction.)
-        g.text(ca, 5, &format!("Focus: {NS}"), COL_DIM, COL_BG);
-        g.text(cb2, 5, &format!("Mood: {NS}"), COL_DIM, COL_BG);
-        g.text(ca, 6, &format!("Weariness: {NS}"), COL_DIM, COL_BG);
+        // -- Vitals cluster (S3; slice 4 adds the state) ----
+        // Real `PlayerVitals` state (Joey: "Anything the
+        // sim does not have should be added"); metabolism
+        // ticking is a named follow-up. Activity: the sim
+        // has no activity system, so "None" is true by
+        // construction. Weary Malus derives from weariness
+        // state (0 at baseline).
+        let v = view.character.vitals;
+        g.text(ca, 5, &format!("Focus: {}", v.focus), COL_FG, COL_BG);
+        g.text(cb2, 5, &format!("Mood: {}", v.mood), COL_FG, COL_BG);
+        g.text(ca, 6, &format!("Weariness: {}", v.weariness), COL_FG, COL_BG);
         g.text(x + 26, 6, "Activity: None", COL_FG, COL_BG);
-        g.text(ca, 7, &format!("Pain: {NS}"), COL_DIM, COL_BG);
-        g.text(cb2, 7, &format!("Thirst: {NS}"), COL_DIM, COL_BG);
-        g.text(ca, 8, &format!("Rest: {NS}"), COL_DIM, COL_BG);
-        g.text(cb2, 8, &format!("Hunger: {NS}"), COL_DIM, COL_BG);
-        g.text(ca, 9, &format!("Weary Malus: {NS}"), COL_DIM, COL_BG);
+        g.text(ca, 7, &format!("Pain: {}", v.pain), COL_FG, COL_BG);
+        g.text(cb2, 7, &format!("Thirst: {}", v.thirst), COL_FG, COL_BG);
+        g.text(ca, 8, &format!("Rest: {}", v.rest), COL_FG, COL_BG);
+        g.text(cb2, 8, &format!("Hunger: {}", v.hunger), COL_FG, COL_BG);
+        g.text(ca, 9, &format!("Weary Malus: {}", v.weariness), COL_FG, COL_BG);
 
         // -- Wield line (S6, Lane M2) ------------------------
         // CDDA's sidebar shows the wielded item; the line
@@ -4570,10 +5116,9 @@ impl Ui {
             }
         };
         g.text(ca, 13, &format!("Weather: {weather}"), COL_FG, COL_BG);
-        // The sim's calendar is a plain seconds counter with
-        // no lunar epoch, so a moon phase would be invented:
-        // labelled, per D1=A.
-        g.text(ca, 14, &format!("Moon: {NS}"), COL_DIM, COL_BG);
+        // Moon phase from the calendar (slice 4; declared
+        // epoch in `World::moon_phase`).
+        g.text(ca, 14, &format!("Moon: {}", view.character.moon_phase), COL_FG, COL_BG);
         // view.clock is "Day {n}  {hh}:{mm}" (world-formatted).
         let (day, tod) = view
             .clock
