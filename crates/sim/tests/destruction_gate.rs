@@ -310,7 +310,8 @@ fn bash_chain(reg: &DefRegistry, start: &str) -> Vec<String> {
 
 /// Assert a flush is exactly one successful bash's output:
 /// one Effects message holding one HitFlash + one Sound,
-/// both at the struck tile.
+/// both at the struck tile — and no MeleeSlash: bash has no
+/// attacker, so there is no scratch (combat effects slice 3).
 fn assert_bash_effects(msgs: &[MessageT], target: [i32; 3]) {
     let fx = effects_of(msgs);
     assert_eq!(fx.len(), 1, "exactly one Effects message per bash");
@@ -319,6 +320,10 @@ fn assert_bash_effects(msgs: &[MessageT], target: [i32; 3]) {
     let sounds: Vec<_> = events.iter().filter(|e| e.kind == EffectKind::Sound).collect();
     assert_eq!(flashes.len(), 1, "exactly one HitFlash per bash");
     assert_eq!(sounds.len(), 1, "exactly one Sound per bash");
+    assert!(
+        !events.iter().any(|e| e.kind == EffectKind::MeleeSlash),
+        "bash has no attacker, so no scratch rides the flush: {events:?}"
+    );
     let at = |e: &proto::EffectEventT| {
         let p = e.from_pos.as_ref().expect("effect pos");
         [p.x, p.y, p.z]

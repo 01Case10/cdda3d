@@ -74,12 +74,21 @@ fn main() -> ExitCode {
                 std::sync::Arc::new(std::sync::Mutex::new(None));
             let ui_share: engine::client::SharedUiScene =
                 std::sync::Arc::new(std::sync::Mutex::new(None));
+            // Slice 4: the transient share + the session-clock
+            // epoch. The clock is created here (not inside the
+            // session) so the app's frame clock and the
+            // emitters' start times share an epoch.
+            let transient_share: engine::client::SharedTransients =
+                std::sync::Arc::new(std::sync::Mutex::new(None));
+            let session_clock = std::time::Instant::now();
             live_session = Some(engine::client::spawn_connect(
                 std::path::Path::new(&socket),
                 engine::client::ConnectConfig {
                     input: engine::client::ConnectInput::Channel(rx),
                     share: Some(share.clone()),
                     ui_share: Some(ui_share.clone()),
+                    transient_share: Some(transient_share.clone()),
+                    clock_start: Some(session_clock),
                     captures: None,
                     // Lane G: `--textures <voxelizer-output-dir>`
                     // doubles as the furniture model table
@@ -102,6 +111,8 @@ fn main() -> ExitCode {
             Some(LiveWindowLink {
                 share,
                 ui_share,
+                transient_share,
+                clock_start: session_clock,
                 input: tx,
             })
         }
@@ -213,6 +224,13 @@ fn main() -> ExitCode {
 struct LiveWindowLink {
     share: engine::client::SharedWireScene,
     ui_share: engine::client::SharedUiScene,
+    /// The shared slot the session thread publishes its live
+    /// transient snapshot into (slice 4).
+    transient_share: engine::client::SharedTransients,
+    /// The session-clock epoch (slice 4): the app's frame
+    /// clock for transients is this Instant's elapsed time,
+    /// the same epoch as the emitters' start times.
+    clock_start: std::time::Instant,
     input: std::sync::mpsc::Sender<engine::client::LiveInput>,
 }
 
@@ -502,6 +520,20 @@ struct App {
     /// without it the window composites only the `--ui-stub`
     /// fixture and no sim menu can appear).
     live_ui_share: Option<engine::client::SharedUiScene>,
+    /// The session thread's published transient snapshot,
+    /// polled per frame into `frame_args.transients` (slice 4
+    /// — the live scratch/tracer source). Re-stamped to the
+    /// frame clock on the shared session epoch below.
+    live_transient_share: Option<engine::client::SharedTransients>,
+    /// The session-clock epoch for live transients (slice 4):
+    /// `Some` exactly when a live session is linked.
+    live_clock_start: Option<std::time::Instant>,
+    /// Session-scoped per-frame scratch (E1, slice 4): the
+    /// billboard pack + uploaded packed-atlas texture + the
+    /// field/quad instance buffers, reused across frames
+    /// instead of rebuilt per frame. Lives in `App` so it
+    /// survives redraws, exactly like `rt_cache`.
+    frame_scratch: engine::frame::FrameScratch,
     /// Seq of the last published UI frame seated into
     /// `frame_args.ui` (re-seat only on a newer frame).
     live_ui_seq: u64,
@@ -587,18 +619,20 @@ impl App {
         // their place per publish in `sync_frame_args` (Lane
         // H: the published scene carries the snapshot-derived
         // lighting scene + environment sample). Transients
-        // stay unseated for live sessions; vehicles arrive
-        // inside the published wire scene itself (Lane V:
+        // arrive from the transient share per frame in
+        // `sync_frame_args` (slice 4); vehicles arrive inside
+        // the published wire scene itself (Lane V:
         // `WireScene::vehicles`, derived from the snapshot —
         // the fixture `vehicles` slot stays None live).
         // Until the first Snapshot publishes, `wire` stays
         // None and the frame is the default fixture.
-        let (live_share, live_ui_share, live_input) = match cfg.live {
-            Some(link) => {
-                frame_args.sky = None;
-                frame_args.lighting = None;
-                frame_args.vehicles = None;
-                frame_args.transients = None;
+        let (live_share, live_ui_share, live_transient_share, live_clock_start, live_input) =
+            match cfg.live {
+                Some(link) => {
+                    frame_args.sky = None;
+                    frame_args.lighting = None;
+                    frame_args.vehicles = None;
+                    frame_args.transients = None;
                 // Entity billboards (the player included): seat
                 // an empty scene over the sprite atlas from the
                 // textures dir — the same dir the session loads
@@ -629,9 +663,15 @@ impl App {
                         }
                     }
                 }
-                (Some(link.share), Some(link.ui_share), Some(link.input))
+                (
+                    Some(link.share),
+                    Some(link.ui_share),
+                    Some(link.transient_share),
+                    Some(link.clock_start),
+                    Some(link.input),
+                )
             }
-            None => (None, None, None),
+            None => (None, None, None, None, None),
         };
         // Stub UI: a fixed 640x360 synthetic frame in an in-memory
         // store (the compositor stretches it to the window).
@@ -684,6 +724,9 @@ impl App {
             input_sink: Vec::new(),
             live_share,
             live_ui_share,
+            live_transient_share,
+            live_clock_start,
+            frame_scratch: engine::frame::FrameScratch::new(),
             live_ui_seq: 0,
             live_mode: proto::UiMode::MapInput,
             live_input,
@@ -798,9 +841,9 @@ impl App {
                 // scene (seat fresh if none; `push` only on a
                 // newer sample — the §2.3 cadence joint — so
                 // the clock cross-fades instead of restarting
-                // on every flush). Transients stay None for
-                // live sessions; vehicles ride inside the
-                // wire scene (Lane V).
+                // on every flush). Transients arrive from
+                // their own share below (slice 4); vehicles
+                // ride inside the wire scene (Lane V).
                 let fresh = match &self.frame_args.wire {
                     Some(old) => !Arc::ptr_eq(&old.map, &w.map),
                     None => true,
@@ -878,6 +921,23 @@ impl App {
                 }
             }
         }
+        // Live transients (slice 4): seat the session's latest
+        // published transient snapshot every frame, re-stamped
+        // to the frame clock on the shared session epoch — the
+        // snapshot is per-flush, but a scratch plays out across
+        // frames, so the frame loop (not the session) advances
+        // it. An all-expired snapshot seats None (no pass runs).
+        if let (Some(share), Some(clock)) = (&self.live_transient_share, self.live_clock_start) {
+            if let Some(snap) = share.lock().expect("transient share lock").clone() {
+                let now = clock.elapsed().as_millis() as u64;
+                let seated = snap.at(now);
+                self.frame_args.transients = if seated.emitters.is_empty() {
+                    None
+                } else {
+                    Some(seated)
+                };
+            }
+        }
         let a = &mut self.frame_args;
         a.camera_target = (self.camera.target.x, -self.camera.target.z);
         a.yaw_deg = self.camera.yaw_deg;
@@ -938,6 +998,7 @@ impl App {
             queue,
             &self.frame_args,
             &mut self.rt_cache,
+            Some(&mut self.frame_scratch),
         )?;
         if let Some(stats) = &outcome.stats.mesh_stats {
             self.overlay.stats = *stats;
@@ -2268,7 +2329,9 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-                input: tx,
+
+                transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                clock_start: std::time::Instant::now(),                input: tx,
             }),
         });
         // A published wire scene whose only entity is the
@@ -2594,7 +2657,9 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: ui_share.clone(),
-                input: tx,
+
+                transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                clock_start: std::time::Instant::now(),                input: tx,
             }),
         });
         assert!(!app.poll_live(), "nothing published: no wake");
@@ -2662,7 +2727,9 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-                input: tx,
+
+                transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                clock_start: std::time::Instant::now(),                input: tx,
             }),
         });
         assert!(app.pacer.should_render(), "first frame always renders");
@@ -2748,7 +2815,9 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-                input: tx,
+
+                transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                clock_start: std::time::Instant::now(),                input: tx,
             }),
         });
         let publish = |app: &mut App, x: i32, y: i32| {
@@ -2809,7 +2878,9 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-                input: tx,
+
+                transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                clock_start: std::time::Instant::now(),                input: tx,
             }),
         });
         let publish = |app: &mut App, x: i32, y: i32| {
@@ -2880,7 +2951,9 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-                input: tx,
+
+                transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                clock_start: std::time::Instant::now(),                input: tx,
             }),
         });
         let publish = |app: &mut App, x: i32, y: i32| {
@@ -2942,7 +3015,9 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: share2.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-                input: tx2,
+
+                transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                clock_start: std::time::Instant::now(),                input: tx2,
             }),
         });
         let publish2 = |app: &mut App, x: i32, y: i32| {
@@ -3182,7 +3257,9 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-                input: tx,
+
+                transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                clock_start: std::time::Instant::now(),                input: tx,
             }),
         });
         assert!(app.pan_allowed(), "MapInput: pan allowed");
@@ -3278,7 +3355,9 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share,
                 ui_share: ui_share.clone(),
-                input: tx,
+
+                transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                clock_start: std::time::Instant::now(),                input: tx,
             }),
         });
         assert!(app.frame_args.ui.is_none(), "no UI before any publish");

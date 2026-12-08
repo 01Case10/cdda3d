@@ -1359,6 +1359,13 @@ impl World {
     /// outside for every block) and fold newly-visible tiles
     /// into tile memory. Called after any world, player, clock
     /// or weather change.
+    /// Tiles visible at the last recompute (D6 gating reads
+    /// this in rules.rs — the set is the recompute's output,
+    /// not a live query).
+    pub(crate) fn visible_tiles(&self) -> &HashSet<[i32; 3]> {
+        &self.visible
+    }
+
     pub fn recompute_visibility(&mut self, reg: &DefRegistry) {
         let viewpoint = self.player_pos();
         let spectator = [self.view_origin.x, self.view_origin.y, self.view_origin.z];
@@ -2939,7 +2946,16 @@ impl World {
     /// flip only). No submap is dirtied — entities are not
     /// tile state; the entity diff carries the move.
     pub fn set_entity_pos(&mut self, id: u64, pos: [i32; 3]) {
-        if let Some(e) = self.entities.iter_mut().find(|e| e.id == id) {
+        if let Some(idx) = self.entities.iter().position(|e| e.id == id) {
+            self.set_entity_pos_at(idx, pos);
+        }
+    }
+
+    /// Move the entity at store index `idx` (the E1 by-index
+    /// path for `tick_creatures`, which already holds the index
+    /// — same facing rule, no second linear find).
+    pub fn set_entity_pos_at(&mut self, idx: usize, pos: [i32; 3]) {
+        if let Some(e) = self.entities.get_mut(idx) {
             let dx = e.pos.as_ref().map_or(0, |p| pos[0] - p.x);
             if dx < 0 {
                 e.facing = Facing::LEFT;
@@ -3550,18 +3566,26 @@ impl World {
             }
         }
 
+        // Entity diff (E1): one id->entity map for the baseline
+        // and one id set for the current store, built once per
+        // flush — the old code did a linear find per entity plus
+        // a linear scan per removed id, so the diff was O(N^2)
+        // per turn.
         let mut entity_updates: Vec<EntityT> = Vec::new();
+        let last_by_id: HashMap<u64, &EntityT> =
+            self.last_entities.iter().map(|e| (e.id, e)).collect();
         for e in &self.entities {
-            match self.last_entities.iter().find(|old| old.id == e.id) {
-                Some(old) if old == e => {}
+            match last_by_id.get(&e.id) {
+                Some(old) if *old == e => {}
                 _ => entity_updates.push(e.clone()),
             }
         }
+        let cur_ids: HashSet<u64> = self.entities.iter().map(|e| e.id).collect();
         let entity_removed: Vec<u64> = self
             .last_entities
             .iter()
             .map(|old| old.id)
-            .filter(|id| !self.entities.iter().any(|e| e.id == *id))
+            .filter(|id| !cur_ids.contains(id))
             .collect();
         let entity_changed = !entity_updates.is_empty() || !entity_removed.is_empty();
 
@@ -3571,17 +3595,20 @@ impl World {
         // Delta wholesale (the protocol's update semantics).
         let cur_vehicles = self.vehicles_wire();
         let mut vehicle_updates: Vec<VehicleT> = Vec::new();
+        let last_veh_by_id: HashMap<u64, &VehicleT> =
+            self.last_vehicles.iter().map(|v| (v.id, v)).collect();
         for v in &cur_vehicles {
-            match self.last_vehicles.iter().find(|old| old.id == v.id) {
-                Some(old) if old == v => {}
+            match last_veh_by_id.get(&v.id) {
+                Some(old) if *old == v => {}
                 _ => vehicle_updates.push(v.clone()),
             }
         }
+        let cur_veh_ids: HashSet<u64> = cur_vehicles.iter().map(|v| v.id).collect();
         let vehicle_removed: Vec<u64> = self
             .last_vehicles
             .iter()
             .map(|old| old.id)
-            .filter(|id| !cur_vehicles.iter().any(|v| v.id == *id))
+            .filter(|id| !cur_veh_ids.contains(id))
             .collect();
         let vehicle_changed = !vehicle_updates.is_empty() || !vehicle_removed.is_empty();
 

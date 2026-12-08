@@ -64,6 +64,8 @@ fn connect_config(rx: std::sync::mpsc::Receiver<LiveInput>) -> ConnectConfig {
         input: ConnectInput::Channel(rx),
         share: None,
         ui_share: None,
+        transient_share: None,
+        clock_start: None,
         captures: None,
         models_dir: None,
         billboards_dir: None,

@@ -3,10 +3,12 @@
 //! house mirrored snapshots. Real entities arrive with Phase 3/4
 //! wiring; the shapes here are field-for-field the wire shapes.
 
+use std::rc::Rc;
+
 use glam::Vec3;
 
 use crate::atlas::SpriteAtlas;
-use crate::composite::{CompositeCache, Facing};
+use crate::composite::{game_draw_order, CompositeCache, Facing, Signature};
 use crate::instance::{
     entity_instance, item_instances, shadow_for, sort_back_to_front, FakeEntity, FakeItemTiles,
     ShadowInstance, TILE_PIXEL_SIZE,
@@ -15,8 +17,12 @@ use crate::render::Camera;
 
 /// A fully built frame's billboard data: the packed composite
 /// texture image, the instances into it, and the shadows.
+///
+/// `packed` is reference-counted: the cached build returns the
+/// same image the pack holds, so the engine can skip the GPU
+/// re-upload while the signatures are unchanged (E1, slice 4).
 pub struct BuiltFrame {
-    pub packed: image::RgbaImage,
+    pub packed: Rc<image::RgbaImage>,
     pub instances: Vec<crate::instance::BillboardInstance>,
     pub shadows: Vec<ShadowInstance>,
 }
@@ -31,6 +37,23 @@ pub fn build_frame(
 ) -> BuiltFrame {
     let eye = camera.eye();
     let mut cache = CompositeCache::new();
+    build_frame_with_cache(&mut cache, atlas, entities, camera, time_s).0
+}
+
+/// The cache-hoisted core of [`build_frame`]: composes through
+/// the caller's cache (hits for repeated signatures) and packs
+/// fresh every call. Returns the built frame plus the pack
+/// rects, so [`build_frame_cached`] can store them without
+/// re-packing. [`build_frame_cached`] adds the packed-image
+/// reuse on top of this.
+fn build_frame_with_cache(
+    cache: &mut CompositeCache,
+    atlas: &SpriteAtlas,
+    entities: &[FakeEntity],
+    camera: &Camera,
+    time_s: f32,
+) -> (BuiltFrame, Vec<[f32; 4]>) {
+    let eye = camera.eye();
     let mut composites = Vec::new();
     let mut per_entity = Vec::new();
     for e in entities {
@@ -50,7 +73,87 @@ pub fn build_frame(
         }
     }
     sort_back_to_front(&mut instances);
-    BuiltFrame { packed, instances, shadows }
+    (
+        BuiltFrame {
+            packed: Rc::new(packed),
+            instances,
+            shadows,
+        },
+        rects,
+    )
+}
+
+/// Session-scoped billboard state (E1, slice 4): the composite
+/// cache plus the last packed atlas, keyed by the entity
+/// signature list. A still frame reuses both — no re-compose,
+/// no re-pack, no GPU re-upload — and a changed frame
+/// re-composes only the signatures that changed (the cache
+/// still serves the rest).
+#[derive(Default)]
+pub struct BillboardPack {
+    /// The composite cache, hoisted out of per-frame
+    /// `build_frame` (it used to be created fresh every call,
+    /// so caching only helped within one frame).
+    pub cache: CompositeCache,
+    packed: Option<(Rc<image::RgbaImage>, Vec<[f32; 4]>, Vec<Signature>)>,
+}
+
+impl BillboardPack {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+/// The cached build: like [`build_frame`], but the composite
+/// cache and the packed atlas live in `pack` across frames.
+/// When the entity signature list (sprite + overlays + facing,
+/// in order) is unchanged, the packed image is the same `Rc`
+/// as last frame — the engine skips the GPU re-upload on that
+/// signal. Instances + shadows still rebuild per frame (they
+/// carry the camera-relative sort, the walk bob, and the time);
+/// that work is small next to a compose + pack + upload.
+pub fn build_frame_cached(
+    pack: &mut BillboardPack,
+    atlas: &SpriteAtlas,
+    entities: &[FakeEntity],
+    camera: &Camera,
+    time_s: f32,
+) -> BuiltFrame {
+    let sigs: Vec<Signature> = entities
+        .iter()
+        .map(|e| Signature {
+            sprite_ids: game_draw_order(&e.sprite_id, &e.overlays),
+            facing: e.facing,
+        })
+        .collect();
+    if let Some((packed, rects, cached_sigs)) = &pack.packed {
+        if *cached_sigs == sigs {
+            let eye = camera.eye();
+            let mut instances = Vec::new();
+            let mut shadows = Vec::new();
+            // Re-resolve the composites for the instance build:
+            // the cache holds them by signature, so this is all
+            // hits and creates nothing.
+            for (e, rect) in entities.iter().zip(rects.iter()) {
+                let (comp, _missing) =
+                    pack.cache
+                        .get_or_compose(atlas, &e.sprite_id, &e.overlays, e.facing);
+                instances.push(entity_instance(e, &comp, *rect, eye, time_s, TILE_PIXEL_SIZE));
+                if let Some(s) = shadow_for(e, &comp, TILE_PIXEL_SIZE) {
+                    shadows.push(s);
+                }
+            }
+            sort_back_to_front(&mut instances);
+            return BuiltFrame {
+                packed: packed.clone(),
+                instances,
+                shadows,
+            };
+        }
+    }
+    let (built, rects) = build_frame_with_cache(&mut pack.cache, atlas, entities, camera, time_s);
+    pack.packed = Some((built.packed.clone(), rects, sigs));
+    built
 }
 
 /// The gate 6.11 zombie crowd: zombies (some with equipment

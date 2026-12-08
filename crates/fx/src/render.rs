@@ -571,6 +571,161 @@ pub struct FieldInstGpu {
     pub _pad: [f32; 3],
 }
 
+/// One oriented effect quad (slice 4): a melee slash or a
+/// projectile streak, drawn camera-facing around its long axis
+/// by [`EFFECT_QUAD_SHADER`]. The CPU computes centre/axis/
+/// length/width (see `engine::fxwire::effect_quad_instances`);
+/// the vertex shader builds the quad, the fragment shader is a
+/// procedural gradient (bright core, fading edges and ends).
+/// No texture, no atlas, no invented sprite.
+///
+/// Slice 6 adds the second shape: a muzzle flash is a star
+/// (`QUAD_SHAPE_STAR`), not a streak — radial spikes with the
+/// long spike forward along the axis, white-hot core fading
+/// to warm orange, per the reference pack. The shape rides in
+/// the struct's former padding slot, so the layout (and every
+/// bind group) is unchanged.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct EffectQuadGpu {
+    /// Quad centre, world space.
+    pub center: [f32; 3],
+    /// Length along `axis`, world units.
+    pub length: f32,
+    /// Unit long axis, world space (slash or flight direction).
+    pub axis: [f32; 3],
+    /// Width across `axis`, world units.
+    pub width: f32,
+    /// Core colour (bright centre).
+    pub color: [f32; 3],
+    /// Emissive strength (HDR — the post bloom picks it up).
+    pub strength: f32,
+    /// Edge colour (faded sides/ends).
+    pub edge_color: [f32; 3],
+    /// Shape selector: [`QUAD_SHAPE_STREAK`] or
+    /// [`QUAD_SHAPE_STAR`].
+    pub shape: f32,
+}
+
+/// Streak gradient: a bright core along the axis fading across
+/// and toward the ends (slash / tracer).
+pub const QUAD_SHAPE_STREAK: f32 = 0.0;
+/// Star flash: radial spikes, longest forward along the axis
+/// (muzzle flash).
+pub const QUAD_SHAPE_STAR: f32 = 1.0;
+
+/// Oriented effect quads (slice 4). Two triangles per instance
+/// (`vertex_index` 0..5 picks the corner, `instance_index` the
+/// quad): the vertex shader builds a camera-facing quad around
+/// the instance's long axis — `side` is the axis crossed with
+/// the view direction, so the quad always faces the camera
+/// while staying stretched along its axis — and the fragment
+/// shader shades a procedural gradient: a bright core along
+/// the axis fading to the edge colour at the sides and ends.
+///
+/// Uniforms match [`FieldUniforms`](crate::passes::FieldUniforms)
+/// (view_proj, eye, time, soft_fade — the fade is unused here;
+/// a quad's hard edge is its shape, and the depth test gives
+/// clean occlusion, so there is no soft-particle copy).
+pub const EFFECT_QUAD_SHADER: &str = r#"
+struct U {
+    view_proj: mat4x4<f32>,
+    eye: vec3<f32>,
+    time: f32,
+    soft_fade: vec4<f32>,
+};
+struct Q {
+    center: vec3<f32>,
+    length: f32,
+    axis: vec3<f32>,
+    width: f32,
+    color: vec3<f32>,
+    strength: f32,
+    edge_color: vec3<f32>,
+    shape: f32,
+};
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read> quads: array<Q>;
+
+struct VsOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) core: vec3<f32>,
+    @location(2) edge: vec3<f32>,
+    @location(3) strength: f32,
+    @location(4) shape: f32,
+};
+
+// Two triangles, CCW: (-1,-1) (1,-1) (1,1) / (-1,-1) (1,1) (-1,1)
+// in (along-axis, across) coordinates.
+const CORNERS: array<vec2<f32>, 6> = array<vec2<f32>, 6>(
+    vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+    vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0),
+);
+
+@vertex fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VsOut {
+    let q = quads[ii];
+    let corner = CORNERS[vi % 6u];
+    let view = normalize(q.center - u.eye);
+    var side = cross(q.axis, view);
+    // Axis parallel to the view direction (a shot straight at
+    // the camera): fall back to the camera-right vector so the
+    // quad never degenerates to a line. (Check lengths before
+    // normalizing — normalizing a near-zero vector is NaN.)
+    if (length(side) < 1e-4) {
+        side = cross(view, vec3<f32>(0.0, 1.0, 0.0));
+        if (length(side) < 1e-4) {
+            side = vec3<f32>(1.0, 0.0, 0.0);
+        }
+    }
+    side = normalize(side);
+    let world = q.center + q.axis * (corner.x * 0.5 * q.length) + side * (corner.y * 0.5 * q.width);
+    var out: VsOut;
+    out.clip = u.view_proj * vec4<f32>(world, 1.0);
+    out.uv = corner;
+    out.core = q.color;
+    out.edge = q.edge_color;
+    out.strength = q.strength;
+    out.shape = q.shape;
+    return out;
+}
+
+@fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
+    if (input.shape > 0.5) {
+        return fs_star(input);
+    }
+    // Bright core along the axis, fading across (the streak's
+    // thin profile) and toward the ends (a slash/tracer has no
+    // hard tips). Squared falloffs keep the centre tight.
+    let across = 1.0 - input.uv.y * input.uv.y;
+    let along = 1.0 - input.uv.x * input.uv.x;
+    let core = across * across;
+    let alpha = clamp(across * along, 0.0, 1.0);
+    let col = mix(input.edge, input.core, core) * input.strength;
+    return vec4<f32>(col, alpha);
+}
+
+// Star flash (slice 6 — muzzle): radial spikes in the quad's
+// local space, +x forward along the barrel. Six lobes from a
+// cosine, plus one long forward spike; the star's radius stays
+// inside the quad (max 1.0 at the forward tip, where the alpha
+// has already faded to zero — no flat-cut tip). White-hot
+// core fading to the warm edge colour at the spikes' ends,
+// with a faint soft halo so the star never has a hard rim.
+fn fs_star(input: VsOut) -> vec4<f32> {
+    let r = length(input.uv);
+    let ang = atan2(input.uv.y, input.uv.x);
+    let lobes = 0.5 + 0.5 * cos(ang * 6.0);
+    let fwd = pow(max(cos(ang), 0.0), 6.0);
+    let radius = 0.25 + 0.30 * lobes * lobes + 0.45 * fwd;
+    let body = 1.0 - smoothstep(radius * 0.45, radius, r);
+    let halo = 0.25 * pow(max(0.0, 1.0 - r), 2.0);
+    let alpha = clamp(body + halo, 0.0, 1.0);
+    let col = mix(input.edge, input.core, sqrt(max(body, 0.0))) * input.strength;
+    return vec4<f32>(col, alpha);
+}
+"#;
+
 /// Heat coupling for one placed field: smoke sitting on or above
 /// fire is heated by it (same tile counts full, each z-level above
 /// the fire counts less). Everything that is not smoke gets 0.

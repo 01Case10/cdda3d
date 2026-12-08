@@ -18,6 +18,12 @@
 //! - *fields*: the fx soft-particle field pass (2g.1), depth-tested
 //!   against the world depth (for RT, the converted projected
 //!   depth).
+//! - *effect quads*: the fx oriented-quad pass (slice 4) — melee
+//!   slashes + projectile streaks as camera-facing quads, after
+//!   billboards, before post, depth-tested against the same
+//!   depth. A conditional overlay pass: it runs only when a
+//!   transient scene seats oriented emitters, and records
+//!   itself in `FrameStats::passes` in canonical position.
 //! - *billboards*: `billboard::render::BillboardPass` (Phase 6),
 //!   shadows then sprites, depth-tested against the same depth,
 //!   projected with the *world* camera via
@@ -69,6 +75,13 @@ pub enum FramePass {
     World,
     Fields,
     Billboards,
+    /// Slice 4: oriented effect quads (slashes + streaks). A
+    /// conditional overlay pass — it runs only when a transient
+    /// scene seats oriented emitters — so it is NOT in
+    /// [`FRAME_ORDER`] (the base layers, all of which run when
+    /// their input is present); when it runs it sits between
+    /// Billboards and Post, in canonical position.
+    EffectQuads,
     Post,
     Ui,
 }
@@ -76,6 +89,10 @@ pub enum FramePass {
 /// The canonical frame order. [`render_frame`] executes its steps
 /// in exactly this sequence and records the executed steps in
 /// [`FrameStats::passes`]; the gate asserts the two agree.
+/// [`FramePass::EffectQuads`] is the one exception: it is a
+/// conditional overlay that records itself in `passes` in its
+/// canonical position (after Billboards, before Post) only on
+/// frames that seat oriented transients.
 pub const FRAME_ORDER: [FramePass; 5] = [
     FramePass::World,
     FramePass::Fields,
@@ -1104,13 +1121,15 @@ pub struct TransientScene {
 
 impl TransientScene {
     /// Feed `Effects` messages into a fresh system in order,
-    /// advance its clock to `now_ms`, and snapshot the active
-    /// emitters (advance-before-ingest ordering per the soak
+    /// advance its clock to `now_ms`, and snapshot the emitters
+    /// alive at `now_ms` (advance-before-ingest ordering per the soak
     /// driver's recorded lesson: ingest stamps emitters with
     /// the system's current time, so each message is ingested
     /// at the clock value the caller pairs with it — here all
     /// messages are ingested at t=0 and the clock then advances
-    /// to `now_ms`, expiring what has finished).
+    /// to `now_ms`, expiring what has finished). A delayed
+    /// emitter whose start is still in the future is retained
+    /// by `advance` but excluded here — it has not started yet.
     pub fn from_effects(messages: &[proto::EffectsT], now_ms: u64) -> Self {
         let mut system = transient::TransientSystem::new();
         for m in messages {
@@ -1118,7 +1137,32 @@ impl TransientScene {
         }
         system.advance(now_ms);
         Self {
-            emitters: system.active().to_vec(),
+            emitters: system
+                .active()
+                .iter()
+                .filter(|e| e.alive(now_ms))
+                .cloned()
+                .collect(),
+            now_ms,
+        }
+    }
+
+    /// Re-stamp a published snapshot to the frame clock (slice 4):
+    /// the session publishes per flush, but frames run between
+    /// flushes — without this, a tracer would freeze at its spawn
+    /// tile until the next flush. Emitters whose life ended by
+    /// `now_ms` are dropped (the published snapshot cannot expire
+    /// on its own; it is a frozen set). `now_ms` is in the same
+    /// epoch as the emitters' start times (the session clock —
+    /// see `ConnectConfig::clock_start`).
+    pub fn at(&self, now_ms: u64) -> Self {
+        Self {
+            emitters: self
+                .emitters
+                .iter()
+                .filter(|e| e.alive(now_ms))
+                .cloned()
+                .collect(),
             now_ms,
         }
     }
@@ -1301,6 +1345,29 @@ pub fn pick_billboard_entity(
 // Frame outcome
 // ---------------------------------------------------------------------
 
+/// Per-frame scratch owned by the live windowed loop (E1, slice
+/// 4): the billboard pack (composite cache + packed atlas),
+/// the uploaded packed-atlas texture, and the field/quad
+/// instance buffers — all reused across frames with `clear()`,
+/// capacity retained, instead of fresh allocations per frame.
+/// One-shot callers (headless captures) pass `None` and get the
+/// per-call behaviour. The instance/shadow `Vec`s inside a
+/// built billboard frame are still fresh per call (small: one
+/// struct per entity) — only the big buffers are hoisted.
+#[derive(Default)]
+pub struct FrameScratch {
+    pub billboard_pack: billboard::scene::BillboardPack,
+    pub atlas_cache: billboard::render::AtlasTextureCache,
+    pub field_instances: Vec<fx::render::FieldInstGpu>,
+    pub quad_instances: Vec<fx::render::EffectQuadGpu>,
+}
+
+impl FrameScratch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
 /// What one composed frame measured about itself.
 #[derive(Debug, Clone, Default)]
 pub struct FrameStats {
@@ -1323,6 +1390,9 @@ pub struct FrameStats {
     /// Phase 8 wiring: transient emitters drawn in the fields
     /// pass.
     pub transients: usize,
+    /// Slice 4: oriented effect quads drawn in the effect-quad
+    /// pass (slashes + streaks).
+    pub effect_quads: usize,
     /// Look-cursor overlay (2026-11-30): the marker was drawn
     /// this frame (between billboards and post).
     pub look_cursor: bool,
@@ -1462,7 +1532,7 @@ pub fn render_frame(
     queue: &wgpu::Queue,
     args: &CaptureArgs,
 ) -> Result<FrameOutcome, CaptureError> {
-    render_frame_scaled(device, queue, args, None)
+    render_frame_scaled(device, queue, args, None, None)
 }
 
 /// [`render_frame`] with a caller-held RT scene cache (the
@@ -1476,8 +1546,9 @@ pub fn render_frame_with_rt_cache(
     queue: &wgpu::Queue,
     args: &CaptureArgs,
     rt_cache: &mut Option<crate::rt::RtSceneCache>,
+    scratch: Option<&mut FrameScratch>,
 ) -> Result<FrameOutcome, CaptureError> {
-    render_frame_scaled(device, queue, args, Some(rt_cache))
+    render_frame_scaled(device, queue, args, Some(rt_cache), scratch)
 }
 
 fn render_frame_scaled(
@@ -1485,10 +1556,11 @@ fn render_frame_scaled(
     queue: &wgpu::Queue,
     args: &CaptureArgs,
     mut rt_cache: Option<&mut Option<crate::rt::RtSceneCache>>,
+    mut scratch: Option<&mut FrameScratch>,
 ) -> Result<FrameOutcome, CaptureError> {
     let scale = args.render_scale.max(1);
     if scale == 1 {
-        return render_frame_inner(device, queue, args, rt_cache);
+        return render_frame_inner(device, queue, args, rt_cache, scratch);
     }
     let mut inner_args = args.clone();
     inner_args.size = ((args.size.0 / scale).max(1), (args.size.1 / scale).max(1));
@@ -1498,6 +1570,7 @@ fn render_frame_scaled(
         queue,
         &inner_args,
         rt_cache.as_mut().map(|c| &mut **c),
+        scratch,
     )?;
     let (width, height) = (args.size.0.max(1), args.size.1.max(1));
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -1531,6 +1604,7 @@ fn render_frame_inner(
     queue: &wgpu::Queue,
     args: &CaptureArgs,
     rt_cache: Option<&mut Option<crate::rt::RtSceneCache>>,
+    scratch: Option<&mut FrameScratch>,
 ) -> Result<FrameOutcome, CaptureError> {
     let defs = fx_defs(args)?;
     let mut stats = FrameStats::default();
@@ -1680,6 +1754,7 @@ fn render_frame_inner(
             depth,
             (width, height),
             &mut stats,
+            scratch,
         )?;
         return Ok(FrameOutcome {
             texture,
@@ -1872,6 +1947,7 @@ fn render_frame_inner(
         Some((depth_texture, depth_view)),
         (width, height),
         &mut stats,
+        scratch,
     )?;
     Ok(FrameOutcome {
         texture,
@@ -1882,7 +1958,9 @@ fn render_frame_inner(
 }
 
 /// Steps 2–5 of the frame, shared by both renderers: fields,
-/// billboards, post, UI — in [`FRAME_ORDER`]. `color` is the world
+/// billboards, effect quads (slice 4, when oriented transients
+/// are seated), post, UI — in [`FRAME_ORDER`] plus the
+/// conditional effect-quad pass in canonical position. `color` is the world
 /// pass's output; `depth` is the world depth (projected) the
 /// overlay passes test against, present whenever any step that
 /// needs it can run. Returns the final texture (the post output
@@ -1899,10 +1977,36 @@ fn composite_overlays(
     depth: Option<(wgpu::Texture, wgpu::TextureView)>,
     size: (u32, u32),
     stats: &mut FrameStats,
+    scratch: Option<&mut FrameScratch>,
 ) -> Result<wgpu::Texture, CaptureError> {
     let (width, height) = size;
     let aspect = width as f32 / height as f32;
     let mut current = color;
+
+    // E1 (slice 4): the instance buffers live in the caller's
+    // scratch when one is passed (the live loop reuses them
+    // across frames with `clear()`, capacity retained);
+    // one-shot callers get fresh locals, as before.
+    let mut owned_fields = Vec::new();
+    let mut owned_quads = Vec::new();
+    let (field_instances, quad_instances, billboard_pack, atlas_cache) = match scratch {
+        Some(s) => {
+            s.field_instances.clear();
+            s.quad_instances.clear();
+            (
+                &mut s.field_instances,
+                &mut s.quad_instances,
+                Some(&mut s.billboard_pack),
+                Some(&mut s.atlas_cache),
+            )
+        }
+        None => (
+            &mut owned_fields,
+            &mut owned_quads,
+            None,
+            None,
+        ),
+    };
 
     // -- Fields (soft-particle volumes over the world) -----------
     // Field volumes (2g.1) and transient emitters (Phase 8 wiring)
@@ -1911,7 +2015,7 @@ fn composite_overlays(
     // either source produces instances; with neither, the frame
     // is exactly the pre-wiring one.
     {
-        let mut instances: Vec<fx::render::FieldInstGpu> = Vec::new();
+        let mut instances = field_instances;
         let mut fields_ran = false;
         if let Some(defs) = defs {
             if args.fx_fields {
@@ -1998,9 +2102,48 @@ fn composite_overlays(
             .as_ref()
             .expect("billboards require world depth (raster depth texture or converted RT depth)");
         let color_view = current.create_view(&Default::default());
-        stats.billboards =
-            draw_billboards(device, queue, scene, camera, &color_view, depth_view, size)?;
+        stats.billboards = draw_billboards(
+            device,
+            queue,
+            scene,
+            camera,
+            &color_view,
+            depth_view,
+            size,
+            billboard_pack,
+            atlas_cache,
+        )?;
         stats.passes.push(FramePass::Billboards);
+    }
+
+    // -- Effect quads (slice 4: melee slashes + projectile
+    // streaks as camera-facing quads, world-depth tested) --
+    // Oriented transient emitters only — bursts/flashes stay in
+    // the field pass above. Runs after billboards so a tracer
+    // composites over the sprite it passes, and before post so
+    // the stack grades/blooms it like the rest of the world.
+    // Shared by both renderers: the RT path's converted depth
+    // is the same texture the billboards test against.
+    if let Some(ts) = &args.transients {
+        let quads = quad_instances;
+        quads.extend(crate::fxwire::effect_quad_instances(&ts.emitters, ts.now_ms));
+        if !quads.is_empty() {
+            let (_, depth_view) = depth
+                .as_ref()
+                .expect("effect quads require world depth (raster depth texture or converted RT depth)");
+            let color_view = current.create_view(&Default::default());
+            let pass = fx::passes::EffectQuadPass::new(device, CAPTURE_FORMAT, render::DEPTH_FORMAT);
+            let uniforms = fx::passes::FieldUniforms::new(
+                camera.view_projection(aspect),
+                camera.eye(),
+                args.fx_time,
+                fx::passes::soft_fade_z(camera.distance, 0.35),
+            );
+            let prepared = pass.prepare(device, &quads, &uniforms);
+            pass.draw(device, queue, &prepared, &color_view, depth_view);
+            stats.effect_quads = quads.len();
+            stats.passes.push(FramePass::EffectQuads);
+        }
     }
 
     // -- Look cursor (translucent highlight box + edge outline
@@ -2125,6 +2268,12 @@ fn floor_surface_lift() -> f32 {
 /// from their packed overlay composites first, then item piles
 /// from the raw atlas — two prepares/draws of the one pass, each
 /// in its own Load/Load render pass over the world color+depth.
+///
+/// `pack` / `atlas_cache` are the live loop's session-scoped
+/// billboard state (E1, slice 4): when both are `Some`, the
+/// composite cache + packed atlas + GPU texture are reused
+/// across frames; when `None` (one-shot captures) the frame
+/// builds and uploads fresh, as before.
 fn draw_billboards(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -2133,6 +2282,8 @@ fn draw_billboards(
     color_view: &wgpu::TextureView,
     depth_view: &wgpu::TextureView,
     size: (u32, u32),
+    pack: Option<&mut billboard::scene::BillboardPack>,
+    atlas_cache: Option<&mut billboard::render::AtlasTextureCache>,
 ) -> Result<usize, CaptureError> {
     // Instance generation (sorting, bob, shadows) reads the eye
     // through billboard's camera type; the projection the pass
@@ -2143,8 +2294,16 @@ fn draw_billboards(
         pitch_deg: camera.pitch_deg,
         distance: camera.distance,
     };
-    let mut built =
-        billboard::scene::build_frame(&scene.atlas, &scene.entities, &bb_cam, scene.time_s);
+    let mut built = match pack {
+        Some(pack) => billboard::scene::build_frame_cached(
+            pack,
+            &scene.atlas,
+            &scene.entities,
+            &bb_cam,
+            scene.time_s,
+        ),
+        None => billboard::scene::build_frame(&scene.atlas, &scene.entities, &bb_cam, scene.time_s),
+    };
     // Stand the creatures on the surface the scene's world
     // renders, not the level base (see `BillboardScene::base_lift`).
     let lift = scene.base_lift;
@@ -2161,16 +2320,36 @@ fn draw_billboards(
         billboard::render::BillboardPass::new(device, CAPTURE_FORMAT, render::DEPTH_FORMAT);
     let mut count = 0usize;
 
-    pass.prepare_with_view_proj(
-        device,
-        queue,
-        view_proj,
-        eye,
-        scene.time_s,
-        &built.packed,
-        &built.instances,
-        &built.shadows,
-    );
+    match atlas_cache {
+        Some(cache) => {
+            // Live path: the packed atlas is already on the GPU
+            // (uploaded only when the packed image changed); the
+            // instances/shadows are this frame's sort.
+            let texture = cache.texture_for(device, queue, &built.packed);
+            pass.prepare_with_view_proj_and_texture(
+                device,
+                queue,
+                view_proj,
+                eye,
+                scene.time_s,
+                texture,
+                &built.instances,
+                &built.shadows,
+            );
+        }
+        None => {
+            pass.prepare_with_view_proj(
+                device,
+                queue,
+                view_proj,
+                eye,
+                scene.time_s,
+                &built.packed,
+                &built.instances,
+                &built.shadows,
+            );
+        }
+    }
     draw_billboard_pass(device, queue, &pass, color_view, depth_view);
     count += built.instances.len();
 

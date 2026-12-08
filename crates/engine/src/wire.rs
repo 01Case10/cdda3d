@@ -76,12 +76,91 @@ pub fn wire_entity_to_billboard(e: &proto::EntityT) -> FakeEntity {
 
 /// Every entity of a snapshot as billboard mirrors, in wire
 /// order (the avatar first, per the adapter's convention).
+///
+/// Slice 4 (E1): culled before compositing — an entity the
+/// game cannot see, or beyond the 60-tile view distance
+/// (Euclidean, the sim's `MAX_VIEW_DISTANCE` rule), never
+/// reaches the pack/upload path. Both are render no-ops in the
+/// other direction: an unseen entity is depth-occluded or
+/// out of range in the render either way, so the cull changes
+/// cost, not pixels. A snapshot carrying no `seen` data at all
+/// (fixtures, pre-visibility exports) keeps everything — the
+/// cull fails open, never fails closed. Entities without a
+/// position cannot be judged and are kept.
 pub fn billboard_entities(snapshot: &proto::SnapshotT) -> Vec<FakeEntity> {
-    snapshot
-        .entities
-        .as_ref()
-        .map(|es| es.iter().map(wire_entity_to_billboard).collect())
-        .unwrap_or_default()
+    let entities = match &snapshot.entities {
+        Some(es) => es,
+        None => return Vec::new(),
+    };
+    let seen = seen_tiles(snapshot);
+    let player = entities.iter().find_map(|e| {
+        let sprite = e.sprite_id.as_deref()?;
+        if !matches!(sprite, "player_male" | "player_female") {
+            return None;
+        }
+        let p = e.pos.as_ref()?;
+        Some([p.x, p.y, p.z])
+    });
+    entities
+        .iter()
+        .filter(|e| {
+            let Some(p) = &e.pos else {
+                return true;
+            };
+            let pos = [p.x, p.y, p.z];
+            if let Some(seen) = &seen {
+                if !seen.contains(&pos) {
+                    return false;
+                }
+            }
+            if let Some(pp) = player {
+                let d = ((pos[0] - pp[0]) as f64).powi(2)
+                    + ((pos[1] - pp[1]) as f64).powi(2)
+                    + ((pos[2] - pp[2]) as f64).powi(2);
+                if d.sqrt() > 60.0 {
+                    return false;
+                }
+            }
+            true
+        })
+        .map(wire_entity_to_billboard)
+        .collect()
+}
+
+/// The snapshot's currently-seen tiles, from the LIVE blocks'
+/// `seen` arrays (12x12 per block; 0 = never seen). `None`
+/// when no live block carries a `seen` array at all — the
+/// fail-open case. Memory blocks are excluded: a memorized
+/// tile is not currently visible, and CDDA does not draw
+/// creatures on memorized-only tiles.
+fn seen_tiles(snapshot: &proto::SnapshotT) -> Option<std::collections::HashSet<[i32; 3]>> {
+    let blocks = snapshot.blocks.as_ref()?;
+    let mut any_seen_array = false;
+    let mut seen = std::collections::HashSet::new();
+    for b in blocks {
+        let Some(flags) = &b.seen else {
+            continue;
+        };
+        any_seen_array = true;
+        let o = b
+            .origin
+            .as_ref()
+            .map(|v| [v.x, v.y, v.z])
+            .unwrap_or([0, 0, 0]);
+        for ly in 0..12i32 {
+            for lx in 0..12i32 {
+                let i = (ly * 12 + lx) as usize;
+                if flags.get(i).copied().unwrap_or(0) != 0 {
+                    seen.insert([o[0] + lx, o[1] + ly, o[2]]);
+                }
+            }
+        }
+    }
+    if any_seen_array {
+        Some(seen)
+    } else {
+        None
+    }
 }
 
 /// Derive the conditional cutaway for one snapshot (Joey's

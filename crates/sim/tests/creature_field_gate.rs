@@ -953,3 +953,152 @@ fn t7_creature_fire_damage_and_death() {
     assert_eq!(tile.top_item, corpse_id, "the corpse is the fire tile's top item");
     assert!(tile.item_count >= 1, "corpse count on the tile");
 }
+
+// ---------------------------------------------------------------------
+// Combat effects (slice 3): melee scratch emission
+// ---------------------------------------------------------------------
+
+/// The 8 neighbour directions, in the sim's DIRS order.
+const DIRS8: [(i32, i32); 8] = [
+    (-1, -1),
+    (0, -1),
+    (1, -1),
+    (-1, 0),
+    (1, 0),
+    (-1, 1),
+    (0, 1),
+    (1, 1),
+];
+
+fn ev_from(e: &proto::EffectEventT) -> [i32; 3] {
+    let p = e.from_pos.as_ref().expect("effect from_pos");
+    [p.x, p.y, p.z]
+}
+
+fn ev_to(e: &proto::EffectEventT) -> [i32; 3] {
+    let p = e.to_pos.as_ref().expect("effect to_pos");
+    [p.x, p.y, p.z]
+}
+
+fn slashes(events: &[proto::EffectEventT]) -> Vec<&proto::EffectEventT> {
+    events
+        .iter()
+        .filter(|e| e.kind == EffectKind::MeleeSlash)
+        .collect()
+}
+
+#[test]
+fn combat_melee_scratch_all_8_directions() {
+    // One fresh world per direction: a zombie spawned on the
+    // player's neighbour tile attacks on the wait turn, and the
+    // flush must carry a MeleeSlash from the zombie to the
+    // player — the scratch axis IS the attack direction.
+    // (m2_yard is flat open grass, so every neighbour tile is
+    // a legal spawn; the scene zombie chases from 4 tiles out
+    // and contributes no effects of its own.)
+    for (dx, dy) in DIRS8 {
+        let (mut drv, _snap) = Driver::new("m2_yard", |_| {});
+        let ppos = drv.player();
+        let zpos = [ppos[0] + dx, ppos[1] + dy, ppos[2]];
+        let zid = drv
+            .world
+            .spawn_monster(&drv.reg, "mon_zombie", zpos)
+            .expect("spawn on open grass");
+        assert_eq!(drv.entity_pos(zid), Some(zpos));
+        let msgs = drv.key('.');
+        let fx = effects_of(&msgs);
+        assert_eq!(fx.len(), 1, "dir ({dx},{dy}): one Effects message");
+        let events = fx[0].events.as_ref().expect("events");
+        let s = slashes(events);
+        assert_eq!(s.len(), 1, "dir ({dx},{dy}): exactly one scratch: {events:?}");
+        assert_eq!(
+            s[0].effect_id.as_deref(),
+            Some("melee_scratch"),
+            "dir ({dx},{dy})"
+        );
+        assert_eq!(ev_from(s[0]), zpos, "dir ({dx},{dy}): slash starts at the attacker");
+        assert_eq!(ev_to(s[0]), ppos, "dir ({dx},{dy}): slash ends at the victim");
+        assert_eq!(s[0].duration_ms, 180, "dir ({dx},{dy}): the scratch lasts ~180 ms");
+        // The pre-existing flash + sound still ride the flush.
+        assert!(
+            events.iter().any(|e| e.kind == EffectKind::HitFlash
+                && ev_to(e) == ppos),
+            "dir ({dx},{dy}): HitFlash at the player still rides along: {events:?}"
+        );
+        assert!(
+            events.iter().any(|e| e.kind == EffectKind::Sound),
+            "dir ({dx},{dy}): the melee Sound still rides along: {events:?}"
+        );
+    }
+}
+
+#[test]
+fn combat_bump_attack_scratch_player_to_zombie() {
+    // Bump east into the spawned zombie: the flush carries the
+    // player's scratch (player -> zombie) AND the zombie's
+    // counter-attack scratch (zombie -> player) — two slashes,
+    // opposite axes, one flush.
+    let (mut drv, _snap) = Driver::new("m2_yard", |_| {});
+    let ppos = drv.player();
+    let zpos = [ppos[0] + 1, ppos[1], ppos[2]];
+    let zid = drv
+        .world
+        .spawn_monster(&drv.reg, "mon_zombie", zpos)
+        .expect("spawn on open grass");
+    let msgs = drv.key('l'); // bump east
+    let fx = effects_of(&msgs);
+    assert_eq!(fx.len(), 1, "one Effects message");
+    let events = fx[0].events.as_ref().expect("events");
+    let s = slashes(events);
+    assert_eq!(s.len(), 2, "player scratch + zombie counter-scratch: {events:?}");
+    assert!(
+        s.iter().any(|e| ev_from(e) == ppos && ev_to(e) == zpos),
+        "the player's scratch runs player -> zombie: {events:?}"
+    );
+    assert!(
+        s.iter().any(|e| ev_from(e) == zpos && ev_to(e) == ppos),
+        "the zombie's counter-scratch runs zombie -> player: {events:?}"
+    );
+    assert!(
+        s.iter().all(|e| e.effect_id.as_deref() == Some("melee_scratch")
+            && e.duration_ms == 180),
+        "both scratches carry the id and duration: {events:?}"
+    );
+    // The zombie took the bump damage (the world effect the
+    // pre-existing gate pins) — the scratch is alongside it,
+    // not instead of it.
+    assert!(
+        drv.entity(zid).expect("zombie alive").hp_frac < 255,
+        "the bump still damages the zombie"
+    );
+}
+
+#[test]
+fn combat_multi_attacker_two_scratches_one_flush() {
+    // Two zombies adjacent on different sides attack on the
+    // same wait turn: one flush, two scratches, distinct axes.
+    let (mut drv, _snap) = Driver::new("m2_yard", |_| {});
+    let ppos = drv.player();
+    let za = [ppos[0] + 1, ppos[1], ppos[2]];
+    let zb = [ppos[0], ppos[1] + 1, ppos[2]];
+    drv.world
+        .spawn_monster(&drv.reg, "mon_zombie", za)
+        .expect("spawn east");
+    drv.world
+        .spawn_monster(&drv.reg, "mon_zombie", zb)
+        .expect("spawn south");
+    let msgs = drv.key('.');
+    let fx = effects_of(&msgs);
+    assert_eq!(fx.len(), 1, "one Effects message");
+    let events = fx[0].events.as_ref().expect("events");
+    let s = slashes(events);
+    assert_eq!(s.len(), 2, "one scratch per attacker: {events:?}");
+    assert!(
+        s.iter().any(|e| ev_from(e) == za && ev_to(e) == ppos),
+        "the east zombie's scratch: {events:?}"
+    );
+    assert!(
+        s.iter().any(|e| ev_from(e) == zb && ev_to(e) == ppos),
+        "the south zombie's scratch: {events:?}"
+    );
+}

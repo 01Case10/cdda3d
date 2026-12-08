@@ -41,7 +41,7 @@ pub mod params;
 pub mod system;
 
 pub use params::{
-    params_for, EmitterParams, CLASS_ENERGY, CLASS_FLAME, CLASS_GAS, CLASS_GENERIC, CLASS_LIQUID,
-    CLASS_SMOKE,
+    family_for, params_for, params_for_family, EffectFamily, EmitterParams, CLASS_ENERGY,
+    CLASS_FLAME, CLASS_GAS, CLASS_GENERIC, CLASS_LIQUID, CLASS_SMOKE,
 };
 pub use system::{Emitter, EmitterKey, TransientSystem};

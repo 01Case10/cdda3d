@@ -116,23 +116,25 @@ pub fn sorted_instances(fields: &[PlacedField], eye: Vec3) -> Vec<FieldInstGpu> 
 /// curve), mapped through the same engine scale as field tiles:
 /// tile (x, y, z-level) -> center (x + 0.5, 1.8 + 3z, -(y + 0.5)).
 /// Sound markers (`params: None`) produce no instance. The seed
-/// is a stable hash of the effect id so captures are
-/// deterministic; noise parameters are per-class presentation
-/// constants (transient params carry color/emissive/size only).
+/// is the emitter's ingest-time FNV-1a over its wire effect id,
+/// so captures are deterministic; noise parameters are per-class
+/// presentation constants (transient params carry color/emissive/size only).
+///
+/// Slice 4: oriented emitters WITH an axis are drawn by the
+/// effect-quad pass instead (see [`effect_quad_instances`]) —
+/// a slash rendered as both a quad and a blob would double-draw.
+/// An oriented emitter WITHOUT an axis (a zero-length projectile)
+/// has no direction to draw, so it falls back to a blob here.
 pub fn transient_instances(
     emitters: &[transient::Emitter],
     now_ms: u64,
 ) -> Vec<FieldInstGpu> {
     emitters
         .iter()
+        .filter(|e| !(e.family.is_oriented() && e.axis.is_some()))
         .filter_map(|e| {
             let p = e.params?;
             let pos = e.position(now_ms);
-            // FNV-1a over the effect id: a stable per-effect seed.
-            let mut seed = 2166136261u32;
-            for b in e.effect_id.bytes() {
-                seed = (seed ^ b as u32).wrapping_mul(16777619);
-            }
             Some(FieldInstGpu {
                 center: [pos[0] + 0.5, 1.8 + 3.0 * pos[2], -(pos[1] + 0.5)],
                 size: p.size * FIELD_SIZE,
@@ -143,7 +145,7 @@ pub fn transient_instances(
                 noise_scale: 3.0,
                 noise_speed: 1.5,
                 class_id: p.render_class,
-                seed: (seed % 1000) as f32 * 0.137,
+                seed: (e.seed % 1000) as f32 * 0.137,
                 drift: if p.render_class == transient::CLASS_SMOKE {
                     [0.0, 0.3, 0.0]
                 } else {
@@ -152,6 +154,106 @@ pub fn transient_instances(
                 heat: 0.0,
                 link: 0.0,
                 _pad: [0.0; 3],
+            })
+        })
+        .collect()
+}
+
+/// Streak length for a projectile quad, in tiles (slice 4,
+/// assistant default): a tracer is a short bright segment at
+/// the projectile's current position, not a beam spanning the
+/// whole flight. A slash spans its full attacker->victim length
+/// instead (see below).
+pub const STREAK_LEN_TILES: f32 = 1.0;
+
+/// Game tile (x east, y south, z-level) to world space, the same
+/// engine scale the field pass uses: tile (x, y, z) -> centre
+/// (x + 0.5, 1.8 + 3z, -(y + 0.5)).
+fn world_pos(pos: [f32; 3]) -> [f32; 3] {
+    [pos[0] + 0.5, 1.8 + 3.0 * pos[2], -(pos[1] + 0.5)]
+}
+
+/// Game direction (dx east, dy south, dz up) to world direction:
+/// the z scale (3 blocks per level) stretches verticals, so the
+/// result is re-normalized by the caller.
+fn world_dir(dir: [f32; 3]) -> [f32; 3] {
+    [dir[0], 3.0 * dir[2], -dir[1]]
+}
+
+fn normalize3(v: [f32; 3]) -> [f32; 3] {
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if len < 1e-6 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [v[0] / len, v[1] / len, v[2] / len]
+    }
+}
+
+/// GPU effect quads for the oriented transient emitters alive in
+/// a frame (slice 4): one camera-facing quad per emitter, built
+/// around its long axis. A melee scratch spans attacker->victim
+/// (centre = midpoint, length = that distance, width = the
+/// slice-2 slash width); a projectile streak sits at the
+/// projectile's current position (centre = interpolated head,
+/// length = [`STREAK_LEN_TILES`], width = the slice-2 streak
+/// thickness), oriented along its flight. A muzzle flash
+/// (slice 6) is a star quad (`QUAD_SHAPE_STAR`) centred
+/// forward of the shooter at the muzzle — half a tile along
+/// the shot axis from the shooter tile centre, so it reads
+/// in front of the player billboard, not behind it — with
+/// the long spike pointing forward along the axis and a
+/// square quad of the slice-2 star diameter. Emitters
+/// without an axis, non-oriented families, and sound markers
+/// produce no quad (the axis-less oriented ones fall back to
+/// a field blob in [`transient_instances`]).
+pub fn effect_quad_instances(
+    emitters: &[transient::Emitter],
+    now_ms: u64,
+) -> Vec<fx::render::EffectQuadGpu> {
+    emitters
+        .iter()
+        .filter_map(|e| {
+            if !e.family.is_oriented() {
+                return None;
+            }
+            let p = e.params?;
+            let axis = e.axis?;
+            let axis_w = normalize3(world_dir(axis));
+            let (center, length, width, shape) = if e.family == transient::EffectFamily::MeleeScratch {
+                let from_w = world_pos(e.from);
+                let to_w = world_pos(e.to);
+                let center = [
+                    (from_w[0] + to_w[0]) / 2.0,
+                    (from_w[1] + to_w[1]) / 2.0,
+                    (from_w[2] + to_w[2]) / 2.0,
+                ];
+                let d = [
+                    to_w[0] - from_w[0],
+                    to_w[1] - from_w[1],
+                    to_w[2] - from_w[2],
+                ];
+                let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                (center, length, p.size, fx::render::QUAD_SHAPE_STREAK)
+            } else if e.family == transient::EffectFamily::MuzzleFlash {
+                let from_w = world_pos(e.from);
+                let center = [
+                    from_w[0] + axis_w[0] * 0.5,
+                    from_w[1] + axis_w[1] * 0.5,
+                    from_w[2] + axis_w[2] * 0.5,
+                ];
+                (center, p.size, p.size, fx::render::QUAD_SHAPE_STAR)
+            } else {
+                (world_pos(e.position(now_ms)), STREAK_LEN_TILES, p.size, fx::render::QUAD_SHAPE_STREAK)
+            };
+            Some(fx::render::EffectQuadGpu {
+                center,
+                length,
+                axis: axis_w,
+                width,
+                color: p.color,
+                strength: p.emissive_strength,
+                edge_color: p.edge_color,
+                shape,
             })
         })
         .collect()

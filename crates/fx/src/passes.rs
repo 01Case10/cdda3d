@@ -378,6 +378,204 @@ impl FieldPass {
     }
 }
 
+/// One prepared effect-quad draw: the bind group + quad count.
+pub struct PreparedQuads {
+    bind_group: wgpu::BindGroup,
+    count: u32,
+}
+
+/// Oriented effect quads (slice 4): melee slashes and projectile
+/// streaks as camera-facing quads over the world, depth-tested
+/// (no depth write), alpha-blended like the field pass. Unlike
+/// the field pass there is no scene-depth copy — a quad's hard
+/// edge is its shape, and the depth test alone gives clean
+/// occlusion against walls and floors.
+pub struct EffectQuadPass {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+}
+
+impl EffectQuadPass {
+    pub fn new(
+        device: &wgpu::Device,
+        color_format: wgpu::TextureFormat,
+        depth_format: wgpu::TextureFormat,
+    ) -> Self {
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("fx-effect-quad-layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("fx-effect-quad-shader"),
+            source: wgpu::ShaderSource::Wgsl(crate::render::EFFECT_QUAD_SHADER.into()),
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("fx-effect-quad-pipeline"),
+            layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("fx-effect-quad-pl"),
+                bind_group_layouts: &[&layout],
+                push_constant_ranges: &[],
+            })),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: color_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: depth_format,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
+        Self { pipeline, layout }
+    }
+
+    /// Upload quads + uniforms. The uniforms are the field
+    /// uniforms (same layout — the quad shader reads only
+    /// view_proj + eye).
+    pub fn prepare(
+        &self,
+        device: &wgpu::Device,
+        quads: &[crate::render::EffectQuadGpu],
+        uniforms: &FieldUniforms,
+    ) -> PreparedQuads {
+        use wgpu::util::DeviceExt;
+        // wgpu rejects zero-sized buffers; bind one dummy quad
+        // and draw zero of them (same guard as the field pass).
+        let owned;
+        let slice: &[crate::render::EffectQuadGpu] = if quads.is_empty() {
+            owned = vec![crate::render::EffectQuadGpu {
+                center: [0.0; 3],
+                length: 0.0,
+                axis: [1.0, 0.0, 0.0],
+                width: 0.0,
+                color: [0.0; 3],
+                strength: 0.0,
+                edge_color: [0.0; 3],
+                shape: crate::render::QUAD_SHAPE_STREAK,
+            }];
+            &owned
+        } else {
+            quads
+        };
+        let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("fx-effect-quad-uniforms"),
+            contents: bytemuck::bytes_of(uniforms),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let inst_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("fx-effect-quad-instances"),
+            contents: bytemuck::cast_slice(slice),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fx-effect-quad-bg"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: inst_buffer.as_entire_binding(),
+                },
+            ],
+        });
+        PreparedQuads {
+            bind_group,
+            count: quads.len() as u32,
+        }
+    }
+
+    /// Draw the prepared quads over an already-rendered world in
+    /// `color_view`/`depth_view` (both loaded, neither cleared).
+    pub fn draw(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        prepared: &PreparedQuads,
+        color_view: &wgpu::TextureView,
+        depth_view: &wgpu::TextureView,
+    ) {
+        if prepared.count == 0 {
+            return;
+        }
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("fx-effect-quad-encoder"),
+        });
+        {
+            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("fx-effect-quad-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: color_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            rpass.set_pipeline(&self.pipeline);
+            rpass.set_bind_group(0, &prepared.bind_group, &[]);
+            rpass.draw(0..6, 0..prepared.count);
+        }
+        queue.submit([encoder.finish()]);
+    }
+}
+
 /// The fused HD-2D post pass (bloom / tilt-shift DoF / warm
 /// grade+vignette / chromatic offset, per-pass toggles in
 /// [`PostConfig`]), drawn as the final world pass — UI is

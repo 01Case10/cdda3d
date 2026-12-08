@@ -143,7 +143,7 @@ fn rt_scene_cache_builds_once_and_matches_uncached() {
     let ref_px = pixels(&device, &queue, &reference);
 
     let mut cache: Option<engine::rt::RtSceneCache> = None;
-    let first = render_frame_with_rt_cache(&device, &queue, &args, &mut cache).expect("cached 1");
+    let first = render_frame_with_rt_cache(&device, &queue, &args, &mut cache, None).expect("cached 1");
     assert_eq!(
         pixels(&device, &queue, &first),
         ref_px,
@@ -151,7 +151,7 @@ fn rt_scene_cache_builds_once_and_matches_uncached() {
     );
     let mut moved = args.clone();
     moved.yaw_deg += 25.0;
-    let _ = render_frame_with_rt_cache(&device, &queue, &moved, &mut cache).expect("cached 2");
+    let _ = render_frame_with_rt_cache(&device, &queue, &moved, &mut cache, None).expect("cached 2");
     assert_eq!(
         builds(&cache),
         1,
@@ -160,7 +160,7 @@ fn rt_scene_cache_builds_once_and_matches_uncached() {
 
     let mut cut = args.clone();
     cut.cutaway_z = -1;
-    let _ = render_frame_with_rt_cache(&device, &queue, &cut, &mut cache).expect("cached 3");
+    let _ = render_frame_with_rt_cache(&device, &queue, &cut, &mut cache, None).expect("cached 3");
     assert_eq!(builds(&cache), 2, "changing the cutaway must rebuild the scene");
 }
 
@@ -248,7 +248,7 @@ fn steady_state_frames_are_cheaper_than_the_build_frame() {
         let mut a = args.clone();
         a.yaw_deg += i as f32 * 3.0;
         let t = Instant::now();
-        let _ = render_frame_with_rt_cache(&device, &queue, &a, &mut cache).expect("frame");
+        let _ = render_frame_with_rt_cache(&device, &queue, &a, &mut cache, None).expect("frame");
         device.poll(wgpu::Maintain::Wait);
         times.push(t.elapsed().as_secs_f64());
     }
@@ -276,7 +276,7 @@ fn cache_invalidation_matrix() {
     };
     let base = demo_args(true);
     let mut cache: Option<engine::rt::RtSceneCache> = None;
-    let _ = render_frame_with_rt_cache(&device, &queue, &base, &mut cache).expect("base frame");
+    let _ = render_frame_with_rt_cache(&device, &queue, &base, &mut cache, None).expect("base frame");
     assert_eq!(builds(&cache), 1);
     let mut expected = 1usize;
 
@@ -286,7 +286,7 @@ fn cache_invalidation_matrix() {
                  mutated: CaptureArgs,
                  cache: &mut Option<engine::rt::RtSceneCache>,
                  expected: &mut usize| {
-        let got = render_frame_with_rt_cache(&device, &queue, &mutated, cache)
+        let got = render_frame_with_rt_cache(&device, &queue, &mutated, cache, None)
             .unwrap_or_else(|e| panic!("{name}: cached render failed: {e:?}"));
         *expected += 1;
         assert_eq!(
@@ -349,12 +349,12 @@ fn cached_frames_do_not_leak_sky_or_emitters() {
     let mut dressed = base.clone();
     dressed.sky = Some(engine::frame::SkyScene::fake_day(12.0, 4));
     dressed.transients = Some(engine::frame::TransientScene::fixture_burst(120));
-    let _ = render_frame_with_rt_cache(&device, &queue, &dressed, &mut cache).expect("dressed");
+    let _ = render_frame_with_rt_cache(&device, &queue, &dressed, &mut cache, None).expect("dressed");
 
     // Frame 2: neither — must equal the uncached plain frame,
     // bit for bit (a cached renderer that kept frame 1's sky
     // or emitter uniforms would glow here).
-    let plain = render_frame_with_rt_cache(&device, &queue, &base, &mut cache).expect("plain");
+    let plain = render_frame_with_rt_cache(&device, &queue, &base, &mut cache, None).expect("plain");
     let reference = render_frame(&device, &queue, &base).expect("uncached plain");
     assert_eq!(
         pixels(&device, &queue, &plain),
@@ -381,13 +381,13 @@ fn resize_and_sky_change_trace_without_rebuild() {
     let mut base = demo_args(true);
     base.sky = Some(engine::frame::SkyScene::fake_day(12.0, 4));
     let mut cache: Option<engine::rt::RtSceneCache> = None;
-    let noon = render_frame_with_rt_cache(&device, &queue, &base, &mut cache).expect("noon");
+    let noon = render_frame_with_rt_cache(&device, &queue, &base, &mut cache, None).expect("noon");
     assert_eq!(builds(&cache), 1);
 
     // Resize: new size, same build, pixels match uncached.
     let mut small = base.clone();
     small.size = (256, 144);
-    let resized = render_frame_with_rt_cache(&device, &queue, &small, &mut cache).expect("resize");
+    let resized = render_frame_with_rt_cache(&device, &queue, &small, &mut cache, None).expect("resize");
     assert_eq!(resized.size, (256, 144));
     assert_eq!(builds(&cache), 1, "a resize must not rebuild the scene");
     let reference = render_frame(&device, &queue, &small).expect("uncached resize");
@@ -402,7 +402,7 @@ fn resize_and_sky_change_trace_without_rebuild() {
     let mut night = base.clone();
     night.sky = Some(engine::frame::SkyScene::fake_day(0.0, 4));
     let night_frame =
-        render_frame_with_rt_cache(&device, &queue, &night, &mut cache).expect("night");
+        render_frame_with_rt_cache(&device, &queue, &night, &mut cache, None).expect("night");
     assert_eq!(builds(&cache), 1, "a sky change must not rebuild the scene");
     assert_ne!(
         pixels(&device, &queue, &night_frame),
