@@ -413,6 +413,15 @@ fn headless_main(args: &[String]) -> ExitCode {
     if let Some(o) = value_after(args, "--out") {
         cap.out = o.into();
     }
+    if let Some(m) = value_after(args, "--blitz-menu") {
+        // Slice 1B retry: render a Blitz menu over the frame
+        // (only "options" exists so far — the slice-1 screen).
+        if m != "options" {
+            eprintln!("headless-capture: --blitz-menu must be options (got '{m}')");
+            return ExitCode::from(2);
+        }
+        cap.blitz_menu = Some(m);
+    }
     let ui_size = cap.size;
     if let Err(e) = apply_scene_flags(&mut cap, args, ui_size) {
         eprintln!("headless-capture: {e}");
@@ -483,6 +492,18 @@ struct WindowConfig {
 struct GpuState {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
+    /// Slice 1B retry: the Instance/Adapter are retained (not
+    /// dropped after `request_device` as before) so a
+    /// `wgpu_context::DeviceHandle` — which needs all four of
+    /// instance/adapter/device/queue — can be built for the Blitz
+    /// menu renderer on the engine's own device. Additive only:
+    /// nothing else reads them yet; the live-loop wiring that
+    /// will read them is blocked on the MenuView wire payload
+    /// (see docs/blitz-slice-1b-go-no-go.md §9).
+    #[allow(dead_code)]
+    instance: wgpu::Instance,
+    #[allow(dead_code)]
+    adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
@@ -1415,6 +1436,8 @@ impl ApplicationHandler for App {
         self.gpu = Some(GpuState {
             window,
             surface,
+            instance,
+            adapter,
             device,
             queue,
             config,

@@ -127,6 +127,20 @@ pub struct CaptureArgs {
     /// Phase 2h.4: prepared UI frame composited last, over the
     /// post-processed world. `None` = no UI pass.
     pub ui: Option<crate::frame::UiPrepared>,
+    /// Slice 1B retry: a Blitz-rendered menu texture composited
+    /// last, over the post-processed world (and over the grid UI,
+    /// if one is also seated — they are mutually exclusive in
+    /// practice: a Modern menu renders Blitz, a Classic menu the
+    /// grid). `None` = no Blitz pass, byte-for-byte the pre-1B
+    /// frame. The texture must be in the ui-share `FORMAT`.
+    pub blitz_ui: Option<crate::frame::BlitzUiFrame>,
+    /// Slice 1B retry: request a Blitz menu render for this
+    /// capture (`--blitz-menu options`): `run_capture` builds the
+    /// named menu's document from a live sim world, renders it
+    /// on the capture device, and seats it as `blitz_ui` before
+    /// composing. `None` = no Blitz menu. Only `"options"` is
+    /// supported; anything else is a CLI error in `main.rs`.
+    pub blitz_menu: Option<String>,
     /// Look-cursor marker (2026-11-30): the tile the sim's
     /// look-around cursor sits on, drawn as a translucent
     /// highlight box + edge outline between billboards and
@@ -188,6 +202,8 @@ impl Default for CaptureArgs {
             emitters: None,
             billboards: None,
             ui: None,
+            blitz_ui: None,
+            blitz_menu: None,
             look_cursor: None,
             vehicles: None,
             transients: None,
@@ -303,6 +319,26 @@ async fn run_capture_async(args: &CaptureArgs) -> Result<CaptureOutcome, Capture
         )
         .await
         .map_err(|e| CaptureError::Device(e.to_string()))?;
+
+    // Slice 1B retry (`--blitz-menu options`): build the named
+    // menu's document from a live sim world, render it on the
+    // capture device, and seat the texture for the UI stage. The
+    // render happens here — after device creation, before the
+    // frame composes — so the capture is the real composition.
+    let mut args = args.clone();
+    if let Some(name) = args.blitz_menu.clone() {
+        let frame = crate::blitz_menu::render_menu_frame(
+            &instance,
+            &adapter,
+            &device,
+            &queue,
+            &name,
+            args.size,
+        )
+        .map_err(CaptureError::Device)?;
+        args.blitz_ui = Some(frame);
+    }
+    let args = &args;
 
     let frame = crate::frame::render_frame(&device, &queue, args)?;
     let (img, distinct) = crate::frame::readback_rgba(&device, &queue, &frame.texture, frame.size)?;

@@ -423,12 +423,23 @@ impl UiPass {
     /// inside the scaling viewport for `out_size`. No-op before the
     /// first upload.
     pub fn draw(&self, device: &wgpu::Device, queue: &wgpu::Queue, out_view: &wgpu::TextureView, out_size: (u32, u32), mode: ScalingMode) {
-        use wgpu::util::DeviceExt;
         let Some(tex) = &self.texture else { return };
-        let (ui_w, ui_h) = self.tex_size;
+        let view = tex.create_view(&Default::default());
+        self.draw_view(device, queue, &view, self.tex_size, out_view, out_size, mode);
+    }
+
+    /// Draw a caller-supplied texture over `out_view` through the
+    /// SAME pipeline, shader, blend state and viewport math as
+    /// `draw` — the texture source is the only difference. Slice 1B
+    /// retry: the Blitz offscreen texture is composited this way; a
+    /// separate quad pass was not needed. The view must be of a
+    /// texture in the ui-share `FORMAT` (the Blitz renderer renders
+    /// into exactly that format).
+    pub fn draw_view(&self, device: &wgpu::Device, queue: &wgpu::Queue, view: &wgpu::TextureView, tex_size: (u32, u32), out_view: &wgpu::TextureView, out_size: (u32, u32), mode: ScalingMode) {
+        use wgpu::util::DeviceExt;
+        let (ui_w, ui_h) = tex_size;
         let vp = compute_viewport(Size2 { w: out_size.0, h: out_size.1 }, Size2 { w: ui_w, h: ui_h }, mode);
         if vp.w <= 0.0 || vp.h <= 0.0 { return; }
-        let view = tex.create_view(&Default::default());
         let uniforms = Uniforms { src_size: [ui_w as f32, ui_h as f32], origin: [vp.x, vp.y], scale: [vp.scale_x, vp.scale_y], _pad: [0.0; 2] };
         let ubuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("ui-resident-uniforms"), contents: bytemuck::bytes_of(&uniforms), usage: wgpu::BufferUsages::UNIFORM,
@@ -437,7 +448,7 @@ impl UiPass {
             label: Some("ui-resident-bg"), layout: &self.layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: ubuf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(view) },
             ],
         });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ui-resident-encoder") });

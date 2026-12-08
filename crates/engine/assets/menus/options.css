@@ -1,12 +1,12 @@
 /* Slice 1B — Options screen stylesheet (Blitz, real CSS, no inline styles).
-   Loaded by crates/engine/tests/blitz_options_doc.rs via include_str!.
+   Loaded by crates/engine/src/blitz_menu.rs via include_str!.
    Palette mirrors the grid menu: dark background, accent title, green
    selection mark, dim descriptions. Layout is flexbox column; the menu
-   is a panel, not fullscreen text — the 3D world stays visible around it
-   once the texture is composited (step 3, blocked on wgpu 30; see
-   docs/blitz-slice-1b-go-no-go.md). */
+   is a PANEL, not fullscreen text — the body is transparent so the 3D
+   world stays visible around it once the texture is composited (step 3,
+   retry: UiPass::draw_view over the composed frame). */
 body {
-  background: #121218;
+  background: transparent;
   color: #d2d2c8;
   font-family: monospace;
   font-size: 15px;
@@ -18,6 +18,10 @@ main#options {
   flex-direction: column;
   padding: 16px 24px;
   gap: 4px;
+  background: #121218;
+  max-width: 640px;
+  margin: 16px;
+  border-radius: 8px;
 }
 
 h1 {

@@ -8,47 +8,49 @@
 //! grid byte-identical — while the grid-path T-MNU keeps passing as the
 //! fallback's proof (see `menu_equivalence_gate.rs`, untouched here).
 //!
-//! Status: the document half is proven here. The render half (Vello onto
-//! the engine's wgpu device, composite after the 3D pass) is NO-GO on
-//! this branch — current Blitz needs wgpu 30, the engine is on wgpu 24
-//! (see `docs/blitz-slice-1b-go-no-go.md`). A failed go/no-go now means
-//! slice 1 is BLOCKED and needs Joey's decision, not "fall back and move
-//! on". Nothing here works around that: no second device, no wgpu change,
-//! no `blitz-paint`/`anyrender` in the graph.
+//! Status: RETRY on wgpu 30 (see `docs/blitz-slice-1b-go-no-go.md` §8).
+//! The document half is proven here; the render half now lands too —
+//! `blitz-paint` + `anyrender_vello_gpu` render the document onto the
+//! engine's own wgpu device (`engine::blitz_menu::BlitzMenuRenderer`)
+//! and the texture composites after the 3D pass through the ui-share
+//! `UiPass::draw_view`. No second device, no wgpu change.
 //!
-//! What this file proves, headlessly and without wgpu:
+//! What this file proves, headlessly:
 //! - Step 1: a `blitz-dom` document builds from LIVE sim Options state
-//!   (`options_html(&Ui)` mirrors `Ui::render_options`; stylesheet is
-//!   the real asset `crates/engine/assets/menus/options.css`). No
-//!   Dioxus, no webview, no window.
+//!   (`engine::blitz_menu::options_html` mirrors `Ui::render_options`;
+//!   stylesheet is the real asset `crates/engine/assets/menus/options.css`).
+//!   No Dioxus, no webview, no window.
 //! - Layout + hover + hit-test via `blitz-test-harness`: `pump()` runs
 //!   style resolution and layout; `layout_rect` gives real boxes;
 //!   `move_mouse_to` moves `hovered()`; `hit(x, y)` resolves a click
 //!   point to the element.
-//! - Input forwarding (prototype of the engine-side layer that will
-//!   live in `client.rs` on the wgpu-30 retry): a Blitz click hit-tests
-//!   the document, resolves to an Options row, and the sim receives the
-//!   SAME `InputKind::MouseButton` input the grid menu's click on that
-//!   row would have sent (`apply_options_click`, same rules path, same
-//!   zero turn cost). Keyboard events fall through to the sim unchanged
-//!   — the Options document has no text inputs to consume them.
+//! - Input forwarding: a Blitz click hit-tests the document, resolves
+//!   to an Options row, and the sim receives the SAME
+//!   `InputKind::MouseButton` input the grid menu's click on that row
+//!   would have sent (`apply_options_click`, same rules path, same zero
+//!   turn cost). Keyboard events fall through to the sim unchanged —
+//!   the Options document has no text inputs to consume them. The
+//!   production forwarding in `engine::blitz_menu` is exercised
+//!   directly in `blitz_options_lib_click_forwarding`.
+//! - Step 2/3 (retry): `blitz_options_renders_to_texture` renders the
+//!   document on a lavapipe device and reads back real pixels — panel
+//!   background, text colors, transparent surround (the 3D world shows
+//!   through where the panel is not).
 
 use std::path::PathBuf;
 
-use blitz_dom::DocumentConfig;
 use blitz_html::HtmlDocument;
 use blitz_test_harness::{mouse_pointer_event, Harness};
 use blitz_traits::events::UiEvent;
 use blitz_traits::node_id::NodeId;
+use engine::blitz_menu;
 use keyboard_types::{Key, NamedKey};
 use proto::{InputKind, InputT};
-use sim::ui::{MenuId, MenuStyle, Ui};
+use sim::ui::{MenuId, MenuStyle};
 use sim::{DefRegistry, Scene, World};
 
 const KEY_ENTER: i32 = 0x1002;
 const KEY_ESCAPE: i32 = 0x1001;
-
-const OPTIONS_CSS: &str = include_str!("../assets/menus/options.css");
 
 fn key_input(c: char) -> InputT {
     let mut input = InputT::default();
@@ -72,68 +74,6 @@ fn esc_input() -> InputT {
     input.key_code = KEY_ESCAPE;
     input.pressed = true;
     input
-}
-
-fn mouse_input(x: i32, y: i32) -> InputT {
-    let mut input = InputT::default();
-    input.kind = InputKind::MouseButton;
-    input.mouse_x = x;
-    input.mouse_y = y;
-    input.pressed = true;
-    input
-}
-
-/// Build the Options document's HTML from the live `Ui` state.
-/// Same model as `render_options`: two radios, three override rows,
-/// cursor index 0..5 (0 = Modern radio, 1 = Classic radio,
-/// 2..4 = Inventory / Crafting / Character overrides).
-fn options_html(ui: &Ui) -> String {
-    let global = ui.menu_style();
-    let mark = |style: MenuStyle| if global == style { "(*)" } else { "( )" };
-    let sel = |row: usize| if ui.cursor() == row { " selected" } else { "" };
-    let overrides: Vec<String> = MenuId::ALL
-        .iter()
-        .enumerate()
-        .map(|(i, menu)| {
-            let line = match ui.menu_override(*menu) {
-                Some(style) => format!("{}: {}", menu.name(), style.name()),
-                None => format!("{}: Default ({})", menu.name(), global.name()),
-            };
-            format!(
-                r#"<div class="override-row{}" id="ov-{}">{}</div>"#,
-                sel(i + 2),
-                menu.name().to_ascii_lowercase(),
-                line
-            )
-        })
-        .collect();
-    format!(
-        r#"<!DOCTYPE html>
-<html><head><style>{OPTIONS_CSS}</style></head>
-<body><main id="options">
-  <h1>Options / Interface</h1>
-  <section id="menu-style"><h2>Menu style</h2>
-    <div class="radio{}" id="modern-radio">{} Modern - search, tabs, preview, command palette</div>
-    <p class="desc">Same actions as Classic. Nothing removed.</p>
-    <div class="radio{}" id="classic-radio">{} Classic - menus exactly as in CDDA 0.I-1</div>
-    <p class="desc">Parity layout, hotkeys and footers unchanged.</p>
-    <p class="note">Applies immediately. No restart.</p>
-  </section>
-  <section id="overrides"><h2>Per-menu override:</h2>
-{}
-  </section>
-  <footer>j/k move   Enter: select   t: Settings   Esc: back</footer>
-</main></body></html>"#,
-        sel(0),
-        mark(MenuStyle::Modern),
-        sel(1),
-        mark(MenuStyle::Classic),
-        overrides.join("\n"),
-    )
-}
-
-fn build_options_document(ui: &Ui) -> HtmlDocument {
-    HtmlDocument::from_html(&options_html(ui), DocumentConfig::default())
 }
 
 fn defs_path() -> PathBuf {
@@ -216,7 +156,7 @@ fn assert_options_rows(doc: &HtmlDocument, global: MenuStyle) {
 fn blitz_options_document_from_live_state() {
     let (world, _reg) = open_options();
     assert_eq!(world.ui.menu_style(), MenuStyle::Classic);
-    let doc = build_options_document(&world.ui);
+    let doc = blitz_menu::build_options_document(&world.ui, 800, 600);
     assert_options_rows(&doc, MenuStyle::Classic);
     // The Classic radio is marked selected; the Modern one is not.
     let html = doc
@@ -246,7 +186,7 @@ fn blitz_options_document_tracks_style_flip() {
         "Enter on the Modern radio flips the style in the sim"
     );
     // Rebuilding the document from the flipped state tracks the flip.
-    let doc = build_options_document(&world.ui);
+    let doc = blitz_menu::build_options_document(&world.ui, 800, 600);
     assert_options_rows(&doc, MenuStyle::Modern);
     let html = doc
         .get_node(doc.query_selector("#options").unwrap().unwrap())
@@ -277,26 +217,13 @@ fn blitz_options_document_tracks_style_flip() {
 // to consume them. Blitz is a renderer, not a second rules engine.
 // ---------------------------------------------------------------------
 
-/// Document selectors for the five selectable Options rows, in cursor
-/// order (0 = Modern radio, 1 = Classic radio, 2..4 = overrides).
-const OPTIONS_ROW_SELECTORS: [&str; 5] = [
-    "#modern-radio",
-    "#classic-radio",
-    "#ov-inventory",
-    "#ov-crafting",
-    "#ov-character",
-];
-
-/// The grid rows those five rows live on — must match
-/// `Ui::OPTIONS_SELECT_ROWS` ([5, 8, 14, 15, 16]). The forwarding layer
-/// translates a document hit into the grid click for that row.
-const OPTIONS_GRID_ROWS: [usize; 5] = [5, 8, 14, 15, 16];
-
 /// Map a hit node to the Options row it belongs to. A hit can land on a
-/// text node inside the row, so walk up to the row element.
+/// text node inside the row, so walk up to the row element. Row
+/// selectors come from the production module, so the test and the
+/// live loop can never disagree about which element is which row.
 fn blitz_hit_row(harness: &Harness, mut node: NodeId) -> Option<usize> {
     for _ in 0..4 {
-        for (i, sel) in OPTIONS_ROW_SELECTORS.iter().enumerate() {
+        for (i, sel) in blitz_menu::OPTIONS_ROW_SELECTORS.iter().enumerate() {
             if harness.query(sel) == Some(node) {
                 return Some(i);
             }
@@ -333,11 +260,10 @@ fn forward_blitz_click(
     );
     let hit = harness.hit(x, y)?;
     let row = blitz_hit_row(harness, hit.node_id)?;
-    let layout = world.ui.layout();
-    let px = 5 * layout.cell_w as i32;
-    let py = OPTIONS_GRID_ROWS[row] as i32 * layout.cell_h as i32
-        + layout.cell_h as i32 / 2;
-    world.apply_input(reg, &mouse_input(px, py));
+    // Same grid click the production forwarding sends (same row ->
+    // same MouseButton input -> same rules path).
+    let input = blitz_menu::grid_click_input(world, row);
+    world.apply_input(reg, &input);
     Some(row)
 }
 
@@ -370,7 +296,7 @@ fn forward_blitz_key(
 fn blitz_options_hover_click_drive_sim() {
     let (mut world, reg) = open_options();
     assert_eq!(world.ui.menu_style(), MenuStyle::Classic);
-    let mut harness = Harness::from_html(&options_html(&world.ui));
+    let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
 
     // (a) Layout is real: boxes exist, stacked in document order.
     let modern = harness.layout_rect("#modern-radio");
@@ -418,13 +344,13 @@ fn blitz_options_hover_click_drive_sim() {
         "Blitz click flips the style in the sim (same world effect as Enter)"
     );
     assert_eq!(world.ui.cursor(), 0, "cursor row kept across the toggle");
-    let doc = build_options_document(&world.ui);
+    let doc = blitz_menu::build_options_document(&world.ui, 800, 600);
     assert_options_rows(&doc, MenuStyle::Modern);
 
     // (d) Override cycle via clicks. The grid click rule: a click on a
     // different row only moves the cursor; a second click on the same
     // row activates it — the forwarding inherits this exactly.
-    let mut harness = Harness::from_html(&options_html(&world.ui));
+    let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
     let (ix, iy) = harness.center_of("#ov-inventory");
     let row = forward_blitz_click(&mut world, &reg, &mut harness, ix, iy);
     assert_eq!(row, Some(2), "click hit the Inventory override row");
@@ -467,7 +393,7 @@ fn blitz_options_hover_click_drive_sim() {
         MenuStyle::Modern,
         "override wins over the global"
     );
-    let doc = build_options_document(&world.ui);
+    let doc = blitz_menu::build_options_document(&world.ui, 800, 600);
     let html = doc
         .get_node(doc.query_selector("#options").unwrap().unwrap())
         .unwrap()
@@ -477,7 +403,7 @@ fn blitz_options_hover_click_drive_sim() {
         "document shows the winning override, not the global: {html}"
     );
     // Finish the cycle: Modern -> Classic -> Default.
-    let mut harness = Harness::from_html(&options_html(&world.ui));
+    let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
     let (ix, iy) = harness.center_of("#ov-inventory");
     assert_eq!(
         forward_blitz_click(&mut world, &reg, &mut harness, ix, iy),
@@ -514,7 +440,7 @@ fn blitz_options_hover_click_drive_sim() {
 
     // (e) Keyboard through the document: 'j' moves the cursor, Esc
     // backs out to the MainMenu Settings tab.
-    let mut harness = Harness::from_html(&options_html(&world.ui));
+    let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
     let before = world.ui.cursor();
     assert!(
         forward_blitz_key(&mut world, &reg, &mut harness, Key::Character("j".into())),
@@ -547,7 +473,7 @@ fn blitz_options_hover_click_drive_sim() {
     world.apply_input(&reg, &enter_input());
     assert_eq!(world.ui_state(), sim::ui::UiState::Options);
     assert_eq!(world.ui.menu_style(), MenuStyle::Classic);
-    let doc = build_options_document(&world.ui);
+    let doc = blitz_menu::build_options_document(&world.ui, 800, 600);
     assert_options_rows(&doc, MenuStyle::Classic);
 }
 
@@ -559,7 +485,7 @@ fn blitz_options_hover_click_drive_sim() {
 #[test]
 fn blitz_options_classic_untouched_by_blitz_roundtrip() {
     let (mut world, reg) = open_options();
-    let mut harness = Harness::from_html(&options_html(&world.ui));
+    let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
     let (mx, my) = harness.center_of("#modern-radio");
     assert_eq!(
         forward_blitz_click(&mut world, &reg, &mut harness, mx, my),
@@ -595,5 +521,145 @@ fn blitz_options_classic_untouched_by_blitz_roundtrip() {
         rows_after,
         fresh2.ui_grid().row_strings(),
         "grid is a pure function of sim state, not of Blitz"
+    );
+}
+
+/// The PRODUCTION forwarding (`engine::blitz_menu`) driven directly
+/// on a real document — no harness: row centers come from the
+/// harness layout (same HTML, same 800x600 viewport, so the boxes
+/// match), then the lib's own hit/forward path flips the sim.
+/// This is the code the live loop will call; the harness test above
+/// proves the same behaviour through the DOM event pipeline.
+#[test]
+fn blitz_options_lib_click_forwarding() {
+    let (mut world, reg) = open_options();
+    assert_eq!(world.ui.menu_style(), MenuStyle::Classic);
+    let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
+    let (mx, my) = harness.center_of("#modern-radio");
+    let (ix, iy) = harness.center_of("#ov-inventory");
+    drop(harness);
+
+    let mut doc = blitz_menu::build_options_document(&world.ui, 800, 600);
+    // Hover: the lib's hit path resolves the Crafting row and the
+    // document's hover state follows.
+    let craft = {
+        let mut harness2 = Harness::from_html(&blitz_menu::options_html(&world.ui));
+        let c = harness2.center_of("#ov-crafting");
+        drop(harness2);
+        c
+    };
+    let hovered = blitz_menu::row_at_point(&mut doc, craft.0, craft.1);
+    assert_eq!(hovered, Some(3), "hover over Crafting resolves row 3");
+    let hover_node = doc.get_hover_node_id();
+    assert_eq!(
+        hover_node,
+        doc.query_selector("#ov-crafting").unwrap(),
+        "document hover node is the Crafting row"
+    );
+
+    // Click the Modern radio through the production path.
+    let row = blitz_menu::forward_blitz_click(&mut world, &reg, &mut doc, mx, my);
+    assert_eq!(row, Some(0), "lib click hits the Modern radio row");
+    assert_eq!(
+        world.ui.menu_style(),
+        MenuStyle::Modern,
+        "lib click flips the style in the sim"
+    );
+    // Cursor row kept across the toggle (row 0 both before and after).
+    assert_eq!(world.ui.cursor(), 0, "cursor row kept across the toggle");
+
+    // Click the Inventory override row: the FIRST click only moves
+    // the cursor there (grid click semantics — same as the harness
+    // test), the SECOND click cycles Default -> Modern.
+    let row = blitz_menu::forward_blitz_click(&mut world, &reg, &mut doc, ix, iy);
+    assert_eq!(row, Some(2), "lib click hits the Inventory override row");
+    assert_eq!(world.ui.cursor(), 2, "first click moves the cursor to the row");
+    assert_eq!(
+        world.ui.menu_override(MenuId::Inventory),
+        None,
+        "first click does not cycle the override"
+    );
+    let row = blitz_menu::forward_blitz_click(&mut world, &reg, &mut doc, ix, iy);
+    assert_eq!(row, Some(2), "second click still hits the Inventory override row");
+    assert_eq!(
+        world.ui.menu_override(MenuId::Inventory),
+        Some(MenuStyle::Modern),
+        "override cycles Default -> Modern"
+    );
+}
+
+/// Step 2/3 (retry): render the Options document on a real wgpu
+/// device (lavapipe here) and read back pixels. The assertions are
+/// about the rendered texture, not about a texture existing:
+/// the panel background (#121218) is present, text colors are
+/// present, and a large fraction of the texture is transparent —
+/// the 3D world shows through where the panel is not. Failing-first:
+/// before the retry's renderer existed this test could not run at
+/// all (no `BlitzMenuRenderer` to construct).
+#[test]
+fn blitz_options_renders_to_texture() {
+    let (world, _reg) = open_options();
+    let (w, h) = (800u32, 600u32);
+    let mut doc = blitz_menu::build_options_document(&world.ui, w, h);
+
+    let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    instance_desc.backends = wgpu::Backends::all();
+    let instance = wgpu::Instance::new(instance_desc);
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::default(),
+        compatible_surface: None,
+        force_fallback_adapter: false,
+        ..Default::default()
+    }))
+    .expect("lavapipe adapter");
+    let features = adapter.features()
+        & (wgpu::Features::CLEAR_TEXTURE | wgpu::Features::PIPELINE_CACHE);
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("blitz-render-test-device"),
+            required_features: features,
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        },
+    ))
+    .expect("device");
+    let mut renderer = blitz_menu::BlitzMenuRenderer::new(&instance, &adapter, &device, &queue, w, h)
+        .expect("BlitzMenuRenderer on the test device");
+    renderer.render(&mut doc).expect("render Options document");
+    let (img, distinct) =
+        engine::frame::readback_rgba(&device, &queue, renderer.texture(), (w, h))
+            .expect("readback of the rendered Blitz texture");
+    assert!(
+        distinct > 50,
+        "rendered texture carries real content, got {distinct} distinct colors"
+    );
+    let mut panel = 0usize;
+    let mut text = 0usize;
+    let mut transparent = 0usize;
+    for px in img.pixels() {
+        let [r, g, b, a] = px.0;
+        if a == 0 {
+            transparent += 1;
+        } else if (r, g, b) == (0x12, 0x12, 0x18) {
+            panel += 1;
+        } else if (r, g, b) == (0xd2, 0xd2, 0xc8)
+            || (r, g, b) == (0x5a, 0xb4, 0xff)
+            || (r, g, b) == (0x78, 0xdc, 0x8c)
+            || (r, g, b) == (0x96, 0x96, 0x8e)
+        {
+            text += 1;
+        }
+    }
+    let total = (w * h) as usize;
+    assert!(
+        panel > total / 20,
+        "panel background present: {panel}/{total} px"
+    );
+    assert!(text > 100, "text-colored pixels present: {text}");
+    assert!(
+        transparent > total / 3,
+        "transparent surround (world shows through): {transparent}/{total} px"
     );
 }

@@ -1210,6 +1210,21 @@ pub struct UiPrepared {
     pub look_cursor: Option<[i32; 3]>,
 }
 
+/// A Blitz-rendered menu texture, seated in `CaptureArgs::blitz_ui`
+/// for the UI stage (slice 1B retry). The texture is rendered by
+/// `BlitzMenuRenderer` on the frame's own device; `size` is its
+/// pixel size (the document viewport it was laid out for). `view`
+/// is the texture's sRGB view — the compositor samples it, so the
+/// stored sRGB bytes decode exactly as the grid UI's do (the
+/// texture itself is linear: Vello writes sRGB-encoded values,
+/// see `blitz_menu::BLITZ_TEXTURE_FORMAT`).
+#[derive(Debug, Clone)]
+pub struct BlitzUiFrame {
+    pub texture: wgpu::Texture,
+    pub view: wgpu::TextureView,
+    pub size: (u32, u32),
+}
+
 /// Build the stub UI store the gates and the windowed demo run
 /// against: an in-memory `UiShmStore` holding one synthetic
 /// gameplay frame (sidebar + message log, terrain rect unpainted
@@ -2277,7 +2292,11 @@ fn composite_overlays(
     }
 
     // -- UI (last pass, over the post-processed world) -----------
-    if let Some(ui) = &args.ui {
+    // Slice 1B retry: a Blitz menu texture, when seated, draws
+    // after the grid UI through the same UiPass pipeline
+    // (draw_view) — over it, so it wins if both are ever seated.
+    // With neither seated this block is a no-op, byte-for-byte.
+    if args.ui.is_some() || args.blitz_ui.is_some() {
         // Drain the world passes' queued work first: gate 4.12
         // budgets the UI *stage* (upload + composite), and timing
         // a poll over an undrained queue would charge the whole
@@ -2289,15 +2308,29 @@ fn composite_overlays(
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
         let t0 = Instant::now();
         let mut pass = ui_share::UiPass::new(device, CAPTURE_FORMAT);
-        pass.upload(device, queue, &ui.tight, ui.size, None);
-        let view = current.create_view(&Default::default());
-        pass.draw(
-            device,
-            queue,
-            &view,
-            size,
-            ui_share::ScalingMode::StretchNearest,
-        );
+        if let Some(ui) = &args.ui {
+            pass.upload(device, queue, &ui.tight, ui.size, None);
+            let view = current.create_view(&Default::default());
+            pass.draw(
+                device,
+                queue,
+                &view,
+                size,
+                ui_share::ScalingMode::StretchNearest,
+            );
+        }
+        if let Some(blitz) = &args.blitz_ui {
+            let view = current.create_view(&Default::default());
+            pass.draw_view(
+                device,
+                queue,
+                &blitz.view,
+                blitz.size,
+                &view,
+                size,
+                ui_share::ScalingMode::StretchNearest,
+            );
+        }
         // The in-loop cost includes the GPU finishing the
         // composite (what a presented frame would wait on).
         let _ = device.poll(wgpu::PollType::wait_indefinitely());

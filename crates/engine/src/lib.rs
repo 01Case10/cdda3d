@@ -7,6 +7,7 @@
 //! capture path shares `render::Renderer` with the windowed path.
 
 pub mod blend;
+pub mod blitz_menu;
 pub mod camera;
 pub mod capture;
 pub mod client;
