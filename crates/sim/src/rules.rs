@@ -335,6 +335,10 @@
 //!   publishes exactly one UiFrame; the world does NOT change
 //!   and no turn is consumed. Movement keys move the list /
 //!   look cursor — never the player (gate T2).
+//!   The execution intercepts are the exceptions (selector
+//!   confirm, verb/action confirm, targeting, wait, and —
+//!   slice 3 — Enter in Crafting, which crafts): those run
+//!   world rules and flush a turn.
 //! - In `MapInput` mode, the UI-open bindings (`i` Inventory,
 //!   `&` Crafting, `;` LookAround) are not turns either: they
 //!   publish one UiFrame and nothing else. Lane M1 adds the
@@ -863,6 +867,16 @@ impl World {
                 {
                     return self.confirm_action_menu(reg, key_code);
                 }
+            }
+            // - Enter in Crafting crafts the selected recipe
+            //   (slice 3: Joey reversed D2=A display-only).
+            //   While filter entry is open Enter commits the
+            //   filter instead (the state machine's arm).
+            if key_code == ui_share::input::KEY_ENTER
+                && self.ui.state() == UiState::Crafting
+                && !self.ui.craft_editing()
+            {
+                return self.confirm_craft(reg);
             }
             // - Enter in Targeting confirms the throw/shot.
             if key_code == ui_share::input::KEY_ENTER
@@ -1892,6 +1906,123 @@ impl World {
         } else {
             self.ui_flush(reg)
         }
+    }
+
+    /// Craft the selected recipe (slice 3 — Joey reversed
+    /// parity D2=A display-only, 2026-12-08: "it should
+    /// show the crafting button. We should add that to the
+    /// sim"). The ONE execution path: Classic Enter and
+    /// the Modern Craft button (which sends Enter) both
+    /// land here — same checks, same consumption, same
+    /// turn cost, same message.
+    ///
+    /// Bounded faithful scope, named decisions:
+    /// - Requirements are `ui::craft_requirements`, the
+    ///   same evaluation the verdict / detail pane / button
+    ///   read: components allocated cumulatively from
+    ///   carried + ground piles within the crafting radius
+    ///   (CDDA's crafting inventory; consumption takes
+    ///   carried units first, then nearby ground units —
+    ///   wielded/worn designations prune if their stack
+    ///   empties, as every carried mutation does), tools
+    ///   present, qualities at level, light enough unless
+    ///   BLIND_EASY.
+    /// - Tools are not consumed and charges are not spent
+    ///   (no charge model — the P4 simplification).
+    /// - Skill/difficulty are not checked and there is no
+    ///   failure roll (no player skill model — named gap,
+    ///   shown in the pane).
+    /// - Time: the recipe's `time_seconds` is the turn
+    ///   span (1 turn = 1 second; the reading/wait
+    ///   `set_turn_seconds` mechanism, so fields and
+    ///   creatures tick per elapsed second). No
+    ///   interruptible activity, no batch. Times clamp to
+    ///   a day like reading/wait (the corpus max is ~56
+    ///   days; an activity system is the follow-up), and
+    ///   a timeless recipe takes the 1-second minimum.
+    /// - Result: one unit into carried (the corpus has no
+    ///   result-count/charges/byproduct fields — named
+    ///   data gap), regardless of capacity (the sim
+    ///   enforces no carry cap anywhere; overweight only
+    ///   slows the player).
+    /// - Refusal: nothing consumed, no turn, message
+    ///   naming everything missing. The menu stays open
+    ///   either way (CDDA returns to the crafting screen
+    ///   after a craft; batch/repeat is one more Enter).
+    fn confirm_craft(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let view = self.ui_view(reg);
+        let Some(recipe) = self.ui.craft_selected_recipe(&view) else {
+            return Vec::new();
+        };
+        let req = crate::ui::craft_requirements(&recipe, &view);
+        if !req.can_craft {
+            self.log(format!(
+                "You cannot craft the {}: missing {}.",
+                recipe.result_name,
+                req.missing.join(", ")
+            ));
+            return self.ui_flush(reg);
+        }
+        // Consume the allocated components: re-derive the
+        // allocation (first covered alternative per group,
+        // cumulative) and take carried units first, then
+        // ground units within the crafting radius.
+        let mut working = view.craft_have.clone();
+        let player = self.player_pos();
+        for group in &recipe.components {
+            let chosen = group
+                .iter()
+                .find(|(id, _, n)| {
+                    working.get(id).copied().unwrap_or(0) as i64 >= (*n).max(1)
+                })
+                .cloned();
+            let Some((sid, _, n)) = chosen else {
+                // Requirements said craftable; allocation
+                // cannot disagree (same evaluation).
+                continue;
+            };
+            let need = n.max(1);
+            if let Some(entry) = working.get_mut(&sid) {
+                *entry = entry.saturating_sub(need as u32);
+            }
+            let item_id = reg.id_of(Kind::Item, &sid);
+            let mut remaining = need;
+            while remaining > 0 && self.carried_remove_one(item_id) {
+                remaining -= 1;
+            }
+            if remaining > 0 {
+                if let Some(p) = player {
+                    for dx in -6..=6 {
+                        for dy in -6..=6 {
+                            if remaining <= 0 {
+                                break;
+                            }
+                            let pos = [p[0] + dx, p[1] + dy, p[2]];
+                            let taken = self.remove_tile_item(
+                                pos,
+                                item_id,
+                                remaining.min(u16::MAX as i64) as u16,
+                            );
+                            remaining -= taken as i64;
+                        }
+                    }
+                }
+            }
+        }
+        self.prune_designations();
+        let result_id = reg.id_of(Kind::Item, &recipe.result);
+        if result_id != 0 {
+            self.carried_add(result_id);
+        }
+        self.log(format!("You craft the {}.", recipe.result_name));
+        let secs = recipe.time_seconds.unwrap_or(1).clamp(1, 86_400);
+        self.set_turn_seconds(secs as i32);
+        // The list must rebuild against the new inventory
+        // (have-counts, craftable tier) on the next publish.
+        self.ui.invalidate_craft_cache();
+        let mut msgs = self.flush_turn(reg);
+        msgs.extend(self.ui_flush(reg));
+        msgs
     }
 
     /// Confirm the wait/sleep picker (Lane M2): the chosen

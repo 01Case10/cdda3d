@@ -390,8 +390,21 @@ hash. Add a state machine on top:
   skipping empty ones, PgUp/PgDn scroll at CDDA's rate,
   `f`/`/` opens the live text filter, `r` resets it, `*`
   toggles a session favourite (UI-side set, no persistence).
-  Enter is a deliberate no-op: display parity only, crafting
-  execution stays the §3.2 non-goal. Not carried: skill levels
+  Enter executes the recipe (menu slice 3, 2026-12-08 — Joey
+  reversed D2=A: "it should show the crafting button. We
+  should add that to the sim"; the §3.2 non-goal is retired).
+  Execution is one rules path (`confirm_craft`) for Classic
+  Enter and the Modern Craft button: requirements are the
+  pane's own evaluation (components allocated cumulatively,
+  first covered alternative per group, consumed carried-first
+  then from ground piles in the crafting radius; tools
+  present, qualities at level, light enough unless
+  BLIND_EASY); the result is one unit into carried (the
+  corpus has no result-count/charges/byproduct fields); the
+  turn spans the recipe's `time_seconds` (1 turn = 1 second,
+  clamped to a day like reading/wait; no interruptible
+  activity, no batch); refusal consumes nothing, costs no
+  turn, and names everything missing. Not carried: skill levels
   and failure chances (no skill model), NEW!/learned marking
   (no learned state — the full corpus shows), batch mode,
   Describe/Related/Choose-crafter popups. The static corpus

@@ -1,0 +1,321 @@
+/* Slice 3 — Modern Crafting stylesheet (Blitz, real CSS).
+   Mockup 02 look, corrected by Joey 2026-12-08: the Craft
+   button is real and executes. Two panels over the live
+   3D world — list left (search + match count, CDDA
+   category tabs, subcategory tabs, can-craft checkbox,
+   grouped rows under collapsible headings; no letter keys
+   — recipes are selected by clicking), detail right
+   (verdict, components/tools have-vs-need, result prose,
+   Craft button enabled exactly when requirements are
+   met). Body transparent so the world shows around the
+   panels. Palette follows mockup 02 / inventory.css. */
+body {
+  background: transparent;
+  color: #d2d2c8;
+  font-family: sans-serif;
+  font-size: 15px;
+  margin: 0;
+}
+
+main#crafting {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 18px;
+  margin: 28px;
+}
+
+.panel {
+  background: #121218;
+  border: 1px solid #5a6a7a;
+  border-radius: 6px;
+  padding: 14px 18px;
+}
+
+#craft-list-panel {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 2;
+  min-width: 560px;
+}
+
+#craft-detail {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-width: 320px;
+  background: #161c24;
+}
+
+.search-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.search-label {
+  font-weight: bold;
+  color: #ffffff;
+}
+
+#craft-search {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  border: 1px solid #5a6a7a;
+  padding: 4px 8px;
+  min-width: 340px;
+  color: #d2d2c8;
+  background: #0c0c12;
+}
+
+#craft-search .placeholder {
+  color: #96968e;
+}
+
+#craft-match-count {
+  color: #96968e;
+  margin-left: 12px;
+}
+
+#craft-tabs, #craft-subs {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0 0;
+}
+
+.tab, .subtab {
+  border: 1px solid #5a6a7a;
+  padding: 3px 10px;
+  color: #d2d2c8;
+  background: #161c24;
+  font-size: 13px;
+}
+
+.tab.selected, .subtab.selected {
+  background: #2f4f7f;
+  color: #ffffff;
+  font-weight: bold;
+}
+
+.tab:hover, .subtab:hover {
+  background: #22303f;
+  color: #ffffff;
+}
+
+#craft-filters {
+  display: flex;
+  flex-direction: row;
+  gap: 22px;
+  margin: 10px 0 2px 0;
+  color: #96968e;
+}
+
+#craft-can-craft:hover {
+  color: #ffffff;
+}
+
+#craft-rows {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.category-heading {
+  color: #5ab4ff;
+  font-weight: bold;
+  text-transform: uppercase;
+  margin: 10px 0 2px 0;
+  font-size: 14px;
+}
+
+.category-heading:hover {
+  color: #8fc9ff;
+}
+
+.section-toggle {
+  color: #d2d2c8;
+  border: 1px solid #5a6a7a;
+  background: #161c24;
+  padding: 0 4px;
+  margin-right: 6px;
+  font-size: 12px;
+}
+
+.category-heading:hover .section-toggle,
+.section-toggle:hover {
+  background: #22303f;
+  color: #ffffff;
+}
+
+.recipe-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  border-radius: 3px;
+}
+
+.recipe-row:hover {
+  background: #22303f;
+}
+
+.recipe-row.selected {
+  background: #2f4f7f;
+  color: #ffffff;
+}
+
+.recipe-row .status-dot {
+  color: #e05252;
+  font-size: 12px;
+}
+
+.recipe-row.craftable .status-dot {
+  color: #58c472;
+}
+
+.recipe-row .recipe-main {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+}
+
+.recipe-row .recipe-name {
+  font-size: 15px;
+}
+
+.recipe-row.selected .recipe-name {
+  font-weight: bold;
+}
+
+.recipe-row .recipe-sub {
+  color: #96968e;
+  font-size: 12px;
+}
+
+.recipe-row.selected .recipe-sub {
+  color: #d2d2c8;
+}
+
+.recipe-row .fav-star {
+  color: #e0a83c;
+  padding: 0 4px;
+}
+
+.recipe-row .fav-star:hover {
+  color: #ffd27a;
+}
+
+#craft-window-note, .craft-empty {
+  color: #96968e;
+  padding: 6px 8px;
+}
+
+#craft-list-panel footer {
+  color: #96968e;
+  margin-top: 14px;
+  line-height: 1.4;
+}
+
+#craft-detail h1 {
+  color: #ffffff;
+  font-size: 20px;
+  margin: 0 0 6px 0;
+}
+
+#craft-verdict {
+  font-weight: bold;
+  margin-bottom: 8px;
+}
+
+#craft-verdict.ok {
+  color: #58c472;
+}
+
+#craft-verdict.missing {
+  color: #e05252;
+}
+
+.detail-stats {
+  color: #96968e;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 12px;
+}
+
+.detail-stats .stat-value {
+  color: #d2d2c8;
+}
+
+#craft-detail h2 {
+  color: #5ab4ff;
+  font-size: 14px;
+  margin: 12px 0 4px 0;
+}
+
+.req-row {
+  padding: 1px 8px;
+  color: #96968e;
+}
+
+.req-row.ok {
+  color: #58c472;
+}
+
+.req-row.missing {
+  color: #e05252;
+}
+
+#craft-description {
+  margin: 0 0 10px 0;
+  line-height: 1.35;
+}
+
+#craft-favorite {
+  border: 1px solid #5a6a7a;
+  background: #121218;
+  padding: 5px 12px;
+  color: #d2d2c8;
+  margin-bottom: 10px;
+}
+
+#craft-favorite:hover {
+  background: #22303f;
+  color: #ffffff;
+}
+
+#craft-button {
+  border: 1px solid #58c472;
+  background: #1d4d2a;
+  padding: 10px 14px;
+  color: #ffffff;
+  font-weight: bold;
+  font-size: 16px;
+  margin-top: 16px;
+}
+
+#craft-button:hover {
+  background: #276638;
+}
+
+#craft-button.disabled {
+  border-color: #5a6a7a;
+  background: #22222c;
+  color: #96968e;
+}
+
+#craft-button.disabled:hover {
+  background: #2a2a36;
+  color: #d2d2c8;
+}
+
+.craft-note {
+  color: #e0a83c;
+  margin-top: 12px;
+  line-height: 1.35;
+}

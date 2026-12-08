@@ -476,29 +476,64 @@ fn t_inv_detail_pane_shows_description() {
 
 /// CRA-01..05, CRA-07: crafting opens, moves, tabs, filters,
 /// favorites — via the Modern renderer (mockup 02).
-/// Un-ignore in slice 3.
+/// Un-ignored in slice 3 (Crafting in Blitz + execution,
+/// Joey 2026-12-08): the grid fallback carries title, tab
+/// row, search match count and the can-craft checkbox, and
+/// the Blitz document gate (`blitz_crafting_doc`) proves
+/// the same through the document.
 #[test]
-#[ignore]
 fn t_cra_filter_favorite_tabs() {
     // (a) Classic: '&' opens Crafting, Tab cycles tabs, no turn.
     let (mut classic, reg) = build_lab(MenuStyle::Classic);
     let msgs = classic.apply_input(&reg, &key_input('&'));
     assert_eq!(classic.ui_state(), sim::ui::UiState::Crafting);
     assert!(!has_delta(&msgs), "opening crafting is not a turn");
-    // (b) Modern: the Modern crafting renderer exists.
+    classic.apply_input(&reg, &key_code_input(0x1003)); // KEY_TAB
+    let rows = classic.ui_grid().row_strings();
+    assert!(contains(&rows, "WEAPON"), "Classic Tab cycles to WEAPON");
+    assert!(contains(&rows, "Primary skill:"), "Classic detail pane");
+    // (b) Modern: title, tabs, search count, can-craft box.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let turn = modern.game_turn;
     let rows = drive(&mut modern, &reg, "&");
     assert!(
-        contains(&rows, "(Modern)"),
+        contains(&rows, "Crafting (Modern)"),
         "Modern crafting marks its title (Modern): {rows:?}"
     );
+    assert!(contains(&rows, "WEAPON"), "Modern category tabs: {rows:?}");
+    assert!(contains(&rows, "Search"), "Modern search box: {rows:?}");
+    assert!(
+        contains(&rows, "Can craft now only"),
+        "Modern can-craft filter: {rows:?}"
+    );
+    // Filter narrows across categories and counts matches;
+    // Enter commits the filter (crafting semantics).
+    let rows = drive(&mut modern, &reg, "/bandage");
+    assert!(contains(&rows, "6 matches"), "live filter count: {rows:?}");
+    modern.apply_input(&reg, &enter_input());
+    let rows = modern.ui_grid().row_strings();
+    assert!(contains(&rows, "adhesive bandage"), "filtered rows: {rows:?}");
+    // Favourite the cursor recipe with '*'; the star shows.
+    let rows = drive(&mut modern, &reg, "*");
+    assert!(
+        contains(&rows, "[*] Favorite"),
+        "favourite state shows: {rows:?}"
+    );
+    // Cursor moves; no turn for any navigation.
+    let rows = drive(&mut modern, &reg, "j");
+    assert!(contains(&rows, "> bandage"), "cursor moved: {rows:?}");
+    assert_eq!(modern.game_turn, turn, "navigation is not a turn");
+    // Esc closes back to Gameplay (CRA-02).
+    modern.apply_input(&reg, &esc_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
 }
 
 /// CRA-06, CRA-14: the Modern detail pane names missing
 /// ingredients and shows the result description (mockup 02).
-/// Un-ignore in slice 3.
+/// Un-ignored in slice 3. The Craft affordance is real
+/// (Joey reversed D2=A display-only): unmet requirements
+/// show it unavailable with the missing half named.
 #[test]
-#[ignore]
 fn t_cra_detail_names_missing_ingredients() {
     // (a) Classic: '&' opens Crafting and the cursor recipe's
     // detail pane renders.
@@ -513,12 +548,120 @@ fn t_cra_detail_names_missing_ingredients() {
         contains(&rows, "Can craft now only"),
         "Modern crafting names its can-craft filter: {rows:?}"
     );
+    // Detail: adhesive bandage, missing components named
+    // with have-vs-need, result prose from the def, and
+    // the Craft affordance unavailable for that reason.
+    drive(&mut modern, &reg, "/bandage");
+    modern.apply_input(&reg, &enter_input());
+    let rows = modern.ui_grid().row_strings();
+    assert!(
+        contains(&rows, "medical gauze (have 0)"),
+        "missing component named with have count: {rows:?}"
+    );
+    assert!(
+        contains(&rows, "small medical dressing"),
+        "result description is the def prose: {rows:?}"
+    );
+    assert!(
+        contains(&rows, "missing components"),
+        "verdict names the missing half: {rows:?}"
+    );
+    assert!(
+        contains(&rows, "Craft: unavailable"),
+        "Craft affordance unavailable while unmet: {rows:?}"
+    );
+}
+
+/// CRA-09: execute a craft — a world-effect capability
+/// since Joey reversed D2=A display-only (2026-12-08:
+/// "it should show the crafting button. We should add
+/// that to the sim"). Dual-drive: the same recipe via
+/// Classic Enter and Modern Enter from identical state
+/// must produce identical world effect — components
+/// consumed, result produced, recipe time spent as
+/// turns, same message. (The Modern Craft *button* leg
+/// is proven in `blitz_crafting_doc`; it sends this same
+/// Enter into the same rules path.) Refusal with unmet
+/// requirements is proven in both styles too: nothing
+/// consumed, no turn, missing named.
+#[test]
+fn t_cra_execute_craft_dual_drive() {
+    let mut outcomes = Vec::new();
+    for style in [MenuStyle::Classic, MenuStyle::Modern] {
+        let (mut world, reg) = build_lab(style);
+        let turn = world.game_turn;
+        drive(&mut world, &reg, "&/pebble");
+        world.apply_input(&reg, &enter_input()); // commit filter
+        let msgs = world.apply_input(&reg, &enter_input()); // craft
+        assert!(has_delta(&msgs), "{style:?}: crafting flushes a turn");
+        assert_eq!(world.game_turn, turn + 60, "{style:?}: 60 s recipe time");
+        assert_eq!(
+            world.ui_state(),
+            sim::ui::UiState::Crafting,
+            "{style:?}: menu stays open after crafting"
+        );
+        outcomes.push((
+            world.carried_items().to_vec(),
+            world.messages.last().map(|m| m.text.clone()),
+        ));
+    }
+    assert_eq!(
+        outcomes[0], outcomes[1],
+        "Classic and Modern crafting have identical world effect"
+    );
+    assert_eq!(
+        outcomes[0].1.as_deref(),
+        Some("You craft the pebble."),
+        "craft message"
+    );
+    // Rock 3 -> 2 carried (consumed carried-first), pebble
+    // produced into inventory.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    drive(&mut world, &reg, "&/pebble");
+    world.apply_input(&reg, &enter_input());
+    world.apply_input(&reg, &enter_input());
+    let rock = reg.id_of(sim::defs::Kind::Item, "rock");
+    let pebble = reg.id_of(sim::defs::Kind::Item, "pebble");
+    let count = |id: u32| {
+        world
+            .carried_items()
+            .iter()
+            .filter(|(s, _)| *s == id)
+            .map(|(_, n)| *n)
+            .sum::<u16>()
+    };
+    assert_eq!(count(rock), 2, "one rock consumed");
+    assert_eq!(count(pebble), 1, "one pebble produced");
+
+    // Refusal, both styles: bandage requirements unmet.
+    let mut refusals = Vec::new();
+    for style in [MenuStyle::Classic, MenuStyle::Modern] {
+        let (mut world, reg) = build_lab(style);
+        let turn = world.game_turn;
+        let carried = world.carried_items().to_vec();
+        drive(&mut world, &reg, "&/bandage");
+        world.apply_input(&reg, &enter_input()); // commit filter
+        let msgs = world.apply_input(&reg, &enter_input()); // refuse
+        assert!(!has_delta(&msgs), "{style:?}: refusal is not a turn");
+        assert_eq!(world.game_turn, turn, "{style:?}: no time spent");
+        assert_eq!(world.carried_items(), carried.as_slice(), "{style:?}: nothing consumed");
+        refusals.push(world.messages.last().map(|m| m.text.clone()));
+    }
+    assert_eq!(refusals[0], refusals[1], "identical refusal message");
+    assert!(
+        refusals[0].as_deref().unwrap_or("").contains("medical gauze"),
+        "refusal names what's missing: {:?}",
+        refusals[0]
+    );
 }
 
 /// CRA-08: batch crafting. SIM-CLASSIC-MISSING (no `b` arm in
 /// the sim crafting handler); mockup 02 shows "Batch: x1 [b]".
-/// Un-ignore in slice 3 (with the Classic `b` arm, or as a
-/// Modern-only control with a recorded decision).
+/// Slice 3 landed single-craft execution (Joey's call) and
+/// deliberately not batch: batch size, batch time scaling
+/// and component multiplication are a follow-up decision,
+/// so this row stays ignored and the Modern menu shows no
+/// batch control (asserted in `blitz_crafting_doc`).
 #[test]
 #[ignore]
 fn t_cra_batch_control() {

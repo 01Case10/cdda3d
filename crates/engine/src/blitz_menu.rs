@@ -28,13 +28,16 @@ use blitz_paint::paint_scene;
 use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::Viewport;
 use proto::{InputKind, InputT};
-use sim::ui::{ItemVerb, MenuId, MenuStyle, SelRow, Ui, INVENTORY_TABS};
+use sim::ui::{
+    CraftDisplayRow, ItemVerb, MenuId, MenuStyle, SelRow, Ui, INVENTORY_TABS,
+};
 use sim::{DefRegistry, World};
 use vello_gpu::{RenderOptions, RenderTarget, RenderTargetConfig, Renderer as VelloRenderer};
 use wgpu_context::DeviceHandle;
 
 pub const OPTIONS_CSS: &str = include_str!("../assets/menus/options.css");
 pub const INVENTORY_CSS: &str = include_str!("../assets/menus/inventory.css");
+pub const CRAFTING_CSS: &str = include_str!("../assets/menus/crafting.css");
 
 /// Build the Options document's HTML from the live `Ui` state.
 /// Same model as `render_options`: two radios, three override rows,
@@ -367,6 +370,154 @@ pub fn inventory_html(world: &mut World, reg: &DefRegistry) -> String {
     )
 }
 
+/// What a click in the Modern Crafting document hit.
+/// Tab carries the category slug, SectionToggle the
+/// section slug, Row the recipe ordinal, Favorite the
+/// row ordinal (`None` for the detail-pane button).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CraftingHit {
+    Tab(String),
+    Sub(usize),
+    SectionToggle(String),
+    Row(usize),
+    Search,
+    CanCraftOnly,
+    Favorite(Option<usize>),
+    Craft,
+}
+
+fn crafting_hit_from_id(id: &str) -> Option<CraftingHit> {
+    if id == "craft-search" || id == "craft-match-count" {
+        return Some(CraftingHit::Search);
+    }
+    if id == "craft-can-craft" {
+        return Some(CraftingHit::CanCraftOnly);
+    }
+    if id == "craft-favorite" {
+        return Some(CraftingHit::Favorite(None));
+    }
+    if id == "craft-button" {
+        return Some(CraftingHit::Craft);
+    }
+    if let Some(slug) = id.strip_prefix("craft-tab-") {
+        return Some(CraftingHit::Tab(slug.to_string()));
+    }
+    if let Some(rest) = id.strip_prefix("craft-sub-") {
+        return rest.parse().ok().map(CraftingHit::Sub);
+    }
+    if let Some(slug) = id
+        .strip_prefix("craft-heading-")
+        .or_else(|| id.strip_prefix("craft-toggle-"))
+    {
+        return Some(CraftingHit::SectionToggle(slug.to_string()));
+    }
+    if let Some(rest) = id.strip_prefix("craft-fav-") {
+        return rest.parse().ok().map(|n| CraftingHit::Favorite(Some(n)));
+    }
+    if let Some(rest) = id.strip_prefix("craft-row-") {
+        return rest.parse().ok().map(CraftingHit::Row);
+    }
+    None
+}
+
+/// Hit-test the Modern Crafting document at `(x, y)`:
+/// update `:hover`, then walk up from the hit node to
+/// the element carrying a known crafting id (same
+/// pattern as `inventory_hit_at_point`).
+pub fn crafting_hit_at(
+    doc: &mut HtmlDocument,
+    x: f32,
+    y: f32,
+) -> Option<CraftingHit> {
+    doc.set_hover_to(x, y);
+    let mut node = doc.hit(x, y)?.node_id;
+    for _ in 0..6 {
+        let current = doc.get_node(node)?;
+        if let Some(id) = current.attr("id".into()) {
+            if let Some(hit) = crafting_hit_from_id(id) {
+                return Some(hit);
+            }
+        }
+        node = current.parent_node()?.id;
+    }
+    None
+}
+
+/// Forward a click in the Modern Crafting document to
+/// the sim: tab/subtab/section/row selection and the
+/// can-craft checkbox go through the sim's display-model
+/// methods; search, favourite and Craft go through the
+/// same key inputs the keyboard path uses — the Craft
+/// button sends Enter, so button and keyboard execute
+/// through the one rules path (`confirm_craft`), exactly
+/// once per click, refusing with the same message when
+/// requirements are unmet (the button is visibly
+/// disabled then, and the click still explains why).
+/// Left button only; right-click back-out stays with the
+/// engine's menu handling, as in inventory.
+pub fn forward_crafting_click(
+    world: &mut World,
+    reg: &DefRegistry,
+    doc: &mut HtmlDocument,
+    x: f32,
+    y: f32,
+    button: u8,
+) -> Option<CraftingHit> {
+    if button != 0 {
+        return None;
+    }
+    let hit = crafting_hit_at(doc, x, y)?;
+    let view = world.ui_view(reg);
+    match &hit {
+        CraftingHit::Tab(slug) => {
+            let display = world.ui.craft_display(&view);
+            if let Some(tab) = display
+                .tabs
+                .iter()
+                .position(|t| &craft_slug(&t.id) == slug)
+            {
+                world.ui.select_craft_tab(tab);
+            }
+        }
+        CraftingHit::Sub(sub) => {
+            world.ui.select_craft_sub(*sub);
+        }
+        CraftingHit::SectionToggle(slug) => {
+            let display = world.ui.craft_display(&view);
+            let key = display.rows.iter().find_map(|row| match row {
+                CraftDisplayRow::Heading { key, .. } if &craft_slug(key) == slug => {
+                    Some(key.clone())
+                }
+                _ => None,
+            });
+            if let Some(key) = key {
+                world.ui.toggle_craft_section(&key, &view);
+            }
+        }
+        CraftingHit::Row(ordinal) => {
+            world.ui.select_craft_row(*ordinal, &view);
+        }
+        CraftingHit::Search => {
+            if !world.ui.craft_editing() {
+                world.apply_input(reg, &key_input('/'));
+            }
+        }
+        CraftingHit::CanCraftOnly => {
+            world.ui.toggle_craft_can_craft_only(&view);
+        }
+        CraftingHit::Favorite(ordinal) => {
+            if let Some(ordinal) = ordinal {
+                world.ui.select_craft_row(*ordinal, &view);
+            }
+            world.apply_input(reg, &key_input('*'));
+        }
+        CraftingHit::Craft => {
+            world.apply_input(reg, &enter_input());
+        }
+    }
+    Some(hit)
+}
+
 /// Build the Modern Inventory document from live sim state,
 /// laid out for a `width` x `height` viewport.
 pub fn build_inventory_document(
@@ -387,6 +538,357 @@ pub fn build_inventory_document(
     let mut doc = HtmlDocument::from_html(&inventory_html(world, reg), config);
     doc.resolve_and_settle(0.0, None);
     doc
+}
+
+/// Slug for a document id: lowercase, non-alphanumerics
+/// to `-` (the wildcard category `CC_*` slugs to
+/// `cc-star` via the explicit `*` handling).
+fn craft_slug(id: &str) -> String {
+    let mut out = String::new();
+    for c in id.chars() {
+        match c {
+            '*' => out.push_str("star"),
+            c if c.is_ascii_alphanumeric() => out.push(c.to_ascii_lowercase()),
+            _ => out.push('-'),
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+/// Slice 3 — build the Modern Crafting document's HTML
+/// from live sim state (mockup 02 look; Joey 2026-12-08:
+/// the Craft button is real and executes — D2=A
+/// display-only reversed): search box with match count,
+/// CDDA's category tabs + subcategory tabs, the
+/// can-craft checkbox, recipe rows grouped under
+/// collapsible [-]/[+] headings with status dots, and a
+/// detail pane with components/tools have-vs-need, the
+/// result description, and a Craft button enabled
+/// exactly when the sim's one execution path would
+/// accept. Mouse-first: no letter keys next to recipes;
+/// rows, tabs, headings, checkbox, favourite stars and
+/// the button are all clickable.
+///
+/// Everything shown is read from the sim's display model
+/// (`Ui::craft_display`) — no recipe text is written
+/// here. Named gaps declared in the pane: player skill
+/// level / failure chance and learned/unread state are
+/// not simulated/tracked, so neither is shown as a
+/// value. No batch control (CRA-08 stays a GAP).
+pub fn crafting_html(world: &mut World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    let display = world.ui.craft_display(&view);
+    let match_word = if display.match_count == 1 { "match" } else { "matches" };
+    let search_inner = if display.filter.is_empty() {
+        r#"<span class="placeholder">type to filter</span>"#.to_string()
+    } else {
+        escape_html(&display.filter)
+    };
+    let tabs: Vec<String> = display
+        .tabs
+        .iter()
+        .enumerate()
+        .map(|(i, tab)| {
+            let sel = if i == display.tab { " selected" } else { "" };
+            format!(
+                r#"<div class="tab{sel}" id="craft-tab-{}">{}</div>"#,
+                craft_slug(&tab.id),
+                escape_html(&tab.label)
+            )
+        })
+        .collect();
+    let subs: Vec<String> = display
+        .tabs
+        .get(display.tab)
+        .map(|tab| {
+            tab.subs
+                .iter()
+                .enumerate()
+                .map(|(i, (_, label))| {
+                    let sel = if i == display.sub { " selected" } else { "" };
+                    format!(
+                        r#"<div class="subtab{sel}" id="craft-sub-{i}">{}</div>"#,
+                        escape_html(label)
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let checkbox = if display.can_craft_only { "[x]" } else { "[ ]" };
+    // Window the display rows around the cursor (the full
+    // corpus list can run to thousands of rows; the
+    // document carries a page, like the grid fallback).
+    const PAGE: usize = 34;
+    let cursor_line = display
+        .rows
+        .iter()
+        .position(|row| matches!(row, CraftDisplayRow::Recipe(r) if r.ordinal == display.cursor))
+        .unwrap_or(0);
+    let mut start = cursor_line.saturating_sub(PAGE / 3);
+    if start + PAGE > display.rows.len() {
+        start = display.rows.len().saturating_sub(PAGE);
+    }
+    // Keep the section heading with its first windowed row.
+    if start > 0 && matches!(display.rows.get(start), Some(CraftDisplayRow::Recipe(_))) {
+        if let Some(h) = display.rows[..start]
+            .iter()
+            .rposition(|row| matches!(row, CraftDisplayRow::Heading { .. }))
+        {
+            start = h;
+        }
+    }
+    let end = (start + PAGE).min(display.rows.len());
+    let mut rows_html = String::new();
+    for row in &display.rows[start..end] {
+        match row {
+            CraftDisplayRow::Heading {
+                key,
+                label,
+                collapsed,
+                count,
+            } => {
+                let glyph = if *collapsed { "[+]" } else { "[-]" };
+                let count_txt = if *collapsed {
+                    format!(" ({count})")
+                } else {
+                    String::new()
+                };
+                let slug = craft_slug(key);
+                rows_html.push_str(&format!(
+                    r#"<h3 class="category-heading" id="craft-heading-{slug}"><span class="section-toggle" id="craft-toggle-{slug}">{glyph}</span> {}{count_txt}</h3>"#,
+                    escape_html(label)
+                ));
+            }
+            CraftDisplayRow::Recipe(r) => {
+                let sel = if r.ordinal == display.cursor { " selected" } else { "" };
+                let craftable = if r.can_craft { " craftable" } else { "" };
+                let star = if r.favorite { "★" } else { "☆" };
+                let mut sub_parts: Vec<String> = Vec::new();
+                match (&r.skill_used, r.difficulty) {
+                    (Some(skill), Some(diff)) => {
+                        sub_parts.push(format!("{} {diff}", escape_html(skill)))
+                    }
+                    (Some(skill), None) => sub_parts.push(escape_html(skill)),
+                    _ => sub_parts.push("no skill".to_string()),
+                }
+                if let Some(t) = &r.time_text {
+                    sub_parts.push(escape_html(t));
+                }
+                sub_parts.push(r.verdict.to_string());
+                rows_html.push_str(&format!(
+                    r#"<div class="recipe-row{sel}{craftable}" id="craft-row-{}"><span class="status-dot">●</span><span class="recipe-main"><span class="recipe-name">{}</span><span class="recipe-sub">{}</span></span><span class="fav-star" id="craft-fav-{}">{star}</span></div>"#,
+                    r.ordinal,
+                    escape_html(&r.name),
+                    sub_parts.join(" · "),
+                    r.ordinal,
+                ));
+            }
+        }
+    }
+    if let Some(msg) = &display.empty_message {
+        rows_html.push_str(&format!(
+            r#"<div class="craft-empty">{}</div>"#,
+            escape_html(msg)
+        ));
+    }
+    let window_note = if display.rows.len() > end - start {
+        format!(
+            r#"<div id="craft-window-note">Showing part of {} matches — search, tabs or collapse sections to narrow.</div>"#,
+            display.match_count
+        )
+    } else {
+        String::new()
+    };
+    let detail_html = match &display.selected {
+        Some(d) => {
+            let verdict_class = if d.can_craft { "ok" } else { "missing" };
+            let fav_star = if d.favorite { "★" } else { "☆" };
+            let mut stats = String::new();
+            let skill = match (&d.skill_used, d.difficulty) {
+                (Some(s), Some(diff)) => format!("{} {diff}", escape_html(s)),
+                (Some(s), None) => escape_html(s),
+                _ => "none".to_string(),
+            };
+            stats.push_str(&format!(
+                r#"<div>Skill <span class="stat-value">{skill}</span></div>"#
+            ));
+            if let Some(t) = &d.time_text {
+                stats.push_str(&format!(
+                    r#"<div>Time <span class="stat-value">{}</span></div>"#,
+                    escape_html(t)
+                ));
+            }
+            stats.push_str(&format!(
+                r#"<div>Craftable in the dark? <span class="stat-value">{}</span></div>
+<div>Nearby <span class="stat-value">{}</span></div>"#,
+                d.dark_text, d.nearby
+            ));
+            let req_rows = |reqs: &[sim::ui::CraftRequirement]| -> String {
+                reqs.iter()
+                    .map(|r| {
+                        let class = if r.ok { "ok" } else { "missing" };
+                        let mark = if r.ok { "✓" } else { "✗" };
+                        format!(
+                            r#"<div class="req-row {class}">{mark} {}</div>"#,
+                            escape_html(&r.text)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            let components = if d.components.is_empty() {
+                r#"<div class="req-row ok">✓ none required</div>"#.to_string()
+            } else {
+                req_rows(&d.components)
+            };
+            let tools = if d.tools.is_empty() {
+                r#"<div class="req-row ok">✓ none required</div>"#.to_string()
+            } else {
+                req_rows(&d.tools)
+            };
+            let description = if d.description.is_empty() {
+                "(no description in defs)".to_string()
+            } else {
+                escape_html(&d.description)
+            };
+            let mut result_stats = String::new();
+            if !d.materials.is_empty() {
+                result_stats.push_str(&format!(
+                    r#"<div>Material <span class="stat-value">{}</span></div>"#,
+                    escape_html(&d.materials.join(", "))
+                ));
+            }
+            for (label, value) in [
+                ("Volume", &d.volume_text),
+                ("Weight", &d.weight_text),
+                ("Length", &d.length_text),
+                ("Category", &d.category),
+                ("Price", &d.price_text),
+            ] {
+                if let Some(v) = value {
+                    result_stats.push_str(&format!(
+                        r#"<div>{label} <span class="stat-value">{}</span></div>"#,
+                        escape_html(v)
+                    ));
+                }
+            }
+            let button_class = if d.can_craft {
+                "craft-button"
+            } else {
+                "craft-button disabled"
+            };
+            let note = if d.can_craft {
+                "Requirements met. Crafting takes the recipe time.".to_string()
+            } else {
+                format!(
+                    "Missing: {}. The button refuses until requirements are met.",
+                    escape_html(&d.missing.join(", "))
+                )
+            };
+            format!(
+                r#"<h1>{}</h1>
+<div id="craft-verdict" class="{verdict_class}">{}</div>
+<div id="craft-favorite">{fav_star} Favorite</div>
+<div class="detail-stats">{stats}</div>
+<h2>COMPONENTS</h2>
+{components}
+<h2>TOOLS</h2>
+{tools}
+<h2>RESULT</h2>
+<p id="craft-description">{description}</p>
+<div class="detail-stats">{result_stats}</div>
+<div id="craft-button" class="{button_class}">[ Enter ] Craft {}</div>
+<p class="craft-note">{note}</p>
+<p class="craft-note">Player skill level, failure chance and learned state are not simulated.</p>"#,
+                escape_html(&d.name),
+                d.verdict,
+                escape_html(&d.name),
+            )
+        }
+        None => "<h1>(no recipe selected)</h1>".to_string(),
+    };
+    format!(
+        r#"<!DOCTYPE html>
+<html><head><style>{CRAFTING_CSS}</style></head>
+<body><main id="crafting">
+  <section id="craft-list-panel" class="panel">
+    <div class="search-row"><span class="search-label">Search</span><div id="craft-search">{search_inner}<span id="craft-match-count">{} {match_word}</span></div></div>
+    <nav id="craft-tabs">{}</nav>
+    <nav id="craft-subs">{}</nav>
+    <div id="craft-filters"><div id="craft-can-craft">{checkbox} Can craft now only</div></div>
+    <div id="craft-rows">{rows_html}</div>
+    {window_note}
+    <footer>j/k move&nbsp;&nbsp;/ search&nbsp;&nbsp;* favorite&nbsp;&nbsp;Tab: category&nbsp;&nbsp;Left/Right: subcategory<br>Enter: craft&nbsp;&nbsp;Esc: back</footer>
+  </section>
+  <aside id="craft-detail" class="panel">{detail_html}</aside>
+</main></body></html>"#,
+        display.match_count,
+        tabs.join("\n"),
+        subs.join("\n"),
+    )
+}
+
+/// Build the Modern Crafting document from live sim
+/// state, laid out for a `width` x `height` viewport.
+pub fn build_crafting_document(
+    world: &mut World,
+    reg: &DefRegistry,
+    width: u32,
+    height: u32,
+) -> HtmlDocument {
+    let config = DocumentConfig {
+        viewport: Some(Viewport {
+            window_size: (width, height),
+            hidpi_scale: 1.0,
+            zoom: 1.0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut doc = HtmlDocument::from_html(&crafting_html(world, reg), config);
+    doc.resolve_and_settle(0.0, None);
+    doc
+}
+
+/// Drive a live sim world to the Modern Crafting screen
+/// for the headless capture, staged to mockup 02's
+/// composition by real inputs only, with the Craft
+/// button ENABLED (Joey's revised capture spec): Modern
+/// style, Crafting open on the wildcard tab's NESTED
+/// subtab, search "pebble" committed — pebble is
+/// craftable from the parity lab set (rock carried +
+/// nearby, hammering from the nearby hammer), so the
+/// detail pane shows requirements met and the button
+/// live. Every state shown is the sim's own.
+pub fn open_crafting_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    world.apply_input(&reg, &key_input('&'));
+    // Wildcard tab (index 0), NESTED subtab: find it in
+    // the display model rather than assuming its index.
+    let view = world.ui_view(&reg);
+    let display = world.ui.craft_display(&view);
+    if let Some(sub) = display
+        .tabs
+        .first()
+        .and_then(|t| t.subs.iter().position(|(id, _)| id == "CSC_*_NESTED"))
+    {
+        world.ui.select_craft_sub(sub);
+    }
+    for c in "/pebble".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input());
+    if world.ui_state() != sim::ui::UiState::Crafting {
+        return Err("staging did not leave the Crafting screen open".to_string());
+    }
+    Ok((world, reg))
 }
 
 /// Drive a live sim world to the Options screen (main menu, `t`
@@ -495,7 +997,7 @@ pub fn workspace_root() -> Option<std::path::PathBuf> {
 }
 
 /// Render the named Blitz menu (`"options"`, `"inventory"`,
-/// or `"inventory-collapsed"`)
+/// `"inventory-collapsed"`, or `"crafting"`)
 /// from a live sim world into an offscreen texture on
 /// `device`, sized `size`. Returns the frame for
 /// `CaptureArgs::blitz_ui`.
@@ -527,9 +1029,13 @@ pub fn render_menu_frame(
             world.ui.toggle_inventory_section("spare_parts");
             build_inventory_document(&mut world, &reg, size.0, size.1)
         }
+        "crafting" => {
+            let (mut world, reg) = open_crafting_world(&defs, &scene)?;
+            build_crafting_document(&mut world, &reg, size.0, size.1)
+        }
         other => {
             return Err(format!(
-                "unknown Blitz menu {other:?} (\"options\", \"inventory\" or \"inventory-collapsed\")"
+                "unknown Blitz menu {other:?} (\"options\", \"inventory\", \"inventory-collapsed\" or \"crafting\")"
             ))
         }
     };
