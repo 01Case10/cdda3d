@@ -20,6 +20,21 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// Asset pack: ULTICA_PACK_DIR (scratch regen) wins; else
+/// the in-tree pack, else the main tree's copy (a fresh
+/// worktree may not have the untracked pack).
+fn textures_dir(root: &std::path::Path) -> PathBuf {
+    if let Ok(d) = std::env::var("ULTICA_PACK_DIR") {
+        return PathBuf::from(d);
+    }
+    let local = root.join("assets/ultica_run1");
+    if local.join("materials.json").exists() {
+        local
+    } else {
+        PathBuf::from("/home/hatch/workspace/cdda-voxel/assets/ultica_run1")
+    }
+}
+
 fn build_args(time_swap: Option<&str>) -> CaptureArgs {
     build_args_props(time_swap, true)
 }
@@ -34,14 +49,7 @@ fn build_args_centre(time_swap: Option<&str>) -> CaptureArgs {
 
 fn build_args_centre_props(time_swap: Option<&str>, with_props: bool) -> CaptureArgs {
     let root = root();
-    let textures = {
-        let local = root.join("assets/ultica_run1");
-        if local.join("materials.json").exists() {
-            local
-        } else {
-            PathBuf::from("/home/hatch/workspace/cdda-voxel/assets/ultica_run1")
-        }
-    };
+    let textures = textures_dir(&root);
     let reg =
         DefRegistry::load(&root.join("tools/sim-defs/generated/defs.json")).expect("defs load");
     let text = std::fs::read_to_string(root.join("crates/sim/scenes/city.toml"))
@@ -84,16 +92,7 @@ fn build_args_centre_props(time_swap: Option<&str>, with_props: bool) -> Capture
 
 fn build_args_props(time_swap: Option<&str>, with_props: bool) -> CaptureArgs {
     let root = root();
-    // The UltiCa asset pack is untracked, so a fresh worktree may
-    // not have it; fall back to the main tree's copy.
-    let textures = {
-        let local = root.join("assets/ultica_run1");
-        if local.join("materials.json").exists() {
-            local
-        } else {
-            PathBuf::from("/home/hatch/workspace/cdda-voxel/assets/ultica_run1")
-        }
-    };
+    let textures = textures_dir(&root);
     let reg =
         DefRegistry::load(&root.join("tools/sim-defs/generated/defs.json")).expect("defs load");
     let text = std::fs::read_to_string(root.join("crates/sim/scenes/city.toml"))
@@ -151,10 +150,18 @@ fn main() {
             .unwrap_or_else(|| "/home/hatch/workspace/your_files".into()),
     );
     let mode = std::env::args().nth(2).unwrap_or_else(|| "all".into());
+    println!("textures pack: {}", textures_dir(&root()).display());
     if mode == "raster-props" {
         let mut raster = build_args(None);
         raster.renderer = RendererKind::Raster;
         shot(&raster, out_dir.join("city-oblique-noon-raster.png"), (72.0, 72.0), 225.0, 52.0, 170.0);
+        return;
+    }
+    if mode == "rt-fine-oblique" {
+        // Just the centre oblique fine shot (shrub shape
+        // lane proof), fresh filename for the image cache.
+        let centre = build_args_centre_props(None, true);
+        shot(&centre, out_dir.join("city-oblique-noon-fine-v2.png"), (72.0, 72.0), 225.0, 52.0, 150.0);
         return;
     }
     if mode == "rt-fine" {

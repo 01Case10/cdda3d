@@ -7810,12 +7810,23 @@ pub fn terrain_model_for(
         if s.contains("fern") {
             return Some((fern_model(sprite), TerrainModelKind::Standing, None));
         }
+        // Shrubs / underbrush get the dedicated mound
+        // builder (2026-12-08, Joey's sign-off rejection of
+        // the vegetation disc stack: "a large rectangle with
+        // a shrub on top"). The fungal shrub keeps its disc
+        // spire above; lilac is t_shrub_lilac, so it routes
+        // here; azalea/forsythia have no terrain ids, and a
+        // sapling is a young tree, not a mound, so the
+        // base-52 vegetation route below keeps it.
+        if s.contains("shrub") || s.contains("underbrush") {
+            return Some((
+                shrub_model(sprite, s.contains("underbrush")),
+                TerrainModelKind::Standing,
+                None,
+            ));
+        }
         let base = if s.contains("tree") || s.contains("pine") {
             76
-        } else if s.contains("underbrush") {
-            26
-        } else if s.contains("shrub") {
-            40
         } else {
             52
         };
@@ -8377,6 +8388,237 @@ fn normalize_oversize(sprite: &RgbaImage) -> RgbaImage {
         .to_image();
     let nh = ((32 * bh / bw).clamp(8, 96)) as u32;
     image::imageops::resize(&crop, 32, nh, image::imageops::FilterType::Nearest)
+}
+
+/// Shrub / underbrush mound (2026-12-08). The sprite is a
+/// top-down leafy mound (t_shrub fills its tile; underbrush
+/// is clumps with brown centres), so the model is a rounded
+/// bush, NOT the vegetation disc stack: that builder's
+/// per-row discs made a full-width can with dark striped
+/// sides and foliage only on the lid (Joey: "a large
+/// rectangle with a shrub on top not a shrub").
+///
+/// Construction: horizontal layers follow a mound profile
+/// (narrow at the ground, bulging at the lower-middle,
+/// rounding over the top), each layer an ellipse whose
+/// radius is modulated by a few angular lobes that twist
+/// with height, so the silhouette is irregular from every
+/// side. The footprint is inset from the tile edges so
+/// adjacent shrubs keep a gap. The shell is coloured by
+/// sampling the sprite's own foliage pixels in 2-cell
+/// patches (proportion-preserving, no column striping),
+/// with the sprite's non-foliage accents (berry/mauve
+/// flecks, underbrush brown) sprinkled at a capped share;
+/// patch erosion breaks the surface so the dark-green
+/// interior reads as depth between leaf clumps. Height
+/// fits the SHORT flag (<= 30 cells; underbrush lower).
+/// Bare (winter/harvested) and sparse-stroke sprites keep
+/// the branch / thicket routes, exactly as vegetation did.
+fn shrub_model(sprite: &RgbaImage, underbrush: bool) -> PropModel {
+    let normalized;
+    let sprite = if sprite.width() > 48 || sprite.height() > 96 {
+        normalized = normalize_oversize(sprite);
+        &normalized
+    } else {
+        sprite
+    };
+    let (sw, sh) = (sprite.width() as i32, sprite.height() as i32);
+    // Bbox / spans / colour census (drop shadows excluded,
+    // as in vegetation_model).
+    let mut spans: Vec<Option<(i32, i32)>> = Vec::with_capacity(sh as usize);
+    let (mut top, mut bottom) = (sh, -1);
+    let mut max_w = 0i32;
+    let mut foliage_px: Vec<Rgba<u8>> = Vec::new();
+    let mut accent_px: Vec<Rgba<u8>> = Vec::new();
+    let mut seed: u32 = 0x5EED;
+    for r in 0..sh {
+        let mut span: Option<(i32, i32)> = None;
+        for x in 0..sw {
+            let p = *sprite.get_pixel(x as u32, r as u32);
+            let shadow = p[3] < 250 && p[0] < 40 && p[1] < 40 && p[2] < 40;
+            if p[3] >= 128 && !shadow {
+                span = Some(match span {
+                    None => (x, x),
+                    Some((a, b)) => (a.min(x), b.max(x)),
+                });
+                seed = seed
+                    .wrapping_mul(0x01000193)
+                    ^ ((p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32);
+                if looks_like_foliage(p) {
+                    foliage_px.push(p);
+                } else {
+                    accent_px.push(p);
+                }
+            }
+        }
+        if let Some((a, b)) = span {
+            max_w = max_w.max(b - a + 1);
+            top = top.min(r);
+            bottom = bottom.max(r);
+        }
+        spans.push(span);
+    }
+    if bottom < 0 || max_w == 0 {
+        return PropModel::new([32, 10, 32]);
+    }
+    let frac = (bottom - top + 1) as f32 / sh as f32;
+    let target_h = if underbrush { 21.0 } else { 26.0 };
+    let h = ((target_h * frac.powf(0.7)).round() as i32).clamp(10, 30);
+    let opaque_n = foliage_px.len() + accent_px.len();
+    if opaque_n > 0 && (foliage_px.len() as f32) < 0.15 * (opaque_n as f32) {
+        // Dormant shrub: branches, not a filled mound.
+        return branch_model(sprite, h, &spans);
+    }
+    let bbox_rows = (bottom - top + 1).max(1);
+    let coverage = opaque_n as f32 / (bbox_rows * max_w.max(1)) as f32;
+    if coverage < 0.22 {
+        return thicket_model(sprite, h);
+    }
+    // Footprint: sprite width scaled in from the tile
+    // edges (underbrush clumps sit a little tighter).
+    let w_cells = max_w as f32 * 32.0 / sw as f32;
+    let inset = if underbrush { 0.78 } else { 0.84 };
+    let rx = (w_cells / 2.0 * inset).clamp(5.0, 13.2);
+    let rz = rx * 0.90;
+    // Mound profile: radius factor vs height fraction.
+    let profile = |t: f32| -> f32 {
+        const PTS: [(f32, f32); 8] = [
+            (0.0, 0.66),
+            (0.12, 0.86),
+            (0.30, 1.0),
+            (0.48, 0.93),
+            (0.65, 0.80),
+            (0.80, 0.66),
+            (0.92, 0.50),
+            (1.0, 0.34),
+        ];
+        for w in PTS.windows(2) {
+            let (t0, f0) = w[0];
+            let (t1, f1) = w[1];
+            if t <= t1 {
+                let u = (t - t0) / (t1 - t0);
+                let u = u * u * (3.0 - 2.0 * u);
+                return f0 + (f1 - f0) * u;
+            }
+        }
+        0.34
+    };
+    let phase = hash01(seed, 11) * std::f32::consts::TAU;
+    let phase2 = hash01(seed, 23) * std::f32::consts::TAU;
+    // Occupancy first, so shell/erosion see the whole mass.
+    let mut occ = vec![false; (32 * h * 32) as usize];
+    let idx = |x: i32, y: i32, z: i32| ((y * 32 + z) * 32 + x) as usize;
+    for y in 0..h {
+        let t = y as f32 / (h - 1).max(1) as f32;
+        let f = profile(t);
+        for z in 2..=29i32 {
+            for x in 2..=29i32 {
+                let dx = x as f32 + 0.5 - 16.0;
+                let dz = z as f32 + 0.5 - 16.0;
+                let ang = dz.atan2(dx);
+                let lobe = 1.0
+                    + 0.10 * (3.0 * ang + phase + 2.2 * t).sin()
+                    + 0.07 * (5.0 * ang + phase2 - 1.5 * t).sin()
+                    + 0.04 * (8.0 * ang - phase + 3.0 * t).sin();
+                let e = ((dx / (rx * f * lobe)).powi(2) + (dz / (rz * f * lobe)).powi(2)).sqrt();
+                if e <= 1.0 {
+                    occ[idx(x, y, z)] = true;
+                }
+            }
+        }
+    }
+    let solid = |occ: &[bool], x: i32, y: i32, z: i32| -> bool {
+        (0..32).contains(&x)
+            && (0..h).contains(&y)
+            && (0..32).contains(&z)
+            && occ[idx(x, y, z)]
+    };
+    // Patch erosion of the exposed shell (not the ground
+    // contact layers): holes at 2-cell patch scale so they
+    // read as gaps between leaf clumps, not pinholes.
+    let mut eroded = occ.clone();
+    for y in 2..h {
+        for z in 0..32i32 {
+            for x in 0..32i32 {
+                if !solid(&occ, x, y, z) {
+                    continue;
+                }
+                let exposed = !solid(&occ, x - 1, y, z)
+                    || !solid(&occ, x + 1, y, z)
+                    || !solid(&occ, x, y - 1, z)
+                    || !solid(&occ, x, y + 1, z)
+                    || !solid(&occ, x, y, z - 1)
+                    || !solid(&occ, x, y, z + 1);
+                if exposed
+                    && hash01(
+                        ((x / 2) * 131 + (z / 2) * 17) as u32 ^ seed,
+                        ((y / 2) * 7) as u32,
+                    ) < 0.15
+                {
+                    eroded[idx(x, y, z)] = false;
+                }
+            }
+        }
+    }
+    let occ = eroded;
+    // Colour: shell samples the sprite's foliage pixels
+    // (patch hash -> proportion-preserving), accents at a
+    // capped share of their sprite frequency; interior is
+    // darkened modal foliage.
+    let modal = modal_color(foliage_px.iter().copied()).unwrap_or(rgb(50, 90, 45));
+    let interior = shade(modal, 0.48);
+    let accent_share = if opaque_n > 0 {
+        (accent_px.len() as f32 / opaque_n as f32 * 0.7).min(0.14)
+    } else {
+        0.0
+    };
+    let mut m = PropModel::new([32, h as u32, 32]);
+    for y in 0..h {
+        let t = y as f32 / (h - 1).max(1) as f32;
+        for z in 0..32i32 {
+            for x in 0..32i32 {
+                if !solid(&occ, x, y, z) {
+                    continue;
+                }
+                let exposed = !solid(&occ, x - 1, y, z)
+                    || !solid(&occ, x + 1, y, z)
+                    || !solid(&occ, x, y - 1, z)
+                    || !solid(&occ, x, y + 1, z)
+                    || !solid(&occ, x, y, z - 1)
+                    || !solid(&occ, x, y, z + 1);
+                let c = if !exposed {
+                    interior
+                } else {
+                    let patch = hash01(
+                        ((x / 2) * 57 + (z / 2) * 101) as u32 ^ seed,
+                        ((y / 2) * 13) as u32,
+                    );
+                    let base = if !accent_px.is_empty()
+                        && hash01(((x / 2) * 31 + (z / 2) * 7) as u32 ^ seed, (y * 3) as u32)
+                            < accent_share
+                    {
+                        accent_px[((patch * accent_px.len() as f32) as usize)
+                            .min(accent_px.len() - 1)]
+                    } else if !foliage_px.is_empty() {
+                        foliage_px[((patch * foliage_px.len() as f32) as usize)
+                            .min(foliage_px.len() - 1)]
+                    } else {
+                        modal
+                    };
+                    // Gentle vertical lightening (grounded
+                    // base, lit crown) — patch colour carries
+                    // the variation, so no vertical striping.
+                    let mut f = 0.78 + 0.34 * t;
+                    if !solid(&occ, x, y + 1, z) {
+                        f *= 1.08;
+                    }
+                    shade(base, f)
+                };
+                m.set(x as u32, y as u32, z as u32, Some(c));
+            }
+        }
+    }
+    m
 }
 
 fn vegetation_model(sprite: &RgbaImage, base_h: i32) -> PropModel {

@@ -48,6 +48,12 @@ fn scene_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../sim/scenes/{name}.toml"))
 }
 fn ultica_dir() -> PathBuf {
+    // ULTICA_PACK_DIR points the gate at a scratch regen
+    // (the in-tree pack is a symlink to the shared main-tree
+    // pack, which a model-builder lane must not overwrite).
+    if let Ok(d) = std::env::var("ULTICA_PACK_DIR") {
+        return PathBuf::from(d);
+    }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/ultica_run1")
 }
 fn have_table() -> bool {

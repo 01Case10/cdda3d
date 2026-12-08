@@ -56,6 +56,12 @@ fn scene_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../sim/scenes/{name}.toml"))
 }
 fn ultica_dir() -> PathBuf {
+    // ULTICA_PACK_DIR points the gate at a scratch regen
+    // (the in-tree pack is a symlink to the shared main-tree
+    // pack, which a model-builder lane must not overwrite).
+    if let Ok(d) = std::env::var("ULTICA_PACK_DIR") {
+        return PathBuf::from(d);
+    }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/ultica_run1")
 }
 fn have_table() -> bool {
@@ -113,7 +119,7 @@ fn shrub_scene_derives_the_shrub_walk_shrubs() {
     );
     // The placed model is the real t_shrub voxel model.
     let (_id, model) = &shrubs.models[0];
-    assert_eq!(model.size, [32, 36, 32], "t_shrub model dimensions");
+    assert_eq!(model.size, [32, 25, 32], "t_shrub model dimensions");
     // The same derivation, called directly.
     let table = engine::materials::MaterialTable::load_cached(&ultica_dir()).expect("table loads");
     let derived = shrub_scene_for_wire(&defs, &snap, &table).expect("shrub_walk has shrubs");
@@ -227,6 +233,64 @@ fn slab_top_stamp_seats_the_shrub_on_the_surface() {
         layer2.volumes_for_tile((3, 5)).is_empty(),
         "no volume floats over the aired tile"
     );
+}
+
+#[test]
+fn stamp_without_ground_still_airs_the_column() {
+    // Regression (2026-12-08 shrub shape lane): a wire scene
+    // with no t_grass tile (shrub_walk is all t_floor) gave
+    // the stamper ground=None, and the coarse column was
+    // never aired — the fine model stamped INSIDE it and
+    // the render showed the coarse rectangle, occluding
+    // the model. Airing above the slab must not depend on
+    // a ground replacement being available.
+    if !have_table() {
+        eprintln!("SKIP wire shrub gate: model table absent (assets/ultica_run1)");
+        return;
+    }
+    let (_defs, _snap, full, _trees_only) = shrub_walk_wire();
+    let shrubs = full.shrubs.clone().expect("shrubs attached");
+    let visible: Vec<i32> = (-10..=0).collect();
+    let mut filtered = engine::world::filtered_map(&full.map, full.min_game_z, &visible);
+    let scale = mesher::scale::WorldScale::default();
+    let mut layer = mesher::fine::FineLayer::new(scale.blocks_per_z_level as i32 * mesher::fine::FINE);
+    let colors = engine::textures::PropColorSet::default();
+    let block_fn = engine::snapshot_world::prop_block_for(&colors, 1000, 0);
+    let adapters: Vec<(u32, engine::snapshot_world::PropModelCells<'_>)> = shrubs
+        .models
+        .iter()
+        .map(|(id, m)| (*id, engine::snapshot_world::PropModelCells::new(m, &block_fn)))
+        .collect();
+    let resolve = |id: u32| -> Option<&dyn mesher::fine::ModelCells> {
+        adapters
+            .iter()
+            .find(|(fid, _)| *fid == id)
+            .map(|(_, a)| a as &dyn mesher::fine::ModelCells)
+    };
+    let report = engine::snapshot_world::stamp_slab_top_standing(
+        &mut filtered,
+        &mut layer,
+        &shrubs.placements,
+        scale,
+        &resolve,
+        None,
+    )
+    .expect("stamp runs");
+    assert_eq!(report.skipped, 0, "no shrub tile is skipped");
+    for (x, y) in SHRUBS {
+        assert_eq!(
+            layer.volumes_for_tile((x, y)).len(),
+            1,
+            "one volume at shrub tile ({x}, {y})"
+        );
+        for bz in 1..3 {
+            assert_eq!(
+                filtered.block_at(x, y, bz).id,
+                0,
+                "shrub column block bz{bz} aired above the slab even with no ground block"
+            );
+        }
+    }
 }
 
 #[test]

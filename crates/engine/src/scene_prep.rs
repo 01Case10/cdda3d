@@ -913,11 +913,19 @@ pub(crate) fn stamp_wire_standing_into(
     scale: mesher::scale::WorldScale,
     clear_tree_roofs: bool,
 ) -> Result<(), String> {
+    // Ground replacement for the modelled tile's slab:
+    // grass preferred (the surface trees/shrubs stand on
+    // outdoors), then dirt/floor so a grass-less scene
+    // (shrub_walk is all t_floor) still suppresses the
+    // coarse column instead of occluding the model.
     let grass_block = wire.material_ids.as_ref().and_then(|ids| {
-        let grass_id = ids
+        let grass_id = ["t_grass", "t_dirt", "t_floor"]
             .iter()
-            .find(|(_, s)| s.as_str() == "t_grass")
-            .map(|(id, _)| *id)?;
+            .find_map(|want| {
+                ids.iter()
+                    .find(|(_, s)| s.as_str() == *want)
+                    .map(|(id, _)| *id)
+            })?;
         for chunk in map.chunks.values() {
             let size = chunk.grid.size;
             for bz in 0..size[2] as i32 {
