@@ -51,7 +51,11 @@ fn part_block(model: &VehicleModel, index: usize, block_id: u32) -> Block {
     // per-part hue rotation keeps neighbouring parts separable in
     // captures.
     let base = if part.roof {
-        [0.62, 0.30, 0.22, 1.0] // roof: rust-red sheet
+        // Roof: painted sheet, a touch lighter than the
+        // body steel. Was rust-red [0.62, 0.30, 0.22] —
+        // Joey's "weird orange roof" on the armored car
+        // (2026-12-08); a roof is vehicle paint, not rust.
+        [0.52, 0.54, 0.57, 1.0]
     } else {
         [0.45, 0.48, 0.52, 1.0] // body: steel gray
     };

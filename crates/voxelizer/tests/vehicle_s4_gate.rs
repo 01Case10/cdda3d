@@ -10,6 +10,7 @@ fn spot(base: &str) -> PartSpot {
         roof: false,
         open: false,
         broken: false,
+        hp_frac: 255,
     }
 }
 
@@ -76,8 +77,8 @@ fn thin_vehicle_parts_stay_in_the_centre_band() {
         let any = (0..32u32).any(|x| (0..96u32).any(|y| frame.get(x, y, z).is_some()));
         assert_eq!(any, (15..18).contains(&z), "frame row {z} occupancy");
     }
-    // Wheel: a profile disc — centre rows only, spanning
-    // most of the tile's height, touching near the ground.
+    // Wheel: a profile disc — centre rows only, at real
+    // bicycle height, touching near the ground.
     let wheel = &models
         .iter()
         .find(|(k, _)| *k == (1, 0, 0))
@@ -90,7 +91,11 @@ fn thin_vehicle_parts_stay_in_the_centre_band() {
     let top = (0..96).rev().find(|&y| {
         (0..32u32).any(|x| (0..32u32).any(|z| wheel.get(x, y, z).is_some()))
     });
-    assert!(top.expect("wheel has voxels") >= 55, "wheel reaches near full height");
+    // Thin profile rescaled 2026-12-08 (bicycle 1.10 m =
+    // 17.6 mockup units): top row ~35, not the old
+    // 1.88 m profile's 59.
+    let top = top.expect("wheel has voxels");
+    assert!((28..=37).contains(&top), "wheel top row {top}, want ~35 (1.1 m)");
     let bottom = (0..96).find(|&y| {
         (0..32u32).any(|x| (0..32u32).any(|z| wheel.get(x, y, z).is_some()))
     });

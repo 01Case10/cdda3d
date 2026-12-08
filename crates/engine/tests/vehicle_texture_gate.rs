@@ -194,7 +194,11 @@ fn vehicle_materials_allocate_deterministically() {
     assert!(!mats.is_empty());
     assert_eq!(mats.id_map[&ID_FRAME], "vp_frame");
     assert_eq!(mats.id_map[&ID_WHEEL], "vp_wheel");
-    assert_eq!(mats.id_map[&ID_ROOF], "vp_roof");
+    // Coarse roof wears body paint, never vp_roof's solid
+    // blue (and hdroof never vp_hdroof's mustard — Joey's
+    // orange armored roof, 2026-12-08): the fixture has no
+    // vp_halfboard_horizontal, so vp_door wins.
+    assert_eq!(mats.id_map[&ID_ROOF], "vp_door");
     assert_eq!(mats.id_map[&ID_DOOR], "vp_door");
     // Per-part resolution: state id only for the open door.
     let m = &scene.models[0];
@@ -270,7 +274,9 @@ fn spec_carries_vehicle_material_layers() {
     let spec = spec.expect("textured prepare returns a spec");
     // Present flags at every allocation; the compact layers are
     // the fixture's own (distinct solid layers compact in load
-    // order: frame, wheel, roof, door, then the state side).
+    // order: frame, wheel, door — the roof allocation shares
+    // the door material since 2026-12-08, never vp_roof blue —
+    // then the state side).
     for id in [ID_FRAME, ID_WHEEL, ID_ROOF, ID_DOOR, ID_DOOR_OPEN] {
         assert_eq!(
             spec.material_layers[id as usize][3], 1,
@@ -278,11 +284,10 @@ fn spec_carries_vehicle_material_layers() {
         );
     }
     assert_eq!(spec.material_layers[ID_WHEEL as usize][..3], [3, 4, 5]);
-    // The open-state entry: door top/bottom, open side layer.
-    assert_eq!(
-        spec.material_layers[ID_DOOR_OPEN as usize][..3],
-        [9, DOOR_OPEN_SIDE as u32, 11]
-    );
+    // The open-state entry: door top/bottom, open side layer
+    // (compacted: the roof/door material dedup shifts these
+    // down from the pre-2026-12-08 [9, 12, 11]).
+    assert_eq!(spec.material_layers[ID_DOOR_OPEN as usize][..3], [6, 9, 8]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
