@@ -815,13 +815,14 @@ impl RtCacheKey {
                 })
             }),
             wire_props: args.wire.as_ref().and_then(|w| {
-                match (w.props.as_ref(), w.trees.as_ref()) {
-                    (None, None) => None,
-                    (p, t) => {
+                match (w.props.as_ref(), w.trees.as_ref(), w.shrubs.as_ref()) {
+                    (None, None, None) => None,
+                    (p, t, s) => {
                         use std::hash::{Hash, Hasher};
                         let mut h = std::collections::hash_map::DefaultHasher::new();
                         p.map(hash_prop_scene).hash(&mut h);
                         t.map(hash_prop_scene).hash(&mut h);
+                        s.map(hash_prop_scene).hash(&mut h);
                         Some(h.finish())
                     }
                 }
@@ -1158,8 +1159,9 @@ fn build_rt_scene(
     // from its snapshot), which takes the wire props path.
     if let Some(wire) = &args.wire {
         // The wire props path also seats the scene's tree
-        // models (WireScene::trees), so a wire world with
-        // trees but no furniture props takes it too.
+        // and shrub models (WireScene::trees / shrubs), so
+        // a wire world with trees or shrubs but no furniture
+        // props takes it too.
         // D3-A (2026-12-01): a TEXTURED wire world always
         // takes the props route — `prop_scene_for_wire`
         // returns None for furniture-free snapshots, so a
@@ -1168,6 +1170,7 @@ fn build_rt_scene(
         // twin is prepare_raster_wire's dispatch).
         if wire.props.is_some()
             || wire.trees.is_some()
+            || wire.shrubs.is_some()
             || (args.textures.is_some() && wire.material_ids.is_some())
         {
             return build_rt_scene_wire_props(device, queue, args, wire, dispatch_cap, frustum);
@@ -1692,9 +1695,10 @@ fn build_rt_scene_props(
 /// rewrites, fine occlusion) over the wire scene's map and
 /// its own snapshot-derived prop scene. The fixture-keyed
 /// steps of the fixture form do not exist here; the terrain
-/// models that do seat are the scene's trees
-/// (`WireScene::trees`), stamped on their tiles' floor slab
-/// into the same fine layer. Vehicles stamp through the wire path's mapped form,
+/// models that do seat are the scene's trees and shrubs
+/// (`WireScene::trees` / `WireScene::shrubs`), stamped on
+/// their tiles' floor slab into the same fine layer.
+/// Vehicles stamp through the wire path's mapped form,
 /// exactly as [`world_from_wire`] stamps them. Textures (Lane H): with
 /// a textures dir and the scene's material id map, the
 /// coarse world takes the full texture spec + variant
@@ -1783,7 +1787,8 @@ fn build_rt_scene_wire_props(
             veh_mats.as_ref(),
         );
     }
-    let color_scene = crate::scene_prep::wire_color_scene(Some(props), wire.trees.as_ref());
+    let color_scene =
+        crate::scene_prep::wire_color_scene(Some(props), wire.trees.as_ref(), wire.shrubs.as_ref());
     let kept: Vec<crate::snapshot_world::FurniturePlacement>;
     let placements: &[crate::snapshot_world::FurniturePlacement] = match &args.lighting {
         Some(lit) => {
@@ -1821,18 +1826,32 @@ fn build_rt_scene_wire_props(
     let mut layer =
         crate::scene_prep::stamp_props_into(&mut filtered, placements, props, &prep, scale)
             .map_err(CaptureError::Device)?;
-    // Tree seating (the raster wire path's twin): the trees
-    // stamp into the same fine layer on their tiles' level
-    // top, after the lit mask above so a tree on a masked-out
-    // tile drops with its column like any prop.
+    // Tree and shrub seating (the raster wire path's
+    // twin): the trees/shrubs stamp into the same fine
+    // layer on their tiles' level top, after the lit mask
+    // above so a tree or shrub on a masked-out tile drops
+    // with its column like any prop.
     if let Some(trees) = &wire.trees {
-        crate::scene_prep::stamp_wire_trees_into(
+        crate::scene_prep::stamp_wire_standing_into(
             &mut filtered,
             &mut layer,
             wire,
             trees,
             &prep,
             scale,
+            true,
+        )
+        .map_err(CaptureError::Device)?;
+    }
+    if let Some(shrubs) = &wire.shrubs {
+        crate::scene_prep::stamp_wire_standing_into(
+            &mut filtered,
+            &mut layer,
+            wire,
+            shrubs,
+            &prep,
+            scale,
+            false,
         )
         .map_err(CaptureError::Device)?;
     }

@@ -1,15 +1,16 @@
 //! Wire seating gate (2026-11-30, Joey's structural fix):
-//! `WireScene::from_wire` seats the furniture prop scene and
-//! the tree model scene ITSELF when the caller hands it the
-//! fine-model table. Before this, seating was an opt-in per
-//! call site (`with_props` / `with_trees`), and every path
-//! that forgot silently rendered trees as coarse columns and
-//! furniture as blocks: the live window (2026-11-25), the
-//! city captures (the city_capture example loaded the table
-//! and discarded it), and the top-sun captures (a bare
-//! from_wire). Passing `None` remains possible, but it is
-//! now an explicit, visible choice at the call site — which
-//! is what the second test pins.
+//! `WireScene::from_wire` seats the furniture prop scene,
+//! the tree model scene and the shrub model scene ITSELF
+//! when the caller hands it the fine-model table. Before
+//! this, seating was an opt-in per call site (`with_props`
+//! / `with_trees`), and every path that forgot silently
+//! rendered trees as coarse columns and furniture as
+//! blocks: the live window (2026-11-25), the city captures
+//! (the city_capture example loaded the table and discarded
+//! it), and the top-sun captures (a bare from_wire).
+//! Passing `None` remains possible, but it is now an
+//! explicit, visible choice at the call site — which is
+//! what the second test pins.
 //!
 //! Failing-first: on pre-fix code this file does not compile
 //! (from_wire took no table argument), which is its
@@ -114,6 +115,7 @@ fn from_wire_without_a_table_is_explicitly_bare() {
     let (defs, snap) = wire_for("street_block");
     let scene = WireScene::from_wire(&defs, &snap, &palette_resolver(&defs), None);
     assert!(scene.trees.is_none(), "no table, no tree scene");
+    assert!(scene.shrubs.is_none(), "no table, no shrub scene");
     assert!(scene.props.is_none(), "no table, no prop scene");
 }
 

@@ -508,6 +508,17 @@ pub struct WireScene {
     /// [`WireScene::from_map`] scenes, which have no def
     /// table (their slabs stay, as a model-less tree's do).
     pub tree_roof_ids: std::collections::HashSet<u32>,
+    /// Voxel shrub models for this world, derived from the
+    /// same snapshot by [`shrub_scene_for_wire`] when the
+    /// caller has the voxelizer model table: one placement
+    /// per SHRUB-flagged terrain tile. `None` = no shrub
+    /// models (the coarse 1-voxel-high textured block
+    /// remains — which renders as a flat rectangle with the
+    /// sprite stretched across it, the shrub symptom of the
+    /// 2026-12-07 city captures). Stamped exactly like the
+    /// trees, on their tiles' floor slab through
+    /// `snapshot_world::stamp_slab_top_standing`.
+    pub shrubs: Option<crate::frame::PropScene>,
     /// Vehicle models for this world (Lane V), derived
     /// from the snapshot's vehicle list by
     /// [`vehicle_scene_for_wire`]: one model per wire
@@ -539,15 +550,16 @@ impl WireScene {
     /// [`build_snapshot_world`] takes.
     ///
     /// `table` is the fine-model table: when it is given, the
-    /// furniture prop scene and the tree model scene are
-    /// derived from the snapshot and seated HERE, in the one
-    /// constructor every wire path funnels through
-    /// (2026-11-30, Joey's structural fix). Seating used to be
-    /// an opt-in per call site (`with_props` / `with_trees`),
-    /// and every path that forgot — the live window in
-    /// 2026-11-25, the city captures, the top-sun captures —
-    /// silently rendered trees as coarse columns and furniture
-    /// as blocks. Passing `None` is now the explicit,
+    /// furniture prop scene, the tree model scene and the
+    /// shrub model scene are derived from the snapshot and
+    /// seated HERE, in the one constructor every wire path
+    /// funnels through (2026-11-30, Joey's structural fix).
+    /// Seating used to be an opt-in per call site
+    /// (`with_props` / `with_trees`), and every path that
+    /// forgot — the live window in 2026-11-25, the city
+    /// captures, the top-sun captures — silently rendered
+    /// trees as coarse columns and furniture as blocks.
+    /// Passing `None` is now the explicit,
     /// visible-at-the-call-site choice to build a coarse-only
     /// scene (fixture-style tests that contrast the two paths).
     pub fn from_wire(
@@ -600,6 +612,7 @@ impl WireScene {
         if let Some(table) = table {
             scene.props = prop_scene_for_wire(defs, snapshot, table);
             scene.trees = tree_scene_for_wire(defs, snapshot, table);
+            scene.shrubs = shrub_scene_for_wire(defs, snapshot, table);
         }
         scene
     }
@@ -634,6 +647,7 @@ impl WireScene {
             roof_cut_player_z,
             trees: None,
             tree_roof_ids: std::collections::HashSet::new(),
+            shrubs: None,
             vehicles: None,
         }
     }
@@ -718,6 +732,13 @@ impl WireScene {
     /// own snapshot (see [`tree_scene_for_wire`]).
     pub fn with_trees(mut self, trees: Option<crate::frame::PropScene>) -> Self {
         self.trees = trees;
+        self
+    }
+
+    /// Attach the shrub model scene derived from this scene's
+    /// own snapshot (see [`shrub_scene_for_wire`]).
+    pub fn with_shrubs(mut self, shrubs: Option<crate::frame::PropScene>) -> Self {
+        self.shrubs = shrubs;
         self
     }
 
@@ -994,6 +1015,133 @@ pub fn tree_scene_for_wire(
                 continue;
             }
             let Some(sid) = tree_strings.get(&t) else {
+                continue;
+            };
+            let resolved = resolved_cache
+                .entry(sid.clone())
+                .or_insert_with(|| resolve_modelled_sid(table, sid, &looks));
+            let Some(resolved) = resolved else {
+                continue;
+            };
+            let Some(mat) = table.get(resolved) else { continue };
+            if mat.model_kind != crate::materials::ModelKind::Standing {
+                continue;
+            }
+            let Some(model) = &mat.model else { continue };
+            modelled
+                .entry(resolved.clone())
+                .or_insert_with(|| model.clone());
+            cells.push((
+                ox + (i % 12) as i32,
+                oy + (i / 12) as i32,
+                (oz - min_z) as u32,
+                resolved.clone(),
+            ));
+        }
+    }
+    if cells.is_empty() {
+        return None;
+    }
+    let ids: std::collections::HashMap<String, u32> = modelled
+        .keys()
+        .enumerate()
+        .map(|(i, s)| (s.clone(), (i + 1) as u32))
+        .collect();
+    let models: Vec<(u32, crate::materials::PropModelData)> = modelled
+        .into_iter()
+        .enumerate()
+        .map(|(i, (_s, m))| ((i + 1) as u32, m))
+        .collect();
+    let placements = cells
+        .into_iter()
+        .map(|(x, y, level, sid)| crate::snapshot_world::FurniturePlacement {
+            x,
+            y,
+            level,
+            furn_id: ids[&sid],
+            quarter_turns: 0,
+        })
+        .collect();
+    Some(crate::frame::PropScene { models, placements })
+}
+
+/// Derive the shrub model scene for a wire world from its
+/// snapshot: every terrain cell whose def carries the game's
+/// `SHRUB` flag and whose voxelizer material records a
+/// `Standing` model becomes a placement at its world tile
+/// (same coordinate derivation as [`prop_scene_for_wire`]).
+/// The filter is the flag, not the name: `t_grass_tall`
+/// looks_like `t_shrub` but carries no `SHRUB` flag, so it
+/// is never seated here. Furniture defs that carry `SHRUB`
+/// (e.g. `f_dogbane`) are excluded by the Terrain-kind
+/// filter, exactly as in [`tree_scene_for_wire`] — they
+/// belong to the furniture seater, and seating them here
+/// too would stamp the same tile twice. A def whose own
+/// entry carries no model resolves through its `looks_like`
+/// chain ([`resolve_modelled_sid`], shared with the
+/// furniture seater); the `Standing`-kind check applies to
+/// the RESOLVED entry, and a def whose own entry carries a
+/// model — of any kind — is never overridden by its chain.
+/// Model ids are scene-local (sorted string ids numbered
+/// from 1), exactly as in the furniture derivation, and
+/// keyed by the resolved id. A shrub def with no Standing
+/// model in the table — directly or through its chain — is
+/// NOT placed — its coarse block stays; nothing is
+/// fabricated. Returns `None` when no placement resolves to
+/// a model.
+pub fn shrub_scene_for_wire(
+    defs: &proto::TileDefsT,
+    snapshot: &proto::SnapshotT,
+    table: &crate::materials::MaterialTable,
+) -> Option<crate::frame::PropScene> {
+    use std::collections::BTreeMap;
+    let shrub_strings: std::collections::HashMap<u32, String> = defs
+        .defs
+        .as_ref()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .filter(|d| d.kind == proto::TileKind::Terrain)
+        .filter(|d| {
+            d.flags
+                .as_ref()
+                .is_some_and(|fs| fs.iter().any(|f| f == "SHRUB"))
+        })
+        .filter_map(|d| d.string_id.clone().map(|s| (d.id, s)))
+        .collect();
+    if shrub_strings.is_empty() {
+        return None;
+    }
+    let blocks = snapshot.blocks.as_ref().map(Vec::as_slice).unwrap_or(&[]);
+    let min_z = blocks
+        .iter()
+        .map(|b| b.origin.as_ref().map(|o| o.z).unwrap_or(0))
+        .min()
+        .unwrap_or(0);
+    let looks = looks_like_map(defs);
+    // Per-def resolution cache: own sid -> resolved sid.
+    let mut resolved_cache: std::collections::HashMap<String, Option<String>> =
+        std::collections::HashMap::new();
+    let mut modelled: BTreeMap<String, crate::materials::PropModelData> = BTreeMap::new();
+    let mut cells: Vec<(i32, i32, u32, String)> = Vec::new();
+    for block in blocks {
+        let (ox, oy, oz) = block
+            .origin
+            .as_ref()
+            .map(|o| (o.x, o.y, o.z))
+            .unwrap_or((0, 0, 0));
+        for (i, &t) in block
+            .terrain
+            .as_ref()
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+            .iter()
+            .enumerate()
+        {
+            if t == 0 {
+                continue;
+            }
+            let Some(sid) = shrub_strings.get(&t) else {
                 continue;
             };
             let resolved = resolved_cache
