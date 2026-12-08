@@ -4,10 +4,17 @@
 //! constructors turn a part's sprite into fine geometry, and a
 //! vehicle-level analysis over the part layout supplies the
 //! zones the constructors need (cabin, deck line, front/rear).
-//! The composition is a faithful port of the 2026-11-24 Python
-//! prototype (`mockup3.py` + `export_models.py`, out of repo),
-//! which is the spec: S1's gate pins per-tile cell occupancy
-//! against the prototype's exported car models exactly.
+//! The composition is a port of the 2026-11-24 Python
+//! prototype (`mockup3.py` + `export_models.py`, out of repo);
+//! its profile was z-level scale (roof 2.81 m), so on
+//! 2026-12-08 Joey picked mockup variant B, real-car scale
+//! (roof 1.44 m, beltline 0.94 m, wheel 0.69 m — diagnosis
+//! car-diagnosis-iso-measurements-2026-12-07.md, mockups
+//! car-mockups-2026-12-08/). The constructors and colouring
+//! still follow the prototype; the profile constants below
+//! are variant B, and the S1 occupancy fixture is
+//! re-baselined to them (vehicle_real_scale_gate pins the
+//! heights in metres so the scale cannot drift silently).
 //!
 //! Coordinates: vehicle frame, x = forward (+x is the front,
 //! where the headlights are), y = south, z = up. Models are
@@ -36,21 +43,34 @@ pub const FINE: i32 = 32;
 /// Fine rows per z-level in a vehicle model.
 pub const LEVEL_ROWS: u32 = 96;
 
-// Profile constants, in mockup units (48 per z-level).
-const CLEAR: f64 = 9.0;
-const FRAME_Z: (f64, f64) = (3.0, 11.0);
-const DECK: f64 = 26.0;
-const GLASS_TOP: f64 = 40.0;
-const ROOF_Z: (f64, f64) = (40.0, 45.0);
-const SEAT_Z: (f64, f64) = (11.0, 20.0);
-const WHEEL_R: i32 = 16;
-/// Stage-G S4: pickup bed floor height (mockup units;
-/// assistant-chosen, tuned at the S5 review).
-const BED_FLOOR: f64 = 14.0;
+// Profile constants, variant B real-car scale, in mockup
+// units (48 per z-level, 1 unit = 6.25 cm; fine rows are
+// units × 2). Heights: floor 0.34 m, beltline 0.94 m,
+// glass top 1.38 m, roof top 1.44 m.
+const CLEAR: f64 = 5.5;
+const FRAME_Z: (f64, f64) = (4.0, 8.0);
+const DECK: f64 = 15.0;
+const GLASS_TOP: f64 = 22.0;
+const ROOF_Z: (f64, f64) = (22.0, 23.0);
+const SEAT_Z: (f64, f64) = (7.0, 17.0);
+/// Wheel radius in FINE cells (3.125 cm each), both axes:
+/// 11 fine = 0.34 m radius, 0.69 m diameter, centre at fine
+/// row 11. The old constructor used this number as fine
+/// columns horizontally but mockup units vertically, which
+/// drew a 1 m wide × 2 m tall ellipse; the vertical extent
+/// is converted to mockup units (÷2) at the `put` site.
+const WHEEL_R: i32 = 11;
+/// Stage-G S4: pickup bed floor height (mockup units).
+/// Was 14 at deck 26; scaled by the deck ratio (15/26) so
+/// the bed keeps its depth under the new beltline.
+const BED_FLOOR: f64 = 8.0;
+/// Glass sheet thickness along its slope (mockup units).
+/// Was 3 under a 14-unit glass band; the band is now 7
+/// units (GLASS_TOP − DECK), so the sheet scales with it.
+const GLASS_THICK: f64 = 1.5;
 /// The glass colour (prototype GLASS).
 pub const GLASS: [u8; 3] = [70, 92, 110];
 const PILLAR: [u8; 3] = [24, 26, 30];
-const ROOF_PAINT: [u8; 3] = [24, 123, 180];
 
 /// Base ids with no sprite and no constructor (internal parts).
 const INTERNAL_PREFIXES: [&str; 7] = [
@@ -328,11 +348,11 @@ fn deck_top_at(z: &Zones, gx: i32, tx: i32) -> f64 {
     let lx = gx - tx * FINE;
     let f = lx as f64 / FINE as f64;
     if tx == z.front_x {
-        lerp(DECK, 17.0, f) // hood leading edge slopes down
+        lerp(DECK, 13.0, f) // hood leading edge slopes down (mockup B nose 13)
     } else if tx == z.rear_x {
-        lerp(21.0, 30.0, f) // rises toward the rear glass
+        lerp(13.0, 19.0, f) // trunk rear edge 13, rising to the rear-glass base 19
     } else if tx == z.roof_x0 - 1 {
-        lerp(DECK, 33.0, f) // rear-glass ramp zone
+        lerp(DECK, 20.0, f) // rear-glass ramp zone, approaching GLASS_TOP 22
     } else {
         DECK
     }
@@ -394,7 +414,9 @@ fn build_level(
                 };
                 let top = |_gx: i32, lx: i32, _ly: i32| {
                     if tx == z.roof_x0 && lx < 8 {
-                        lerp(41.0, ROOF_Z.1, lx as f64 / 8.0) // rear edge slopes down
+                        // Rear edge slopes down across the
+                        // roof slab's own thickness.
+                        lerp(ROOF_Z.0, ROOF_Z.1, lx as f64 / 8.0)
                     } else {
                         ROOF_Z.1
                     }
@@ -415,8 +437,8 @@ fn build_level(
                         let (lx, ly) = (sx * FINE / w, sy * FINE / h);
                         let (gx, gy) = (tx * FINE + lx, ty * FINE + ly);
                         let z1 = lerp(GLASS_TOP, DECK, lx as f64 / FINE as f64);
-                        put(&mut grid, gx, gy, CLEAR, z1 - 3.0, [px[0], px[1], px[2]], "windshield");
-                        put(&mut grid, gx, gy, z1 - 3.0, z1, GLASS, "glass");
+                        put(&mut grid, gx, gy, CLEAR, z1 - GLASS_THICK, [px[0], px[1], px[2]], "windshield");
+                        put(&mut grid, gx, gy, z1 - GLASS_THICK, z1, GLASS, "glass");
                     }
                 }
             } else if base == "frame" || base == "xlframe" {
@@ -452,8 +474,11 @@ fn build_level(
         if tx == z.rear_x && !z.roof_tiles.is_empty() && z.rear_x >= z.roof_x0 - 1 {
             for lx in FINE / 2..FINE {
                 for ly in 0..FINE {
-                    let z1 = lerp(30.0, 41.0, (lx - FINE / 2) as f64 / (FINE / 2) as f64);
-                    put(&mut grid, tx * FINE + lx, ty * FINE + ly, z1 - 3.0, z1, GLASS, "glass");
+                    // From the trunk deck's cabin-edge height
+                    // (19, deck_top_at's rear lerp end) up to
+                    // the roof slab's underside.
+                    let z1 = lerp(19.0, ROOF_Z.0, (lx - FINE / 2) as f64 / (FINE / 2) as f64);
+                    put(&mut grid, tx * FINE + lx, ty * FINE + ly, z1 - GLASS_THICK, z1, GLASS, "glass");
                 }
             }
         }
@@ -473,7 +498,12 @@ fn build_level(
                         continue;
                     }
                     if edge < 1 {
-                        put(&mut grid, tx * FINE + lx, ty * FINE + ly, DECK, 32.0, GLASS, "glass");
+                        // Tumblehome step: the outer row stops
+                        // partway up the glass band (was 32,
+                        // 6/14 of the way from deck to glass
+                        // top; same fraction of the new band).
+                        let step = DECK + (GLASS_TOP - DECK) * 6.0 / 14.0;
+                        put(&mut grid, tx * FINE + lx, ty * FINE + ly, DECK, step, GLASS, "glass");
                     } else if edge < 3 {
                         put(&mut grid, tx * FINE + lx, ty * FINE + ly,
                             DECK, GLASS_TOP, GLASS, "glass");
@@ -498,15 +528,20 @@ fn build_level(
                 };
                 let cx = tx * FINE + FINE / 2;
                 for dx in -WHEEL_R..=WHEEL_R {
+                    // Fine cells on both axes (see WHEEL_R);
+                    // segment heights are mockup units, so
+                    // the vertical extent halves on the way
+                    // in. Centre at fine row WHEEL_R, bottom
+                    // at the ground, top at 2·WHEEL_R rows.
                     let half = ((WHEEL_R * WHEEL_R - dx * dx) as f64).sqrt() as i32;
-                    let col = if dx.abs() <= 5 { hub } else { tyre };
+                    let col = if dx.abs() <= 3 { hub } else { tyre };
                     for ly in &rows {
                         put(
                             &mut grid,
                             cx + dx,
                             ty * FINE + ly,
-                            (WHEEL_R - half) as f64,
-                            (WHEEL_R + half) as f64,
+                            (WHEEL_R - half) as f64 / 2.0,
+                            (WHEEL_R + half) as f64 / 2.0,
                             [col[0], col[1], col[2]],
                             "wheel",
                         );
@@ -518,8 +553,19 @@ fn build_level(
     (grid, z)
 }
 
-/// The exporter's crown + cabin-enclosure passes.
-fn crown_and_enclosure(grid: &mut Grid, z: &Zones, tiles: &BTreeMap<(i32, i32), Vec<PartSpot>>) {
+/// The exporter's crown + cabin-enclosure passes, with
+/// variant-B fixes: the enclosure roof takes the vehicle
+/// paint (not the prototype's fixed blue), and it does not
+/// extend over tiles carrying no parts — the city stub's
+/// (0,±1) tiles were a roof slab floating at 2.5 m with
+/// air underneath. A tile with parts (the gallery car's
+/// door rows, a stub given doors) still gets its enclosure.
+fn crown_and_enclosure(
+    grid: &mut Grid,
+    z: &Zones,
+    tiles: &BTreeMap<(i32, i32), Vec<PartSpot>>,
+    roof_colour: [u8; 3],
+) {
     // Lateral extent from the vehicle's own footprint (the
     // prototype's grid extent, made deterministic).
     let gy_lo = z.row_lo * FINE;
@@ -528,11 +574,15 @@ fn crown_and_enclosure(grid: &mut Grid, z: &Zones, tiles: &BTreeMap<(i32, i32), 
     let half_width = (gy_hi - gy_lo + 1) as f64 / 2.0;
     let crown_top = |gy: i32| -> f64 {
         let d = ((gy as f64 - centre).abs()) / half_width;
-        ROOF_Z.1 - py_round(3.0 * d * d) as f64
+        // Crown drop was 3 units inside a 5-unit roof slab;
+        // the B slab is 1 unit thick, so the drop scales to
+        // half of it (edge top 22.5, centre 23 — one fine
+        // row of crown, never below the slab's underside).
+        ROOF_Z.1 - 0.5 * d * d
     };
     for ((_, gy), segs) in grid.iter_mut() {
         for s in segs.iter_mut() {
-            if s.z0 == ROOF_Z.0 && s.z1 > 44.5 {
+            if s.z0 == ROOF_Z.0 && s.z1 > ROOF_Z.1 - 0.5 {
                 s.z1 = crown_top(*gy);
             }
         }
@@ -550,13 +600,17 @@ fn crown_and_enclosure(grid: &mut Grid, z: &Zones, tiles: &BTreeMap<(i32, i32), 
         r.dedup();
         r
     };
-    let _ = tiles;
     for tx in &roof_xs {
         for ty in [z.row_lo, z.row_hi] {
+            // No floating roof: a part-less tile gets no
+            // enclosure slab (see the fn doc).
+            if tiles.get(&(*tx, ty)).is_none_or(|ps| ps.is_empty()) {
+                continue;
+            }
             for lx in 0..FINE {
                 for ly in 0..FINE {
                     let gy = ty * FINE + ly;
-                    put(grid, tx * FINE + lx, gy, ROOF_Z.0, crown_top(gy), ROOF_PAINT, "roof");
+                    put(grid, tx * FINE + lx, gy, ROOF_Z.0, crown_top(gy), roof_colour, "roof");
                 }
             }
         }
@@ -569,7 +623,7 @@ fn crown_and_enclosure(grid: &mut Grid, z: &Zones, tiles: &BTreeMap<(i32, i32), 
                             .get(&(gx, gy))
                             .is_some_and(|segs| segs.iter().any(|s| s.z0 == ROOF_Z.0));
                         if !has_roof {
-                            put(grid, gx, gy, ROOF_Z.0, crown_top(gy), ROOF_PAINT, "roof");
+                            put(grid, gx, gy, ROOF_Z.0, crown_top(gy), roof_colour, "roof");
                         }
                     }
                 }
@@ -756,7 +810,7 @@ pub fn compose_vehicle(
     let mut out = Vec::new();
     for (zl, tiles) in levels {
         let (mut grid, z) = build_level(&tiles, sprites);
-        crown_and_enclosure(&mut grid, &z, &tiles);
+        crown_and_enclosure(&mut grid, &z, &tiles, colorizer.roof_colour());
         frame_tubes(&mut grid, &z, &tiles, sprites);
         for ((tx, ty), model) in fill(&grid, &colorizer) {
             out.push(((tx, ty, zl), model));
@@ -897,6 +951,17 @@ impl<'a> Colorizer<'a> {
         self.paint
     }
 
+    /// The roof's colour: the vehicle paint. The vp_roof
+    /// plan-view sprite is blue for every car in the
+    /// tileset, so its dominant is a tileset convention,
+    /// not this vehicle's colour — variant B roofs are
+    /// painted like the body (mockup B, diagnosis #6).
+    /// With no achromatic paint part to take a paint from,
+    /// fall back to the unified side paint, never the blue.
+    pub fn roof_colour(&self) -> [u8; 3] {
+        self.paint.unwrap_or(self.side_paint)
+    }
+
     /// Shift an achromatic paint part's colour onto the
     /// vehicle paint, preserving its delta from the part's
     /// own dominant (the prototype's `repaint()`).
@@ -924,6 +989,21 @@ impl<'a> Colorizer<'a> {
             return GLASS;
         } else if part == "wheel" || part == "pillar" {
             return top_color;
+        } else if part == "roof" {
+            // Roof segments carry either the blue vp_roof
+            // sprite colour or the enclosure's paint; both
+            // resolve to the vehicle paint (see
+            // roof_colour), shaded down the slab like a
+            // panel side.
+            let base = self.roof_colour();
+            if depth < 1.0 {
+                return base;
+            } else if depth < 2.0 {
+                return self.side_trim;
+            }
+            let span = ((z1 - z0) - 2.0).max(1.0);
+            let f = 1.0 - 0.3 * ((depth - 2.0) / span).clamp(0.0, 1.0);
+            return shade(base, f);
         }
         let tab = self.table_for(part);
         if depth < 1.0 {
@@ -971,8 +1051,10 @@ impl<'a> Colorizer<'a> {
             }
         }
         // Underbody: below the body floor, non-wheel mass
-        // reads as shadow, not grey boxes.
-        if part != "wheel" && (y as f64) / 2.0 < 8.5 {
+        // reads as shadow, not grey boxes. The threshold
+        // tracks CLEAR (was 8.5 under a floor at 9); leaving
+        // it would shade the lower half of the new body side.
+        if part != "wheel" && (y as f64) / 2.0 < CLEAR - 0.5 {
             col = shade(col, 0.3);
         }
         col

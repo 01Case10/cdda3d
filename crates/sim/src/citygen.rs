@@ -960,7 +960,12 @@ fn emit(seed: u64, g: &Grids, sc: &Scatter) -> String {
         ));
         // The destructible_street car part pattern: 4 wheels,
         // 3 frame, seat, controls, roof (flags 4 = FLAG_ROOF),
-        // tank, engine, windshield, trunk.
+        // tank, engine, windshield, trunk — plus, since the
+        // real-car scale tuning (variant B, 2026-12-08),
+        // doors on the cabin sides and halfboards over the
+        // wheels, as the real `car` def mounts them. Without
+        // them the stub had no body panels at all and its
+        // (0,±1) tiles were part-less under the roof.
         let parts: &[(&str, [i32; 3], u32)] = &[
             ("wheel", [1, -1, 0], 0),
             ("wheel", [1, 1, 0], 0),
@@ -976,6 +981,12 @@ fn emit(seed: u64, g: &Grids, sc: &Scatter) -> String {
             ("engine_v8", [1, 0, 0], 0),
             ("windshield", [1, 0, 0], 0),
             ("trunk", [-1, 0, 0], 0),
+            ("door", [0, -1, 0], 0),
+            ("door", [0, 1, 0], 0),
+            ("halfboard", [1, -1, 0], 0),
+            ("halfboard", [1, 1, 0], 0),
+            ("halfboard", [-1, -1, 0], 0),
+            ("halfboard", [-1, 1, 0], 0),
         ];
         for (type_id, mount, flags) in parts {
             out.push_str(&format!(

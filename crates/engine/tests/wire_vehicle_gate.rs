@@ -432,3 +432,36 @@ fn player_on_foot_has_no_lift() {
         "no entity is lifted while the player is on foot"
     );
 }
+
+#[test]
+fn textured_wire_world_seats_fine_vehicle_models() {
+    // Variant B (2026-12-08): the wire paths coarse-stamped
+    // vehicles with per-vpart materials (blue vp_roof slab,
+    // 3-block body) while only fixture/gallery paths seated
+    // Stage-G fine models — so city cars never showed the
+    // tuned composer. A textured wire prep must seat the
+    // fine model: thousands of quads over the bare world,
+    // where the coarse stamp adds only a few dozen.
+    if !have_table() {
+        eprintln!("SKIP wire fine vehicle: model table absent (assets/ultica_run1)");
+        return;
+    }
+    let (defs, snap) = street_block();
+    let wire = seat(&snap, &defs);
+    let mut bare_snap = snap.clone();
+    bare_snap.vehicles = None;
+    let bare = seat(&bare_snap, &defs);
+    let visible: Vec<i32> = (-10..=0).collect();
+    let dir = ultica_dir();
+    let (_m, stats_car, _) =
+        prepare_raster_wire(&visible, &wire, None, None, Some(&dir)).expect("car prep");
+    let (_m, stats_bare, _) =
+        prepare_raster_wire(&visible, &bare, None, None, Some(&dir)).expect("bare prep");
+    let delta = stats_car.quads as i64 - stats_bare.quads as i64;
+    assert!(
+        delta > 1000,
+        "fine vehicle seating adds thousands of quads (delta {delta}, car {} vs bare {})",
+        stats_car.quads,
+        stats_bare.quads
+    );
+}
