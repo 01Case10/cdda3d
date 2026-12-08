@@ -806,7 +806,7 @@ pub(crate) fn extend_prop_scene_with_wire_terrain(
         return Ok(props.clone());
     }
     // The scene's own grass block, copied verbatim (the
-    // same search `stamp_wire_trees_into` performs).
+    // same search `stamp_wire_standing_into` performs).
     let grass_block = ids
         .iter()
         .find(|(_, s)| s.as_str() == "t_grass")
@@ -866,14 +866,15 @@ pub(crate) fn extend_prop_scene_with_wire_terrain(
 }
 
 /// The prop-colour scene for a wire world's fine stamping:
-/// the furniture scene's models plus the tree scene's
-/// models, so `prep_prop_spec`'s colour set covers both
-/// (its placements are never read — the two scenes stamp
-/// through different seaters). Without trees this is exactly
-/// the furniture scene.
+/// the furniture scene's models plus the tree and shrub
+/// scenes' models, so `prep_prop_spec`'s colour set covers
+/// all three (its placements are never read — the scenes
+/// stamp through different seaters). Without trees/shrubs
+/// this is exactly the furniture scene.
 pub(crate) fn wire_color_scene(
     furniture: Option<&crate::frame::PropScene>,
     trees: Option<&crate::frame::PropScene>,
+    shrubs: Option<&crate::frame::PropScene>,
 ) -> crate::frame::PropScene {
     let mut out = furniture.cloned().unwrap_or(crate::frame::PropScene {
         models: Vec::new(),
@@ -882,36 +883,49 @@ pub(crate) fn wire_color_scene(
     if let Some(t) = trees {
         out.models.extend(t.models.iter().cloned());
     }
+    if let Some(s) = shrubs {
+        out.models.extend(s.models.iter().cloned());
+    }
     out
 }
 
-/// Stamp a wire world's tree models into `layer` (built by
-/// the furniture stamper over the same `map`): the trees
-/// stand on their tiles' floor SLAB via
+/// Stamp a wire world's tree or shrub models into `layer`
+/// (built by the furniture stamper over the same `map`):
+/// the models stand on their tiles' floor SLAB via
 /// `snapshot_world::stamp_slab_top_standing`, with each
-/// modelled tree's coarse column replaced by the scene's own
+/// modelled tile's coarse column replaced by the scene's own
 /// grass block (the first `t_grass` block in the map, copied
 /// verbatim — colour and texture layers travel with it), so
-/// the tree stands on the same surface the surrounding
+/// the model stands on the same surface the surrounding
 /// ground presents. The stamper itself skips tiles the
-/// cutaway/mask aired. Each seated tree's treetop roof slab
-/// above it is cleared (`WireScene::tree_roof_ids` — the
-/// model is the canopy; the slab has no material and
-/// rendered as a flat green cube). Errors: a model exceeding
-/// its tile.
-pub(crate) fn stamp_wire_trees_into(
+/// cutaway/mask aired. With `clear_tree_roofs` (the tree
+/// scene), each seated tree's treetop roof slab above it is
+/// cleared (`WireScene::tree_roof_ids` — the model is the
+/// canopy; the slab has no material and rendered as a flat
+/// green cube). Shrubs pass `false`: they carry no roof
+/// slab. Errors: a model exceeding its tile.
+pub(crate) fn stamp_wire_standing_into(
     map: &mut mesher::chunk::ChunkMap,
     layer: &mut mesher::fine::FineLayer,
     wire: &crate::wire::WireScene,
-    trees: &crate::frame::PropScene,
+    scene: &crate::frame::PropScene,
     prep: &PropPrep,
     scale: mesher::scale::WorldScale,
+    clear_tree_roofs: bool,
 ) -> Result<(), String> {
+    // Ground replacement for the modelled tile's slab:
+    // grass preferred (the surface trees/shrubs stand on
+    // outdoors), then dirt/floor so a grass-less scene
+    // (shrub_walk is all t_floor) still suppresses the
+    // coarse column instead of occluding the model.
     let grass_block = wire.material_ids.as_ref().and_then(|ids| {
-        let grass_id = ids
+        let grass_id = ["t_grass", "t_dirt", "t_floor"]
             .iter()
-            .find(|(_, s)| s.as_str() == "t_grass")
-            .map(|(id, _)| *id)?;
+            .find_map(|want| {
+                ids.iter()
+                    .find(|(_, s)| s.as_str() == *want)
+                    .map(|(id, _)| *id)
+            })?;
         for chunk in map.chunks.values() {
             let size = chunk.grid.size;
             for bz in 0..size[2] as i32 {
@@ -929,7 +943,7 @@ pub(crate) fn stamp_wire_trees_into(
     });
     let block_fn =
         crate::snapshot_world::prop_block_for(&prep.colors, prep.base_id, prep.first_layer);
-    let adapters: Vec<(u32, crate::snapshot_world::PropModelCells<'_>)> = trees
+    let adapters: Vec<(u32, crate::snapshot_world::PropModelCells<'_>)> = scene
         .models
         .iter()
         .map(|(id, model)| {
@@ -953,7 +967,7 @@ pub(crate) fn stamp_wire_trees_into(
     // city oblique's edge dots, 2026-12-08). A tree with no
     // model has no placement and keeps its slab as the
     // fallback canopy.
-    let modelled: Vec<(i32, i32, u32)> = trees
+    let modelled: Vec<(i32, i32, u32)> = scene
         .placements
         .iter()
         .filter(|p| resolve(p.furn_id).is_some())
@@ -962,12 +976,12 @@ pub(crate) fn stamp_wire_trees_into(
     crate::snapshot_world::stamp_slab_top_standing(
         map,
         layer,
-        &trees.placements,
+        &scene.placements,
         scale,
         &resolve,
         grass_block,
     )
-    .map_err(|e| format!("wire tree stamp: {e}"))?;
+    .map_err(|e| format!("wire standing-model stamp: {e}"))?;
     // Clear each seated tree's treetop roof slab (see
     // `WireScene::tree_roof_ids`): the column builder stamps
     // the tree def's `roof_result` (`t_treetop` and kin) as a
@@ -977,7 +991,7 @@ pub(crate) fn stamp_wire_trees_into(
     // hiding the fine model's canopy top (2026-12-08). The
     // model IS the canopy. Guarded by id: only a block whose
     // id is a tree roof id is cleared, never a real roof.
-    if !wire.tree_roof_ids.is_empty() {
+    if clear_tree_roofs && !wire.tree_roof_ids.is_empty() {
         let per = scale.blocks_per_z_level.max(1);
         let slab = scale.floor_slab_blocks.min(per).max(1) as i32;
         for (x, y, level) in modelled {
@@ -1714,7 +1728,9 @@ pub fn prepare_raster_house_lit_vp(
 /// `prep_prop_spec` builds (the untextured fixture posture).
 /// Terrain fine models: when the wire scene carries a
 /// tree scene ([`crate::wire::WireScene::trees`], derived
-/// from the snapshot's TREE-flagged terrain), the trees
+/// from the snapshot's TREE-flagged terrain) or a shrub
+/// scene ([`crate::wire::WireScene::shrubs`], derived from
+/// the snapshot's SHRUB-flagged terrain), the trees/shrubs
 /// stamp into the same fine layer on their tiles' floor
 /// slab — since the fill rule (2026-11-30) the surrounding
 /// ground presents its surface at the slab top. Fence-kind
@@ -1752,7 +1768,8 @@ pub fn prepare_raster_wire(
         _ => None,
     };
     // Fine seating dispatch: the props arms run when the
-    // scene carries furniture props, tree models, or both.
+    // scene carries furniture props, tree models, shrub
+    // models, or any combination.
     // D3-A (2026-12-01): a TEXTURED wire world always
     // takes the props route, even when the snapshot
     // derived no furniture/tree scenes — fence-kind
@@ -1764,7 +1781,7 @@ pub fn prepare_raster_wire(
     // their fences unseated. The no-props arms below
     // survive for UNTEXURED wire worlds only (the
     // palette/gate posture: no table, no models exist).
-    if tex_ids.is_none() && wire.props.is_none() && wire.trees.is_none() {
+    if tex_ids.is_none() && wire.props.is_none() && wire.trees.is_none() && wire.shrubs.is_none() {
         // No-props arms: the full textured spec (shore +
         // blend assignments over the filtered map).
         let mut spec_opt = None;
@@ -1871,7 +1888,7 @@ pub fn prepare_raster_wire(
         Some((_, c)) => c.clone(),
         None => Default::default(),
     };
-    let color_scene = wire_color_scene(Some(props), wire.trees.as_ref());
+    let color_scene = wire_color_scene(Some(props), wire.trees.as_ref(), wire.shrubs.as_ref());
     // Lane V: with textures seated, the vehicle scene's
     // vpart materials join the base spec (merged id map +
     // state assignments) and the resolved materials stamp
@@ -1922,7 +1939,10 @@ pub fn prepare_raster_wire(
         // Unlit with props: stamp + fine-mesh.
         let mut layer = stamp_props_into(&mut filtered, &props.placements, props, &prep, scale)?;
         if let Some(trees) = &wire.trees {
-            stamp_wire_trees_into(&mut filtered, &mut layer, wire, trees, &prep, scale)?;
+            stamp_wire_standing_into(&mut filtered, &mut layer, wire, trees, &prep, scale, true)?;
+        }
+        if let Some(shrubs) = &wire.shrubs {
+            stamp_wire_standing_into(&mut filtered, &mut layer, wire, shrubs, &prep, scale, false)?;
         }
         let (meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
         return Ok((meshes, stats, spec_opt));
@@ -1943,7 +1963,10 @@ pub fn prepare_raster_wire(
         .collect();
     let mut layer = stamp_props_into(&mut filtered, &kept, props, &prep, scale)?;
     if let Some(trees) = &wire.trees {
-        stamp_wire_trees_into(&mut filtered, &mut layer, wire, trees, &prep, scale)?;
+        stamp_wire_standing_into(&mut filtered, &mut layer, wire, trees, &prep, scale, true)?;
+    }
+    if let Some(shrubs) = &wire.shrubs {
+        stamp_wire_standing_into(&mut filtered, &mut layer, wire, shrubs, &prep, scale, false)?;
     }
     let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
     lighting::bake_pass_meshes(&mut meshes, &lit.grid, lit.env, scale, lit.min_game_z);
@@ -2633,6 +2656,7 @@ mod fence_composition_gate {
             entities: Vec::new(),
             trees: None,
             tree_roof_ids: std::collections::HashSet::new(),
+            shrubs: None,
             vehicles: None,
             // Conditional cutaway (main): this hermetic scene
             // derives no roof cuts.
@@ -2736,6 +2760,7 @@ mod tree_top_gate {
             entities: Vec::new(),
             trees: None,
             tree_roof_ids: [1003u32].into_iter().collect(),
+            shrubs: None,
             vehicles: None,
             roof_cuts: std::collections::HashSet::new(),
             roof_cut_player_z: None,
@@ -2760,7 +2785,7 @@ mod tree_top_gate {
         let mut layer = FineLayer::new(
             scale.blocks_per_z_level as i32 * mesher::fine::FINE,
         );
-        stamp_wire_trees_into(&mut map, &mut layer, &wire, &trees, &prep, scale)
+        stamp_wire_standing_into(&mut map, &mut layer, &wire, &trees, &prep, scale, true)
             .expect("tree stamp");
 
         assert!(

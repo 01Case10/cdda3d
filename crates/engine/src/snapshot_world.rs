@@ -555,9 +555,15 @@ pub fn stamp_slab_top_standing<'m>(
             for bz in base..base + slab {
                 map.set_global_block(p.x, p.y, bz, ground);
             }
-            for bz in base + slab..base + per {
-                map.set_global_block(p.x, p.y, bz, Block::AIR);
-            }
+        }
+        // Air above the slab unconditionally: with no ground
+        // replacement available (a wire scene with no grass
+        // tile), the coarse column otherwise stays and
+        // occludes the fine model stamped inside it — the
+        // render shows the coarse rectangle, not the model
+        // (2026-12-08 shrub shape lane).
+        for bz in base + slab..base + per {
+            map.set_global_block(p.x, p.y, bz, Block::AIR);
         }
         let z0 = fine_z_origin(scale, p.level);
         let r = mesher::fine::stamp_model_rotated(layer, (p.x, p.y), z0, model, p.quarter_turns)?;
