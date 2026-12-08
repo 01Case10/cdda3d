@@ -1420,6 +1420,12 @@ impl World {
             category: def
                 .and_then(|d| d.item_category_id())
                 .unwrap_or_else(|| "other".to_string()),
+            // Slice 2: the def's prose description for the
+            // Modern detail pane (same P1 field crafting
+            // and look already read). Empty when absent.
+            description: def
+                .and_then(|d| d.description.clone())
+                .unwrap_or_default(),
         }
     }
 
@@ -2004,6 +2010,7 @@ impl World {
                             weight_g: 0,
                             volume_ml: 0,
                             length_mm: 0,
+                            description: String::new(),
                         }
                     } else {
                         let (id, n) = self.carried[m as usize];

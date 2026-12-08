@@ -1411,6 +1411,11 @@ pub struct UiItemRow {
     pub volume_ml: u64,
     pub length_mm: u64,
     pub category: String,
+    /// Slice 2: the def's prose `description` (P1 import,
+    /// `Def.description`), plumbed for the Modern detail
+    /// pane. Empty when the def carries none — never
+    /// invented text.
+    pub description: String,
 }
 
 /// An item verb (Lane M2): the actions the item-action
@@ -1842,17 +1847,41 @@ impl Layout {
 /// P3): a category heading, or an item row carrying its
 /// SOURCE index (position in the carried / ground list).
 /// Headings are display furniture — the cursor walks item
-/// rows only.
+/// rows only. Public since slice 2: the engine's Blitz
+/// inventory document renders the same display model.
 #[derive(Debug, Clone, PartialEq)]
-enum SelRow {
+pub enum SelRow {
     Heading(String),
     Item(usize),
+}
+
+/// Slice 2 (mockup 01): the Modern inventory's category
+/// tabs, in tab order. Index 0 is All (no tab filter).
+pub const INVENTORY_TABS: [&str; 7] = [
+    "All", "Weapons", "Ammo", "Tools", "Food", "Clothing", "Books",
+];
+
+/// Which Modern inventory tab a CDDA category id belongs
+/// to (mockup 01's tab set). Categories outside the tab
+/// set (spare parts, containers, other, ...) show under
+/// All only — the tabs are a filter, never a hiding place
+/// for a capability: All always carries everything.
+pub fn inventory_tab_for_category(category: &str) -> usize {
+    match category {
+        "guns" | "weapons" | "WEAPON_HELD" | "magazines" => 1,
+        "ammo" => 2,
+        "tools" => 3,
+        "food" | "drugs" => 4,
+        "clothing" | "armor" | "ITEMS_WORN" | "exosuit" => 5,
+        "books" | "manuals" | "ma_manuals" => 6,
+        _ => 0,
+    }
 }
 
 /// The invlet letter for item-row ordinal `n` (Parity P3):
 /// a..z then A..Z — CDDA's invlet assignment order. Rows
 /// past 52 get no letter.
-fn invlet_char(n: usize) -> Option<char> {
+pub fn invlet_char(n: usize) -> Option<char> {
     match n {
         0..=25 => char::from_u32('a' as u32 + n as u32),
         26..=51 => char::from_u32('A' as u32 + (n - 26) as u32),
@@ -1915,7 +1944,7 @@ pub struct Ui {
     /// (Lane M2: the verb selector's rows depend on the
     /// verb, which is not part of the state), effective
     /// filter, source-rows fingerprint).
-    sel_cache_key: Option<(UiState, u8, String, u64)>,
+    sel_cache_key: Option<(UiState, u8, String, u64, usize)>,
     /// Lane M2: the verb selector's verb (meaningful only
     /// in the VerbSelect state).
     verb: ItemVerb,
@@ -1941,6 +1970,11 @@ pub struct Ui {
     /// on the buffer, as crafting's does).
     sel_filter: String,
     sel_edit: Option<String>,
+    /// Slice 2: the Modern inventory's active category tab
+    /// (index into `INVENTORY_TABS`; 0 = All). Modern view
+    /// state only — Classic never reads it, so Classic's
+    /// display model is unchanged. Cleared on `open`.
+    inv_tab: usize,
     /// Parity P3: first visible display line of the
     /// selector-family list (scroll offset, in display
     /// lines — headings included).
@@ -2053,6 +2087,7 @@ impl Ui {
             wait_sleep: false,
             sel_filter: String::new(),
             sel_edit: None,
+            inv_tab: 0,
             sel_top: 0,
             scroll_up: 0,
             log_filter: String::new(),
@@ -2152,6 +2187,7 @@ impl Ui {
         self.sel_cache_key = None;
         self.sel_filter.clear();
         self.sel_edit = None;
+        self.inv_tab = 0;
         self.sel_top = 0;
         self.scroll_up = 0;
         // A half-typed crafting filter never survives a
@@ -2322,6 +2358,46 @@ impl Ui {
         self.sel_edit.as_deref().unwrap_or(&self.sel_filter)
     }
 
+    /// Slice 2: the effective search text (edit buffer
+    /// while typing, else the committed filter) — the
+    /// Modern search box renders exactly this.
+    pub fn sel_filter_text(&self) -> &str {
+        self.sel_effective_filter()
+    }
+
+    /// Slice 2: whether search/filter entry is open.
+    pub fn sel_editing(&self) -> bool {
+        self.sel_edit.is_some()
+    }
+
+    /// Slice 2: the Modern inventory's active tab index
+    /// (into `INVENTORY_TABS`).
+    pub fn inventory_tab(&self) -> usize {
+        self.inv_tab
+    }
+
+    /// Slice 2: select a Modern inventory tab. The display
+    /// model rebuilds on the next `sel_ensure` (the tab is
+    /// in its cache key); the cursor resets to the first
+    /// row of the new tab, as a tab switch re-presents the
+    /// list. No turn, no world change — view state only.
+    pub fn set_inventory_tab(&mut self, tab: usize) {
+        if tab < INVENTORY_TABS.len() && tab != self.inv_tab {
+            self.inv_tab = tab;
+            self.cursor = 0;
+            self.sel_top = 0;
+            self.sel_cache_key = None;
+        }
+    }
+
+    /// Slice 2: the selector display model (headings +
+    /// item source indices) for renderers outside the grid
+    /// (the Blitz inventory document). Call `sel_ensure`
+    /// first, as the grid render does.
+    pub fn sel_display_rows(&self) -> &[SelRow] {
+        &self.sel_rows
+    }
+
     /// (Re)build the inventory-family display model
     /// (`sel_rows`) when its key changed: the state's source
     /// rows (carried for Inventory/Drop/DropAdjacent, the
@@ -2364,11 +2440,24 @@ impl Ui {
         } else {
             0
         };
+        // Slice 2: the Modern inventory tab filters the
+        // display model itself (so cursor, Enter, verbs and
+        // both renderers agree). Classic and every other
+        // selector carry tab 0 (All) in the key and never
+        // filter by it.
+        let tab = if self.state == UiState::Inventory
+            && self.effective_menu_style(MenuId::Inventory) == MenuStyle::Modern
+        {
+            self.inv_tab
+        } else {
+            0
+        };
         let key = (
             self.state,
             verb_disc,
             self.sel_effective_filter().to_string(),
             fp,
+            tab,
         );
         if self.sel_cache_key.as_ref() == Some(&key) {
             return;
@@ -2377,6 +2466,9 @@ impl Ui {
         let filter = self.sel_effective_filter().to_lowercase();
         let mut idx: Vec<usize> = (0..src.len())
             .filter(|&i| filter.is_empty() || src[i].name.to_lowercase().contains(&filter))
+            .filter(|&i| {
+                tab == 0 || inventory_tab_for_category(&src[i].category) == tab
+            })
             .collect();
         let rank_of = |cat: &str| {
             // The empty category is the ungrouped lead group
@@ -2426,8 +2518,9 @@ impl Ui {
     }
 
     /// Item-row count of the current display model (the
-    /// cursor's range; headings excluded).
-    fn sel_item_count(&self) -> usize {
+    /// cursor's range; headings excluded; slice 2: also
+    /// the Modern search box's match count).
+    pub fn sel_item_count(&self) -> usize {
         self.sel_rows
             .iter()
             .filter(|r| matches!(r, SelRow::Item(_)))
@@ -2754,6 +2847,20 @@ impl Ui {
             if self.sel_edit.is_some() {
                 return self.apply_sel_edit_key(key_code);
             }
+        }
+        // Slice 2: Modern Inventory category tabs (mockup
+        // 01, capability INV-05). Tab / `;` cycle the tab;
+        // the display model rebuilds through the cache key.
+        // Modern-only: Classic's key set is untouched (`;`
+        // and Tab stay unhandled there, as before).
+        if self.state == UiState::Inventory
+            && self.effective_menu_style(MenuId::Inventory) == MenuStyle::Modern
+            && (key_code == KEY_TAB || key_code == ';' as i32)
+        {
+            let next = (self.inv_tab + 1) % INVENTORY_TABS.len();
+            self.set_inventory_tab(next);
+            self.sel_ensure(view);
+            return true;
         }
         let len = self.list_len(view);
         match key_code {
@@ -4134,13 +4241,32 @@ impl Ui {
             .map(|x| x.volume_ml * x.count as u64)
             .sum();
         let longest_mm = view.carried_rows.iter().map(|x| x.length_mm).max().unwrap_or(0);
+        // Slice 2: search box carries the live match count
+        // (mockup 01), and the category tab row sits under
+        // it — the Blitz document is the primary Modern
+        // renderer; this grid fallback mirrors its content
+        // so the equivalence gate can drive it headless.
+        let matches = self.sel_item_count();
+        let match_word = if matches == 1 { "match" } else { "matches" };
         let filter_line = match &self.sel_edit {
-            Some(edit) => format!("Search [/]: {edit}"),
+            Some(edit) => format!("Search [/]: {edit}   {matches} {match_word}"),
             None if !self.sel_filter.is_empty() => {
-                format!("Search [/]: {}", self.sel_filter)
+                format!("Search [/]: {}   {matches} {match_word}", self.sel_filter)
             }
-            None => "Search [/]: (type to filter)".to_string(),
+            None => format!("Search [/]: (type to filter)   {matches} {match_word}"),
         };
+        let tabs_line = INVENTORY_TABS
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                if i == self.inv_tab {
+                    format!("[{name}]")
+                } else {
+                    format!(" {name} ")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
         let capacity = format!(
             "Weight (lbs): {:.1}/{:.1}   Volume (L): {:.2}   Longest (in.): {}",
             lbs(view.carried_weight_g),
@@ -4153,9 +4279,10 @@ impl Ui {
             g.text_bold(l + 2, t + 1, "Inventory (Modern)", COL_ACCENT, COL_BG);
             g.text(l + 2, t + 2, &capacity, COL_FG, COL_BG);
             g.text(l + 2, t + 3, &filter_line, COL_DIM, COL_BG);
+            g.text(l + 2, t + 4, &tabs_line, COL_ACCENT, COL_BG);
             if r > l + 2 {
                 let div: String = std::iter::repeat_n('─', r - l - 3).collect();
-                g.text(l + 2, t + 4, &div, COL_DIM, COL_BG);
+                g.text(l + 2, t + 5, &div, COL_DIM, COL_BG);
             }
             // Detail-pane divider.
             for y in (t + 1)..b {
@@ -4253,6 +4380,39 @@ impl Ui {
                 Some(row) => {
                     put_line(g, dy, &row.name, COL_ACCENT);
                     dy += 1;
+                    // Slice 2: the def's prose description
+                    // (plumbed into UiItemRow), word-wrapped
+                    // to the pane. Absent description says
+                    // so — never invented text.
+                    put_line(g, dy, "Description:", COL_PINK);
+                    dy += 1;
+                    if row.description.is_empty() {
+                        put_line(g, dy, "(none in defs)", COL_DIM);
+                        dy += 1;
+                    } else {
+                        let mut line = String::new();
+                        for word in row.description.split_whitespace() {
+                            if !line.is_empty()
+                                && line.chars().count() + 1 + word.chars().count()
+                                    > detail_w
+                            {
+                                put_line(g, dy, &line, COL_FG);
+                                dy += 1;
+                                line = String::new();
+                                if dy >= b - 6 {
+                                    break;
+                                }
+                            }
+                            if !line.is_empty() {
+                                line.push(' ');
+                            }
+                            line.push_str(word);
+                        }
+                        if !line.is_empty() && dy < b - 6 {
+                            put_line(g, dy, &line, COL_FG);
+                            dy += 1;
+                        }
+                    }
                     let cat = view
                         .item_categories
                         .iter()
@@ -4328,7 +4488,10 @@ impl Ui {
                 }
             }
         }
-        self.sel_footer(win, "j/k move  Enter: actions  Esc: back");
+        self.sel_footer(
+            win,
+            "j/k move  / search  Enter: actions  Esc: back  Right-click: actions",
+        );
     }
 
     fn render_inventory(&mut self, view: &UiView, layout: &Layout) {

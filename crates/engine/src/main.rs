@@ -414,10 +414,12 @@ fn headless_main(args: &[String]) -> ExitCode {
         cap.out = o.into();
     }
     if let Some(m) = value_after(args, "--blitz-menu") {
-        // Slice 1B retry: render a Blitz menu over the frame
-        // (only "options" exists so far — the slice-1 screen).
-        if m != "options" {
-            eprintln!("headless-capture: --blitz-menu must be options (got '{m}')");
+        // Slice 1B retry + slice 2: render a Blitz menu over
+        // the frame ("options", "inventory").
+        if m != "options" && m != "inventory" {
+            eprintln!(
+                "headless-capture: --blitz-menu must be options or inventory (got '{m}')"
+            );
             return ExitCode::from(2);
         }
         cap.blitz_menu = Some(m);

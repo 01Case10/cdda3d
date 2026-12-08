@@ -394,39 +394,79 @@ fn build_lab_ui_start(style: MenuStyle, start: &str) -> (World, DefRegistry) {
 /// INV-05: navigate by category. Classic `;` is NOT
 /// implemented (declared I6); Classic navigates by headings
 /// only. Modern navigates by tabs (mockup 01).
-/// Un-ignore in slice 2 (Inventory, 01 look).
+/// Un-ignored in slice 2 (Inventory, 01 look): the grid
+/// fallback carries the tab row + search match count, and
+/// the Blitz document gate (`blitz_inventory_doc`) proves
+/// the same through the document.
 #[test]
-#[ignore]
 fn t_inv_tabs_navigate_categories() {
     // (a) Classic: the category headings are present.
     let (mut classic, reg) = build_lab(MenuStyle::Classic);
     let rows = drive(&mut classic, &reg, "i");
     assert!(contains(&rows, "Guns"), "Classic inventory groups under headings");
-    // (b) Modern: a tab row exists.
+    // (b) Modern: a tab row exists, with the search match
+    // count (INV-06).
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
     let rows = drive(&mut modern, &reg, "i");
     assert!(
         contains(&rows, "[All]"),
         "Modern inventory has a tab row starting [All]: {rows:?}"
     );
+    assert!(
+        contains(&rows, "8 matches"),
+        "search box shows the match count: {rows:?}"
+    );
+    // Tab cycles to Weapons: the Glock stays, the
+    // screwdriver (Tools) leaves the list; no turn passes.
+    let turn = modern.game_turn;
+    modern.apply_input(&reg, &key_code_input(0x1003)); // KEY_TAB
+    let rows = modern.ui_grid().row_strings();
+    assert!(contains(&rows, "[Weapons]"), "Tab selects Weapons: {rows:?}");
+    assert!(contains(&rows, "Glock carry pistol"), "Weapons keeps the Glock");
+    assert!(!contains(&rows, "screwdriver"), "Weapons hides Tools rows: {rows:?}");
+    assert_eq!(modern.game_turn, turn, "tab switch is not a turn");
+    // Search narrows within the tab and counts matches;
+    // Esc cancels the edit (the recorded INV-07 finding:
+    // Enter opens item-action, it never commits the filter).
+    let rows = drive(&mut modern, &reg, "/glock");
+    assert!(contains(&rows, "1 match"), "search counts one match: {rows:?}");
+    modern.apply_input(&reg, &esc_input());
+    let rows = modern.ui_grid().row_strings();
+    assert!(
+        contains(&rows, "[Weapons]"),
+        "Esc cancels search, tab stays: {rows:?}"
+    );
 }
 
 /// INV-09: read item detail. Modern detail pane shows prose
 /// (mockup 01) — plumbing `Def.description` into the view.
-/// Un-ignore in slice 2.
+/// Un-ignored in slice 2: description plumbed into
+/// `UiItemRow`; the Blitz document gate proves the pane
+/// through the document.
 #[test]
-#[ignore]
 fn t_inv_detail_pane_shows_description() {
     // (a) Classic: the cursor item is present in the grid.
     let (mut classic, reg) = build_lab(MenuStyle::Classic);
     let rows = drive(&mut classic, &reg, "i");
     assert!(contains(&rows, "Glock"), "Classic inventory carries the Glock");
-    // (b) Modern: the detail pane labels its prose.
+    // (b) Modern: the detail pane labels its prose, and the
+    // prose is the def's real description (glock_19 in
+    // defs.json), not invented text.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
     let rows = drive(&mut modern, &reg, "i");
     assert!(
         contains(&rows, "Description"),
         "Modern detail pane shows a Description field: {rows:?}"
+    );
+    assert!(
+        contains(&rows, "9x19mm pistol of modest"),
+        "detail prose is the def description: {rows:?}"
+    );
+    // Moving the cursor re-presents the detail pane.
+    let rows = drive(&mut modern, &reg, "jjjjj");
+    assert!(
+        contains(&rows, "rock the size of a baseball"),
+        "rock detail prose follows the cursor: {rows:?}"
     );
 }
 

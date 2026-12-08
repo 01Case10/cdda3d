@@ -1580,7 +1580,7 @@ fn render_frame_scaled(
     queue: &wgpu::Queue,
     args: &CaptureArgs,
     mut rt_cache: Option<&mut Option<crate::rt::RtSceneCache>>,
-    mut scratch: Option<&mut FrameScratch>,
+    scratch: Option<&mut FrameScratch>,
 ) -> Result<FrameOutcome, CaptureError> {
     let scale = args.render_scale.max(1);
     if scale == 1 {

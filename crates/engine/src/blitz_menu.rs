@@ -28,12 +28,13 @@ use blitz_paint::paint_scene;
 use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::Viewport;
 use proto::{InputKind, InputT};
-use sim::ui::{MenuId, MenuStyle, Ui};
+use sim::ui::{ItemVerb, MenuId, MenuStyle, SelRow, Ui, INVENTORY_TABS};
 use sim::{DefRegistry, World};
 use vello_gpu::{RenderOptions, RenderTarget, RenderTargetConfig, Renderer as VelloRenderer};
 use wgpu_context::DeviceHandle;
 
 pub const OPTIONS_CSS: &str = include_str!("../assets/menus/options.css");
+pub const INVENTORY_CSS: &str = include_str!("../assets/menus/inventory.css");
 
 /// Build the Options document's HTML from the live `Ui` state.
 /// Same model as `render_options`: two radios, three override rows,
@@ -102,6 +103,268 @@ pub fn build_options_document(ui: &Ui, width: u32, height: u32) -> HtmlDocument 
     doc
 }
 
+fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn kg(grams: u64) -> f64 {
+    grams as f64 / 1000.0
+}
+
+fn lbs(grams: u64) -> f64 {
+    grams as f64 / 453.59237
+}
+
+/// Slice 2 — build the Modern Inventory document's HTML from
+/// live sim state (mockup 01 look): search box with match
+/// count, category tabs, grouped rows with weight/volume
+/// columns, worn pane pinned below the carried list, capacity
+/// header, and a detail pane for the cursor item with the
+/// def's real description and only its applicable verbs.
+///
+/// Everything shown is read from the world/view — no item text
+/// is written here. Two honest gaps, both declared in the
+/// pane rather than papered over: item melee damage is not
+/// in the defs data (no bash/cut/to-hit fields on items), and
+/// there is no volume capacity (no worn-container model), so
+/// the capacity line carries no volume denominator.
+pub fn inventory_html(world: &mut World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    world.ui.sel_ensure(&view);
+    let cursor = world.ui.cursor();
+    let matches = world.ui.sel_item_count();
+    let match_word = if matches == 1 { "match" } else { "matches" };
+    let search = world.ui.sel_filter_text().to_string();
+    let search_inner = if search.is_empty() {
+        r#"<span class="placeholder">type to filter</span>"#.to_string()
+    } else {
+        escape_html(&search)
+    };
+    let active_tab = world.ui.inventory_tab();
+    let tabs: Vec<String> = INVENTORY_TABS
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let sel = if i == active_tab { " selected" } else { "" };
+            format!(
+                r#"<div class="tab{sel}" id="tab-{}">{name}</div>"#,
+                name.to_ascii_lowercase()
+            )
+        })
+        .collect();
+    // Grouped rows from the shared selector display model —
+    // the same rows Classic and the grid fallback walk, so
+    // cursor, Enter and verbs agree across renderers.
+    let display: Vec<SelRow> = world.ui.sel_display_rows().to_vec();
+    let mut rows_html = String::new();
+    let mut ordinal = 0usize;
+    for row in &display {
+        match row {
+            SelRow::Heading(name) => {
+                rows_html.push_str(&format!(
+                    r#"<h3 class="category-heading">{}</h3>"#,
+                    escape_html(name)
+                ));
+            }
+            SelRow::Item(src) => {
+                if let Some(item) = view.carried_rows.get(*src) {
+                    let sel = if ordinal == cursor { " selected" } else { "" };
+                    let invlet = sim::ui::invlet_char(ordinal)
+                        .map(|c| c.to_string())
+                        .unwrap_or_default();
+                    let count = if item.count > 1 {
+                        format!(" x{}", item.count)
+                    } else {
+                        String::new()
+                    };
+                    rows_html.push_str(&format!(
+                        r#"<div class="item-row{sel}" id="inv-row-{ordinal}"><span class="invlet">{invlet}</span><span class="item-name">{}{count}</span><span class="item-weight">{:.2} kg</span><span class="item-volume">{:.2} L</span></div>"#,
+                        escape_html(&item.name),
+                        kg(item.weight_g * item.count as u64),
+                        item.volume_ml as f64 * item.count as f64 / 1000.0,
+                    ));
+                }
+                ordinal += 1;
+            }
+        }
+    }
+    if matches == 0 {
+        rows_html.push_str(r#"<div class="worn-empty">(no matches)</div>"#);
+    }
+    let worn_html = if view.worn_names.is_empty() {
+        r#"<div class="worn-empty">(none worn)</div>"#.to_string()
+    } else {
+        view.worn_names
+            .iter()
+            .map(|name| {
+                format!(
+                    r#"<div class="worn-row">++ {}</div>"#,
+                    escape_html(name)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let vol_ml: u64 = view
+        .carried_rows
+        .iter()
+        .map(|x| x.volume_ml * x.count as u64)
+        .sum();
+    let longest_mm = view
+        .carried_rows
+        .iter()
+        .map(|x| x.length_mm)
+        .max()
+        .unwrap_or(0);
+    let capacity = format!(
+        "Weight {:.1} / {:.1} lbs&nbsp;&nbsp;&nbsp;Volume {:.2} L&nbsp;&nbsp;&nbsp;Longest {} in",
+        lbs(view.carried_weight_g),
+        lbs(view.weight_capacity_g),
+        vol_ml as f64 / 1000.0,
+        (longest_mm as f64 / 25.4).round() as i64
+    );
+    // Detail pane: the cursor item, its real description,
+    // and exactly the verbs `item_action_entries` offers —
+    // the same set Enter's item-action menu shows.
+    let detail_html = match world.ui.cursor_source() {
+        Some(src) => match view.carried_rows.get(src) {
+            Some(item) => {
+                let count = if item.count > 1 {
+                    format!(" x{}", item.count)
+                } else {
+                    String::new()
+                };
+                let description = if item.description.is_empty() {
+                    "(no description in defs)".to_string()
+                } else {
+                    escape_html(&item.description)
+                };
+                let category = view
+                    .item_categories
+                    .iter()
+                    .find(|(id, _, _)| id == &item.category)
+                    .map(|c| c.1.clone())
+                    .unwrap_or_else(|| item.category.clone());
+                let mut stats = format!(
+                    r#"<div>Weight <span class="stat-value">{:.2} kg each, {:.2} kg total</span></div>
+<div>Volume <span class="stat-value">{:.2} L each, {:.2} L total</span></div>"#,
+                    kg(item.weight_g),
+                    kg(item.weight_g * item.count as u64),
+                    item.volume_ml as f64 / 1000.0,
+                    item.volume_ml as f64 * item.count as f64 / 1000.0,
+                );
+                if item.length_mm > 0 {
+                    stats.push_str(&format!(
+                        r#"<div>Length <span class="stat-value">{:.1} in</span></div>"#,
+                        item.length_mm as f64 / 25.4
+                    ));
+                }
+                stats.push_str(&format!(
+                    r#"<div>Category <span class="stat-value">{}</span></div>"#,
+                    escape_html(&category)
+                ));
+                // Data gap, declared: item melee damage is
+                // not in the defs (monster melee fields only).
+                stats.push_str(
+                    r#"<div>Damage <span class="stat-value">not in def data</span></div>"#,
+                );
+                if view.wielded_name.as_deref() == Some(item.name.as_str()) {
+                    stats.push_str(
+                        r#"<div>Status <span class="stat-value">wielded</span></div>"#,
+                    );
+                }
+                if view.worn_names.iter().any(|n| n == &item.name) {
+                    stats.push_str(
+                        r#"<div>Status <span class="stat-value">worn</span></div>"#,
+                    );
+                }
+                let entries = world.item_action_entries(reg, src);
+                let mut verbs = String::new();
+                for (i, entry) in entries.iter().enumerate() {
+                    let label = entry.verb.menu_label();
+                    let mut label = label.to_string();
+                    if let Some(first) = label.get_mut(0..1) {
+                        first.make_ascii_uppercase();
+                    }
+                    let slug = entry.verb.menu_label().replace(' ', "-");
+                    let primary = if i == 0 { " primary" } else { "" };
+                    verbs.push_str(&format!(
+                        r#"<div class="verb-button{primary}" id="verb-{slug}">{label} ({})</div>"#,
+                        entry.key
+                    ));
+                }
+                // Examine (mockup 01): the detail pane IS the
+                // examination — INV-09 has no Classic path for
+                // a carried item. The button carries no sim
+                // input and costs no turn; it names what the
+                // pane already shows.
+                verbs.push_str(
+                    r#"<div class="verb-button" id="verb-examine">Examine</div>"#,
+                );
+                format!(
+                    r#"<h1>{}{count}</h1>
+<p id="inv-description">{description}</p>
+<div class="detail-stats">{stats}</div>
+<div id="inv-verbs">{verbs}</div>
+<p class="verb-note">Only verbs that apply to {} are listed.</p>"#,
+                    escape_html(&item.name),
+                    escape_html(&item.name),
+                )
+            }
+            None => "<h1>(no item selected)</h1>".to_string(),
+        },
+        None => "<h1>(no item selected)</h1>".to_string(),
+    };
+    format!(
+        r#"<!DOCTYPE html>
+<html><head><style>{INVENTORY_CSS}</style></head>
+<body><main id="inventory">
+  <section id="inv-list-panel" class="panel">
+    <div class="search-row"><span class="search-label">Search</span><div id="inv-search">{search_inner}<span id="inv-match-count">{matches} {match_word}</span></div></div>
+    <nav id="inv-tabs">{}</nav>
+    <div id="inv-rows">{rows_html}</div>
+    <section id="inv-worn"><h3>WORN - pinned, always visible</h3>{worn_html}</section>
+    <div id="inv-capacity">{capacity}</div>
+    <footer>j/k move&nbsp;&nbsp;/ search&nbsp;&nbsp;Enter: actions&nbsp;&nbsp;Esc: back&nbsp;&nbsp;Right-click: actions</footer>
+  </section>
+  <aside id="inv-detail" class="panel">{detail_html}</aside>
+</main></body></html>"#,
+        tabs.join("\n")
+    )
+}
+
+/// Build the Modern Inventory document from live sim state,
+/// laid out for a `width` x `height` viewport.
+pub fn build_inventory_document(
+    world: &mut World,
+    reg: &DefRegistry,
+    width: u32,
+    height: u32,
+) -> HtmlDocument {
+    let config = DocumentConfig {
+        viewport: Some(Viewport {
+            window_size: (width, height),
+            hidpi_scale: 1.0,
+            zoom: 1.0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut doc = HtmlDocument::from_html(&inventory_html(world, reg), config);
+    doc.resolve_and_settle(0.0, None);
+    doc
+}
+
 /// Drive a live sim world to the Options screen (main menu, `t`
 /// Settings tab, Enter on the Options entry) from explicit defs /
 /// scene paths. Used by the headless-capture `--blitz-menu` path;
@@ -133,11 +396,50 @@ fn key_input(c: char) -> InputT {
 }
 
 fn enter_input() -> InputT {
+    key_code_input(0x1002)
+}
+
+fn key_code_input(code: i32) -> InputT {
     let mut input = InputT::default();
     input.kind = InputKind::Key;
-    input.key_code = 0x1002;
+    input.key_code = code;
     input.pressed = true;
     input
+}
+
+/// Drive a live sim world to the Modern Inventory screen for
+/// the headless capture, staged to mockup 01's composition by
+/// real inputs only: wear the t-shirt and backpack (so the
+/// pinned worn pane has content), open Inventory in Modern
+/// style, and move the cursor to the rock (detail pane shows
+/// the rock, as in the mockup) with the full grouped list
+/// visible. Every state shown is the sim's own after those
+/// inputs.
+pub fn open_inventory_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    // Wear selector: first eligible is the t-shirt, then the
+    // backpack (worn stacks leave the eligible set).
+    for _ in 0..2 {
+        world.apply_input(&reg, &key_input('W'));
+        world.apply_input(&reg, &enter_input());
+    }
+    world.apply_input(&reg, &key_input('i'));
+    // Cursor to the rock (grouped order: Glock, 9mm,
+    // screwdriver, cracker, book, rock, ...).
+    for _ in 0..5 {
+        world.apply_input(&reg, &key_input('j'));
+    }
+    if world.ui_state() != sim::ui::UiState::Inventory {
+        return Err("staging did not leave the Inventory screen open".to_string());
+    }
+    Ok((world, reg))
 }
 
 /// Resolve the workspace root by walking up from the current exe
@@ -168,9 +470,10 @@ pub fn workspace_root() -> Option<std::path::PathBuf> {
     None
 }
 
-/// Render the named Blitz menu (`"options"` only) from a live sim
-/// world into an offscreen texture on `device`, sized `size`.
-/// Returns the frame for `CaptureArgs::blitz_ui`.
+/// Render the named Blitz menu (`"options"` or `"inventory"`)
+/// from a live sim world into an offscreen texture on
+/// `device`, sized `size`. Returns the frame for
+/// `CaptureArgs::blitz_ui`.
 pub fn render_menu_frame(
     instance: &wgpu::Instance,
     adapter: &wgpu::Adapter,
@@ -179,15 +482,24 @@ pub fn render_menu_frame(
     name: &str,
     size: (u32, u32),
 ) -> Result<crate::frame::BlitzUiFrame, String> {
-    if name != "options" {
-        return Err(format!("unknown Blitz menu {name:?} (only \"options\")"));
-    }
     let root = workspace_root().ok_or("workspace root not found")?;
-    let (world, _reg) = open_options_world(
-        &root.join("tools/sim-defs/generated/defs.json"),
-        &root.join("crates/sim/scenes/parity_lab.toml"),
-    )?;
-    let mut doc = build_options_document(&world.ui, size.0, size.1);
+    let defs = root.join("tools/sim-defs/generated/defs.json");
+    let scene = root.join("crates/sim/scenes/parity_lab.toml");
+    let mut doc = match name {
+        "options" => {
+            let (world, _reg) = open_options_world(&defs, &scene)?;
+            build_options_document(&world.ui, size.0, size.1)
+        }
+        "inventory" => {
+            let (mut world, reg) = open_inventory_world(&defs, &scene)?;
+            build_inventory_document(&mut world, &reg, size.0, size.1)
+        }
+        other => {
+            return Err(format!(
+                "unknown Blitz menu {other:?} (\"options\" or \"inventory\")"
+            ))
+        }
+    };
     let mut renderer = BlitzMenuRenderer::new(instance, adapter, device, queue, size.0, size.1)?;
     renderer.render(&mut doc)?;
     Ok(crate::frame::BlitzUiFrame {
@@ -275,6 +587,181 @@ pub fn forward_blitz_click(
     let input = grid_click_input(world, row);
     world.apply_input(reg, &input);
     Some(row)
+}
+
+// ---------------------------------------------------------------------
+// Slice 2 input forwarding: Modern Inventory document hits ->
+// the same sim inputs the keys send. Tab clicks cycle Tab
+// keys to the target tab, row clicks walk j/k to the row,
+// verb clicks send Enter + the verb's menu hotkey (the
+// item-action confirm path — same rules, same turn cost),
+// search clicks send `/`. Right-click on a row selects it
+// and opens item-action (mockup 01's footer); Classic's
+// grid right-click (back out) is a different renderer and
+// is untouched. Keyboard events fall through unchanged:
+// j/k and arrows move, `/` + typing filters live (Enter
+// opens item-action, it never commits the filter — INV-07),
+// Enter opens item-action, Esc backs out.
+// ---------------------------------------------------------------------
+
+/// What an Inventory document hit resolved to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InventoryHit {
+    /// Category tab index (into `INVENTORY_TABS`).
+    Tab(usize),
+    /// Item-row ordinal in the display model.
+    Row(usize),
+    /// An applicable verb of the cursor item.
+    Verb(ItemVerb),
+    /// The Examine button (detail pane is the examination;
+    /// no sim input, no turn).
+    Examine,
+    /// The search box.
+    Search,
+}
+
+fn inventory_hit_for_id(id: &str) -> Option<InventoryHit> {
+    if id == "inv-search" || id == "inv-match-count" {
+        return Some(InventoryHit::Search);
+    }
+    if let Some(name) = id.strip_prefix("tab-") {
+        return INVENTORY_TABS
+            .iter()
+            .position(|t| t.to_ascii_lowercase() == name)
+            .map(InventoryHit::Tab);
+    }
+    if let Some(n) = id.strip_prefix("inv-row-") {
+        return n.parse::<usize>().ok().map(InventoryHit::Row);
+    }
+    if let Some(slug) = id.strip_prefix("verb-") {
+        if slug == "examine" {
+            return Some(InventoryHit::Examine);
+        }
+        return [
+            ItemVerb::Wield,
+            ItemVerb::Wear,
+            ItemVerb::TakeOff,
+            ItemVerb::Consume,
+            ItemVerb::Apply,
+            ItemVerb::Read,
+            ItemVerb::Disassemble,
+            ItemVerb::Throw,
+            ItemVerb::Drop,
+        ]
+        .into_iter()
+        .find(|v| v.menu_label().replace(' ', "-") == slug)
+        .map(InventoryHit::Verb);
+    }
+    None
+}
+
+/// Hit-test an Inventory document point: update `:hover`,
+/// then walk up from the hit node to the element carrying a
+/// known inventory id.
+pub fn inventory_hit_at_point(
+    doc: &mut HtmlDocument,
+    x: f32,
+    y: f32,
+) -> Option<InventoryHit> {
+    doc.set_hover_to(x, y);
+    let mut node = doc.hit(x, y)?.node_id;
+    for _ in 0..6 {
+        let current = doc.get_node(node)?;
+        if let Some(id) = current.attr("id".into()) {
+            if let Some(hit) = inventory_hit_for_id(id) {
+                return Some(hit);
+            }
+        }
+        node = current.parent_node()?.id;
+    }
+    None
+}
+
+fn select_row(world: &mut World, reg: &DefRegistry, ordinal: usize) {
+    let view = world.ui_view(reg);
+    world.ui.sel_ensure(&view);
+    let cursor = world.ui.cursor();
+    let (key, steps) = if ordinal >= cursor {
+        ('j', ordinal - cursor)
+    } else {
+        ('k', cursor - ordinal)
+    };
+    for _ in 0..steps {
+        world.apply_input(reg, &key_input(key));
+    }
+}
+
+/// Forward an Inventory document click at (x, y) to the sim
+/// as the equivalent key inputs. `button` is the mouse
+/// button (0 = left, 2 = right, matching the sim's
+/// MouseButton convention). Returns the resolved hit, or
+/// None if the point hit no inventory control.
+pub fn forward_inventory_click(
+    world: &mut World,
+    reg: &DefRegistry,
+    doc: &mut HtmlDocument,
+    x: f32,
+    y: f32,
+    button: u8,
+) -> Option<InventoryHit> {
+    let hit = inventory_hit_at_point(doc, x, y)?;
+    match hit {
+        InventoryHit::Tab(target) => {
+            if button != 0 {
+                return None;
+            }
+            let steps =
+                (target + INVENTORY_TABS.len() - world.ui.inventory_tab())
+                    % INVENTORY_TABS.len();
+            for _ in 0..steps {
+                world.apply_input(reg, &key_code_input(0x1003)); // KEY_TAB
+            }
+        }
+        InventoryHit::Row(ordinal) => {
+            select_row(world, reg, ordinal);
+            if button == 2 {
+                // Right-click: actions (mockup 01 footer).
+                world.apply_input(reg, &enter_input());
+            } else if button != 0 {
+                return None;
+            }
+        }
+        InventoryHit::Verb(verb) => {
+            if button != 0 {
+                return None;
+            }
+            // Enter opens item-action for the cursor item;
+            // the verb's menu hotkey confirms it — exactly
+            // the Classic key path, same turn cost. Only
+            // verbs the detail pane offered reach here, and
+            // those are `item_action_entries` verbatim.
+            let view = world.ui_view(reg);
+            world.ui.sel_ensure(&view);
+            let src = world.ui.cursor_source()?;
+            let entry = world
+                .item_action_entries(reg, src)
+                .into_iter()
+                .find(|e| e.verb == verb)?;
+            world.apply_input(reg, &enter_input());
+            world.apply_input(reg, &key_input(entry.key));
+        }
+        InventoryHit::Examine => {
+            if button != 0 {
+                return None;
+            }
+            // No sim input: the detail pane already shows
+            // the examination (INV-09, no Classic path).
+        }
+        InventoryHit::Search => {
+            if button != 0 {
+                return None;
+            }
+            if !world.ui.sel_editing() {
+                world.apply_input(reg, &key_input('/'));
+            }
+        }
+    }
+    Some(hit)
 }
 
 // ---------------------------------------------------------------------

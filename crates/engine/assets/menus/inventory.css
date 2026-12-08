@@ -1,0 +1,231 @@
+/* Slice 2 — Modern Inventory stylesheet (Blitz, real CSS).
+   Mockup 01 look: two panels over the live 3D world — list left
+   (search + match count, category tabs, grouped rows, worn pane
+   pinned below, capacity, footer), detail right (description,
+   stats, applicable verbs only). Body transparent so the world
+   shows around the panels. Palette follows mockup 01 / options.css. */
+body {
+  background: transparent;
+  color: #d2d2c8;
+  font-family: sans-serif;
+  font-size: 15px;
+  margin: 0;
+}
+
+main#inventory {
+  display: flex;
+  flex-direction: row;
+  gap: 18px;
+  margin: 28px;
+}
+
+.panel {
+  background: #121218;
+  border: 1px solid #5a6a7a;
+  border-radius: 6px;
+  padding: 14px 18px;
+}
+
+#inv-list-panel {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 2;
+  min-width: 520px;
+}
+
+#inv-detail {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-width: 300px;
+  background: #161c24;
+}
+
+.search-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.search-label {
+  font-weight: bold;
+  color: #ffffff;
+}
+
+#inv-search {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  border: 1px solid #5a6a7a;
+  padding: 4px 8px;
+  min-width: 340px;
+  color: #d2d2c8;
+  background: #0c0c12;
+}
+
+#inv-search .placeholder {
+  color: #96968e;
+}
+
+#inv-match-count {
+  color: #96968e;
+  margin-left: 12px;
+}
+
+#inv-tabs {
+  display: flex;
+  flex-direction: row;
+  gap: 6px;
+  margin: 10px 0 6px 0;
+}
+
+.tab {
+  border: 1px solid #5a6a7a;
+  padding: 3px 12px;
+  color: #d2d2c8;
+  background: #161c24;
+}
+
+.tab.selected {
+  background: #2f4f7f;
+  color: #ffffff;
+  font-weight: bold;
+}
+
+.tab:hover, .verb-button:hover {
+  background: #22303f;
+  color: #ffffff;
+}
+
+.item-row:hover {
+  background: #22303f;
+}
+
+#inv-rows {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.category-heading {
+  color: #5ab4ff;
+  font-weight: bold;
+  text-transform: uppercase;
+  margin: 10px 0 2px 0;
+  font-size: 14px;
+}
+
+.item-row {
+  display: flex;
+  flex-direction: row;
+  padding: 2px 8px;
+  border-radius: 3px;
+}
+
+.item-row.selected {
+  background: #2f4f7f;
+  color: #ffffff;
+  font-weight: bold;
+}
+
+.item-row .invlet {
+  color: #96968e;
+  min-width: 28px;
+}
+
+.item-row.selected .invlet {
+  color: #d2d2c8;
+}
+
+.item-row .item-name {
+  flex-grow: 1;
+}
+
+.item-row .item-weight,
+.item-row .item-volume {
+  color: #96968e;
+  min-width: 84px;
+  text-align: right;
+}
+
+.item-row.selected .item-weight,
+.item-row.selected .item-volume {
+  color: #d2d2c8;
+}
+
+#inv-worn {
+  margin-top: 18px;
+}
+
+#inv-worn h3 {
+  color: #5ab4ff;
+  margin: 0 0 4px 0;
+  font-size: 14px;
+}
+
+.worn-row {
+  padding: 1px 8px;
+}
+
+.worn-empty {
+  color: #96968e;
+  padding: 1px 8px;
+}
+
+#inv-capacity {
+  color: #96968e;
+  margin-top: 16px;
+}
+
+#inv-list-panel footer {
+  color: #96968e;
+  margin-top: 14px;
+}
+
+#inv-detail h1 {
+  color: #ffffff;
+  font-size: 20px;
+  margin: 0 0 8px 0;
+}
+
+#inv-description {
+  margin: 0 0 14px 0;
+  line-height: 1.35;
+}
+
+.detail-stats {
+  color: #96968e;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 16px;
+}
+
+.detail-stats .stat-value {
+  color: #d2d2c8;
+}
+
+#inv-verbs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.verb-button {
+  border: 1px solid #5a6a7a;
+  background: #121218;
+  padding: 6px 12px;
+  color: #d2d2c8;
+}
+
+.verb-button.primary {
+  font-weight: bold;
+  color: #ffffff;
+}
+
+.verb-note {
+  color: #e0a83c;
+  margin-top: 18px;
+  line-height: 1.35;
+}
