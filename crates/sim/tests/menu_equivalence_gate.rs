@@ -124,7 +124,8 @@ const CARRIED_NAMES: [&str; 8] = [
 ];
 
 /// The cursor item: the row carrying the `>` selection
-/// marker (both styles draw `"> {invlet} {name}"`).
+/// marker (Classic draws `"> {invlet} {name}"`, Modern
+/// `"> {name}"` — no invlet letters, Joey 2026-12-08).
 fn selected_name(rows: &[String]) -> Option<&'static str> {
     for row in rows {
         if row.contains('>') {
@@ -278,8 +279,11 @@ fn modern_inventory_grid_has_search_detail_and_worn_pane() {
     assert!(contains(&rows, "Search"), "search/filter line present");
     assert!(contains(&rows, "Guns"), "category heading present");
     assert!(contains(&rows, "Items worn"), "worn pane present");
-    // Invlets: the first row carries `a`.
-    assert!(contains(&rows, "a Glock"), "invlet 'a' on the first row");
+    // No invlet letters in Modern (Joey, 2026-12-08:
+    // mouse navigation, click to select); Classic keeps
+    // CDDA's invlets (asserted in the Classic test below).
+    assert!(contains(&rows, "> Glock"), "cursor row, no invlet letter");
+    assert!(!contains(&rows, "a Glock"), "no invlet 'a' in Modern");
     // Detail pane: the cursor item (Glock) with its real
     // fields — name, category, weight and volume from the
     // def's item summary, never an invented description.

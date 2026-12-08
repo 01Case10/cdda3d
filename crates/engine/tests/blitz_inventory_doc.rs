@@ -9,8 +9,15 @@
 //! only — never pixels, except the render test which reads
 //! back the texture the compositor samples.
 //!
+//! Collapsible sections + mouse-first selection (Joey,
+//! 2026-12-08): headings carry clickable [-]/[+] toggles,
+//! rows carry no invlet letters and are selected by
+//! clicking them. Collapse state is sim session state;
+//! search overrides collapse.
+//!
 //! Input forwarding is the production path
-//! (`forward_inventory_click`): tab clicks cycle Tab keys,
+//! (`forward_inventory_click`): heading clicks toggle
+//! collapse, tab clicks cycle Tab keys,
 //! row clicks walk j/k, verb clicks send Enter + the verb
 //! hotkey (the Classic item-action confirm path, same turn
 //! cost), search clicks send `/` and typing filters live
@@ -376,4 +383,227 @@ fn blitz_inventory_renders_to_texture() {
         transparent > 0,
         "transparent surround (world shows around panels): {transparent}/{total} px"
     );
+}
+
+/// Collapsible category sections (Joey, 2026-12-08): every
+/// heading carries a clickable [-] when expanded and [+]
+/// when collapsed. Collapsing hides that section's rows
+/// only, the heading stays with its stack count, collapse
+/// state is session state (survives document rebuilds and
+/// close/reopen), the cursor never lands on a hidden row
+/// (collapsing the cursor's section lands on the next
+/// visible row; collapsing a section above the cursor
+/// keeps the cursor on its item), j/k skip hidden rows,
+/// and the grid fallback mirrors the same state. The worn
+/// pane is pinned and has no toggle. No turn passes.
+#[test]
+fn blitz_inventory_sections_collapse_expand() {
+    let (mut world, reg) = open_inventory();
+    let turn = world.game_turn;
+
+    let html = blitz_menu::inventory_html(&mut world, &reg);
+    assert!(
+        html.contains("id=\"inv-toggle-spare_parts\""),
+        "spare parts heading carries a toggle: {html}"
+    );
+    assert!(html.contains(">[-]</span>"), "expanded sections show [-]");
+    assert!(html.contains("rock x3"), "rock visible while expanded");
+    assert!(
+        !html.contains("inv-toggle-worn"),
+        "worn pane is pinned, never collapsible"
+    );
+
+    // Cursor on the rock (ordinal 5), then collapse its
+    // section by clicking the [-] button.
+    drive(&mut world, &reg, "jjjjj");
+    assert_eq!(world.ui.cursor(), 5, "cursor on the rock");
+    let hit = click(&mut world, &reg, "#inv-toggle-spare_parts", 0);
+    assert_eq!(hit, Some(InventoryHit::SectionToggle("spare_parts".to_string())), "toggle click resolves");
+
+    let html = blitz_menu::inventory_html(&mut world, &reg);
+    assert!(html.contains(">[+]</span>"), "collapsed section shows [+]: {html}");
+    assert!(
+        html.contains("Spare parts (1)"),
+        "collapsed heading carries its stack count: {html}"
+    );
+    assert!(!html.contains("rock"), "rock row hidden while collapsed");
+    assert!(
+        html.contains("8 matches"),
+        "match count counts matches, not visible rows: {html}"
+    );
+    // Cursor landed on the next visible row (t-shirt, now
+    // ordinal 5); the detail pane follows it.
+    assert_eq!(world.ui.cursor(), 5, "cursor on next visible row");
+    assert!(html.contains("<h1>t-shirt</h1>"), "detail follows cursor");
+
+    // Grid fallback mirrors the collapsed state.
+    let view = world.ui_view(&reg);
+    world.ui.publish(&view).expect("publish grid");
+    let grid = world.ui_grid().row_strings().join("\n");
+    assert!(
+        grid.contains("[+] Spare parts (1)"),
+        "grid heading mirrors collapse: {grid}"
+    );
+    assert!(!grid.contains("rock"), "grid hides the rock row too");
+
+    // j/k walk visible rows only — the rock is never a
+    // landing spot while its section is collapsed.
+    drive(&mut world, &reg, "k");
+    assert_eq!(world.ui.cursor(), 4, "k to the book");
+    drive(&mut world, &reg, "jj");
+    assert_eq!(world.ui.cursor(), 6, "j past t-shirt to backpack, rock skipped");
+
+    // Collapse persists across a document rebuild and
+    // across closing/reopening the inventory (session
+    // state, like the tab).
+    let doc = blitz_menu::build_inventory_document(&mut world, &reg, W, H);
+    assert!(
+        doc.query_selector("#inv-toggle-spare_parts")
+            .unwrap()
+            .is_some(),
+        "toggle still in rebuilt document"
+    );
+    let html = blitz_menu::inventory_html(&mut world, &reg);
+    assert!(html.contains(">[+]</span>"), "still collapsed after rebuild");
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    drive(&mut world, &reg, "i");
+    assert_eq!(world.ui_state(), UiState::Inventory);
+    let html = blitz_menu::inventory_html(&mut world, &reg);
+    assert!(
+        html.contains(">[+]</span>") && !html.contains("rock"),
+        "collapse survives close/reopen: {html}"
+    );
+
+    // Click [+] to expand again: rock returns, [-] returns.
+    let hit = click(&mut world, &reg, "#inv-toggle-spare_parts", 0);
+    assert_eq!(hit, Some(InventoryHit::SectionToggle("spare_parts".to_string())), "expand click resolves");
+    let html = blitz_menu::inventory_html(&mut world, &reg);
+    assert!(html.contains("rock x3"), "rock back after expand");
+    assert!(html.contains(">[-]</span>"), "expanded shows [-] again");
+    assert!(!html.contains(">[+]</span>"), "no collapsed section remains");
+
+    // Collapsing a section ABOVE the cursor keeps the
+    // cursor on its item (ordinal shifts, item does not).
+    drive(&mut world, &reg, "jjjjj");
+    assert_eq!(world.ui.cursor(), 5, "cursor on the rock again");
+    let hit = click(&mut world, &reg, "#inv-toggle-guns", 0);
+    assert_eq!(hit, Some(InventoryHit::SectionToggle("guns".to_string())), "guns toggle resolves");
+    let html = blitz_menu::inventory_html(&mut world, &reg);
+    assert!(!html.contains("Glock"), "Glock hidden with Guns collapsed");
+    assert_eq!(world.ui.cursor(), 4, "cursor ordinal shifted up");
+    assert!(
+        html.contains("<h1>rock x3</h1>"),
+        "cursor stayed on the rock: {html}"
+    );
+    let hit = click(&mut world, &reg, "#inv-toggle-guns", 0);
+    assert_eq!(hit, Some(InventoryHit::SectionToggle("guns".to_string())));
+    let html = blitz_menu::inventory_html(&mut world, &reg);
+    assert!(html.contains("Glock carry pistol"), "Guns expanded again");
+    assert_eq!(world.ui.cursor(), 5, "cursor back on rock at ordinal 5");
+
+    assert_eq!(world.game_turn, turn, "collapse/expand costs no turn");
+}
+
+/// Search overrides collapse: an active `/` filter always
+/// shows its matches (hiding a match defeats search), the
+/// heading reads [-] while overridden, toggle clicks are
+/// inert during search, and collapse resumes when the
+/// filter clears.
+#[test]
+fn blitz_inventory_collapse_search_overrides() {
+    let (mut world, reg) = open_inventory();
+    let turn = world.game_turn;
+
+    let hit = click(&mut world, &reg, "#inv-toggle-spare_parts", 0);
+    assert_eq!(hit, Some(InventoryHit::SectionToggle("spare_parts".to_string())), "collapse spare parts");
+    let html = blitz_menu::inventory_html(&mut world, &reg);
+    assert!(!html.contains("rock"), "rock hidden before search");
+
+    // Search for the hidden item: the match shows anyway.
+    let hit = click(&mut world, &reg, "#inv-search", 0);
+    assert_eq!(hit, Some(InventoryHit::Search));
+    drive(&mut world, &reg, "rock");
+    let html = blitz_menu::inventory_html(&mut world, &reg);
+    assert!(html.contains("1 match"), "search counts the rock: {html}");
+    assert!(
+        html.contains("rock x3"),
+        "search override shows the collapsed match: {html}"
+    );
+    assert!(
+        html.contains(">[-]</span>") && !html.contains(">[+]</span>"),
+        "overridden heading reads expanded: {html}"
+    );
+
+    // A toggle click during search changes nothing.
+    let hit = click(&mut world, &reg, "#inv-toggle-spare_parts", 0);
+    assert_eq!(hit, Some(InventoryHit::SectionToggle("spare_parts".to_string())), "toggle still resolves during search");
+    let html = blitz_menu::inventory_html(&mut world, &reg);
+    assert!(html.contains("rock x3"), "still overridden after toggle click");
+
+    // Clearing the filter (Esc cancels the edit) resumes
+    // the collapse exactly as it was.
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    assert!(!world.ui.sel_editing(), "Esc cancels search entry");
+    let html = blitz_menu::inventory_html(&mut world, &reg);
+    assert!(
+        html.contains(">[+]</span>") && !html.contains("rock"),
+        "collapse resumes when filter clears: {html}"
+    );
+    assert!(html.contains("8 matches"), "full match count back");
+
+    assert_eq!(world.game_turn, turn, "search/collapse costs no turn");
+}
+
+/// Mouse-first selection, no invlet letters (Joey,
+/// 2026-12-08: "the modern menu is meant to be navigated
+/// by mouse. All items should be selected by clicking on
+/// them. That means we do not need the letters next to
+/// each item"). Rows carry no invlet letter in the
+/// document or the grid fallback; clicking a non-cursor
+/// row selects it and the detail pane follows. Classic
+/// keeps CDDA's invlets (equivalence gate). The invlet
+/// key jump still works invisibly in Modern — capability
+/// preserved at zero display cost.
+#[test]
+fn blitz_inventory_click_selects_without_invlets() {
+    let (mut world, reg) = open_inventory();
+    let turn = world.game_turn;
+
+    let html = blitz_menu::inventory_html(&mut world, &reg);
+    assert!(
+        !html.contains("class=\"invlet\""),
+        "no invlet letters in Modern rows: {html}"
+    );
+    // Grid fallback mirrors the removal.
+    let view = world.ui_view(&reg);
+    world.ui.publish(&view).expect("publish grid");
+    let grid = world.ui_grid().row_strings().join("\n");
+    assert!(grid.contains("> Glock"), "grid cursor row, no letter: {grid}");
+    assert!(!grid.contains("a Glock"), "no invlet 'a' in grid Modern");
+
+    // Click a non-cursor row (the book, ordinal 4):
+    // cursor and detail pane follow the click.
+    assert_eq!(world.ui.cursor(), 0, "cursor starts on the Glock");
+    let hit = click(&mut world, &reg, "#inv-row-4", 0);
+    assert_eq!(hit, Some(InventoryHit::Row(4)), "row click resolves");
+    assert_eq!(world.ui.cursor(), 4, "click selects the book");
+    let html = blitz_menu::inventory_html(&mut world, &reg);
+    assert!(
+        html.contains("<h1>The Baker's Companion</h1>"),
+        "detail pane follows the clicked row: {html}"
+    );
+
+    // Click back to the first row.
+    let hit = click(&mut world, &reg, "#inv-row-0", 0);
+    assert_eq!(hit, Some(InventoryHit::Row(0)));
+    assert_eq!(world.ui.cursor(), 0, "click selects the Glock again");
+
+    // Invisible invlet jump: `f` is the rock's invlet
+    // (ordinal 5) and still selects it in Modern.
+    drive(&mut world, &reg, "f");
+    assert_eq!(world.ui.cursor(), 5, "invlet key jump still works");
+    let html = blitz_menu::inventory_html(&mut world, &reg);
+    assert!(html.contains("<h1>rock x3</h1>"), "detail on the rock");
+
+    assert_eq!(world.game_turn, turn, "selection costs no turn");
 }

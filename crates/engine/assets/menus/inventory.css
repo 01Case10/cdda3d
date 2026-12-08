@@ -1,9 +1,12 @@
 /* Slice 2 — Modern Inventory stylesheet (Blitz, real CSS).
    Mockup 01 look: two panels over the live 3D world — list left
-   (search + match count, category tabs, grouped rows, worn pane
-   pinned below, capacity, footer), detail right (description,
-   stats, applicable verbs only). Body transparent so the world
-   shows around the panels. Palette follows mockup 01 / options.css. */
+   (search + match count, category tabs, grouped rows under
+   collapsible category headings with toggle buttons,
+   worn pane pinned below, capacity, footer; no invlet
+   letters — items are selected by clicking), detail right
+   (description, stats, applicable verbs only). Body transparent
+   so the world shows around the panels. Palette follows
+   mockup 01 / options.css. */
 body {
   background: transparent;
   color: #d2d2c8;
@@ -116,6 +119,25 @@ main#inventory {
   font-size: 14px;
 }
 
+.category-heading:hover {
+  color: #8fc9ff;
+}
+
+.section-toggle {
+  color: #d2d2c8;
+  border: 1px solid #5a6a7a;
+  background: #161c24;
+  padding: 0 4px;
+  margin-right: 6px;
+  font-size: 12px;
+}
+
+.category-heading:hover .section-toggle,
+.section-toggle:hover {
+  background: #22303f;
+  color: #ffffff;
+}
+
 .item-row {
   display: flex;
   flex-direction: row;
@@ -127,15 +149,6 @@ main#inventory {
   background: #2f4f7f;
   color: #ffffff;
   font-weight: bold;
-}
-
-.item-row .invlet {
-  color: #96968e;
-  min-width: 28px;
-}
-
-.item-row.selected .invlet {
-  color: #d2d2c8;
 }
 
 .item-row .item-name {

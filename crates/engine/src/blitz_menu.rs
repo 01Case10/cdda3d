@@ -142,7 +142,9 @@ pub fn inventory_html(world: &mut World, reg: &DefRegistry) -> String {
     let view = world.ui_view(reg);
     world.ui.sel_ensure(&view);
     let cursor = world.ui.cursor();
-    let matches = world.ui.sel_item_count();
+    // Matches before collapse hides rows: collapsing a
+    // section never changes the search count.
+    let matches = world.ui.sel_match_count();
     let match_word = if matches == 1 { "match" } else { "matches" };
     let search = world.ui.sel_filter_text().to_string();
     let search_inner = if search.is_empty() {
@@ -170,25 +172,47 @@ pub fn inventory_html(world: &mut World, reg: &DefRegistry) -> String {
     let mut ordinal = 0usize;
     for row in &display {
         match row {
-            SelRow::Heading(name) => {
+            SelRow::Heading {
+                name,
+                category,
+                collapsed,
+                count,
+            } => {
+                // Collapsible section heading (Joey,
+                // 2026-12-08): a clickable [-] button when
+                // expanded, [+] when collapsed, next to the
+                // heading; the whole heading is the click
+                // target. A collapsed heading carries its
+                // stack count. The worn pane below is
+                // pinned and has no toggle.
+                let glyph = if *collapsed { "[+]" } else { "[-]" };
+                let count_txt = if *collapsed {
+                    format!(" ({count})")
+                } else {
+                    String::new()
+                };
+                let slug = category.to_ascii_lowercase();
                 rows_html.push_str(&format!(
-                    r#"<h3 class="category-heading">{}</h3>"#,
+                    r#"<h3 class="category-heading" id="inv-heading-{slug}"><span class="section-toggle" id="inv-toggle-{slug}">{glyph}</span> {}{count_txt}</h3>"#,
                     escape_html(name)
                 ));
             }
             SelRow::Item(src) => {
                 if let Some(item) = view.carried_rows.get(*src) {
                     let sel = if ordinal == cursor { " selected" } else { "" };
-                    let invlet = sim::ui::invlet_char(ordinal)
-                        .map(|c| c.to_string())
-                        .unwrap_or_default();
+                    // No invlet letters in Modern (Joey,
+                    // 2026-12-08): the menu is mouse-
+                    // navigated and items are selected by
+                    // clicking them. Classic keeps CDDA's
+                    // invlets; the invlet key jump still
+                    // works invisibly in Modern.
                     let count = if item.count > 1 {
                         format!(" x{}", item.count)
                     } else {
                         String::new()
                     };
                     rows_html.push_str(&format!(
-                        r#"<div class="item-row{sel}" id="inv-row-{ordinal}"><span class="invlet">{invlet}</span><span class="item-name">{}{count}</span><span class="item-weight">{:.2} kg</span><span class="item-volume">{:.2} L</span></div>"#,
+                        r#"<div class="item-row{sel}" id="inv-row-{ordinal}"><span class="item-name">{}{count}</span><span class="item-weight">{:.2} kg</span><span class="item-volume">{:.2} L</span></div>"#,
                         escape_html(&item.name),
                         kg(item.weight_g * item.count as u64),
                         item.volume_ml as f64 * item.count as f64 / 1000.0,
@@ -470,7 +494,8 @@ pub fn workspace_root() -> Option<std::path::PathBuf> {
     None
 }
 
-/// Render the named Blitz menu (`"options"` or `"inventory"`)
+/// Render the named Blitz menu (`"options"`, `"inventory"`,
+/// or `"inventory-collapsed"`)
 /// from a live sim world into an offscreen texture on
 /// `device`, sized `size`. Returns the frame for
 /// `CaptureArgs::blitz_ui`.
@@ -494,9 +519,17 @@ pub fn render_menu_frame(
             let (mut world, reg) = open_inventory_world(&defs, &scene)?;
             build_inventory_document(&mut world, &reg, size.0, size.1)
         }
+        // Collapsible-sections proof staging: the same
+        // world with SPARE PARTS collapsed (cursor was on
+        // the rock, so it lands on the next visible row).
+        "inventory-collapsed" => {
+            let (mut world, reg) = open_inventory_world(&defs, &scene)?;
+            world.ui.toggle_inventory_section("spare_parts");
+            build_inventory_document(&mut world, &reg, size.0, size.1)
+        }
         other => {
             return Err(format!(
-                "unknown Blitz menu {other:?} (\"options\" or \"inventory\")"
+                "unknown Blitz menu {other:?} (\"options\", \"inventory\" or \"inventory-collapsed\")"
             ))
         }
     };
@@ -591,7 +624,10 @@ pub fn forward_blitz_click(
 
 // ---------------------------------------------------------------------
 // Slice 2 input forwarding: Modern Inventory document hits ->
-// the same sim inputs the keys send. Tab clicks cycle Tab
+// the same sim inputs the keys send. Section-heading clicks
+// toggle collapse in the sim display state (view state
+// only, no turn; inert while a search filter overrides
+// collapse). Tab clicks cycle Tab
 // keys to the target tab, row clicks walk j/k to the row,
 // verb clicks send Enter + the verb's menu hotkey (the
 // item-action confirm path — same rules, same turn cost),
@@ -605,10 +641,13 @@ pub fn forward_blitz_click(
 // ---------------------------------------------------------------------
 
 /// What an Inventory document hit resolved to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InventoryHit {
     /// Category tab index (into `INVENTORY_TABS`).
     Tab(usize),
+    /// A category heading's [-]/[+] toggle, carrying the
+    /// lowercased category id (the sim's collapse key).
+    SectionToggle(String),
     /// Item-row ordinal in the display model.
     Row(usize),
     /// An applicable verb of the cursor item.
@@ -623,6 +662,12 @@ pub enum InventoryHit {
 fn inventory_hit_for_id(id: &str) -> Option<InventoryHit> {
     if id == "inv-search" || id == "inv-match-count" {
         return Some(InventoryHit::Search);
+    }
+    if let Some(slug) = id
+        .strip_prefix("inv-toggle-")
+        .or_else(|| id.strip_prefix("inv-heading-"))
+    {
+        return Some(InventoryHit::SectionToggle(slug.to_string()));
     }
     if let Some(name) = id.strip_prefix("tab-") {
         return INVENTORY_TABS
@@ -705,7 +750,16 @@ pub fn forward_inventory_click(
     button: u8,
 ) -> Option<InventoryHit> {
     let hit = inventory_hit_at_point(doc, x, y)?;
-    match hit {
+    match hit.clone() {
+        InventoryHit::SectionToggle(category) => {
+            if button != 0 {
+                return None;
+            }
+            // View state only, no turn. Inert during an
+            // active search filter (search overrides
+            // collapse; the sim enforces it).
+            world.ui.toggle_inventory_section(&category);
+        }
         InventoryHit::Tab(target) => {
             if button != 0 {
                 return None;

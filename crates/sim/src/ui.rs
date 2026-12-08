@@ -1849,9 +1849,26 @@ impl Layout {
 /// Headings are display furniture — the cursor walks item
 /// rows only. Public since slice 2: the engine's Blitz
 /// inventory document renders the same display model.
+///
+/// Collapsible sections (Joey, 2026-12-08): a heading
+/// carries its category id, whether the section is
+/// EFFECTIVELY collapsed in this display model (Modern
+/// inventory only, and never while a `/` filter is active
+/// — search overrides collapse), and the section's stack
+/// count (shown in the collapsed heading). A collapsed
+/// section's item rows are absent from the model, exactly
+/// as a tab-filtered row is, so cursor, Enter, verbs and
+/// both renderers agree on what is visible. Classic never
+/// collapses: its headings always carry `collapsed: false`
+/// and every row follows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SelRow {
-    Heading(String),
+    Heading {
+        name: String,
+        category: String,
+        collapsed: bool,
+        count: usize,
+    },
     Item(usize),
 }
 
@@ -1943,8 +1960,15 @@ pub struct Ui {
     /// The `sel_rows` build key: (state, verb discriminant
     /// (Lane M2: the verb selector's rows depend on the
     /// verb, which is not part of the state), effective
-    /// filter, source-rows fingerprint).
-    sel_cache_key: Option<(UiState, u8, String, u64, usize)>,
+    /// filter, source-rows fingerprint, Modern tab,
+    /// collapsed-sections fingerprint).
+    sel_cache_key: Option<(UiState, u8, String, u64, usize, u64)>,
+    /// Match count of the current display model BEFORE
+    /// collapse hides rows (filter + tab matches): the
+    /// Modern search box counts matches, not visible rows,
+    /// so collapsing a section never changes it. Rebuilt
+    /// by `sel_ensure` alongside `sel_rows`.
+    sel_match_count: usize,
     /// Lane M2: the verb selector's verb (meaningful only
     /// in the VerbSelect state).
     verb: ItemVerb,
@@ -1975,6 +1999,22 @@ pub struct Ui {
     /// state only — Classic never reads it, so Classic's
     /// display model is unchanged. Cleared on `open`.
     inv_tab: usize,
+    /// Collapsible sections (Joey, 2026-12-08): category
+    /// ids (lowercased) whose Modern inventory section is
+    /// collapsed. Session state like the tab, except it
+    /// survives closing/reopening the inventory — a
+    /// collapsed section stays collapsed until expanded.
+    /// Empty = all expanded (the first-open look). Modern
+    /// view state only; Classic never reads it.
+    inv_collapsed: std::collections::HashSet<String>,
+    /// The cursor item's SOURCE index captured by a
+    /// section toggle, consumed by the next `sel_ensure`
+    /// rebuild: if the item is still visible the cursor
+    /// follows it to its new ordinal; if its section was
+    /// the one collapsed, the numeric cursor stands and
+    /// the next visible row slides into its place (clamped
+    /// to the last visible row at the end of the list).
+    inv_cursor_restore: Option<usize>,
     /// Parity P3: first visible display line of the
     /// selector-family list (scroll offset, in display
     /// lines — headings included).
@@ -2080,6 +2120,7 @@ impl Ui {
             marked: std::collections::HashSet::new(),
             sel_rows: Vec::new(),
             sel_cache_key: None,
+            sel_match_count: 0,
             verb: ItemVerb::Wield,
             action_source: None,
             action_cursor: 0,
@@ -2088,6 +2129,8 @@ impl Ui {
             sel_filter: String::new(),
             sel_edit: None,
             inv_tab: 0,
+            inv_collapsed: std::collections::HashSet::new(),
+            inv_cursor_restore: None,
             sel_top: 0,
             scroll_up: 0,
             log_filter: String::new(),
@@ -2188,6 +2231,10 @@ impl Ui {
         self.sel_filter.clear();
         self.sel_edit = None;
         self.inv_tab = 0;
+        // Collapsed sections deliberately survive `open`
+        // (session state); a pending cursor restore does
+        // not — the cursor resets above.
+        self.inv_cursor_restore = None;
         self.sel_top = 0;
         self.scroll_up = 0;
         // A half-typed crafting filter never survives a
@@ -2301,7 +2348,7 @@ impl Ui {
             .iter()
             .filter_map(|r| match r {
                 SelRow::Item(i) => Some(*i),
-                SelRow::Heading(_) => None,
+                SelRow::Heading { .. } => None,
             })
             .collect();
         if items.is_empty() {
@@ -2346,7 +2393,7 @@ impl Ui {
             .iter()
             .filter_map(|r| match r {
                 SelRow::Item(i) => Some(*i),
-                SelRow::Heading(_) => None,
+                SelRow::Heading { .. } => None,
             })
             .nth(self.cursor)
     }
@@ -2388,6 +2435,49 @@ impl Ui {
             self.sel_top = 0;
             self.sel_cache_key = None;
         }
+    }
+
+    /// Whether the Modern inventory section for `category`
+    /// is collapsed (session state; the search override is
+    /// a display-model concern — see `SelRow::Heading`).
+    pub fn inventory_section_collapsed(&self, category: &str) -> bool {
+        self.inv_collapsed
+            .contains(&category.to_ascii_lowercase())
+    }
+
+    /// Toggle a Modern inventory category section
+    /// collapsed/expanded (Joey, 2026-12-08: the clickable
+    /// [-]/[+] heading button). Modern Inventory only —
+    /// Classic's display model never collapses — and inert
+    /// while a `/` filter is active, because search
+    /// overrides collapse (matches always show; collapse
+    /// resumes when the filter clears, so a toggle then
+    /// would flip state the user cannot see). No turn, no
+    /// world change — view state only. Returns true when
+    /// the state changed; the display model rebuilds on
+    /// the next `sel_ensure`.
+    pub fn toggle_inventory_section(&mut self, category: &str) -> bool {
+        if self.state != UiState::Inventory
+            || self.effective_menu_style(MenuId::Inventory) != MenuStyle::Modern
+        {
+            return false;
+        }
+        if !self.sel_effective_filter().is_empty() {
+            return false;
+        }
+        self.inv_cursor_restore = self.cursor_source();
+        let key = category.to_ascii_lowercase();
+        if !self.inv_collapsed.remove(&key) {
+            self.inv_collapsed.insert(key);
+        }
+        self.sel_cache_key = None;
+        true
+    }
+
+    /// Match count before collapse hides rows (see
+    /// `sel_match_count`). Call `sel_ensure` first.
+    pub fn sel_match_count(&self) -> usize {
+        self.sel_match_count
     }
 
     /// Slice 2: the selector display model (headings +
@@ -2445,10 +2535,29 @@ impl Ui {
         // both renderers agree). Classic and every other
         // selector carry tab 0 (All) in the key and never
         // filter by it.
-        let tab = if self.state == UiState::Inventory
-            && self.effective_menu_style(MenuId::Inventory) == MenuStyle::Modern
-        {
-            self.inv_tab
+        let modern_inv = self.state == UiState::Inventory
+            && self.effective_menu_style(MenuId::Inventory) == MenuStyle::Modern;
+        let tab = if modern_inv { self.inv_tab } else { 0 };
+        // Collapsible sections filter the display model
+        // itself, like the tab — but only in Modern
+        // Inventory with no active `/` filter: search
+        // overrides collapse (a hidden match defeats
+        // search), and collapse resumes when it clears.
+        // The fingerprint is 0 whenever collapse cannot
+        // apply, so Classic/filtered models never rebuild
+        // for a toggle they do not show.
+        let collapse_active =
+            modern_inv && self.sel_effective_filter().is_empty();
+        let collapsed_fp: u64 = if collapse_active {
+            let mut cats: Vec<&String> = self.inv_collapsed.iter().collect();
+            cats.sort();
+            let mut h: u64 = 0xcbf29ce484222325;
+            for cat in cats {
+                for b in cat.bytes().chain([0]) {
+                    h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+                }
+            }
+            h
         } else {
             0
         };
@@ -2458,6 +2567,7 @@ impl Ui {
             self.sel_effective_filter().to_string(),
             fp,
             tab,
+            collapsed_fp,
         );
         if self.sel_cache_key.as_ref() == Some(&key) {
             return;
@@ -2487,6 +2597,18 @@ impl Ui {
         // Stable sort by category rank: source order survives
         // within a group.
         idx.sort_by_key(|&i| rank_of(&src[i].category));
+        // Matches before collapse hides rows — the search
+        // box's count, stable across collapse/expand.
+        self.sel_match_count = idx.len();
+        let mut section_counts: std::collections::HashMap<&str, usize> =
+            std::collections::HashMap::new();
+        for &i in &idx {
+            *section_counts.entry(src[i].category.as_str()).or_insert(0) += 1;
+        }
+        let is_collapsed = |cat: &str| {
+            collapse_active
+                && self.inv_collapsed.contains(&cat.to_ascii_lowercase())
+        };
         let mut rows: Vec<SelRow> = Vec::new();
         let mut current: Option<&str> = None;
         for i in idx {
@@ -2499,13 +2621,39 @@ impl Ui {
                         .find(|(id, _, _)| id == cat)
                         .map(|c| c.1.clone())
                         .unwrap_or_else(|| cat.to_string());
-                    rows.push(SelRow::Heading(name));
+                    rows.push(SelRow::Heading {
+                        name,
+                        category: cat.to_string(),
+                        collapsed: is_collapsed(cat),
+                        count: section_counts.get(cat).copied().unwrap_or(0),
+                    });
                 }
                 current = Some(cat);
             }
-            rows.push(SelRow::Item(i));
+            if !is_collapsed(cat) {
+                rows.push(SelRow::Item(i));
+            }
         }
         self.sel_rows = rows;
+        // A section toggle captured the cursor item: follow
+        // it if it is still visible. If its own section
+        // collapsed it is absent, the numeric cursor
+        // stands, and the clamp below lands it on the next
+        // visible row (or the last one, at the list's end)
+        // — never on a hidden row, which is not in the
+        // model at all.
+        if let Some(src_idx) = self.inv_cursor_restore.take() {
+            let mut ordinal = 0usize;
+            for row in &self.sel_rows {
+                if let SelRow::Item(i) = row {
+                    if *i == src_idx {
+                        self.cursor = ordinal;
+                        break;
+                    }
+                    ordinal += 1;
+                }
+            }
+        }
         let items = self.sel_item_count();
         if items == 0 {
             self.cursor = 0;
@@ -2609,6 +2757,18 @@ impl Ui {
         }
         let line_idx = self.sel_top + (row - lt);
         match self.sel_rows.get(line_idx) {
+            // Modern Inventory heading click toggles the
+            // section (the grid mirror of the Blitz [-]/[+]
+            // button). Classic and the other selectors keep
+            // headings as furniture that selects nothing.
+            Some(SelRow::Heading { category, .. })
+                if self.state == UiState::Inventory
+                    && self.effective_menu_style(MenuId::Inventory)
+                        == MenuStyle::Modern =>
+            {
+                let category = category.clone();
+                self.toggle_inventory_section(&category)
+            }
             Some(SelRow::Item(_)) => {
                 let ordinal = self.sel_rows[..=line_idx]
                     .iter()
@@ -3503,7 +3663,12 @@ impl Ui {
         // Parity P3: the inventory family's inset windows.
         if self.state.is_selector_family() {
             self.sel_ensure(view);
-            if self.sel_item_count() == 0 {
+            // Modern Inventory headings stay clickable with
+            // every section collapsed (zero visible items);
+            // elsewhere an empty list selects nothing.
+            let modern_inv = self.state == UiState::Inventory
+                && self.effective_menu_style(MenuId::Inventory) == MenuStyle::Modern;
+            if self.sel_item_count() == 0 && !modern_inv {
                 return false;
             }
             // Modern inventory: a click on the detail pane
@@ -4102,7 +4267,7 @@ impl Ui {
         let mut ordinal = 0usize;
         for (line_idx, row) in self.sel_rows.iter().enumerate() {
             match row {
-                SelRow::Heading(name) => {
+                SelRow::Heading { name, .. } => {
                     if line_idx >= self.sel_top && line_idx < self.sel_top + page {
                         draws.push((lt + line_idx - self.sel_top, Draw::Heading(name.clone())));
                     }
@@ -4246,7 +4411,8 @@ impl Ui {
         // it — the Blitz document is the primary Modern
         // renderer; this grid fallback mirrors its content
         // so the equivalence gate can drive it headless.
-        let matches = self.sel_item_count();
+        // Matches count before collapse hides rows.
+        let matches = self.sel_match_count();
         let match_word = if matches == 1 { "match" } else { "matches" };
         let filter_line = match &self.sel_edit {
             Some(edit) => format!("Search [/]: {edit}   {matches} {match_word}"),
@@ -4294,7 +4460,7 @@ impl Ui {
         let page = lb.saturating_sub(lt) + 1;
         self.sel_fit(page);
         let item_count = self.sel_item_count();
-        if item_count == 0 {
+        if item_count == 0 && matches == 0 {
             self.grid
                 .text(l + 2, lt, "(nothing carried)", COL_DIM, COL_BG);
         } else {
@@ -4308,9 +4474,22 @@ impl Ui {
             let mut ordinal = 0usize;
             for (line_idx, row) in self.sel_rows.iter().enumerate() {
                 match row {
-                    SelRow::Heading(name) => {
+                    SelRow::Heading {
+                        name,
+                        collapsed,
+                        count,
+                        ..
+                    } => {
                         if line_idx >= self.sel_top && line_idx < self.sel_top + page {
-                            draws.push((lt + line_idx - self.sel_top, Draw::Heading(name.clone())));
+                            // Grid mirror of the Blitz
+                            // heading button: [-] expanded,
+                            // [+] Name (count) collapsed.
+                            let label = if *collapsed {
+                                format!("[+] {name} ({count})")
+                            } else {
+                                format!("[-] {name}")
+                            };
+                            draws.push((lt + line_idx - self.sel_top, Draw::Heading(label)));
                         }
                     }
                     SelRow::Item(src_i) => {
@@ -4338,10 +4517,14 @@ impl Ui {
                             g.fill_bg(l + 1, y, list_right - l - 1, 1, COL_HILITE_BG);
                         }
                         let marker = if selected { ">" } else { " " };
-                        let letter = invlet_char(ordinal)
-                            .map(|c| c.to_string())
-                            .unwrap_or_else(|| " ".to_string());
-                        let mut line = format!("{marker} {letter} {}", row.name);
+                        // No invlet letters in Modern
+                        // (Joey, 2026-12-08: mouse
+                        // navigation, click to select) —
+                        // the grid fallback mirrors the
+                        // Blitz rows. Classic keeps its
+                        // invlets; the invlet key jump
+                        // still works invisibly.
+                        let mut line = format!("{marker} {}", row.name);
                         if row.count > 1 {
                             line.push_str(&format!(" × {}", row.count));
                         }
