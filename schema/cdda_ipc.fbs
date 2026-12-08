@@ -560,6 +560,62 @@ table CraftRequirementsView {
   requirements_open: bool;
 }
 
+/// Structured menu state for the Blitz (HTML/CSS) Modern menus
+/// (menu redesign slice 1B follow-up; design in
+/// docs/blitz-slice-1b-go-no-go.md §6). Sent immediately BEFORE
+/// the accompanying UiFrame when the open menu is Modern; the
+/// grid wire is unchanged and Classic sends no MenuView at all,
+/// so a UiFrame with no preceding MenuView means "no Blitz
+/// menu" (menu closed, or Classic — the grid takes over). The
+/// engine builds the Blitz document from this payload alone —
+/// the live loop has no sim in-process — and a document hit
+/// maps back through the row's stable `id` / `grid_row` to the
+/// same grid click input the text menu would have received.
+enum MenuRowKind : ubyte {
+  Radio = 0,
+  Row = 1,
+  Button = 2,
+}
+
+table MenuRow {
+  /// Stable id, e.g. "modern-radio", "ov-inventory". The
+  /// document element id; hit-testing resolves through it.
+  id: string;
+  /// The rendered line, verbatim (radio mark included).
+  label: string;
+  /// Second line, e.g. the radio description. May be absent.
+  detail: string;
+  kind: MenuRowKind;
+  /// The cursor row (highlight), NOT the radio mark — the
+  /// mark rides in `checked_text` / `label`.
+  selected: bool;
+  /// Radio mark "(*)"/"( )", or the override's effective
+  /// style text, e.g. "Default (Modern)".
+  checked_text: string;
+  /// The grid row this selectable row lives on, so the
+  /// engine can synthesise the grid click for it without
+  /// the sim (click y = grid_row * cell_h + cell_h / 2).
+  /// -1 = no grid row (not clickable through the grid path).
+  grid_row: int32 = -1;
+}
+
+table MenuView {
+  /// e.g. "options", "inventory".
+  menu_id: string;
+  title: string;
+  /// Ordered, cursor-indexed selectable rows.
+  rows: [MenuRow];
+  /// Selected row index into `rows`.
+  cursor: int32;
+  /// Key hints, e.g. "j/k move   Enter: select".
+  footer: string;
+  /// The sim grid's cell size in display-buffer pixels —
+  /// the click synthesis above needs it and the engine has
+  /// no sim font metrics of its own.
+  cell_w: uint32;
+  cell_h: uint32;
+}
+
 // ---------------------------------------------------------------------------
 // Engine -> game
 // ---------------------------------------------------------------------------
@@ -669,10 +725,13 @@ union Message {
   // (the client then stays wedged, exactly the pre-fix
   // behaviour — no worse).
   ResyncRequest,
-  // Menu redesign (2026-12-08): appended LAST for the same
+  // Menu redesign (2026-12-08): appended last for the same
   // reason. Old readers see an unknown member and ignore
-  // the verdict (the grid menu still renders).
+  // them (the grid menu still renders). Landing order:
+  // CraftRequirementsView (slice 3) then MenuView (1B
+  // follow-up) — union ids are positional.
   CraftRequirementsView,
+  MenuView,
 }
 
 table Envelope {

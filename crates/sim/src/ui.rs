@@ -68,7 +68,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
-use proto::{UiFrameT, UiMode};
+use proto::{MenuRowKind, MenuRowT, MenuViewT, UiFrameT, UiMode};
 use ui_share::frame::frame_notification;
 use ui_share::store::{DirtyRect, StoreError, UiShmStore};
 use ui_share::synthetic::synthetic_terrain_rect;
@@ -3213,6 +3213,107 @@ impl Ui {
         self.cursor
     }
 
+    /// The structured menu state for the Blitz renderer, when
+    /// the open menu is Modern (menu redesign slice 1B
+    /// follow-up). `None` in Classic and in every state whose
+    /// Modern renderer has not landed — the engine then shows
+    /// the grid, exactly as before. This slice: Options only,
+    /// gated on the global style (Options has no per-menu
+    /// override of its own; it is the screen that sets them).
+    /// Sent immediately before the accompanying `UiFrame`;
+    /// a `UiFrame` with no preceding `MenuView` clears the
+    /// engine's Blitz menu.
+    pub fn menu_view(&self) -> Option<MenuViewT> {
+        if self.state == UiState::Options && self.menu_style == MenuStyle::Modern {
+            Some(self.options_menu_view())
+        } else {
+            None
+        }
+    }
+
+    /// The Options screen as a `MenuView`, from live state —
+    /// the same rows `render_options` draws (radio marks,
+    /// override lines, cursor), in wire form. Unconditional
+    /// on style: `menu_view` gates publishing, and the
+    /// engine's in-process document builder reads this so
+    /// there is exactly one row model. The section headings
+    /// and the "Applies immediately" note are template text
+    /// in the engine's document builder, as they were in
+    /// `options_html` before the wire existed.
+    pub fn options_menu_view(&self) -> MenuViewT {
+        let global = self.menu_style;
+        let mark = |style: MenuStyle| if global == style { "(*)" } else { "( )" };
+        // Generated object-API tables are #[non_exhaustive]
+        // outside proto, so build via Default + field writes
+        // (the same pattern as SnapshotT in world.rs).
+        let row = |id: String,
+                   label: String,
+                   detail: Option<String>,
+                   kind: MenuRowKind,
+                   selected: bool,
+                   checked_text: String,
+                   grid_row: i32| {
+            let mut row = MenuRowT::default();
+            row.id = Some(id);
+            row.label = Some(label);
+            row.detail = detail;
+            row.kind = kind;
+            row.selected = selected;
+            row.checked_text = Some(checked_text);
+            row.grid_row = grid_row;
+            row
+        };
+        let mut rows = vec![
+            row(
+                "modern-radio".to_string(),
+                format!(
+                    "{} Modern  -  search, tabs, preview, command palette",
+                    mark(MenuStyle::Modern)
+                ),
+                Some("Same actions as Classic. Nothing removed.".to_string()),
+                MenuRowKind::Radio,
+                self.cursor == 0,
+                mark(MenuStyle::Modern).to_string(),
+                Self::OPTIONS_SELECT_ROWS[0] as i32,
+            ),
+            row(
+                "classic-radio".to_string(),
+                format!(
+                    "{} Classic  -  menus exactly as in CDDA 0.I-1",
+                    mark(MenuStyle::Classic)
+                ),
+                Some("Parity layout, hotkeys and footers unchanged.".to_string()),
+                MenuRowKind::Radio,
+                self.cursor == 1,
+                mark(MenuStyle::Classic).to_string(),
+                Self::OPTIONS_SELECT_ROWS[1] as i32,
+            ),
+        ];
+        for (i, menu) in MenuId::ALL.iter().enumerate() {
+            let checked = match self.menu_override(*menu) {
+                Some(style) => style.name().to_string(),
+                None => format!("Default ({})", global.name()),
+            };
+            rows.push(row(
+                format!("ov-{}", menu.name().to_ascii_lowercase()),
+                format!("{}: {}", menu.name(), checked),
+                None,
+                MenuRowKind::Row,
+                self.cursor == i + 2,
+                checked,
+                Self::OPTIONS_SELECT_ROWS[i + 2] as i32,
+            ));
+        }
+        let mut view = MenuViewT::default();
+        view.menu_id = Some("options".to_string());
+        view.title = Some("Options / Interface".to_string());
+        view.rows = Some(rows);
+        view.cursor = self.cursor as i32;
+        view.footer = Some("j/k move   Enter: select   t: Settings   Esc: back".to_string());
+        view.cell_w = self.font.cell_w;
+        view.cell_h = self.font.cell_h;
+        view
+    }
     pub fn look_cursor(&self) -> [i32; 3] {
         self.look_cursor
     }

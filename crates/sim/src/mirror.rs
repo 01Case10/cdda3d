@@ -321,7 +321,10 @@ impl Mirror {
                     }
                 }
             }
-            MessageT::EnvironmentUpdate(_) | MessageT::Effects(_) | MessageT::UiFrame(_) => {}
+            MessageT::EnvironmentUpdate(_)
+            | MessageT::Effects(_)
+            | MessageT::UiFrame(_)
+            | MessageT::MenuView(_) => {}
             other => return Err(format!("mirror: unexpected message {other:?}")),
         }
         Ok(())

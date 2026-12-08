@@ -51,9 +51,10 @@ pub use generated::cdda::ipc::{
     CraftRequirementKind, CraftRequirementMissingT, CraftRequirementsViewT, DeltaT,
     DisplayedField, DisplayedFieldT, EffectEventT, EffectKind, EffectsT, EntityT,
     EnvironmentUpdateT, EnvelopeT, Facing, FieldOnTileT, HelloAckT, HelloT, InputKind, InputT,
-    ItemStackOnTileT, ItemStackT, LightUpdateT, LitLevel, MessageT, PickResultT, PingT, PongT,
-    ResizeT, ResyncRequestT, ShutdownT, SnapshotT, SubmapBlockT, TileChangeT, TileDefT,
-    TileDefsT, TileKind, UiFrameT, UiMode, Vec3i, Vec3iT, VehiclePartStateT, VehicleT,
+    ItemStackOnTileT, ItemStackT, LightUpdateT, LitLevel, MenuRowKind, MenuRowT, MenuViewT,
+    MessageT, PickResultT, PingT, PongT, ResizeT, ResyncRequestT, ShutdownT, SnapshotT,
+    SubmapBlockT, TileChangeT, TileDefT, TileDefsT, TileKind, UiFrameT, UiMode, Vec3i, Vec3iT,
+    VehiclePartStateT, VehicleT,
 };
 
 #[derive(Debug)]

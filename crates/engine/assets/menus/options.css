@@ -46,6 +46,11 @@ h2 {
   color: #78dc8c;
 }
 
+.radio:hover,
+.override-row:hover {
+  background: #24344a;
+}
+
 .desc {
   color: #96968e;
   margin: 0 0 0 8px;

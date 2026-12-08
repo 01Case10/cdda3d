@@ -4,11 +4,12 @@
 //! cross-language golden checks so all sides assert against the same data.
 
 use crate::{
-    CraftRequirementKind, CraftRequirementMissingT, CraftRequirementsViewT, DeltaT, EffectEventT,
-    EffectKind, EffectsT, EntityT, EnvironmentUpdateT, Facing, FieldOnTileT, HelloAckT, HelloT,
-    InputKind, InputT, LightUpdateT, LitLevel, MessageT, PickResultT, PingT, PongT, ResizeT,
-    ShutdownT, SnapshotT, SubmapBlockT, TileChangeT, TileDefT, TileDefsT, TileKind, UiFrameT,
-    UiMode, VehiclePartStateT, VehicleT, PROTOCOL_VERSION,
+    CraftRequirementKind, CraftRequirementMissingT, CraftRequirementsViewT, DeltaT,
+    EffectEventT, EffectKind, EffectsT, EntityT, EnvironmentUpdateT, Facing,
+    FieldOnTileT, HelloAckT, HelloT, InputKind, InputT, LightUpdateT, LitLevel,
+    MenuRowKind, MenuRowT, MenuViewT, MessageT, PickResultT, PingT, PongT, ResizeT,
+    ShutdownT, SnapshotT, SubmapBlockT, TileChangeT, TileDefT, TileDefsT, TileKind,
+    UiFrameT, UiMode, VehiclePartStateT, VehicleT, PROTOCOL_VERSION,
 };
 
 /// The canonical sample environment: noon, clear, spring (Phase 10).
@@ -723,6 +724,84 @@ pub fn sample_input() -> InputT {
     }
 }
 
+/// The canonical sample MenuView: the Options screen in Modern
+/// (menu redesign slice 1B follow-up). The sim builds the real
+/// one from live Ui state; this is the round-trip fixture.
+pub fn sample_menu_view() -> MenuViewT {
+    let row = |id: &str,
+               label: &str,
+               detail: Option<&str>,
+               kind: MenuRowKind,
+               selected: bool,
+               checked: &str,
+               grid_row: i32| {
+        MenuRowT {
+            id: Some(id.into()),
+            label: Some(label.into()),
+            detail: detail.map(Into::into),
+            kind,
+            selected,
+            checked_text: Some(checked.into()),
+            grid_row,
+        }
+    };
+    MenuViewT {
+        menu_id: Some("options".into()),
+        title: Some("Options / Interface".into()),
+        rows: Some(vec![
+            row(
+                "modern-radio",
+                "(*) Modern  -  search, tabs, preview, command palette",
+                Some("Same actions as Classic. Nothing removed."),
+                MenuRowKind::Radio,
+                true,
+                "(*)",
+                5,
+            ),
+            row(
+                "classic-radio",
+                "( ) Classic  -  menus exactly as in CDDA 0.I-1",
+                Some("Parity layout, hotkeys and footers unchanged."),
+                MenuRowKind::Radio,
+                false,
+                "( )",
+                8,
+            ),
+            row(
+                "ov-inventory",
+                "Inventory: Default (Modern)",
+                None,
+                MenuRowKind::Row,
+                false,
+                "Default (Modern)",
+                14,
+            ),
+            row(
+                "ov-crafting",
+                "Crafting: Default (Modern)",
+                None,
+                MenuRowKind::Row,
+                false,
+                "Default (Modern)",
+                15,
+            ),
+            row(
+                "ov-character",
+                "Character: Default (Modern)",
+                None,
+                MenuRowKind::Row,
+                false,
+                "Default (Modern)",
+                16,
+            ),
+        ]),
+        cursor: 0,
+        footer: Some("j/k move   Enter: select   t: Settings   Esc: back".into()),
+        cell_w: 10,
+        cell_h: 19,
+    }
+}
+
 /// One sample of every union member, for the round-trip gate (1.1).
 pub fn all_sample_messages() -> Vec<MessageT> {
     vec![
@@ -814,8 +893,8 @@ pub fn all_sample_messages() -> Vec<MessageT> {
             reason: Some("test done".into()),
         })),
         // Crafting requirements verdict (menu redesign,
-        // 2026-12-08): appended last in the union, so it is
-        // appended last here too — the golden order is the
+        // 2026-12-08): appended in the union before MenuView, so it
+        // sits before it here too — the golden order is the
         // union order.
         MessageT::CraftRequirementsView(Box::new(CraftRequirementsViewT {
             recipe_id: Some("adhesive_bandages".into()),
@@ -840,5 +919,6 @@ pub fn all_sample_messages() -> Vec<MessageT> {
             ]),
             requirements_open: true,
         })),
+        MessageT::MenuView(Box::new(sample_menu_view())),
     ]
 }

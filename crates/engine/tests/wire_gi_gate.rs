@@ -80,6 +80,7 @@ fn run_session(
             input: ConnectInput::Channel(rx),
             share: Some(share.clone()),
             ui_share: None,
+            menu_share: None,
             transient_share: None,
             clock_start: None,
             captures: None,

@@ -104,6 +104,14 @@ struct CraftRequirementsView;
 struct CraftRequirementsViewBuilder;
 struct CraftRequirementsViewT;
 
+struct MenuRow;
+struct MenuRowBuilder;
+struct MenuRowT;
+
+struct MenuView;
+struct MenuViewBuilder;
+struct MenuViewT;
+
 struct Input;
 struct InputBuilder;
 struct InputT;
@@ -392,6 +400,50 @@ inline const char *EnumNameCraftRequirementKind(CraftRequirementKind e) {
   return EnumNamesCraftRequirementKind()[index];
 }
 
+/// Structured menu state for the Blitz (HTML/CSS) Modern menus
+/// (menu redesign slice 1B follow-up; design in
+/// docs/blitz-slice-1b-go-no-go.md §6). Sent immediately BEFORE
+/// the accompanying UiFrame when the open menu is Modern; the
+/// grid wire is unchanged and Classic sends no MenuView at all,
+/// so a UiFrame with no preceding MenuView means "no Blitz
+/// menu" (menu closed, or Classic — the grid takes over). The
+/// engine builds the Blitz document from this payload alone —
+/// the live loop has no sim in-process — and a document hit
+/// maps back through the row's stable `id` / `grid_row` to the
+/// same grid click input the text menu would have received.
+enum MenuRowKind : uint8_t {
+  MenuRowKind_Radio = 0,
+  MenuRowKind_Row = 1,
+  MenuRowKind_Button = 2,
+  MenuRowKind_MIN = MenuRowKind_Radio,
+  MenuRowKind_MAX = MenuRowKind_Button
+};
+
+inline const MenuRowKind (&EnumValuesMenuRowKind())[3] {
+  static const MenuRowKind values[] = {
+    MenuRowKind_Radio,
+    MenuRowKind_Row,
+    MenuRowKind_Button
+  };
+  return values;
+}
+
+inline const char * const *EnumNamesMenuRowKind() {
+  static const char * const names[4] = {
+    "Radio",
+    "Row",
+    "Button",
+    nullptr
+  };
+  return names;
+}
+
+inline const char *EnumNameMenuRowKind(MenuRowKind e) {
+  if (::flatbuffers::IsOutRange(e, MenuRowKind_Radio, MenuRowKind_Button)) return "";
+  const size_t index = static_cast<size_t>(e);
+  return EnumNamesMenuRowKind()[index];
+}
+
 enum InputKind : uint8_t {
   InputKind_Key = 0,
   InputKind_Text = 1,
@@ -453,11 +505,12 @@ enum Message : uint8_t {
   Message_EnvironmentUpdate = 15,
   Message_ResyncRequest = 16,
   Message_CraftRequirementsView = 17,
+  Message_MenuView = 18,
   Message_MIN = Message_NONE,
-  Message_MAX = Message_CraftRequirementsView
+  Message_MAX = Message_MenuView
 };
 
-inline const Message (&EnumValuesMessage())[18] {
+inline const Message (&EnumValuesMessage())[19] {
   static const Message values[] = {
     Message_NONE,
     Message_Hello,
@@ -476,13 +529,14 @@ inline const Message (&EnumValuesMessage())[18] {
     Message_Shutdown,
     Message_EnvironmentUpdate,
     Message_ResyncRequest,
-    Message_CraftRequirementsView
+    Message_CraftRequirementsView,
+    Message_MenuView
   };
   return values;
 }
 
 inline const char * const *EnumNamesMessage() {
-  static const char * const names[19] = {
+  static const char * const names[20] = {
     "NONE",
     "Hello",
     "HelloAck",
@@ -501,13 +555,14 @@ inline const char * const *EnumNamesMessage() {
     "EnvironmentUpdate",
     "ResyncRequest",
     "CraftRequirementsView",
+    "MenuView",
     nullptr
   };
   return names;
 }
 
 inline const char *EnumNameMessage(Message e) {
-  if (::flatbuffers::IsOutRange(e, Message_NONE, Message_CraftRequirementsView)) return "";
+  if (::flatbuffers::IsOutRange(e, Message_NONE, Message_MenuView)) return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesMessage()[index];
 }
@@ -584,6 +639,10 @@ template<> struct MessageTraits<cdda::ipc::CraftRequirementsView> {
   static const Message enum_value = Message_CraftRequirementsView;
 };
 
+template<> struct MessageTraits<cdda::ipc::MenuView> {
+  static const Message enum_value = Message_MenuView;
+};
+
 template<typename T> struct MessageUnionTraits {
   static const Message enum_value = Message_NONE;
 };
@@ -654,6 +713,10 @@ template<> struct MessageUnionTraits<cdda::ipc::ResyncRequestT> {
 
 template<> struct MessageUnionTraits<cdda::ipc::CraftRequirementsViewT> {
   static const Message enum_value = Message_CraftRequirementsView;
+};
+
+template<> struct MessageUnionTraits<cdda::ipc::MenuViewT> {
+  static const Message enum_value = Message_MenuView;
 };
 
 struct MessageUnion {
@@ -821,6 +884,14 @@ struct MessageUnion {
   const cdda::ipc::CraftRequirementsViewT *AsCraftRequirementsView() const {
     return type == Message_CraftRequirementsView ?
       reinterpret_cast<const cdda::ipc::CraftRequirementsViewT *>(value) : nullptr;
+  }
+  cdda::ipc::MenuViewT *AsMenuView() {
+    return type == Message_MenuView ?
+      reinterpret_cast<cdda::ipc::MenuViewT *>(value) : nullptr;
+  }
+  const cdda::ipc::MenuViewT *AsMenuView() const {
+    return type == Message_MenuView ?
+      reinterpret_cast<const cdda::ipc::MenuViewT *>(value) : nullptr;
   }
 };
 
@@ -4463,6 +4534,322 @@ inline ::flatbuffers::Offset<CraftRequirementsView> CreateCraftRequirementsViewD
 
 ::flatbuffers::Offset<CraftRequirementsView> CreateCraftRequirementsView(::flatbuffers::FlatBufferBuilder &_fbb, const CraftRequirementsViewT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
 
+struct MenuRowT : public ::flatbuffers::NativeTable {
+  typedef MenuRow TableType;
+  std::string id{};
+  std::string label{};
+  std::string detail{};
+  cdda::ipc::MenuRowKind kind = cdda::ipc::MenuRowKind_Radio;
+  bool selected = false;
+  std::string checked_text{};
+  int32_t grid_row = -1;
+};
+
+struct MenuRow FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef MenuRowT NativeTableType;
+  typedef MenuRowBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_ID = 4,
+    VT_LABEL = 6,
+    VT_DETAIL = 8,
+    VT_KIND = 10,
+    VT_SELECTED = 12,
+    VT_CHECKED_TEXT = 14,
+    VT_GRID_ROW = 16
+  };
+  /// Stable id, e.g. "modern-radio", "ov-inventory". The
+  /// document element id; hit-testing resolves through it.
+  const ::flatbuffers::String *id() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_ID);
+  }
+  /// The rendered line, verbatim (radio mark included).
+  const ::flatbuffers::String *label() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_LABEL);
+  }
+  /// Second line, e.g. the radio description. May be absent.
+  const ::flatbuffers::String *detail() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_DETAIL);
+  }
+  cdda::ipc::MenuRowKind kind() const {
+    return static_cast<cdda::ipc::MenuRowKind>(GetField<uint8_t>(VT_KIND, 0));
+  }
+  /// The cursor row (highlight), NOT the radio mark — the
+  /// mark rides in `checked_text` / `label`.
+  bool selected() const {
+    return GetField<uint8_t>(VT_SELECTED, 0) != 0;
+  }
+  /// Radio mark "(*)"/"( )", or the override's effective
+  /// style text, e.g. "Default (Modern)".
+  const ::flatbuffers::String *checked_text() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_CHECKED_TEXT);
+  }
+  /// The grid row this selectable row lives on, so the
+  /// engine can synthesise the grid click for it without
+  /// the sim (click y = grid_row * cell_h + cell_h / 2).
+  /// -1 = no grid row (not clickable through the grid path).
+  int32_t grid_row() const {
+    return GetField<int32_t>(VT_GRID_ROW, -1);
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyOffset(verifier, VT_ID) &&
+           verifier.VerifyString(id()) &&
+           VerifyOffset(verifier, VT_LABEL) &&
+           verifier.VerifyString(label()) &&
+           VerifyOffset(verifier, VT_DETAIL) &&
+           verifier.VerifyString(detail()) &&
+           VerifyField<uint8_t>(verifier, VT_KIND, 1) &&
+           VerifyField<uint8_t>(verifier, VT_SELECTED, 1) &&
+           VerifyOffset(verifier, VT_CHECKED_TEXT) &&
+           verifier.VerifyString(checked_text()) &&
+           VerifyField<int32_t>(verifier, VT_GRID_ROW, 4) &&
+           verifier.EndTable();
+  }
+  MenuRowT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(MenuRowT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<MenuRow> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuRowT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct MenuRowBuilder {
+  typedef MenuRow Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_id(::flatbuffers::Offset<::flatbuffers::String> id) {
+    fbb_.AddOffset(MenuRow::VT_ID, id);
+  }
+  void add_label(::flatbuffers::Offset<::flatbuffers::String> label) {
+    fbb_.AddOffset(MenuRow::VT_LABEL, label);
+  }
+  void add_detail(::flatbuffers::Offset<::flatbuffers::String> detail) {
+    fbb_.AddOffset(MenuRow::VT_DETAIL, detail);
+  }
+  void add_kind(cdda::ipc::MenuRowKind kind) {
+    fbb_.AddElement<uint8_t>(MenuRow::VT_KIND, static_cast<uint8_t>(kind), 0);
+  }
+  void add_selected(bool selected) {
+    fbb_.AddElement<uint8_t>(MenuRow::VT_SELECTED, static_cast<uint8_t>(selected), 0);
+  }
+  void add_checked_text(::flatbuffers::Offset<::flatbuffers::String> checked_text) {
+    fbb_.AddOffset(MenuRow::VT_CHECKED_TEXT, checked_text);
+  }
+  void add_grid_row(int32_t grid_row) {
+    fbb_.AddElement<int32_t>(MenuRow::VT_GRID_ROW, grid_row, -1);
+  }
+  explicit MenuRowBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<MenuRow> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<MenuRow>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<MenuRow> CreateMenuRow(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    ::flatbuffers::Offset<::flatbuffers::String> id = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> label = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> detail = 0,
+    cdda::ipc::MenuRowKind kind = cdda::ipc::MenuRowKind_Radio,
+    bool selected = false,
+    ::flatbuffers::Offset<::flatbuffers::String> checked_text = 0,
+    int32_t grid_row = -1) {
+  MenuRowBuilder builder_(_fbb);
+  builder_.add_grid_row(grid_row);
+  builder_.add_checked_text(checked_text);
+  builder_.add_detail(detail);
+  builder_.add_label(label);
+  builder_.add_id(id);
+  builder_.add_selected(selected);
+  builder_.add_kind(kind);
+  return builder_.Finish();
+}
+
+inline ::flatbuffers::Offset<MenuRow> CreateMenuRowDirect(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    const char *id = nullptr,
+    const char *label = nullptr,
+    const char *detail = nullptr,
+    cdda::ipc::MenuRowKind kind = cdda::ipc::MenuRowKind_Radio,
+    bool selected = false,
+    const char *checked_text = nullptr,
+    int32_t grid_row = -1) {
+  auto id__ = id ? _fbb.CreateString(id) : 0;
+  auto label__ = label ? _fbb.CreateString(label) : 0;
+  auto detail__ = detail ? _fbb.CreateString(detail) : 0;
+  auto checked_text__ = checked_text ? _fbb.CreateString(checked_text) : 0;
+  return cdda::ipc::CreateMenuRow(
+      _fbb,
+      id__,
+      label__,
+      detail__,
+      kind,
+      selected,
+      checked_text__,
+      grid_row);
+}
+
+::flatbuffers::Offset<MenuRow> CreateMenuRow(::flatbuffers::FlatBufferBuilder &_fbb, const MenuRowT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
+struct MenuViewT : public ::flatbuffers::NativeTable {
+  typedef MenuView TableType;
+  std::string menu_id{};
+  std::string title{};
+  std::vector<std::unique_ptr<cdda::ipc::MenuRowT>> rows{};
+  int32_t cursor = 0;
+  std::string footer{};
+  uint32_t cell_w = 0;
+  uint32_t cell_h = 0;
+  MenuViewT() = default;
+  MenuViewT(const MenuViewT &o);
+  MenuViewT(MenuViewT&&) FLATBUFFERS_NOEXCEPT = default;
+  MenuViewT &operator=(MenuViewT o) FLATBUFFERS_NOEXCEPT;
+};
+
+struct MenuView FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef MenuViewT NativeTableType;
+  typedef MenuViewBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_MENU_ID = 4,
+    VT_TITLE = 6,
+    VT_ROWS = 8,
+    VT_CURSOR = 10,
+    VT_FOOTER = 12,
+    VT_CELL_W = 14,
+    VT_CELL_H = 16
+  };
+  /// e.g. "options", "inventory".
+  const ::flatbuffers::String *menu_id() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_MENU_ID);
+  }
+  const ::flatbuffers::String *title() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_TITLE);
+  }
+  /// Ordered, cursor-indexed selectable rows.
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>> *rows() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>> *>(VT_ROWS);
+  }
+  /// Selected row index into `rows`.
+  int32_t cursor() const {
+    return GetField<int32_t>(VT_CURSOR, 0);
+  }
+  /// Key hints, e.g. "j/k move   Enter: select".
+  const ::flatbuffers::String *footer() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_FOOTER);
+  }
+  /// The sim grid's cell size in display-buffer pixels —
+  /// the click synthesis above needs it and the engine has
+  /// no sim font metrics of its own.
+  uint32_t cell_w() const {
+    return GetField<uint32_t>(VT_CELL_W, 0);
+  }
+  uint32_t cell_h() const {
+    return GetField<uint32_t>(VT_CELL_H, 0);
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyOffset(verifier, VT_MENU_ID) &&
+           verifier.VerifyString(menu_id()) &&
+           VerifyOffset(verifier, VT_TITLE) &&
+           verifier.VerifyString(title()) &&
+           VerifyOffset(verifier, VT_ROWS) &&
+           verifier.VerifyVector(rows()) &&
+           verifier.VerifyVectorOfTables(rows()) &&
+           VerifyField<int32_t>(verifier, VT_CURSOR, 4) &&
+           VerifyOffset(verifier, VT_FOOTER) &&
+           verifier.VerifyString(footer()) &&
+           VerifyField<uint32_t>(verifier, VT_CELL_W, 4) &&
+           VerifyField<uint32_t>(verifier, VT_CELL_H, 4) &&
+           verifier.EndTable();
+  }
+  MenuViewT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(MenuViewT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<MenuView> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuViewT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct MenuViewBuilder {
+  typedef MenuView Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_menu_id(::flatbuffers::Offset<::flatbuffers::String> menu_id) {
+    fbb_.AddOffset(MenuView::VT_MENU_ID, menu_id);
+  }
+  void add_title(::flatbuffers::Offset<::flatbuffers::String> title) {
+    fbb_.AddOffset(MenuView::VT_TITLE, title);
+  }
+  void add_rows(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>>> rows) {
+    fbb_.AddOffset(MenuView::VT_ROWS, rows);
+  }
+  void add_cursor(int32_t cursor) {
+    fbb_.AddElement<int32_t>(MenuView::VT_CURSOR, cursor, 0);
+  }
+  void add_footer(::flatbuffers::Offset<::flatbuffers::String> footer) {
+    fbb_.AddOffset(MenuView::VT_FOOTER, footer);
+  }
+  void add_cell_w(uint32_t cell_w) {
+    fbb_.AddElement<uint32_t>(MenuView::VT_CELL_W, cell_w, 0);
+  }
+  void add_cell_h(uint32_t cell_h) {
+    fbb_.AddElement<uint32_t>(MenuView::VT_CELL_H, cell_h, 0);
+  }
+  explicit MenuViewBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<MenuView> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<MenuView>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<MenuView> CreateMenuView(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    ::flatbuffers::Offset<::flatbuffers::String> menu_id = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> title = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>>> rows = 0,
+    int32_t cursor = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> footer = 0,
+    uint32_t cell_w = 0,
+    uint32_t cell_h = 0) {
+  MenuViewBuilder builder_(_fbb);
+  builder_.add_cell_h(cell_h);
+  builder_.add_cell_w(cell_w);
+  builder_.add_footer(footer);
+  builder_.add_cursor(cursor);
+  builder_.add_rows(rows);
+  builder_.add_title(title);
+  builder_.add_menu_id(menu_id);
+  return builder_.Finish();
+}
+
+inline ::flatbuffers::Offset<MenuView> CreateMenuViewDirect(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    const char *menu_id = nullptr,
+    const char *title = nullptr,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::MenuRow>> *rows = nullptr,
+    int32_t cursor = 0,
+    const char *footer = nullptr,
+    uint32_t cell_w = 0,
+    uint32_t cell_h = 0) {
+  auto menu_id__ = menu_id ? _fbb.CreateString(menu_id) : 0;
+  auto title__ = title ? _fbb.CreateString(title) : 0;
+  auto rows__ = rows ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuRow>>(*rows) : 0;
+  auto footer__ = footer ? _fbb.CreateString(footer) : 0;
+  return cdda::ipc::CreateMenuView(
+      _fbb,
+      menu_id__,
+      title__,
+      rows__,
+      cursor,
+      footer__,
+      cell_w,
+      cell_h);
+}
+
+::flatbuffers::Offset<MenuView> CreateMenuView(::flatbuffers::FlatBufferBuilder &_fbb, const MenuViewT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
 struct InputT : public ::flatbuffers::NativeTable {
   typedef Input TableType;
   cdda::ipc::InputKind kind = cdda::ipc::InputKind_Key;
@@ -5135,6 +5522,9 @@ struct Envelope FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   const cdda::ipc::CraftRequirementsView *message_as_CraftRequirementsView() const {
     return message_type() == cdda::ipc::Message_CraftRequirementsView ? static_cast<const cdda::ipc::CraftRequirementsView *>(message()) : nullptr;
   }
+  const cdda::ipc::MenuView *message_as_MenuView() const {
+    return message_type() == cdda::ipc::Message_MenuView ? static_cast<const cdda::ipc::MenuView *>(message()) : nullptr;
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<uint8_t>(verifier, VT_MESSAGE_TYPE, 1) &&
@@ -5213,6 +5603,10 @@ template<> inline const cdda::ipc::ResyncRequest *Envelope::message_as<cdda::ipc
 
 template<> inline const cdda::ipc::CraftRequirementsView *Envelope::message_as<cdda::ipc::CraftRequirementsView>() const {
   return message_as_CraftRequirementsView();
+}
+
+template<> inline const cdda::ipc::MenuView *Envelope::message_as<cdda::ipc::MenuView>() const {
+  return message_as_MenuView();
 }
 
 struct EnvelopeBuilder {
@@ -6540,6 +6934,116 @@ inline ::flatbuffers::Offset<CraftRequirementsView> CreateCraftRequirementsView(
       _requirements_open);
 }
 
+inline MenuRowT *MenuRow::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<MenuRowT>(new MenuRowT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void MenuRow::UnPackTo(MenuRowT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = id(); if (_e) _o->id = _e->str(); }
+  { auto _e = label(); if (_e) _o->label = _e->str(); }
+  { auto _e = detail(); if (_e) _o->detail = _e->str(); }
+  { auto _e = kind(); _o->kind = _e; }
+  { auto _e = selected(); _o->selected = _e; }
+  { auto _e = checked_text(); if (_e) _o->checked_text = _e->str(); }
+  { auto _e = grid_row(); _o->grid_row = _e; }
+}
+
+inline ::flatbuffers::Offset<MenuRow> MenuRow::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuRowT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateMenuRow(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<MenuRow> CreateMenuRow(::flatbuffers::FlatBufferBuilder &_fbb, const MenuRowT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const MenuRowT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _id = _o->id.empty() ? 0 : _fbb.CreateString(_o->id);
+  auto _label = _o->label.empty() ? 0 : _fbb.CreateString(_o->label);
+  auto _detail = _o->detail.empty() ? 0 : _fbb.CreateString(_o->detail);
+  auto _kind = _o->kind;
+  auto _selected = _o->selected;
+  auto _checked_text = _o->checked_text.empty() ? 0 : _fbb.CreateString(_o->checked_text);
+  auto _grid_row = _o->grid_row;
+  return cdda::ipc::CreateMenuRow(
+      _fbb,
+      _id,
+      _label,
+      _detail,
+      _kind,
+      _selected,
+      _checked_text,
+      _grid_row);
+}
+
+inline MenuViewT::MenuViewT(const MenuViewT &o)
+      : menu_id(o.menu_id),
+        title(o.title),
+        cursor(o.cursor),
+        footer(o.footer),
+        cell_w(o.cell_w),
+        cell_h(o.cell_h) {
+  rows.reserve(o.rows.size());
+  for (const auto &rows_ : o.rows) { rows.emplace_back((rows_) ? new cdda::ipc::MenuRowT(*rows_) : nullptr); }
+}
+
+inline MenuViewT &MenuViewT::operator=(MenuViewT o) FLATBUFFERS_NOEXCEPT {
+  std::swap(menu_id, o.menu_id);
+  std::swap(title, o.title);
+  std::swap(rows, o.rows);
+  std::swap(cursor, o.cursor);
+  std::swap(footer, o.footer);
+  std::swap(cell_w, o.cell_w);
+  std::swap(cell_h, o.cell_h);
+  return *this;
+}
+
+inline MenuViewT *MenuView::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<MenuViewT>(new MenuViewT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void MenuView::UnPackTo(MenuViewT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = menu_id(); if (_e) _o->menu_id = _e->str(); }
+  { auto _e = title(); if (_e) _o->title = _e->str(); }
+  { auto _e = rows(); if (_e) { _o->rows.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->rows[_i]) { _e->Get(_i)->UnPackTo(_o->rows[_i].get(), _resolver); } else { _o->rows[_i] = std::unique_ptr<cdda::ipc::MenuRowT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->rows.resize(0); } }
+  { auto _e = cursor(); _o->cursor = _e; }
+  { auto _e = footer(); if (_e) _o->footer = _e->str(); }
+  { auto _e = cell_w(); _o->cell_w = _e; }
+  { auto _e = cell_h(); _o->cell_h = _e; }
+}
+
+inline ::flatbuffers::Offset<MenuView> MenuView::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuViewT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateMenuView(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<MenuView> CreateMenuView(::flatbuffers::FlatBufferBuilder &_fbb, const MenuViewT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const MenuViewT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _menu_id = _o->menu_id.empty() ? 0 : _fbb.CreateString(_o->menu_id);
+  auto _title = _o->title.empty() ? 0 : _fbb.CreateString(_o->title);
+  auto _rows = _o->rows.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuRow>> (_o->rows.size(), [](size_t i, _VectorArgs *__va) { return CreateMenuRow(*__va->__fbb, __va->__o->rows[i].get(), __va->__rehasher); }, &_va ) : 0;
+  auto _cursor = _o->cursor;
+  auto _footer = _o->footer.empty() ? 0 : _fbb.CreateString(_o->footer);
+  auto _cell_w = _o->cell_w;
+  auto _cell_h = _o->cell_h;
+  return cdda::ipc::CreateMenuView(
+      _fbb,
+      _menu_id,
+      _title,
+      _rows,
+      _cursor,
+      _footer,
+      _cell_w,
+      _cell_h);
+}
+
 inline InputT *Input::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
   auto _o = std::unique_ptr<InputT>(new InputT());
   UnPackTo(_o.get(), _resolver);
@@ -6885,6 +7389,10 @@ inline bool VerifyMessage(::flatbuffers::Verifier &verifier, const void *obj, Me
       auto ptr = reinterpret_cast<const cdda::ipc::CraftRequirementsView *>(obj);
       return verifier.VerifyTable(ptr);
     }
+    case Message_MenuView: {
+      auto ptr = reinterpret_cast<const cdda::ipc::MenuView *>(obj);
+      return verifier.VerifyTable(ptr);
+    }
     default: return true;
   }
 }
@@ -6972,6 +7480,10 @@ inline void *MessageUnion::UnPack(const void *obj, Message type, const ::flatbuf
       auto ptr = reinterpret_cast<const cdda::ipc::CraftRequirementsView *>(obj);
       return ptr->UnPack(resolver);
     }
+    case Message_MenuView: {
+      auto ptr = reinterpret_cast<const cdda::ipc::MenuView *>(obj);
+      return ptr->UnPack(resolver);
+    }
     default: return nullptr;
   }
 }
@@ -7047,6 +7559,10 @@ inline ::flatbuffers::Offset<void> MessageUnion::Pack(::flatbuffers::FlatBufferB
       auto ptr = reinterpret_cast<const cdda::ipc::CraftRequirementsViewT *>(value);
       return CreateCraftRequirementsView(_fbb, ptr, _rehasher).Union();
     }
+    case Message_MenuView: {
+      auto ptr = reinterpret_cast<const cdda::ipc::MenuViewT *>(value);
+      return CreateMenuView(_fbb, ptr, _rehasher).Union();
+    }
     default: return 0;
   }
 }
@@ -7119,6 +7635,10 @@ inline MessageUnion::MessageUnion(const MessageUnion &u) : type(u.type), value(n
     }
     case Message_CraftRequirementsView: {
       value = new cdda::ipc::CraftRequirementsViewT(*reinterpret_cast<cdda::ipc::CraftRequirementsViewT *>(u.value));
+      break;
+    }
+    case Message_MenuView: {
+      value = new cdda::ipc::MenuViewT(*reinterpret_cast<cdda::ipc::MenuViewT *>(u.value));
       break;
     }
     default:
@@ -7210,6 +7730,11 @@ inline void MessageUnion::Reset() {
     }
     case Message_CraftRequirementsView: {
       auto ptr = reinterpret_cast<cdda::ipc::CraftRequirementsViewT *>(value);
+      delete ptr;
+      break;
+    }
+    case Message_MenuView: {
+      auto ptr = reinterpret_cast<cdda::ipc::MenuViewT *>(value);
       delete ptr;
       break;
     }

@@ -847,6 +847,12 @@ fn describe(msg: &MessageT) -> String {
             v.met,
             v.missing.as_ref().map_or(0, |m| m.len())
         ),
+        MessageT::MenuView(v) => format!(
+            "MenuView menu={:?} rows={} cursor={}",
+            v.menu_id.as_deref().unwrap_or("?"),
+            v.rows.as_ref().map_or(0, |r| r.len()),
+            v.cursor
+        ),
         MessageT::Ping(p) => format!("Ping nonce={}", p.nonce),
         MessageT::Pong(p) => format!("Pong nonce={}", p.nonce),
         MessageT::Input(_) => "Input".to_string(),
@@ -962,7 +968,8 @@ impl RunState {
             | MessageT::LightUpdate(_)
             | MessageT::EnvironmentUpdate(_)
             | MessageT::Effects(_)
-            | MessageT::UiFrame(_) => self.mirror.apply(msg),
+            | MessageT::UiFrame(_)
+            | MessageT::MenuView(_) => self.mirror.apply(msg),
             _ => Ok(()),
         }
     }
@@ -1714,6 +1721,7 @@ fn message_kind_name(msg: &MessageT) -> &'static str {
         MessageT::EnvironmentUpdate(_) => "EnvironmentUpdate",
         MessageT::Effects(_) => "Effects",
         MessageT::UiFrame(_) => "UiFrame",
+        MessageT::MenuView(_) => "MenuView",
         MessageT::Input(_) => "Input",
         MessageT::Ping(_) => "Ping",
         MessageT::Pong(_) => "Pong",

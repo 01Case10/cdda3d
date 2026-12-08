@@ -123,8 +123,14 @@ pub fn measure(defs_path: Option<&Path>, scene_path: &Path) -> Result<Measuremen
         MessageT::Snapshot(_) => {}
         other => return Err(format!("measure: expected Snapshot, got {other:?}")),
     }
+    // A Modern opening menu pairs a MenuView before its
+    // UiFrame; drain either shape.
     match recv(&mut stream, &mut dec)? {
         MessageT::UiFrame(_) => {}
+        MessageT::MenuView(_) => match recv(&mut stream, &mut dec)? {
+            MessageT::UiFrame(_) => {}
+            other => return Err(format!("measure: expected UiFrame, got {other:?}")),
+        },
         other => return Err(format!("measure: expected UiFrame, got {other:?}")),
     }
     let mut shutdown = proto::ShutdownT::default();

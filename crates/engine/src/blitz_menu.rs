@@ -27,9 +27,9 @@ use blitz_html::HtmlDocument;
 use blitz_paint::paint_scene;
 use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::Viewport;
-use proto::{CraftRequirementKind, CraftRequirementsViewT, InputKind, InputT};
+use proto::{CraftRequirementKind, CraftRequirementsViewT, InputKind, InputT, MenuViewT};
 use sim::ui::{
-    character_encumbrance, body_part_index, CharacterTab, CraftDisplayRow, ItemVerb, MenuId,
+    character_encumbrance, body_part_index, CharacterTab, CraftDisplayRow, ItemVerb,
     MenuStyle, SelRow, Ui, INVENTORY_TABS,
 };
 use sim::{DefRegistry, World};
@@ -41,27 +41,104 @@ pub const INVENTORY_CSS: &str = include_str!("../assets/menus/inventory.css");
 pub const CRAFTING_CSS: &str = include_str!("../assets/menus/crafting.css");
 pub const CHARACTER_CSS: &str = include_str!("../assets/menus/character.css");
 
+/// Escape wire text for the document. Menu labels are sim
+/// data, not markup — a label containing `<` must render as
+/// text, never as an element.
+fn esc(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// A row label for display: the wire label is the grid line
+/// verbatim (the Options radios pad the dash with two
+/// spaces for the monospace grid); the document sets it
+/// with ordinary typographic spacing, as the in-process
+/// template always did.
+fn display_label(text: &str) -> String {
+    esc(&text.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 /// Build the Options document's HTML from the live `Ui` state.
-/// Same model as `render_options`: two radios, three override rows,
-/// cursor index 0..5 (0 = Modern radio, 1 = Classic radio,
-/// 2..4 = Inventory / Crafting / Character overrides).
+/// Delegates to the wire form so there is exactly one row
+/// model and one template: the in-process document and the
+/// live-loop document (built from a decoded `MenuView`, no
+/// sim in scope) are byte-identical for the same state —
+/// the menu_view_gate asserts it.
 pub fn options_html(ui: &Ui) -> String {
-    let global = ui.menu_style();
-    let mark = |style: MenuStyle| if global == style { "(*)" } else { "( )" };
-    let sel = |row: usize| if ui.cursor() == row { " selected" } else { "" };
-    let overrides: Vec<String> = MenuId::ALL
+    menu_view_html(&ui.options_menu_view())
+}
+
+/// Build a menu document's HTML from its `MenuView` payload
+/// alone — the live loop's builder (no `sim::World` in
+/// scope). The Options template carries the section
+/// headings and the "Applies immediately" note; every row's
+/// text, mark, detail and selection comes from the payload.
+/// Unknown menu ids render title + rows + footer generically
+/// (later slices add their templates; a menu the engine
+/// cannot template still shows its real rows, never a blank).
+pub fn menu_view_html(view: &MenuViewT) -> String {
+    let rows = view.rows.as_deref().unwrap_or(&[]);
+    let sel = |row: &proto::MenuRowT| if row.selected { " selected" } else { "" };
+    let title = esc(view.title.as_deref().unwrap_or(""));
+    let footer = esc(view.footer.as_deref().unwrap_or(""));
+    if view.menu_id.as_deref() == Some("options") && rows.len() == 5 {
+        let overrides: Vec<String> = rows[2..]
+            .iter()
+            .map(|row| {
+                format!(
+                    r#"<div class="override-row{}" id="{}">{}</div>"#,
+                    sel(row),
+                    esc(row.id.as_deref().unwrap_or("")),
+                    display_label(row.label.as_deref().unwrap_or(""))
+                )
+            })
+            .collect();
+        return format!(
+            r#"<!DOCTYPE html>
+<html><head><style>{OPTIONS_CSS}</style></head>
+<body><main id="options">
+  <h1>{title}</h1>
+  <section id="menu-style"><h2>Menu style</h2>
+    <div class="radio{}" id="{}">{}</div>
+    <p class="desc">{}</p>
+    <div class="radio{}" id="{}">{}</div>
+    <p class="desc">{}</p>
+    <p class="note">Applies immediately. No restart.</p>
+  </section>
+  <section id="overrides"><h2>Per-menu override:</h2>
+{}
+  </section>
+  <footer>{footer}</footer>
+</main></body></html>"#,
+            sel(&rows[0]),
+            esc(rows[0].id.as_deref().unwrap_or("")),
+            display_label(rows[0].label.as_deref().unwrap_or("")),
+            esc(rows[0].detail.as_deref().unwrap_or("")),
+            sel(&rows[1]),
+            esc(rows[1].id.as_deref().unwrap_or("")),
+            display_label(rows[1].label.as_deref().unwrap_or("")),
+            esc(rows[1].detail.as_deref().unwrap_or("")),
+            overrides.join("\n"),
+        );
+    }
+    let body: Vec<String> = rows
         .iter()
-        .enumerate()
-        .map(|(i, menu)| {
-            let line = match ui.menu_override(*menu) {
-                Some(style) => format!("{}: {}", menu.name(), style.name()),
-                None => format!("{}: Default ({})", menu.name(), global.name()),
+        .map(|row| {
+            let class = match row.kind {
+                proto::MenuRowKind::Radio => "radio",
+                _ => "override-row",
             };
+            let detail = row
+                .detail
+                .as_deref()
+                .map(|d| format!(r#"<p class="desc">{}</p>"#, esc(d)))
+                .unwrap_or_default();
             format!(
-                r#"<div class="override-row{}" id="ov-{}">{}</div>"#,
-                sel(i + 2),
-                menu.name().to_ascii_lowercase(),
-                line
+                r#"<div class="{class}{}" id="{}">{}</div>{detail}"#,
+                sel(row),
+                esc(row.id.as_deref().unwrap_or("")),
+                display_label(row.label.as_deref().unwrap_or(""))
             )
         })
         .collect();
@@ -69,31 +146,19 @@ pub fn options_html(ui: &Ui) -> String {
         r#"<!DOCTYPE html>
 <html><head><style>{OPTIONS_CSS}</style></head>
 <body><main id="options">
-  <h1>Options / Interface</h1>
-  <section id="menu-style"><h2>Menu style</h2>
-    <div class="radio{}" id="modern-radio">{} Modern - search, tabs, preview, command palette</div>
-    <p class="desc">Same actions as Classic. Nothing removed.</p>
-    <div class="radio{}" id="classic-radio">{} Classic - menus exactly as in CDDA 0.I-1</div>
-    <p class="desc">Parity layout, hotkeys and footers unchanged.</p>
-    <p class="note">Applies immediately. No restart.</p>
-  </section>
-  <section id="overrides"><h2>Per-menu override:</h2>
+  <h1>{title}</h1>
 {}
-  </section>
-  <footer>j/k move   Enter: select   t: Settings   Esc: back</footer>
+  <footer>{footer}</footer>
 </main></body></html>"#,
-        sel(0),
-        mark(MenuStyle::Modern),
-        sel(1),
-        mark(MenuStyle::Classic),
-        overrides.join("\n"),
+        body.join("\n")
     )
 }
 
-/// Build the Options document from live `Ui` state, laid out for a
-/// `width` x `height` viewport (the texture it will render into).
-/// Styles and layout are resolved before returning.
-pub fn build_options_document(ui: &Ui, width: u32, height: u32) -> HtmlDocument {
+/// Build a menu document from its `MenuView` payload, laid
+/// out for a `width` x `height` viewport (the texture it
+/// will render into). Styles and layout are resolved before
+/// returning. The live loop's builder: no sim in scope.
+pub fn build_menu_document(view: &MenuViewT, width: u32, height: u32) -> HtmlDocument {
     let config = DocumentConfig {
         viewport: Some(Viewport {
             window_size: (width, height),
@@ -103,7 +168,7 @@ pub fn build_options_document(ui: &Ui, width: u32, height: u32) -> HtmlDocument 
         }),
         ..Default::default()
     };
-    let mut doc = HtmlDocument::from_html(&options_html(ui), config);
+    let mut doc = HtmlDocument::from_html(&menu_view_html(view), config);
     doc.resolve_and_settle(0.0, None);
     doc
 }
@@ -1358,6 +1423,13 @@ pub fn open_crafting_requirements_world(
     Ok((world, reg))
 }
 
+/// Build the Options document from live `Ui` state, laid out
+/// for a `width` x `height` viewport. Delegates to the wire
+/// form (see `options_html`).
+pub fn build_options_document(ui: &Ui, width: u32, height: u32) -> HtmlDocument {
+    build_menu_document(&ui.options_menu_view(), width, height)
+}
+
 /// Drive a live sim world to the Options screen (main menu, `t`
 /// Settings tab, Enter on the Options entry) from explicit defs /
 /// scene paths. Used by the headless-capture `--blitz-menu` path;
@@ -1578,6 +1650,63 @@ pub fn row_at_point(doc: &mut HtmlDocument, x: f32, y: f32) -> Option<usize> {
     doc.set_hover_to(x, y);
     let hit = doc.hit(x, y)?;
     row_for_node(doc, hit.node_id)
+}
+
+/// Map a hit node to a `MenuView` row index, by element id
+/// (the live loop's resolver: row ids come from the payload,
+/// not from a hardcoded selector table). Walks up from text
+/// nodes to the row element, like `row_for_node`.
+pub fn row_for_node_in(doc: &HtmlDocument, view: &MenuViewT, mut node: NodeId) -> Option<usize> {
+    let rows = view.rows.as_deref()?;
+    for _ in 0..4 {
+        for (i, row) in rows.iter().enumerate() {
+            let Some(id) = row.id.as_deref() else { continue };
+            if doc.query_selector(&format!("#{id}")).ok().flatten() == Some(node) {
+                return Some(i);
+            }
+        }
+        node = doc.get_node(node)?.parent_node()?.id;
+    }
+    None
+}
+
+/// Hit-test a document point against a `MenuView`: update
+/// `:hover`, then resolve to a row index, if it hit one.
+pub fn row_at_point_in(
+    doc: &mut HtmlDocument,
+    view: &MenuViewT,
+    x: f32,
+    y: f32,
+) -> Option<usize> {
+    doc.set_hover_to(x, y);
+    let hit = doc.hit(x, y)?;
+    row_for_node_in(doc, view, hit.node_id)
+}
+
+/// Synthesise the grid click input for a document click,
+/// from the `MenuView` payload alone (the live loop has no
+/// sim): hover updates, the point hit-tests to a row, and
+/// the returned input is exactly the grid menu's click for
+/// that row (`grid_row`/`cell_w`/`cell_h` ride the wire for
+/// this). The caller forwards it on the live input channel;
+/// the sim applies it on the same rules path, at the same
+/// zero turn cost, as a grid click. `None` = the point hit
+/// no row (or a row with no grid row): the click is the
+/// menu's, never a camera drag.
+pub fn menu_click_input(
+    doc: &mut HtmlDocument,
+    view: &MenuViewT,
+    x: f32,
+    y: f32,
+) -> Option<(usize, InputT)> {
+    let row = row_at_point_in(doc, view, x, y)?;
+    let grid_row = view.rows.as_deref()?.get(row)?.grid_row;
+    if grid_row < 0 || view.cell_w == 0 || view.cell_h == 0 {
+        return None;
+    }
+    let px = 5 * view.cell_w as i32;
+    let py = grid_row * view.cell_h as i32 + view.cell_h as i32 / 2;
+    Some((row, mouse_input(px, py)))
 }
 
 /// The grid menu's click input for an Options row: the click the grid

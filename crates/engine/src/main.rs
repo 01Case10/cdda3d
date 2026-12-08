@@ -74,6 +74,10 @@ fn main() -> ExitCode {
                 std::sync::Arc::new(std::sync::Mutex::new(None));
             let ui_share: engine::client::SharedUiScene =
                 std::sync::Arc::new(std::sync::Mutex::new(None));
+            // MenuView share (slice 1B follow-up): the paired
+            // Blitz menu the session publishes per UiFrame.
+            let menu_share: engine::client::SharedMenuView =
+                std::sync::Arc::new(std::sync::Mutex::new(None));
             // Slice 4: the transient share + the session-clock
             // epoch. The clock is created here (not inside the
             // session) so the app's frame clock and the
@@ -87,6 +91,7 @@ fn main() -> ExitCode {
                     input: engine::client::ConnectInput::Channel(rx),
                     share: Some(share.clone()),
                     ui_share: Some(ui_share.clone()),
+                    menu_share: Some(menu_share.clone()),
                     transient_share: Some(transient_share.clone()),
                     clock_start: Some(session_clock),
                     captures: None,
@@ -111,6 +116,7 @@ fn main() -> ExitCode {
             Some(LiveWindowLink {
                 share,
                 ui_share,
+                menu_share,
                 transient_share,
                 clock_start: session_clock,
                 input: tx,
@@ -224,6 +230,10 @@ fn main() -> ExitCode {
 struct LiveWindowLink {
     share: engine::client::SharedWireScene,
     ui_share: engine::client::SharedUiScene,
+    /// The shared slot the session publishes its paired
+    /// `MenuView` into (slice 1B follow-up — the live Blitz
+    /// menu source).
+    menu_share: engine::client::SharedMenuView,
     /// The shared slot the session thread publishes its live
     /// transient snapshot into (slice 4).
     transient_share: engine::client::SharedTransients,
@@ -506,19 +516,31 @@ struct GpuState {
     /// dropped after `request_device` as before) so a
     /// `wgpu_context::DeviceHandle` — which needs all four of
     /// instance/adapter/device/queue — can be built for the Blitz
-    /// menu renderer on the engine's own device. Additive only:
-    /// nothing else reads them yet; the live-loop wiring that
-    /// will read them is blocked on the MenuView wire payload
-    /// (see docs/blitz-slice-1b-go-no-go.md §9).
-    #[allow(dead_code)]
+    /// menu renderer on the engine's own device. The live loop
+    /// reads them in `sync_blitz_menu` (MenuView follow-up).
     instance: wgpu::Instance,
-    #[allow(dead_code)]
     adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     blit: engine::frame::PresentBlit,
     size: (u32, u32),
+}
+
+/// The live Blitz menu (slice 1B follow-up): the document
+/// and renderer built from the published `MenuView` alone.
+/// Rebuilt when the view or the window size changes;
+/// hover moves re-render in place. Its texture seats
+/// `CaptureArgs::blitz_ui`, composited after the grid UI
+/// through the same `UiPass::draw_view` the capture path
+/// uses — over the grid, so a Modern menu wins and the
+/// world shows around the panel.
+struct LiveBlitzMenu {
+    view: proto::MenuViewT,
+    doc: blitz_html::HtmlDocument,
+    renderer: engine::blitz_menu::BlitzMenuRenderer,
+    size: (u32, u32),
+    hover_row: Option<usize>,
 }
 
 struct App {
@@ -564,6 +586,19 @@ struct App {
     /// without it the window composites only the `--ui-stub`
     /// fixture and no sim menu can appear).
     live_ui_share: Option<engine::client::SharedUiScene>,
+    /// The session's paired `MenuView` share (slice 1B
+    /// follow-up), polled per frame into the Blitz menu
+    /// below. `None` outside a live session.
+    live_menu_share: Option<engine::client::SharedMenuView>,
+    /// The live Blitz menu: document + renderer built from
+    /// the published `MenuView` alone (no sim in the live
+    /// loop). `Some` exactly while a Modern menu is open;
+    /// its texture seats `frame_args.blitz_ui`.
+    live_blitz: Option<LiveBlitzMenu>,
+    /// The last `MenuView` whose Blitz build/render failed:
+    /// not retried until the published view changes (the
+    /// grid menu shows meanwhile — the fallback).
+    live_blitz_failed: Option<proto::MenuViewT>,
     /// The session thread's published transient snapshot,
     /// polled per frame into `frame_args.transients` (slice 4
     /// — the live scratch/tracer source). Re-stamped to the
@@ -670,7 +705,14 @@ impl App {
         // the fixture `vehicles` slot stays None live).
         // Until the first Snapshot publishes, `wire` stays
         // None and the frame is the default fixture.
-        let (live_share, live_ui_share, live_transient_share, live_clock_start, live_input) =
+        let (
+            live_share,
+            live_ui_share,
+            live_menu_share,
+            live_transient_share,
+            live_clock_start,
+            live_input,
+        ) =
             match cfg.live {
                 Some(link) => {
                     frame_args.sky = None;
@@ -710,12 +752,13 @@ impl App {
                 (
                     Some(link.share),
                     Some(link.ui_share),
+                    Some(link.menu_share),
                     Some(link.transient_share),
                     Some(link.clock_start),
                     Some(link.input),
                 )
             }
-            None => (None, None, None, None, None),
+            None => (None, None, None, None, None, None),
         };
         // Stub UI: a fixed 640x360 synthetic frame in an in-memory
         // store (the compositor stretches it to the window).
@@ -768,6 +811,9 @@ impl App {
             input_sink: Vec::new(),
             live_share,
             live_ui_share,
+            live_menu_share,
+            live_blitz: None,
+            live_blitz_failed: None,
             live_transient_share,
             live_clock_start,
             frame_scratch: engine::frame::FrameScratch::new(),
@@ -834,6 +880,15 @@ impl App {
                 }
             }
         }
+        if let Some(share) = &self.live_menu_share {
+            let published = share.lock().expect("menu share lock").clone();
+            let seated = self.live_blitz.as_ref().map(|b| &b.view);
+            if published.as_ref() != seated
+                && published.as_ref() != self.live_blitz_failed.as_ref()
+            {
+                changed = true;
+            }
+        }
         if let Some(share) = &self.live_share {
             let guard = share.lock().expect("wire share lock");
             let fresh = match (&*guard, &self.frame_args.wire) {
@@ -848,9 +903,128 @@ impl App {
         changed
     }
 
+    /// Sync the live Blitz menu from the paired `MenuView`
+    /// share (slice 1B follow-up): build/rebuild the
+    /// document when the published view or the window size
+    /// changes, render it on the engine's own device, and
+    /// seat its texture in `frame_args.blitz_ui`. A cleared
+    /// share (Classic, menu closed, fork peer) drops the
+    /// menu and the grid shows again. A build/render failure
+    /// is logged once per view and the grid menu remains
+    /// the fallback — never a panic, never a retry storm.
+    fn sync_blitz_menu(&mut self) {
+        let Some(share) = &self.live_menu_share else {
+            return;
+        };
+        let published = share.lock().expect("menu share lock").clone();
+        let Some(view) = published else {
+            if self.live_blitz.is_some() {
+                self.live_blitz = None;
+                self.frame_args.blitz_ui = None;
+            }
+            self.live_blitz_failed = None;
+            return;
+        };
+        if self.live_blitz_failed.as_ref() == Some(&view) {
+            return;
+        }
+        let Some(gpu) = &self.gpu else { return };
+        let size = gpu.size;
+        let current = self
+            .live_blitz
+            .as_ref()
+            .is_some_and(|b| b.view == view && b.size == size);
+        if current {
+            return;
+        }
+        let (instance, adapter, device, queue) = (
+            gpu.instance.clone(),
+            gpu.adapter.clone(),
+            gpu.device.clone(),
+            gpu.queue.clone(),
+        );
+        // Reuse the renderer across view changes at the same
+        // size (it owns the texture + vello resources).
+        let reusable = self
+            .live_blitz
+            .take()
+            .filter(|b| b.size == size)
+            .map(|b| b.renderer);
+        let renderer = match reusable {
+            Some(r) => Ok(r),
+            None => engine::blitz_menu::BlitzMenuRenderer::new(
+                &instance, &adapter, &device, &queue, size.0, size.1,
+            ),
+        };
+        let built = renderer.and_then(|mut renderer| {
+            let mut doc = engine::blitz_menu::build_menu_document(&view, size.0, size.1);
+            let hover_row = engine::blitz_menu::row_at_point_in(
+                &mut doc,
+                &view,
+                self.cursor.0 as f32,
+                self.cursor.1 as f32,
+            );
+            renderer.render(&mut doc)?;
+            Ok(LiveBlitzMenu {
+                view: view.clone(),
+                doc,
+                renderer,
+                size,
+                hover_row,
+            })
+        });
+        match built {
+            Ok(blitz) => {
+                self.frame_args.blitz_ui = Some(engine::frame::BlitzUiFrame {
+                    texture: blitz.renderer.texture().clone(),
+                    view: blitz.renderer.srgb_view().clone(),
+                    size,
+                });
+                self.live_blitz = Some(blitz);
+                self.live_blitz_failed = None;
+            }
+            Err(e) => {
+                eprintln!("voxel-engine: Blitz menu build failed ({e}); grid menu shows");
+                self.live_blitz = None;
+                self.frame_args.blitz_ui = None;
+                self.live_blitz_failed = Some(view);
+            }
+        }
+    }
+
+    /// Hover for the live Blitz menu: a cursor move updates
+    /// `:hover` in the document and re-renders only when
+    /// the hovered row actually changes.
+    fn blitz_hover(&mut self) {
+        let Some(blitz) = &mut self.live_blitz else {
+            return;
+        };
+        let row = engine::blitz_menu::row_at_point_in(
+            &mut blitz.doc,
+            &blitz.view,
+            self.cursor.0 as f32,
+            self.cursor.1 as f32,
+        );
+        if row == blitz.hover_row {
+            return;
+        }
+        blitz.hover_row = row;
+        if let Err(e) = blitz.renderer.render(&mut blitz.doc) {
+            eprintln!("voxel-engine: Blitz menu hover render failed ({e})");
+            return;
+        }
+        self.frame_args.blitz_ui = Some(engine::frame::BlitzUiFrame {
+            texture: blitz.renderer.texture().clone(),
+            view: blitz.renderer.srgb_view().clone(),
+            size: blitz.size,
+        });
+        self.pacer.mark_world_dirty();
+    }
+
     /// Sync the live camera/cutaway/size/time into the frame
     /// template before a redraw.
     fn sync_frame_args(&mut self) {
+        self.sync_blitz_menu();
         // Live UI: seat the session's latest published UI
         // frame (menus included) whenever a newer one lands.
         // UI frames arrive on their own cadence (per sim
@@ -1286,6 +1460,25 @@ impl App {
         // last rendered frame (publishes do not wait for
         // renders — `poll_live`).
         self.poll_live();
+        // Blitz menu (slice 1B follow-up): a published
+        // MenuView means a Modern menu is open — the click
+        // hit-tests the document and forwards exactly the
+        // grid click for that row. A click hitting no row is
+        // the menu's (modal): never a camera drag. If the
+        // Blitz build failed, fall through to the grid path
+        // (the fallback menu is what's on screen).
+        self.sync_blitz_menu();
+        if let Some(blitz) = &mut self.live_blitz {
+            if let Some((_row, input)) = engine::blitz_menu::menu_click_input(
+                &mut blitz.doc,
+                &blitz.view,
+                self.cursor.0 as f32,
+                self.cursor.1 as f32,
+            ) {
+                let _ = tx.send(engine::client::LiveInput::Input(input));
+            }
+            return;
+        }
         let Some(prepared) = self.live_ui_prepared() else {
             // No UI frame yet: mode is the MapInput default.
             self.handle_click_press();
@@ -1545,6 +1738,11 @@ impl ApplicationHandler for App {
                         self.camera.orbit(dx * 0.3, -dy * 0.3, 0.0);
                         self.pacer.mark_camera_dirty();
                     }
+                } else {
+                    // Blitz menu hover (slice 1B follow-up):
+                    // :hover follows the cursor in the
+                    // document; re-render on row change only.
+                    self.blitz_hover();
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
@@ -2378,7 +2576,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-
+                menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 clock_start: std::time::Instant::now(),                input: tx,
             }),
@@ -2706,7 +2904,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: ui_share.clone(),
-
+                menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 clock_start: std::time::Instant::now(),                input: tx,
             }),
@@ -2776,7 +2974,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-
+                menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 clock_start: std::time::Instant::now(),                input: tx,
             }),
@@ -2864,7 +3062,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-
+                menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 clock_start: std::time::Instant::now(),                input: tx,
             }),
@@ -2927,7 +3125,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-
+                menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 clock_start: std::time::Instant::now(),                input: tx,
             }),
@@ -3000,7 +3198,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-
+                menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 clock_start: std::time::Instant::now(),                input: tx,
             }),
@@ -3064,7 +3262,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: share2.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-
+                menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 clock_start: std::time::Instant::now(),                input: tx2,
             }),
@@ -3306,7 +3504,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-
+                menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 clock_start: std::time::Instant::now(),                input: tx,
             }),
@@ -3404,7 +3602,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share,
                 ui_share: ui_share.clone(),
-
+                menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 clock_start: std::time::Instant::now(),                input: tx,
             }),

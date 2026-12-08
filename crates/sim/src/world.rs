@@ -2846,19 +2846,35 @@ impl World {
             .map(|v| MessageT::CraftRequirementsView(Box::new(v.to_proto())))
     }
 
-    /// Publish the UI as messages: the crafting verdict
-    /// (when Crafting is open) immediately before its
-    /// UiFrame, else exactly the one UiFrame as always. A
-    /// store-write failure drops both (no frame, no
-    /// verdict — the pairing never dangles).
+    /// The pre-UiFrame wire messages for one UI publish, in
+    /// order: `MenuView` when the open menu is Modern (slice
+    /// 1B follow-up — a `UiFrame` with no preceding `MenuView`
+    /// clears the Blitz menu), then `CraftRequirementsView`
+    /// while Crafting is open (slice 3 — requirements met or
+    /// not, over the wire). Classic with no crafting verdict
+    /// is exactly the one `UiFrame` it always was. Every
+    /// publish point goes through here so the pairing can
+    /// never split.
+    pub fn ui_pre_frame_messages(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let mut msgs = Vec::new();
+        if let Some(view) = self.ui.menu_view() {
+            msgs.push(MessageT::MenuView(Box::new(view)));
+        }
+        if let Some(verdict) = self.craft_requirements_message(reg) {
+            msgs.push(verdict);
+        }
+        msgs
+    }
+
+    /// Publish the UI as messages: the pre-frame messages
+    /// (above) immediately before their UiFrame. A store-write
+    /// failure drops everything (no frame, no pairing
+    /// messages — the pairing never dangles).
     pub fn ui_messages(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
         let Some(frame) = self.refresh_ui(reg) else {
             return Vec::new();
         };
-        let mut msgs = Vec::new();
-        if let Some(verdict) = self.craft_requirements_message(reg) {
-            msgs.push(verdict);
-        }
+        let mut msgs = self.ui_pre_frame_messages(reg);
         msgs.push(MessageT::UiFrame(Box::new(frame)));
         msgs
     }
@@ -2929,9 +2945,7 @@ impl World {
             return Vec::new();
         }
         self.ui.set_look_cursor(target);
-        self.refresh_ui(reg)
-            .map(|f| vec![MessageT::UiFrame(Box::new(f))])
-            .unwrap_or_default()
+        self.ui_messages(reg)
     }
 
     /// The current EnvironmentUpdate (this world's seq/epoch are

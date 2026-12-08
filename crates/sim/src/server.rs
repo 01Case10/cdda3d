@@ -290,10 +290,12 @@ fn serve_one(
     let frame = world
         .ui_attach_file(reg, ui_shm_path.to_path_buf(), ui_w, ui_h)
         .map_err(proto::ProtoError::Malformed)?;
-    // Crafting verdict before its UiFrame, when the scene
-    // starts in Crafting (the ui_messages pairing rule).
-    if let Some(verdict) = world.craft_requirements_message(reg) {
-        send(&mut stream, &verdict)?;
+    // MenuView (Modern opening menu) and the crafting
+    // verdict (scene starts in Crafting) ride immediately
+    // before their UiFrame, handshake included — the
+    // client's handshake ingest accepts the pair.
+    for msg in world.ui_pre_frame_messages(reg) {
+        send(&mut stream, &msg)?;
     }
     send(&mut stream, &MessageT::UiFrame(Box::new(frame)))?;
     eprintln!(

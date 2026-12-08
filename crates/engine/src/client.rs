@@ -329,6 +329,54 @@ pub type SharedWireScene = Arc<Mutex<Option<WireScene>>>;
 /// window (symptom 4 of the 2026-11-25 Launch-Sim report).
 pub type SharedUiScene = Arc<Mutex<Option<crate::frame::UiPrepared>>>;
 
+/// The published live Blitz menu (menu redesign slice 1B
+/// follow-up): the latest `MenuView` the sim paired with a
+/// `UiFrame`, polled per frame by the windowed app, which
+/// builds the Blitz document from it alone (no sim in the
+/// live loop). `None` = no Blitz menu (Classic, menu
+/// closed, or a peer that never sends one — the grid shows,
+/// exactly as before).
+pub type SharedMenuView = Arc<Mutex<Option<proto::MenuViewT>>>;
+
+/// The MenuView/UiFrame pairing rule, as a unit: the sim
+/// sends `MenuView` immediately BEFORE its `UiFrame` when
+/// the open menu is Modern, and nothing when it is not.
+/// A `MenuView` is therefore held pending and published
+/// only when its `UiFrame` arrives; a `UiFrame` with no
+/// pending `MenuView` clears the slot. Publishing on the
+/// pair (not on the `MenuView` alone) keeps the Blitz
+/// menu and the grid frame it accompanies in step, and
+/// the clear is how switching back to Classic (or closing
+/// the menu) hands the screen back to the grid.
+pub struct MenuViewPairing {
+    pending: Option<proto::MenuViewT>,
+    share: Option<SharedMenuView>,
+}
+
+impl MenuViewPairing {
+    pub fn new(share: Option<SharedMenuView>) -> Self {
+        Self {
+            pending: None,
+            share,
+        }
+    }
+
+    /// A `MenuView` arrived: hold it for its `UiFrame`.
+    pub fn ingest_menu(&mut self, view: proto::MenuViewT) {
+        self.pending = Some(view);
+    }
+
+    /// A `UiFrame` arrived: publish the pending `MenuView`
+    /// with it, or clear the slot if none was paired.
+    pub fn ingest_frame(&mut self) {
+        if let Some(share) = &self.share {
+            *share.lock().expect("menu share lock") = self.pending.take();
+        } else {
+            self.pending = None;
+        }
+    }
+}
+
 /// The published live transient snapshot a windowed/embedder
 /// consumer polls: the session replaces it after every
 /// `Effects` ingest (slice 4). The frame loop re-stamps it to
@@ -424,6 +472,9 @@ pub struct ConnectConfig {
     /// Publish the prepared UI frame after every validated
     /// `UiFrame` ingest (the windowed app's menu source).
     pub ui_share: Option<SharedUiScene>,
+    /// Publish the paired `MenuView` after every `UiFrame`
+    /// ingest (the windowed app's Blitz menu source).
+    pub menu_share: Option<SharedMenuView>,
     /// Publish the live transient snapshot after every
     /// `Effects` ingest (slice 4 — the windowed app's live
     /// scratch/tracer source).
@@ -460,6 +511,7 @@ impl Default for ConnectConfig {
             input: ConnectInput::Stdin,
             share: None,
             ui_share: None,
+            menu_share: None,
             transient_share: None,
             clock_start: None,
             captures: None,
@@ -496,6 +548,8 @@ struct Stats {
     env_updates: usize,
     effects: usize,
     ui_frames: usize,
+    menu_views: usize,
+    craft_verdicts: usize,
     pongs: usize,
     inputs_sent: usize,
 }
@@ -520,6 +574,10 @@ struct Session {
     /// UI thread — the world thread never touches the shm
     /// store (see the module's thread topology).
     ui_tx: Option<mpsc::Sender<proto::UiFrameT>>,
+    /// MenuView/UiFrame pairing for the Blitz menu share:
+    /// fed in stream order from `ingest`, so the pair can
+    /// never split across the UI lane's async publish.
+    menu_pairing: MenuViewPairing,
     /// Serialises socket writes against the input lane
     /// thread, which sends `Input` messages on its own
     /// cloned stream handle.
@@ -808,8 +866,25 @@ impl Session {
                 self.live.note_effects(fx, now_ms(self.start));
                 self.publish_transients();
             }
+            MessageT::MenuView(view) => {
+                self.stats.menu_views += 1;
+                // Held pending until its UiFrame pairs it
+                // (see MenuViewPairing): stream order here
+                // is the pairing guarantee.
+                self.menu_pairing.ingest_menu((**view).clone());
+            }
+            MessageT::CraftRequirementsView(_view) => {
+                // Requirements verdict (slice 3): paired with
+                // the UiFrame that follows, like MenuView.
+                // Ingested and counted; rendering the live
+                // Crafting document from payloads waits on
+                // Crafting publishing a MenuView (today only
+                // Options does), so the grid menu shows.
+                self.stats.craft_verdicts += 1;
+            }
             MessageT::UiFrame(note) => {
                 self.stats.ui_frames += 1;
+                self.menu_pairing.ingest_frame();
                 // Hand off to the UI lane: validation +
                 // prepare + publish happen on the UI thread,
                 // so a menu frame never waits behind a world
@@ -1018,6 +1093,7 @@ pub fn run_connect_with(
         share: config.share,
         transient_share: config.transient_share,
         ui_tx: Some(ui_tx),
+        menu_pairing: MenuViewPairing::new(config.menu_share.clone()),
         send_lock: send_lock.clone(),
         captures: config.captures,
         capture_outcomes: Vec::new(),
@@ -1097,14 +1173,30 @@ pub fn run_connect_with(
     }
     let snap = session.expect("Snapshot")?;
     session.ingest(&snap)?;
-    match session.expect("UiFrame")? {
-        MessageT::UiFrame(note) => {
-            // Hand off to the UI lane (it opens the shm store
-            // and publishes) — the world thread never prepares
-            // UI frames, handshake included.
-            session.ingest(&MessageT::UiFrame(note))?;
+    // Pre-UiFrame pairing messages may precede the handshake
+    // UiFrame: a MenuView when the opening menu is Modern, a
+    // CraftRequirementsView when the scene starts in
+    // Crafting (both, in that order, when both apply).
+    // Accept the sequence (ingest holds the MenuView pending,
+    // the UiFrame publishes it); a bare UiFrame is the
+    // Classic/fork shape.
+    loop {
+        match session.expect("UiFrame")? {
+            MessageT::MenuView(view) => {
+                session.ingest(&MessageT::MenuView(view))?;
+            }
+            MessageT::CraftRequirementsView(view) => {
+                session.ingest(&MessageT::CraftRequirementsView(view))?;
+            }
+            MessageT::UiFrame(note) => {
+                // Hand off to the UI lane (it opens the shm
+                // store and publishes) — the world thread
+                // never prepares UI frames, handshake included.
+                session.ingest(&MessageT::UiFrame(note))?;
+                break;
+            }
+            other => return Err(format!("expected UiFrame, got {other:?}")),
         }
-        other => return Err(format!("expected UiFrame, got {other:?}")),
     }
 
     // Input drive: stdin bytes on a thread (stdin reads
@@ -1232,13 +1324,14 @@ pub fn run_connect_with(
     let _ = ui_lane.join();
     println!(
         "connect: session ended — {} snapshots, {} deltas, {} light updates, {} env updates, \
-         {} effects, {} ui frames, {} pongs, {} inputs sent; player at {:?}",
+         {} effects, {} ui frames, {} menu views, {} pongs, {} inputs sent; player at {:?}",
         session.stats.snapshots,
         session.stats.deltas,
         session.stats.light_updates,
         session.stats.env_updates,
         session.stats.effects,
         session.stats.ui_frames,
+        session.stats.menu_views,
         session.stats.pongs,
         session.stats.inputs_sent,
         session.player_pos

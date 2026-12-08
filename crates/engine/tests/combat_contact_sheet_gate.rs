@@ -239,6 +239,7 @@ fn start_session(scene_file: PathBuf, tag: &str) -> Session {
             input: ConnectInput::Channel(rx),
             share: Some(share.clone()),
             ui_share: Some(ui_share.clone()),
+            menu_share: None,
             transient_share: Some(transient_share.clone()),
             clock_start: None,
             captures: None,

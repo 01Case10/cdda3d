@@ -66,6 +66,7 @@ fn live_melee_scratch_publishes_to_transient_share() {
             input: ConnectInput::Channel(rx),
             share: Some(share.clone()),
             ui_share: None,
+            menu_share: None,
             transient_share: Some(transient_share.clone()),
             clock_start: None,
             captures: None,

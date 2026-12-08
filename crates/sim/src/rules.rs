@@ -816,12 +816,15 @@ impl World {
         }
     }
 
-    /// Publish the UI after a state-machine change: exactly one
-    /// UiFrame message (or none if the store write failed —
-    /// `refresh_ui` logs it).
+    /// Publish the UI after a state-machine change: the
+    /// MenuView (Modern only) + its UiFrame, or nothing if
+    /// the store write failed (`refresh_ui` logs it) — a
+    /// MenuView is never sent without its UiFrame, so the
+    /// engine's pairing rule cannot strand a stale menu.
     fn ui_flush(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
-        // The crafting verdict rides immediately before its
-        // UiFrame while Crafting is open (ui_messages).
+        // MenuView (Modern) and the crafting verdict
+        // (Crafting open) ride immediately before their
+        // UiFrame (ui_messages pairing rule).
         self.ui_messages(reg)
     }
 
