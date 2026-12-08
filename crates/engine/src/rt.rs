@@ -1030,9 +1030,9 @@ fn render_rt_frame_inner(
 /// after the lit rewrite, just before `build_tree` — variant
 /// prep reads neighbours across chunk borders, so pruning
 /// before it would change on-screen walls at chunk edges.
-/// `build_tree` itself is untouched: it derives origin /
-/// extent / depth from the included cells, so a pruned world
-/// builds a smaller tree.
+/// Callers anchor the pruned build to the unpruned world's
+/// origin/depth ([`tree_anchor`]) so tree space — and thus
+/// every shaded pixel — is identical to the full tree's.
 ///
 /// Empty-world rule (plan §5): if pruning would leave the world
 /// empty, `allow_empty` decides. `false` (the coarse world):
@@ -1043,6 +1043,50 @@ fn render_rt_frame_inner(
 /// emptied and the culled count returned — an empty fine world
 /// simply means no fine tree, which is the correct answer when
 /// every prop chunk is culled.
+
+/// The `BuildConfig` `build_tree` would derive from `world`
+/// unpruned: origin = per-axis minimum over included
+/// (non-`LIT_BLANK`) cells, depth = smallest whose `4^depth`
+/// span covers the extent (mirrors `treebuild::build`).
+///
+/// Slice 5 sign-off finding: a pruned build that re-derives
+/// origin/depth from the kept cells shifts the tree-space
+/// coordinates the shader traces in, and textured shading
+/// then differs from the full tree by one channel level on a
+/// handful of gradient pixels (7 px at the lit textured city
+/// default camera, each off by exactly 1 in one channel).
+/// Anchoring the pruned build to the unpruned world's
+/// origin/depth keeps tree space identical, so pruned and
+/// full frames are pixel-identical, not just visually equal.
+fn tree_anchor(world: &VoxelWorld) -> BuildConfig {
+    let mut origin = [i32::MAX; 3];
+    let mut max = [i32::MIN; 3];
+    for (pos, cell) in world.iter() {
+        if cell.lit == treebuild::world::LIT_BLANK {
+            continue;
+        }
+        for a in 0..3 {
+            origin[a] = origin[a].min(pos[a]);
+            max[a] = max[a].max(pos[a]);
+        }
+    }
+    if origin[0] == i32::MAX {
+        return BuildConfig::default();
+    }
+    let extent = (0..3)
+        .map(|a| (max[a] - origin[a] + 1).max(0) as u32)
+        .max()
+        .unwrap_or(0);
+    let mut depth = 1usize;
+    while depth < 15 && 4u32.pow(depth as u32) < extent.max(1) {
+        depth += 1;
+    }
+    BuildConfig {
+        depth: Some(depth),
+        origin: Some(origin),
+    }
+}
+
 pub fn prune_world_to_frustum(
     world: &mut VoxelWorld,
     frustum: &Frustum,
@@ -1283,6 +1327,7 @@ fn build_rt_scene(
     // lit rewrite, just before the tree build, so neighbour
     // reads at chunk borders are unaffected. The live cached
     // path passes `None` and builds the full tree.
+    let anchor = frustum.map(|_| tree_anchor(&voxel_world));
     let culled_chunks = match frustum {
         Some(f) => {
             let levels = voxel_world_levels(&voxel_world);
@@ -1297,7 +1342,7 @@ fn build_rt_scene(
         }
         None => 0,
     };
-    let built = build_tree(&voxel_world, BuildConfig::default())
+    let built = build_tree(&voxel_world, anchor.unwrap_or_default())
         .map_err(|e| CaptureError::Device(format!("treebuild: {e}")))?;
     let build_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let (mut renderer, mut scene) = RtRenderer::with_scene(device, queue, &built);
@@ -1645,6 +1690,8 @@ fn build_rt_scene_props(
     // a prop whose coarse tile is culled cannot leave a
     // floating fine tree behind. The live cached path passes
     // `None` and builds both trees whole.
+    let coarse_anchor = frustum.map(|_| tree_anchor(&coarse_world));
+    let fine_anchor = frustum.map(|_| tree_anchor(&fine_world));
     let culled_chunks = match frustum {
         Some(f) => {
             let levels = voxel_world_levels(&coarse_world);
@@ -1656,13 +1703,13 @@ fn build_rt_scene_props(
         }
         None => 0,
     };
-    let built = build_tree(&coarse_world, BuildConfig::default())
+    let built = build_tree(&coarse_world, coarse_anchor.unwrap_or_default())
         .map_err(|e| CaptureError::Device(format!("treebuild: {e}")))?;
     let fine_built = if fine_world.is_empty() {
         None
     } else {
         Some(
-            build_tree(&fine_world, BuildConfig::default())
+            build_tree(&fine_world, fine_anchor.unwrap_or_default())
                 .map_err(|e| CaptureError::Device(format!("treebuild fine: {e}")))?,
         )
     };
@@ -1932,6 +1979,8 @@ fn build_rt_scene_wire_props(
     // a prop whose coarse tile is culled cannot leave a
     // floating fine tree behind. The live cached path passes
     // `None` and builds both trees whole.
+    let coarse_anchor = frustum.map(|_| tree_anchor(&coarse_world));
+    let fine_anchor = frustum.map(|_| tree_anchor(&fine_world));
     let culled_chunks = match frustum {
         Some(f) => {
             let levels = voxel_world_levels(&coarse_world);
@@ -1943,13 +1992,13 @@ fn build_rt_scene_wire_props(
         }
         None => 0,
     };
-    let built = build_tree(&coarse_world, BuildConfig::default())
+    let built = build_tree(&coarse_world, coarse_anchor.unwrap_or_default())
         .map_err(|e| CaptureError::Device(format!("treebuild: {e}")))?;
     let fine_built = if fine_world.is_empty() {
         None
     } else {
         Some(
-            build_tree(&fine_world, BuildConfig::default())
+            build_tree(&fine_world, fine_anchor.unwrap_or_default())
                 .map_err(|e| CaptureError::Device(format!("treebuild fine: {e}")))?,
         )
     };

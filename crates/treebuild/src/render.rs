@@ -1836,9 +1836,19 @@ pub struct RtRenderer {
 /// lavapipe and the RX 9070 XT report far larger adapter limits, so the
 /// request is satisfiable on both. This changes no rendering behaviour —
 /// it only raises the requested cap.
+///
+/// Frustum slice 5 (sign-off) found the same shape in the
+/// texture array: the textured city wire spec carries 281
+/// layers, above the WebGPU default `max_texture_array_layers`
+/// of 256, so seating it on a default-limits device panics in
+/// `create_texture` (raster `set_textures` and the RT image
+/// manager alike). 512 covers the city spec with headroom;
+/// lavapipe and the RX 9070 XT both report far larger adapter
+/// limits, so the request is satisfiable on both.
 pub fn rt_device_limits() -> wgpu::Limits {
     let mut limits = wgpu::Limits::default();
     limits.max_storage_buffers_per_shader_stage = 16;
+    limits.max_texture_array_layers = 512;
     limits
 }
 
