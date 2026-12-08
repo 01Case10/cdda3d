@@ -1,11 +1,15 @@
 //! Stage-G S1 gate (docs/vehicle-stage-g.md §5): the Rust
-//! vehicle composer reproduces the Python prototype's car
-//! geometry exactly. Per tile, the occupied-cell count and
-//! an FNV-1a hash of the sorted occupied voxel indices must
-//! equal the fixture generated from the prototype's exported
-//! models (`fixtures/vehicle_stage_g_car.txt`) — the
-//! prototype is the spec, so any constructor drift fails
-//! here before it can reach a capture.
+//! vehicle composer reproduces the pinned car geometry
+//! exactly. Per tile, the occupied-cell count and an
+//! FNV-1a hash of the sorted occupied voxel indices must
+//! equal the fixture (`fixtures/vehicle_stage_g_car.txt`).
+//! The fixture originally came from the Python prototype's
+//! exported models; it was re-baselined 2026-12-08 for
+//! variant B real-car scale (Joey's call after the A/B/C
+//! mockups), failing on every tile under the new profile
+//! before the update. Heights in metres are pinned
+//! separately by voxelizer's vehicle_real_scale_gate, so
+//! this hash cannot silently re-baseline a scale drift.
 //!
 //! Inputs are the prototype's own: the `car` def (copy-from
 //! resolved) and ROOF flags from `fork-src` JSON, sprites
@@ -165,7 +169,7 @@ fn fnv1a(indices: &[u32]) -> u64 {
 }
 
 #[test]
-fn car_occupancy_matches_the_prototype() {
+fn car_occupancy_matches_the_fixture() {
     let root = root();
     let assets = ensure_assets(&root);
     let layout = car_layout(&root);
@@ -203,7 +207,7 @@ fn car_occupancy_matches_the_prototype() {
     assert_eq!(
         got.keys().collect::<Vec<_>>(),
         want.keys().collect::<Vec<_>>(),
-        "composed tile set differs from the prototype's"
+        "composed tile set differs from the fixture's"
     );
     let mut bad = Vec::new();
     for (tile, w) in &want {
@@ -213,7 +217,7 @@ fn car_occupancy_matches_the_prototype() {
                              g.0, g.1, w.0, w.1));
         }
     }
-    assert!(bad.is_empty(), "occupancy drift vs the prototype:\n{}", bad.join("\n"));
+    assert!(bad.is_empty(), "occupancy drift vs the fixture:\n{}", bad.join("\n"));
 }
 
 #[test]
@@ -264,10 +268,13 @@ fn car_colours_follow_tex6_plus_top_unification() {
         achro_at_paint * 5 >= achro_total * 3,
         "achromatic front tops on the vehicle paint: {achro_at_paint}/{achro_total} (< 60%)"
     );
-    // Chromatic preservation: the blue roof survives
-    // (measured ~47% of all top voxels strongly blue).
+    // Variant B: the roof takes the vehicle paint, so the
+    // fixed blue lid is gone (measured 75/24576 strongly
+    // blue tops, ~0.3% — was ~47% under the prototype
+    // profile). The vp_roof sprite is blue for every car;
+    // that is a tileset convention, not this car's colour.
     assert!(
-        blue * 5 >= tops * 2,
-        "strongly blue tops: {blue}/{tops} (< 40%)"
+        blue * 20 < tops,
+        "strongly blue tops: {blue}/{tops} (>= 5%, blue roof is back)"
     );
 }

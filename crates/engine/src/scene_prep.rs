@@ -970,6 +970,19 @@ pub fn stamp_vehicles_except(
     scene: &crate::frame::VehicleScene,
     except: &std::collections::HashSet<[i32; 3]>,
 ) -> (usize, usize) {
+    stamp_vehicles_except_mapped(map, scene, except, None)
+}
+
+/// [`stamp_vehicles_except`] with per-vpart material ids
+/// for the tiles that stay coarse (a vehicle that did not
+/// compose fine keeps its textured stamp; covered tiles
+/// render only as the fine model).
+pub fn stamp_vehicles_except_mapped(
+    map: &mut mesher::chunk::ChunkMap,
+    scene: &crate::frame::VehicleScene,
+    except: &std::collections::HashSet<[i32; 3]>,
+    mats: Option<&VehicleMaterials>,
+) -> (usize, usize) {
     let except_bt: std::collections::BTreeSet<[i32; 3]> = except.iter().copied().collect();
     let mut tiles = 0usize;
     for model in &scene.models {
@@ -977,7 +990,7 @@ pub fn stamp_vehicles_except(
             map,
             model,
             world::HOUSE_MIN_GAME_Z,
-            &|_| vehicles::VEHICLE_BLOCK_ID,
+            &|p| mats.map_or(vehicles::VEHICLE_BLOCK_ID, |m| m.block_for(p)),
             &except_bt,
         );
         tiles += occupied.len();
@@ -1757,6 +1770,28 @@ pub fn prepare_raster_wire(
         }
         None => wire.props.as_ref().unwrap_or(&empty_props),
     };
+    // Stage-G on the wire (variant B, 2026-12-08): a
+    // textured wire world seats fine vehicle models like
+    // the fixture paths; covered tiles' coarse stamps are
+    // suppressed below. Before this the wire paths only
+    // coarse-stamped vehicles (blue vp_roof slab), so city
+    // cars never showed the composer at all.
+    let veh_fine = match (vehicles, tex_ids) {
+        (Some(v), Some((dir, _))) => vehicle_fine_scene(v, dir)?,
+        _ => None,
+    };
+    let combined;
+    let props = match &veh_fine {
+        Some((vscene, _)) => {
+            combined = merge_prop_scenes(props, vscene);
+            &combined
+        }
+        None => props,
+    };
+    let covered: std::collections::HashSet<[i32; 3]> = match &veh_fine {
+        Some((_, c)) => c.clone(),
+        None => Default::default(),
+    };
     let color_scene = wire_color_scene(Some(props), wire.trees.as_ref());
     // Lane V: with textures seated, the vehicle scene's
     // vpart materials join the base spec (merged id map +
@@ -1794,7 +1829,7 @@ pub fn prepare_raster_wire(
         // BEFORE the texture pass, so their blocks pick up
         // the vpart sprite layers from the spec.
         if let Some(v) = vehicles {
-            stamp_vehicles_mapped(&mut filtered, v, Some(&veh_mats));
+            stamp_vehicles_except_mapped(&mut filtered, v, &covered, Some(&veh_mats));
         }
         if let Some(spec) = &spec_opt {
             stamp_tex_layers(&mut filtered, spec);

@@ -1563,7 +1563,29 @@ fn build_rt_scene_wire_props(
     // Lane V: the wire scene's own vehicles, stamped with
     // their per-vpart material ids when textures are seated
     // (the materials join the texture spec below).
+    // Stage-G on the wire (variant B, 2026-12-08): fine
+    // vehicle models join the prop scene and covered
+    // tiles' coarse stamps are suppressed, mirroring the
+    // raster wire arm — before this, RT city cars were
+    // coarse blue-roof slabs.
     let eff_vehicles = wire.vehicles.as_ref().or(args.vehicles.as_ref());
+    let veh_fine = match (&args.textures, eff_vehicles) {
+        (Some(dir), Some(v)) => crate::scene_prep::vehicle_fine_scene(v, dir)
+            .map_err(CaptureError::Device)?,
+        _ => None,
+    };
+    let combined;
+    let props: &crate::frame::PropScene = match &veh_fine {
+        Some((vscene, _)) => {
+            combined = crate::scene_prep::merge_prop_scenes(props, vscene);
+            &combined
+        }
+        None => props,
+    };
+    let covered: std::collections::HashSet<[i32; 3]> = match &veh_fine {
+        Some((_, c)) => c.clone(),
+        None => Default::default(),
+    };
     let veh_mats = match (&args.textures, eff_vehicles) {
         (Some(dir), Some(v)) => {
             let table = crate::materials::MaterialTable::load_cached(dir)
@@ -1573,7 +1595,12 @@ fn build_rt_scene_wire_props(
         _ => None,
     };
     if let Some(v) = eff_vehicles {
-        crate::scene_prep::stamp_vehicles_mapped(&mut filtered, v, veh_mats.as_ref());
+        crate::scene_prep::stamp_vehicles_except_mapped(
+            &mut filtered,
+            v,
+            &covered,
+            veh_mats.as_ref(),
+        );
     }
     let color_scene = crate::scene_prep::wire_color_scene(Some(props), wire.trees.as_ref());
     let kept: Vec<crate::snapshot_world::FurniturePlacement>;

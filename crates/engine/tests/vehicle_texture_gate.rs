@@ -341,19 +341,24 @@ fn textured_vehicle_capture_shows_vpart_materials() {
         assert!(tex.distinct_colors > flat.distinct_colors);
         let flat_img = image::open(&flat_out).unwrap().to_rgba8();
         let tex_img = image::open(&tex_out).unwrap().to_rgba8();
-        // The wheel's green and the roof's blue are ADDED by the
-        // textured capture: the yard contributes the same
-        // green/blue base (grass, pond) to both, and the flat
-        // vehicles are grey/rust — never channel-dominant.
+        // The wheel's green is ADDED by the textured
+        // capture: the yard contributes the same green/blue
+        // base (grass, pond) to both, and the flat vehicles
+        // are grey/rust — never channel-dominant.
         assert!(
             dominant_count(&tex_img, 1) > dominant_count(&flat_img, 1) + 40,
             "{renderer:?}: wheel green added by textured capture (flat {}, tex {})",
             dominant_count(&flat_img, 1),
             dominant_count(&tex_img, 1)
         );
+        // Variant B (2026-12-08): the roof takes the vehicle
+        // paint, so the textured capture no longer adds a
+        // blue lid — this assertion used to require the
+        // opposite, and failed with flat 0 / tex 0 blue
+        // pixels when the paint fix landed.
         assert!(
-            dominant_count(&tex_img, 2) > dominant_count(&flat_img, 2) + 20,
-            "{renderer:?}: roof blue added by textured capture (flat {}, tex {})",
+            dominant_count(&tex_img, 2) <= dominant_count(&flat_img, 2) + 20,
+            "{renderer:?}: no blue roof added by textured capture (flat {}, tex {})",
             dominant_count(&flat_img, 2),
             dominant_count(&tex_img, 2)
         );

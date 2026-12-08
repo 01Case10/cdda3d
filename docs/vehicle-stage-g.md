@@ -352,3 +352,55 @@ and green — tubes are thin-only. With S6's wheel fix the
 bicycle now renders as one connected object: two real
 wheels, the saddle/pedals/basket slices, and the frame
 tying them together.
+
+## 14. Real-car scale, variant B (2026-12-08, Joey's call)
+
+The prototype profile was z-level scale: roof 2.50–2.81 m,
+beltline 1.63 m, and the wheel constructor mixed fine
+columns with mockup-unit heights, drawing a 1 m wide ×
+2 m tall ellipse. Diagnosis (car-diagnosis-iso-
+measurements-2026-12-07.md) measured Ultica-ISO part art
+(wheel disc 78–81 cm, halfboard deck 94 cm; no vp_wheel /
+vp_roof / vp_frame ISO art exists) and Joey picked mockup
+variant B over current (A) and an ISO compromise (C).
+
+Profile now (mockup units, 1 unit = 6.25 cm): CLEAR 5.5,
+FRAME_Z 4–8, DECK 15, GLASS_TOP 22, ROOF_Z 22–23,
+SEAT_Z 7–17, BED_FLOOR 8 (deck-ratio scaled), glass sheet
+1.5 thick (glass-band scaled), WHEEL_R 11 FINE cells on
+both axes (0.69 m diameter, centre fine row 11, bottom at
+the ground; vertical extent ÷2 into mockup units at the
+put site). Derived lerps: hood DECK→13, trunk 13→19,
+rear-glass ramp DECK→20, rear glass 19→ROOF_Z.0, roof
+rear slope ROOF_Z.0→ROOF_Z.1, crown drop 0.5·d² inside
+the 1-unit slab, side-glass tumblehome step at 6/14 of
+the glass band, underbody shadow below CLEAR−0.5.
+
+Roof colour is the vehicle paint (Colorizer::roof_colour),
+not the fixed blue [24,123,180] — vp_roof is blue for
+every car in the tileset, a convention, not a colour.
+The cabin enclosure no longer extends over part-less
+tiles (the city stub's (0,±1) roof slab floated at 2.5 m).
+City stub cars gained door (0,±1) and halfboard (±1,±1)
+parts in citygen (city.toml regenerated), matching the
+real car def's mounts; city/driving/vehicle gates green.
+
+Gates: vehicle_real_scale_gate (new, 5 tests pinning roof
+row 43–45, deck row 28–30, wheel ~22×22 fine on the
+ground, no roof over part-less tiles, roof = paint) —
+0/5 on the old profile, 5/5 after. S1 occupancy fixture
+re-baselined (failed on every tile first); the colour
+gate's blue-top share went 47% → 0.3% and its assertion
+inverted, as did vehicle_texture_gate's blue-added check.
+The city capture then exposed the deeper gap: the wire
+paths (raster `prepare_raster_wire` props arm, RT
+`build_rt_scene_wire_props`) only coarse-stamped vehicles
+with per-vpart materials — fine composition ran only on
+fixture/gallery paths, so city cars were 3-block slabs
+with a blue vp_roof top regardless of the composer. Both
+wire arms now seat `vehicle_fine_scene` models and
+suppress covered tiles' coarse stamps
+(`stamp_vehicles_except_mapped`; a vehicle that does not
+compose keeps its textured coarse stamp). Failing-first:
+wire_vehicle_gate's textured prep added 38 quads over the
+bare world before, thousands after (9/9).
