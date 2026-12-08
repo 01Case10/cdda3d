@@ -1481,21 +1481,23 @@ pub fn readback_rgba(
         },
     );
     queue.submit([encoder.finish()]);
-    device.poll(wgpu::Maintain::Wait);
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
 
     let slice = staging.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
     slice.map_async(wgpu::MapMode::Read, move |r| {
         let _ = tx.send(r);
     });
-    device.poll(wgpu::Maintain::Wait);
-    rx.recv()
-        .map_err(|_| CaptureError::Readback("map channel closed".into()))?
-        .map_err(|e| CaptureError::Readback(e.to_string()))?;
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let map_result: Result<(), wgpu::BufferAsyncError> = rx.recv()
+        .map_err(|_| CaptureError::Readback("map channel closed".into()))?;
+    map_result.map_err(|e| CaptureError::Readback(e.to_string()))?;
 
     let mut pixels = Vec::with_capacity((unpadded * height) as usize);
     {
-        let data = slice.get_mapped_range();
+        let data = slice
+        .get_mapped_range()
+        .map_err(|e| CaptureError::Readback(e.to_string()))?;
         for row in 0..height as usize {
             let start = row * padded as usize;
             pixels.extend_from_slice(&data[start..start + unpadded as usize]);
@@ -2220,7 +2222,7 @@ fn composite_overlays(
         // the queue drained, the stage time below is the stage's
         // own cost, the in-loop equivalent of Phase 4's harness
         // segment.
-        device.poll(wgpu::Maintain::Wait);
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
         let t0 = Instant::now();
         let mut pass = ui_share::UiPass::new(device, CAPTURE_FORMAT);
         pass.upload(device, queue, &ui.tight, ui.size, None);
@@ -2234,7 +2236,7 @@ fn composite_overlays(
         );
         // The in-loop cost includes the GPU finishing the
         // composite (what a presented frame would wait on).
-        device.poll(wgpu::Maintain::Wait);
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
         stats.ui_stage = t0.elapsed();
         stats.passes.push(FramePass::Ui);
     }
@@ -2425,6 +2427,7 @@ fn draw_billboard_pass(
                     load: wgpu::LoadOp::Load,
                     store: wgpu::StoreOp::Store,
                 },
+                depth_slice: None,
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: depth_view,
@@ -2436,6 +2439,7 @@ fn draw_billboard_pass(
             }),
             timestamp_writes: None,
             occlusion_query_set: None,
+            multiview_mask: None,
         });
         pass.draw(&mut rpass, billboard::render::AlphaMode::Blend);
     }
@@ -2513,8 +2517,8 @@ impl PresentBlit {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("present-blit-pipeline-layout"),
-            bind_group_layouts: &[&layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("present-blit-pipeline"),
@@ -2541,7 +2545,7 @@ impl PresentBlit {
             },
             depth_stencil: None,
             multisample: Default::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -2592,10 +2596,12 @@ impl PresentBlit {
                         load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
                     },
+                    depth_slice: None,
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &bind_group, &[]);

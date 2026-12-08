@@ -250,16 +250,16 @@ fn gate_2g_2_windowed_remesh_preparation() {
 
     // Adapter-conditional: the windowed path's remaining steps —
     // set_textures on the renderer, upload, draw — run clean.
-    let inst = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::all(),
-        ..Default::default()
-    });
+    let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    instance_desc.backends = wgpu::Backends::all();
+    let inst = wgpu::Instance::new(instance_desc);
     let adapter = pollster::block_on(inst.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::default(),
         compatible_surface: None,
         force_fallback_adapter: false,
+        apply_limit_buckets: false,
     }));
-    let Some(adapter) = adapter else {
+    let Ok(adapter) = adapter else {
         eprintln!("fx_gate: SKIPPED 2g.2 GPU half — no wgpu adapter (not a pass)");
         return;
     };
@@ -267,10 +267,11 @@ fn gate_2g_2_windowed_remesh_preparation() {
         &wgpu::DeviceDescriptor {
             label: Some("fx-gate-2g2-device"),
             required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits::default(),
+            required_limits: treebuild::render::rt_device_limits(),
             memory_hints: Default::default(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
         },
-        None,
     ))
     .unwrap();
     let mut renderer = Renderer::new(&device, CAPTURE_FORMAT);
@@ -295,5 +296,5 @@ fn gate_2g_2_windowed_remesh_preparation() {
     let cam = engine::camera::OrbitCamera::new(glam::Vec3::new(6.0, 1.0, -6.0));
     renderer.set_view_projection(&queue, cam.view_projection(1.0), cam.eye());
     renderer.draw(&device, &queue, &gpu_meshes, &color_view, &depth_view);
-    device.poll(wgpu::Maintain::Wait);
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
 }

@@ -272,27 +272,28 @@ pub fn run_capture(args: &CaptureArgs) -> Result<CaptureOutcome, CaptureError> {
 }
 
 async fn run_capture_async(args: &CaptureArgs) -> Result<CaptureOutcome, CaptureError> {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::all(),
-        ..Default::default()
-    });
+    let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    instance_desc.backends = wgpu::Backends::all();
+    let instance = wgpu::Instance::new(instance_desc);
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::default(),
             compatible_surface: None,
             force_fallback_adapter: false,
+            apply_limit_buckets: false,
         })
         .await
-        .ok_or(CaptureError::NoAdapter)?;
+        .map_err(|_| CaptureError::NoAdapter)?;
     let (device, queue) = adapter
         .request_device(
             &wgpu::DeviceDescriptor {
                 label: Some("headless-capture-device"),
                 required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::default(),
+                required_limits: treebuild::render::rt_device_limits(),
                 memory_hints: Default::default(),
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                trace: wgpu::Trace::Off,
             },
-            None,
         )
         .await
         .map_err(|e| CaptureError::Device(e.to_string()))?;

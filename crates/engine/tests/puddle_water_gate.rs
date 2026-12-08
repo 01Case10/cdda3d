@@ -219,16 +219,16 @@ fn water_shading_brightens_puddle_raster() {
     use engine::render::Renderer;
     use glam::Vec3;
 
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::all(),
-        ..Default::default()
-    });
+    let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    instance_desc.backends = wgpu::Backends::all();
+    let instance = wgpu::Instance::new(instance_desc);
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::default(),
         compatible_surface: None,
         force_fallback_adapter: false,
+        apply_limit_buckets: false,
     }));
-    let Some(adapter) = adapter else {
+    let Ok(adapter) = adapter else {
         loud_skip("no wgpu adapter available");
         return;
     };
@@ -236,10 +236,11 @@ fn water_shading_brightens_puddle_raster() {
         &wgpu::DeviceDescriptor {
             label: Some("puddle-water-gate"),
             required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits::default(),
+            required_limits: treebuild::render::rt_device_limits(),
             memory_hints: Default::default(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
         },
-        None,
     ))
     .expect("device");
 
@@ -289,7 +290,7 @@ fn water_shading_brightens_puddle_raster() {
             cam.eye(),
         );
         renderer.draw(&device, &queue, &gpu_meshes, &color_view, &depth_view);
-        device.poll(wgpu::Maintain::Wait);
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
         let _ = depth_texture;
         let (img, _) = engine::frame::readback_rgba(&device, &queue, &color, size)
             .expect("readback");

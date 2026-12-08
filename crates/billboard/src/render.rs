@@ -421,12 +421,12 @@ impl BillboardPass {
             let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(shader_src.into()) });
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
-                layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: &[&layout], push_constant_ranges: &[] })),
+                layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: &[Some(&layout)], immediate_size: 0 })),
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
                 fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_main"), targets: &[Some(wgpu::ColorTargetState { format: color_format, blend, write_mask: wgpu::ColorWrites::ALL })], compilation_options: Default::default() }),
                 primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
-                depth_stencil: Some(wgpu::DepthStencilState { format: depth_format, depth_write_enabled: depth_write, depth_compare: wgpu::CompareFunction::LessEqual, stencil: Default::default(), bias: Default::default() }),
-                multisample: Default::default(), multiview: None, cache: None,
+                depth_stencil: Some(wgpu::DepthStencilState { format: depth_format, depth_write_enabled: Some(depth_write), depth_compare: Some(wgpu::CompareFunction::LessEqual), stencil: Default::default(), bias: Default::default() }),
+                multisample: Default::default(), multiview_mask: None, cache: None,
             })
         };
         let blend_pipeline = mk(BILLBOARD_SHADER, Some(wgpu::BlendState { color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add }, alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add } }), false, "bb-blend");
@@ -442,12 +442,12 @@ impl BillboardPass {
         let shadow_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("bb-shadow-shader"), source: wgpu::ShaderSource::Wgsl(SHADOW_SHADER.into()) });
         let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("bb-shadow-pipeline"),
-            layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("bb-shadow-pl"), bind_group_layouts: &[&shadow_layout], push_constant_ranges: &[] })),
+            layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("bb-shadow-pl"), bind_group_layouts: &[Some(&shadow_layout)], immediate_size: 0 })),
             vertex: wgpu::VertexState { module: &shadow_shader, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
             fragment: Some(wgpu::FragmentState { module: &shadow_shader, entry_point: Some("fs_main"), targets: &[Some(wgpu::ColorTargetState { format: color_format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })], compilation_options: Default::default() }),
             primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
-            depth_stencil: Some(wgpu::DepthStencilState { format: depth_format, depth_write_enabled: false, depth_compare: wgpu::CompareFunction::LessEqual, stencil: Default::default(), bias: Default::default() }),
-            multisample: Default::default(), multiview: None, cache: None,
+            depth_stencil: Some(wgpu::DepthStencilState { format: depth_format, depth_write_enabled: Some(false), depth_compare: Some(wgpu::CompareFunction::LessEqual), stencil: Default::default(), bias: Default::default() }),
+            multisample: Default::default(), multiview_mask: None, cache: None,
         });
         BillboardPass { blend_pipeline, cutout_pipeline, shadow_pipeline, layout, shadow_layout, bind_group: None, shadow_bind_group: None, count: 0, shadow_count: 0 }
     }
@@ -723,9 +723,11 @@ pub fn render_frame(req: &CaptureRequest) -> Result<CaptureOutput, BillboardErro
 async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<CaptureOutput, BillboardError> {
     use wgpu::util::DeviceExt;
     let t0 = Instant::now();
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::all(), ..Default::default() });
-    let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::default(), compatible_surface: None, force_fallback_adapter: false }).await.ok_or(BillboardError::NoAdapter)?;
-    let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor { label: Some("bb-device"), required_features: wgpu::Features::empty(), required_limits: wgpu::Limits::default(), memory_hints: Default::default() }, None).await.map_err(|e| BillboardError::Device(e.to_string()))?;
+    let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    instance_desc.backends = wgpu::Backends::all();
+    let instance = wgpu::Instance::new(instance_desc);
+    let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::default(), compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false }).await.map_err(|_| BillboardError::NoAdapter)?;
+    let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor { label: Some("bb-device"), required_features: wgpu::Features::empty(), required_limits: wgpu::Limits::default(), memory_hints: Default::default(), experimental_features: wgpu::ExperimentalFeatures::disabled(), trace: wgpu::Trace::Off }).await.map_err(|e| BillboardError::Device(e.to_string()))?;
     let (width, height) = (req.size.0.max(1), req.size.1.max(1));
     let aspect = width as f32 / height as f32;
 
@@ -737,12 +739,12 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<CaptureOutput, B
     let box_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("bb-box-shader"), source: wgpu::ShaderSource::Wgsl(BOX_SHADER.into()) });
     let box_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("bb-box-pipeline"),
-        layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("bb-box-pl"), bind_group_layouts: &[&box_layout], push_constant_ranges: &[] })),
-        vertex: wgpu::VertexState { module: &box_shader, entry_point: Some("vs_main"), buffers: &[wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<BoxVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &[wgpu::VertexAttribute { offset: 0, shader_location: 0, format: wgpu::VertexFormat::Float32x3 }, wgpu::VertexAttribute { offset: 12, shader_location: 1, format: wgpu::VertexFormat::Float32x3 }, wgpu::VertexAttribute { offset: 24, shader_location: 2, format: wgpu::VertexFormat::Float32x4 }] }], compilation_options: Default::default() },
+        layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("bb-box-pl"), bind_group_layouts: &[Some(&box_layout)], immediate_size: 0 })),
+        vertex: wgpu::VertexState { module: &box_shader, entry_point: Some("vs_main"), buffers: &[Some(wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<BoxVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &[wgpu::VertexAttribute { offset: 0, shader_location: 0, format: wgpu::VertexFormat::Float32x3 }, wgpu::VertexAttribute { offset: 12, shader_location: 1, format: wgpu::VertexFormat::Float32x3 }, wgpu::VertexAttribute { offset: 24, shader_location: 2, format: wgpu::VertexFormat::Float32x4 }] })], compilation_options: Default::default() },
         fragment: Some(wgpu::FragmentState { module: &box_shader, entry_point: Some("fs_main"), targets: &[Some(wgpu::ColorTargetState { format: CAPTURE_FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })], compilation_options: Default::default() }),
         primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: Some(wgpu::Face::Back), ..Default::default() },
-        depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH_FORMAT, depth_write_enabled: true, depth_compare: wgpu::CompareFunction::Less, stencil: Default::default(), bias: Default::default() }),
-        multisample: Default::default(), multiview: None, cache: None,
+        depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH_FORMAT, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::Less), stencil: Default::default(), bias: Default::default() }),
+        multisample: Default::default(), multiview_mask: None, cache: None,
     });
     let (mut verts, indices) = boxes_to_vertices(req.boxes);
     if verts.is_empty() {
@@ -765,9 +767,10 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<CaptureOutput, B
     {
         let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("bb-world+billboard-pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &color_view, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.10, g: 0.12, b: 0.17, a: 1.0 }), store: wgpu::StoreOp::Store } })],
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &color_view, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.10, g: 0.12, b: 0.17, a: 1.0 }), store: wgpu::StoreOp::Store } , depth_slice: None})],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &depth_view, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }), stencil_ops: None }),
             timestamp_writes: None, occlusion_query_set: None,
+            multiview_mask: None,
         });
         if !indices.is_empty() {
             rpass.set_pipeline(&box_pipeline);
@@ -785,15 +788,19 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<CaptureOutput, B
     let staging = device.create_buffer(&wgpu::BufferDescriptor { label: Some("bb-staging"), size: (padded * height) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
     encoder.copy_texture_to_buffer(wgpu::TexelCopyTextureInfo { texture: &color_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All }, wgpu::TexelCopyBufferInfo { buffer: &staging, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: Some(height) } }, wgpu::Extent3d { width, height, depth_or_array_layers: 1 });
     queue.submit([encoder.finish()]);
-    device.poll(wgpu::Maintain::Wait);
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
     let slice = staging.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
     slice.map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
-    device.poll(wgpu::Maintain::Wait);
-    rx.recv().map_err(|_| BillboardError::Readback("map channel closed".into()))?.map_err(|e| BillboardError::Readback(e.to_string()))?;
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let map_result: Result<(), wgpu::BufferAsyncError> = rx.recv()
+        .map_err(|_| BillboardError::Readback("map channel closed".into()))?;
+    map_result.map_err(|e| BillboardError::Readback(e.to_string()))?;
     let mut pixels = Vec::with_capacity((unpadded * height) as usize);
     {
-        let data = slice.get_mapped_range();
+        let data = slice
+        .get_mapped_range()
+        .map_err(|e| BillboardError::Readback(e.to_string()))?;
         for row in 0..height as usize {
             let start = row * padded as usize;
             pixels.extend_from_slice(&data[start..start + unpadded as usize]);

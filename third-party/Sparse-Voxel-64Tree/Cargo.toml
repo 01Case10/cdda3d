@@ -1,0 +1,17 @@
+[package]
+name = "Sparse-Voxel-64Tree"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "A lib for handling Sparse Voxel Contrees"
+readme = "README.md"
+
+[dependencies]
+bytemuck = "1.22.0"
+cgmath = "0.18.0"
+dot_vox = "5.1.1"
+noise = "0.9.0"
+rand = "0.9.0"
+slotmap = "1.0.7"
+wgpu = "30"
+wide = "0.7.32"

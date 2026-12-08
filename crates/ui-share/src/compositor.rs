@@ -139,19 +139,24 @@ struct Gpu {
 }
 
 async fn make_gpu() -> Result<Gpu, UiError> {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::all(), ..Default::default() });
+    let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    instance_desc.backends = wgpu::Backends::all();
+    let instance = wgpu::Instance::new(instance_desc);
     let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::default(),
         compatible_surface: None,
         force_fallback_adapter: false,
-    }).await.ok_or(UiError::NoAdapter)?;
+        apply_limit_buckets: false,
+    }).await.map_err(|_| UiError::NoAdapter)?;
     let adapter_name = adapter.get_info().name;
     let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("ui-device"),
         required_features: wgpu::Features::empty(),
         required_limits: wgpu::Limits::default(),
         memory_hints: Default::default(),
-    }, None).await.map_err(|e| UiError::Device(e.to_string()))?;
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        trace: wgpu::Trace::Off,
+    }).await.map_err(|e| UiError::Device(e.to_string()))?;
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("ui-layout"),
         entries: &[
@@ -162,7 +167,7 @@ async fn make_gpu() -> Result<Gpu, UiError> {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("ui-shader"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("ui-pipeline"),
-        layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("ui-pl"), bind_group_layouts: &[&layout], push_constant_ranges: &[] })),
+        layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("ui-pl"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 })),
         vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
         fragment: Some(wgpu::FragmentState {
             module: &shader, entry_point: Some("fs_main"),
@@ -170,7 +175,7 @@ async fn make_gpu() -> Result<Gpu, UiError> {
             compilation_options: Default::default(),
         }),
         primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, ..Default::default() },
-        depth_stencil: None, multisample: Default::default(), multiview: None, cache: None,
+        depth_stencil: None, multisample: Default::default(), multiview_mask: None, cache: None,
     });
     Ok(Gpu { device, queue, adapter_name, pipeline, layout })
 }
@@ -273,8 +278,10 @@ async fn composite_headless_async(req: &CompositeRequest<'_>) -> Result<Composit
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &out_view, resolve_target: None,
                 ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                depth_slice: None,
             })],
             depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None,
+            multiview_mask: None,
         });
         // Background quad (fills the output; its alpha is 1 so the
         // blend result is the background itself).
@@ -300,15 +307,19 @@ async fn composite_headless_async(req: &CompositeRequest<'_>) -> Result<Composit
         wgpu::Extent3d { width: out_w, height: out_h, depth_or_array_layers: 1 },
     );
     gpu.queue.submit([encoder.finish()]);
-    gpu.device.poll(wgpu::Maintain::Wait);
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
     let slice = staging.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
     slice.map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
-    gpu.device.poll(wgpu::Maintain::Wait);
-    rx.recv().map_err(|_| UiError::Readback("map channel closed".into()))?.map_err(|e| UiError::Readback(e.to_string()))?;
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+    let map_result: Result<(), wgpu::BufferAsyncError> = rx.recv()
+        .map_err(|_| UiError::Readback("map channel closed".into()))?;
+    map_result.map_err(|e| UiError::Readback(e.to_string()))?;
     let mut pixels = Vec::with_capacity((unpadded * out_h) as usize);
     {
-        let data = slice.get_mapped_range();
+        let data = slice
+        .get_mapped_range()
+        .map_err(|e| UiError::Readback(e.to_string()))?;
         for row in 0..out_h as usize {
             let s = row * padded as usize;
             pixels.extend_from_slice(&data[s..s + unpadded as usize]);
@@ -353,7 +364,7 @@ impl UiPass {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("ui-resident-shader"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("ui-resident-pipeline"),
-            layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("ui-resident-pl"), bind_group_layouts: &[&layout], push_constant_ranges: &[] })),
+            layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("ui-resident-pl"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 })),
             vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
             fragment: Some(wgpu::FragmentState {
                 module: &shader, entry_point: Some("fs_main"),
@@ -361,7 +372,7 @@ impl UiPass {
                 compilation_options: Default::default(),
             }),
             primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, ..Default::default() },
-            depth_stencil: None, multisample: Default::default(), multiview: None, cache: None,
+            depth_stencil: None, multisample: Default::default(), multiview_mask: None, cache: None,
         });
         Self { pipeline, layout, texture: None, tex_size: (0, 0) }
     }
@@ -436,8 +447,10 @@ impl UiPass {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: out_view, resolve_target: None,
                     ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    depth_slice: None,
                 })],
                 depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None,
+                multiview_mask: None,
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_viewport(vp.x, vp.y, vp.w, vp.h, 0.0, 1.0);
@@ -452,7 +465,9 @@ impl UiPass {
 /// whether GPU assertions are live or vacuous-skipped).
 pub fn adapter_available() -> bool {
     pollster::block_on(async {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::all(), ..Default::default() });
-        instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::default(), compatible_surface: None, force_fallback_adapter: false }).await.is_some()
+        let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        instance_desc.backends = wgpu::Backends::all();
+        let instance = wgpu::Instance::new(instance_desc);
+        instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::default(), compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false }).await.is_ok()
     })
 }

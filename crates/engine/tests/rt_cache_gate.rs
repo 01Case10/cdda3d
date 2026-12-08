@@ -50,22 +50,22 @@ fn root() -> PathBuf {
 
 fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
     pollster::block_on(async {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::all(),
-            ..Default::default()
-        });
+        let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        instance_desc.backends = wgpu::Backends::all();
+        let instance = wgpu::Instance::new(instance_desc);
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions::default())
-            .await?;
+            .await.ok()?;
         adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
                     label: Some("rt-cache-gate"),
                     required_features: wgpu::Features::empty(),
-                    required_limits: wgpu::Limits::default(),
+                    required_limits: treebuild::render::rt_device_limits(),
                     memory_hints: Default::default(),
+                    experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                    trace: wgpu::Trace::Off,
                 },
-                None,
             )
             .await
             .ok()
@@ -249,7 +249,7 @@ fn steady_state_frames_are_cheaper_than_the_build_frame() {
         a.yaw_deg += i as f32 * 3.0;
         let t = Instant::now();
         let _ = render_frame_with_rt_cache(&device, &queue, &a, &mut cache, None).expect("frame");
-        device.poll(wgpu::Maintain::Wait);
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
         times.push(t.elapsed().as_secs_f64());
     }
     let steady: f64 = times[1..].iter().sum();

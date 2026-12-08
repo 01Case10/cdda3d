@@ -10,7 +10,7 @@ mesher = { path = "../mesher" }
 lighting = { path = "../lighting" }
 Sparse-Voxel-64Tree = "=0.1.0"
 glam = "0.29"
-wgpu = "24"
+wgpu = "30"
 bytemuck = { version = "1", features = ["derive"] }
 
 [dev-dependencies]

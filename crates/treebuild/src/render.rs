@@ -1528,7 +1528,7 @@ impl TextureSet {
             label: Some("rt-texture-sampler"),
             mag_filter: wgpu::FilterMode::Nearest,
             min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             lod_min_clamp: 0.0,
             lod_max_clamp: (mip_levels - 1) as f32,
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -1822,6 +1822,26 @@ pub struct RtRenderer {
     max_dispatch_workgroups: u32,
 }
 
+/// Device limits for any device that will build the RT compute pipelines
+/// (`RtRenderer::new`, via `RtScene`).
+///
+/// wgpu 30 validates pipeline-layout binding counts against the limits
+/// requested at device creation. The RT render layout uses 9 storage
+/// buffers in the COMPUTE stage — the coarse manager's node buffer (1),
+/// group 1's side tables + output buffer (7), and the fine manager's node
+/// buffer (1) — above the WebGPU default `max_storage_buffers_per_shader_stage`
+/// of 8, so a device requested with `Limits::default()` fails layout
+/// creation on wgpu 30 (it was silently accepted on wgpu 24). 16 leaves
+/// headroom for a few more side tables without revisiting every call site;
+/// lavapipe and the RX 9070 XT report far larger adapter limits, so the
+/// request is satisfiable on both. This changes no rendering behaviour —
+/// it only raises the requested cap.
+pub fn rt_device_limits() -> wgpu::Limits {
+    let mut limits = wgpu::Limits::default();
+    limits.max_storage_buffers_per_shader_stage = 16;
+    limits
+}
+
 fn side_layout_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
@@ -1959,13 +1979,13 @@ impl RtRenderer {
         });
         let render_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("rt-render-layout"),
-            bind_group_layouts: &[manager_layout, &render_group1_layout, fine_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(manager_layout), Some(&render_group1_layout), Some(fine_layout)],
+            immediate_size: 0,
         });
         let query_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("rt-query-layout"),
-            bind_group_layouts: &[manager_layout, &query_group1_layout, fine_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(manager_layout), Some(&query_group1_layout), Some(fine_layout)],
+            immediate_size: 0,
         });
         let render_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("rt-render-pipeline"),
@@ -2449,15 +2469,15 @@ impl RtRenderer {
                 (chunk_rays.len() * std::mem::size_of::<RayOut>()) as u64,
             );
             queue.submit([encoder.finish()]);
-            device.poll(wgpu::Maintain::Wait);
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
             let slice = staging.slice(..);
             let (tx, rx) = std::sync::mpsc::channel();
             slice.map_async(wgpu::MapMode::Read, move |r| {
                 let _ = tx.send(r);
             });
-            device.poll(wgpu::Maintain::Wait);
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
             rx.recv().expect("map channel").expect("map results");
-            let data = slice.get_mapped_range();
+            let data = slice.get_mapped_range().expect("staging buffer mapped");
             let out: Vec<RayOut> = bytemuck::cast_slice(&data).to_vec();
             drop(data);
             staging.unmap();
@@ -2477,9 +2497,14 @@ mod dispatch_cap_tests {
             vendor: 0,
             device: 0,
             device_type,
+            device_pci_bus_id: String::new(),
             driver: driver.to_string(),
             driver_info: String::new(),
             backend: wgpu::Backend::Vulkan,
+            subgroup_min_size: 0,
+            subgroup_max_size: 0,
+            transient_saves_memory: None,
+            limit_bucket: None,
         }
     }
 
