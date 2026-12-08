@@ -1121,13 +1121,15 @@ pub struct TransientScene {
 
 impl TransientScene {
     /// Feed `Effects` messages into a fresh system in order,
-    /// advance its clock to `now_ms`, and snapshot the active
-    /// emitters (advance-before-ingest ordering per the soak
+    /// advance its clock to `now_ms`, and snapshot the emitters
+    /// alive at `now_ms` (advance-before-ingest ordering per the soak
     /// driver's recorded lesson: ingest stamps emitters with
     /// the system's current time, so each message is ingested
     /// at the clock value the caller pairs with it — here all
     /// messages are ingested at t=0 and the clock then advances
-    /// to `now_ms`, expiring what has finished).
+    /// to `now_ms`, expiring what has finished). A delayed
+    /// emitter whose start is still in the future is retained
+    /// by `advance` but excluded here — it has not started yet.
     pub fn from_effects(messages: &[proto::EffectsT], now_ms: u64) -> Self {
         let mut system = transient::TransientSystem::new();
         for m in messages {
@@ -1135,7 +1137,12 @@ impl TransientScene {
         }
         system.advance(now_ms);
         Self {
-            emitters: system.active().to_vec(),
+            emitters: system
+                .active()
+                .iter()
+                .filter(|e| e.alive(now_ms))
+                .cloned()
+                .collect(),
             now_ms,
         }
     }

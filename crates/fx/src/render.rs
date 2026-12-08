@@ -578,6 +578,13 @@ pub struct FieldInstGpu {
 /// the vertex shader builds the quad, the fragment shader is a
 /// procedural gradient (bright core, fading edges and ends).
 /// No texture, no atlas, no invented sprite.
+///
+/// Slice 6 adds the second shape: a muzzle flash is a star
+/// (`QUAD_SHAPE_STAR`), not a streak — radial spikes with the
+/// long spike forward along the axis, white-hot core fading
+/// to warm orange, per the reference pack. The shape rides in
+/// the struct's former padding slot, so the layout (and every
+/// bind group) is unchanged.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub struct EffectQuadGpu {
@@ -595,8 +602,17 @@ pub struct EffectQuadGpu {
     pub strength: f32,
     /// Edge colour (faded sides/ends).
     pub edge_color: [f32; 3],
-    pub _pad: f32,
+    /// Shape selector: [`QUAD_SHAPE_STREAK`] or
+    /// [`QUAD_SHAPE_STAR`].
+    pub shape: f32,
 }
+
+/// Streak gradient: a bright core along the axis fading across
+/// and toward the ends (slash / tracer).
+pub const QUAD_SHAPE_STREAK: f32 = 0.0;
+/// Star flash: radial spikes, longest forward along the axis
+/// (muzzle flash).
+pub const QUAD_SHAPE_STAR: f32 = 1.0;
 
 /// Oriented effect quads (slice 4). Two triangles per instance
 /// (`vertex_index` 0..5 picks the corner, `instance_index` the
@@ -626,7 +642,7 @@ struct Q {
     color: vec3<f32>,
     strength: f32,
     edge_color: vec3<f32>,
-    _pad: f32,
+    shape: f32,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> quads: array<Q>;
@@ -637,6 +653,7 @@ struct VsOut {
     @location(1) core: vec3<f32>,
     @location(2) edge: vec3<f32>,
     @location(3) strength: f32,
+    @location(4) shape: f32,
 };
 
 // Two triangles, CCW: (-1,-1) (1,-1) (1,1) / (-1,-1) (1,1) (-1,1)
@@ -669,10 +686,14 @@ const CORNERS: array<vec2<f32>, 6> = array<vec2<f32>, 6>(
     out.core = q.color;
     out.edge = q.edge_color;
     out.strength = q.strength;
+    out.shape = q.shape;
     return out;
 }
 
 @fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
+    if (input.shape > 0.5) {
+        return fs_star(input);
+    }
     // Bright core along the axis, fading across (the streak's
     // thin profile) and toward the ends (a slash/tracer has no
     // hard tips). Squared falloffs keep the centre tight.
@@ -681,6 +702,26 @@ const CORNERS: array<vec2<f32>, 6> = array<vec2<f32>, 6>(
     let core = across * across;
     let alpha = clamp(across * along, 0.0, 1.0);
     let col = mix(input.edge, input.core, core) * input.strength;
+    return vec4<f32>(col, alpha);
+}
+
+// Star flash (slice 6 — muzzle): radial spikes in the quad's
+// local space, +x forward along the barrel. Six lobes from a
+// cosine, plus one long forward spike; the star's radius stays
+// inside the quad (max 1.0 at the forward tip, where the alpha
+// has already faded to zero — no flat-cut tip). White-hot
+// core fading to the warm edge colour at the spikes' ends,
+// with a faint soft halo so the star never has a hard rim.
+fn fs_star(input: VsOut) -> vec4<f32> {
+    let r = length(input.uv);
+    let ang = atan2(input.uv.y, input.uv.x);
+    let lobes = 0.5 + 0.5 * cos(ang * 6.0);
+    let fwd = pow(max(cos(ang), 0.0), 6.0);
+    let radius = 0.25 + 0.30 * lobes * lobes + 0.45 * fwd;
+    let body = 1.0 - smoothstep(radius * 0.45, radius, r);
+    let halo = 0.25 * pow(max(0.0, 1.0 - r), 2.0);
+    let alpha = clamp(body + halo, 0.0, 1.0);
+    let col = mix(input.edge, input.core, sqrt(max(body, 0.0))) * input.strength;
     return vec4<f32>(col, alpha);
 }
 "#;

@@ -168,13 +168,19 @@ impl TransientSystem {
 
     /// Advance the clock and expire finished emitters. The clock
     /// is monotonic: moving it backwards is ignored (a stale frame
-    /// timestamp must not resurrect expired effects).
+    /// timestamp must not resurrect expired effects). Retention
+    /// is "not yet ended", not "alive": a delayed emitter whose
+    /// start is still in the future must survive until its start
+    /// (pruning it here would delete the impact flash before the
+    /// bullet arrives). The alive-at-a-time view is the snapshot
+    /// constructors' job (`TransientScene::from_effects`,
+    /// `LiveWorld::transient_scene_at`, `TransientScene::at`).
     pub fn advance(&mut self, now_ms: u64) {
         if now_ms > self.now_ms {
             self.now_ms = now_ms;
         }
         let now = self.now_ms;
-        self.emitters.retain(|e| e.alive(now));
+        self.emitters.retain(|e| now < e.start_ms + e.duration_ms as u64);
     }
 
     /// Cap the concurrent emitters (P1, slice 4 — a horde turn
@@ -217,7 +223,11 @@ impl TransientSystem {
         });
     }
 
-    /// Emitters alive at the current clock, in spawn order.
+    /// Emitters retained by the system, in spawn order. This is
+    /// the retained set, not the alive set: a delayed emitter
+    /// whose start is still in the future is retained (see
+    /// `advance`) and appears here. For the alive-at-a-time
+    /// view, use the snapshot constructors.
     pub fn active(&self) -> &[Emitter] {
         &self.emitters
     }
@@ -270,7 +280,12 @@ impl Emitter {
             axis,
             from,
             to,
-            start_ms,
+            // Delayed start: the emitter becomes alive at
+            // ingest + delay_ms (a projectile's impact flash
+            // waits out the flight) and expires at
+            // start + duration. Default 0 — every pre-delay
+            // emitter starts at ingest, as before.
+            start_ms: start_ms + ev.delay_ms as u64,
             duration_ms: ev.duration_ms,
             params: params_for_family(family),
         }

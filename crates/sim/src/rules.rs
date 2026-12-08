@@ -477,14 +477,20 @@ fn v3(pos: [i32; 3]) -> Vec3iT {
 
 /// A HitFlash at a tile: effect id "hit" (the transient
 /// system's recognised id — crates/transient gate
-/// convention), from == to == the struck tile.
-fn hit_flash(pos: [i32; 3]) -> EffectEventT {
+/// convention), from == to == the struck tile. `delay_ms`
+/// starts the flash late: a projectile's impact flash is
+/// delayed by the flight time, so it appears when the
+/// projectile arrives, not when the shot is fired (a muzzle
+/// panel at +30 ms shows no hit flash yet). Instant hits
+/// (melee, bash, crash) pass 0.
+fn hit_flash(pos: [i32; 3], delay_ms: u32) -> EffectEventT {
     let mut e = EffectEventT::default();
     e.kind = EffectKind::HitFlash;
     e.effect_id = Some("hit".to_string());
     e.from_pos = Some(v3(pos));
     e.to_pos = Some(v3(pos));
     e.duration_ms = HIT_EFFECT_MS;
+    e.delay_ms = delay_ms;
     e
 }
 
@@ -546,16 +552,19 @@ fn melee_scratch(from: [i32; 3], to: [i32; 3]) -> EffectEventT {
     e
 }
 
-/// A muzzle flash at the shooter: kind Projectile, id
-/// `muzzle_flash`, from == to == the shooter (it does not
-/// travel, so the transient system's linear interpolation is
-/// a no-op on it).
-fn muzzle_flash(pos: [i32; 3]) -> EffectEventT {
+/// A muzzle flash: kind Projectile, id `muzzle_flash`,
+/// from = shooter, to = target — the shot direction, so the
+/// engine can seat the star forward of the shooter at the
+/// muzzle (a point flash at the shooter tile would sit
+/// behind the player billboard). The transient system
+/// derives the flash axis from from -> to; the quad's long
+/// spike points forward along it.
+fn muzzle_flash(from: [i32; 3], to: [i32; 3]) -> EffectEventT {
     let mut e = EffectEventT::default();
     e.kind = EffectKind::Projectile;
     e.effect_id = Some("muzzle_flash".to_string());
-    e.from_pos = Some(v3(pos));
-    e.to_pos = Some(v3(pos));
+    e.from_pos = Some(v3(from));
+    e.to_pos = Some(v3(to));
     e.duration_ms = MUZZLE_MS;
     e
 }
@@ -1141,7 +1150,7 @@ impl World {
         let target = [pos[0] + dir.0, pos[1] + dir.1, pos[2]];
         if let Some(zid) = self.creature_id_at(target) {
             self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
-            self.push_effect(hit_flash(target));
+            self.push_effect(hit_flash(target, 0));
             // The scratch runs attacker -> victim (D1); the
             // victim flash above is unchanged.
             if melee_visible(target, self.player_pos(), &self.visible_tiles()) {
@@ -1517,7 +1526,7 @@ impl World {
                     self.set_furniture(target, 0);
                 }
             }
-            self.push_effect(hit_flash(target));
+            self.push_effect(hit_flash(target, 0));
             self.push_effect(bash_sound(target));
             self.log("You smash it.");
             return true;
@@ -1544,7 +1553,7 @@ impl World {
             return false;
         }
         self.set_terrain(target, new_id);
-        self.push_effect(hit_flash(target));
+        self.push_effect(hit_flash(target, 0));
         self.push_effect(bash_sound(target));
         self.log("You smash it.");
         true
@@ -2111,18 +2120,21 @@ impl World {
         }
         // The flight draws even on a miss (D2/D3): the
         // projectile is one event, shooter -> impact tile,
-        // slower than a bullet (~80 ms/tile).
+        // slower than a bullet (~80 ms/tile). The impact flash
+        // is delayed by the flight time: it appears when the
+        // rock arrives, not when the throw starts.
+        let flight_ms = thrown_duration_ms(flight_len(pos, target));
         if projectile_visible(pos, target, self.player_pos(), &self.visible_tiles()) {
             self.push_effect(projectile_event(
                 "thrown",
                 pos,
                 target,
-                thrown_duration_ms(flight_len(pos, target)),
+                flight_ms,
             ));
         }
         if let Some(zid) = creature {
             self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
-            self.push_effect(hit_flash(target));
+            self.push_effect(hit_flash(target, flight_ms));
         }
         // The thrown item lands on the target tile — on a
         // hit, the creature's tile keeps it (CDDA drops the
@@ -2169,18 +2181,23 @@ impl World {
         // tile: a creature on it is hit, anything else is a
         // miss that still draws its flight. The fork's real
         // ballistics supply the true impact tile (slice 5).
+        // The muzzle carries the shot direction (from =
+        // shooter, to = target) so the engine seats it forward
+        // of the shooter; the impact flash is delayed by the
+        // flight time, so it appears when the bullet arrives.
+        let flight_ms = bullet_duration_ms(flight_len(pos, target));
         if projectile_visible(pos, target, self.player_pos(), &self.visible_tiles()) {
-            self.push_effect(muzzle_flash(pos));
+            self.push_effect(muzzle_flash(pos, target));
             self.push_effect(projectile_event(
                 "bullet",
                 pos,
                 target,
-                bullet_duration_ms(flight_len(pos, target)),
+                flight_ms,
             ));
         }
         if let Some(zid) = self.creature_id_at(target) {
             self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
-            self.push_effect(hit_flash(target));
+            self.push_effect(hit_flash(target, flight_ms));
         }
         let name = Self::item_display_name(reg, wid);
         self.log(format!("You fire the {name}."));
@@ -2659,7 +2676,7 @@ impl World {
                     // The driver keeps the controls (and the
                     // engine) — only speed and cruise die;
                     // releasing is '^'s job.
-                    self.push_effect(hit_flash(at));
+                    self.push_effect(hit_flash(at, 0));
                     self.log_class(format!("The {name} crashes!"), MsgClass::Bad);
                     crashed = true;
                     break;
@@ -2752,7 +2769,7 @@ impl World {
                     .and_then(|e| reg.def_by_id(Kind::Monster, e.type_def))
                     .map_or(0, |d| d.melee_expected());
                 self.damage_entity(reg, player_id, dmg);
-                self.push_effect(hit_flash(player_pos));
+                self.push_effect(hit_flash(player_pos, 0));
                 self.push_effect(melee_sound(pos, player_pos));
                 if melee_visible(player_pos, self.player_pos(), &self.visible_tiles()) {
                     self.push_effect(melee_scratch(pos, player_pos));

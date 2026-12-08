@@ -767,6 +767,7 @@ pub fn all_sample_messages() -> Vec<MessageT> {
                 from_pos: Some(v3(1, 1, 0)),
                 to_pos: Some(v3(6, 5, 0)),
                 duration_ms: 120,
+                delay_ms: 0,
             }]),
         })),
         MessageT::UiFrame(Box::new(UiFrameT {

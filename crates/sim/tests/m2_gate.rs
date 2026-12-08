@@ -814,14 +814,17 @@ fn m2_fire_hit_carries_muzzle_and_projectile() {
     let events = effect_events(&msgs);
     // Muzzle flash at the shooter, then the tracer to the
     // impact tile, then the hit flash — one flush, in flight
-    // order.
+    // order. The muzzle carries the shot direction (from =
+    // shooter, to = target) so the engine seats the star
+    // forward of the shooter; the hit flash is delayed by
+    // the flight time, so it starts when the bullet arrives.
     let muzzle: Vec<_> = events
         .iter()
         .filter(|e| e.effect_id.as_deref() == Some("muzzle_flash"))
         .collect();
     assert_eq!(muzzle.len(), 1, "exactly one muzzle flash: {events:?}");
-    assert_eq!(ev_pos(muzzle[0], true), ppos, "muzzle flash at the shooter");
-    assert_eq!(ev_pos(muzzle[0], false), ppos);
+    assert_eq!(ev_pos(muzzle[0], true), ppos, "muzzle flash starts at the shooter");
+    assert_eq!(ev_pos(muzzle[0], false), zpos, "muzzle flash points at the target");
     let shots: Vec<_> = events
         .iter()
         .filter(|e| e.kind == EffectKind::Projectile
@@ -837,8 +840,9 @@ fn m2_fire_hit_carries_muzzle_and_projectile() {
     );
     assert!(
         events.iter().any(|e| e.kind == EffectKind::HitFlash
-            && ev_pos(e, false) == zpos),
-        "the hit flash still rides the flush: {events:?}"
+            && ev_pos(e, false) == zpos
+            && e.delay_ms == want_ms),
+        "the hit flash rides the flush, delayed by the flight time: {events:?}"
     );
     assert_eq!(zombie_hp(&world, &reg), hp0 - 8, "the shot still hits");
     assert_eq!(carried_count(&world, &reg, "9mm"), 11, "one round spent");
@@ -870,8 +874,10 @@ fn m2_fire_point_blank_miss_still_draws_flight() {
         "a 1-tile shot clamps to the 80 ms floor"
     );
     assert!(
-        events.iter().any(|e| e.effect_id.as_deref() == Some("muzzle_flash")),
-        "the muzzle flash fires on a miss too: {events:?}"
+        events.iter().any(|e| e.effect_id.as_deref() == Some("muzzle_flash")
+            && ev_pos(e, true) == ppos
+            && ev_pos(e, false) == target),
+        "the muzzle flash fires on a miss too, pointed at the target: {events:?}"
     );
     assert!(
         !events.iter().any(|e| e.kind == EffectKind::HitFlash),
@@ -941,8 +947,9 @@ fn m2_throw_carries_projectile() {
     );
     assert!(
         events.iter().any(|e| e.kind == EffectKind::HitFlash
-            && ev_pos(e, false) == zpos),
-        "the hit flash still rides a hitting throw: {events:?}"
+            && ev_pos(e, false) == zpos
+            && e.delay_ms == (flight_len(ppos, zpos).ceil() as u32 * 80).max(80)),
+        "the hit flash rides a hitting throw, delayed by the flight time: {events:?}"
     );
     assert_eq!(zombie_hp(&world, &reg), hp0 - 8, "the throw still hits");
 }

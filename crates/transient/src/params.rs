@@ -68,6 +68,10 @@ impl EffectFamily {
     /// Families drawn as oriented quads (slice 4): a slash or a
     /// streak has a direction worth drawing. Bursts, flashes,
     /// smoke and blood stay field volumes; `Sound` has no visual.
+    /// Except the muzzle flash (slice-6 fix): it draws as a
+    /// star-shaped quad (see `fx::render::QUAD_SHAPE_STAR`),
+    /// because a field volume projects as a square and a
+    /// muzzle flash must read as radial spikes, not a cube.
     pub fn is_oriented(self) -> bool {
         matches!(
             self,
@@ -79,6 +83,7 @@ impl EffectFamily {
                 | EffectFamily::Bolt
                 | EffectFamily::Thrown
                 | EffectFamily::LineFlame
+                | EffectFamily::MuzzleFlash
         )
     }
 }
@@ -192,11 +197,16 @@ pub fn params_for_family(family: EffectFamily) -> Option<EmitterParams> {
         ),
         EffectFamily::MuzzleFlash => p(
             CLASS_ENERGY,
-            [1.0, 0.85, 0.45],
-            [1.0, 0.8, 0.4],
+            // White-hot core fading to orange at the spikes
+            // (the reference: star flash, bright centre,
+            // warm rim). Size is the star's diameter in tiles
+            // — the quad path builds a square quad of this size,
+            // it is not a field-blob size anymore.
+            [1.0, 1.0, 0.95],
+            [1.0, 0.85, 0.5],
             2.6,
-            0.5,
-            [1.0, 0.85, 0.45],
+            1.0,
+            [1.0, 0.55, 0.15],
         ),
         EffectFamily::Bullet => p(
             CLASS_ENERGY,

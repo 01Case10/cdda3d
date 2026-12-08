@@ -494,7 +494,7 @@ impl EffectQuadPass {
                 color: [0.0; 3],
                 strength: 0.0,
                 edge_color: [0.0; 3],
-                _pad: 0.0,
+                shape: crate::render::QUAD_SHAPE_STREAK,
             }];
             &owned
         } else {

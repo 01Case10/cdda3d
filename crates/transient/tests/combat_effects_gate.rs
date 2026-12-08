@@ -178,7 +178,9 @@ fn projectile_streak_params_per_family() {
     }
     let muzzle = params_for(EffectKind::Projectile, "muzzle_flash").unwrap();
     assert_eq!(muzzle.render_class, CLASS_ENERGY);
-    assert_eq!(muzzle.size, 0.5);
+    assert_eq!(muzzle.size, 1.0, "muzzle size is the star diameter in tiles (slice 6)");
+    assert_eq!(muzzle.color, [1.0, 1.0, 0.95], "star core is white-hot");
+    assert_eq!(muzzle.edge_color, [1.0, 0.55, 0.15], "star edge is orange");
     let flame = params_for(EffectKind::Projectile, "bullet_flame").unwrap();
     assert_eq!(flame.color, [1.0, 0.55, 0.15], "flame is orange");
     let shrap = params_for(EffectKind::Projectile, "bullet_shrapnel").unwrap();
@@ -395,4 +397,33 @@ fn live_emitter_cap_keeps_player_involved_newest() {
         vec![[26.0, 20.0, 0.0], [27.0, 20.0, 0.0], [28.0, 20.0, 0.0]],
         "non-player slots go to the newest emitters, in spawn order"
     );
+}
+
+/// Slice-6 `delay_ms`: an impact flash starts when the projectile
+/// arrives, not when the shot is fired. The emitter is retained
+/// before its start (advance must not prune it), is not alive
+/// before ingest + delay, is alive at start, and expires at
+/// start + duration. The snapshot constructors agree: a scene
+/// seated before the delay holds no such emitter.
+#[test]
+fn delayed_emitter_starts_late_and_expires_late() {
+    use transient::TransientSystem;
+    let mut flash = event(EffectKind::HitFlash, "hit", (15, 5, 0), (15, 5, 0), 100);
+    flash.delay_ms = 140;
+    let msg = effects(1, vec![flash]);
+    let mut sys = TransientSystem::new();
+    assert_eq!(sys.ingest(&msg), 1);
+    let e = &sys.active()[0];
+    assert_eq!(e.start_ms, 140, "delay shifts the start off ingest");
+    assert!(!e.alive(0), "not alive at ingest");
+    assert!(!e.alive(139), "not alive one ms before the delay ends");
+    assert!(e.alive(140), "alive at the delayed start");
+    assert!(e.alive(239), "alive at the last ms of its life");
+    assert!(!e.alive(240), "expired at start + duration");
+    // Advance before the start must retain, not prune: the
+    // impact flash has to survive until the bullet arrives.
+    sys.advance(50);
+    assert_eq!(sys.active().len(), 1, "advance before start retains the delayed emitter");
+    sys.advance(240);
+    assert!(sys.is_empty(), "advance past start + duration expires it");
 }

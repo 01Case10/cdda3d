@@ -3635,6 +3635,7 @@ struct EffectEventT : public ::flatbuffers::NativeTable {
   std::unique_ptr<cdda::ipc::Vec3i> from_pos{};
   std::unique_ptr<cdda::ipc::Vec3i> to_pos{};
   uint32_t duration_ms = 0;
+  uint32_t delay_ms = 0;
   EffectEventT() = default;
   EffectEventT(const EffectEventT &o);
   EffectEventT(EffectEventT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -3649,7 +3650,8 @@ struct EffectEvent FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_EFFECT_ID = 6,
     VT_FROM_POS = 8,
     VT_TO_POS = 10,
-    VT_DURATION_MS = 12
+    VT_DURATION_MS = 12,
+    VT_DELAY_MS = 14
   };
   cdda::ipc::EffectKind kind() const {
     return static_cast<cdda::ipc::EffectKind>(GetField<uint8_t>(VT_KIND, 0));
@@ -3661,8 +3663,10 @@ struct EffectEvent FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   /// `bullet` / `bullet_flame` / `bullet_shrapnel` (Projectile),
   /// `arrow`, `bolt`, `thrown` (Projectile, slower duration),
   /// `muzzle_flash` (a flash at the shooter, same flush as the
-  /// Projectile), `line_flame` (Projectile with DRAW_AS_LINE —
-  /// the line event, plus one bullet at the end).
+  /// Projectile; from = shooter, to = target — the shot
+  /// direction, so the engine can seat it forward of the
+  /// shooter at the muzzle), `line_flame` (Projectile with
+  /// DRAW_AS_LINE — the line event, plus one bullet at the end).
   const ::flatbuffers::String *effect_id() const {
     return GetPointer<const ::flatbuffers::String *>(VT_EFFECT_ID);
   }
@@ -3675,6 +3679,16 @@ struct EffectEvent FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   uint32_t duration_ms() const {
     return GetField<uint32_t>(VT_DURATION_MS, 0);
   }
+  /// Start delay (ms) after the flush is ingested: the emitter
+  /// becomes alive at ingest + delay_ms and expires at
+  /// ingest + delay_ms + duration_ms. Default 0 — every
+  /// pre-delay emitter starts at ingest, as before. The sim
+  /// sets it on impact flashes (a bullet's hit flash starts
+  /// when the projectile arrives, not when the shot is fired),
+  /// so a muzzle panel at +30 ms shows no hit flash yet.
+  uint32_t delay_ms() const {
+    return GetField<uint32_t>(VT_DELAY_MS, 0);
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<uint8_t>(verifier, VT_KIND, 1) &&
@@ -3683,6 +3697,7 @@ struct EffectEvent FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyField<cdda::ipc::Vec3i>(verifier, VT_FROM_POS, 4) &&
            VerifyField<cdda::ipc::Vec3i>(verifier, VT_TO_POS, 4) &&
            VerifyField<uint32_t>(verifier, VT_DURATION_MS, 4) &&
+           VerifyField<uint32_t>(verifier, VT_DELAY_MS, 4) &&
            verifier.EndTable();
   }
   EffectEventT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -3709,6 +3724,9 @@ struct EffectEventBuilder {
   void add_duration_ms(uint32_t duration_ms) {
     fbb_.AddElement<uint32_t>(EffectEvent::VT_DURATION_MS, duration_ms, 0);
   }
+  void add_delay_ms(uint32_t delay_ms) {
+    fbb_.AddElement<uint32_t>(EffectEvent::VT_DELAY_MS, delay_ms, 0);
+  }
   explicit EffectEventBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -3726,8 +3744,10 @@ inline ::flatbuffers::Offset<EffectEvent> CreateEffectEvent(
     ::flatbuffers::Offset<::flatbuffers::String> effect_id = 0,
     const cdda::ipc::Vec3i *from_pos = nullptr,
     const cdda::ipc::Vec3i *to_pos = nullptr,
-    uint32_t duration_ms = 0) {
+    uint32_t duration_ms = 0,
+    uint32_t delay_ms = 0) {
   EffectEventBuilder builder_(_fbb);
+  builder_.add_delay_ms(delay_ms);
   builder_.add_duration_ms(duration_ms);
   builder_.add_to_pos(to_pos);
   builder_.add_from_pos(from_pos);
@@ -3742,7 +3762,8 @@ inline ::flatbuffers::Offset<EffectEvent> CreateEffectEventDirect(
     const char *effect_id = nullptr,
     const cdda::ipc::Vec3i *from_pos = nullptr,
     const cdda::ipc::Vec3i *to_pos = nullptr,
-    uint32_t duration_ms = 0) {
+    uint32_t duration_ms = 0,
+    uint32_t delay_ms = 0) {
   auto effect_id__ = effect_id ? _fbb.CreateString(effect_id) : 0;
   return cdda::ipc::CreateEffectEvent(
       _fbb,
@@ -3750,7 +3771,8 @@ inline ::flatbuffers::Offset<EffectEvent> CreateEffectEventDirect(
       effect_id__,
       from_pos,
       to_pos,
-      duration_ms);
+      duration_ms,
+      delay_ms);
 }
 
 ::flatbuffers::Offset<EffectEvent> CreateEffectEvent(::flatbuffers::FlatBufferBuilder &_fbb, const EffectEventT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
@@ -5885,7 +5907,8 @@ inline EffectEventT::EffectEventT(const EffectEventT &o)
         effect_id(o.effect_id),
         from_pos((o.from_pos) ? new cdda::ipc::Vec3i(*o.from_pos) : nullptr),
         to_pos((o.to_pos) ? new cdda::ipc::Vec3i(*o.to_pos) : nullptr),
-        duration_ms(o.duration_ms) {
+        duration_ms(o.duration_ms),
+        delay_ms(o.delay_ms) {
 }
 
 inline EffectEventT &EffectEventT::operator=(EffectEventT o) FLATBUFFERS_NOEXCEPT {
@@ -5894,6 +5917,7 @@ inline EffectEventT &EffectEventT::operator=(EffectEventT o) FLATBUFFERS_NOEXCEP
   std::swap(from_pos, o.from_pos);
   std::swap(to_pos, o.to_pos);
   std::swap(duration_ms, o.duration_ms);
+  std::swap(delay_ms, o.delay_ms);
   return *this;
 }
 
@@ -5911,6 +5935,7 @@ inline void EffectEvent::UnPackTo(EffectEventT *_o, const ::flatbuffers::resolve
   { auto _e = from_pos(); if (_e) _o->from_pos = std::unique_ptr<cdda::ipc::Vec3i>(new cdda::ipc::Vec3i(*_e)); }
   { auto _e = to_pos(); if (_e) _o->to_pos = std::unique_ptr<cdda::ipc::Vec3i>(new cdda::ipc::Vec3i(*_e)); }
   { auto _e = duration_ms(); _o->duration_ms = _e; }
+  { auto _e = delay_ms(); _o->delay_ms = _e; }
 }
 
 inline ::flatbuffers::Offset<EffectEvent> EffectEvent::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const EffectEventT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -5926,13 +5951,15 @@ inline ::flatbuffers::Offset<EffectEvent> CreateEffectEvent(::flatbuffers::FlatB
   auto _from_pos = _o->from_pos ? _o->from_pos.get() : nullptr;
   auto _to_pos = _o->to_pos ? _o->to_pos.get() : nullptr;
   auto _duration_ms = _o->duration_ms;
+  auto _delay_ms = _o->delay_ms;
   return cdda::ipc::CreateEffectEvent(
       _fbb,
       _kind,
       _effect_id,
       _from_pos,
       _to_pos,
-      _duration_ms);
+      _duration_ms,
+      _delay_ms);
 }
 
 inline EffectsT::EffectsT(const EffectsT &o)

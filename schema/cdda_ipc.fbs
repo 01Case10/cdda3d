@@ -426,12 +426,22 @@ table EffectEvent {
   /// `bullet` / `bullet_flame` / `bullet_shrapnel` (Projectile),
   /// `arrow`, `bolt`, `thrown` (Projectile, slower duration),
   /// `muzzle_flash` (a flash at the shooter, same flush as the
-  /// Projectile), `line_flame` (Projectile with DRAW_AS_LINE —
-  /// the line event, plus one bullet at the end).
+  /// Projectile; from = shooter, to = target — the shot
+  /// direction, so the engine can seat it forward of the
+  /// shooter at the muzzle), `line_flame` (Projectile with
+  /// DRAW_AS_LINE — the line event, plus one bullet at the end).
   effect_id: string;
   from_pos: Vec3i;
   to_pos: Vec3i;
   duration_ms: uint32;
+  /// Start delay (ms) after the flush is ingested: the emitter
+  /// becomes alive at ingest + delay_ms and expires at
+  /// ingest + delay_ms + duration_ms. Default 0 — every
+  /// pre-delay emitter starts at ingest, as before. The sim
+  /// sets it on impact flashes (a bullet's hit flash starts
+  /// when the projectile arrives, not when the shot is fired),
+  /// so a muzzle panel at +30 ms shows no hit flash yet.
+  delay_ms: uint32;
 }
 
 table Effects {

@@ -196,10 +196,16 @@ fn normalize3(v: [f32; 3]) -> [f32; 3] {
 /// slice-2 slash width); a projectile streak sits at the
 /// projectile's current position (centre = interpolated head,
 /// length = [`STREAK_LEN_TILES`], width = the slice-2 streak
-/// thickness), oriented along its flight. Emitters without an
-/// axis, non-oriented families, and sound markers produce no
-/// quad (the axis-less oriented ones fall back to a field blob
-/// in [`transient_instances`]).
+/// thickness), oriented along its flight. A muzzle flash
+/// (slice 6) is a star quad (`QUAD_SHAPE_STAR`) centred
+/// forward of the shooter at the muzzle — half a tile along
+/// the shot axis from the shooter tile centre, so it reads
+/// in front of the player billboard, not behind it — with
+/// the long spike pointing forward along the axis and a
+/// square quad of the slice-2 star diameter. Emitters
+/// without an axis, non-oriented families, and sound markers
+/// produce no quad (the axis-less oriented ones fall back to
+/// a field blob in [`transient_instances`]).
 pub fn effect_quad_instances(
     emitters: &[transient::Emitter],
     now_ms: u64,
@@ -212,7 +218,8 @@ pub fn effect_quad_instances(
             }
             let p = e.params?;
             let axis = e.axis?;
-            let (center, length) = if e.family == transient::EffectFamily::MeleeScratch {
+            let axis_w = normalize3(world_dir(axis));
+            let (center, length, width, shape) = if e.family == transient::EffectFamily::MeleeScratch {
                 let from_w = world_pos(e.from);
                 let to_w = world_pos(e.to);
                 let center = [
@@ -226,19 +233,27 @@ pub fn effect_quad_instances(
                     to_w[2] - from_w[2],
                 ];
                 let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-                (center, length)
+                (center, length, p.size, fx::render::QUAD_SHAPE_STREAK)
+            } else if e.family == transient::EffectFamily::MuzzleFlash {
+                let from_w = world_pos(e.from);
+                let center = [
+                    from_w[0] + axis_w[0] * 0.5,
+                    from_w[1] + axis_w[1] * 0.5,
+                    from_w[2] + axis_w[2] * 0.5,
+                ];
+                (center, p.size, p.size, fx::render::QUAD_SHAPE_STAR)
             } else {
-                (world_pos(e.position(now_ms)), STREAK_LEN_TILES)
+                (world_pos(e.position(now_ms)), STREAK_LEN_TILES, p.size, fx::render::QUAD_SHAPE_STREAK)
             };
             Some(fx::render::EffectQuadGpu {
                 center,
                 length,
-                axis: normalize3(world_dir(axis)),
-                width: p.size,
+                axis: axis_w,
+                width,
                 color: p.color,
                 strength: p.emissive_strength,
                 edge_color: p.edge_color,
-                _pad: 0.0,
+                shape,
             })
         })
         .collect()

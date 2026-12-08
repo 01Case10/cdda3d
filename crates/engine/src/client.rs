@@ -210,10 +210,23 @@ impl LiveWorld {
     /// The transient emitters alive at `now_ms` (advances the
     /// system clock first): the capture path's snapshot, so a
     /// wire-fed capture shows the tracer where it is when the
-    /// capture runs, not where it was at the last ingest.
+    /// capture runs, not where it was at the last ingest. A
+    /// delayed emitter whose start is still in the future is
+    /// retained by `advance` but excluded here — the muzzle
+    /// panel at +30 ms shows no hit flash yet.
     pub fn transient_scene_at(&mut self, now_ms: u64) -> crate::frame::TransientScene {
         self.transients.advance(now_ms);
-        self.transient_scene()
+        let scene = self.transient_scene();
+        crate::frame::TransientScene {
+            emitters: scene
+                .emitters
+                .into_iter()
+                .filter(|e| e.alive(now_ms))
+                .collect(),
+            // The snapshot is alive-at-now_ms, so its timestamp
+            // is the requested seat time, not the system clock.
+            now_ms,
+        }
     }
 
     /// The current wire environment sample (Lane H): the
