@@ -1747,12 +1747,18 @@ fn render_frame_inner(
             stats.vehicle_tiles = tiles.len();
         }
         let camera = capture_camera(args);
+        // Slice 4 (plan D3=A): the overlay frustum, built once
+        // from the same camera + aspect the RT frame was traced
+        // with — the same frustum the raster branch builds for
+        // its chunks, so chunks and overlays always agree.
+        let frustum = Frustum::from_camera(&camera, width as f32 / height as f32);
         let texture = composite_overlays(
             device,
             queue,
             args,
             defs.as_deref(),
             &camera,
+            &frustum,
             color_texture,
             depth,
             (width, height),
@@ -1778,8 +1784,9 @@ fn render_frame_inner(
     // built after meshing before this slice) and its frustum
     // is passed into the wire / fixture preparation, so
     // off-screen chunks are never meshed. The RT branch above
-    // is untouched; the sky pass and the overlay passes are
-    // not chunk geometry and take no frustum.
+    // is untouched by slice 3; the sky pass is not chunk
+    // geometry and takes no frustum. The overlay passes take
+    // this same frustum (slice 4) via `composite_overlays`.
     let camera = capture_camera(args);
     let aspect = (args.size.0.max(1) as f32) / (args.size.1.max(1) as f32);
     let frustum = Frustum::from_camera(&camera, aspect);
@@ -1957,12 +1964,16 @@ fn render_frame_inner(
     renderer.draw(device, queue, &gpu_meshes, &color_view, &depth_view);
     stats.passes.push(FramePass::World);
 
+    // Slice 4 (plan D3=A): the overlay passes share the
+    // frustum already built above for the raster chunk dispatch
+    // — one extraction per frame, chunks + overlays.
     let texture = composite_overlays(
         device,
         queue,
         args,
         defs.as_deref(),
         &camera,
+        &frustum,
         color_texture,
         Some((depth_texture, depth_view)),
         (width, height),
@@ -1993,6 +2004,7 @@ fn composite_overlays(
     args: &CaptureArgs,
     defs: Option<&[fx::effect::EffectDef]>,
     camera: &OrbitCamera,
+    frustum: &Frustum,
     color: wgpu::Texture,
     depth: Option<(wgpu::Texture, wgpu::TextureView)>,
     size: (u32, u32),
@@ -2050,6 +2062,13 @@ fn composite_overlays(
             instances.extend(crate::fxwire::transient_instances(&ts.emitters, ts.now_ms));
             stats.transients = instances.len() - before;
         }
+        // Slice 4 (plan D3=A): frustum-cull the field instances
+        // (fields + transients share this pass) by the sphere
+        // test, before the sort and the field pass — a culled
+        // volume pays no sort, upload, or draw work. Filtering
+        // before the stable sort preserves the kept instances'
+        // back-to-front order exactly.
+        instances.retain(|inst| crate::fxwire::field_instance_visible(inst, frustum));
         if let Some((depth_texture, depth_view)) = &depth {
             if !instances.is_empty() {
                 // One combined back-to-front sort: with fields
@@ -2127,6 +2146,7 @@ fn composite_overlays(
             queue,
             scene,
             camera,
+            frustum,
             &color_view,
             depth_view,
             size,
@@ -2284,6 +2304,145 @@ fn floor_surface_lift() -> f32 {
     s.floor_slab_blocks as f32 * s.block_size
 }
 
+/// Slice 4 (plan D3=A): the frustum filter for billboard
+/// entities — the plan's two-point test, as its own step in the
+/// filter chain so it composes with the combat-effects lane's
+/// `seen` / 60-tile game-visibility filter on rebase (that
+/// predicate does not exist on this branch yet; the two must
+/// never be merged — a billboard can be game-visible and
+/// off-screen, or on-screen and game-hidden, and each filter
+/// removes a different set). Filtering here, before
+/// `build_frame`, skips the composite + pack + upload work for
+/// culled entities; shadows are derived from the kept set only,
+/// so a culled entity casts no shadow either. Item piles and
+/// decorations are NOT filtered (out of scope for this slice —
+/// small counts, no per-entity frustum test defined for them).
+/// The filter is pure and public so the gate can assert on the
+/// filtered list directly, not only on pixels.
+pub fn filter_billboard_entities(
+    scene: &BillboardScene,
+    frustum: &Frustum,
+    eye: Vec3,
+) -> Vec<billboard::instance::FakeEntity> {
+    scene
+        .entities
+        .iter()
+        .filter(|e| billboard_entity_visible(scene, e, frustum, eye))
+        .cloned()
+        .collect()
+}
+
+/// One entity's frustum test, in three parts (all must fail for
+/// the entity to be culled):
+///
+/// 1. the plan's two-point test, verbatim: kept iff its anchor
+///    point (feet, after the entity lift and the scene base
+///    lift) OR its top point (anchor + sprite height in world
+///    Y) is inside the frustum. Anchor-only would cull a tall
+///    creature whose feet are off-screen but whose head is
+///    on-screen.
+/// 2. the quad's world AABB against the frustum — the deviation
+///    the slice-4 gate's wide-sprite probe forced (see the gate
+///    header): a billboard is a camera-facing quad, not a point,
+///    and the hulk's sprite is 2 tiles wide, so its anchor and
+///    top can both sit just outside a side plane while up to a
+///    tile of sprite is still on-screen. The literal two-point
+///    form culled that hulk and would pop it at the screen edge.
+///    The AABB test is a superset of the top-point test (the top
+///    point lies on the AABB's top face), so part 1 stays in the
+///    code as written and part 2 only ever keeps more.
+fn billboard_entity_visible(
+    scene: &BillboardScene,
+    e: &billboard::instance::FakeEntity,
+    frustum: &Frustum,
+    eye: Vec3,
+) -> bool {
+    let mut anchor = billboard::instance::tile_feet(e.pos);
+    anchor.y += e.lift + scene.base_lift;
+    if frustum.contains_point(anchor) {
+        return true;
+    }
+    let Some(geom) = billboard_sprite_geometry(&scene.atlas, e) else {
+        return false;
+    };
+    if frustum.contains_point(anchor + Vec3::Y * geom.top) {
+        return true;
+    }
+    // The quad's four corners: horizontal extent along the
+    // camera-right axis (the quad faces the camera), vertical
+    // extent [bottom, top]. The AABB over the corners is what
+    // the frustum tests — a straddling quad is kept whole.
+    let (right, _) = billboard::instance::billboard_axes(anchor, eye);
+    let half = right * (geom.half_width + geom.center_offset.abs());
+    let corners = [
+        anchor + Vec3::Y * geom.bottom - half,
+        anchor + Vec3::Y * geom.bottom + half,
+        anchor + Vec3::Y * geom.top - half,
+        anchor + Vec3::Y * geom.top + half,
+    ];
+    let mut min = corners[0];
+    let mut max = corners[0];
+    for c in &corners[1..] {
+        min = min.min(*c);
+        max = max.max(*c);
+    }
+    frustum.intersects_aabb(min, max)
+}
+
+/// A sprite's quad geometry in world units, from the atlas alone
+/// (no pixel work, so this runs before `build_frame` composes
+/// anything): the union of the base + overlay layer rects in
+/// tile-pixel space. `None` = no layer resolves in the atlas
+/// (the composite would be a 1x1 transparent image, drawing
+/// nothing).
+///
+/// The vertical extent is conservative on both ends: the top
+/// ignores the feet inset (the true top is a few transparent px
+/// lower), and the bottom allows 8px of inset below the canvas
+/// bottom (the documented UltiCa max is 7px) without a pixel
+/// scan. A taller / lower extent can only keep an entity, never
+/// cull a visible one.
+struct BillboardSpriteGeometry {
+    top: f32,
+    bottom: f32,
+    half_width: f32,
+    center_offset: f32,
+}
+
+fn billboard_sprite_geometry(
+    atlas: &billboard::atlas::SpriteAtlas,
+    e: &billboard::instance::FakeEntity,
+) -> Option<BillboardSpriteGeometry> {
+    let tps = billboard::instance::TILE_PIXEL_SIZE;
+    let mut min_x: Option<i32> = None;
+    let mut max_x: Option<i32> = None;
+    let mut min_y: Option<i32> = None;
+    let mut max_y: Option<i32> = None;
+    let mut ids = vec![e.sprite_id.clone()];
+    ids.extend(e.overlays.iter().cloned());
+    for id in &ids {
+        let Some(uv) = atlas.get_resolved(id) else {
+            continue;
+        };
+        min_x = Some(min_x.map_or(uv.offset_x, |m: i32| m.min(uv.offset_x)));
+        max_x = Some(max_x.map_or(uv.offset_x + uv.width as i32, |m: i32| {
+            m.max(uv.offset_x + uv.width as i32)
+        }));
+        min_y = Some(min_y.map_or(uv.offset_y, |m: i32| m.min(uv.offset_y)));
+        max_y = Some(max_y.map_or(uv.offset_y + uv.height as i32, |m: i32| {
+            m.max(uv.offset_y + uv.height as i32)
+        }));
+    }
+    let (min_x, max_x, min_y, max_y) = (min_x?, max_x?, min_y?, max_y?);
+    let width_px = (max_x - min_x) as f32;
+    Some(BillboardSpriteGeometry {
+        top: (tps - min_y as f32) / tps,
+        bottom: (tps - max_y as f32) / tps - 8.0 / tps,
+        half_width: width_px / 2.0 / tps,
+        center_offset: (min_x as f32 + width_px / 2.0 - tps / 2.0) / tps,
+    })
+}
+
 /// Draw one billboard scene into the composed frame: creatures
 /// from their packed overlay composites first, then item piles
 /// from the raw atlas — two prepares/draws of the one pass, each
@@ -2299,6 +2458,7 @@ fn draw_billboards(
     queue: &wgpu::Queue,
     scene: &BillboardScene,
     camera: &OrbitCamera,
+    frustum: &Frustum,
     color_view: &wgpu::TextureView,
     depth_view: &wgpu::TextureView,
     size: (u32, u32),
@@ -2314,15 +2474,17 @@ fn draw_billboards(
         pitch_deg: camera.pitch_deg,
         distance: camera.distance,
     };
+    // Slice 4 (plan D3=A): cull entities before build_frame, so
+    // culled entities pay no composite / pack / upload work. This
+    // frustum filter is its own predicate, separate from the
+    // seen / 60-tile filter in wire::billboard_entities that built
+    // scene.entities — both run, neither replaces the other.
+    let visible = filter_billboard_entities(scene, frustum, camera.eye());
     let mut built = match pack {
-        Some(pack) => billboard::scene::build_frame_cached(
-            pack,
-            &scene.atlas,
-            &scene.entities,
-            &bb_cam,
-            scene.time_s,
-        ),
-        None => billboard::scene::build_frame(&scene.atlas, &scene.entities, &bb_cam, scene.time_s),
+        Some(pack) => {
+            billboard::scene::build_frame_cached(pack, &scene.atlas, &visible, &bb_cam, scene.time_s)
+        }
+        None => billboard::scene::build_frame(&scene.atlas, &visible, &bb_cam, scene.time_s),
     };
     // Stand the creatures on the surface the scene's world
     // renders, not the level base (see `BillboardScene::base_lift`).

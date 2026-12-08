@@ -162,6 +162,18 @@ impl Frustum {
         }
         true
     }
+
+    /// True iff the sphere `(center, radius)` intersects the
+    /// frustum (slice 4, fx field volumes): the sphere is culled
+    /// only when its centre is further than `radius` outside any
+    /// *one* plane. A sphere straddling a plane is kept whole,
+    /// so the test is conservative by construction, like the
+    /// AABB test above.
+    pub fn intersects_sphere(&self, center: Vec3, radius: f32) -> bool {
+        self.planes
+            .iter()
+            .all(|pl| pl.distance_to(center) >= -radius - EPSILON)
+    }
 }
 
 /// Chunk-granularity frustum test shared by the raster funnels
