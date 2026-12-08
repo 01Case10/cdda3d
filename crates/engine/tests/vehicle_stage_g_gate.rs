@@ -115,6 +115,7 @@ fn car_layout(root: &Path) -> VehicleLayout {
                 base,
                 open: false,
                 broken: false,
+            hp_frac: 255,
             });
         }
     }

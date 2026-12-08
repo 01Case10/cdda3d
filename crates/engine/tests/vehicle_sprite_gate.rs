@@ -110,13 +110,14 @@ fn bicycle_wheel_is_the_real_grounded_disc() {
     assert!(max_x - min_x >= 20, "wheel art width {}px", max_x - min_x + 1);
 
     // Composed: the front wheel's model touches the
-    // ground and stands at least 40 engine rows tall.
+    // ground and stands at real bicycle height.
     let mut layout = VehicleLayout::default();
     let spot = |base: &str| PartSpot {
         base: base.to_string(),
         roof: false,
         open: false,
         broken: false,
+        hp_frac: 255,
     };
     layout.tiles.insert((0, 0, 0), vec![spot("xlframe"), spot("saddle")]);
     layout.tiles.insert((1, 0, 0), vec![spot("wheel_bicycle")]);
@@ -140,7 +141,10 @@ fn bicycle_wheel_is_the_real_grounded_disc() {
         }
     }
     assert_eq!(lo, 0, "composed wheel floats: lowest voxel row {lo}");
-    assert!(hi >= 40, "composed wheel height {} rows", hi + 1);
+    // Thin profile rescaled 2026-12-08: bicycle 1.10 m
+    // (17.6 mockup units), so the wheel stands ~28 rows,
+    // not the old 1.88 m profile's 40+.
+    assert!((24..=37).contains(&(hi + 1)), "composed wheel height {} rows", hi + 1);
     let (mut xlo, mut xhi) = (32u32, 0u32);
     for x in 0..32u32 {
         for y in 0..96u32 {

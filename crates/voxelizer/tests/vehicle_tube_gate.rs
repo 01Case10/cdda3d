@@ -13,6 +13,7 @@ fn spot(base: &str) -> PartSpot {
         roof: false,
         open: false,
         broken: false,
+        hp_frac: 255,
     }
 }
 
@@ -81,12 +82,13 @@ fn chainstay_tube_fills_the_gap_column() {
 #[test]
 fn top_tube_fills_the_high_midpoint() {
     let models = compose_vehicle(&bike_layout(), &sprites);
-    // Top tube at 25 units = engine rows ~48..52,
+    // Top tube at 25 units scaled to the 1.10 m thin
+    // profile (17.6/30) = ~14.7 units = engine rows ~27..32,
     // probed at tile 0's lx 24 — outside every sprite on
     // the tile (saddle/xlframe cols 12..20, pedals
     // 10..22) but under the tube, which spans from
     // bracket-7 to bracket+9 (lx 9..25).
-    let hit = (46..55).any(|y| voxel(&models, (0, 0), 24, y, 16));
+    let hit = (26..34).any(|y| voxel(&models, (0, 0), 24, y, 16));
     assert!(hit, "no top-tube voxel over the bracket");
 }
 

@@ -22,11 +22,11 @@
 use voxelizer::vehicle::{compose_vehicle, PartSpot, VehicleLayout};
 
 fn spot(base: &str) -> PartSpot {
-    PartSpot { base: base.to_string(), roof: false, open: false, broken: false }
+    PartSpot { base: base.to_string(), roof: false, open: false, broken: false, hp_frac: 255 }
 }
 
 fn roof_spot() -> PartSpot {
-    PartSpot { base: "roof".to_string(), roof: true, open: false, broken: false }
+    PartSpot { base: "roof".to_string(), roof: true, open: false, broken: false, hp_frac: 255 }
 }
 
 fn solid(c: [u8; 3]) -> image::RgbaImage {

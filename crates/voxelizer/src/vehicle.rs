@@ -24,9 +24,25 @@
 //! differ from Rust's defaults: `round()` is round-half-even
 //! ([`py_round`]), `int()` truncates, division is float.
 //!
-//! Part state (`open`, `broken`) is carried on the layout but
-//! not yet acted on — the prototype composed the closed,
-//! undamaged vehicle, and state presentation is later work.
+//! Part state: `open` is carried but not acted on. Damage
+//! (Joey 2026-12-08: "When a part is fully damaged you
+//! should be able to see the frame below it. This is how
+//! it works in the 2d version."): a fully damaged part
+//! (broken / hp 0) does not render at all — the
+//! frame/structure below it shows through, and where no
+//! frame sits at the mount the interior/ground shows.
+//! Fork check: `vehicle::part_displayed_at`
+//! (fork-src/cdda/src/vehicle.cpp) picks the topmost part
+//! by z-order and `vehicle::get_display_of_tile`
+//! (vehicle_display.cpp) marks it `is_broken`
+//! (`vehicle_part::is_broken` = damage >= max_damage),
+//! swapping in the broken symbol/colour/subtile — the 2D
+//! broken presentation replaces the part's own sprite
+//! rather than darkening it in place; Joey's rule takes
+//! that to its 3D conclusion, absence with the frame
+//! revealed. Partial damage (hp below full, not broken)
+//! darkens the part's voxels toward black-red, stronger
+//! as hp falls. Undamaged composition is unchanged.
 //!
 //! Colouring ([`Colorizer`]) ports the prototype's tex6 rules
 //! plus one fix the prototype computed but never applied: its
@@ -91,6 +107,22 @@ fn fallback_material(base: &str) -> Option<&'static str> {
         "door_trunk" => Some("vp_door_trunk_front"),
         "reclining_seat" => Some("vp_reclining_seat_front"),
         "seat_back" => Some("vp_seat_back_front"),
+        // hd* heavy-duty parts: the tileset has real hd art,
+        // but only under variant names (vp_hdboard_horizontal,
+        // vp_hddoor_left, ...) — the bare vp_hdboard lookup
+        // misses, so armored sides used to compose nothing
+        // and interiors sat exposed (2026-12-08 test). These
+        // are the parts' own hd sprites, not invented art
+        // and not the lighter base part.
+        "hdboard" => Some("vp_hdboard_horizontal"),
+        "hddoor" => Some("vp_hddoor_left"),
+        "hddoor_opaque" => Some("vp_hddoor_opaque_left"),
+        "hddoor_trunk" => Some("vp_hddoor_trunk_front"),
+        "hdframe" => Some("vp_hdframe_horizontal"),
+        "hdhalfboard" => Some("vp_hdhalfboard_horizontal"),
+        "hdhatch" | "hdhatch_opaque" => Some("vp_hdhatch_opaque"),
+        "hdstowboard" => Some("vp_hdstowboard_horizontal"),
+        "xlhalfboard" => Some("vp_halfboard_horizontal"),
         _ => None,
     }
 }
@@ -104,6 +136,9 @@ pub struct PartSpot {
     pub roof: bool,
     pub open: bool,
     pub broken: bool,
+    /// Hit points as a 0-255 fraction of max (wire
+    /// `hp_frac`); 255 = undamaged.
+    pub hp_frac: u8,
 }
 
 /// A vehicle's part layout in its own frame: tile (x, y, z) →
@@ -175,18 +210,76 @@ struct Seg {
     z1: f64,
     color: [u8; 3],
     part: String,
+    /// Partial-damage severity 0..1 (0 = undamaged; a fully
+    /// damaged part emits no segments at all).
+    dmg: f64,
+}
+
+/// A part's damage severity, or `None` when fully damaged
+/// (broken / hp 0): the part is absent and whatever is
+/// below it (frame, interior, ground) shows through.
+fn damage_severity(spot: &PartSpot) -> Option<f64> {
+    if spot.broken || spot.hp_frac == 0 {
+        None
+    } else if spot.hp_frac >= 255 {
+        Some(0.0)
+    } else {
+        // Partial: darken toward black-red, up to 0.75 at
+        // near-zero hp (full damage is absence, not black).
+        Some((255.0 - spot.hp_frac as f64) / 255.0 * 0.75)
+    }
+}
+
+/// Is this base id a wheel (gets the disc constructor)?
+/// Mounts are structure, not wheels.
+fn is_wheel_part(base: &str) -> bool {
+    (base == "wheel" || base.starts_with("wheel_")) && !base.starts_with("wheel_mount_")
+}
+
+/// Wheel radius in fine cells per variant (assistant-chosen
+/// 2026-12-08, from real sizes: sedan 0.69 m diameter is
+/// the variant-B baseline; truck/armored ~0.81 m; wood
+/// wagon wheels ~0.88 m; small/caster/skateboard scale
+/// down). Thin-vehicle wheels (bicycle/motorbike) are
+/// profile art and never reach the disc constructor on a
+/// thin vehicle; their radii cover a non-thin mount.
+fn wheel_radius(base: &str) -> i32 {
+    match base {
+        "wheel_wide" | "wheel_wide_or" | "wheel_armor" | "wheel_armor_steerable" => 13,
+        "wheel_wood" | "wheel_wood_b" => 14,
+        "wheel_motorbike" | "wheel_motorbike_or" => 12,
+        "wheel_bicycle" | "wheel_bicycle_or" => 11,
+        "wheel_tricycle" | "wheel_unicycle" | "wheel_wheelchair" => 9,
+        "wheel_barrow" => 8,
+        "wheel_small" | "wheel_small_steerable" => 7,
+        "wheel_10" | "wheel_caster_large" => 6,
+        "wheel_caster" => 4,
+        "wheel_skateboard" => 3,
+        _ => WHEEL_R,
+    }
+}
+
+/// Disc thickness across the vehicle width, fine rows.
+fn wheel_thickness(base: &str) -> i32 {
+    match base {
+        "wheel_wide" | "wheel_wide_or" | "wheel_armor" | "wheel_armor_steerable" => 5,
+        "wheel_small" | "wheel_small_steerable" | "wheel_10" | "wheel_caster"
+        | "wheel_caster_large" | "wheel_skateboard" | "wheel_bicycle" | "wheel_bicycle_or" => 2,
+        _ => 3,
+    }
 }
 
 /// Column grid in vehicle fine coordinates.
 type Grid = std::collections::HashMap<(i32, i32), Vec<Seg>>;
 
-fn put(grid: &mut Grid, gx: i32, gy: i32, z0: f64, z1: f64, color: [u8; 3], part: &str) {
+fn put(grid: &mut Grid, gx: i32, gy: i32, z0: f64, z1: f64, color: [u8; 3], part: &str, dmg: f64) {
     if z1 > z0 {
         grid.entry((gx, gy)).or_default().push(Seg {
             z0,
             z1,
             color,
             part: part.to_string(),
+            dmg,
         });
     }
 }
@@ -201,6 +294,7 @@ fn extrude(
     top: &dyn Fn(i32, i32, i32) -> f64,
     keep: Option<&dyn Fn(i32, i32) -> bool>,
     part: &str,
+    dmg: f64,
 ) {
     let (w, h) = (spr.width() as i32, spr.height() as i32);
     for sy in 0..h {
@@ -216,18 +310,25 @@ fn extrude(
                 }
             }
             let (gx, gy) = (tx * FINE + lx, ty * FINE + ly);
-            put(grid, gx, gy, z0, top(gx, lx, ly), [px[0], px[1], px[2]], part);
+            put(grid, gx, gy, z0, top(gx, lx, ly), [px[0], px[1], px[2]], part, dmg);
         }
     }
 }
 
+/// Thin-profile heights in mockup units (assistant-chosen
+/// 2026-12-08): bicycle 17.6 units = 1.10 m, motorcycle
+/// 19.2 units = 1.20 m. The old profile mapped every
+/// sprite over 30 units (1.88 m — taller than the car).
+const THIN_BICYCLE_H: f64 = 17.6;
+const THIN_MOTORCYCLE_H: f64 = 19.2;
+
 /// Draw a sprite as a side elevation in the tile's centre
 /// plane (rows 15..18): sprite columns map to tile x,
-/// sprite rows map to height (30 units over the tile).
-/// Thin vehicles' tileset art is drawn this way — the
-/// bicycle's wheel, saddle, pedals and rear basket are all
-/// side elevations, unlike the cars' top-down sprites.
-fn draw_profile(grid: &mut Grid, tx: i32, ty: i32, spr: &RgbaImage, part: &str) {
+/// sprite rows map to height (`height` units over the
+/// tile). Thin vehicles' tileset art is drawn this way —
+/// the bicycle's wheel, saddle, pedals and rear basket are
+/// all side elevations, unlike the cars' top-down sprites.
+fn draw_profile(grid: &mut Grid, tx: i32, ty: i32, spr: &RgbaImage, part: &str, height: f64, dmg: f64) {
     let (w, h) = (spr.width() as i32, spr.height() as i32);
     for sy in 0..h {
         for sx in 0..w {
@@ -236,11 +337,11 @@ fn draw_profile(grid: &mut Grid, tx: i32, ty: i32, spr: &RgbaImage, part: &str) 
                 continue;
             }
             let lx = sx * FINE / w;
-            let zt = (h - 1 - sy) as f64 * 30.0 / h as f64;
+            let zt = (h - 1 - sy) as f64 * height / h as f64;
             for ly in 15..18 {
                 put(grid, tx * FINE + lx, ty * FINE + ly,
-                    zt, zt + 30.0 / h as f64,
-                    [px[0], px[1], px[2]], part);
+                    zt, zt + height / h as f64,
+                    [px[0], px[1], px[2]], part, dmg);
             }
         }
     }
@@ -264,6 +365,9 @@ struct Zones {
     /// Stage-G S4: a single-row vehicle (a bicycle) is a
     /// thin profile object, not a footprint extrusion.
     thin: bool,
+    /// Thin profile height in mockup units (bicycle vs
+    /// motorcycle, by part set).
+    thin_h: f64,
 }
 
 fn zones(tiles: &BTreeMap<(i32, i32), Vec<PartSpot>>) -> Option<Zones> {
@@ -327,6 +431,13 @@ fn zones(tiles: &BTreeMap<(i32, i32), Vec<PartSpot>>) -> Option<Zones> {
     // trailer keeps the footprint treatment, its sprites
     // are top-down like the cars'.
     let thin = row_lo == row_hi && bed_tiles.is_empty();
+    let thin_h = if tiles.values().flatten().any(|p| {
+        p.base.contains("motorbike") || p.base.starts_with("motorcycle_")
+    }) {
+        THIN_MOTORCYCLE_H
+    } else {
+        THIN_BICYCLE_H
+    };
     Some(Zones {
         roof_tiles,
         glass_tiles,
@@ -340,6 +451,7 @@ fn zones(tiles: &BTreeMap<(i32, i32), Vec<PartSpot>>) -> Option<Zones> {
         row_hi,
         bed_tiles,
         thin,
+        thin_h,
     })
 }
 
@@ -372,9 +484,14 @@ fn build_level(
         // tile's other parts: in the shared profile plane
         // the wheel must win over the parts behind it (a
         // rear basket otherwise swallows the rear wheel).
-        let mut thin_wheels: Vec<RgbaImage> = Vec::new();
+        let mut thin_wheels: Vec<(RgbaImage, f64)> = Vec::new();
         for spot in spots {
             let base = spot.base.as_str();
+            // Fully damaged: the part is absent, the frame
+            // below shows through (module doc).
+            let Some(dmg) = damage_severity(spot) else {
+                continue;
+            };
             if z.thin {
                 // Thin vehicle: every part is a side
                 // elevation in the centre plane. The
@@ -387,14 +504,14 @@ fn build_level(
                     continue;
                 };
                 let spr = sprites(&format!("vp_{base}_bike_rear")).unwrap_or(generic);
-                if base.starts_with("wheel") {
-                    thin_wheels.push(spr);
+                if is_wheel_part(base) {
+                    thin_wheels.push((spr, dmg));
                 } else {
-                    draw_profile(&mut grid, tx, ty, &spr, base);
+                    draw_profile(&mut grid, tx, ty, &spr, base, z.thin_h, dmg);
                 }
                 continue;
             }
-            if base == "wheel" {
+            if is_wheel_part(base) {
                 continue; // the tile-level constructor below
             }
             let Some(spr) = sprite_for(base, sprites) else {
@@ -422,7 +539,7 @@ fn build_level(
                     }
                 };
                 let keep2 = |lx: i32, ly: i32| keep(lx, ly) && band(lx, ly);
-                extrude(&mut grid, tx, ty, &spr, ROOF_Z.0, &top, Some(&keep2), "roof");
+                extrude(&mut grid, tx, ty, &spr, ROOF_Z.0, &top, Some(&keep2), "roof", dmg);
             } else if base == "windshield" {
                 // Sloped glass sheet: GLASS_TOP at the cabin
                 // edge down to DECK at the front edge, over a
@@ -437,14 +554,14 @@ fn build_level(
                         let (lx, ly) = (sx * FINE / w, sy * FINE / h);
                         let (gx, gy) = (tx * FINE + lx, ty * FINE + ly);
                         let z1 = lerp(GLASS_TOP, DECK, lx as f64 / FINE as f64);
-                        put(&mut grid, gx, gy, CLEAR, z1 - GLASS_THICK, [px[0], px[1], px[2]], "windshield");
-                        put(&mut grid, gx, gy, z1 - GLASS_THICK, z1, GLASS, "glass");
+                        put(&mut grid, gx, gy, CLEAR, z1 - GLASS_THICK, [px[0], px[1], px[2]], "windshield", dmg);
+                        put(&mut grid, gx, gy, z1 - GLASS_THICK, z1, GLASS, "glass", dmg);
                     }
                 }
-            } else if base == "frame" || base == "xlframe" {
-                extrude(&mut grid, tx, ty, &spr, FRAME_Z.0, &|_, _, _| FRAME_Z.1, Some(&band), "frame");
+            } else if matches!(base, "frame" | "xlframe" | "hdframe") {
+                extrude(&mut grid, tx, ty, &spr, FRAME_Z.0, &|_, _, _| FRAME_Z.1, Some(&band), "frame", dmg);
             } else if matches!(base, "seat" | "reclining_seat" | "seat_back" | "saddle") {
-                extrude(&mut grid, tx, ty, &spr, SEAT_Z.0, &|_, _, _| SEAT_Z.1, Some(&band), base);
+                extrude(&mut grid, tx, ty, &spr, SEAT_Z.0, &|_, _, _| SEAT_Z.1, Some(&band), base, dmg);
             } else if matches!(base, "cargo_space" | "trunk") && z.bed_tiles.contains(&(tx, ty)) {
                 // The bed: interior columns stop at the
                 // floor; a 4-wide rim on any edge facing a
@@ -462,38 +579,49 @@ fn build_level(
                         BED_FLOOR
                     }
                 };
-                extrude(&mut grid, tx, ty, &spr, CLEAR, &top, Some(&band), base);
+                extrude(&mut grid, tx, ty, &spr, CLEAR, &top, Some(&band), base, dmg);
             } else {
                 let top = |gx: i32, _lx: i32, _ly: i32| deck_top_at(&z, gx, tx);
-                extrude(&mut grid, tx, ty, &spr, CLEAR, &top, Some(&band), base);
+                extrude(&mut grid, tx, ty, &spr, CLEAR, &top, Some(&band), base, dmg);
             }
         }
         // Rear glass: a sloped sheet over the rear tile's
         // front half, from the deck rise up to the roof's
         // rear edge.
-        if tx == z.rear_x && !z.roof_tiles.is_empty() && z.rear_x >= z.roof_x0 - 1 {
+        let any_live_roof = tiles.values().flatten().any(|p| p.roof && damage_severity(p).is_some());
+        if tx == z.rear_x && !z.roof_tiles.is_empty() && z.rear_x >= z.roof_x0 - 1 && any_live_roof {
             for lx in FINE / 2..FINE {
                 for ly in 0..FINE {
                     // From the trunk deck's cabin-edge height
                     // (19, deck_top_at's rear lerp end) up to
                     // the roof slab's underside.
                     let z1 = lerp(19.0, ROOF_Z.0, (lx - FINE / 2) as f64 / (FINE / 2) as f64);
-                    put(&mut grid, tx * FINE + lx, ty * FINE + ly, z1 - GLASS_THICK, z1, GLASS, "glass");
+                    put(&mut grid, tx * FINE + lx, ty * FINE + ly, z1 - GLASS_THICK, z1, GLASS, "glass", 0.0);
                 }
             }
         }
         // Side glass with tumblehome on the cabin's edge
         // rows, solid pillars at the cabin's rear end.
+        // Side glass belongs to the tile's door: a fully
+        // damaged door takes its glass with it (frame shows
+        // through); partial door damage darkens the glass.
+        let door_dmg = spots
+            .iter()
+            .filter(|p| matches!(p.base.as_str(), "door" | "hddoor" | "hddoor_opaque"))
+            .map(damage_severity)
+            .next();
         if z.cabin_x0 <= tx && tx <= z.cabin_x1 && !z.glass_tiles.contains(&(tx, ty))
             && (ty == z.row_lo || ty == z.row_hi)
+            && door_dmg != Some(None)
         {
+            let glass_dmg = door_dmg.flatten().unwrap_or(0.0);
             for lx in 0..FINE {
                 for ly in 0..FINE {
                     let edge = if ty == z.row_lo { ly } else { FINE - 1 - ly };
                     if lx < 4 && tx != z.cabin_x1 {
                         if edge < 3 {
                             put(&mut grid, tx * FINE + lx, ty * FINE + ly,
-                                DECK, GLASS_TOP, PILLAR, "pillar");
+                                DECK, GLASS_TOP, PILLAR, "pillar", glass_dmg);
                         }
                         continue;
                     }
@@ -503,49 +631,84 @@ fn build_level(
                         // 6/14 of the way from deck to glass
                         // top; same fraction of the new band).
                         let step = DECK + (GLASS_TOP - DECK) * 6.0 / 14.0;
-                        put(&mut grid, tx * FINE + lx, ty * FINE + ly, DECK, step, GLASS, "glass");
+                        put(&mut grid, tx * FINE + lx, ty * FINE + ly, DECK, step, GLASS, "glass", glass_dmg);
                     } else if edge < 3 {
                         put(&mut grid, tx * FINE + lx, ty * FINE + ly,
-                            DECK, GLASS_TOP, GLASS, "glass");
+                            DECK, GLASS_TOP, GLASS, "glass", glass_dmg);
                     }
                 }
             }
         }
-        for spr in &thin_wheels {
-            draw_profile(&mut grid, tx, ty, spr, "wheel");
+        for (spr, dmg) in &thin_wheels {
+            draw_profile(&mut grid, tx, ty, spr, "wheel", z.thin_h, *dmg);
         }
         // Wheel constructor: a disc at the tile's centre
-        // column, on the vehicle's outer side.
-        if spots.iter().any(|p| p.base == "wheel") {
-            if let Some(spr) = sprite_for("wheel", sprites) {
-                let (w, h) = (spr.width() as i32, spr.height() as i32);
-                let tyre = spr.get_pixel((w / 2) as u32, 2);
-                let hub = spr.get_pixel((w / 2) as u32, (h / 2) as u32);
-                let rows: Vec<i32> = if ty == z.row_lo {
-                    (0..3).collect()
-                } else {
-                    (FINE - 3..FINE).collect()
-                };
-                let cx = tx * FINE + FINE / 2;
-                for dx in -WHEEL_R..=WHEEL_R {
-                    // Fine cells on both axes (see WHEEL_R);
-                    // segment heights are mockup units, so
-                    // the vertical extent halves on the way
-                    // in. Centre at fine row WHEEL_R, bottom
-                    // at the ground, top at 2·WHEEL_R rows.
-                    let half = ((WHEEL_R * WHEEL_R - dx * dx) as f64).sqrt() as i32;
-                    let col = if dx.abs() <= 3 { hub } else { tyre };
-                    for ly in &rows {
-                        put(
-                            &mut grid,
-                            cx + dx,
-                            ty * FINE + ly,
-                            (WHEEL_R - half) as f64 / 2.0,
-                            (WHEEL_R + half) as f64 / 2.0,
-                            [col[0], col[1], col[2]],
-                            "wheel",
-                        );
-                    }
+        // column, on the vehicle's outer side, plane along
+        // the vehicle length (x/z), thickness across the
+        // width (y). Every wheel variant gets it — the old
+        // exact-match `wheel` left wheel_wide/wheel_armor/...
+        // as square plan-view blocks floating at CLEAR,
+        // which is the "sideways armored wheels" Joey saw:
+        // the top-down sprite extruded as a slab. A fully
+        // damaged wheel is absent (frame/mount shows).
+        for spot in spots.iter().filter(|p| is_wheel_part(&p.base)) {
+            let Some(dmg) = damage_severity(spot) else {
+                continue;
+            };
+            let base = spot.base.as_str();
+            let Some(spr) = sprite_for(base, sprites).or_else(|| sprite_for("wheel", sprites))
+            else {
+                continue;
+            };
+            let (w, h) = (spr.width() as i32, spr.height() as i32);
+            // Tyre/hub from the variant's own sprite. The
+            // sedan wheel keeps its exact historical sampling
+            // (undamaged car byte-identical); variants take
+            // the sprite's most common dark colour as tyre
+            // (their top-centre pixel is often rim-grey).
+            let (tyre, hub) = if base == "wheel" {
+                (
+                    *spr.get_pixel((w / 2) as u32, 2),
+                    *spr.get_pixel((w / 2) as u32, (h / 2) as u32),
+                )
+            } else {
+                let hub = *spr.get_pixel((w / 2) as u32, (h / 2) as u32);
+                let tyre = dark_colour(&spr)
+                    .map(|c| image::Rgba([c[0], c[1], c[2], 255]))
+                    .unwrap_or_else(|| *spr.get_pixel((w / 2) as u32, 2));
+                (tyre, hub)
+            };
+            let r = wheel_radius(base);
+            let thick = wheel_thickness(base);
+            let rows: Vec<i32> = if ty == z.row_lo && ty != z.row_hi {
+                (0..thick).collect()
+            } else if ty == z.row_hi && ty != z.row_lo {
+                (FINE - thick..FINE).collect()
+            } else {
+                // Centreline wheel (single-row or middle
+                // mount): disc in the centre plane.
+                (FINE / 2 - thick / 2..FINE / 2 - thick / 2 + thick).collect()
+            };
+            let cx = tx * FINE + FINE / 2;
+            for dx in -r..=r {
+                // Fine cells on both axes (see WHEEL_R);
+                // segment heights are mockup units, so the
+                // vertical extent halves on the way in.
+                // Centre at fine row r, bottom at the
+                // ground, top at 2r rows.
+                let half = ((r * r - dx * dx) as f64).sqrt() as i32;
+                let col = if dx.abs() <= 3 { hub } else { tyre };
+                for ly in &rows {
+                    put(
+                        &mut grid,
+                        cx + dx,
+                        ty * FINE + ly,
+                        (r - half) as f64 / 2.0,
+                        (r + half) as f64 / 2.0,
+                        [col[0], col[1], col[2]],
+                        "wheel",
+                        dmg,
+                    );
                 }
             }
         }
@@ -600,6 +763,16 @@ fn crown_and_enclosure(
         r.dedup();
         r
     };
+    // A fully damaged roof part takes its enclosure slab
+    // with it: the cabin interior/frame shows through.
+    // Partial roof damage darkens the slab like the part.
+    let roof_dmg_at = |tx: i32, ty: i32| -> Option<f64> {
+        tiles
+            .get(&(tx, ty))
+            .and_then(|ps| ps.iter().find(|p| p.roof))
+            .map(damage_severity)
+            .unwrap_or(Some(0.0))
+    };
     for tx in &roof_xs {
         for ty in [z.row_lo, z.row_hi] {
             // No floating roof: a part-less tile gets no
@@ -607,15 +780,21 @@ fn crown_and_enclosure(
             if tiles.get(&(*tx, ty)).is_none_or(|ps| ps.is_empty()) {
                 continue;
             }
+            let Some(slab_dmg) = roof_dmg_at(*tx, ty) else {
+                continue;
+            };
             for lx in 0..FINE {
                 for ly in 0..FINE {
                     let gy = ty * FINE + ly;
-                    put(grid, tx * FINE + lx, gy, ROOF_Z.0, crown_top(gy), roof_colour, "roof");
+                    put(grid, tx * FINE + lx, gy, ROOF_Z.0, crown_top(gy), roof_colour, "roof", slab_dmg);
                 }
             }
         }
         if *tx == z.roof_x1 {
             for ty in &roof_rows {
+                let Some(slab_dmg) = roof_dmg_at(*tx, *ty) else {
+                    continue;
+                };
                 for lx in FINE - 4..FINE {
                     for ly in 0..FINE {
                         let (gx, gy) = (tx * FINE + lx, ty * FINE + ly);
@@ -623,7 +802,7 @@ fn crown_and_enclosure(
                             .get(&(gx, gy))
                             .is_some_and(|segs| segs.iter().any(|s| s.z0 == ROOF_Z.0));
                         if !has_roof {
-                            put(grid, gx, gy, ROOF_Z.0, crown_top(gy), roof_colour, "roof");
+                            put(grid, gx, gy, ROOF_Z.0, crown_top(gy), roof_colour, "roof", slab_dmg);
                         }
                     }
                 }
@@ -647,7 +826,17 @@ fn fill(grid: &Grid, colorizer: &Colorizer) -> Vec<((i32, i32), PropModel)> {
         for s in segs {
             for y in py_round(s.z0 * 2.0)..py_round(s.z1 * 2.0) {
                 if (0..LEVEL_ROWS as i32).contains(&y) {
-                    let c = colorizer.voxel_color(s.z0, s.z1, s.color, &s.part, y);
+                    let mut c = colorizer.voxel_color(s.z0, s.z1, s.color, &s.part, y);
+                    if s.dmg > 0.0 {
+                        // Partial damage: toward black-red
+                        // (the coarse stamp's broken tint,
+                        // scaled by severity).
+                        let t = [46.0, 10.0, 10.0];
+                        for i in 0..3 {
+                            c[i] = py_round(c[i] as f64 * (1.0 - 0.65 * s.dmg) + t[i] * s.dmg)
+                                .clamp(0, 255) as u8;
+                        }
+                    }
                     model.set(lx, y as u32, ly, Some(Rgba([c[0], c[1], c[2], 255])));
                 }
             }
@@ -668,6 +857,8 @@ fn fill(grid: &Grid, colorizer: &Colorizer) -> Vec<((i32, i32), PropModel)> {
 /// resolved sprites' alpha bboxes — hub = wheel bbox
 /// centre, bracket = pedals bbox centre — so the tubes
 /// plug into the art as drawn, not into tile centres.
+/// Tube top at the old 30-unit profile; scaled by
+/// thin_h/30 at the use site.
 const TUBE_TOP_Z: f64 = 25.0;
 const TUBE_HALF: f64 = 1.25;
 const TUBE_SEAT_DX: f64 = -7.0;
@@ -675,7 +866,7 @@ const TUBE_HEAD_DX: f64 = 9.0;
 
 /// A sprite's anchor in tile fine units: alpha-bbox
 /// centre as (lx, height in mockup units).
-fn sprite_anchor(spr: &RgbaImage) -> Option<(f64, f64)> {
+fn sprite_anchor(spr: &RgbaImage, height: f64) -> Option<(f64, f64)> {
     let (w, h) = (spr.width(), spr.height());
     let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0u32, 0u32);
     let mut any = false;
@@ -694,7 +885,7 @@ fn sprite_anchor(spr: &RgbaImage) -> Option<(f64, f64)> {
         return None;
     }
     let cx = (x0 + x1) as f64 / 2.0 * 32.0 / w as f64;
-    let cz = (h as f64 - 1.0 - (y0 + y1) as f64 / 2.0) * 30.0 / h as f64;
+    let cz = (h as f64 - 1.0 - (y0 + y1) as f64 / 2.0) * height / h as f64;
     Some((cx, cz))
 }
 
@@ -733,7 +924,7 @@ fn tube(grid: &mut Grid, ty: i32, a: (f64, f64), b: (f64, f64), colour: [u8; 3])
             (a.1 + (b.1 - a.1) * f, TUBE_HALF)
         };
         for ly in 15..18 {
-            put(grid, gx, ty * FINE + ly, zc - half, zc + half, colour, "pillar");
+            put(grid, gx, ty * FINE + ly, zc - half, zc + half, colour, "pillar", 0.0);
         }
     }
 }
@@ -747,15 +938,25 @@ fn frame_tubes(
     if !z.thin {
         return;
     }
+    // A fully damaged frame: no synthesized tubes either —
+    // what is below (ground) shows.
+    if tiles.values().flatten().any(|p| {
+        matches!(p.base.as_str(), "xlframe" | "frame") && damage_severity(p).is_none()
+    }) {
+        return;
+    }
     let mut hubs: Vec<(f64, f64)> = Vec::new();
     let mut bracket: Option<(f64, f64)> = None;
     let mut colour: Option<[u8; 3]> = None;
     for ((tx, _), spots) in tiles {
         for spot in spots {
+            if damage_severity(spot).is_none() {
+                continue;
+            }
             let Some((_, spr)) = resolve_part_sprite(&spot.base, sprites) else {
                 continue;
             };
-            let Some((lx, cz)) = sprite_anchor(&spr) else {
+            let Some((lx, cz)) = sprite_anchor(&spr, z.thin_h) else {
                 continue;
             };
             let gx = *tx as f64 * 32.0 + lx;
@@ -785,8 +986,9 @@ fn frame_tubes(
         (rear.1 + front.1) / 2.0,
     ));
     let colour = colour.unwrap_or([30, 30, 33]);
-    let seat_top = (bb.0 + TUBE_SEAT_DX, TUBE_TOP_Z);
-    let head = (bb.0 + TUBE_HEAD_DX, TUBE_TOP_Z);
+    let tube_top = TUBE_TOP_Z * z.thin_h / 30.0;
+    let seat_top = (bb.0 + TUBE_SEAT_DX, tube_top);
+    let head = (bb.0 + TUBE_HEAD_DX, tube_top);
     let ty = z.row_lo;
     tube(grid, ty, rear, seat_top, colour);
     tube(grid, ty, rear, bb, colour);
@@ -806,7 +1008,13 @@ pub fn compose_vehicle(
     for ((x, y, zl), spots) in &layout.tiles {
         levels.entry(*zl).or_default().insert((*x, *y), spots.clone());
     }
-    let colorizer = Colorizer::new(sprites);
+    let bases: Vec<&str> = layout
+        .tiles
+        .values()
+        .flatten()
+        .map(|p| p.base.as_str())
+        .collect();
+    let colorizer = Colorizer::for_bases(sprites, &bases);
     let mut out = Vec::new();
     for (zl, tiles) in levels {
         let (mut grid, z) = build_level(&tiles, sprites);
@@ -828,11 +1036,16 @@ pub fn compose_vehicle(
 
 /// Parts whose sprites are separate icons of one painted
 /// surface: their colours unify onto the vehicle paint.
-const PAINT_PARTS: [&str; 6] = ["door", "door_trunk", "halfboard", "trunk", "cargo_space", "windshield"];
+const PAINT_PARTS: [&str; 15] = [
+    "door", "door_trunk", "halfboard", "trunk", "cargo_space", "windshield", "board",
+    "stowboard", "xlhalfboard", "hdboard", "hddoor", "hddoor_opaque", "hddoor_trunk",
+    "hdhalfboard", "hdstowboard",
+];
 /// Parts that carry a trim row under their top.
-const PANELS: [&str; 9] = [
+const PANELS: [&str; 18] = [
     "halfboard", "door", "door_trunk", "trunk", "cargo_space", "roof", "frame", "windshield",
-    "xlframe",
+    "xlframe", "board", "stowboard", "xlhalfboard", "hdboard", "hddoor", "hddoor_opaque",
+    "hddoor_trunk", "hdhalfboard", "hdstowboard",
 ];
 
 fn lum(c: [u8; 3]) -> f64 {
@@ -900,6 +1113,17 @@ pub struct Colorizer<'a> {
 
 impl<'a> Colorizer<'a> {
     pub fn new(sprites: &'a dyn Fn(&str) -> Option<RgbaImage>) -> Self {
+        Self::for_bases(sprites, &[])
+    }
+
+    /// Like [`Colorizer::new`], but the side paint comes
+    /// from the vehicle's own door/halfboard family: an
+    /// armored vehicle (hddoor/hdhalfboard, tan art) takes
+    /// its side paint — and therefore its roof colour —
+    /// from the hd sprites, not the sedan door's grey.
+    /// That is also what keeps the hdroof's mustard sprite
+    /// colour off the composed roof.
+    pub fn for_bases(sprites: &'a dyn Fn(&str) -> Option<RgbaImage>, bases: &[&str]) -> Self {
         let mut cz = Colorizer {
             sprites,
             cache: Default::default(),
@@ -909,8 +1133,25 @@ impl<'a> Colorizer<'a> {
         };
         // Vehicle paint: median of the achromatic PAINT_PARTS
         // dominants, by luminance (prototype's selection).
+        // Paint from the vehicle's own parts when the layout
+        // is known: an armored vehicle must not take the
+        // sedan door's paint just because that sprite exists.
+        // Non-hd vehicles keep the prototype's exact paint
+        // selection (the original six parts) so undamaged
+        // composition is byte-identical; an hd vehicle takes
+        // paint only from its own hd parts.
+        let hd_vehicle = bases.iter().any(|b| b.starts_with("hd"));
+        const PAINT_CORE: [&str; 6] =
+            ["door", "door_trunk", "halfboard", "trunk", "cargo_space", "windshield"];
         let mut doms: Vec<[u8; 3]> = PAINT_PARTS
             .iter()
+            .filter(|p| {
+                if hd_vehicle {
+                    bases.contains(p)
+                } else {
+                    PAINT_CORE.contains(p)
+                }
+            })
             .filter_map(|p| cz.table_for(p))
             .map(|t| t.dominant)
             .filter(|d| d.iter().max().unwrap() - d.iter().min().unwrap() <= 12)
@@ -920,7 +1161,13 @@ impl<'a> Colorizer<'a> {
         // Side paint: mean of the door and halfboard
         // dominants; side trim: the door's most common
         // non-dominant colour.
-        if let (Some(door), Some(half)) = (cz.table_for("door"), cz.table_for("halfboard")) {
+        let hd = bases.iter().any(|b| b.starts_with("hd"));
+        let (door_id, half_id) = if hd {
+            ("hddoor", "hdhalfboard")
+        } else {
+            ("door", "halfboard")
+        };
+        if let (Some(door), Some(half)) = (cz.table_for(door_id), cz.table_for(half_id)) {
             cz.side_paint = [
                 ((door.dominant[0] as u16 + half.dominant[0] as u16) / 2) as u8,
                 ((door.dominant[1] as u16 + half.dominant[1] as u16) / 2) as u8,

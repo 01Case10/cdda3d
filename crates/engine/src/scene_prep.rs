@@ -1222,6 +1222,7 @@ pub fn vehicle_fine_scene(
                     roof: p.roof,
                     open: p.open,
                     broken: p.broken,
+                    hp_frac: p.hp_frac,
                 });
         }
         let composed = voxelizer::vehicle::compose_vehicle(&layout, &resolver);
@@ -1369,7 +1370,27 @@ pub fn vehicle_materials(
         let Some(name) = scene.vpart_names.get(&vpart) else {
             continue;
         };
-        let mat_id = [format!("vp_{name}"), name.clone()]
+        // Roof parts never take their own sprite on the
+        // coarse path: vp_roof is solid blue and vp_hdroof
+        // solid mustard (180,156,24) for every vehicle in
+        // the tileset — a convention, not paint (Joey's
+        // orange armored roof, 2026-12-08). The coarse roof
+        // wears the body panel material instead: hd board
+        // art for an hdroof, halfboard/door art for a roof.
+        let candidates: Vec<String> = match name.as_str() {
+            "hdroof" => vec![
+                "vp_hdboard_horizontal".to_string(),
+                "vp_hdhalfboard_horizontal".to_string(),
+                format!("vp_{name}"),
+            ],
+            "roof" => vec![
+                "vp_halfboard_horizontal".to_string(),
+                "vp_door".to_string(),
+                format!("vp_{name}"),
+            ],
+            _ => vec![format!("vp_{name}"), name.clone()],
+        };
+        let mat_id = candidates
             .into_iter()
             .find(|cand| table.get(cand).is_some());
         let Some(mat_id) = mat_id else {
