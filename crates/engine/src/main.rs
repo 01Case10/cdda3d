@@ -420,20 +420,33 @@ fn headless_main(args: &[String]) -> ExitCode {
     }
     match run_capture(&cap) {
         Ok(outcome) => {
-            println!(
-                "headless-capture: wrote {} ({}x{}, renderer {}, {} {}, {} distinct colors)",
-                outcome.out.display(),
-                outcome.size.0,
-                outcome.size.1,
-                cap.renderer.name(),
-                outcome.quads,
-                if cap.renderer == RendererKind::Rt {
-                    "voxels"
-                } else {
-                    "quads"
-                },
-                outcome.distinct_colors
-            );
+            // Slice 2: the RT capture prints the tree build's
+            // measured quantities — leaves / nodes / build_ms /
+            // culled chunks — so a capture proves the prune
+            // happened without opening the tree. Raster keeps
+            // the old one-line form.
+            if cap.renderer == RendererKind::Rt {
+                println!(
+                    "headless-capture: wrote {} ({}x{}, renderer rt, {} voxels, {} nodes, {:.1} ms build, {} culled chunks, {} distinct colors)",
+                    outcome.out.display(),
+                    outcome.size.0,
+                    outcome.size.1,
+                    outcome.quads,
+                    outcome.rt_nodes,
+                    outcome.rt_build_ms,
+                    outcome.rt_culled_chunks,
+                    outcome.distinct_colors
+                );
+            } else {
+                println!(
+                    "headless-capture: wrote {} ({}x{}, renderer raster, {} quads, {} distinct colors)",
+                    outcome.out.display(),
+                    outcome.size.0,
+                    outcome.size.1,
+                    outcome.quads,
+                    outcome.distinct_colors
+                );
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {

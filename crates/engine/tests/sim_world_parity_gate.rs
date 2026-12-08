@@ -343,8 +343,8 @@ fn compare_meshes(
     visible: &[i32],
     ctx: &str,
 ) -> Vec<String> {
-    let (sm, _) = mesh_world(sim_map, sim_min_z, visible);
-    let (fm, _) = mesh_world(fixture_map, fixture_min_z, visible);
+    let (sm, _) = mesh_world(sim_map, sim_min_z, visible, None);
+    let (fm, _) = mesh_world(fixture_map, fixture_min_z, visible, None);
     let mut diffs = Vec::new();
     for (i, (s, f)) in sm.meshes.iter().zip(fm.meshes.iter()).enumerate() {
         if s.quad_count() != f.quad_count() {

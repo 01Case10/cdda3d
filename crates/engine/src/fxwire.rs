@@ -271,6 +271,24 @@ pub fn sort_instances(instances: &mut [FieldInstGpu], eye: Vec3) {
     });
 }
 
+/// Slice 4 (plan D3=A): the frustum predicate for one field
+/// instance — the sphere test. `size` is the volume's full side
+/// length (the inscribed sphere's radius is `size / 2`), so
+/// testing at radius `size` is a 2x-conservative sphere: an
+/// instance is culled only when its centre is further than its
+/// whole side outside a plane. Large / screen-filling volumes
+/// (sky, weather) are exempt by construction: they are not field
+/// instances. This is a separate predicate from the billboard
+/// filter and from any game-visibility (`seen`) filter — a field
+/// can be on-screen and game-hidden, or game-visible and
+/// off-screen, and each filter removes a different set.
+pub fn field_instance_visible(
+    inst: &FieldInstGpu,
+    frustum: &crate::frustum::Frustum,
+) -> bool {
+    frustum.intersects_sphere(Vec3::from_array(inst.center), inst.size)
+}
+
 /// Converts the RT tracer's linear depth buffer (ray distance
 /// per pixel, `max_dist` on a miss) into a projected-depth
 /// texture via a depth-only fullscreen pass writing

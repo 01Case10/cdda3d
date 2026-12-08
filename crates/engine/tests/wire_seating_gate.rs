@@ -95,11 +95,11 @@ fn from_wire_seats_trees_and_props_when_given_the_table() {
     // surface for this assertion.)
     let visible: Vec<i32> = (-10..=0).collect();
     let (_m, stats_seated, _) =
-        engine::scene_prep::prepare_raster_wire(&visible, &scene, None, None, Some(&ultica_dir()))
+        engine::scene_prep::prepare_raster_wire(&visible, &scene, None, None, Some(&ultica_dir()), None)
             .expect("seated prep");
     let bare_scene = WireScene::from_wire(&defs, &snap, &palette_resolver(&defs), None);
     let (_m, stats_bare, _) =
-        engine::scene_prep::prepare_raster_wire(&visible, &bare_scene, None, None, Some(&ultica_dir()))
+        engine::scene_prep::prepare_raster_wire(&visible, &bare_scene, None, None, Some(&ultica_dir()), None)
             .expect("bare prep");
     assert!(
         stats_seated.quads > stats_bare.quads + 500,

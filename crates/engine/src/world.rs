@@ -201,15 +201,30 @@ pub fn filtered_map_with_roof_cuts(
 /// in `visible_levels` (the cutaway applied at data level, so windowed
 /// and headless paths render exactly the selected layers). Returns the
 /// combined meshes plus stats.
+///
+/// Slice 3 (plan D1=A, mesh-time culling): with `Some(frustum)` a
+/// chunk whose column AABB misses the frustum is never meshed
+/// (counted in `MeshStats::culled_chunks`); the chunk stays in
+/// the filtered map as a neighbour for face culling. `None` =
+/// no culling, old behaviour exactly. Chunk order is sorted so
+/// culled and unculled runs iterate identically.
 pub fn mesh_world(
     map: &ChunkMap,
     min_game_z: i32,
     visible_levels: &[i32],
+    frustum: Option<&crate::frustum::Frustum>,
 ) -> (PassMeshes, MeshStats) {
     let filtered = filtered_map(map, min_game_z, visible_levels);
     let mut combined = PassMeshes::default();
     let mut n_chunks = 0;
-    for coord in filtered.chunks.keys().copied().collect::<Vec<_>>() {
+    let mut n_culled = 0;
+    let mut coords: Vec<[i32; 2]> = filtered.chunks.keys().copied().collect();
+    coords.sort_unstable();
+    for coord in coords {
+        if !crate::frustum::chunk_visible(&filtered, coord, frustum) {
+            n_culled += 1;
+            continue;
+        }
         if let Some(pm) = filtered.mesh_chunk(coord, true) {
             for (dst, src) in combined.meshes.iter_mut().zip(pm.meshes.iter()) {
                 dst.append(src);
@@ -217,14 +232,17 @@ pub fn mesh_world(
             n_chunks += 1;
         }
     }
-    let stats = MeshStats::from_pass_meshes(n_chunks, &combined);
+    let stats = MeshStats::from_pass_meshes(n_chunks, n_culled, &combined);
     (combined, stats)
 }
 
 /// Convenience: the fake house meshed with the given visible levels.
-pub fn mesh_fake_house(visible_levels: &[i32]) -> (ChunkMap, PassMeshes, MeshStats) {
+pub fn mesh_fake_house(
+    visible_levels: &[i32],
+    frustum: Option<&crate::frustum::Frustum>,
+) -> (ChunkMap, PassMeshes, MeshStats) {
     let map = build_fake_house(WorldScale::default());
-    let (meshes, stats) = mesh_world(&map, HOUSE_MIN_GAME_Z, visible_levels);
+    let (meshes, stats) = mesh_world(&map, HOUSE_MIN_GAME_Z, visible_levels, frustum);
     (map, meshes, stats)
 }
 
@@ -284,7 +302,7 @@ pub fn bubble_report() -> BubbleReport {
     let non_air: usize = map.chunks.values().map(|c| c.grid.count_non_air()).sum();
     let visible: Vec<i32> = (BUBBLE_MIN_GAME_Z..BUBBLE_MIN_GAME_Z + BUBBLE_LEVELS as i32).collect();
     let start = Instant::now();
-    let (meshes, stats) = mesh_world(&map, BUBBLE_MIN_GAME_Z, &visible);
+    let (meshes, stats) = mesh_world(&map, BUBBLE_MIN_GAME_Z, &visible, None);
     let mesh_ms = start.elapsed().as_secs_f64() * 1000.0;
     BubbleReport {
         chunks: map.chunks.len(),
@@ -334,7 +352,7 @@ mod tests {
 
     #[test]
     fn fake_house_meshes_non_empty_and_levels_filter() {
-        let (_m, full, full_stats) = mesh_fake_house(&[0, 1]);
+        let (_m, full, full_stats) = mesh_fake_house(&[0, 1], None);
         assert!(full.total_quads() > 0);
         assert!(full_stats.chunks == 1);
         // Level filtering isolates the roof: level 1 alone
@@ -344,7 +362,7 @@ mod tests {
         // held only while the roof floated: a seated deck
         // culls the wall-top faces it covers, so the totals
         // need not drop. 2026-11-17.)
-        let (_m2, no_roof, _) = mesh_fake_house(&[0]);
+        let (_m2, no_roof, _) = mesh_fake_house(&[0], None);
         assert!(no_roof.total_quads() > 0);
         // The totals differ, but not by "more roof = more
         // quads": measured 57 full vs 59 without the roof
@@ -352,7 +370,7 @@ mod tests {
         // (which fragments into runs around the door and
         // windows) with a handful of greedy quads.
         assert!(no_roof.total_quads() != full.total_quads());
-        let (_m3, roof_only, _) = mesh_fake_house(&[1]);
+        let (_m3, roof_only, _) = mesh_fake_house(&[1], None);
         assert!(roof_only.total_quads() > 0);
         assert!(roof_only.total_quads() < full.total_quads());
     }
@@ -370,7 +388,7 @@ mod tests {
         assert_eq!(count_block(&map, TILE_FOLIAGE), 6 * per);
         // Roof only over the 8x7 house footprint.
         assert_eq!(count_block(&map, TILE_ROOF), 8 * 7);
-        let (meshes, stats) = mesh_world(&map, HOUSE_MIN_GAME_Z, &[0, 1]);
+        let (meshes, stats) = mesh_world(&map, HOUSE_MIN_GAME_Z, &[0, 1], None);
         assert!(meshes.total_quads() > 0 && stats.chunks == 4);
     }
 

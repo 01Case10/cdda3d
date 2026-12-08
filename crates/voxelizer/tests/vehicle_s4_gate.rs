@@ -43,17 +43,19 @@ fn bed_interior_is_floor_rims_are_walls() {
     layout.tiles.insert((2, 0, 0), vec![spot("frame")]);
     let models = compose_vehicle(&layout, &sprites);
     // Interior of the rear cargo tile stops at the bed
-    // floor (14 mockup units = engine row 28).
-    assert_eq!(top_at(&models, (0, 0), 16, 16), 27, "bed interior top");
+    // floor (variant B: 8 mockup units = engine row 16;
+    // was 14 under the z-level-scale deck).
+    assert_eq!(top_at(&models, (0, 0), 16, 16), 15, "bed interior top");
     // Its rear edge faces outside the vehicle: rim at
-    // panel height (rear-tile deck lerp starts at 21 ->
-    // engine row 42).
-    assert!(top_at(&models, (0, 0), 1, 16) >= 41, "rear rim top");
+    // panel height (variant B rear-tile deck lerp starts
+    // at 13 -> engine row 26).
+    assert!(top_at(&models, (0, 0), 1, 16) >= 25, "rear rim top");
     // The front cargo tile's rear edge faces another bed
     // tile: no rim there.
-    assert_eq!(top_at(&models, (1, 0), 1, 16), 27, "shared edge has no rim");
-    // Its front edge faces the frame tile: rim.
-    assert!(top_at(&models, (1, 0), 30, 16) >= 41, "front rim top");
+    assert_eq!(top_at(&models, (1, 0), 1, 16), 15, "shared edge has no rim");
+    // Its front edge faces the frame tile: rim at deck
+    // height (15 mockup units = engine row 30).
+    assert!(top_at(&models, (1, 0), 30, 16) >= 29, "front rim top");
 }
 
 #[test]

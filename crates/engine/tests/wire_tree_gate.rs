@@ -203,11 +203,11 @@ fn textured_wire_mesh_gains_the_tree_geometry() {
     let (defs, snap, wire) = street_block_wire();
     let visible: Vec<i32> = (-10..=0).collect();
     let (_m, stats_plain, _) =
-        prepare_raster_wire(&visible, &wire, None, None, Some(&ultica_dir()))
+        prepare_raster_wire(&visible, &wire, None, None, Some(&ultica_dir()), None)
             .expect("plain prep");
     let wire = with_trees(&defs, &snap, wire);
     let (_m, stats_trees, _) =
-        prepare_raster_wire(&visible, &wire, None, None, Some(&ultica_dir()))
+        prepare_raster_wire(&visible, &wire, None, None, Some(&ultica_dir()), None)
             .expect("tree prep");
     assert!(
         stats_trees.quads > stats_plain.quads + 500,

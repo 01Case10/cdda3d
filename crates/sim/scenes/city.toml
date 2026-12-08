@@ -4399,6 +4399,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 100
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 100
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 100
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 100
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 100
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 100
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 101
 name = "car"
@@ -4500,6 +4542,48 @@ flags = 0
 vehicle = 101
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 101
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 101
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 101
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 101
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 101
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 101
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -4607,6 +4691,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 102
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 102
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 102
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 102
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 102
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 102
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 103
 name = "car"
@@ -4708,6 +4834,48 @@ flags = 0
 vehicle = 103
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 103
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 103
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 103
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 103
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 103
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 103
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -4815,6 +4983,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 104
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 104
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 104
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 104
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 104
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 104
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 105
 name = "car"
@@ -4916,6 +5126,48 @@ flags = 0
 vehicle = 105
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 105
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 105
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 105
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 105
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 105
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 105
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -5023,6 +5275,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 106
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 106
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 106
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 106
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 106
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 106
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 107
 name = "car"
@@ -5124,6 +5418,48 @@ flags = 0
 vehicle = 107
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 107
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 107
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 107
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 107
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 107
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 107
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -5231,6 +5567,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 108
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 108
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 108
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 108
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 108
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 108
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 109
 name = "car"
@@ -5332,6 +5710,48 @@ flags = 0
 vehicle = 109
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 109
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 109
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 109
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 109
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 109
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 109
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -5439,6 +5859,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 110
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 110
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 110
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 110
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 110
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 110
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 111
 name = "car"
@@ -5540,6 +6002,48 @@ flags = 0
 vehicle = 111
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 111
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 111
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 111
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 111
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 111
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 111
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -5647,6 +6151,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 112
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 112
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 112
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 112
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 112
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 112
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 113
 name = "car"
@@ -5748,6 +6294,48 @@ flags = 0
 vehicle = 113
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 113
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 113
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 113
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 113
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 113
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 113
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -5855,6 +6443,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 114
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 114
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 114
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 114
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 114
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 114
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 115
 name = "car"
@@ -5956,6 +6586,48 @@ flags = 0
 vehicle = 115
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 115
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 115
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 115
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 115
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 115
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 115
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -6063,6 +6735,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 116
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 116
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 116
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 116
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 116
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 116
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 117
 name = "car"
@@ -6164,6 +6878,48 @@ flags = 0
 vehicle = 117
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 117
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 117
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 117
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 117
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 117
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 117
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -6271,6 +7027,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 118
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 118
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 118
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 118
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 118
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 118
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 119
 name = "car"
@@ -6372,6 +7170,48 @@ flags = 0
 vehicle = 119
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 119
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 119
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 119
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 119
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 119
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 119
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -6479,6 +7319,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 120
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 120
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 120
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 120
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 120
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 120
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 121
 name = "car"
@@ -6580,6 +7462,48 @@ flags = 0
 vehicle = 121
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 121
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 121
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 121
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 121
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 121
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 121
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -6687,6 +7611,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 122
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 122
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 122
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 122
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 122
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 122
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 123
 name = "car"
@@ -6788,6 +7754,48 @@ flags = 0
 vehicle = 123
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 123
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 123
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 123
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 123
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 123
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 123
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -6895,6 +7903,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 124
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 124
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 124
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 124
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 124
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 124
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 125
 name = "car"
@@ -6996,6 +8046,48 @@ flags = 0
 vehicle = 125
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 125
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 125
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 125
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 125
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 125
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 125
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -7103,6 +8195,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 126
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 126
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 126
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 126
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 126
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 126
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 127
 name = "car"
@@ -7204,6 +8338,48 @@ flags = 0
 vehicle = 127
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 127
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 127
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 127
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 127
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 127
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 127
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -7311,6 +8487,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 128
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 128
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 128
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 128
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 128
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 128
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 129
 name = "car"
@@ -7412,6 +8630,48 @@ flags = 0
 vehicle = 129
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 129
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 129
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 129
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 129
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 129
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 129
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -7519,6 +8779,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 130
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 130
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 130
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 130
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 130
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 130
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 131
 name = "car"
@@ -7620,6 +8922,48 @@ flags = 0
 vehicle = 131
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 131
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 131
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 131
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 131
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 131
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 131
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -7727,6 +9071,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 132
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 132
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 132
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 132
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 132
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 132
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 133
 name = "car"
@@ -7828,6 +9214,48 @@ flags = 0
 vehicle = 133
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 133
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 133
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 133
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 133
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 133
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 133
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -7935,6 +9363,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 134
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 134
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 134
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 134
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 134
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 134
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 135
 name = "car"
@@ -8036,6 +9506,48 @@ flags = 0
 vehicle = 135
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 135
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 135
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 135
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 135
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 135
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 135
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -8143,6 +9655,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 136
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 136
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 136
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 136
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 136
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 136
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 137
 name = "car"
@@ -8244,6 +9798,48 @@ flags = 0
 vehicle = 137
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 137
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 137
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 137
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 137
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 137
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 137
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -8351,6 +9947,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 138
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 138
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 138
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 138
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 138
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 138
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 139
 name = "car"
@@ -8452,6 +10090,48 @@ flags = 0
 vehicle = 139
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 139
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 139
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 139
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 139
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 139
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 139
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -8559,6 +10239,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 140
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 140
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 140
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 140
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 140
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 140
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 141
 name = "car"
@@ -8660,6 +10382,48 @@ flags = 0
 vehicle = 141
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 141
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 141
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 141
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 141
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 141
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 141
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -8767,6 +10531,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 142
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 142
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 142
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 142
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 142
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 142
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 143
 name = "car"
@@ -8868,6 +10674,48 @@ flags = 0
 vehicle = 143
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 143
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 143
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 143
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 143
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 143
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 143
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -8975,6 +10823,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 144
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 144
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 144
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 144
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 144
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 144
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 145
 name = "car"
@@ -9076,6 +10966,48 @@ flags = 0
 vehicle = 145
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 145
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 145
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 145
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 145
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 145
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 145
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -9183,6 +11115,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 146
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 146
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 146
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 146
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 146
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 146
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 147
 name = "car"
@@ -9284,6 +11258,48 @@ flags = 0
 vehicle = 147
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 147
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 147
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 147
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 147
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 147
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 147
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -9391,6 +11407,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 148
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 148
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 148
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 148
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 148
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 148
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 149
 name = "car"
@@ -9492,6 +11550,48 @@ flags = 0
 vehicle = 149
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 149
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 149
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 149
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 149
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 149
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 149
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -9599,6 +11699,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 150
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 150
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 150
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 150
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 150
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 150
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 151
 name = "car"
@@ -9700,6 +11842,48 @@ flags = 0
 vehicle = 151
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 151
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 151
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 151
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 151
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 151
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 151
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -9807,6 +11991,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 152
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 152
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 152
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 152
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 152
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 152
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 153
 name = "car"
@@ -9908,6 +12134,48 @@ flags = 0
 vehicle = 153
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 153
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 153
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 153
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 153
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 153
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 153
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -10015,6 +12283,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 154
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 154
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 154
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 154
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 154
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 154
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 155
 name = "car"
@@ -10116,6 +12426,48 @@ flags = 0
 vehicle = 155
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 155
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 155
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 155
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 155
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 155
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 155
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -10223,6 +12575,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 156
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 156
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 156
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 156
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 156
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 156
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 157
 name = "car"
@@ -10324,6 +12718,48 @@ flags = 0
 vehicle = 157
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 157
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 157
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 157
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 157
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 157
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 157
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -10431,6 +12867,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 158
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 158
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 158
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 158
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 158
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 158
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 159
 name = "car"
@@ -10532,6 +13010,48 @@ flags = 0
 vehicle = 159
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 159
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 159
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 159
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 159
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 159
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 159
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -10639,6 +13159,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 160
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 160
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 160
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 160
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 160
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 160
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 161
 name = "car"
@@ -10740,6 +13302,48 @@ flags = 0
 vehicle = 161
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 161
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 161
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 161
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 161
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 161
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 161
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -10847,6 +13451,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 162
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 162
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 162
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 162
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 162
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 162
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 163
 name = "car"
@@ -10948,6 +13594,48 @@ flags = 0
 vehicle = 163
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 163
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 163
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 163
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 163
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 163
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 163
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -11055,6 +13743,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 164
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 164
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 164
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 164
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 164
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 164
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 165
 name = "car"
@@ -11156,6 +13886,48 @@ flags = 0
 vehicle = 165
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 165
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 165
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 165
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 165
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 165
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 165
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -11263,6 +14035,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 166
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 166
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 166
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 166
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 166
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 166
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 167
 name = "car"
@@ -11364,6 +14178,48 @@ flags = 0
 vehicle = 167
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 167
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 167
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 167
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 167
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 167
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 167
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 
@@ -11471,6 +14327,48 @@ mount = [-1, 0, 0]
 hp_frac = 255
 flags = 0
 
+[[vpart]]
+vehicle = 168
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 168
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 168
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 168
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 168
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 168
+type = "halfboard"
+mount = [-1, 1, 0]
+hp_frac = 255
+flags = 0
+
 [[vehicle]]
 id = 169
 name = "car"
@@ -11572,6 +14470,48 @@ flags = 0
 vehicle = 169
 type = "trunk"
 mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 169
+type = "door"
+mount = [0, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 169
+type = "door"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 169
+type = "halfboard"
+mount = [1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 169
+type = "halfboard"
+mount = [1, 1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 169
+type = "halfboard"
+mount = [-1, -1, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 169
+type = "halfboard"
+mount = [-1, 1, 0]
 hp_frac = 255
 flags = 0
 

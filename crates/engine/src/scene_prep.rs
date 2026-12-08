@@ -18,6 +18,7 @@ use mesher::grid::VoxelSampler;
 use mesher::mesh::PassMeshes;
 use treebuild::render::TextureSpec;
 
+use crate::frustum::{chunk_visible, Frustum};
 use crate::overlay::MeshStats;
 use crate::snapshot_world::FurniturePlacement;
 use crate::{materials, textures, world};
@@ -389,10 +390,28 @@ fn stamp_blend_tops(
 /// Mesh an already-filtered map (the combine loop of
 /// `world::mesh_world`, minus its filtering step — the textured
 /// path filters and stamps before meshing).
-fn mesh_filtered(map: &mesher::chunk::ChunkMap) -> (PassMeshes, MeshStats) {
+///
+/// Slice 3 (plan D1=A, mesh-time culling): with `Some(frustum)`
+/// a chunk whose column AABB misses the frustum is never meshed
+/// (counted in `MeshStats::culled_chunks`); the chunk stays in
+/// the map as a neighbour for face culling. `None` = no culling,
+/// old behaviour exactly. Chunk order is sorted (the coarse
+/// funnel iterated a HashMap unsorted before this slice — slice
+/// 0's audit — so culled and unculled runs iterate identically).
+fn mesh_filtered(
+    map: &mesher::chunk::ChunkMap,
+    frustum: Option<&Frustum>,
+) -> (PassMeshes, MeshStats) {
     let mut combined = PassMeshes::default();
     let mut n_chunks = 0;
-    for coord in map.chunks.keys().copied().collect::<Vec<_>>() {
+    let mut n_culled = 0;
+    let mut coords: Vec<[i32; 2]> = map.chunks.keys().copied().collect();
+    coords.sort_unstable();
+    for coord in coords {
+        if !chunk_visible(map, coord, frustum) {
+            n_culled += 1;
+            continue;
+        }
         if let Some(pm) = map.mesh_chunk(coord, true) {
             for (dst, src) in combined.meshes.iter_mut().zip(pm.meshes.iter()) {
                 dst.append(src);
@@ -400,7 +419,7 @@ fn mesh_filtered(map: &mesher::chunk::ChunkMap) -> (PassMeshes, MeshStats) {
             n_chunks += 1;
         }
     }
-    let stats = MeshStats::from_pass_meshes(n_chunks, &combined);
+    let stats = MeshStats::from_pass_meshes(n_chunks, n_culled, &combined);
     (combined, stats)
 }
 
@@ -411,12 +430,21 @@ fn mesh_filtered(map: &mesher::chunk::ChunkMap) -> (PassMeshes, MeshStats) {
 /// the existing greedy `mesh_chunk`. Chunk order is sorted
 /// for determinism. With no chunk flagged (nothing stamped),
 /// this produces exactly the meshes [`mesh_filtered`] would.
-fn mesh_filtered_fine(map: &mesher::chunk::ChunkMap, layer: &FineLayer) -> (PassMeshes, MeshStats) {
+fn mesh_filtered_fine(
+    map: &mesher::chunk::ChunkMap,
+    layer: &FineLayer,
+    frustum: Option<&Frustum>,
+) -> (PassMeshes, MeshStats) {
     let mut combined = PassMeshes::default();
     let mut n_chunks = 0;
+    let mut n_culled = 0;
     let mut coords: Vec<[i32; 2]> = map.chunks.keys().copied().collect();
     coords.sort_unstable();
     for coord in coords {
+        if !chunk_visible(map, coord, frustum) {
+            n_culled += 1;
+            continue;
+        }
         let chunk = &map.chunks[&coord];
         let pm = if chunk.has_fine {
             // Slope normals ON for the fine path
@@ -434,7 +462,7 @@ fn mesh_filtered_fine(map: &mesher::chunk::ChunkMap, layer: &FineLayer) -> (Pass
             n_chunks += 1;
         }
     }
-    let stats = MeshStats::from_pass_meshes(n_chunks, &combined);
+    let stats = MeshStats::from_pass_meshes(n_chunks, n_culled, &combined);
     (combined, stats)
 }
 
@@ -1009,6 +1037,19 @@ pub fn stamp_vehicles_except(
     scene: &crate::frame::VehicleScene,
     except: &std::collections::HashSet<[i32; 3]>,
 ) -> (usize, usize) {
+    stamp_vehicles_except_mapped(map, scene, except, None)
+}
+
+/// [`stamp_vehicles_except`] with per-vpart material ids
+/// for the tiles that stay coarse (a vehicle that did not
+/// compose fine keeps its textured stamp; covered tiles
+/// render only as the fine model).
+pub fn stamp_vehicles_except_mapped(
+    map: &mut mesher::chunk::ChunkMap,
+    scene: &crate::frame::VehicleScene,
+    except: &std::collections::HashSet<[i32; 3]>,
+    mats: Option<&VehicleMaterials>,
+) -> (usize, usize) {
     let except_bt: std::collections::BTreeSet<[i32; 3]> = except.iter().copied().collect();
     let mut tiles = 0usize;
     for model in &scene.models {
@@ -1016,7 +1057,7 @@ pub fn stamp_vehicles_except(
             map,
             model,
             world::HOUSE_MIN_GAME_Z,
-            &|_| vehicles::VEHICLE_BLOCK_ID,
+            &|p| mats.map_or(vehicles::VEHICLE_BLOCK_ID, |m| m.block_for(p)),
             &except_bt,
         );
         tiles += occupied.len();
@@ -1356,8 +1397,9 @@ pub fn vehicle_materials(
 pub fn prepare_raster_house(
     visible_levels: &[i32],
     textures_dir: Option<&Path>,
+    frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
-    prepare_raster_house_v(visible_levels, textures_dir, None)
+    prepare_raster_house_v(visible_levels, textures_dir, None, frustum)
 }
 
 /// [`prepare_raster_house`] with a vehicle scene stamped into
@@ -1366,8 +1408,9 @@ pub fn prepare_raster_house_v(
     visible_levels: &[i32],
     textures_dir: Option<&Path>,
     vehicles: Option<&crate::frame::VehicleScene>,
+    frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
-    prepare_raster_v(visible_levels, textures_dir, vehicles, false)
+    prepare_raster_v(visible_levels, textures_dir, vehicles, false, frustum)
 }
 
 /// The sample scene's form of [`prepare_raster_house_v`]
@@ -1376,8 +1419,9 @@ pub fn prepare_raster_sample_v(
     visible_levels: &[i32],
     textures_dir: Option<&Path>,
     vehicles: Option<&crate::frame::VehicleScene>,
+    frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
-    prepare_raster_v(visible_levels, textures_dir, vehicles, true)
+    prepare_raster_v(visible_levels, textures_dir, vehicles, true, frustum)
 }
 
 /// [`prepare_raster_house_v`] with a Phase 9 prop scene
@@ -1389,10 +1433,11 @@ pub fn prepare_raster_house_vp(
     textures_dir: Option<&Path>,
     vehicles: Option<&crate::frame::VehicleScene>,
     props: Option<&crate::frame::PropScene>,
+    frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     match props {
-        Some(p) => prepare_raster_fine_v(visible_levels, textures_dir, vehicles, p, false),
-        None => prepare_raster_v(visible_levels, textures_dir, vehicles, false),
+        Some(p) => prepare_raster_fine_v(visible_levels, textures_dir, vehicles, p, false, frustum),
+        None => prepare_raster_v(visible_levels, textures_dir, vehicles, false, frustum),
     }
 }
 
@@ -1402,10 +1447,11 @@ pub fn prepare_raster_sample_vp(
     textures_dir: Option<&Path>,
     vehicles: Option<&crate::frame::VehicleScene>,
     props: Option<&crate::frame::PropScene>,
+    frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     match props {
-        Some(p) => prepare_raster_fine_v(visible_levels, textures_dir, vehicles, p, true),
-        None => prepare_raster_v(visible_levels, textures_dir, vehicles, true),
+        Some(p) => prepare_raster_fine_v(visible_levels, textures_dir, vehicles, p, true, frustum),
+        None => prepare_raster_v(visible_levels, textures_dir, vehicles, true, frustum),
     }
 }
 
@@ -1421,6 +1467,7 @@ fn prepare_raster_fine_v(
     vehicles: Option<&crate::frame::VehicleScene>,
     props: &crate::frame::PropScene,
     sample: bool,
+    frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     let scale = mesher::scale::WorldScale::default();
     let build_map = |scale: mesher::scale::WorldScale| {
@@ -1496,7 +1543,7 @@ fn prepare_raster_fine_v(
         stamp_vehicles_except(&mut filtered, v, &covered);
     }
     let layer = stamp_props_into(&mut filtered, &props.placements, props, &prep, scale)?;
-    let (meshes, stats) = mesh_filtered_fine(&filtered, &layer);
+    let (meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
     Ok((meshes, stats, spec_opt))
 }
 
@@ -1505,6 +1552,7 @@ fn prepare_raster_v(
     textures_dir: Option<&Path>,
     vehicles: Option<&crate::frame::VehicleScene>,
     sample: bool,
+    frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     let build_map = |scale: mesher::scale::WorldScale| {
         if sample {
@@ -1528,7 +1576,7 @@ fn prepare_raster_v(
             stamp_tex_layers(&mut filtered, &spec);
             stamp_shore_tops(&mut filtered, &spec, &shore_assignments);
             stamp_blend_tops(&mut filtered, &spec, &blend_assignments);
-            let (meshes, stats) = mesh_filtered(&filtered);
+            let (meshes, stats) = mesh_filtered(&filtered, frustum);
             Ok((meshes, stats, Some(spec)))
         }
         None => match vehicles {
@@ -1537,17 +1585,17 @@ fn prepare_raster_v(
                 let mut filtered =
                     world::filtered_map(&map, world::HOUSE_MIN_GAME_Z, visible_levels);
                 stamp_vehicles(&mut filtered, v);
-                let (meshes, stats) = mesh_filtered(&filtered);
+                let (meshes, stats) = mesh_filtered(&filtered, frustum);
                 Ok((meshes, stats, None))
             }
             None if sample => {
                 let map = build_map(mesher::scale::WorldScale::default());
                 let (meshes, stats) =
-                    world::mesh_world(&map, world::HOUSE_MIN_GAME_Z, visible_levels);
+                    world::mesh_world(&map, world::HOUSE_MIN_GAME_Z, visible_levels, frustum);
                 Ok((meshes, stats, None))
             }
             None => {
-                let (_map, meshes, stats) = world::mesh_fake_house(visible_levels);
+                let (_map, meshes, stats) = world::mesh_fake_house(visible_levels, frustum);
                 Ok((meshes, stats, None))
             }
         },
@@ -1576,8 +1624,9 @@ pub fn prepare_raster_house_lit(
     visible_levels: &[i32],
     textures_dir: Option<&Path>,
     lit: &crate::frame::LightingScene,
+    frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
-    prepare_raster_house_lit_v(visible_levels, textures_dir, lit, None)
+    prepare_raster_house_lit_v(visible_levels, textures_dir, lit, None, frustum)
 }
 
 /// [`prepare_raster_house_lit`] with a vehicle scene stamped
@@ -1590,8 +1639,9 @@ pub fn prepare_raster_house_lit_v(
     textures_dir: Option<&Path>,
     lit: &crate::frame::LightingScene,
     vehicles: Option<&crate::frame::VehicleScene>,
+    frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
-    prepare_raster_lit_v(visible_levels, textures_dir, lit, vehicles, false)
+    prepare_raster_lit_v(visible_levels, textures_dir, lit, vehicles, false, frustum)
 }
 
 /// The sample scene's form of [`prepare_raster_house_lit_v`].
@@ -1600,8 +1650,9 @@ pub fn prepare_raster_sample_lit_v(
     textures_dir: Option<&Path>,
     lit: &crate::frame::LightingScene,
     vehicles: Option<&crate::frame::VehicleScene>,
+    frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
-    prepare_raster_lit_v(visible_levels, textures_dir, lit, vehicles, true)
+    prepare_raster_lit_v(visible_levels, textures_dir, lit, vehicles, true, frustum)
 }
 
 /// [`prepare_raster_house_lit_v`] with a Phase 9 prop scene
@@ -1612,10 +1663,11 @@ pub fn prepare_raster_house_lit_vp(
     lit: &crate::frame::LightingScene,
     vehicles: Option<&crate::frame::VehicleScene>,
     props: Option<&crate::frame::PropScene>,
+    frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     match props {
-        Some(p) => prepare_raster_lit_fine_v(visible_levels, textures_dir, lit, vehicles, p, false),
-        None => prepare_raster_lit_v(visible_levels, textures_dir, lit, vehicles, false),
+        Some(p) => prepare_raster_lit_fine_v(visible_levels, textures_dir, lit, vehicles, p, false, frustum),
+        None => prepare_raster_lit_v(visible_levels, textures_dir, lit, vehicles, false, frustum),
     }
 }
 
@@ -1680,6 +1732,7 @@ pub fn prepare_raster_wire(
     lit: Option<&crate::frame::LightingScene>,
     vehicles: Option<&crate::frame::VehicleScene>,
     textures_dir: Option<&Path>,
+    frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     let scale = mesher::scale::WorldScale::default();
     // The wire scene's filtered map carries the conditional
@@ -1743,7 +1796,7 @@ pub fn prepare_raster_wire(
             }
         }
         let Some(lit) = lit else {
-            let (meshes, stats) = mesh_filtered(&filtered);
+            let (meshes, stats) = mesh_filtered(&filtered, frustum);
             return Ok((meshes, stats, spec_opt));
         };
         apply_visibility_mask(&mut filtered, lit);
@@ -1755,11 +1808,11 @@ pub fn prepare_raster_wire(
                 lit.env,
                 lit.min_game_z,
             );
-            let (mut meshes, stats) = mesh_filtered(&baked);
+            let (mut meshes, stats) = mesh_filtered(&baked, frustum);
             refine_sky_factor_alpha(&mut meshes, lit, scale);
             return Ok((meshes, stats, spec_opt));
         }
-        let (mut meshes, stats) = mesh_filtered(&filtered);
+        let (mut meshes, stats) = mesh_filtered(&filtered, frustum);
         lighting::bake_pass_meshes(&mut meshes, &lit.grid, lit.env, scale, lit.min_game_z);
         refine_sky_factor_alpha(&mut meshes, lit, scale);
         return Ok((meshes, stats, spec_opt));
@@ -1795,6 +1848,28 @@ pub fn prepare_raster_wire(
             &extended_props
         }
         None => wire.props.as_ref().unwrap_or(&empty_props),
+    };
+    // Stage-G on the wire (variant B, 2026-12-08): a
+    // textured wire world seats fine vehicle models like
+    // the fixture paths; covered tiles' coarse stamps are
+    // suppressed below. Before this the wire paths only
+    // coarse-stamped vehicles (blue vp_roof slab), so city
+    // cars never showed the composer at all.
+    let veh_fine = match (vehicles, tex_ids) {
+        (Some(v), Some((dir, _))) => vehicle_fine_scene(v, dir)?,
+        _ => None,
+    };
+    let combined;
+    let props = match &veh_fine {
+        Some((vscene, _)) => {
+            combined = merge_prop_scenes(props, vscene);
+            &combined
+        }
+        None => props,
+    };
+    let covered: std::collections::HashSet<[i32; 3]> = match &veh_fine {
+        Some((_, c)) => c.clone(),
+        None => Default::default(),
     };
     let color_scene = wire_color_scene(Some(props), wire.trees.as_ref());
     // Lane V: with textures seated, the vehicle scene's
@@ -1833,7 +1908,7 @@ pub fn prepare_raster_wire(
         // BEFORE the texture pass, so their blocks pick up
         // the vpart sprite layers from the spec.
         if let Some(v) = vehicles {
-            stamp_vehicles_mapped(&mut filtered, v, Some(&veh_mats));
+            stamp_vehicles_except_mapped(&mut filtered, v, &covered, Some(&veh_mats));
         }
         if let Some(spec) = &spec_opt {
             stamp_tex_layers(&mut filtered, spec);
@@ -1849,7 +1924,7 @@ pub fn prepare_raster_wire(
         if let Some(trees) = &wire.trees {
             stamp_wire_trees_into(&mut filtered, &mut layer, wire, trees, &prep, scale)?;
         }
-        let (meshes, stats) = mesh_filtered_fine(&filtered, &layer);
+        let (meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
         return Ok((meshes, stats, spec_opt));
     };
     // Lit with props: the fixture lit-fine order — mask first,
@@ -1870,7 +1945,7 @@ pub fn prepare_raster_wire(
     if let Some(trees) = &wire.trees {
         stamp_wire_trees_into(&mut filtered, &mut layer, wire, trees, &prep, scale)?;
     }
-    let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer);
+    let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
     lighting::bake_pass_meshes(&mut meshes, &lit.grid, lit.env, scale, lit.min_game_z);
     refine_sky_factor_alpha(&mut meshes, lit, scale);
     Ok((meshes, stats, spec_opt))
@@ -1883,10 +1958,11 @@ pub fn prepare_raster_sample_lit_vp(
     lit: &crate::frame::LightingScene,
     vehicles: Option<&crate::frame::VehicleScene>,
     props: Option<&crate::frame::PropScene>,
+    frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     match props {
-        Some(p) => prepare_raster_lit_fine_v(visible_levels, textures_dir, lit, vehicles, p, true),
-        None => prepare_raster_lit_v(visible_levels, textures_dir, lit, vehicles, true),
+        Some(p) => prepare_raster_lit_fine_v(visible_levels, textures_dir, lit, vehicles, p, true, frustum),
+        None => prepare_raster_lit_v(visible_levels, textures_dir, lit, vehicles, true, frustum),
     }
 }
 
@@ -1913,6 +1989,7 @@ fn prepare_raster_lit_fine_v(
     vehicles: Option<&crate::frame::VehicleScene>,
     props: &crate::frame::PropScene,
     sample: bool,
+    frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     let scale = mesher::scale::WorldScale::default();
     let build_map = |scale: mesher::scale::WorldScale| {
@@ -2000,7 +2077,7 @@ fn prepare_raster_lit_fine_v(
         })
         .collect();
     let layer = stamp_props_into(&mut filtered, &kept, props, &prep, scale)?;
-    let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer);
+    let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
     // PerVertex route for every bake mode with props (see the
     // deviation note above): bake the combined meshes.
     lighting::bake_pass_meshes(
@@ -2020,6 +2097,7 @@ fn prepare_raster_lit_v(
     lit: &crate::frame::LightingScene,
     vehicles: Option<&crate::frame::VehicleScene>,
     sample: bool,
+    frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     let scale = mesher::scale::WorldScale::default();
     let build_map = |scale: mesher::scale::WorldScale| {
@@ -2073,11 +2151,11 @@ fn prepare_raster_lit_v(
             lit.env,
             world::HOUSE_MIN_GAME_Z,
         );
-        let (mut meshes, stats) = mesh_filtered(&baked);
+        let (mut meshes, stats) = mesh_filtered(&baked, frustum);
         refine_sky_factor_alpha(&mut meshes, lit, scale);
         return Ok((meshes, stats, spec));
     }
-    let (mut meshes, stats) = mesh_filtered(&filtered);
+    let (mut meshes, stats) = mesh_filtered(&filtered, frustum);
     lighting::bake_pass_meshes(
         &mut meshes,
         &lit.grid,

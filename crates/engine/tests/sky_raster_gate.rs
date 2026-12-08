@@ -128,7 +128,7 @@ fn spike_lit_prep_writes_sky_factor_alpha() {
     // PerVertex (default fake-house bake mode).
     let lit = LightingScene::fake_house(12.0, WeatherKind::Clear);
     let (meshes, _stats, _spec) =
-        engine::scene_prep::prepare_raster_house_lit_v(&visible, None, &lit, None)
+        engine::scene_prep::prepare_raster_house_lit_v(&visible, None, &lit, None, None)
             .expect("lit prep");
     let opaque = &meshes.meshes[mesher::block::Pass::Opaque.index()];
     let zeros = opaque.colors.iter().filter(|c| c[3] == 0.0).count();
@@ -147,7 +147,7 @@ fn spike_lit_prep_writes_sky_factor_alpha() {
     let mut lit_pb = LightingScene::fake_house(12.0, WeatherKind::Clear);
     lit_pb.bake_mode = frame::BakeMode::PerBlock;
     let (meshes, _s, _sp) =
-        engine::scene_prep::prepare_raster_house_lit_v(&visible, None, &lit_pb, None)
+        engine::scene_prep::prepare_raster_house_lit_v(&visible, None, &lit_pb, None, None)
             .expect("lit prep per-block");
     let opaque = &meshes.meshes[mesher::block::Pass::Opaque.index()];
     let zeros = opaque.colors.iter().filter(|c| c[3] == 0.0).count();
@@ -165,7 +165,7 @@ fn spike_lit_prep_writes_sky_factor_alpha() {
     let mut lit_none = LightingScene::fake_house(12.0, WeatherKind::Clear);
     lit_none.sky_exposure = None;
     let (meshes, _s, _sp) =
-        engine::scene_prep::prepare_raster_house_lit_v(&visible, None, &lit_none, None)
+        engine::scene_prep::prepare_raster_house_lit_v(&visible, None, &lit_none, None, None)
             .expect("lit prep no-exposure");
     let opaque = &meshes.meshes[mesher::block::Pass::Opaque.index()];
     assert!(
