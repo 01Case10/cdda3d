@@ -442,10 +442,10 @@ wall/door takes its band with it (frame-through damage
 unchanged). The turret remains the unnamed-def blocker
 (whole vehicle coarse on the wire) — no turret model was
 invented; the armored class applies to the hull. No rotor
-sprite exists (`small_civilian_rotors` has no tileset entry),
-so the heli cabin composes at class height and the rotor
-stays absent rather than invented; tail columns keep their
-roof part at deck height.
+sprite exists (`small_civilian_rotors` has no tileset entry);
+the heli cabin composes at class height and tail columns
+keep their roof part at deck height. (The rotor itself
+landed later as a synthesized asset — §16.)
 
 Assignment rule (mockup README tree, refined by validation
 over all 253 concrete prototypes): rotor → heli; width 1
@@ -518,3 +518,69 @@ sprite 2/2, texture 4/4, wire_vehicle 9/9. Visual sign-off
 is Joey's; composer renders in
 ~/workspace/your_files/vehicle-height-classes-built-2026-12-08/
 (labelled, not engine captures).
+
+## 16. Helicopter rotor assets (2026-12-08, Joey: "create assets for the helicopter")
+
+Inventory first: 16 of the 253 prototypes are heli class
+(2seater2 ×2 + wreck, SmallFlier1–3, Medevac1–2, Apache
+×3, Osprey ×2, Blackhawk ×3; the rotorless Osprey wreck
+lands in Bus). Rotor parts in the fork data:
+`small_civilian_rotors` (8 prototypes), `heavy_duty_military_rotor`
+(Apache ×3), `heavy_duty_military_blackhawk_rotors` (×3),
+`heavy_duty_military_osprey_rotors` (Osprey 2a twin, 2b
+single). None has an Ultica sprite (no `vp_*rotor*` entry
+exists), and no tail-rotor or skid part exists in any heli
+prototype's part list — so the main rotor is synthesized
+(like the bicycle frame tubes, Joey-approved invention,
+never presented as tileset art) and no tail rotor or skids
+are invented.
+
+The composer (`rotor_assets` in vehicle.rs) builds mast +
+swashplate + hub + four blades over an engine-deck fairing
+(doghouse; Osprey: wingtip nacelle). Diameters are the
+fork's own `rotor_diameter` metres (vehicleparts/rotor.json):
+small civilian 8, Apache 15, Blackhawk 16, Osprey 11; the
+fork descriptions say four blades, composed static in an X
+(45° to the axes, so iso/side/front/top all read; no
+animation). Assistant-chosen, marked: blade plane height
+(small civilian blade top 2.81 m, hub cap 2.88 m over the
+2.50 m cabin; military/Osprey blade top 3.19 m, hub cap
+3.25 m — crossing the 3.0 m z-level, so rows past 96 split
+into the overflow model like the bus), chord 3.5% of
+diameter at the root tapering to 55% at the tip,
+hub/mast/fairing proportions, and the centreline snap (a
+single rotor within a tile of the fuselage centreline sits
+on it — the 2seater2 mount is half a tile off centre;
+twin/wingtip mounts stay at their mounts). Colours sampled
+2026-12-08 from related real art in the Ultica pack: blade
+71/196/135 grey (main/tip/leading edge) from
+`vp_blade_horizontal`, mast/hub 59/41 grey from
+`vp_frame_cross`; the fairing takes the vehicle paint.
+Damage follows the part: broken rotor emits nothing
+(roof/frame shows through), partial darkens. No rotor part,
+no rotor — sedan composition byte-identical.
+
+Placement: blades overhang tiles with no mount, and
+`vehicle_fine_scene` used to drop composed models with no
+mount at their tile (only the bus overflow was placed), so
+the blades would have truncated to the footprint in-game.
+Overhang models now place by the vehicle transform
+(reference mount + quarter-turn rotation of the tile
+delta, the same rotation the model itself gets; diagonal
+facings take the same least-wrong turn as before). Only
+exact mounts count as covered, so an overhang never
+suppresses a coarse stamp. This also places the one-cell
+wheel-disc tip that overhangs a front tile.
+
+Gates: vehicle_heli_rotor_gate (voxelizer, 5 tests —
+2seater2 real layout: blades above cabin row 79, tip
+radius ~128 fine cells = 8 m, X quadrants; broken absent /
+partial darkened; military 15 m + overflow level; Osprey
+twin at mounts; sedan hash pinned pre-change) failing-first
+(0/5, top row 79, no blades), vehicle_heli_rotor_gate
+(engine, overhang placement at 0 and 1 quarter turns)
+failing-first on the old placement, height-class gate heli
+top row 79→91 (hub cap; cabin row still pinned by the
+broken-rotor test). Composer renders (labelled, not engine
+captures) in ~/workspace/your_files/heli-rotor-assets-2026-12-08/;
+visual sign-off is Joey's.

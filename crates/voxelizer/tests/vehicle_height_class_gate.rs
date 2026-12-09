@@ -14,7 +14,9 @@
 //! (2.94 m), bus 101 (3.19 m — crosses the 3.0 m z-level,
 //! so the overflow rows compose into a model one level
 //! up), truck cab 89 (2.81 m), armored light 59 (1.88 m),
-//! armored heavy 85 (2.69 m), heli cabin 79 (2.50 m).
+//! armored heavy 85 (2.69 m), heli cabin 79 (2.50 m)
+//! under the synthesized rotor's hub cap at 91 (2.88 m;
+//! Joey 2026-12-08, vehicle_heli_rotor_gate).
 //!
 //! Representative layouts are the real fork prototypes
 //! (fixtures/vehicle_height_representatives.txt, resolved
@@ -84,7 +86,7 @@ fn representative_heights_match_mocked_classes() {
         ("humvee", 59),       // armored light 1.88 m
         ("armored_car", 85),  // armored heavy 2.69 m
         ("apc", 85),
-        ("2seater2", 79),     // heli cabin 2.50 m (no rotor art invented)
+        ("2seater2", 91),     // heli: cabin 2.50 m (row 79), synthesized rotor hub cap 2.88 m (Joey 2026-12-08, vehicle_heli_rotor_gate)
         ("bicycle", 35),      // thin, landed 1.10 m
         ("motorcycle", 38),   // thin, landed 1.20 m
     ];

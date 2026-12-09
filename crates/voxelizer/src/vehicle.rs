@@ -297,11 +297,9 @@ fn profile_for(class: HeightClass) -> Profile {
             clear: 8.0, deck: 26.0, glass_top: 38.0, roof_z: (42.0, 43.0),
             bed_floor: 10.0, bed_rim: None, sedan_deck: false,
         },
-        // Cabin roof 2.50 m on skids; no rotor sprite
-        // exists (small_civilian_rotors has no tileset
-        // entry), so no rotor is composed — the cabin
-        // height lands, the rotor stays absent rather
-        // than invented.
+        // Cabin roof 2.50 m. The rotor above it is a
+        // synthesized asset (no rotor sprite exists;
+        // Joey 2026-12-08, see rotor_assets).
         HeightClass::Helicopter => Profile {
             clear: 6.0, deck: 20.0, glass_top: 36.0, roof_z: (39.0, 40.0),
             bed_floor: 10.0, bed_rim: None, sedan_deck: false,
@@ -908,9 +906,9 @@ fn build_level(
                 continue; // the tile-level constructor below
             }
             if base.contains("rotor") {
-                // No rotor sprite exists in the tileset;
-                // the heli cabin composes at class height
-                // and the rotor stays absent, not invented.
+                // Synthesized after the crown pass
+                // (rotor_assets): the blades overhang
+                // tiles the part does not mount on.
                 continue;
             }
             let Some(spr) = sprite_for(base, sprites) else {
@@ -1625,6 +1623,178 @@ fn frame_tubes(
     tube(grid, ty, head, front, colour);
 }
 
+/// Synthesized helicopter rotor assets (Joey 2026-12-08:
+/// "create assets for the helicopter"). No rotor sprite
+/// exists in Ultica — `small_civilian_rotors`,
+/// `heavy_duty_military_rotor`,
+/// `heavy_duty_military_blackhawk_rotors` and
+/// `heavy_duty_military_osprey_rotors` have no tileset
+/// entry at all (searched vp_*rotor* 2026-12-08) — so,
+/// like the bicycle frame tubes (Joey-approved invention
+/// 2026-11-24), the rotor is composed geometry, never
+/// presented as tileset art. No tail-rotor or skid part
+/// exists in any heli prototype's part list, so none is
+/// invented; this is the main rotor only.
+///
+/// Dimensions are the fork's own: `rotor_diameter`
+/// (metres) from fork-src vehicleparts/rotor.json —
+/// small civilian 8, military (Apache) 15, Blackhawk
+/// 16, Osprey 11 (twin, at the wingtip mounts) — and
+/// the fork descriptions say "a set of four rotor
+/// blades", composed static in an X (blades at
+/// 45/135/225/315 degrees to the vehicle axes, so iso,
+/// side, front and top all read; no animation).
+/// Assistant-chosen, marked: blade plane height (small
+/// civilian blade top 2.81 m, hub cap 2.88 m over the
+/// 2.50 m cabin; military/Osprey blade top 3.19 m, hub
+/// cap 3.25 m — crossing the 3.0 m z-level, so the rows
+/// past 96 split into the overflow model like the bus),
+/// chord (3.5% of diameter at the root, tapering to
+/// 55% at the tip), hub/mast/fairing proportions, and
+/// the centreline snap below. Colours sampled
+/// 2026-12-08 from related real sprite art in the
+/// Ultica pack: blade main/tip/leading-edge
+/// (71/196/135 grey) from vp_blade_horizontal's
+/// palette, mast/hub (59/41 grey) from vp_frame_cross;
+/// the engine-deck fairing (doghouse / Osprey nacelle)
+/// takes the vehicle paint like the roof.
+///
+/// A single rotor whose mount sits within a tile of
+/// the fuselage centreline snaps onto it (the 2seater2
+/// mount row is half a tile off centre on an even-width
+/// body; the axis belongs on the centreline, not the
+/// mount tile's centre). Twin/wingtip mounts stay at
+/// their mounts. Blades overhang tiles with no mount;
+/// fill() keys those models by their tile and
+/// vehicle_fine_scene places them by the vehicle
+/// transform. Damage follows the part: broken emits
+/// nothing (roof/frame shows through), partial darkens.
+fn rotor_spec(base: &str) -> (f64, f64) {
+    // (fork rotor_diameter in metres, blade underside
+    // in mockup units)
+    match base {
+        "heavy_duty_military_rotor" => (15.0, 50.0),
+        "heavy_duty_military_blackhawk_rotors" => (16.0, 50.0),
+        "heavy_duty_military_osprey_rotors" => (11.0, 50.0),
+        // small_civilian_rotors and any future rotor id.
+        _ => (8.0, 44.0),
+    }
+}
+
+const ROTOR_BLADE: [u8; 3] = [71, 71, 71];
+const ROTOR_TIP: [u8; 3] = [196, 196, 196];
+const ROTOR_EDGE: [u8; 3] = [135, 135, 135];
+const ROTOR_MAST: [u8; 3] = [59, 59, 59];
+const ROTOR_HUB_CAP: [u8; 3] = [41, 41, 41];
+
+fn rotor_assets(
+    grid: &mut Grid,
+    z: &Zones,
+    tiles: &BTreeMap<(i32, i32), Vec<PartSpot>>,
+    paint: [u8; 3],
+) {
+    let rotors: Vec<(i32, i32, &str, f64)> = tiles
+        .iter()
+        .flat_map(|((tx, ty), spots)| {
+            spots.iter().filter_map(move |p| {
+                if p.base.contains("rotor") {
+                    damage_severity(p).map(|dmg| (*tx, *ty, p.base.as_str(), dmg))
+                } else {
+                    None
+                }
+            })
+        })
+        .collect();
+    // Fuselage centreline in fine coordinates.
+    let centreline = (z.row_lo + z.row_hi + 1) as f64 * FINE as f64 / 2.0;
+    for (tx, ty, base, dmg) in &rotors {
+        let (diameter_m, blade_z0) = rotor_spec(base);
+        let radius = diameter_m * FINE as f64 / 2.0; // fine cells
+        let cx = *tx as f64 * FINE as f64 + FINE as f64 / 2.0;
+        let mount_cy = *ty as f64 * FINE as f64 + FINE as f64 / 2.0;
+        let cy = if rotors.len() == 1 && (mount_cy - centreline).abs() <= FINE as f64 {
+            centreline
+        } else {
+            mount_cy
+        };
+        let blade_z1 = blade_z0 + 1.0;
+        let hub_r = (diameter_m * FINE as f64 * 0.018).max(4.0);
+        // Fairing footprint (ellipse, vehicle axes).
+        let fair_len = (diameter_m * 5.0).clamp(30.0, 58.0);
+        let fair_wid = fair_len * 0.55;
+        // Seat the fairing on whatever the composer
+        // already built under it (cabin roof, deck at a
+        // wingtip mount), capped at the cabin roofline.
+        let mut base_z = z.profile.deck;
+        for ((gx, gy), segs) in grid.iter() {
+            let (dx, dy) = ((*gx as f64 + 0.5 - cx) / (fair_len / 2.0),
+                            (*gy as f64 + 0.5 - cy) / (fair_wid / 2.0));
+            if dx * dx + dy * dy <= 0.64 {
+                for s in segs {
+                    base_z = base_z.max(s.z1.min(z.profile.roof_z.1));
+                }
+            }
+        }
+        let base_z = base_z - 0.5; // embed into the roof/deck
+        let fair_top = blade_z0 - 1.5;
+        let extent = radius + diameter_m * FINE as f64 * 0.035;
+        let (gx0, gx1) = ((cx - extent).floor() as i32, (cx + extent).ceil() as i32);
+        let (gy0, gy1) = ((cy - extent).floor() as i32, (cy + extent).ceil() as i32);
+        let chord_root = diameter_m * FINE as f64 * 0.035;
+        for gx in gx0..=gx1 {
+            for gy in gy0..=gy1 {
+                let (dx, dy) = (gx as f64 + 0.5 - cx, gy as f64 + 0.5 - cy);
+                let r = (dx * dx + dy * dy).sqrt();
+                // Engine-deck fairing: two stepped
+                // elliptical tiers in vehicle paint.
+                if base_z < fair_top {
+                    let e = (dx / (fair_len / 2.0)).powi(2) + (dy / (fair_wid / 2.0)).powi(2);
+                    if e <= 1.0 {
+                        let split = base_z + (fair_top - base_z) * 0.6;
+                        put(grid, gx, gy, base_z, split, shade(paint, 0.92), "pillar", *dmg);
+                        if e <= 0.62 {
+                            put(grid, gx, gy, split, fair_top, paint, "pillar", *dmg);
+                        }
+                    }
+                }
+                // Mast, swashplate, hub, cap.
+                if r <= (hub_r * 0.55).max(2.5) {
+                    put(grid, gx, gy, base_z, blade_z0, ROTOR_MAST, "pillar", *dmg);
+                }
+                if r <= hub_r * 0.95 {
+                    put(grid, gx, gy, blade_z0 - 1.0, blade_z0 - 0.5, ROTOR_MAST, "pillar", *dmg);
+                }
+                if r <= hub_r {
+                    put(grid, gx, gy, blade_z0 - 0.5, blade_z1 + 0.5, ROTOR_MAST, "pillar", *dmg);
+                }
+                if r <= hub_r * 0.55 {
+                    put(grid, gx, gy, blade_z1 + 0.5, blade_z1 + 1.0, ROTOR_HUB_CAP, "pillar", *dmg);
+                }
+                // Four blades in an X.
+                for k in 0..4 {
+                    let a = std::f64::consts::FRAC_PI_4 + k as f64 * std::f64::consts::FRAC_PI_2;
+                    let (u, v) = (dx * a.cos() + dy * a.sin(), -dx * a.sin() + dy * a.cos());
+                    if u < hub_r * 0.4 || u > radius {
+                        continue;
+                    }
+                    let chord = lerp(chord_root, chord_root * 0.55, u / radius);
+                    if v.abs() > chord / 2.0 {
+                        continue;
+                    }
+                    let colour = if u > radius * 0.92 {
+                        ROTOR_TIP
+                    } else if v < -chord / 2.0 + 1.5 {
+                        ROTOR_EDGE
+                    } else {
+                        ROTOR_BLADE
+                    };
+                    put(grid, gx, gy, blade_z0, blade_z1, colour, "pillar", *dmg);
+                }
+            }
+        }
+    }
+}
+
 /// Compose a vehicle's fine models, one per occupied tile,
 /// keyed by vehicle-frame tile (x, y, z-level).
 pub fn compose_vehicle(
@@ -1648,6 +1818,7 @@ pub fn compose_vehicle(
         let (mut grid, z) = build_level(&tiles, sprites);
         crown_and_enclosure(&mut grid, &z, &tiles, colorizer.roof_colour());
         frame_tubes(&mut grid, &z, &tiles, sprites);
+        rotor_assets(&mut grid, &z, &tiles, colorizer.roof_colour());
         for ((tx, ty, dz), model) in fill(&grid, &colorizer) {
             out.push(((tx, ty, zl + dz), model));
         }
