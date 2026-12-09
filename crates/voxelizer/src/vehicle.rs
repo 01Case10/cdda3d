@@ -424,6 +424,23 @@ pub fn resolve_part_sprite(
         candidates.push(format!("vp_{base}_front"));
         candidates.push(format!("vp_{base}_rear"));
     }
+    if let Some(gun) = base.strip_prefix("turret_") {
+        if gun != "generic" && gun != "mount" {
+            // Turret art (2026-12-08): the tileset keys the
+            // CROWS mount + gun by the gun's mounted id
+            // (vp_mounted_m240, vp_mounted_m60, ...) or the
+            // gun's vp_ id (vp_m249, vp_watercannon — the
+            // ids the fork's get_looks_like classes draw).
+            // Guns with neither (m2browning, mark19, the
+            // 3-inch cannon) take turret_generic, the same
+            // machine-gun CROWS art their looks_like (m249)
+            // draws in game. The bare gun id is never tried:
+            // it is the item icon, not the mounted art.
+            candidates.push(format!("vp_mounted_{gun}"));
+            candidates.push(format!("vp_{gun}"));
+            candidates.push("turret_generic".to_string());
+        }
+    }
     if let Some(fb) = fallback_material(base) {
         candidates.push(fb.to_string());
     }
@@ -916,6 +933,54 @@ fn build_level(
             let Some(spr) = sprite_for(base, sprites) else {
                 continue;
             };
+            if base == "turret_mount" || base.starts_with("turret_") {
+                // Roof turret (2026-12-08): the CROWS mount +
+                // gun sprite (bg_crows_rotS + machinegun fg,
+                // resolved in resolve_part_sprite) extruded
+                // in plan over the roofline. The sprite's
+                // solid tan surround is a tileset convention
+                // like vp_roof blue / vp_hdroof mustard, not
+                // part of the object — mask it out by the
+                // corner colour, or the whole tile extrudes
+                // as a tan slab. Assistant-chosen heights
+                // (mockup units, 6.25 cm): mount ring 3 over
+                // the roof underside, housing to +6, the
+                // dark gun/barrel pixels in the top band to
+                // +8 (0.44 m proud of the roof surface) so
+                // the barrel reads elevated, not a fin to
+                // the roof. A vehicle with no roof tile at
+                // all (the towed cannon) mounts at deck
+                // height. Broken turret/mount: absent, the
+                // roof/frame below shows (damage rule).
+                let base_z = if z.roof_tiles.is_empty() {
+                    z.profile.deck
+                } else {
+                    z.roof_z_at(tx).0
+                };
+                let (w, h) = (spr.width() as i32, spr.height() as i32);
+                let corner = *spr.get_pixel(0, 0);
+                for sy in 0..h {
+                    for sx in 0..w {
+                        let px = spr.get_pixel(sx as u32, sy as u32);
+                        if px[3] < 128
+                            || [px[0], px[1], px[2]] == [corner[0], corner[1], corner[2]]
+                        {
+                            continue;
+                        }
+                        let (lx, ly) = (sx * FINE / w, sy * FINE / h);
+                        let (gx, gy) = (tx * FINE + lx, ty * FINE + ly);
+                        let (z0, z1) = if base == "turret_mount" {
+                            (base_z, base_z + 3.0)
+                        } else if lum([px[0], px[1], px[2]]) < 70.0 {
+                            (base_z + 5.0, base_z + 8.0)
+                        } else {
+                            (base_z + 2.0, base_z + 6.0)
+                        };
+                        put(&mut grid, gx, gy, z0, z1, [px[0], px[1], px[2]], "turret", dmg);
+                    }
+                }
+                continue;
+            }
             // Thin vehicles: footprint parts extrude only
             // in the centre band (the object's profile
             // plane); the band keep composes with each
@@ -1866,7 +1931,10 @@ impl<'a> Colorizer<'a> {
         let mut col;
         if part == "glass" {
             return GLASS;
-        } else if part == "wheel" || part == "pillar" {
+        } else if part == "wheel" || part == "pillar" || part == "turret" {
+            // Turret segments keep their sprite colours: the
+            // CROWS sprite's dominant is its tan surround,
+            // so the table path would paint the housing tan.
             return top_color;
         } else if part == "roof" {
             // Roof segments carry either the blue vp_roof

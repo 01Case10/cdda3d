@@ -1164,12 +1164,19 @@ fn prop_model_data(model: &voxelizer::PropModel) -> materials::PropModelData {
 /// dir's material table — a material's top-layer image, the
 /// same image the coarse textured path samples.
 ///
-/// Returns `None` when nothing composes (no vpart names, a
-/// vehicle with an unnamed part, no constructed tile): the
-/// caller then keeps today's coarse-only rendering exactly.
-/// A vehicle is composed whole or not at all — a tile is
-/// covered only when every part on it is named, so a part
-/// never renders both ways.
+/// Returns `None` when nothing composes (no vpart names, no
+/// constructed tile): the caller then keeps today's
+/// coarse-only rendering exactly.
+///
+/// Per-tile fallback (2026-12-08, turret-wire lane): a part
+/// with no vpart name no longer nukes the whole vehicle to
+/// coarse. It enters the layout as an unnamed placeholder
+/// (empty base id — no sprite, composes nothing, but its
+/// tile/roof flag still count for the composer's zones and
+/// height class), its tile's composed model is dropped and
+/// the tile is not covered, so that tile alone keeps its
+/// coarse stamp and no part renders both ways. Every other
+/// tile composes fine and is covered as before.
 pub fn vehicle_fine_scene(
     scene: &crate::frame::VehicleScene,
     dir: &Path,
@@ -1206,9 +1213,14 @@ pub fn vehicle_fine_scene(
     let mut covered: std::collections::HashSet<[i32; 3]> = Default::default();
     let mut next_id = VEHICLE_PROP_ID_BASE;
     for model in &scene.models {
-        if model.parts.iter().any(|p| !scene.vpart_names.contains_key(&p.key.vpart)) {
-            continue; // unnamed part: the whole vehicle stays coarse
-        }
+        // Mounts carrying an unnamed part: those tiles stay
+        // coarse (per-tile fallback, fn doc).
+        let unnamed_mounts: std::collections::HashSet<[i32; 3]> = model
+            .parts
+            .iter()
+            .filter(|p| !scene.vpart_names.contains_key(&p.key.vpart))
+            .map(|p| p.key.mount)
+            .collect();
         let mut layout = voxelizer::vehicle::VehicleLayout::default();
         let mut mount_abs: std::collections::HashMap<[i32; 3], [i32; 3]> = Default::default();
         for p in &model.parts {
@@ -1218,7 +1230,13 @@ pub fn vehicle_fine_scene(
                 .entry((p.key.mount[0], p.key.mount[1], p.key.mount[2]))
                 .or_default()
                 .push(voxelizer::vehicle::PartSpot {
-                    base: scene.vpart_names[&p.key.vpart].clone(),
+                    // Unnamed part: empty base placeholder —
+                    // resolves no sprite, composes nothing.
+                    base: scene
+                        .vpart_names
+                        .get(&p.key.vpart)
+                        .cloned()
+                        .unwrap_or_default(),
                     roof: p.roof,
                     open: p.open,
                     broken: p.broken,
@@ -1231,6 +1249,17 @@ pub fn vehicle_fine_scene(
         }
         let turns = vehicle_quarter_turns(model);
         for ((lx, ly, lz), pmodel) in composed {
+            // Per-tile fallback: a tile with an unnamed part
+            // keeps its coarse stamp — drop its fine model
+            // (and its height-overflow model, keyed one
+            // level above the mount) so nothing renders
+            // both ways.
+            if unnamed_mounts.contains(&[lx, ly, lz])
+                || (!mount_abs.contains_key(&[lx, ly, lz])
+                    && unnamed_mounts.contains(&[lx, ly, lz - 1]))
+            {
+                continue;
+            }
             // A composed tile with no mount at its level
             // is a height overflow (bus roof past the
             // 3.0 m z-level): place it one level above
@@ -1400,6 +1429,22 @@ pub fn vehicle_materials(
                 "vp_door".to_string(),
                 format!("vp_{name}"),
             ],
+            // Turret parts: the tileset keys the CROWS art
+            // by the gun's mounted/vp id, never vp_turret_*
+            // (composer resolve_part_sprite has the same
+            // order); turret_generic is the fallback art.
+            _ if name.starts_with("turret_")
+                && name != "turret_generic"
+                && name != "turret_mount" =>
+            {
+                let gun = &name["turret_".len()..];
+                vec![
+                    format!("vp_{name}"),
+                    format!("vp_mounted_{gun}"),
+                    format!("vp_{gun}"),
+                    "turret_generic".to_string(),
+                ]
+            }
             _ => vec![format!("vp_{name}"), name.clone()],
         };
         let mat_id = candidates

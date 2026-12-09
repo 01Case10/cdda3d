@@ -44,6 +44,22 @@ fg_ref, bg_ref}` plus a sim-internal `move_cost` (below; not a
 wire field). Kinds: Terrain=0, Furniture=1, Trap=2, Field=3,
 Monster=4, Item=5, VehiclePart=6.
 
+- Turret synthesis (2026-12-08): `turret_<gun>` vehicle parts
+  have no static JSON def — the game synthesizes one per
+  mountable gun at load (0.I-1 `src/veh_type.cpp:568-632`:
+  copy of `turret_generic` + gun id/description/colour,
+  `USE_TANKS`/`USE_BATTERIES` plumbing flags, `get_looks_like`
+  classes, "mounted %s" name; `turret_generic` then hidden).
+  The importer reproduces it over the resolved items (237
+  defs on 0.I-1; table 13,532 → 13,769, VehiclePart 462 →
+  699). Without it armored_car/apc/humvee cannot spawn in the
+  sim. Deviation: migrated/blacklisted guns are not hidden
+  (`NO_INSTALL_HIDDEN`) — migration/blacklist data is not
+  loaded; the flag only hides an install-menu entry. Their
+  `looks_like` targets are item/tileset ids by the game's
+  design, classified in `find_dangling` by construction, and
+  validate recomputes the synthesized count from source.
+
 - `move_cost` (terrain/furniture only, added 2026-11-23): the
   game's passability input — terrain JSON `move_cost`
   (`ter_t::load`, optional, default 0 = impassable) and furniture
@@ -89,7 +105,10 @@ Monster=4, Item=5, VehiclePart=6.
   composed entry, or whose entry's slot has no index primary,
   keeps **-1** — indices are never invented. Against the 0.I-1
   tree: 12,143 tileset ids (12,139 with fg, 2,654 with bg);
-  of the 13,532 defs, 5,028 gain an fg ref and 1,181 a bg ref.
+  of the 13,769 defs, 5,028 gain an fg ref and 1,181 a bg ref
+  (the 237 synthesized turrets keep -1: the tileset has no
+  `turret_<gun>` entry, exactly as the fork adapter's
+  string-id lookup leaves them).
   The remaining fg -1s are 8,500 defs with no tileset entry at
   all (6,600 of them items — UltiCa tiles only a fraction of the
   item universe) plus 4 items (`pie`, `pie_maple`, `pie_meat`,

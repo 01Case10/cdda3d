@@ -77,6 +77,27 @@ cent", book/comestible data flattened onto the item root
 instead of sub-objects), the importer parses what is actually
 there and the build report counts every unparsed form — values
 are never invented.
+
+Turret synthesis (2026-12-08, Joey "fix the coarse wire
+issue"): `turret_<gun>` vehicle parts have no static JSON
+def — the game synthesizes one per mountable gun at load
+(0.I-1 src/veh_type.cpp:568-632 `vehicles::parts::
+finalize`, mountable filter :473-491, liquid/battery checks
+:494-534, looks_like :536-562, name "mounted %s" :986-996).
+Without them armored_car/apc/humvee cannot spawn in the sim
+and fall back to the coarse stamp on the wire. The importer
+reproduces the synthesis over the resolved item entries:
+copy `turret_generic`, set id/item/description/colour from
+the gun, USE_TANKS for liquid ammo, USE_BATTERIES for
+battery-magazine drain, looks_like by the game's classes,
+and hide `turret_generic` (NO_INSTALL_HIDDEN). Install/
+removal skills, times and folded volume are computed by the
+game too but are not fields this table carries for any
+vpart, so they are not emitted. One deviation: the game
+also hides turrets whose gun is migrated-from or
+blacklisted; the importer does not load the migration/
+blacklist data, so those turrets stay visible — the flag
+only hides an install-menu entry and no sim rule reads it.
 """
 
 import argparse
@@ -1312,6 +1333,180 @@ def build_meta(data_dir):
     return meta
 
 
+# --------------------------------------------------------------------------
+# Turret synthesis (veh_type.cpp:568-632, see module docstring)
+# --------------------------------------------------------------------------
+
+# mountable_gun_filter's bad flags (veh_type.cpp:476-483).
+_TURRET_BAD_FLAGS = {"BIONIC_WEAPON", "NO_TURRET", "NO_UNWIELD",
+                     "PSEUDO", "RELOAD_AND_SHOOT", "STR_DRAW"}
+
+# get_looks_like's return values (veh_type.cpp:536-562): item /
+# tileset ids by design, never VehiclePart defs.
+TURRET_LOOKS_LIKE = {"mounted_hk_g80", "laser_rifle", "watercannon",
+                     "tow_launcher", "m249"}
+
+
+def _energy_drain_positive(entry):
+    """gun energy_drain > 0 (veh_type.cpp:551-554). JSON form
+    is a unit string ("5 kJ"); a bare number is kJ in the
+    game's units convention."""
+    val = entry.get("energy_drain")
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return val > 0
+    if isinstance(val, str):
+        m = re.match(r"\s*(\d+(?:\.\d+)?)\s*(kJ|J|mJ)?\s*$", val)
+        if m:
+            return float(m.group(1)) > 0
+    return False
+
+
+def _pockets(entry):
+    raw = entry.get("pocket_data")
+    if isinstance(raw, dict):
+        raw = [raw]
+    return [p for p in raw if isinstance(p, dict)] \
+        if isinstance(raw, list) else []
+
+
+def _ammo_restriction_types(pocket):
+    raw = pocket.get("ammo_restriction")
+    if isinstance(raw, dict):
+        return [k for k in raw if isinstance(k, str)]
+    return as_str_list(raw)
+
+
+def synthesize_turrets(by_type, items, vparts):
+    """Reproduce vehicles::parts::finalize's turret synthesis
+    (0.I-1 src/veh_type.cpp:568-640) over resolved entries:
+    mutates `vparts` (resolved vehicle_part entries) in place,
+    adding one `turret_<gun>` entry per mountable gun and
+    hiding turret_generic. Returns a stats dict for the build
+    report. `items` is the resolved ITEM table; ammunition
+    types come from by_type. Values are the game's own —
+    nothing is invented beyond what the fork synthesizes."""
+    generic = vparts.get("turret_generic")
+    if generic is None:
+        return {"synthesized": 0, "error": "turret_generic missing"}
+    ammo_default = {}
+    for _rel, entry in by_type.get("ammunition_type", []):
+        aid, default = entry.get("id"), entry.get("default")
+        if isinstance(aid, str) and isinstance(default, str):
+            ammo_default[aid] = default
+
+    def default_ammo_item(ammo_type):
+        return items.get(ammo_default.get(ammo_type, ""), {})
+
+    def ammo_is_liquid(ammo_type):
+        # ammotype::default_ammotype()->phase == LIQUID; the
+        # phase lives on the default ammo item (copy-from
+        # resolved, e.g. water -> water_clean).
+        return default_ammo_item(ammo_type).get("phase") == "liquid"
+
+    def gun_uses_liquid_ammo(gun):
+        # veh_type.cpp:494-519.
+        if any(ammo_is_liquid(at) for at in as_str_list(gun.get("ammo"))):
+            return True
+        for pkt in _pockets(gun):
+            if pkt.get("pocket_type") == "MAGAZINE" and any(
+                    ammo_is_liquid(at)
+                    for at in _ammo_restriction_types(pkt)):
+                return True
+            for mag_id in as_str_list(pkt.get("item_restriction")):
+                for mag_pkt in _pockets(items.get(mag_id, {})):
+                    if any(ammo_is_liquid(at) for at in
+                           _ammo_restriction_types(mag_pkt)):
+                        return True
+        return False
+
+    def gun_battery_mags_drain(gun):
+        # veh_type.cpp:521-534: battery ammo in a restricted
+        # magazine's pocket drains ammo_to_fire charges.
+        charges = 0
+        for pkt in _pockets(gun):
+            for mag_id in as_str_list(pkt.get("item_restriction")):
+                for mag_pkt in _pockets(items.get(mag_id, {})):
+                    if "battery" in _ammo_restriction_types(mag_pkt):
+                        charges = max(charges,
+                                      _int_or_none(gun.get("ammo_to_fire"))
+                                      or 1)
+        return charges
+
+    def has_light_ammo(gun):
+        # get_looks_like's has_light_ammo (veh_type.cpp:538-549):
+        # default ammo weight in (3 g, 15 g) — railgun slugs.
+        stats = Counter()
+        for at in as_str_list(gun.get("ammo")):
+            weight = parse_mass_g(default_ammo_item(at).get("weight"),
+                                  stats)
+            if weight is not None and 3 < weight < 15:
+                return True
+        return False
+
+    stats = Counter()
+    for gun_id in sorted(items):
+        gun = items[gun_id]
+        subtypes = set(as_str_list(gun.get("subtypes")))
+        # mountable_gun_filter (veh_type.cpp:473-491): a gun,
+        # not a gunmod, none of the bad flags.
+        if "GUN" not in subtypes or "GUNMOD" in subtypes:
+            continue
+        if set(as_str_list(gun.get("flags"))) & _TURRET_BAD_FLAGS:
+            continue
+        part_id = f"turret_{gun_id}"
+        if part_id in vparts:
+            stats["already_defined"] += 1
+            continue
+        # Copy from generic (veh_type.cpp:569), then the gun's
+        # identity (:572-575) and display name (:986-996:
+        # "mounted " + base item name, TURRET prefix).
+        entry = copy.deepcopy(generic)
+        entry["id"] = part_id
+        entry["item"] = gun_id
+        gun_name, _ = extract_name(gun, gun_id)
+        entry["name"] = {"str": f"mounted {gun_name}"}
+        if gun.get("description") is not None:
+            entry["description"] = copy.deepcopy(gun["description"])
+        else:
+            entry.pop("description", None)
+        if gun.get("color") is not None:
+            entry["color"] = copy.deepcopy(gun["color"])
+        else:
+            entry.pop("color", None)
+        flags = as_str_list(entry.get("flags"))
+        # Liquid plumbing / battery plumbing flags
+        # (veh_type.cpp:588-601). The migrated/blacklisted
+        # NO_INSTALL_HIDDEN branch (:582-586) is not reproduced
+        # — see the module docstring deviation.
+        if gun_uses_liquid_ammo(gun):
+            flags.append("USE_TANKS")
+            stats["use_tanks"] += 1
+        if gun_battery_mags_drain(gun):
+            flags.append("USE_BATTERIES")
+            stats["use_batteries"] += 1
+        entry["flags"] = flags
+        # get_looks_like (veh_type.cpp:536-562), in its order.
+        if _energy_drain_positive(gun) and has_light_ammo(gun):
+            looks_like = "mounted_hk_g80"
+        elif "USE_BATTERIES" in flags or _energy_drain_positive(gun):
+            looks_like = "laser_rifle"
+        elif "USE_TANKS" in flags:
+            looks_like = "watercannon"
+        elif gun.get("skill") == "launcher":
+            looks_like = "tow_launcher"
+        else:
+            looks_like = "m249"
+        entry["looks_like"] = looks_like
+        stats[f"looks_like_{looks_like}"] += 1
+        vparts[part_id] = entry
+        stats["synthesized"] += 1
+    # Hide the generic prototype (veh_type.cpp:638-639).
+    generic_flags = as_str_list(generic.get("flags"))
+    if "NO_INSTALL_HIDDEN" not in generic_flags:
+        generic["flags"] = generic_flags + ["NO_INSTALL_HIDDEN"]
+    return dict(sorted(stats.items()))
+
+
 def build_defs(data_dir, mapdata_h, connect_json, tile_config):
     by_type, meta = collect_entries(data_dir)
     flag_order = parse_ter_furn_flags(mapdata_h)
@@ -1333,12 +1528,23 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
     color_names_used = Counter()
     p1_stats = Counter()
     all_defs = []
+    resolved_items = {}
+    turret_stats = {}
 
     for jtype, (kind, kind_name) in sorted(TYPE_TO_KIND.items(),
                                            key=lambda kv: kv[1][0]):
         rows = by_type.get(jtype, [])
         resolved, report = resolve_entries(rows)
         per_kind_reports[jtype] = report
+        if kind == 5:
+            resolved_items = resolved
+        if kind == 6:
+            # Turret synthesis (veh_type.cpp:568-632): the
+            # game generates turret_<gun> vparts at load;
+            # they are part of the def table exactly as the
+            # fork's adapter would export them.
+            turret_stats = synthesize_turrets(by_type, resolved_items,
+                                              resolved)
         # Semantic colour, stage 1: each resolved entry's own
         # colour (post copy-from, so an inherited colour is
         # already the entry's). The looks_like fill runs after
@@ -1565,6 +1771,7 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
         "color": {"per_kind": color_per_kind,
                   "distinct_names_used": len(color_names_used),
                   "names_used": dict(sorted(color_names_used.items()))},
+        "turret_synthesis": turret_stats,
     }
     # Parity P1 sections (map §4.2): item categories, the full
     # recipe corpus, and meta (MOTD/tips). Sim-side only, like
@@ -1623,6 +1830,18 @@ def find_dangling(defs):
             if not target:
                 continue
             if target in ids_by_kind[d["kind"]]:
+                continue
+            # Synthesized turrets: get_looks_like
+            # (veh_type.cpp:536-562) returns an item/tileset
+            # id by design (m249, laser_rifle, ...), never a
+            # VehiclePart def. That is the game's own
+            # reference, classified here by construction
+            # rather than allowlisted per gun.
+            if (d["kind"] == 6 and field == "looks_like"
+                    and d["string_id"].startswith("turret_")
+                    and d["string_id"] not in ("turret_generic",
+                                               "turret_mount")
+                    and target in TURRET_LOOKS_LIKE):
                 continue
             if target in all_ids:
                 reason = ("target exists in another kind "
@@ -1799,6 +2018,32 @@ def spot_checks(defs):
         "actual": (zombie.get("description") or "")[:40],
         "pass": (zombie.get("description") or "").startswith(
             "A human body, swaying")})
+    # Turret synthesis spot checks (veh_type.cpp:568-632):
+    # the prototype turrets exist with the game's name /
+    # looks_like / flags, and the generic is hidden.
+    for sid, want_name, want_looks in (
+            ("turret_m249", "mounted M249 machine gun", "m249"),
+            ("turret_watercannon", "mounted water cannon", "watercannon"),
+            ("turret_atgm_launcher", None, "tow_launcher"),
+            ("turret_hk_g80", None, "mounted_hk_g80")):
+        d = by_id.get((6, sid), {})
+        checks.append({
+            "check": f"{sid} synthesized (name/looks_like/TURRET)",
+            "actual": [d.get("name"), d.get("looks_like"), d.get("flags")],
+            "pass": bool(d)
+            and (want_name is None or d.get("name") == want_name)
+            and d.get("looks_like") == want_looks
+            and "TURRET" in (d.get("flags") or [])})
+    wc = by_id.get((6, "turret_watercannon"), {})
+    checks.append({
+        "check": "turret_watercannon USE_TANKS (liquid ammo)",
+        "actual": wc.get("flags"),
+        "pass": "USE_TANKS" in (wc.get("flags") or [])})
+    generic = by_id.get((6, "turret_generic"), {})
+    checks.append({
+        "check": "turret_generic NO_INSTALL_HIDDEN after synthesis",
+        "actual": generic.get("flags"),
+        "pass": "NO_INSTALL_HIDDEN" in (generic.get("flags") or [])})
     return checks
 
 
@@ -1812,16 +2057,27 @@ def run_validate(data_dir, defs_path, known_dangling_path, tile_config,
     # -- counts: recomputed from source, never from build output.
     # Expected = census total - |abstract UNION id-less| (in this
     # dataset the two sets are identical: abstracts carry no "id").
+    # Turret synthesis adds vehicle_part defs beyond the JSON
+    # census (veh_type.cpp:568-632); recompute the count from
+    # source, never from the build output.
+    by_type_c, _meta_c = collect_entries(data_dir)
+    items_c, _ = resolve_entries(by_type_c.get("ITEM", []))
+    vparts_c, _ = resolve_entries(by_type_c.get("vehicle_part", []))
+    turret_stats_c = synthesize_turrets(by_type_c, items_c, vparts_c)
+    synthesized_turrets = turret_stats_c.get("synthesized", 0)
     count_checks = {}
     for jtype, (kind, kind_name) in TYPE_TO_KIND.items():
         c = census["types"][jtype]
         expected = c["total"] - c["abstract_or_id_less"]
+        if kind == 6:
+            expected += synthesized_turrets
         actual = sum(1 for d in defs if d["kind"] == kind)
         ok = expected == actual
         count_checks[jtype] = {
             "census_total": c["total"], "abstract": c["abstract"],
             "id_less": c["id_less"],
             "abstract_or_id_less": c["abstract_or_id_less"],
+            "synthesized_turrets": synthesized_turrets if kind == 6 else 0,
             "expected": expected, "actual": actual, "pass": ok}
         if not ok:
             failures.append(

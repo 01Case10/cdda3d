@@ -32,7 +32,7 @@ fn item_info<'a>(reg: &'a DefRegistry, string_id: &str) -> &'a sim::defs::ItemIn
 #[test]
 fn p1_defs_table_unchanged_in_size() {
     let reg = registry();
-    assert_eq!(reg.len(), 13_532, "P1 must not add or drop defs");
+    assert_eq!(reg.len(), 13_769, "13,532 JSON defs + 237 synthesized turret defs (2026-12-08)");
 }
 
 #[test]
