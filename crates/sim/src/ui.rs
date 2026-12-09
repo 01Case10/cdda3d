@@ -1736,6 +1736,13 @@ pub enum UiState {
     /// popup on `|` (sleep on `$` — the same list; sleep is
     /// a flag on the Ui).
     WaitMenu,
+    /// Command palette (slice 5, mockup 04): Ctrl+K in
+    /// Modern style, over Gameplay or any UiInput state.
+    /// Indexes the real action set (plus crafting recipes);
+    /// executing an entry runs exactly its key's path.
+    /// Classic has no palette — Ctrl+K there keeps today's
+    /// behaviour (the `k` key, modifiers ignored).
+    Palette,
 }
 
 impl UiState {
@@ -1788,6 +1795,7 @@ impl UiState {
             UiState::ItemAction => "item_action",
             UiState::Targeting => "targeting",
             UiState::WaitMenu => "wait_menu",
+            UiState::Palette => "palette",
         }
     }
 
@@ -1971,6 +1979,64 @@ pub struct WaitEntry {
     pub label: String,
     pub seconds: i64,
 }
+
+/// What executing a command-palette entry does (slice 5).
+/// `Key` replays exactly that gameplay key through the
+/// world's own dispatch — the palette is a finder, never a
+/// second rules path, so turn costs and refusals are the
+/// key's own. `CraftRecipe` opens Crafting filtered to the
+/// recipe (PAL-05: open, never craft blind).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteAction {
+    Key(char),
+    CraftRecipe(usize),
+}
+
+/// One command-palette entry (slice 5, mockup 04): label,
+/// plain-words detail, the key hint shown at the right,
+/// search keywords, and the action. Static actions come
+/// from `PALETTE_ACTIONS`; recipe entries are composed
+/// from the crafting index at query time.
+#[derive(Debug, Clone)]
+pub struct PaletteEntry {
+    pub label: String,
+    pub detail: String,
+    pub key_hint: String,
+    pub keywords: String,
+    pub action: PaletteAction,
+}
+
+/// The palette's static action index: every gameplay
+/// action key the sim actually handles (rules.rs MapInput
+/// dispatch), in mockup-04 order first (Eat / Examine /
+/// Wear / Wait), then the menus and remaining verbs.
+/// Nothing invented: an entry exists only if its key does.
+pub const PALETTE_ACTIONS: &[(&str, &str, char, &str)] = &[
+    ("Eat", "eat a carried food item", 'E', "consume food drink"),
+    ("Examine", "look at an adjacent tile", 'e', "inspect tile"),
+    ("Wear", "wear a carried item", 'W', "put on clothing armor"),
+    ("Wait", "wait / sleep picker", '|', "sleep rest time"),
+    ("Sleep", "sleep picker", '$', "rest wait"),
+    ("Inventory", "open the inventory", 'i', "items carried bag"),
+    ("Crafting", "open the crafting menu", '&', "craft recipes make"),
+    ("Character", "open the character screen", '@', "stats skills traits"),
+    ("Pick up", "pick up items on this tile", 'g', "take grab loot floor"),
+    ("Drop", "drop carried items here", 'd', "put down discard"),
+    ("Drop adjacent", "drop items on an adjacent tile", 'D', "put down beside"),
+    ("Wield", "wield a carried item", 'w', "hold weapon equip"),
+    ("Take off", "take off a worn item", 'T', "remove unwear clothing"),
+    ("Activate", "use a carried item", 'a', "apply use tool"),
+    ("Read", "read a carried book", 'R', "book manual learn"),
+    ("Disassemble", "take an item apart", '(', "break down parts"),
+    ("Throw", "throw a carried item", 't', "toss hurl"),
+    ("Fire", "fire the wielded gun", 'f', "shoot ranged weapon"),
+    ("Look around", "look around the area", ';', "examine surroundings cursor"),
+    ("Messages", "open the message log", 'P', "log history"),
+    ("Open", "open a door or container nearby", 'o', "door"),
+    ("Close", "close a door or container nearby", 'c', "door shut"),
+    ("Smash", "smash something nearby", 's', "bash break"),
+    ("Control vehicle", "take or release vehicle controls", '^', "drive car"),
+];
 
 /// One line of the look-around tile panel (Lane P5), with
 /// its CDDA colour role: `print_all_tile_info` (0.I-1
@@ -2710,6 +2776,23 @@ pub struct Ui {
     char_tab: CharacterTab,
     char_part: usize,
     char_collapsed: std::collections::HashSet<String>,
+    /// Selectors (slice 5): per-stack chosen quantity by
+    /// SOURCE index (absent = 1, the Classic one-unit
+    /// rule). Adjusted with `+`/`-` on the cursor row or
+    /// the Modern quantity prompt's buttons; cleared on
+    /// `open` like the marks.
+    sel_qty: std::collections::HashMap<usize, usize>,
+    /// Selectors (slice 5): collapsed Modern section keys
+    /// ("{state}:{category}") for Pickup / Drop /
+    /// DropAdjacent / VerbSelect — session state like the
+    /// inventory's, search overrides it the same way.
+    sel_collapsed: std::collections::HashSet<String>,
+    /// Command palette (slice 5): the search query (typed
+    /// live — palette letters type, arrows move), its
+    /// cursor, and the state Esc returns to.
+    palette_query: String,
+    palette_cursor: usize,
+    palette_prev: UiState,
 }
 
 impl std::fmt::Debug for Ui {
@@ -2790,6 +2873,11 @@ impl Ui {
             char_tab: CharacterTab::Stats,
             char_part: crate::world::BP_TORSO,
             char_collapsed: std::collections::HashSet::new(),
+            sel_qty: std::collections::HashMap::new(),
+            sel_collapsed: std::collections::HashSet::new(),
+            palette_query: String::new(),
+            palette_cursor: 0,
+            palette_prev: UiState::Gameplay,
         }
     }
 
@@ -2830,6 +2918,127 @@ impl Ui {
 
     pub fn mode(&self) -> UiMode {
         self.state.mode()
+    }
+
+    /// Slice 5: selectors (Pickup / Drop / DropAdjacent /
+    /// VerbSelect / ItemAction) and the command palette
+    /// follow the GLOBAL style — there is no per-menu
+    /// override row for them (Options carries Inventory /
+    /// Crafting / Character only). Marked decision.
+    pub fn modern_selectors(&self) -> bool {
+        self.menu_style == MenuStyle::Modern
+    }
+
+    // ---- Command palette (slice 5) -------------------------
+    pub fn palette_query(&self) -> &str {
+        &self.palette_query
+    }
+    pub fn palette_cursor(&self) -> usize {
+        self.palette_cursor
+    }
+    /// Open the palette over the current state (Esc returns
+    /// there). Query and cursor reset per open.
+    pub fn open_palette(&mut self) {
+        self.palette_prev = self.state;
+        self.palette_query.clear();
+        self.palette_cursor = 0;
+        self.state = UiState::Palette;
+    }
+    /// Close the palette back to the state it opened over.
+    pub fn close_palette(&mut self) {
+        self.state = self.palette_prev;
+    }
+    pub fn set_palette_cursor(&mut self, idx: usize) {
+        self.palette_cursor = idx;
+    }
+    /// The palette's filtered entry list for the current
+    /// query: static actions first (mockup-04 order), then
+    /// crafting recipes ("Craft {result}") — recipes only
+    /// once the query says something, so the empty-query
+    /// list is the action index, not 5,629 recipes. Match:
+    /// every whitespace token of the query is a substring
+    /// of label+detail+keywords (case-insensitive).
+    pub fn palette_entries(&self) -> Vec<PaletteEntry> {
+        let query = self.palette_query.to_lowercase();
+        let tokens: Vec<&str> = query.split_whitespace().collect();
+        let matches = |hay: &str| {
+            let hay = hay.to_lowercase();
+            tokens.iter().all(|t| hay.contains(t))
+        };
+        let mut out: Vec<PaletteEntry> = PALETTE_ACTIONS
+            .iter()
+            .filter(|(label, detail, _, kw)| {
+                matches(&format!("{label} {detail} {kw}"))
+            })
+            .map(|(label, detail, key, kw)| PaletteEntry {
+                label: label.to_string(),
+                detail: detail.to_string(),
+                key_hint: key.to_string(),
+                keywords: kw.to_string(),
+                action: PaletteAction::Key(*key),
+            })
+            .collect();
+        if !tokens.is_empty() {
+            if let Some(index) = &self.craft_index {
+                for (i, r) in index.recipes.iter().enumerate() {
+                    let label = format!("Craft {}", r.result_name);
+                    let skill = match (&r.skill_used, r.difficulty) {
+                        (Some(s), Some(d)) => format!("{s} {d}"),
+                        (Some(s), None) => s.clone(),
+                        _ => "no skill".to_string(),
+                    };
+                    let detail = format!("recipe, {skill}");
+                    // Recipe matching is word-prefix, not
+                    // substring: "eat" must not flood the
+                    // palette with every leather recipe
+                    // (mockup 04's query shows actions).
+                    let name_l = r.result_name.to_lowercase();
+                    let recipe_matches = tokens.iter().all(|t| {
+                        *t == "craft"
+                            || *t == "make"
+                            || name_l
+                                .split(|c: char| !c.is_alphanumeric())
+                                .any(|w| w.starts_with(t))
+                    });
+                    if recipe_matches {
+                        out.push(PaletteEntry {
+                            label,
+                            detail,
+                            key_hint: "&".to_string(),
+                            keywords: "craft make recipe".to_string(),
+                            action: PaletteAction::CraftRecipe(i),
+                        });
+                    }
+                    if out.len() >= 200 {
+                        break;
+                    }
+                }
+            }
+        }
+        out
+    }
+    /// The palette entry under the cursor, if any.
+    pub fn palette_selected(&self) -> Option<PaletteEntry> {
+        self.palette_entries().into_iter().nth(self.palette_cursor)
+    }
+    /// Palette recipe entry (PAL-05): open Crafting with
+    /// the committed filter set to the recipe's result
+    /// name — opens on the recipe, never crafts it.
+    pub fn open_crafting_recipe(&mut self, result_name: &str, player_pos: Option<[i32; 3]>) {
+        self.open(UiState::Crafting, player_pos);
+        self.craft_filter = result_name.to_string();
+        self.craft_edit = None;
+        self.craft_cache = None;
+        self.cursor = 0;
+    }
+    /// The crafting index's recipe result name (palette
+    /// recipe execution resolves it through the Ui, which
+    /// owns the index).
+    pub fn craft_recipe_result_name(&self, idx: usize) -> Option<String> {
+        self.craft_index
+            .as_ref()
+            .and_then(|ix| ix.recipes.get(idx))
+            .map(|r| r.result_name.clone())
     }
 
     // ---- Character (slice 4) -------------------------------
@@ -3328,6 +3537,7 @@ impl Ui {
         self.state = state;
         self.cursor = 0;
         self.marked.clear();
+        self.sel_qty.clear();
         self.sel_rows.clear();
         self.sel_cache_key = None;
         self.sel_filter.clear();
@@ -3476,6 +3686,110 @@ impl Ui {
     /// (selector rendering).
     pub fn is_marked(&self, i: usize) -> bool {
         self.marked.contains(&i)
+    }
+
+    pub fn marked_count(&self) -> usize {
+        self.marked.len()
+    }
+
+    /// Slice 5 quantity prompt: the chosen quantity for
+    /// stack `src` (1 = the Classic one-unit rule).
+    pub fn sel_quantity(&self, src: usize) -> usize {
+        self.sel_qty.get(&src).copied().unwrap_or(1)
+    }
+
+    /// The selector's chosen (source, quantity) pairs —
+    /// `selection_sources` with each stack's quantity,
+    /// clamped to the stack's count by the caller (the Ui
+    /// does not own counts for every family state).
+    pub fn selection_quantities(&self) -> Vec<(usize, usize)> {
+        self.selection_sources()
+            .into_iter()
+            .map(|src| (src, self.sel_quantity(src)))
+            .collect()
+    }
+
+    /// Adjust the cursor stack's quantity by `delta`
+    /// (clamped 1..=count; marking the stack when raised
+    /// above 1 so the confirm set includes it). Selector
+    /// states only. Returns true when anything changed.
+    pub fn adjust_sel_quantity(&mut self, view: &UiView, delta: i32) -> bool {
+        if !self.state.is_selector() {
+            return false;
+        }
+        self.sel_ensure(view);
+        let Some(src) = self.cursor_source() else {
+            return false;
+        };
+        let count = match self.state {
+            UiState::Pickup => view.ground_rows.get(src).map(|r| r.count),
+            _ => view.carried_rows.get(src).map(|r| r.count),
+        }
+        .unwrap_or(1)
+        .max(1) as i32;
+        let cur = self.sel_quantity(src) as i32;
+        let next = (cur + delta).clamp(1, count);
+        if next == cur {
+            return false;
+        }
+        if next == 1 {
+            self.sel_qty.remove(&src);
+        } else {
+            self.sel_qty.insert(src, next as usize);
+            self.marked.insert(src);
+        }
+        true
+    }
+
+    /// PIC-04 mark-all (CDDA's `,` SELECT_ALL, missing in
+    /// the sim until slice 5): mark every visible item row
+    /// of the current display model. Both styles — it is a
+    /// Classic capability the sim lacked. Returns true
+    /// when the mark set changed.
+    pub fn mark_all_visible(&mut self, view: &UiView) -> bool {
+        if !self.state.is_selector() {
+            return false;
+        }
+        self.sel_ensure(view);
+        let mut changed = false;
+        for row in &self.sel_rows {
+            if let SelRow::Item(src) = row {
+                changed |= self.marked.insert(*src);
+            }
+        }
+        changed
+    }
+
+    /// Toggle a Modern selector section collapsed/expanded
+    /// (the inventory heading-button shape, slice 5 for
+    /// Pickup / Drop / DropAdjacent / VerbSelect). Inert
+    /// in Classic and during an active search filter.
+    pub fn toggle_selector_section(&mut self, category: &str) -> bool {
+        if !matches!(
+            self.state,
+            UiState::Pickup | UiState::Drop | UiState::DropAdjacent | UiState::VerbSelect
+        ) || !self.modern_selectors()
+        {
+            return false;
+        }
+        if !self.sel_effective_filter().is_empty() {
+            return false;
+        }
+        self.inv_cursor_restore = self.cursor_source();
+        let key = format!("{}:{}", self.state.name(), category.to_ascii_lowercase());
+        if !self.sel_collapsed.remove(&key) {
+            self.sel_collapsed.insert(key);
+        }
+        self.sel_cache_key = None;
+        true
+    }
+
+    pub fn selector_section_collapsed(&self, category: &str) -> bool {
+        self.sel_collapsed.contains(&format!(
+            "{}:{}",
+            self.state.name(),
+            category.to_ascii_lowercase()
+        ))
     }
 
     /// Mark/unmark/toggle the stack with SOURCE index `idx`.
@@ -3653,10 +3967,20 @@ impl Ui {
         // The fingerprint is 0 whenever collapse cannot
         // apply, so Classic/filtered models never rebuild
         // for a toggle they do not show.
+        // Slice 5: Modern selectors collapse too (their own
+        // session set, keyed by state+category).
+        let modern_sel = matches!(
+            self.state,
+            UiState::Pickup | UiState::Drop | UiState::DropAdjacent | UiState::VerbSelect
+        ) && self.modern_selectors();
         let collapse_active =
-            modern_inv && self.sel_effective_filter().is_empty();
+            (modern_inv || modern_sel) && self.sel_effective_filter().is_empty();
         let collapsed_fp: u64 = if collapse_active {
-            let mut cats: Vec<&String> = self.inv_collapsed.iter().collect();
+            let mut cats: Vec<&String> = if modern_inv {
+                self.inv_collapsed.iter().collect()
+            } else {
+                self.sel_collapsed.iter().collect()
+            };
             cats.sort();
             let mut h: u64 = 0xcbf29ce484222325;
             for cat in cats {
@@ -3714,7 +4038,11 @@ impl Ui {
         }
         let is_collapsed = |cat: &str| {
             collapse_active
-                && self.inv_collapsed.contains(&cat.to_ascii_lowercase())
+                && if modern_inv {
+                    self.inv_collapsed.contains(&cat.to_ascii_lowercase())
+                } else {
+                    self.selector_section_collapsed(cat)
+                }
         };
         let mut rows: Vec<SelRow> = Vec::new();
         let mut current: Option<&str> = None;
@@ -3876,12 +4204,32 @@ impl Ui {
                 let category = category.clone();
                 self.toggle_inventory_section(&category)
             }
-            Some(SelRow::Item(_)) => {
+            // Slice 5: Modern selector headings toggle too.
+            Some(SelRow::Heading { category, .. })
+                if self.state.is_selector() || self.state == UiState::VerbSelect =>
+            {
+                if !self.modern_selectors() {
+                    return false;
+                }
+                let category = category.clone();
+                self.toggle_selector_section(&category)
+            }
+            Some(SelRow::Item(src)) => {
+                let src = *src;
                 let ordinal = self.sel_rows[..=line_idx]
                     .iter()
                     .filter(|r| matches!(r, SelRow::Item(_)))
                     .count()
                     - 1;
+                // Slice 5 mouse-first: clicking a Modern
+                // selector row selects AND toggles its mark
+                // (mockup 06's checkboxes). Classic clicks
+                // only select, as before.
+                if self.state.is_selector() && self.modern_selectors() {
+                    self.cursor = ordinal;
+                    self.set_mark(src, None);
+                    return true;
+                }
                 if ordinal == self.cursor {
                     false
                 } else {
@@ -3934,6 +4282,7 @@ impl Ui {
             UiState::ItemAction => _view.action_entries.len(),
             UiState::WaitMenu => _view.wait_entries.len(),
             UiState::Crafting => self.craft_list_len(),
+            UiState::Palette => self.palette_entries().len(),
             UiState::MainMenu => MENU_TABS.len(),
             _ => 0,
         }
@@ -4081,6 +4430,12 @@ impl Ui {
         if self.state == UiState::Character {
             return self.apply_character_key(key_code);
         }
+        // Command palette (slice 5): letters type the query,
+        // arrows move, Enter executes (world-intercepted),
+        // Esc returns to the state it opened over.
+        if self.state == UiState::Palette {
+            return self.apply_palette_key(key_code);
+        }
         // The main menu likewise (Lane P6): tab navigation,
         // not the generic list cursor.
         if self.state == UiState::MainMenu {
@@ -4217,6 +4572,21 @@ impl Ui {
                 self.sel_edit = Some(self.sel_filter.clone());
                 true
             }
+            // Slice 5: `,` is CDDA's SELECT_ALL in the
+            // PICKUP context (PIC-04, sim-missing until now)
+            // — mark every visible stack, both styles.
+            ',' if self.state.is_selector() => self.mark_all_visible(view),
+            // Slice 5 quantity prompt keys: `+`/`=` raise and
+            // `-` lowers the cursor stack's chosen quantity
+            // (mockup 06's `[ 3 / 12 ]`). Selector states
+            // only; Classic's grid does not display it, the
+            // Modern prompt does.
+            '+' | '=' if self.state.is_selector() => {
+                self.adjust_sel_quantity(view, 1)
+            }
+            '-' if self.state.is_selector() => {
+                self.adjust_sel_quantity(view, -1)
+            }
             // Parity P3: an invlet letter selects its row
             // (CDDA's persistent item hotkeys). The movement
             // aliases are excluded inside `sel_goto_invlet`
@@ -4323,6 +4693,77 @@ impl Ui {
             'j' | 'l' => self.move_action_cursor(1, len),
             'k' | 'h' => self.move_action_cursor(-1, len),
             _ => false,
+        }
+    }
+
+    /// Command-palette keys (slice 5): typing edits the
+    /// query live (cursor resets to the best match),
+    /// Up/Down move, Backspace deletes, Esc/`q`-as-text is
+    /// typing (only Esc closes — `q` is a query letter),
+    /// Enter executes and is world-intercepted (a no-op
+    /// here, the selector-Enter shape).
+    fn apply_palette_key(&mut self, key_code: i32) -> bool {
+        let len = self.palette_entries().len();
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.close_palette();
+                return true;
+            }
+            k if k == KEY_ENTER => return false,
+            k if k == KEY_UP => {
+                if self.palette_cursor > 0 {
+                    self.palette_cursor -= 1;
+                    return true;
+                }
+                return false;
+            }
+            k if k == KEY_DOWN => {
+                if self.palette_cursor + 1 < len {
+                    self.palette_cursor += 1;
+                    return true;
+                }
+                return false;
+            }
+            k if k == KEY_BACKSPACE => {
+                if self.palette_query.pop().is_some() {
+                    self.palette_cursor = 0;
+                    return true;
+                }
+                return false;
+            }
+            _ => {}
+        }
+        let Some(ch) = char::from_u32(key_code as u32) else {
+            return false;
+        };
+        if ch.is_control() {
+            return false;
+        }
+        self.palette_query.push(ch);
+        self.palette_cursor = 0;
+        true
+    }
+
+    /// The palette window rect in grid cells (mockup 04:
+    /// a centred panel over the world).
+    fn palette_window(&self, layout: &Layout) -> (usize, usize, usize, usize) {
+        let w = (layout.cols * 55 / 100).clamp(40, layout.cols.saturating_sub(4).max(40));
+        let h = (layout.rows * 55 / 100).clamp(12, layout.rows.saturating_sub(4).max(12));
+        let left = layout.cols.saturating_sub(w) / 2;
+        let top = layout.rows.saturating_sub(h) / 2;
+        (top, left, top + h - 1, left + w - 1)
+    }
+
+    /// First visible palette entry index (cursor kept in
+    /// the window; shared by renderer and click).
+    fn palette_top(&self) -> usize {
+        let layout = self.layout();
+        let (top, _l, bottom, _r) = self.palette_window(&layout);
+        let page = bottom.saturating_sub(top + 4).max(1);
+        if self.palette_cursor >= page {
+            self.palette_cursor + 1 - page
+        } else {
+            0
         }
     }
 
@@ -4752,6 +5193,41 @@ impl Ui {
         if self.state == UiState::Character {
             return self.apply_character_click(x, y, view);
         }
+        // Command palette (slice 5): a click selects the
+        // entry row (execution is Enter / the Blitz row
+        // click, world-intercepted).
+        if self.state == UiState::Palette {
+            let layout = self.layout();
+            let (top, left, _bottom, right) = self.palette_window(&layout);
+            let col = (x.max(0) as usize) / layout.cell_w.max(1) as usize;
+            let row = (y.max(0) as usize) / layout.cell_h.max(1) as usize;
+            if col < left || col > right || row < top + 3 {
+                return false;
+            }
+            let idx = self.palette_top() + (row - (top + 3));
+            if idx < self.palette_entries().len() && idx != self.palette_cursor {
+                self.palette_cursor = idx;
+                return true;
+            }
+            return false;
+        }
+        // Item-action menu (slice 5): a click selects the
+        // verb entry (the menu's own cursor).
+        if self.state == UiState::ItemAction {
+            let layout = self.layout();
+            let win = self.sel_window(&layout);
+            let row = (y.max(0) as usize) / layout.cell_h.max(1) as usize;
+            let y0 = win.0 + 1;
+            if row <= y0 {
+                return false;
+            }
+            let idx = row - y0 - 1;
+            if idx < view.action_entries.len() && idx != self.action_cursor {
+                self.action_cursor = idx;
+                return true;
+            }
+            return false;
+        }
         // Extended description (Lane P5): a click on the
         // tab bar selects that tab (the renderer's spans).
         if self.state == UiState::ExtendedDesc {
@@ -4787,8 +5263,11 @@ impl Ui {
             // Modern Inventory headings stay clickable with
             // every section collapsed (zero visible items);
             // elsewhere an empty list selects nothing.
-            let modern_inv = self.state == UiState::Inventory
-                && self.effective_menu_style(MenuId::Inventory) == MenuStyle::Modern;
+            let modern_inv = (self.state == UiState::Inventory
+                && self.effective_menu_style(MenuId::Inventory) == MenuStyle::Modern)
+                || (self.modern_selectors()
+                    && (self.state.is_selector()
+                        || self.state == UiState::VerbSelect));
             if self.sel_item_count() == 0 && !modern_inv {
                 return false;
             }
@@ -5098,6 +5577,7 @@ impl Ui {
             UiState::ItemAction => self.render_action_menu(view, &layout),
             UiState::Targeting => self.render_look(view, &layout),
             UiState::WaitMenu => self.render_wait_menu(view, &layout),
+            UiState::Palette => self.render_palette(view, &layout),
         }
     }
 
@@ -5771,6 +6251,22 @@ impl Ui {
                         put_line(g, dy, "Worn: yes", COL_FG);
                         dy += 1;
                     }
+                    // Slice 5: applicable-verb buttons (the
+                    // Blitz detail pane's buttons, mirrored):
+                    // exactly item_action_entries for the
+                    // cursor item, nothing inapplicable.
+                    dy += 1;
+                    for entry in &view.action_entries {
+                        if dy >= b {
+                            break;
+                        }
+                        let mut label = entry.verb.menu_label().to_string();
+                        if let Some(first) = label.get_mut(0..1) {
+                            first.make_ascii_uppercase();
+                        }
+                        put_line(g, dy, &format!("[{label}]"), COL_ACCENT);
+                        dy += 1;
+                    }
                 }
                 None => {
                     put_line(g, dy, "(nothing carried)", COL_DIM);
@@ -5850,6 +6346,9 @@ impl Ui {
     /// Single-choice: no mark boxes (the confirm acts on
     /// the cursor row).
     fn render_verb_selector(&mut self, view: &UiView, layout: &Layout) {
+        if self.modern_selectors() {
+            return self.render_selector_modern(view, layout);
+        }
         self.sel_ensure(view);
         let win = self.sel_base(view, layout);
         let (t, l, _b, _r) = win;
@@ -5869,6 +6368,9 @@ impl Ui {
     /// entry per verb the item supports, the menu cursor
     /// highlighted. The inventory stays drawn beneath.
     fn render_action_menu(&mut self, view: &UiView, layout: &Layout) {
+        if self.modern_selectors() {
+            return self.render_action_modern(view, layout);
+        }
         self.render_inventory(view, layout);
         let entries = &view.action_entries;
         if entries.is_empty() {
@@ -7725,6 +8227,355 @@ impl Ui {
         }
     }
 
+    /// Modern selector grid fallback (slice 5, mockup 06):
+    /// search + match count, [Mark all], quantity prompt,
+    /// collapsible category sections, checkbox rows with
+    /// no invlet letters, detail/actions pane right. The
+    /// Blitz document is primary; this mirrors its content
+    /// so the equivalence gate drives it headless. Shared
+    /// by Pickup / Drop / DropAdjacent / VerbSelect (verb
+    /// selector: single-choice, no marks/quantity).
+    fn render_selector_modern(&mut self, view: &UiView, layout: &Layout) {
+        self.sel_ensure(view);
+        let win = self.sel_base(view, layout);
+        let (t, l, b, r) = win;
+        if r > l + 1 && b > t + 1 {
+            let blank: String = std::iter::repeat_n(' ', r - l - 1).collect();
+            for y in (t + 1)..b {
+                self.grid.text(l + 1, y, &blank, COL_FG, COL_BG);
+            }
+        }
+        let dx = self.modern_detail_col(layout);
+        let list_right = dx.saturating_sub(1);
+        let selector = self.state.is_selector();
+        let title = match self.state {
+            UiState::Pickup => "Pick up (Modern)".to_string(),
+            UiState::Drop => "Drop (Modern)".to_string(),
+            UiState::DropAdjacent => "Drop adjacent (Modern)".to_string(),
+            _ => format!("{} (Modern)", self.verb.title()),
+        };
+        let src: &[UiItemRow] = match self.state {
+            UiState::Pickup => &view.ground_rows,
+            UiState::VerbSelect => &view.verb_rows,
+            _ => &view.carried_rows,
+        };
+        let cursor_src = self.cursor_source();
+        let cursor_row: Option<UiItemRow> =
+            cursor_src.and_then(|s| src.get(s).cloned());
+        let matches = self.sel_match_count();
+        let match_word = if matches == 1 { "match" } else { "matches" };
+        let filter = self.sel_filter_text().to_string();
+        let search_line = if filter.is_empty() {
+            format!("Search [/]: (type to filter)   {matches} {match_word}")
+        } else {
+            format!("Search [/]: {filter}   {matches} {match_word}")
+        };
+        let qty_line = match (selector, cursor_src, &cursor_row) {
+            (true, Some(s), Some(row)) => format!(
+                "[Mark all]   Quantity: [ {} / {} ]  [-] [+]",
+                self.sel_quantity(s),
+                row.count
+            ),
+            (true, _, _) => "[Mark all]   Quantity: [ - / - ]".to_string(),
+            _ => "Click an item, then confirm. Only eligible items are listed.".to_string(),
+        };
+        let capacity_line = format!(
+            "Capacity: {:.1} / {:.1} lbs   Volume: {:.2} L",
+            lbs(view.carried_weight_g),
+            lbs(view.weight_capacity_g),
+            litres(
+                view.carried_rows
+                    .iter()
+                    .map(|x| x.volume_ml * x.count as u64)
+                    .sum::<u64>()
+            )
+        );
+        let marked_count = self.marked.len();
+        {
+            let g = &mut self.grid;
+            g.text_bold(l + 2, t + 1, &title, COL_ACCENT, COL_BG);
+            g.text(l + 2, t + 2, &search_line, COL_DIM, COL_BG);
+            g.text(l + 2, t + 3, &qty_line, COL_FG, COL_BG);
+            if r > l + 2 {
+                let div: String = std::iter::repeat_n('─', r - l - 3).collect();
+                g.text(l + 2, t + 4, &div, COL_DIM, COL_BG);
+            }
+            g.text(l + 2, t + 5, &capacity_line, COL_DIM, COL_BG);
+            for y in (t + 1)..b {
+                g.put(dx, y, '│', COL_DIM, COL_BG);
+            }
+        }
+        let (lt, lb) = self.sel_list_area(win);
+        let page = lb.saturating_sub(lt) + 1;
+        self.sel_fit(page);
+        enum Draw {
+            Heading(String),
+            Item { ordinal: usize, src: usize, marked: bool, qty: usize },
+        }
+        let mut draws: Vec<(usize, Draw)> = Vec::new();
+        let mut ordinal = 0usize;
+        for (line_idx, row) in self.sel_rows.iter().enumerate() {
+            match row {
+                SelRow::Heading { name, collapsed, count, .. } => {
+                    if line_idx >= self.sel_top && line_idx < self.sel_top + page {
+                        let label = if *collapsed {
+                            format!("[+] {name} ({count})")
+                        } else {
+                            format!("[-] {name}")
+                        };
+                        draws.push((lt + line_idx - self.sel_top, Draw::Heading(label)));
+                    }
+                }
+                SelRow::Item(src_i) => {
+                    if line_idx >= self.sel_top && line_idx < self.sel_top + page {
+                        draws.push((
+                            lt + line_idx - self.sel_top,
+                            Draw::Item {
+                                ordinal,
+                                src: *src_i,
+                                marked: self.is_marked(*src_i),
+                                qty: self.sel_quantity(*src_i),
+                            },
+                        ));
+                    }
+                    ordinal += 1;
+                }
+            }
+        }
+        let cursor_now = self.cursor;
+        let item_count_now = self.sel_item_count();
+        {
+            let g = &mut self.grid;
+            if item_count_now == 0 {
+                g.text(l + 2, lt, "(no matches)", COL_DIM, COL_BG);
+            }
+            for (y, draw) in draws {
+                match draw {
+                    Draw::Heading(name) => {
+                        g.text(l + 2, y, &name, COL_PINK, COL_BG);
+                    }
+                    Draw::Item { ordinal, src: si, marked, qty } => {
+                        let Some(row) = src.get(si) else { continue };
+                        let selected = ordinal == cursor_now;
+                        let bg = if selected { COL_HILITE_BG } else { COL_BG };
+                        if selected && list_right > l + 1 {
+                            g.fill_bg(l + 1, y, list_right - l - 1, 1, COL_HILITE_BG);
+                        }
+                        let marker = if selected { ">" } else { " " };
+                        let mut line = if selector {
+                            format!(
+                                "{marker} [{}] {}",
+                                if marked { "x" } else { " " },
+                                row.name
+                            )
+                        } else {
+                            format!("{marker} {}", row.name)
+                        };
+                        if row.count > 1 {
+                            line.push_str(&format!(" × {}", row.count));
+                        }
+                        if selector && qty > 1 {
+                            line.push_str(&format!("  (take {qty})"));
+                        }
+                        let wv = format!(
+                            "{:.1} lbs  {:.2} L",
+                            lbs(row.weight_g * row.count as u64),
+                            litres(row.volume_ml * row.count as u64)
+                        );
+                        let name_w = list_right
+                            .saturating_sub(l + 2)
+                            .saturating_sub(wv.chars().count() + 1)
+                            .max(4);
+                        let line: String = line.chars().take(name_w).collect();
+                        let fg = if selected { COL_ACCENT } else { COL_FG };
+                        g.text(l + 2, y, &line, fg, bg);
+                        let x = list_right.saturating_sub(1 + wv.chars().count());
+                        g.text(x, y, &wv, COL_DIM, bg);
+                    }
+                }
+            }
+        }
+        // Detail / actions pane.
+        let dx_text = dx + 2;
+        let detail_w = r.saturating_sub(dx_text + 1).max(8);
+        let mut dy = t + 1;
+        let put = |g: &mut CellGrid, y: usize, s: &str, fg: [u8; 4]| {
+            let s: String = s.chars().take(detail_w).collect();
+            g.text(dx_text, y, &s, fg, COL_BG);
+        };
+        {
+            let g = &mut self.grid;
+            match &cursor_row {
+                Some(row) => {
+                    let mut name = row.name.clone();
+                    if row.count > 1 {
+                        name.push_str(&format!(" × {}", row.count));
+                    }
+                    put(g, dy, &format!("{name} - actions"), COL_ACCENT);
+                    dy += 2;
+                    if !row.description.is_empty() {
+                        let mut line = String::new();
+                        for word in row.description.split_whitespace() {
+                            if !line.is_empty()
+                                && line.chars().count() + 1 + word.chars().count() > detail_w
+                            {
+                                put(g, dy, &line, COL_FG);
+                                dy += 1;
+                                line = String::new();
+                                if dy >= b.saturating_sub(8) {
+                                    break;
+                                }
+                            }
+                            if !line.is_empty() {
+                                line.push(' ');
+                            }
+                            line.push_str(word);
+                        }
+                        if !line.is_empty() && dy < b.saturating_sub(8) {
+                            put(g, dy, &line, COL_FG);
+                            dy += 1;
+                        }
+                        dy += 1;
+                    }
+                    put(
+                        g,
+                        dy,
+                        &format!(
+                            "Weight: {:.2} lbs each   Volume: {:.2} L each",
+                            lbs(row.weight_g),
+                            litres(row.volume_ml)
+                        ),
+                        COL_DIM,
+                    );
+                    dy += 2;
+                }
+                None => {
+                    put(g, dy, "(nothing selected)", COL_DIM);
+                    dy += 2;
+                }
+            }
+            let confirm_label = match self.state {
+                UiState::Pickup => "[Take (pick up)]".to_string(),
+                UiState::Drop => "[Drop]".to_string(),
+                UiState::DropAdjacent => "[Drop adjacent...]".to_string(),
+                _ => {
+                    let label = self.verb.menu_label();
+                    let mut label = label.to_string();
+                    if let Some(first) = label.get_mut(0..1) {
+                        first.make_ascii_uppercase();
+                    }
+                    format!("[{label}]")
+                }
+            };
+            if dy < b {
+                put(g, dy, &confirm_label, COL_ACCENT);
+                dy += 1;
+            }
+            if selector && dy < b {
+                put(g, dy, "[Mark all]", COL_FG);
+                dy += 2;
+                put(
+                    g,
+                    dy,
+                    &format!("{marked_count} marked. Enter confirms."),
+                    COL_DIM,
+                );
+            }
+        }
+        let footer = if selector {
+            "Click: mark   , mark all   +/- quantity   / search   Enter: confirm   Esc: back"
+        } else {
+            "Click: select   / search   Enter: confirm   Esc: back"
+        };
+        self.sel_footer(win, footer);
+    }
+
+    /// Modern item-action menu grid fallback (slice 5,
+    /// mockup 06 right panel): verb buttons, no hotkey
+    /// letters as the primary affordance.
+    fn render_action_modern(&mut self, view: &UiView, layout: &Layout) {
+        self.render_inventory(view, layout);
+        let entries = view.action_entries.clone();
+        if entries.is_empty() {
+            return;
+        }
+        let win = self.sel_window(layout);
+        let (t, _l, _b, r) = win;
+        let item_name = self
+            .action_source
+            .and_then(|s| view.carried_rows.get(s))
+            .map(|row| row.name.clone())
+            .unwrap_or_default();
+        let title = format!("{item_name} - actions (Modern)");
+        let w = entries
+            .iter()
+            .map(|e| e.verb.menu_label().chars().count() + 4)
+            .chain([title.chars().count() + 2])
+            .max()
+            .unwrap_or(20)
+            + 2;
+        let h = entries.len() + 3;
+        let (x0, y0) = (r + 1 - w.min(r), t + 1);
+        let g = &mut self.grid;
+        g.fill_bg(x0, y0, w, h, COL_BG);
+        g.border(x0, y0, w, h, COL_FG, COL_BG);
+        g.text_bold(x0 + 2, y0 + 1, &title, COL_ACCENT, COL_BG);
+        for (i, e) in entries.iter().enumerate() {
+            let y = y0 + 2 + i;
+            let selected = i == self.action_cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(x0 + 1, y, w - 2, 1, COL_HILITE_BG);
+            }
+            let mut label = e.verb.menu_label().to_string();
+            if let Some(first) = label.get_mut(0..1) {
+                first.make_ascii_uppercase();
+            }
+            let fg = if selected { COL_ACCENT } else { COL_FG };
+            g.text(x0 + 2, y, &format!("[{label}]"), fg, bg);
+        }
+    }
+
+    /// Command palette grid fallback (slice 5, mockup 04):
+    /// centred panel over the gameplay frame, query line,
+    /// filtered entries with key hints.
+    fn render_palette(&mut self, view: &UiView, layout: &Layout) {
+        self.render_gameplay(view, layout);
+        let (t, l, b, r) = self.palette_window(layout);
+        let entries = self.palette_entries();
+        let top = self.palette_top();
+        let g = &mut self.grid;
+        g.fill_bg(l, t, r - l + 1, b - t + 1, COL_BG);
+        g.border(l, t, r - l + 1, b - t + 1, COL_FG, COL_BG);
+        g.text_bold(l + 2, t + 1, "Command palette (Ctrl+K) (Modern)", COL_ACCENT, COL_BG);
+        g.text(l + 2, t + 2, &format!("> {}", self.palette_query), COL_FG, COL_BG);
+        let page = b.saturating_sub(t + 4).max(1);
+        if entries.is_empty() {
+            g.text(l + 2, t + 3, "(no matching commands)", COL_DIM, COL_BG);
+        }
+        for (i, entry) in entries.iter().enumerate().skip(top).take(page) {
+            let y = t + 3 + (i - top);
+            let selected = i == self.palette_cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(l + 1, y, r - l - 1, 1, COL_HILITE_BG);
+            }
+            let line = format!("{} - {}", entry.label, entry.detail);
+            let line: String = line.chars().take(r.saturating_sub(l + 6)).collect();
+            let fg = if selected { COL_ACCENT } else { COL_FG };
+            g.text(l + 2, y, &line, fg, bg);
+            let kx = r.saturating_sub(1 + entry.key_hint.chars().count());
+            g.text(kx, y, &entry.key_hint, COL_DIM, bg);
+        }
+        g.text(
+            l + 2,
+            b - 1,
+            "Type what you want to do. Enter runs it. Esc: back",
+            COL_DIM,
+            COL_BG,
+        );
+    }
+
     /// The selector renderer (Pickup / Drop / DropAdjacent;
     /// Lane M1 behaviour, Parity P3 geometry): CDDA's
     /// inventory_selector windows — Pickup at rows 10..34,
@@ -7743,6 +8594,9 @@ impl Ui {
     /// Dp3) beside "ITEMS TO DROP"; Pickup's carries "FLOOR"
     /// beside "ITEMS TO PICK UP".
     fn render_selector(&mut self, view: &UiView, layout: &Layout) {
+        if self.modern_selectors() {
+            return self.render_selector_modern(view, layout);
+        }
         self.sel_ensure(view);
         let win = self.sel_base(view, layout);
         let (t, l, _b, _r) = win;

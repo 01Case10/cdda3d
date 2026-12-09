@@ -767,7 +767,7 @@ impl World {
                 if !input.pressed {
                     return Vec::new();
                 }
-                self.apply_key(reg, input.key_code)
+                self.apply_key(reg, input.key_code, input.modifiers)
             }
             InputKind::MouseButton => {
                 if !input.pressed || self.ui.mode() != UiMode::UiInput {
@@ -829,7 +829,42 @@ impl World {
     }
 
     /// One pressed Key, routed by the UI mode (S4).
-    fn apply_key(&mut self, reg: &DefRegistry, key_code: i32) -> Vec<MessageT> {
+    fn apply_key(&mut self, reg: &DefRegistry, key_code: i32, modifiers: u32) -> Vec<MessageT> {
+        // Command palette opener (slice 5, PAL-00): Ctrl+K
+        // (modifiers bit 2 = ctrl, ui-share input.rs) in
+        // Modern style, from Gameplay or any UiInput state
+        // except MainMenu (no game behind it) and Options.
+        // Classic keeps today's behaviour exactly: modifiers
+        // ignored, the `k` key does what `k` does. Ctrl+K
+        // inside the palette closes it back.
+        let ctrl = modifiers & 2 != 0;
+        if ctrl
+            && matches!(char::from_u32(key_code as u32), Some('k' | 'K'))
+            && self.ui.modern_selectors()
+            && !matches!(self.ui.state(), UiState::MainMenu | UiState::Options)
+        {
+            if self.ui.state() == UiState::Palette {
+                self.ui.close_palette();
+            } else {
+                // Recipe entries need the crafting index;
+                // install it the way first publish does.
+                if !self.ui.has_crafting_index() {
+                    self.ui.set_crafting_index(std::sync::Arc::new(
+                        crate::ui::CraftingIndex::build(reg),
+                    ));
+                }
+                self.ui.open_palette();
+            }
+            return self.ui_flush(reg);
+        }
+        // Enter in the palette executes the selected entry
+        // through its own key's path (world intercept, the
+        // selector-Enter shape).
+        if key_code == ui_share::input::KEY_ENTER
+            && self.ui.state() == UiState::Palette
+        {
+            return self.confirm_palette(reg);
+        }
         // UiInput: the state machine consumes the key; the
         // world does not change and no turn is consumed.
         if self.ui.mode() == UiMode::UiInput {
@@ -979,6 +1014,15 @@ impl World {
                     // adjacent tile; the turn flushes.
                     PendingAction::DropAdjacent => {
                         self.apply_drop_adjacent(reg, dir);
+                        // Slice 5: quantity turn cost (max
+                        // chosen quantity, as confirm_selector).
+                        let turns = self.pending_drop_turns.max(1);
+                        self.pending_drop_turns = 1;
+                        let mut msgs = Vec::new();
+                        for _ in 0..turns {
+                            msgs.extend(self.flush_turn(reg));
+                        }
+                        return msgs;
                     }
                 }
                 return self.flush_turn(reg);
@@ -1628,84 +1672,141 @@ impl World {
         true
     }
 
-    /// Confirm a Lane M1 selector with Enter: execute the
-    /// chosen rows under the EXISTING S6 rules, close the
-    /// menu, and flush exactly one turn (plus the MapInput
-    /// UiFrame that closes the menu on the client).
-    ///
-    /// Named simplifications (missing-menus plan, Lane M1.3):
-    /// (1) one unit per chosen stack per confirmation — the
-    /// S6 rules move one unit; CDDA's count prompts and
-    /// take-all are not modelled; (2) multi-select is
-    /// mark-based (Space/Right mark, Left unmarks; Enter
-    /// with no marks acts on the cursor row alone), not
-    /// CDDA's full multidrop count UI. A confirmation with
-    /// an empty selection (empty menu) closes the menu and
-    /// spends NO turn. (Parity P3: the selection is read in
-    /// SOURCE indices — `Ui::selection_sources` — so the
-    /// category grouping and the `/` filter cannot misattach
-    /// a mark to a different stack; the chosen item ids are
-    /// resolved BEFORE any mutation, indices shift as
-    /// stacks empty.)
+    /// Execute the palette's selected entry (slice 5):
+    /// a Key entry replays exactly that gameplay key from
+    /// Gameplay (same dispatch, same turn cost, same
+    /// refusal); a recipe entry opens Crafting on it.
+    /// No entry (empty filter): nothing, palette stays.
+    fn confirm_palette(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let Some(entry) = self.ui.palette_selected() else {
+            return Vec::new();
+        };
+        match entry.action {
+            crate::ui::PaletteAction::Key(key) => {
+                // Close to Gameplay first: the key's own
+                // dispatch is the MapInput path, exactly as
+                // if pressed on the map.
+                self.ui.open(UiState::Gameplay, self.player_pos());
+                self.apply_key(reg, key as i32, 0)
+            }
+            crate::ui::PaletteAction::CraftRecipe(idx) => {
+                let Some(name) = self.ui.craft_recipe_result_name(idx) else {
+                    return Vec::new();
+                };
+                self.ui.open_crafting_recipe(&name, self.player_pos());
+                self.ui_flush(reg)
+            }
+        }
+    }
+
+    /// Confirm a selector with Enter: execute the chosen
+    /// rows at their chosen quantities (slice 5: quantity
+    /// prompt, `+/-`; default 1 = the historical one unit
+    /// per stack), close the menu, and flush a turn per
+    /// unit of the largest chosen quantity — the cost of
+    /// that many repeated one-unit confirms. Pickup over
+    /// weight capacity refuses (PIC-07): selector stays
+    /// open, no turn. Multi-select is mark-based; Enter
+    /// with no marks acts on the cursor row alone. An
+    /// empty selection closes and spends NO turn.
     fn confirm_selector(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
         let state = self.ui.state();
         let view = self.ui_view(reg);
         // Install the display-row model the confirm reads
         // (same install the render path performs).
         self.ui.sel_ensure(&view);
-        let selected = self.ui.selection_sources();
-        // The chosen item ids, resolved BEFORE any mutation.
-        let chosen_ids: Vec<u32> = match state {
+        let selected = self.ui.selection_quantities();
+        // The chosen (item id, quantity) pairs, resolved
+        // BEFORE any mutation; quantity clamped to the
+        // stack's count (slice 5 quantity prompt — absent
+        // quantity = 1, the Classic one-unit rule).
+        let chosen: Vec<(u32, usize)> = match state {
             UiState::Pickup => {
                 let stacks = self.player_pos().map(|p| self.tile_stacks(p));
                 selected
                     .iter()
-                    .filter_map(|&i| {
-                        stacks
-                            .as_ref()
-                            .and_then(|s| s.get(i))
-                            .map(|stack| stack.0)
+                    .filter_map(|&(i, qty)| {
+                        stacks.as_ref().and_then(|s| s.get(i)).map(|stack| {
+                            (stack.0, qty.min(stack.1 as usize).max(1))
+                        })
                     })
                     .collect()
             }
             _ => selected
                 .iter()
-                .filter_map(|&i| self.carried_items().get(i).map(|s| s.0))
+                .filter_map(|&(i, qty)| {
+                    self.carried_items()
+                        .get(i)
+                        .map(|s| (s.0, qty.min(s.1 as usize).max(1)))
+                })
                 .collect(),
         };
         let pos = self.player_pos();
-        // The menu closes whatever happens next.
-        self.ui.open(UiState::Gameplay, pos);
-        if selected.is_empty() {
+        if selected.is_empty() || chosen.is_empty() {
+            self.ui.open(UiState::Gameplay, pos);
             return self.ui_flush(reg);
         }
+        // PIC-07 refusal with reason (slice 5; CDDA refuses
+        // over-capacity pickup, the sim always succeeded):
+        // if the chosen units would push carried weight
+        // over capacity, refuse — nothing moves, no turn,
+        // the selector stays open with its marks.
+        if state == UiState::Pickup {
+            let add_g: u64 = selected
+                .iter()
+                .filter_map(|&(i, qty)| {
+                    view.ground_rows
+                        .get(i)
+                        .map(|r| r.weight_g * qty.min(r.count as usize) as u64)
+                })
+                .sum();
+            if view.carried_weight_g + add_g > view.weight_capacity_g {
+                self.log("That is too big to carry.".to_string());
+                return self.ui_flush(reg);
+            }
+        }
+        // Turn cost: the largest chosen quantity — one unit
+        // per stack is the historical 1 turn; taking 3 of
+        // one stack costs the 3 turns three Classic confirms
+        // would (slice 5 decision, gated dual-drive).
+        let turns = chosen.iter().map(|&(_, q)| q).max().unwrap_or(1);
+        self.ui.open(UiState::Gameplay, pos);
         match state {
-            // One unit per chosen ground stack (Parity P3:
-            // the pile is a list of stacks now, so each
-            // chosen stack executes its own pickup).
             UiState::Pickup => {
-                for id in chosen_ids {
-                    self.pickup_from_stack(reg, id);
+                for (id, qty) in chosen {
+                    for _ in 0..qty {
+                        self.pickup_from_stack(reg, id);
+                    }
                 }
             }
             UiState::Drop => {
                 let Some(target) = pos else {
                     return self.ui_flush(reg);
                 };
-                for id in chosen_ids {
-                    self.drop_stack_at(reg, id, target);
+                for (id, qty) in chosen {
+                    for _ in 0..qty {
+                        self.drop_stack_at(reg, id, target);
+                    }
                 }
             }
             // DropAdjacent: the drops wait for the direction
             // prompt — no turn yet, just the closing frame.
+            // Quantities ride as repeated ids.
             UiState::DropAdjacent => {
-                self.pending_drop = chosen_ids;
+                self.pending_drop = chosen
+                    .into_iter()
+                    .flat_map(|(id, qty)| std::iter::repeat_n(id, qty))
+                    .collect();
+                self.pending_drop_turns = turns;
                 self.pending = Some(PendingAction::DropAdjacent);
                 return self.ui_flush(reg);
             }
             _ => return self.ui_flush(reg),
         }
-        let mut msgs = self.flush_turn(reg);
+        let mut msgs = Vec::new();
+        for _ in 0..turns {
+            msgs.extend(self.flush_turn(reg));
+        }
         msgs.extend(self.ui_flush(reg));
         msgs
     }

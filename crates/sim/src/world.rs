@@ -516,6 +516,9 @@ pub struct World {
     /// carried item wire ids to drop, one unit each, when
     /// `pending` is `PendingAction::DropAdjacent`.
     pub pending_drop: Vec<u32>,
+    /// Slice 5: turn cost of the pending DropAdjacent
+    /// (max chosen quantity; 1 = the one-unit rule).
+    pub pending_drop_turns: usize,
     /// The UI state machine + shm store (S4). Owns its store
     /// (in-memory in-process; the server attaches a file store
     /// after the handshake).
@@ -1433,6 +1436,7 @@ impl World {
             last_snapshot_player_submap: None,
             pending: None,
             pending_drop: Vec::new(),
+            pending_drop_turns: 1,
             ui,
             carried,
             wielded: None,
@@ -2147,6 +2151,18 @@ impl World {
         let action_entries: Vec<crate::ui::ActionEntry> =
             if self.ui.state() == UiState::ItemAction {
                 match self.ui.action_source() {
+                    Some(src) => self.item_action_entries(reg, src),
+                    None => Vec::new(),
+                }
+            } else if self.ui.state() == UiState::Inventory
+                && self.ui.effective_menu_style(crate::ui::MenuId::Inventory)
+                    == crate::ui::MenuStyle::Modern
+            {
+                // Slice 5: the Modern inventory detail pane's
+                // verb buttons (grid fallback mirror of the
+                // Blitz pane) read the same entries Enter's
+                // item-action menu would list for the cursor.
+                match self.ui.cursor_source() {
                     Some(src) => self.item_action_entries(reg, src),
                     None => Vec::new(),
                 }

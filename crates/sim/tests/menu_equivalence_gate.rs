@@ -147,9 +147,12 @@ fn action_verbs_present(rows: &[String]) -> Vec<&'static str> {
     const LABELS: [&str; 9] = [
         "wield", "wear", "take off", "eat", "activate", "read", "disassemble", "throw", "drop",
     ];
+    // Modern renders verb buttons capitalised ([Wear]);
+    // the verb SET compared is the same either way.
+    let lowered: Vec<String> = rows.iter().map(|r| r.to_ascii_lowercase()).collect();
     LABELS
         .into_iter()
-        .filter(|label| contains(rows, label))
+        .filter(|label| contains(&lowered, label))
         .collect()
 }
 
@@ -958,7 +961,6 @@ fn t_cha_body_map_and_seven_tabs() {
 /// `Input.modifiers`, so Ctrl+K has no handler yet.
 /// Un-ignore in slice 5.
 #[test]
-#[ignore]
 fn t_pal_opens_and_eat_entry() {
     // (a) Classic: 'E' opens the Consume selector (crackers
     // are eligible in parity_lab).
@@ -977,13 +979,43 @@ fn t_pal_opens_and_eat_entry() {
         contains(&rows, "Command palette"),
         "Modern Ctrl+K opens the command palette: {rows:?}"
     );
+    // Esc closes, no turn.
+    let turn = modern.game_turn;
+    modern.apply_input(&reg, &esc_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay, "palette Esc closes");
+    assert_eq!(modern.game_turn, turn, "palette navigation costs no turn");
+    // Dual-drive: palette Eat entry executes Consume exactly
+    // as Classic 'E' + Enter does (same selector, same
+    // execution, same turn cost, same carried result).
+    classic.apply_input(&reg, &enter_input());
+    let classic_carried = snapshot(&classic).0;
+    let classic_turn = classic.game_turn;
+    modern.apply_input(&reg, &ctrl_k_input());
+    drive(&mut modern, &reg, "eat");
+    let rows = modern.ui_grid().row_strings();
+    assert!(contains(&rows, "Eat"), "palette search filters to Eat: {rows:?}");
+    modern.apply_input(&reg, &enter_input());
+    assert_eq!(
+        modern.ui_state(),
+        sim::ui::UiState::VerbSelect,
+        "palette Eat opens the same Consume selector as 'E'"
+    );
+    modern.apply_input(&reg, &enter_input());
+    assert_eq!(snapshot(&modern).0, classic_carried, "palette eat == Classic eat, carried");
+    assert_eq!(modern.game_turn, classic_turn, "palette eat == Classic eat, turn cost");
+    // Classic Ctrl+K is unchanged: modifiers ignored, 'k'
+    // moves north exactly as a plain 'k' does (no palette).
+    let (mut classic2, reg) = build_lab(MenuStyle::Classic);
+    let pos_before = classic2.player_pos();
+    classic2.apply_input(&reg, &ctrl_k_input());
+    assert_ne!(classic2.ui_state(), sim::ui::UiState::Palette, "no palette in Classic");
+    assert_ne!(classic2.player_pos(), pos_before, "Classic Ctrl+K still moves north");
 }
 
 /// PIC-01..03, PIC-08, PIC-09: pickup opens, marks, filters,
 /// shows weight/volume — via the Modern renderer (mockup 06).
 /// Un-ignore in slice 5.
 #[test]
-#[ignore]
 fn t_pic_search_and_marks() {
     // (a) Classic: step west onto the hammer tile ('h') and
     // 'g' opens Pickup over the tile's stacks (parity_lab
@@ -999,13 +1031,34 @@ fn t_pic_search_and_marks() {
         contains(&rows, "Search"),
         "Modern pickup has a Search box: {rows:?}"
     );
+    assert!(contains(&rows, "[-] Tools"), "collapsible section heading: {rows:?}");
+    assert!(contains(&rows, "[ ] hammer"), "checkbox row, no invlet: {rows:?}");
+    // Search filters (live, no turn), Esc clears the edit.
+    let turn = modern.game_turn;
+    drive(&mut modern, &reg, "/ham");
+    let rows = modern.ui_grid().row_strings();
+    assert!(contains(&rows, "1 match"), "search match count: {rows:?}");
+    modern.apply_input(&reg, &esc_input());
+    // Mark-all (PIC-04) then confirm: same world effect as
+    // Classic mark + Enter on this tile.
+    drive(&mut modern, &reg, ",");
+    let rows = modern.ui_grid().row_strings();
+    assert!(contains(&rows, "[x] hammer"), "mark-all marks the hammer: {rows:?}");
+    modern.apply_input(&reg, &enter_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
+    assert_eq!(modern.game_turn, turn + 1, "one stack, one turn");
+    classic.apply_input(&reg, &key_input(' '));
+    classic.apply_input(&reg, &enter_input());
+    assert_eq!(
+        snapshot(&modern).0, snapshot(&classic).0,
+        "Modern mark-all pickup == Classic mark pickup"
+    );
 }
 
 /// PIC-05, DRO-05: quantity prompts. SIM-CLASSIC-MISSING
 /// (parity P4/Dp2 — the sim selector has no count prompt);
 /// mockup 06 shows `[ 3 / 12 ]`. Un-ignore in slice 5.
 #[test]
-#[ignore]
 fn t_pic_quantity_prompt() {
     // (a) Classic documents today's one-unit rule: walk four
     // west to the rock x5 tile (4,8), open Pickup, mark the
@@ -1035,12 +1088,54 @@ fn t_pic_quantity_prompt() {
         contains(&rows, "Quantity"),
         "Modern pickup offers a Quantity prompt: {rows:?}"
     );
+    // Quantity 3 in one confirm == three Classic one-unit
+    // confirms: carried rock x3 -> x6, pile 5 -> 2, and the
+    // turn cost is 3 (a turn per unit, as repeated Classic
+    // confirms would spend).
+    let turn = modern.game_turn;
+    drive(&mut modern, &reg, "++");
+    let rows = modern.ui_grid().row_strings();
+    assert!(contains(&rows, "[ 3 / 5 ]"), "quantity prompt shows 3/5: {rows:?}");
+    modern.apply_input(&reg, &enter_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
+    assert!(
+        snapshot(&modern).0.iter().any(|&(_, n)| n == 6),
+        "quantity 3 takes three units: {:?}",
+        snapshot(&modern).0
+    );
+    assert_eq!(modern.tile_items([4, 8, 0]).map(|t| t.1), Some(2), "pile 5 -> 2");
+    assert_eq!(modern.game_turn, turn + 3, "a turn per unit taken");
+    // Quantity clamps to the stack count.
+    let (mut modern2, reg) = build_lab(MenuStyle::Modern);
+    drive(&mut modern2, &reg, "hhhhg++++++++");
+    let rows = modern2.ui_grid().row_strings();
+    assert!(contains(&rows, "[ 5 / 5 ]"), "quantity clamps to stack count: {rows:?}");
+    // Over-capacity refusal (PIC-07): fill the pack to
+    // near capacity, then confirming a pickup refuses —
+    // selector stays open, no turn, nothing taken.
+    let (mut modern3, reg) = build_lab(MenuStyle::Modern);
+    let capacity = modern3.ui_view(&reg).weight_capacity_g;
+    let glock = modern3.carried_items()[0].0;
+    while modern3.carried_weight_g(&reg) + 500 <= capacity {
+        modern3.carried_add(glock);
+    }
+    drive(&mut modern3, &reg, "hg");
+    modern3.apply_input(&reg, &key_input(' '));
+    let turn3 = modern3.game_turn;
+    let carried3 = snapshot(&modern3).0;
+    modern3.apply_input(&reg, &enter_input());
+    assert_eq!(
+        modern3.ui_state(),
+        sim::ui::UiState::Pickup,
+        "over-capacity pickup refuses and stays open"
+    );
+    assert_eq!(modern3.game_turn, turn3, "refusal costs no turn");
+    assert_eq!(snapshot(&modern3).0, carried3, "refusal takes nothing");
 }
 
 /// DRO-02, DRO-04: drop-to-adjacent with a direction prompt.
 /// Un-ignore in slice 5.
 #[test]
-#[ignore]
 fn t_dro_adjacent_destination() {
     // (a) Classic: 'D', Enter, direction 'l' drops the cursor
     // stack (the Glock) east; carried shrinks by one stack.
@@ -1059,6 +1154,20 @@ fn t_dro_adjacent_destination() {
         contains(&rows, "(Modern)"),
         "Modern drop marks its title (Modern): {rows:?}"
     );
+    assert!(contains(&rows, "Search"), "Modern drop has a Search box");
+    // Dual-drive: Modern confirm + direction lands the
+    // same stack on the same tile at the same turn cost.
+    let modern_turn = modern.game_turn;
+    modern.apply_input(&reg, &enter_input());
+    modern.apply_input(&reg, &key_input('l'));
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
+    assert_eq!(snapshot(&modern).0, snapshot(&classic).0, "Modern drop-adjacent == Classic");
+    assert_eq!(modern.game_turn, modern_turn + 1, "one stack, one turn");
+    assert_eq!(
+        modern.tile_items([9, 8, 0]).map(|t| t.1),
+        classic.tile_items([9, 8, 0]).map(|t| t.1),
+        "same landing tile east"
+    );
 }
 
 /// VER-02..09, ACT-01/02/04: verbs via the detail-pane button
@@ -1066,7 +1175,6 @@ fn t_dro_adjacent_destination() {
 /// Un-ignore in slice 5 (button path); the Enter-menu path is
 /// already LIVE in the folded rows.
 #[test]
-#[ignore]
 fn t_ver_detail_button_executes_wear() {
     // (a) Classic: 'i', six 'j's to the t-shirt, Enter opens
     // the item-action menu listing "wear".
@@ -1086,6 +1194,19 @@ fn t_ver_detail_button_executes_wear() {
         contains(&rows, "[Wear]"),
         "Modern detail pane has a [Wear] button: {rows:?}"
     );
+    // Dual-drive: executing Wear from the Modern menu
+    // (Enter opens the item-action menu, 'W' is its Wear
+    // hotkey — the same path the [Wear] button forwards)
+    // wears the t-shirt exactly as Classic does.
+    classic.apply_input(&reg, &key_input('W'));
+    let classic_carried = snapshot(&classic).0;
+    let classic_turn = classic.game_turn;
+    modern.apply_input(&reg, &enter_input());
+    let rows = modern.ui_grid().row_strings();
+    assert!(contains(&rows, "[Wear]"), "Modern item-action lists [Wear]: {rows:?}");
+    modern.apply_input(&reg, &key_input('W'));
+    assert_eq!(snapshot(&modern).0, classic_carried, "Modern wear == Classic wear, carried");
+    assert_eq!(modern.game_turn, classic_turn, "Modern wear == Classic wear, turn cost");
 }
 
 /// LOG-01..04: message log opens, scrolls, filters — via the
