@@ -404,3 +404,117 @@ suppress covered tiles' coarse stamps
 compose keeps its textured coarse stamp). Failing-first:
 wire_vehicle_gate's textured prep added 38 quads over the
 bare world before, thousands after (9/9).
+
+## 15. Height classes (2026-12-08, Joey approved the mockups)
+
+One sedan profile composed every vehicle at 1.44 m: buses,
+cube vans, semi cabs and armored hulls wore the sedan
+roofline with air between the 0.94 m beltline and the roof
+slab. The composer now assigns a height class from part
+composition (`classify_features`, never the prototype name —
+the composer only sees parts) and each class carries its own
+profile (clearance / deck-or-sill / glass band / roof, mockup
+units): sedan 5.5/15/22/22–23 (variant B, byte-identical,
+hash-pinned), SUV-wagon-pickup 7/18/28/28–29 (1.81 m), van
+6/20/32 with box roof 46–47 (2.94 m) and cab roof 33–34
+(2.13 m) per column, bus 6/24/46/50–51 (3.19 m), truck
+7/22/40/44–45 (2.81 m, flatbed bed deck 20 = 1.25 m),
+armored light 8/20/27/29–30 (1.88 m), armored heavy
+8/26/38/42–43 (2.69 m, deck = hull shoulder, glass top =
+vision-slit top), heli 6/20/36/39–40 (cabin 2.50 m). Thin
+bicycle/motorcycle keep the landed 1.10/1.20 m profiles.
+Derived heights follow the sedan offsets (frame clear−1.5..
+clear+2.5, seat clear+1.5..deck+2, nose deck−2, glass sheet
+scaled by band); bed floors, heli glass top/clearance and
+the armored slit depth (3 units) are assistant-chosen.
+Principal wheels take the mockup radii (SUV wheel 13 fine,
+van wheel_wide 15, bus/truck wheel_wide 16, armored
+wheel_armor 15 light / 16 heavy); other variants keep their
+landed radii.
+
+Walls reach the roof: board/hdboard/clothboard/stowboard/
+door_shutter/opaque-door parts under the roof extrude to the
+roof underside; doors carry the class glass band plus header
+(armored doors a vision slit over solid hull); bus window
+tiles are vertical glass with pillars, not sloped wedges;
+reinforced_windshield slopes like a windshield. A broken
+wall/door takes its band with it (frame-through damage
+unchanged). The turret remains the unnamed-def blocker
+(whole vehicle coarse on the wire) — no turret model was
+invented; the armored class applies to the hull. No rotor
+sprite exists (`small_civilian_rotors` has no tileset entry),
+so the heli cabin composes at class height and the rotor
+stays absent rather than invented; tail columns keep their
+roof part at deck height.
+
+Assignment rule (mockup README tree, refined by validation
+over all 253 concrete prototypes): rotor → heli; width 1
+with no roof → thin; wheel_armor, or hdroof/hdboard with
+roof coverage < 0.4 → armored (heavy if seat ≥ 6 or
+length ≥ 9); aisle ≥ 3 with seat ≥ 10, or a full window
+band (aisle ≥ 5, roof tiles ≥ 40, windshields ≥ 15,
+board < 8) → bus; board ≥ 8 with roof coverage ≥ 0.4 → van;
+wheel_wide → truck, or SUV height on a car-width (≤ 4 tile)
+body (passenger/cargo vans); length ≥ 7 → SUV; else sedan.
+Distribution over the 253: sedan 106, thin 46, SUV 36,
+van 20, heli 16, truck 11, armored heavy 8, bus 6, armored
+light 4. Refinements vs the mockup tree, each from a
+systematic misassignment in the sweep: security/prisoner
+vans and the Tatra (hd parts over a full van/truck body)
+land in Truck, not ArmoredLight; the two military cargo
+trucks (differing only in troop seats) both land heavy;
+the prison bus (aisle + window band, almost no `seat`
+parts) lands Bus; car-width wheel_wide vans land at SUV
+height, not truck-cab height. Accepted fallback landings:
+limousine in SUV, rotorless Osprey wreck in Bus, trains in
+Van/Bus, boats in Sedan/SUV, tour bus in Van.
+
+Bus z-level: the fine stamper caps a model at the layer
+depth (`stamp_model_rotated`, mesher/src/fine.rs — height >
+depth_z is `ExceedsTile`), so a 102-row bus model cannot
+stamp as one model. The composer splits rows past 96 into
+an overflow model keyed one z-level up and
+`vehicle_fine_scene` places it above its mount tile (only
+exact mounts count as covered, so the overflow never
+suppresses a coarse stamp on the level above). The bus
+composes at the full 3.19 m; nothing is capped at 3.00 m.
+
+Truck-cab tweak (Joey 2026-12-08: "the semi truck scale
+looks weird; the cab is way bigger than the back"): the
+footprint is faithful (tractor unit, sleeper roofed over
+3 of 9 tiles, bare chassis behind), but full-width walls
+and roof at 2.81 m over a 5-tile body read as one cargo
+box, with a full-tile windshield ramp. A truck *cab* —
+Truck class, roof span 1–3 columns, windshield ahead of
+the roof, so cargo-box trucks (security/prisoner vans)
+keep their box — now insets above the deck by 12 fine
+cells a side (assistant-chosen; walls, door glass band,
+windshield wedge and roof slab all move in, the outer
+band stops at the deck as a fender/step ledge, mirrors
+get an arm to the inset side), the windshield slope
+steepens to an 18-cell run then flat cowl, and roofed
+columns behind the cab column (the sleeper) step 2 units
+below the cab roof with a riser at the seam, so cab and
+sleeper read as two volumes. Same footprint, same 2.81 m.
+Flatbed (cab only) gets inset + steep windshield, no
+step, and reads better for it. Gate test
+`truck_cab_inset_steep_windshield_sleeper_step` failing-
+first (upper cab span 160 fine cells before, ≤136 after;
+sleeper top row 85 vs cab 89). Renders:
+semi_truck-composer-v2.png / flatbed_truck-composer-v2.png
+in the folder below.
+
+Gate: vehicle_height_class_gate (6 tests — heights per
+representative from the real fork layouts, bus overflow
+level, walls-to-roof, assignment on the 13 representatives,
+assignment + distribution over all 253 prototypes via
+committed fixtures) — 0/5 on the pre-class composer
+(SUV top row 45, cube-van wall top 45, no bus overflow),
+6/6 after (5 height-class + 1 truck-cab). vehicle_wheels_damage_gate 8/8 (undamaged sedan
+hash unchanged; its hdroof fixture now samples the
+armored-light roof row 59 instead of sedan row 45),
+real_scale 5/5, color 6/6, s4 2/2, tube 3/3, stage_g 2/2,
+sprite 2/2, texture 4/4, wire_vehicle 9/9. Visual sign-off
+is Joey's; composer renders in
+~/workspace/your_files/vehicle-height-classes-built-2026-12-08/
+(labelled, not engine captures).
