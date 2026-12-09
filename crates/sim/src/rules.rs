@@ -1031,6 +1031,18 @@ impl World {
             ui_share::input::KEY_RIGHT => Some((1, 0)),
             ui_share::input::KEY_UP => Some((0, -1)),
             ui_share::input::KEY_DOWN => Some((0, 1)),
+            // Numpad directions (KEYPAD_1..9 around the
+            // centre 5, which stays a wait/no-op turn):
+            // the engine forwards them distinct from
+            // main-row digits, and Look/Targeting read the
+            // same set (ui.rs `keypad_dir`).
+            k if (ui_share::input::KEY_KEYPAD_0 + 1..=ui_share::input::KEY_KEYPAD_0 + 9)
+                .contains(&k)
+                && k != ui_share::input::KEY_KEYPAD_0 + 5 =>
+            {
+                let n = k - ui_share::input::KEY_KEYPAD_0;
+                Some(((n - 1) % 3 - 1, 1 - (n - 1) / 3))
+            }
             _ => None,
         };
         let key = char::from_u32(key_code as u32).unwrap_or('\0');

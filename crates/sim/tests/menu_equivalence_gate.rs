@@ -54,6 +54,8 @@ fn scene_path(name: &str) -> PathBuf {
 
 const KEY_ENTER: i32 = 0x1002;
 const KEY_ESCAPE: i32 = 0x1001;
+/// Numpad codes are `KEY_KEYPAD_0 + n` (ui-share input).
+const KEY_KEYPAD_0: i32 = 0x1200;
 
 fn key_input(c: char) -> InputT {
     let mut input = InputT::default();
@@ -1322,6 +1324,46 @@ fn t_lok_extended_desc_tabs() {
         world.apply_input(&reg, &esc_input());
         assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay, "{style:?} Esc closes look");
         assert_eq!(world.game_turn, turn + 6, "{style:?} only the walk cost turns");
+        // Movement keys drive the look cursor (Joey,
+        // slice-6 follow-up): the full gameplay set (vi +
+        // diagonals), the WASD aliases Look already had
+        // for w/a completed with s/d (free in Look; in
+        // Gameplay s/d stay smash/drop), and the numpad
+        // directions the engine forwards as KEYPAD_*.
+        // Each step lands on the expected tile, no turns.
+        drive(&mut world, &reg, ";");
+        let start = world.ui.look_cursor();
+        let steps: [(i32, i32, i32); 16] = [
+            (KEY_KEYPAD_0 + 8, 0, -1), // numpad north
+            (KEY_KEYPAD_0 + 9, 1, -1), // numpad north-east
+            ('d' as i32, 1, 0),        // WASD east
+            ('s' as i32, 0, 1),        // WASD south
+            (KEY_KEYPAD_0 + 1, -1, 1), // numpad south-west
+            (KEY_KEYPAD_0 + 4, -1, 0), // numpad west
+            ('y' as i32, -1, -1),
+            ('n' as i32, 1, 1),
+            ('w' as i32, 0, -1),
+            ('a' as i32, -1, 0),
+            ('l' as i32, 1, 0),
+            ('j' as i32, 0, 1),
+            ('u' as i32, 1, -1),
+            ('b' as i32, -1, 1),
+            ('h' as i32, -1, 0),
+            ('k' as i32, 0, -1),
+        ];
+        let mut expect = start;
+        for (code, dx, dy) in steps {
+            world.apply_input(&reg, &key_code_input(code));
+            expect[0] += dx;
+            expect[1] += dy;
+            assert_eq!(
+                world.ui.look_cursor(),
+                expect,
+                "{style:?} movement key {code:#x} moves look cursor"
+            );
+        }
+        assert_eq!(world.game_turn, turn + 6, "{style:?} look movement costs no turn");
+        world.apply_input(&reg, &esc_input());
         grids.push(world.carried_items().to_vec());
     }
     assert_eq!(grids[0], grids[1], "look dual-drive: same world");
@@ -1414,6 +1456,20 @@ fn t_tar_fire_targeting_modern() {
             assert!(contains(&rows, "[Switch ammo]"), "Modern ammo button: {rows:?}");
         }
         let turn = world.game_turn;
+        // Movement keys move the targeting cursor too
+        // (shared look-cursor path): numpad east/west and
+        // the `d` east alias, back to the start tile, no
+        // turn. (`s` stays switch-mode here — conflict
+        // resolved for the existing binding, below.)
+        let start = world.ui.look_cursor();
+        world.apply_input(&reg, &key_code_input(KEY_KEYPAD_0 + 6));
+        assert_eq!(world.ui.look_cursor()[0], start[0] + 1, "{style:?} numpad east aims");
+        world.apply_input(&reg, &key_code_input(KEY_KEYPAD_0 + 4));
+        world.apply_input(&reg, &key_input('d'));
+        assert_eq!(world.ui.look_cursor()[0], start[0] + 1, "{style:?} d east aims");
+        world.apply_input(&reg, &key_input('h'));
+        assert_eq!(world.ui.look_cursor(), start, "{style:?} cursor back at start");
+        assert_eq!(world.game_turn, turn, "{style:?} aim movement costs no turn");
         // Switch ammo (one compatible stack: names it, no
         // turn), switch to burst (no turn), fire: 3 rounds.
         world.apply_input(&reg, &key_input('o'));

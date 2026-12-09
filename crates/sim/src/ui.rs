@@ -75,9 +75,28 @@ use ui_share::synthetic::synthetic_terrain_rect;
 use ui_share::TerrainRect;
 
 pub use ui_share::input::{
-    KEY_BACKSPACE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_LEFT, KEY_PAGE_DOWN,
-    KEY_PAGE_UP, KEY_RIGHT, KEY_TAB, KEY_UP,
+    KEY_BACKSPACE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_KEYPAD_0, KEY_LEFT,
+    KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_RIGHT, KEY_TAB, KEY_UP,
 };
+
+/// Numpad direction for a KEYPAD_* code (the engine
+/// forwards numpad keys distinct from main-row digits):
+/// the eight directions around KEYPAD_5 (centre = no
+/// direction). Shared by LookAround and Targeting; the
+/// gameplay map path mirrors it in rules.rs.
+fn keypad_dir(key_code: i32) -> Option<(i32, i32)> {
+    Some(match key_code - KEY_KEYPAD_0 {
+        1 => (-1, 1),
+        2 => (0, 1),
+        3 => (1, 1),
+        4 => (-1, 0),
+        6 => (1, 0),
+        7 => (-1, -1),
+        8 => (0, -1),
+        9 => (1, -1),
+        _ => return None,
+    })
+}
 
 /// The bundled font file's bytes (see module docs for the
 /// licence + SHA-256).
@@ -5263,6 +5282,10 @@ impl Ui {
             k if k == KEY_DOWN => return self.move_look_step(0, 1, look_bounds),
             k if k == KEY_LEFT => return self.move_look_step(-1, 0, look_bounds),
             k if k == KEY_RIGHT => return self.move_look_step(1, 0, look_bounds),
+            k if keypad_dir(k).is_some() => {
+                let (dx, dy) = keypad_dir(k).unwrap();
+                return self.move_look_step(dx, dy, look_bounds);
+            }
             _ => {}
         }
         let Some(ch) = char::from_u32(key_code as u32) else {
@@ -5281,10 +5304,15 @@ impl Ui {
                 self.look_fast_scroll = !self.look_fast_scroll;
                 true
             }
+            // Movement keys (Joey, slice-6 follow-up): the
+            // gameplay vi set + diagonals, arrows/numpad
+            // above, and WASD completed — `w`/`a` were
+            // already here, `s`/`d` are free in Look (in
+            // Gameplay they stay smash/drop).
             'h' | 'a' => self.move_look_step(-1, 0, look_bounds),
-            'l' => self.move_look_step(1, 0, look_bounds),
+            'l' | 'd' => self.move_look_step(1, 0, look_bounds),
             'k' | 'w' => self.move_look_step(0, -1, look_bounds),
-            'j' => self.move_look_step(0, 1, look_bounds),
+            'j' | 's' => self.move_look_step(0, 1, look_bounds),
             'y' => self.move_look_step(-1, -1, look_bounds),
             'u' => self.move_look_step(1, -1, look_bounds),
             'b' => self.move_look_step(-1, 1, look_bounds),
@@ -5429,6 +5457,10 @@ impl Ui {
             k if k == KEY_DOWN => return self.move_look(0, 1, look_bounds),
             k if k == KEY_LEFT => return self.move_look(-1, 0, look_bounds),
             k if k == KEY_RIGHT => return self.move_look(1, 0, look_bounds),
+            k if keypad_dir(k).is_some() => {
+                let (dx, dy) = keypad_dir(k).unwrap();
+                return self.move_look(dx, dy, look_bounds);
+            }
             _ => {}
         }
         let Some(ch) = char::from_u32(key_code as u32) else {
@@ -5439,8 +5471,11 @@ impl Ui {
                 self.state = UiState::Gameplay;
                 true
             }
+            // Same movement set as Look, minus `s`: in
+            // Targeting `s` is switch-mode (world-intercepted
+            // before this handler), so south stays `j`.
             'h' | 'a' => self.move_look(-1, 0, look_bounds),
-            'l' => self.move_look(1, 0, look_bounds),
+            'l' | 'd' => self.move_look(1, 0, look_bounds),
             'k' | 'w' => self.move_look(0, -1, look_bounds),
             'j' => self.move_look(0, 1, look_bounds),
             'y' => self.move_look(-1, -1, look_bounds),

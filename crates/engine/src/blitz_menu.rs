@@ -2908,7 +2908,7 @@ pub fn look_html(world: &World, reg: &DefRegistry) -> String {
         r#"<main class="rem-side"><section class="rem-panel">
 <div class="rem-title">{title}</div>
 {info}{lines}{buttons}{pad}
-<div class="rem-footer">Click a direction or a tile to move the cursor. Esc: {}</div>
+<div class="rem-footer">Movement keys, click a direction or a tile to move the cursor. Esc: {}</div>
 </section></main>"#,
         if targeting { "cancel" } else { "close" }
     ))
