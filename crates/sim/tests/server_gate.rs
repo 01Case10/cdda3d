@@ -137,8 +137,8 @@ fn s0_handshake_snapshot_turn_ping_shutdown() {
             let defs = td.defs.unwrap_or_default();
             assert_eq!(
                 defs.len(),
-                13_532,
-                "full Option C def table (0.I-1 base census)"
+                13_769,
+                "full Option C def table (0.I-1 census + synthesized turrets)"
             );
             assert_eq!(
                 td.connect_groups.unwrap_or_default().len(),

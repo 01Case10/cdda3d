@@ -439,13 +439,8 @@ roof underside; doors carry the class glass band plus header
 tiles are vertical glass with pillars, not sloped wedges;
 reinforced_windshield slopes like a windshield. A broken
 wall/door takes its band with it (frame-through damage
-unchanged). The turret remains the unnamed-def blocker
-(whole vehicle coarse on the wire) — no turret model was
-invented; the armored class applies to the hull. No rotor
-sprite exists (`small_civilian_rotors` has no tileset entry);
-the heli cabin composes at class height and tail columns
-keep their roof part at deck height. (The rotor itself
-landed later as a synthesized asset — §16.)
+unchanged). (The turret unnamed-def blocker and the
+missing rotor both landed later — §16 rotor, §17 turret.)
 
 Assignment rule (mockup README tree, refined by validation
 over all 253 concrete prototypes): rotor → heli; width 1
@@ -584,3 +579,45 @@ top row 79→91 (hub cap; cabin row still pinned by the
 broken-rotor test). Composer renders (labelled, not engine
 captures) in ~/workspace/your_files/heli-rotor-assets-2026-12-08/;
 visual sign-off is Joey's.
+## 17. Turret wire fix (2026-12-08, Joey: "fix the coarse wire issue")
+
+`turret_<gun>` parts (armored_car/apc/humvee and 12 other
+prototypes) had no static vpart def: the game synthesizes
+one per mountable gun at load (0.I-1 src/veh_type.cpp:
+568-632, copy of `turret_generic` + gun id/description/
+colour, USE_TANKS/USE_BATTERIES plumbing flags,
+get_looks_like classes, "mounted %s" name). The sim-defs
+importer now reproduces that synthesis (237 defs; table
+13,532 -> 13,769), so the vehicles spawn in the sim and
+derive named on the wire. One deviation: migrated/
+blacklisted guns are not hidden (NO_INSTALL_HIDDEN) — the
+importer does not load migration/blacklist data; the flag
+only hides an install-menu entry.
+
+Composer: a turret part extrudes its real Ultica CROWS
+sprite in plan over the roofline — vp_mounted_<gun> /
+vp_<gun> / turret_generic resolution (the tileset keys the
+art by gun, never vp_turret_*), tan surround masked out by
+corner colour, mount ring +3 units over the roof
+underside, housing to +6, dark gun/barrel pixels in the
+top band to +8 (0.44 m proud of the roof surface;
+assistant-chosen heights). Broken turret/mount emits
+nothing (frame-through). Guns whose art the tileset lacks
+(m2browning, mark19, 3-inch cannon, atgm) wear the generic
+machine-gun CROWS art, matching their in-game looks_like
+class except atgm (launcher class would draw the TOW tube;
+the composer only sees the base id, not the def's
+looks_like).
+
+Resilience: `vehicle_fine_scene` is per-tile now — one
+unnamed part leaves only its tile coarse (placeholder in
+the layout, its fine/overflow model dropped, tile not
+covered), the rest of the vehicle composes fine.
+
+Gates: sim vehicle_turret_gate 3/3 (synthesis, sweep of
+all 249 concrete 0.I-1 prototypes' parts, armored spawns),
+voxelizer vehicle_turret_gate 3/3 (sprite resolution,
+roof composition, broken absent), engine
+vehicle_turret_wire_gate 2/2 (armored/apc/humvee fine on
+the wire with turret above the roofline; unnamed-part
+per-tile fallback) — all failing-first on the pre-fix tree.

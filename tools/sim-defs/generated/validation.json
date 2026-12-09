@@ -7,6 +7,7 @@
    "abstract": 12,
    "id_less": 12,
    "abstract_or_id_less": 12,
+   "synthesized_turrets": 0,
    "expected": 1108,
    "actual": 1108,
    "pass": true
@@ -16,6 +17,7 @@
    "abstract": 0,
    "id_less": 0,
    "abstract_or_id_less": 0,
+   "synthesized_turrets": 0,
    "expected": 659,
    "actual": 659,
    "pass": true
@@ -25,6 +27,7 @@
    "abstract": 0,
    "id_less": 0,
    "abstract_or_id_less": 0,
+   "synthesized_turrets": 0,
    "expected": 124,
    "actual": 124,
    "pass": true
@@ -34,6 +37,7 @@
    "abstract": 0,
    "id_less": 0,
    "abstract_or_id_less": 0,
+   "synthesized_turrets": 0,
    "expected": 144,
    "actual": 144,
    "pass": true
@@ -43,6 +47,7 @@
    "abstract": 33,
    "id_less": 33,
    "abstract_or_id_less": 33,
+   "synthesized_turrets": 0,
    "expected": 1123,
    "actual": 1123,
    "pass": true
@@ -52,6 +57,7 @@
    "abstract": 190,
    "id_less": 190,
    "abstract_or_id_less": 190,
+   "synthesized_turrets": 0,
    "expected": 9912,
    "actual": 9912,
    "pass": true
@@ -61,12 +67,13 @@
    "abstract": 24,
    "id_less": 24,
    "abstract_or_id_less": 24,
-   "expected": 462,
-   "actual": 462,
+   "synthesized_turrets": 237,
+   "expected": 699,
+   "actual": 699,
    "pass": true
   }
  },
- "total_defs": 13532,
+ "total_defs": 13769,
  "dangling_total": 604,
  "dangling_allowlisted": 604,
  "dangling_unlisted": [],
@@ -281,10 +288,10 @@
     "no_tileset_entry": 6600
    },
    "VehiclePart": {
-    "defs": 462,
+    "defs": 699,
     "with_fg": 64,
     "with_bg": 2,
-    "no_tileset_entry": 398
+    "no_tileset_entry": 635
    }
   },
   "mismatches": [],
@@ -317,8 +324,8 @@
     "with_color": 9815
    },
    "VehiclePart": {
-    "defs": 462,
-    "with_color": 376
+    "defs": 699,
+    "with_color": 613
    }
   },
   "mismatches": [],
@@ -537,6 +544,67 @@
   {
    "check": "mon_zombie.description present",
    "actual": "A human body, swaying as it moves, an un",
+   "pass": true
+  },
+  {
+   "check": "turret_m249 synthesized (name/looks_like/TURRET)",
+   "actual": [
+    "mounted M249 machine gun",
+    "m249",
+    [
+     "TURRET"
+    ]
+   ],
+   "pass": true
+  },
+  {
+   "check": "turret_watercannon synthesized (name/looks_like/TURRET)",
+   "actual": [
+    "mounted water cannon",
+    "watercannon",
+    [
+     "TURRET",
+     "USE_TANKS"
+    ]
+   ],
+   "pass": true
+  },
+  {
+   "check": "turret_atgm_launcher synthesized (name/looks_like/TURRET)",
+   "actual": [
+    "mounted base gun",
+    "tow_launcher",
+    [
+     "TURRET"
+    ]
+   ],
+   "pass": true
+  },
+  {
+   "check": "turret_hk_g80 synthesized (name/looks_like/TURRET)",
+   "actual": [
+    "mounted H&K G80 railgun",
+    "mounted_hk_g80",
+    [
+     "TURRET"
+    ]
+   ],
+   "pass": true
+  },
+  {
+   "check": "turret_watercannon USE_TANKS (liquid ammo)",
+   "actual": [
+    "TURRET",
+    "USE_TANKS"
+   ],
+   "pass": true
+  },
+  {
+   "check": "turret_generic NO_INSTALL_HIDDEN after synthesis",
+   "actual": [
+    "TURRET",
+    "NO_INSTALL_HIDDEN"
+   ],
    "pass": true
   }
  ],

@@ -7,7 +7,7 @@
 //!
 //! Slices landed: S0 (socket skeleton: handshake, TileDefs,
 //! Snapshot, Ping/Pong, clean shutdown), S1 (the full S1a def
-//! registry — 13,532 real defs on the 0.I-1 base — plus the §3.4
+//! registry — 13,769 real defs on the 0.I-1 base (incl. 237 synthesized turret defs) — plus the §3.4
 //! scene loader and the Snapshot builder; stub_house and the
 //! roofed-house pair reproduce the `proto::samples` fixtures
 //! semantically), S2 (the turn loop: one pressed Key Input = one
