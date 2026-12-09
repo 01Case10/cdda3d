@@ -609,14 +609,43 @@ struct Zones {
     class: HeightClass,
     profile: Profile,
     /// Per-column roof slab heights where a class has two
-    /// rooflines (van box vs cab, heli cabin vs tail);
-    /// columns absent here take the profile roof.
+    /// rooflines (van box vs cab, heli cabin vs tail,
+    /// truck cab vs sleeper); columns absent here take
+    /// the profile roof.
     col_roof_z: std::collections::HashMap<i32, (f64, f64)>,
+    /// Truck-cab tumblehome inset in fine cells a side
+    /// above the deck (0 = none). Joey 2026-12-08: the
+    /// semi cab read as one cargo box — full-width
+    /// walls/roof at 2.81 m over a 5-tile body. Scoped
+    /// by composition to a cab (Truck class, roof span
+    /// 1-3 columns, windshield ahead of the roof), not
+    /// a cargo box: security/prisoner vans keep their
+    /// box. Assistant-chosen: 12 fine cells (37.5 cm) a
+    /// side, windshield slope run 18 fine cells, sleeper
+    /// roof stepped 2 units (12.5 cm) below the cab.
+    cab_inset: i32,
 }
+
+/// Truck windshield slope run in fine cells: the glass
+/// reaches the deck 18 cells into its tile (0.56 m run
+/// for the 1.13 m glass band, ~63 degrees), then a flat
+/// cowl — not a ramp over the whole hood tile.
+const TRUCK_WINDSHIELD_RUN: f64 = 18.0;
 
 impl Zones {
     fn roof_z_at(&self, tx: i32) -> (f64, f64) {
         self.col_roof_z.get(&tx).copied().unwrap_or(self.profile.roof_z)
+    }
+    /// Is this cell in the truck cab's inset outer band
+    /// (above-deck geometry there is clipped to the
+    /// deck, so the upper cab reads narrower than the
+    /// hood/fender line)? Columns: the rear wall behind
+    /// the roof through the windshield column.
+    fn inset_clip(&self, tx: i32, ty: i32, ly: i32) -> bool {
+        self.cab_inset > 0
+            && self.roof_x0 - 1 <= tx && tx <= self.cabin_x1
+            && ((ty == self.row_lo && ly < self.cab_inset)
+                || (ty == self.row_hi && ly >= FINE - self.cab_inset))
     }
 }
 
@@ -707,6 +736,17 @@ fn zones(tiles: &BTreeMap<(i32, i32), Vec<PartSpot>>) -> Option<Zones> {
     };
     let class = classify_vehicle(&layout);
     let profile = profile_for(class);
+    // Truck cab (not cargo box): short roof span with
+    // the windshield ahead of it. See Zones::cab_inset.
+    let roof_span = if roof_tiles.is_empty() { 0 } else { roof_x1 - roof_x0 + 1 };
+    let cab_inset = if class == HeightClass::Truck
+        && (1..=3).contains(&roof_span)
+        && cabin_x1 > roof_x1
+    {
+        12
+    } else {
+        0
+    };
     // Two-roofline classes, per column. Van: columns
     // carrying board under a roof are the box (46-47);
     // the partition board column ahead of the box is box
@@ -758,6 +798,14 @@ fn zones(tiles: &BTreeMap<(i32, i32), Vec<PartSpot>>) -> Option<Zones> {
                 }
             }
         }
+        HeightClass::Truck if cab_inset > 0 => {
+            // Sleeper/crew columns behind the cab column
+            // step 2 units below the cab roof, so cab and
+            // sleeper read as two volumes, not one box.
+            for tx in roof_x0..roof_x1 {
+                col_roof_z.insert(tx, (profile.roof_z.0 - 2.0, profile.roof_z.1 - 2.0));
+            }
+        }
         _ => {}
     }
     Some(Zones {
@@ -777,6 +825,7 @@ fn zones(tiles: &BTreeMap<(i32, i32), Vec<PartSpot>>) -> Option<Zones> {
         class,
         profile,
         col_roof_z,
+        cab_inset,
     })
 }
 
@@ -890,7 +939,9 @@ fn build_level(
                         rz.1
                     }
                 };
-                let keep2 = |lx: i32, ly: i32| keep(lx, ly) && band(lx, ly);
+                let keep2 = |lx: i32, ly: i32| {
+                    keep(lx, ly) && band(lx, ly) && !z.inset_clip(tx, ty, ly)
+                };
                 extrude(&mut grid, tx, ty, &spr, rz.0, &top, Some(&keep2), "roof", dmg);
             } else if matches!(base, "windshield" | "reinforced_windshield") {
                 // Glass sheet over a body-coloured panel in
@@ -915,8 +966,22 @@ fn build_level(
                             put(&mut grid, gx, gy, prof.clear, prof.deck, [px[0], px[1], px[2]], "windshield", dmg);
                             put(&mut grid, gx, gy, prof.deck, prof.glass_top, GLASS, "glass", dmg);
                             put(&mut grid, gx, gy, prof.glass_top, prof.roof_z.0, PILLAR, "roof", dmg);
+                        } else if z.inset_clip(tx, ty, ly) {
+                            // Truck cab outer band: the
+                            // panel stops at the deck (the
+                            // fender line); the glass slope
+                            // is inset with the cab.
+                            put(&mut grid, gx, gy, prof.clear, prof.deck, [px[0], px[1], px[2]], "windshield", dmg);
                         } else {
-                            let z1 = lerp(prof.glass_top, prof.deck, lx as f64 / FINE as f64);
+                            // Truck cab: steep slope over
+                            // TRUCK_WINDSHIELD_RUN cells,
+                            // then flat cowl at the deck.
+                            let f = if z.cab_inset > 0 {
+                                (lx as f64 / TRUCK_WINDSHIELD_RUN).min(1.0)
+                            } else {
+                                lx as f64 / FINE as f64
+                            };
+                            let z1 = lerp(prof.glass_top, prof.deck, f);
                             put(&mut grid, gx, gy, prof.clear, z1 - prof.glass_thick(), [px[0], px[1], px[2]], "windshield", dmg);
                             put(&mut grid, gx, gy, z1 - prof.glass_thick(), z1, GLASS, "glass", dmg);
                             if lx < 4 {
@@ -938,7 +1003,10 @@ fn build_level(
                 extrude(&mut grid, tx, ty, &spr, fz.0, &|_, _, _| fz.1, Some(&band), "frame", dmg);
             } else if matches!(base, "seat" | "reclining_seat" | "seat_back" | "saddle") {
                 let sz = z.profile.seat_z();
-                extrude(&mut grid, tx, ty, &spr, sz.0, &|_, _, _| sz.1, Some(&band), base, dmg);
+                let top = |_: i32, _: i32, ly: i32| {
+                    if z.inset_clip(tx, ty, ly) { z.profile.deck } else { sz.1 }
+                };
+                extrude(&mut grid, tx, ty, &spr, sz.0, &top, Some(&band), base, dmg);
             } else if matches!(base, "cargo_space" | "trunk") && z.bed_tiles.contains(&(tx, ty)) {
                 // The bed: interior columns stop at the
                 // floor; a 4-wide rim on any edge facing a
@@ -977,6 +1045,22 @@ fn build_level(
                         put(&mut grid, tx * FINE + lx, ty * FINE + ly, z0, z0 + 3.0, PILLAR, "pillar", dmg);
                     }
                 }
+                // Truck cab inset: an arm from the mirror
+                // head to the inset cab side (the head
+                // stays in its own tile — an empty mirror
+                // tile would take a coarse stamp in-game).
+                if z.cab_inset > 0 && (ty < z.row_lo || ty > z.row_hi) {
+                    let arm: Vec<i32> = if ty < z.row_lo {
+                        (FINE..FINE + z.cab_inset).collect()
+                    } else {
+                        (-z.cab_inset..0).collect()
+                    };
+                    for lx in 14..18 {
+                        for ly in &arm {
+                            put(&mut grid, tx * FINE + lx, ty * FINE + ly, z0 + 1.0, z0 + 2.0, PILLAR, "pillar", dmg);
+                        }
+                    }
+                }
             } else if is_wall_part(base)
                 && z.roof_x0 - 1 <= tx && tx <= z.roof_x1
                 && !z.roof_tiles.is_empty()
@@ -987,7 +1071,13 @@ fn build_level(
                 // floating slab. The tile behind the roof
                 // range is the sleeper/partition rear wall.
                 let top_z = z.roof_z_at(tx.max(z.roof_x0)).0;
-                extrude(&mut grid, tx, ty, &spr, z.profile.clear, &|_, _, _| top_z, Some(&band), base, dmg);
+                // Truck cab inset: the wall's outer band
+                // stops at the deck; the solid wall face
+                // at the inset plane is the cab side.
+                let top = |_: i32, _: i32, ly: i32| {
+                    if z.inset_clip(tx, ty, ly) { z.profile.deck } else { top_z }
+                };
+                extrude(&mut grid, tx, ty, &spr, z.profile.clear, &top, Some(&band), base, dmg);
             } else {
                 let top = |gx: i32, _lx: i32, _ly: i32| deck_top_at(&z, gx, tx);
                 extrude(&mut grid, tx, ty, &spr, z.profile.clear, &top, Some(&band), base, dmg);
@@ -1059,10 +1149,19 @@ fn build_level(
                 Band::Solid
             };
             if band != Band::None {
+                // Truck cab: the side band sits at the
+                // inset plane, not the body edge.
+                let band_off = if z.cab_inset > 0
+                    && z.roof_x0 - 1 <= tx && tx <= z.cabin_x1
+                {
+                    z.cab_inset
+                } else {
+                    0
+                };
                 for lx in 0..FINE {
                     for ly in 0..FINE {
                         let edge = if ty == z.row_lo { ly } else { FINE - 1 - ly };
-                        if edge >= 3 {
+                        if edge < band_off || edge >= band_off + 3 {
                             continue;
                         }
                         let (gx, gy) = (tx * FINE + lx, ty * FINE + ly);
@@ -1274,6 +1373,10 @@ fn crown_and_enclosure(
             let rz = z.roof_z_at(*tx);
             for lx in 0..FINE {
                 for ly in 0..FINE {
+                    // Truck cab roof insets with the walls.
+                    if z.inset_clip(*tx, ty, ly) {
+                        continue;
+                    }
                     let gy = ty * FINE + ly;
                     put(grid, tx * FINE + lx, gy, rz.0, crown_top(gy, rz.1), roof_colour, "roof", slab_dmg);
                 }
@@ -1287,6 +1390,9 @@ fn crown_and_enclosure(
                 };
                 for lx in FINE - 4..FINE {
                     for ly in 0..FINE {
+                        if z.inset_clip(*tx, *ty, ly) {
+                            continue;
+                        }
                         let (gx, gy) = (tx * FINE + lx, ty * FINE + ly);
                         let has_roof = grid
                             .get(&(gx, gy))
@@ -1295,6 +1401,31 @@ fn crown_and_enclosure(
                             put(grid, gx, gy, rz.0, crown_top(gy, rz.1), roof_colour, "roof", slab_dmg);
                         }
                     }
+                }
+            }
+        }
+    }
+    // Truck sleeper step riser: fill the seam between
+    // the stepped sleeper roof and the cab roof at the
+    // cab column's rear edge, inset with the cab, so
+    // the break reads as a step, not a slot into the
+    // cabin. Follows the cab roof's damage.
+    if z.cab_inset > 0 && z.col_roof_z.contains_key(&(z.roof_x1 - 1)) {
+        let sleeper_top = z.roof_z_at(z.roof_x1 - 1).1;
+        let cab_under = z.roof_z_at(z.roof_x1).0;
+        if let Some(dmg) = roof_dmg_at(z.roof_x1, z.row_lo) {
+            for lx in 0..3 {
+                for gy in gy_lo + z.cab_inset..=gy_hi - z.cab_inset {
+                    put(
+                        grid,
+                        z.roof_x1 * FINE + lx,
+                        gy,
+                        sleeper_top,
+                        cab_under,
+                        roof_colour,
+                        "roof",
+                        dmg,
+                    );
                 }
             }
         }

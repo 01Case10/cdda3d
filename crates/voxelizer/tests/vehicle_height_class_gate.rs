@@ -155,6 +155,69 @@ fn walls_reach_the_roof_no_floating_slab() {
 }
 
 #[test]
+fn truck_cab_inset_steep_windshield_sleeper_step() {
+    // Joey 2026-12-08: the semi cab read as one cargo box
+    // (full-width walls/roof at 2.81 m, full-tile
+    // windshield ramp). Truck-cab tweak, same footprint
+    // and height: upper cab inset 12 fine cells a side
+    // above the deck, windshield slope run shortened to
+    // 18 fine cells, sleeper roof stepped 2 units below
+    // the cab roof. Flatbed (cab only, no sleeper) gets
+    // the inset + steep windshield, no step.
+    let reps = representatives();
+    for id in ["semi_truck", "flatbed_truck"] {
+        let models = compose_vehicle(&reps[id], &sprites);
+        assert_eq!(top_row(&reps[id]), 89, "{id} still 2.81 m");
+        // Upper cab (row 70, in the glass band) at the cab
+        // column tx=0 spans at most the 5-tile body
+        // (160 fine cells) minus the 12-cell inset a side.
+        let mut gy: Vec<i32> = Vec::new();
+        // Windshield glass in the front glass column tx=1
+        // must end by lx=18 (steep slope), not ramp the
+        // whole tile to the hood.
+        let mut glass_lx_max = -1i32;
+        for ((tx, ty, _), m) in &models {
+            for lx in 0..32u32 {
+                for ly in 0..32u32 {
+                    if *tx == 0 && m.get(lx, 70, ly).is_some() {
+                        gy.push(ty * 32 + ly as i32);
+                    }
+                    if *tx == 1 {
+                        if let Some(px) = m.get(lx, 60, ly) {
+                            if [px[0], px[1], px[2]] == [70, 92, 110] {
+                                glass_lx_max = glass_lx_max.max(lx as i32);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let span = gy.iter().max().unwrap() - gy.iter().min().unwrap() + 1;
+        assert!(span <= 136, "{id} upper cab span {span} fine cells, want <= 136 (inset)");
+        assert!(
+            (0..=18).contains(&glass_lx_max),
+            "{id} windshield glass reaches lx={glass_lx_max}, want <= 18 (steep)"
+        );
+    }
+    // Sleeper step: semi roof columns behind the cab
+    // (tx=-1,-2) top out at row 85 (43 units), cab at 89.
+    let models = compose_vehicle(&reps["semi_truck"], &sprites);
+    for want_tx in [-1, -2] {
+        let top = models
+            .iter()
+            .filter(|((tx, _, _), _)| *tx == want_tx)
+            .flat_map(|(_, m)| {
+                m.voxels.iter().enumerate().filter_map(|(i, v)| {
+                    v.map(|_| (i / (32 * 32)) as i32)
+                })
+            })
+            .max()
+            .expect("sleeper column composes");
+        assert_eq!(top, 85, "semi sleeper tx={want_tx} top row {top}, want 85 (stepped)");
+    }
+}
+
+#[test]
 fn assignment_rule_on_representatives() {
     let reps = representatives();
     let want: [(&str, HeightClass); 13] = [

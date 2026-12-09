@@ -479,13 +479,38 @@ exact mounts count as covered, so the overflow never
 suppresses a coarse stamp on the level above). The bus
 composes at the full 3.19 m; nothing is capped at 3.00 m.
 
-Gate: vehicle_height_class_gate (new, 5 tests — heights per
+Truck-cab tweak (Joey 2026-12-08: "the semi truck scale
+looks weird; the cab is way bigger than the back"): the
+footprint is faithful (tractor unit, sleeper roofed over
+3 of 9 tiles, bare chassis behind), but full-width walls
+and roof at 2.81 m over a 5-tile body read as one cargo
+box, with a full-tile windshield ramp. A truck *cab* —
+Truck class, roof span 1–3 columns, windshield ahead of
+the roof, so cargo-box trucks (security/prisoner vans)
+keep their box — now insets above the deck by 12 fine
+cells a side (assistant-chosen; walls, door glass band,
+windshield wedge and roof slab all move in, the outer
+band stops at the deck as a fender/step ledge, mirrors
+get an arm to the inset side), the windshield slope
+steepens to an 18-cell run then flat cowl, and roofed
+columns behind the cab column (the sleeper) step 2 units
+below the cab roof with a riser at the seam, so cab and
+sleeper read as two volumes. Same footprint, same 2.81 m.
+Flatbed (cab only) gets inset + steep windshield, no
+step, and reads better for it. Gate test
+`truck_cab_inset_steep_windshield_sleeper_step` failing-
+first (upper cab span 160 fine cells before, ≤136 after;
+sleeper top row 85 vs cab 89). Renders:
+semi_truck-composer-v2.png / flatbed_truck-composer-v2.png
+in the folder below.
+
+Gate: vehicle_height_class_gate (6 tests — heights per
 representative from the real fork layouts, bus overflow
 level, walls-to-roof, assignment on the 13 representatives,
 assignment + distribution over all 253 prototypes via
 committed fixtures) — 0/5 on the pre-class composer
 (SUV top row 45, cube-van wall top 45, no bus overflow),
-5/5 after. vehicle_wheels_damage_gate 8/8 (undamaged sedan
+6/6 after (5 height-class + 1 truck-cab). vehicle_wheels_damage_gate 8/8 (undamaged sedan
 hash unchanged; its hdroof fixture now samples the
 armored-light roof row 59 instead of sedan row 45),
 real_scale 5/5, color 6/6, s4 2/2, tube 3/3, stage_g 2/2,
