@@ -867,19 +867,28 @@ impl World {
 
     /// One pressed Key, routed by the UI mode (S4).
     fn apply_key(&mut self, reg: &DefRegistry, key_code: i32, modifiers: u32) -> Vec<MessageT> {
-        // Command palette opener (slice 5, PAL-00): Ctrl+K
-        // (modifiers bit 2 = ctrl, ui-share input.rs) in
-        // Modern style, from Gameplay or any UiInput state
-        // except MainMenu (no game behind it) and Options.
-        // Classic keeps today's behaviour exactly: modifiers
-        // ignored, the `k` key does what `k` does. Ctrl+K
-        // inside the palette closes it back.
-        let ctrl = modifiers & 2 != 0;
-        if ctrl
-            && matches!(char::from_u32(key_code as u32), Some('k' | 'K'))
-            && self.ui.modern_selectors()
-            && !matches!(self.ui.state(), UiState::MainMenu | UiState::Options)
-        {
+        // Command palette opener: F4 (Joey 2026-12-09:
+        // keyboard matches CDDA exactly; the palette maps
+        // to a key with no CDDA action bound). F4 is bound
+        // in NO context in CDDA 0.I-1's default
+        // keybindings (data/raw/keybindings.json — checked
+        // every context; F4/F6-F12 and ':' are the unbound
+        // keys), so it collides with nothing. Modern only,
+        // from Gameplay or any UiInput state except
+        // MainMenu (no game behind it) and Options; F4
+        // inside the palette closes it back. In Classic
+        // (and MainMenu/Options) F4 does what CDDA does
+        // with an unbound key: nothing, no turn. Ctrl+K
+        // (the slice-5 invention) is gone: it is the plain
+        // `k` key again in both styles. Modifiers are
+        // otherwise ignored, as before.
+        let _ = modifiers;
+        if key_code == ui_share::input::KEY_F1 + 3 {
+            if !self.ui.modern_selectors()
+                || matches!(self.ui.state(), UiState::MainMenu | UiState::Options)
+            {
+                return Vec::new();
+            }
             if self.ui.state() == UiState::Palette {
                 self.ui.close_palette();
             } else {
@@ -912,17 +921,14 @@ impl World {
             // no-op). Every other key is pure UI.
             // Modern transfer screen (FO4 rework): Enter
             // transfers the highlighted stack whole (or
-            // confirms the amount popup), R is TAKE ALL.
+            // confirms the amount popup). TAKE ALL is a
+            // mouse footer button only (Joey 2026-12-09:
+            // keyboard matches CDDA; FO4's R is not a CDDA
+            // binding) — the grid click path below and the
+            // Blitz document both call transfer_take_all.
             // Classic selectors keep confirm_selector below.
-            if self.ui.is_transfer() {
-                if key_code == ui_share::input::KEY_ENTER {
-                    return self.transfer_enter(reg);
-                }
-                if matches!(char::from_u32(key_code as u32), Some('r' | 'R'))
-                    && self.ui.transfer_prompt().is_none()
-                {
-                    return self.transfer_take_all(reg);
-                }
+            if self.ui.is_transfer() && key_code == ui_share::input::KEY_ENTER {
+                return self.transfer_enter(reg);
             }
             if key_code == ui_share::input::KEY_ENTER && self.ui.state().is_selector() {
                 return self.confirm_selector(reg);
@@ -1819,10 +1825,10 @@ impl World {
     /// amount popup open, confirm the chosen amount; else
     /// transfer the highlighted stack WHOLE at once — the
     /// fast path. Choosing a specific amount is its own
-    /// explicit option ("Take amount…" / `a`, Joey
+    /// explicit option ("Take amount…" mouse button, Joey
     /// 2026-12-09) opening the popup; plain transfer never
     /// prompts. The screen stays open after a transfer —
-    /// Esc/Tab exits.
+    /// Esc exits.
     fn transfer_enter(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
         let view = self.ui_view(reg);
         if let Some(prompt) = self.ui.transfer_prompt().cloned() {
@@ -1900,7 +1906,7 @@ impl World {
     /// exactly Classic mark-all with those quantities
     /// confirmed (slice-5 model). Nothing fits / empty
     /// pile: message, no turn.
-    fn transfer_take_all(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+    pub fn transfer_take_all(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
         let Some(tile) = self.transfer_ground_tile() else {
             return Vec::new();
         };

@@ -632,10 +632,11 @@ struct App {
     /// frame seats, so the first key pressed after a menu
     /// opens already routes by the new mode.
     live_mode: proto::UiMode,
-    /// Current keyboard modifiers (slice 5, PAL-00): the
-    /// palette opener is Ctrl+K, so forwarded keys carry
-    /// the modifier bitmask the wire Input already defines
-    /// (1=shift, 2=ctrl, 4=alt, 8=meta).
+    /// Current keyboard modifiers: forwarded keys carry
+    /// the modifier bitmask the wire Input defines
+    /// (1=shift, 2=ctrl, 4=alt, 8=meta). No menu binding
+    /// reads it since Ctrl+K was removed 2026-12-09
+    /// (palette is F4); kept for wire completeness.
     live_modifiers: Modifiers,
     live_input: Option<std::sync::mpsc::Sender<engine::client::LiveInput>>,
     /// Request-id counter for live LookAround terrain picks
@@ -1928,10 +1929,9 @@ impl ApplicationHandler for App {
                     }
                     match action {
                         LiveKeyAction::Forward(code) => {
-                            // Slice 5 (PAL-00): forward the
-                            // modifier bitmask with the key
-                            // (Ctrl+K opens the palette in
-                            // Modern; Classic ignores it).
+                            // Forward the modifier bitmask
+                            // with the key (wire completeness;
+                            // no binding reads it).
                             let state = self.live_modifiers.state();
                             let mut input = proto::InputT::default();
                             input.kind = proto::InputKind::Key;

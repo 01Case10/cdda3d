@@ -1755,12 +1755,13 @@ pub enum UiState {
     /// popup on `|` (sleep on `$` — the same list; sleep is
     /// a flag on the Ui).
     WaitMenu,
-    /// Command palette (slice 5, mockup 04): Ctrl+K in
-    /// Modern style, over Gameplay or any UiInput state.
-    /// Indexes the real action set (plus crafting recipes);
-    /// executing an entry runs exactly its key's path.
-    /// Classic has no palette — Ctrl+K there keeps today's
-    /// behaviour (the `k` key, modifiers ignored).
+    /// Command palette (slice 5, mockup 04): F4 in Modern
+    /// style, over Gameplay or any UiInput state (F4 has
+    /// no CDDA action bound in any context — Joey
+    /// 2026-12-09; slice 5's Ctrl+K removed). Indexes the
+    /// real action set (plus crafting recipes); executing
+    /// an entry runs exactly its key's path. Classic has
+    /// no palette — F4 there does nothing, as in CDDA.
     Palette,
 }
 
@@ -2647,7 +2648,7 @@ impl TransferSide {
     }
 }
 
-/// Transfer list sort (FO4's Z) SORT): alphabetical by
+/// Transfer list sort (FO4 SORT footer button): alphabetical by
 /// default (FO4's flat list), then heaviest stack, then
 /// bulkiest stack. Category cycling (the ◀ ▶ at the panel
 /// title) filters; sort orders within the filter.
@@ -3366,15 +3367,15 @@ impl Ui {
         self.transfer_prompt = None;
     }
 
-    /// Transfer-screen keys (FO4): Left/Right (h/l) switch
-    /// panels, j/k/arrows move, Q/E cycle the focused
-    /// panel's category, Z cycles sort, Esc/Tab exit,
-    /// Enter transfers and R take-alls — both EXECUTE, so
-    /// the world intercepts them before this handler (they
-    /// are no-ops here, the selector-Enter shape). While
-    /// the quantity prompt is open: +/- adjust, Esc
-    /// cancels the prompt, Enter confirms (world). No
-    /// search, no marks, no invlets on transfer.
+    /// Transfer-screen keys: CDDA only (Joey 2026-12-09)
+    /// — j/k/arrows/PgUp/PgDn cursor (CDDA PICKUP up/down
+    /// + paging), Esc exit (QUIT), Enter transfer
+    /// (CONFIRM, world-intercepted). Panel/category/sort/
+    /// amount/take-all are mouse buttons. Amount popup:
+    /// +/-/= adjust (CDDA INCREASE/DECREASE_COUNT), digits
+    /// type amount (CDDA quantity entry), Backspace edits,
+    /// Esc/q cancels, Enter confirms. No search/marks/
+    /// invlets on transfer.
     fn apply_transfer_key(&mut self, key_code: i32, view: &UiView) -> bool {
         if self.transfer_prompt.is_some() {
             match key_code {
@@ -3383,8 +3384,6 @@ impl Ui {
                     return true;
                 }
                 k if k == KEY_ENTER => return false,
-                k if k == KEY_LEFT => return self.adjust_transfer_prompt(-1),
-                k if k == KEY_RIGHT => return self.adjust_transfer_prompt(1),
                 _ => {}
             }
             if key_code == KEY_BACKSPACE {
@@ -3405,7 +3404,7 @@ impl Ui {
             };
         }
         match key_code {
-            k if k == KEY_ESCAPE || k == KEY_TAB => {
+            k if k == KEY_ESCAPE => {
                 self.state = UiState::Gameplay;
                 self.transfer_target = None;
                 return true;
@@ -3415,47 +3414,22 @@ impl Ui {
             k if k == KEY_DOWN => return self.move_transfer_cursor(view, 1),
             k if k == KEY_PAGE_UP => return self.move_transfer_cursor(view, -10),
             k if k == KEY_PAGE_DOWN => return self.move_transfer_cursor(view, 10),
-            k if k == KEY_LEFT => {
-                return self.set_transfer_focus(TransferSide::Inventory)
-            }
-            k if k == KEY_RIGHT => {
-                return self.set_transfer_focus(TransferSide::Ground)
-            }
             _ => {}
         }
         let Some(ch) = char::from_u32(key_code as u32) else {
             return false;
         };
+        // Keyboard = CDDA only (Joey 2026-12-09): j/k are
+        // CDDA PICKUP up/down. FO4's Q/E category, Z sort,
+        // A amount, R take-all, h/l panel switch were
+        // invented — removed; all stay mouse buttons.
         match ch {
             'j' => self.move_transfer_cursor(view, 1),
             'k' => self.move_transfer_cursor(view, -1),
-            'h' => self.set_transfer_focus(TransferSide::Inventory),
-            'l' => self.set_transfer_focus(TransferSide::Ground),
-            'q' => {
-                let side = self.transfer_focus;
-                self.cycle_transfer_category(view, side, -1)
-            }
-            'e' => {
-                let side = self.transfer_focus;
-                self.cycle_transfer_category(view, side, 1)
-            }
-            'z' | 'Z' => self.cycle_transfer_sort(view),
-            // Explicit amount option (Joey 2026-12-09):
-            // `a` opens the popup amount chooser for the
-            // selected stack; a single item has no amount.
-            'a' | 'A' => self.open_transfer_prompt(view),
-            // 'r'/'R' TAKE ALL executes — world-intercepted.
             _ => false,
         }
     }
 
-    fn set_transfer_focus(&mut self, side: TransferSide) -> bool {
-        if self.transfer_focus == side {
-            return false;
-        }
-        self.transfer_focus = side;
-        true
-    }
 
     fn adjust_transfer_prompt(&mut self, delta: i32) -> bool {
         let Some(prompt) = &mut self.transfer_prompt else {
@@ -3820,12 +3794,11 @@ impl Ui {
     fn apply_character_key(&mut self, key_code: i32) -> bool {
         match key_code {
             k if k == KEY_ESCAPE => { self.state = UiState::Gameplay; return true; }
-            k if k == KEY_TAB || k == KEY_RIGHT => {
+            // Tab cycles (CDDA NEXT_TAB). Left/Right tab
+            // cycle removed 2026-12-09: CDDA PLAYER_INFO
+            // tabs are w/e/r/t/x/c/v, arrows are not tab keys.
+            k if k == KEY_TAB => {
                 self.char_tab = CharacterTab::from_index(self.char_tab.index() + 1);
-                return true;
-            }
-            k if k == KEY_LEFT => {
-                self.char_tab = CharacterTab::from_index(self.char_tab.index() + 6);
                 return true;
             }
             k if k == KEY_DOWN => {
@@ -5132,13 +5105,16 @@ impl Ui {
             }
         }
         // Slice 2: Modern Inventory category tabs (mockup
-        // 01, capability INV-05). Tab / `;` cycle the tab;
+        // 01, capability INV-05). Tab cycles the tab
+        // (CDDA NEXT_TAB); `;` cycled too until Joey's
+        // 2026-12-09 keyboard rule (CDDA `;` is look /
+        // view-category-mode, not tab cycle) — removed.
         // the display model rebuilds through the cache key.
         // Modern-only: Classic's key set is untouched (`;`
         // and Tab stay unhandled there, as before).
         if self.state == UiState::Inventory
             && self.effective_menu_style(MenuId::Inventory) == MenuStyle::Modern
-            && (key_code == KEY_TAB || key_code == ';' as i32)
+            && key_code == KEY_TAB
         {
             let next = (self.inv_tab + 1) % INVENTORY_TABS.len();
             self.set_inventory_tab(next);
@@ -5309,10 +5285,13 @@ impl Ui {
             // above, and WASD completed — `w`/`a` were
             // already here, `s`/`d` are free in Look (in
             // Gameplay they stay smash/drop).
+            // `s`/`d` south/east removed 2026-12-09: WASD
+            // is not CDDA movement (vi/arrows/numpad are).
+            // `w`/`a` aliases predate the menu slices.
             'h' | 'a' => self.move_look_step(-1, 0, look_bounds),
-            'l' | 'd' => self.move_look_step(1, 0, look_bounds),
+            'l' => self.move_look_step(1, 0, look_bounds),
             'k' | 'w' => self.move_look_step(0, -1, look_bounds),
-            'j' | 's' => self.move_look_step(0, 1, look_bounds),
+            'j' => self.move_look_step(0, 1, look_bounds),
             'y' => self.move_look_step(-1, -1, look_bounds),
             'u' => self.move_look_step(1, -1, look_bounds),
             'b' => self.move_look_step(-1, 1, look_bounds),
@@ -5474,8 +5453,9 @@ impl Ui {
             // Same movement set as Look, minus `s`: in
             // Targeting `s` is switch-mode (world-intercepted
             // before this handler), so south stays `j`.
+            // `d` east removed 2026-12-09 (not CDDA movement).
             'h' | 'a' => self.move_look(-1, 0, look_bounds),
-            'l' | 'd' => self.move_look(1, 0, look_bounds),
+            'l' => self.move_look(1, 0, look_bounds),
             'k' | 'w' => self.move_look(0, -1, look_bounds),
             'j' => self.move_look(0, 1, look_bounds),
             'y' => self.move_look(-1, -1, look_bounds),
@@ -9149,10 +9129,10 @@ impl Ui {
                     TransferSide::Inventory => "DROP",
                 };
                 format!(
-                    "[Enter) TRANSFER   A) {verb} AMOUNT...   R) TAKE ALL   Z) SORT   Esc) EXIT]"
+                    "[TRANSFER]   [{verb} AMOUNT...]   [TAKE ALL]   [SORT]   [EXIT]"
                 )
             }
-            _ => "[Enter) TRANSFER   R) TAKE ALL   Z) SORT   Esc) EXIT]".to_string(),
+            _ => "[TRANSFER]   [TAKE ALL]   [SORT]   [EXIT]".to_string(),
         }
     }
 
@@ -9406,21 +9386,34 @@ impl Ui {
             }
             return false;
         }
-        // Footer: AMOUNT option (stacks only) + TAKE ALL.
+        // Footer mouse buttons (no key letters, 2026-12-09):
+        // TRANSFER / AMOUNT (stacks) / TAKE ALL / SORT / EXIT.
         if row == b {
             let footer = self.transfer_footer(view);
-            if let Some(at) = footer.find("AMOUNT") {
-                let start = l + 2 + at - 8; // include "A) TAKE " / "A) DROP "
-                if col >= start && col < l + 2 + at + 9 {
-                    return self.open_transfer_prompt(view);
-                }
+            let hit = |needle: &str| -> bool {
+                footer.find(needle).is_some_and(|at| {
+                    let start = l + 2 + at;
+                    col >= start && col < start + needle.chars().count()
+                })
+            };
+            if hit("AMOUNT") {
+                return self.open_transfer_prompt(view);
             }
-            if let Some(at) = footer.find("TAKE ALL") {
-                let start = l + 2 + at - 3; // include "R) "
-                if col >= start && col < start + 11 {
-                    self.transfer_click = Some(TransferClick::TakeAll);
-                    return true;
-                }
+            if hit("TAKE ALL") {
+                self.transfer_click = Some(TransferClick::TakeAll);
+                return true;
+            }
+            if hit("[TRANSFER]") {
+                self.transfer_click = Some(TransferClick::Enter);
+                return true;
+            }
+            if hit("[SORT]") {
+                return self.cycle_transfer_sort(view);
+            }
+            if hit("[EXIT]") {
+                self.state = UiState::Gameplay;
+                self.transfer_target = None;
+                return true;
             }
             return false;
         }
@@ -9771,7 +9764,7 @@ impl Ui {
         let g = &mut self.grid;
         g.fill_bg(l, t, r - l + 1, b - t + 1, COL_BG);
         g.border(l, t, r - l + 1, b - t + 1, COL_FG, COL_BG);
-        g.text_bold(l + 2, t + 1, "Command palette (Ctrl+K) (Modern)", COL_ACCENT, COL_BG);
+        g.text_bold(l + 2, t + 1, "Command palette (F4) (Modern)", COL_ACCENT, COL_BG);
         g.text(l + 2, t + 2, &format!("> {}", self.palette_query), COL_FG, COL_BG);
         let page = b.saturating_sub(t + 4).max(1);
         if entries.is_empty() {
@@ -10352,11 +10345,14 @@ impl Ui {
         let Some(ch) = char::from_u32(key_code as u32) else {
             return false;
         };
+        // CDDA OPTIONS: QUIT is Esc/q (Space is QUIT there
+        // too, so it must not activate). Slice 1's invented
+        // `t` back, `w` up, Space activate removed
+        // 2026-12-09 (keyboard = CDDA only).
         match ch {
-            'q' | 't' => self.options_back(),
-            'k' | 'w' => self.options_move(-1),
+            'q' => self.options_back(),
+            'k' => self.options_move(-1),
             'j' => self.options_move(1),
-            ' ' => self.options_activate(),
             _ => false,
         }
     }

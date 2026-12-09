@@ -1,7 +1,9 @@
 //! Slice 5 — command palette in Blitz (mockup 04):
-//! Ctrl+K opens (PAL-00), search filters real actions,
-//! Enter/click executes through the same key paths,
-//! Esc closes. Classic Ctrl+K unchanged.
+//! F4 opens (PAL-00; F4 has no CDDA action bound in any
+//! context — Joey 2026-12-09, slice 5's Ctrl+K removed),
+//! search filters real actions, Enter/click executes
+//! through the same key paths, Esc/F4 closes. Classic
+//! F4 does nothing; Ctrl+K is plain `k` in both styles.
 
 use std::path::PathBuf;
 
@@ -36,6 +38,11 @@ fn ctrl_k_input() -> InputT {
     input.modifiers = 2; // ctrl
     input
 }
+fn f4_input() -> InputT {
+    let mut input = key_input('\n');
+    input.key_code = 0x1101 + 3; // KEY_F1 + 3
+    input
+}
 fn defs_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/sim-defs/generated/defs.json")
 }
@@ -55,8 +62,8 @@ fn open_world(style: MenuStyle) -> (World, DefRegistry) {
 fn blitz_palette_opens_filters_and_esc_closes() {
     let (mut world, reg) = open_world(MenuStyle::Modern);
     let turn = world.game_turn;
-    world.apply_input(&reg, &ctrl_k_input());
-    assert_eq!(world.ui_state(), UiState::Palette, "Ctrl+K opens the palette");
+    world.apply_input(&reg, &f4_input());
+    assert_eq!(world.ui_state(), UiState::Palette, "F4 opens the palette");
     let html = blitz_menu::palette_html(&world);
     for token in ["type what you want to do", "Eat", "Examine", "Wear", "Wait", "Inventory"] {
         assert!(html.contains(token), "{token} in palette document");
@@ -74,7 +81,7 @@ fn blitz_palette_opens_filters_and_esc_closes() {
     world.apply_input(&reg, &esc_input());
     assert_eq!(world.ui_state(), UiState::Gameplay, "Esc closes");
     assert_eq!(world.game_turn, turn, "palette navigation costs no turn");
-    world.apply_input(&reg, &ctrl_k_input());
+    world.apply_input(&reg, &f4_input());
     for c in "pebble".chars() {
         world.apply_input(&reg, &key_input(c));
     }
@@ -93,7 +100,7 @@ fn blitz_palette_enter_and_click_execute_same_as_key() {
     direct.apply_input(&reg, &key_input('E'));
     direct.apply_input(&reg, &enter_input());
     let (mut world, reg) = open_world(MenuStyle::Modern);
-    world.apply_input(&reg, &ctrl_k_input());
+    world.apply_input(&reg, &f4_input());
     for c in "eat".chars() {
         world.apply_input(&reg, &key_input(c));
     }
@@ -104,7 +111,7 @@ fn blitz_palette_enter_and_click_execute_same_as_key() {
     assert_eq!(world.game_turn, direct.game_turn, "same turn cost");
     // Click executes too (Inventory entry opens Inventory).
     let (mut world, reg) = open_world(MenuStyle::Modern);
-    world.apply_input(&reg, &ctrl_k_input());
+    world.apply_input(&reg, &f4_input());
     for c in "inventory".chars() {
         world.apply_input(&reg, &key_input(c));
     }
@@ -122,10 +129,20 @@ fn blitz_palette_enter_and_click_execute_same_as_key() {
 
 #[test]
 fn blitz_palette_classic_ctrl_k_unchanged() {
-    // Classic: no palette; Ctrl+K is the plain 'k' move.
+    // Classic F4: unbound in CDDA, so nothing happens.
     let (mut world, reg) = open_world(MenuStyle::Classic);
     let pos = world.player_pos();
-    world.apply_input(&reg, &ctrl_k_input());
+    let turn = world.game_turn;
+    world.apply_input(&reg, &f4_input());
     assert_ne!(world.ui_state(), UiState::Palette, "no palette in Classic");
-    assert_ne!(world.player_pos(), pos, "Classic Ctrl+K moves north as 'k' does");
+    assert_eq!(world.player_pos(), pos, "Classic F4 does not move");
+    assert_eq!(world.game_turn, turn, "Classic F4 costs no turn");
+    // Ctrl+K is the plain 'k' move in both styles now.
+    for style in [MenuStyle::Classic, MenuStyle::Modern] {
+        let (mut world, reg) = open_world(style);
+        let pos = world.player_pos();
+        world.apply_input(&reg, &ctrl_k_input());
+        assert_ne!(world.ui_state(), UiState::Palette, "{style:?} Ctrl+K opens nothing");
+        assert_ne!(world.player_pos(), pos, "{style:?} Ctrl+K moves north as 'k'");
+    }
 }

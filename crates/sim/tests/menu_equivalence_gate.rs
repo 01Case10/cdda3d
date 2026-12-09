@@ -385,6 +385,33 @@ fn ctrl_k_input() -> InputT {
     input
 }
 
+/// F4 (KEY_F1+3, ui-share input): the palette opener.
+/// F4 has no action bound in any CDDA 0.I-1 default
+/// keybinding context (Joey 2026-12-09).
+fn f4_input() -> InputT {
+    key_code_input(0x1101 + 3)
+}
+
+/// Click the centre of the first grid cell run containing
+/// `token` (mouse path for footer buttons etc.).
+fn click_text(world: &mut World, reg: &DefRegistry, token: &str) {
+    let rows = world.ui_grid().row_strings();
+    let layout = world.ui.layout();
+    for (r, row) in rows.iter().enumerate() {
+        if let Some(at) = row.find(token) {
+            let mut input = InputT::default();
+            input.kind = InputKind::MouseButton;
+            input.mouse_x = (at + 1) as i32 * layout.cell_w as i32;
+            input.mouse_y = r as i32 * layout.cell_h as i32 + layout.cell_h as i32 / 2;
+            input.button = 0;
+            input.pressed = true;
+            world.apply_input(reg, &input);
+            return;
+        }
+    }
+    panic!("click_text: {token:?} not in grid: {rows:?}");
+}
+
 fn build_lab_ui_start(style: MenuStyle, start: &str) -> (World, DefRegistry) {
     let reg = DefRegistry::load(&defs_path()).expect("registry loads");
     let mut scene = Scene::load_file(&scene_path("parity_lab")).expect("parity_lab loads");
@@ -958,10 +985,10 @@ fn t_cha_body_map_and_seven_tabs() {
     assert_eq!(modern.game_turn, turn, "Character costs no turn (Modern)");
 }
 
-/// PAL-00..05: the command palette opens on Ctrl+K and its
-/// Eat entry runs Consume. GAP: the sim never reads
-/// `Input.modifiers`, so Ctrl+K has no handler yet.
-/// Un-ignore in slice 5.
+/// PAL-00..05: the command palette opens on F4 (no CDDA
+/// action bound to F4 in any context; Joey 2026-12-09 —
+/// slice 5's Ctrl+K removed) and its Eat entry runs
+/// Consume. Ctrl+K is the plain `k` key again.
 #[test]
 fn t_pal_opens_and_eat_entry() {
     // (a) Classic: 'E' opens the Consume selector (crackers
@@ -973,13 +1000,13 @@ fn t_pal_opens_and_eat_entry() {
         sim::ui::UiState::VerbSelect,
         "Classic 'E' opens the Consume selector"
     );
-    // (b) Modern: Ctrl+K opens the palette.
+    // (b) Modern: F4 opens the palette.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    modern.apply_input(&reg, &ctrl_k_input());
+    modern.apply_input(&reg, &f4_input());
     let rows = modern.ui_grid().row_strings();
     assert!(
         contains(&rows, "Command palette"),
-        "Modern Ctrl+K opens the command palette: {rows:?}"
+        "Modern F4 opens the command palette: {rows:?}"
     );
     // Esc closes, no turn.
     let turn = modern.game_turn;
@@ -992,7 +1019,7 @@ fn t_pal_opens_and_eat_entry() {
     classic.apply_input(&reg, &enter_input());
     let classic_carried = snapshot(&classic).0;
     let classic_turn = classic.game_turn;
-    modern.apply_input(&reg, &ctrl_k_input());
+    modern.apply_input(&reg, &f4_input());
     drive(&mut modern, &reg, "eat");
     let rows = modern.ui_grid().row_strings();
     assert!(contains(&rows, "Eat"), "palette search filters to Eat: {rows:?}");
@@ -1005,13 +1032,22 @@ fn t_pal_opens_and_eat_entry() {
     modern.apply_input(&reg, &enter_input());
     assert_eq!(snapshot(&modern).0, classic_carried, "palette eat == Classic eat, carried");
     assert_eq!(modern.game_turn, classic_turn, "palette eat == Classic eat, turn cost");
-    // Classic Ctrl+K is unchanged: modifiers ignored, 'k'
-    // moves north exactly as a plain 'k' does (no palette).
+    // Classic F4 does what CDDA does with an unbound key:
+    // nothing — no palette, no move, no turn.
     let (mut classic2, reg) = build_lab(MenuStyle::Classic);
     let pos_before = classic2.player_pos();
-    classic2.apply_input(&reg, &ctrl_k_input());
+    let turn_before = classic2.game_turn;
+    classic2.apply_input(&reg, &f4_input());
     assert_ne!(classic2.ui_state(), sim::ui::UiState::Palette, "no palette in Classic");
-    assert_ne!(classic2.player_pos(), pos_before, "Classic Ctrl+K still moves north");
+    assert_eq!(classic2.player_pos(), pos_before, "Classic F4 does not move");
+    assert_eq!(classic2.game_turn, turn_before, "Classic F4 costs no turn");
+    // Ctrl+K no longer opens the palette in Modern either:
+    // it is the plain `k` key (moves north, as in CDDA).
+    let (mut modern2, reg) = build_lab(MenuStyle::Modern);
+    let pos_before = modern2.player_pos();
+    modern2.apply_input(&reg, &ctrl_k_input());
+    assert_ne!(modern2.ui_state(), sim::ui::UiState::Palette, "Ctrl+K opens nothing");
+    assert_ne!(modern2.player_pos(), pos_before, "Modern Ctrl+K is plain k (north)");
 }
 
 /// PIC-01..04, PIC-08, PIC-09: pickup opens, transfers,
@@ -1063,7 +1099,7 @@ fn t_pic_transfer_and_take_all() {
     let (mut modern2, reg) = build_lab(MenuStyle::Modern);
     drive(&mut modern2, &reg, "hhhhg");
     let turn2 = modern2.game_turn;
-    modern2.apply_input(&reg, &key_input('r'));
+    click_text(&mut modern2, &reg, "TAKE ALL");
     assert_eq!(modern2.ui_state(), sim::ui::UiState::Pickup, "take-all stays open");
     assert_eq!(modern2.game_turn, turn2 + 5, "take-all 5 units, 5 turns");
     assert!(modern2.tile_stacks([4, 8, 0]).is_empty(), "pile emptied");
@@ -1102,8 +1138,10 @@ fn t_pic_quantity_prompt() {
         "the rock pile on (4,8) shrank 5 -> 4"
     );
     // (b) Modern: the explicit "Take amount..." option is
-    // visible for the stack (Joey 2026-12-09) and 'a' opens
-    // the popup amount chooser (whole stack default). Plain
+    // visible for the stack (Joey 2026-12-09) and clicking
+    // it opens the popup amount chooser (whole stack
+    // default; the invented `a` key was removed the same
+    // day — keyboard matches CDDA). Plain
     // Enter is the fast path — whole stack, no popup —
     // proven in blitz_selectors_doc.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
@@ -1111,7 +1149,7 @@ fn t_pic_quantity_prompt() {
     assert!(contains(&rows, "GROUND"), "transfer screen: {rows:?}");
     assert!(contains(&rows, "TAKE AMOUNT"), "amount option visible: {rows:?}");
     let turn = modern.game_turn;
-    modern.apply_input(&reg, &key_input('a'));
+    click_text(&mut modern, &reg, "TAKE AMOUNT");
     let rows = modern.ui_grid().row_strings();
     assert!(contains(&rows, "Take amount: rock"), "amount popup opens: {rows:?}");
     assert!(contains(&rows, "5 / 5"), "whole stack default: {rows:?}");
@@ -1136,7 +1174,7 @@ fn t_pic_quantity_prompt() {
     // Quantity clamps to the stack count.
     let (mut modern2, reg) = build_lab(MenuStyle::Modern);
     drive(&mut modern2, &reg, "hhhhg");
-    modern2.apply_input(&reg, &key_input('a'));
+    click_text(&mut modern2, &reg, "TAKE AMOUNT");
     drive(&mut modern2, &reg, "++++++++");
     let rows = modern2.ui_grid().row_strings();
     assert!(contains(&rows, "5 / 5"), "quantity clamps to stack count: {rows:?}");
@@ -1324,20 +1362,19 @@ fn t_lok_extended_desc_tabs() {
         world.apply_input(&reg, &esc_input());
         assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay, "{style:?} Esc closes look");
         assert_eq!(world.game_turn, turn + 6, "{style:?} only the walk cost turns");
-        // Movement keys drive the look cursor (Joey,
-        // slice-6 follow-up): the full gameplay set (vi +
-        // diagonals), the WASD aliases Look already had
-        // for w/a completed with s/d (free in Look; in
-        // Gameplay s/d stay smash/drop), and the numpad
-        // directions the engine forwards as KEYPAD_*.
-        // Each step lands on the expected tile, no turns.
+        // Movement keys drive the look cursor: CDDA's set
+        // (vi + diagonals, arrows, numpad KEYPAD_*
+        // directions). WASD s/d are NOT CDDA movement and
+        // must not move the cursor (asserted in
+        // t_keyboard_matches_cdda). Each step lands on the
+        // expected tile, no turns.
         drive(&mut world, &reg, ";");
         let start = world.ui.look_cursor();
         let steps: [(i32, i32, i32); 16] = [
             (KEY_KEYPAD_0 + 8, 0, -1), // numpad north
             (KEY_KEYPAD_0 + 9, 1, -1), // numpad north-east
-            ('d' as i32, 1, 0),        // WASD east
-            ('s' as i32, 0, 1),        // WASD south
+            ('l' as i32, 1, 0),        // vi east
+            ('j' as i32, 0, 1),        // vi south
             (KEY_KEYPAD_0 + 1, -1, 1), // numpad south-west
             (KEY_KEYPAD_0 + 4, -1, 0), // numpad west
             ('y' as i32, -1, -1),
@@ -1458,15 +1495,17 @@ fn t_tar_fire_targeting_modern() {
         let turn = world.game_turn;
         // Movement keys move the targeting cursor too
         // (shared look-cursor path): numpad east/west and
-        // the `d` east alias, back to the start tile, no
-        // turn. (`s` stays switch-mode here — conflict
-        // resolved for the existing binding, below.)
+        // vi `l`, back to the start tile, no turn. `d`
+        // east was removed 2026-12-09 (not CDDA movement)
+        // and must not aim; `s` is switch-mode (below).
         let start = world.ui.look_cursor();
         world.apply_input(&reg, &key_code_input(KEY_KEYPAD_0 + 6));
         assert_eq!(world.ui.look_cursor()[0], start[0] + 1, "{style:?} numpad east aims");
         world.apply_input(&reg, &key_code_input(KEY_KEYPAD_0 + 4));
         world.apply_input(&reg, &key_input('d'));
-        assert_eq!(world.ui.look_cursor()[0], start[0] + 1, "{style:?} d east aims");
+        assert_eq!(world.ui.look_cursor(), start, "{style:?} d does not aim");
+        world.apply_input(&reg, &key_input('l'));
+        assert_eq!(world.ui.look_cursor()[0], start[0] + 1, "{style:?} l east aims");
         world.apply_input(&reg, &key_input('h'));
         assert_eq!(world.ui.look_cursor(), start, "{style:?} cursor back at start");
         assert_eq!(world.game_turn, turn, "{style:?} aim movement costs no turn");
@@ -1862,4 +1901,57 @@ fn t_hlp_searchable_help() {
         contains(&rows, "Keybindings"),
         "Modern '?' opens Help with a keybinding list: {rows:?}"
     );
+}
+
+/// Keyboard = CDDA exactly (Joey 2026-12-09): every
+/// binding the menu slices invented is gone; the mouse
+/// button for the same action remains. Removed keys are
+/// no-ops in their menus (no state change, no turn).
+#[test]
+fn t_keyboard_matches_cdda() {
+    // Look: s/d (WASD) do not move the cursor; j/l do.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    drive(&mut world, &reg, ";");
+    let start = world.ui.look_cursor();
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "sd");
+    assert_eq!(world.ui.look_cursor(), start, "s/d do not move look cursor");
+    drive(&mut world, &reg, "j");
+    assert_ne!(world.ui.look_cursor(), start, "j still moves look cursor");
+    assert_eq!(world.game_turn, turn, "look keys cost no turn");
+    world.apply_input(&reg, &esc_input());
+
+    // Transfer: a/r/z/q/e/h/l/Tab are no-ops (amount,
+    // take-all, sort, category, panel, exit are mouse
+    // buttons; Esc/Enter/j/k remain CDDA keys).
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let rows = drive(&mut world, &reg, "hhhhg");
+    assert!(contains(&rows, "[TAKE ALL]"), "footer buttons, no key letters: {rows:?}");
+    assert!(!contains(&rows, "R) TAKE ALL"), "no FO4 key letters: {rows:?}");
+    let turn = world.game_turn;
+    let carried = world.carried_items().to_vec();
+    for c in ['a', 'r', 'R', 'z', 'Z', 'q', 'e', 'h', 'l'] {
+        world.apply_input(&reg, &key_input(c));
+        assert_eq!(world.ui_state(), sim::ui::UiState::Pickup, "{c} is a no-op on transfer");
+        assert_eq!(world.carried_items(), carried.as_slice(), "{c} moves nothing");
+        assert_eq!(world.game_turn, turn, "{c} costs no turn");
+    }
+    let rows = world.ui_grid().row_strings();
+    assert!(!contains(&rows, "Take amount: rock"), "a opens no amount popup: {rows:?}");
+    // The mouse buttons still do every one of those actions.
+    click_text(&mut world, &reg, "TAKE AMOUNT");
+    let rows = world.ui_grid().row_strings();
+    assert!(contains(&rows, "Take amount: rock"), "amount button opens popup: {rows:?}");
+    world.apply_input(&reg, &esc_input());
+    click_text(&mut world, &reg, "[SORT]");
+    click_text(&mut world, &reg, "[EXIT]");
+    assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay, "EXIT button exits");
+
+    // Inventory: ';' does not cycle tabs (Tab does).
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let rows = drive(&mut world, &reg, "i");
+    world.apply_input(&reg, &key_input(';'));
+    assert_eq!(world.ui_grid().row_strings(), rows, "';' does not cycle inventory tabs");
+    world.apply_input(&reg, &key_code_input(0x1003)); // KEY_TAB
+    assert_ne!(world.ui_grid().row_strings(), rows, "Tab still cycles inventory tabs");
 }

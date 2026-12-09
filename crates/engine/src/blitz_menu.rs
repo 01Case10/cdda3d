@@ -1267,7 +1267,7 @@ pub fn character_html(world: &mut World, reg: &DefRegistry) -> String {
     <nav id="char-tabs">{}</nav>
     {body_map}
     <div id="char-sections">{sections_html}</div>
-    <footer>Tab/Left/Right: tab&nbsp;&nbsp;j/k: body part&nbsp;&nbsp;Esc: back</footer>
+    <footer>Tab: next tab&nbsp;&nbsp;j/k: body part&nbsp;&nbsp;Esc: back</footer>
   </section>
   <aside id="char-detail" class="panel">{detail_html}</aside>
 </main></body></html>"#,
@@ -2103,7 +2103,7 @@ pub fn transfer_html(world: &mut World, reg: &DefRegistry) -> String {
                 TransferSide::Ground => "TAKE",
                 TransferSide::Inventory => "DROP",
             };
-            format!(r#"<span class="tr-foot" id="tr-amount">A) {verb} AMOUNT…</span>"#)
+            format!(r#"<span class="tr-foot" id="tr-amount">{verb} AMOUNT…</span>"#)
         }
         _ => String::new(),
     };
@@ -2113,7 +2113,7 @@ pub fn transfer_html(world: &mut World, reg: &DefRegistry) -> String {
 <body><main id="transfer">
   <div id="tr-panels">{panels}</div>
   <aside id="tr-detail" class="panel">{detail_html}</aside>
-  <footer id="tr-footer"><span class="tr-foot" id="tr-transfer">[Enter) TRANSFER</span>{amount_foot}<span class="tr-foot" id="tr-take-all">R) TAKE ALL</span><span class="tr-foot" id="tr-sort">Z) SORT</span><span class="tr-foot" id="tr-exit">Esc) EXIT]</span></footer>
+  <footer id="tr-footer"><span class="tr-foot" id="tr-transfer">TRANSFER</span>{amount_foot}<span class="tr-foot" id="tr-take-all">TAKE ALL</span><span class="tr-foot" id="tr-sort">SORT</span><span class="tr-foot" id="tr-exit">EXIT</span></footer>
   {prompt_html}
 </main></body></html>"#
     )
@@ -2569,10 +2569,14 @@ pub fn forward_selector_click(
             world.ui.cycle_transfer_category(&view, side, delta);
         }
         SelectorHit::TakeAll => {
-            world.apply_input(reg, &key_input('r'));
+            // Mouse-only action (FO4's R key removed
+            // 2026-12-09): call the world path directly,
+            // same rules/turn cost as the grid click.
+            world.transfer_take_all(reg);
         }
         SelectorHit::TransferSort => {
-            world.apply_input(reg, &key_input('z'));
+            let view = world.ui_view(reg);
+            world.ui.cycle_transfer_sort(&view);
         }
         SelectorHit::TransferExit => {
             world.apply_input(reg, &key_code_input(0x1001));
@@ -2652,7 +2656,7 @@ pub fn palette_html(world: &World) -> String {
   <section id="pal-panel">
     <div id="pal-query">&gt; {query_inner}</div>
     <div id="pal-rows">{rows}</div>
-    <footer><span class="accent">Type what you want to do. No hotkey to memorize.</span><br>Every palette entry runs the same action as its key. Esc: back</footer>
+    <footer><span class="accent">Type what you want to do. No hotkey to memorize.</span><br>Every palette entry runs the same action as its key. F4 or Esc: back</footer>
   </section>
 </main></body></html>"#
     )
@@ -2755,9 +2759,7 @@ pub fn open_palette_world(
     let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
     world.snapshot(&reg);
     world.ui.set_menu_style(MenuStyle::Modern);
-    let mut input = key_input('k');
-    input.modifiers = 2; // ctrl
-    world.apply_input(&reg, &input);
+    world.apply_input(&reg, &key_code_input(0x1104)); // F4 = KEY_F1+3
     for c in "eat".chars() {
         world.apply_input(&reg, &key_input(c));
     }
