@@ -1,0 +1,256 @@
+/* Slice 5 — Modern selectors stylesheet (Blitz, real CSS).
+   Mockup 06: pickup/drop/verb/item-action, mouse-first,
+   checkbox rows, collapsible sections, quantity prompt,
+   actions pane. Two panels over the live 3D world. */
+body {
+  background: transparent;
+  color: #d2d2c8;
+  font-family: sans-serif;
+  font-size: 15px;
+  margin: 0;
+}
+main#selector {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 18px;
+  margin: 28px;
+}
+.panel {
+  background: #121218;
+  border: 1px solid #5a6a7a;
+  border-radius: 6px;
+  padding: 14px 18px;
+}
+#sel-list-panel {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 2;
+  min-width: 560px;
+}
+#sel-detail {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-width: 320px;
+  background: #161c24;
+}
+#sel-list-panel h1, #sel-detail h1 {
+  color: #ffffff;
+  font-size: 20px;
+  margin: 0 0 8px 0;
+}
+.search-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.search-label { font-weight: bold; }
+#sel-search {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  flex-grow: 1;
+  border: 1px solid #5a6a7a;
+  background: #0c0c12;
+  padding: 4px 10px;
+}
+#sel-search .placeholder { color: #96968e; }
+#sel-match-count { color: #96968e; }
+.controls-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.control-button {
+  border: 1px solid #5a6a7a;
+  background: #161c24;
+  color: #d2d2c8;
+  padding: 3px 12px;
+}
+.control-button:hover { background: #22303f; color: #ffffff; }
+.qty-prompt { color: #d2d2c8; }
+.qty-button {
+  border: 1px solid #5a6a7a;
+  background: #161c24;
+  padding: 1px 8px;
+}
+.qty-button:hover { background: #22303f; color: #ffffff; }
+.capacity-line { color: #96968e; margin-bottom: 6px; }
+.category-heading {
+  color: #5ab4ff;
+  font-weight: bold;
+  text-transform: uppercase;
+  margin: 10px 0 2px 0;
+  font-size: 14px;
+}
+.category-heading:hover { color: #8fc9ff; }
+.section-toggle {
+  color: #d2d2c8;
+  border: 1px solid #5a6a7a;
+  background: #161c24;
+  padding: 0 4px;
+  margin-right: 6px;
+  font-size: 12px;
+}
+.category-heading:hover .section-toggle, .section-toggle:hover {
+  background: #22303f;
+  color: #ffffff;
+}
+.item-row {
+  display: flex;
+  flex-direction: row;
+  padding: 2px 8px;
+  border-radius: 3px;
+}
+.item-row:hover { background: #24344a; }
+.item-row.selected { background: #2f4f7f; color: #ffffff; }
+.item-check { min-width: 34px; }
+.item-name { flex-grow: 1; }
+.item-weight, .item-volume { color: #96968e; min-width: 76px; text-align: right; }
+.item-row.selected .item-weight, .item-row.selected .item-volume { color: #d2d2c8; }
+.worn-empty { color: #96968e; padding: 2px 8px; }
+.detail-stats {
+  color: #96968e;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 12px;
+}
+.detail-stats .stat-value { color: #d2d2c8; }
+.verb-button {
+  border: 1px solid #5a6a7a;
+  background: #161c24;
+  color: #d2d2c8;
+  padding: 7px 12px;
+  margin-bottom: 8px;
+}
+.verb-button.primary {
+  background: #1d4630;
+  color: #ffffff;
+  font-weight: bold;
+}
+.verb-button:hover { background: #22303f; color: #ffffff; }
+.verb-button.primary:hover { background: #27603f; }
+.verb-note { color: #e0a83c; line-height: 1.35; }
+#sel-list-panel footer {
+  color: #96968e;
+  margin-top: 14px;
+}
+
+/* FO4 transfer screen (Joey 2026-12-08): MY INVENTORY
+   left, GROUND right, detail below, FO4 footer. Same
+   palette as the other Modern menus — the interaction is
+   Fallout's, the look stays ours. */
+main#transfer {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 28px;
+}
+#tr-panels {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 18px;
+}
+.tr-panel {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-width: 420px;
+  min-height: 380px;
+}
+.tr-panel.focused { border-color: #5ab4ff; }
+.tr-title {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  color: #ffffff;
+  font-size: 19px;
+  font-weight: bold;
+  margin-bottom: 10px;
+}
+.tr-panel:not(.focused) .tr-title { color: #96968e; }
+.tr-cat-arrow {
+  border: 1px solid #5a6a7a;
+  background: #161c24;
+  padding: 0 7px;
+}
+.tr-cat-arrow:hover { background: #22303f; color: #ffffff; }
+.tr-rows { display: flex; flex-direction: column; flex-grow: 1; }
+.tr-row {
+  display: flex;
+  flex-direction: row;
+  padding: 3px 8px;
+  border-radius: 3px;
+}
+.tr-row:hover { background: #24344a; }
+.tr-row.selected { background: #2f4f7f; color: #ffffff; }
+.tr-name { flex-grow: 1; }
+.tr-tag { color: #e0a83c; }
+.tr-weight { color: #96968e; min-width: 76px; text-align: right; }
+.tr-row.selected .tr-weight { color: #d2d2c8; }
+.tr-empty { color: #96968e; padding: 3px 8px; }
+.tr-capacity { color: #96968e; margin-top: 10px; }
+#tr-detail { background: #161c24; }
+#tr-detail h1 { color: #ffffff; font-size: 20px; margin: 0 0 8px 0; }
+#tr-footer {
+  display: flex;
+  flex-direction: row;
+  gap: 26px;
+  background: #121218;
+  border: 1px solid #5a6a7a;
+  border-radius: 6px;
+  padding: 8px 18px;
+  color: #d2d2c8;
+  font-weight: bold;
+}
+.tr-foot:hover { color: #ffffff; }
+/* Amount popup (Joey 2026-12-09): modal window over the
+   transfer screen, requirements-menu pattern — backdrop
+   covers the viewport, panel centred. */
+#tr-prompt-backdrop {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(8, 8, 12, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#tr-prompt {
+  background: #161c24;
+  border: 1px solid #5ab4ff;
+  border-radius: 6px;
+  padding: 18px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 380px;
+}
+.tr-prompt-title { color: #ffffff; font-size: 19px; font-weight: bold; }
+.tr-prompt-qty {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+}
+.tr-prompt-amount { color: #ffffff; font-size: 34px; font-weight: bold; }
+.tr-prompt-qty .qty-button { font-size: 22px; padding: 2px 14px; }
+#tr-amount-option { margin-top: 4px; text-align: center; }
+.tr-prompt-buttons {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+.tr-prompt-buttons .verb-button { margin-bottom: 0; }

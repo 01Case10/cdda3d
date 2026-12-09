@@ -702,6 +702,10 @@ pub enum PendingAction {
     /// (in `World::pending_drop`) onto the adjacent tile and
     /// flushes the turn.
     DropAdjacent,
+    /// Modern drop-to-adjacent (FO4 transfer rework): armed
+    /// by `D` itself; the direction key picks the tile, then
+    /// the transfer screen opens on it. Not a turn.
+    TransferAdjacent,
 }
 
 /// Movement direction (dx, dy) for a key char, if it is one.
@@ -767,7 +771,7 @@ impl World {
                 if !input.pressed {
                     return Vec::new();
                 }
-                self.apply_key(reg, input.key_code)
+                self.apply_key(reg, input.key_code, input.modifiers)
             }
             InputKind::MouseButton => {
                 if !input.pressed || self.ui.mode() != UiMode::UiInput {
@@ -796,6 +800,18 @@ impl World {
                 }
                 let view = self.ui_view(reg);
                 if self.ui.apply_click(input.mouse_x, input.mouse_y, &view) {
+                    // Transfer grid click: the click asked the
+                    // world to execute (row = Enter, footer =
+                    // TAKE ALL) — same paths as the keys.
+                    match self.ui.take_transfer_click() {
+                        Some(crate::ui::TransferClick::Enter) => {
+                            return self.transfer_enter(reg);
+                        }
+                        Some(crate::ui::TransferClick::TakeAll) => {
+                            return self.transfer_take_all(reg);
+                        }
+                        None => {}
+                    }
                     return self.ui_flush(reg);
                 }
                 Vec::new()
@@ -829,7 +845,42 @@ impl World {
     }
 
     /// One pressed Key, routed by the UI mode (S4).
-    fn apply_key(&mut self, reg: &DefRegistry, key_code: i32) -> Vec<MessageT> {
+    fn apply_key(&mut self, reg: &DefRegistry, key_code: i32, modifiers: u32) -> Vec<MessageT> {
+        // Command palette opener (slice 5, PAL-00): Ctrl+K
+        // (modifiers bit 2 = ctrl, ui-share input.rs) in
+        // Modern style, from Gameplay or any UiInput state
+        // except MainMenu (no game behind it) and Options.
+        // Classic keeps today's behaviour exactly: modifiers
+        // ignored, the `k` key does what `k` does. Ctrl+K
+        // inside the palette closes it back.
+        let ctrl = modifiers & 2 != 0;
+        if ctrl
+            && matches!(char::from_u32(key_code as u32), Some('k' | 'K'))
+            && self.ui.modern_selectors()
+            && !matches!(self.ui.state(), UiState::MainMenu | UiState::Options)
+        {
+            if self.ui.state() == UiState::Palette {
+                self.ui.close_palette();
+            } else {
+                // Recipe entries need the crafting index;
+                // install it the way first publish does.
+                if !self.ui.has_crafting_index() {
+                    self.ui.set_crafting_index(std::sync::Arc::new(
+                        crate::ui::CraftingIndex::build(reg),
+                    ));
+                }
+                self.ui.open_palette();
+            }
+            return self.ui_flush(reg);
+        }
+        // Enter in the palette executes the selected entry
+        // through its own key's path (world intercept, the
+        // selector-Enter shape).
+        if key_code == ui_share::input::KEY_ENTER
+            && self.ui.state() == UiState::Palette
+        {
+            return self.confirm_palette(reg);
+        }
         // UiInput: the state machine consumes the key; the
         // world does not change and no turn is consumed.
         if self.ui.mode() == UiMode::UiInput {
@@ -838,6 +889,20 @@ impl World {
             // drop), so the world intercepts it here, before
             // the state machine (which treats Enter as a
             // no-op). Every other key is pure UI.
+            // Modern transfer screen (FO4 rework): Enter
+            // transfers the highlighted stack whole (or
+            // confirms the amount popup), R is TAKE ALL.
+            // Classic selectors keep confirm_selector below.
+            if self.ui.is_transfer() {
+                if key_code == ui_share::input::KEY_ENTER {
+                    return self.transfer_enter(reg);
+                }
+                if matches!(char::from_u32(key_code as u32), Some('r' | 'R'))
+                    && self.ui.transfer_prompt().is_none()
+                {
+                    return self.transfer_take_all(reg);
+                }
+            }
             if key_code == ui_share::input::KEY_ENTER && self.ui.state().is_selector() {
                 return self.confirm_selector(reg);
             }
@@ -977,8 +1042,27 @@ impl World {
                     // Drop-to-adjacent (Lane M1): drop the
                     // selector's chosen stacks onto the
                     // adjacent tile; the turn flushes.
+                    PendingAction::TransferAdjacent => {
+                        // Destination picked: open the transfer
+                        // screen on that tile. Not a turn.
+                        let Some(pos) = self.player_pos() else {
+                            return Vec::new();
+                        };
+                        let target = [pos[0] + dir.0, pos[1] + dir.1, pos[2]];
+                        self.ui.open_transfer_adjacent(target, Some(pos));
+                        return self.ui_flush(reg);
+                    }
                     PendingAction::DropAdjacent => {
                         self.apply_drop_adjacent(reg, dir);
+                        // Slice 5: quantity turn cost (max
+                        // chosen quantity, as confirm_selector).
+                        let turns = self.pending_drop_turns.max(1);
+                        self.pending_drop_turns = 1;
+                        let mut msgs = Vec::new();
+                        for _ in 0..turns {
+                            msgs.extend(self.flush_turn(reg));
+                        }
+                        return msgs;
                     }
                 }
                 return self.flush_turn(reg);
@@ -1106,8 +1190,16 @@ impl World {
             // prompt (PendingAction::DropAdjacent) and the
             // direction key executes the drops there.
             'D' => {
-                self.ui.open(UiState::DropAdjacent, self.player_pos());
-                self.ui_flush(reg)
+                if self.ui.modern_selectors() {
+                    // FO4 transfer: destination first, then
+                    // the transfer screen on that tile.
+                    self.pending = Some(PendingAction::TransferAdjacent);
+                    self.log("Drop where? Choose a direction.".to_string());
+                    self.ui_flush(reg)
+                } else {
+                    self.ui.open(UiState::DropAdjacent, self.player_pos());
+                    self.ui_flush(reg)
+                }
             }
             // Item verbs (Lane M2; 0.I-1 keybindings:
             // "wield" = 'w', "wear" = 'W', "take_off" = 'T',
@@ -1314,7 +1406,10 @@ impl World {
             PendingAction::Close => transform(def, |d| &d.close_result),
             // Bash / Examine / DropAdjacent never reach here
             // (apply_key routes them elsewhere); no transform.
-            PendingAction::Bash | PendingAction::Examine | PendingAction::DropAdjacent => None,
+            PendingAction::Bash
+            | PendingAction::Examine
+            | PendingAction::DropAdjacent
+            | PendingAction::TransferAdjacent => None,
         };
         let Some(sid) = sid else {
             return; // no such transform: no-op
@@ -1334,7 +1429,9 @@ impl World {
             // Unreachable: Examine / DropAdjacent have no
             // terrain transform (their sid is None above, so
             // this function already returned).
-            PendingAction::Examine | PendingAction::DropAdjacent => {
+            PendingAction::Examine
+            | PendingAction::DropAdjacent
+            | PendingAction::TransferAdjacent => {
                 "You look closely.".to_string()
             }
         });
@@ -1593,6 +1690,13 @@ impl World {
         let Some(pos) = self.player_pos() else {
             return false;
         };
+        self.pickup_from_stack_at(reg, id, pos)
+    }
+
+    /// Pickup one unit from the pile on tile `pos` (the
+    /// transfer screen's ground side may be an adjacent
+    /// tile, DropAdjacent).
+    fn pickup_from_stack_at(&mut self, reg: &DefRegistry, id: u32, pos: [i32; 3]) -> bool {
         if self.remove_tile_item(pos, id, 1) == 0 {
             return false;
         }
@@ -1628,84 +1732,291 @@ impl World {
         true
     }
 
-    /// Confirm a Lane M1 selector with Enter: execute the
-    /// chosen rows under the EXISTING S6 rules, close the
-    /// menu, and flush exactly one turn (plus the MapInput
-    /// UiFrame that closes the menu on the client).
-    ///
-    /// Named simplifications (missing-menus plan, Lane M1.3):
-    /// (1) one unit per chosen stack per confirmation — the
-    /// S6 rules move one unit; CDDA's count prompts and
-    /// take-all are not modelled; (2) multi-select is
-    /// mark-based (Space/Right mark, Left unmarks; Enter
-    /// with no marks acts on the cursor row alone), not
-    /// CDDA's full multidrop count UI. A confirmation with
-    /// an empty selection (empty menu) closes the menu and
-    /// spends NO turn. (Parity P3: the selection is read in
-    /// SOURCE indices — `Ui::selection_sources` — so the
-    /// category grouping and the `/` filter cannot misattach
-    /// a mark to a different stack; the chosen item ids are
-    /// resolved BEFORE any mutation, indices shift as
-    /// stacks empty.)
+    /// Execute the palette's selected entry (slice 5):
+    /// a Key entry replays exactly that gameplay key from
+    /// Gameplay (same dispatch, same turn cost, same
+    /// refusal); a recipe entry opens Crafting on it.
+    /// No entry (empty filter): nothing, palette stays.
+    fn confirm_palette(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let Some(entry) = self.ui.palette_selected() else {
+            return Vec::new();
+        };
+        match entry.action {
+            crate::ui::PaletteAction::Key(key) => {
+                // Close to Gameplay first: the key's own
+                // dispatch is the MapInput path, exactly as
+                // if pressed on the map.
+                self.ui.open(UiState::Gameplay, self.player_pos());
+                self.apply_key(reg, key as i32, 0)
+            }
+            crate::ui::PaletteAction::CraftRecipe(idx) => {
+                let Some(name) = self.ui.craft_recipe_result_name(idx) else {
+                    return Vec::new();
+                };
+                self.ui.open_crafting_recipe(&name, self.player_pos());
+                self.ui_flush(reg)
+            }
+        }
+    }
+
+    /// The tile the transfer screen's ground side reads:
+    /// the DropAdjacent destination, else the player's tile.
+    fn transfer_ground_tile(&self) -> Option<[i32; 3]> {
+        self.ui.transfer_target().or_else(|| self.player_pos())
+    }
+
+    /// Enter on the Modern transfer screen (FO4): with the
+    /// amount popup open, confirm the chosen amount; else
+    /// transfer the highlighted stack WHOLE at once — the
+    /// fast path. Choosing a specific amount is its own
+    /// explicit option ("Take amount…" / `a`, Joey
+    /// 2026-12-09) opening the popup; plain transfer never
+    /// prompts. The screen stays open after a transfer —
+    /// Esc/Tab exits.
+    fn transfer_enter(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let view = self.ui_view(reg);
+        if let Some(prompt) = self.ui.transfer_prompt().cloned() {
+            return self.execute_transfer(reg, prompt.side, prompt.source, prompt.qty);
+        }
+        let Some((side, src, row)) = self.ui.transfer_selected(&view) else {
+            return Vec::new();
+        };
+        self.execute_transfer(reg, side, src, row.count.max(1) as usize)
+    }
+
+    /// Move `qty` units of one stack across the transfer
+    /// screen. One rules path with Classic: the same
+    /// pickup/drop unit rules, the same capacity refusal
+    /// (PIC-07: nothing moves, no turn, screen stays open,
+    /// prompt stays up so the quantity can come down), and
+    /// the slice-5 turn model — a turn per unit, the cost
+    /// of that many Classic one-unit confirms.
+    fn execute_transfer(
+        &mut self,
+        reg: &DefRegistry,
+        side: crate::ui::TransferSide,
+        source: usize,
+        qty: usize,
+    ) -> Vec<MessageT> {
+        use crate::ui::TransferSide;
+        let Some(tile) = self.transfer_ground_tile() else {
+            return Vec::new();
+        };
+        let (id, count) = match side {
+            TransferSide::Ground => match self.tile_stacks(tile).get(source) {
+                Some(&(id, n)) => (id, n),
+                None => return Vec::new(),
+            },
+            TransferSide::Inventory => match self.carried_items().get(source) {
+                Some(&(id, n)) => (id, n),
+                None => return Vec::new(),
+            },
+        };
+        let qty = qty.min(count as usize).max(1);
+        if side == TransferSide::Ground {
+            let row = Self::item_row(reg, id, count);
+            let add_g = row.weight_g * qty as u64;
+            if self.carried_weight_g(reg) + add_g > self.weight_capacity_g() {
+                self.log("That is too big to carry.".to_string());
+                return self.ui_flush(reg);
+            }
+        }
+        self.ui.close_transfer_prompt();
+        for _ in 0..qty {
+            match side {
+                TransferSide::Ground => {
+                    self.pickup_from_stack_at(reg, id, tile);
+                }
+                TransferSide::Inventory => {
+                    self.drop_stack_at(reg, id, tile);
+                }
+            }
+        }
+        let mut msgs = Vec::new();
+        for _ in 0..qty {
+            msgs.extend(self.flush_turn(reg));
+        }
+        let view = self.ui_view(reg);
+        self.ui.clamp_transfer_cursors(&view);
+        msgs.extend(self.ui_flush(reg));
+        msgs
+    }
+
+    /// TAKE ALL (FO4's R): everything on the ground side
+    /// that fits, whole stacks first in pile order, a
+    /// partial stack when only part fits. What does not fit
+    /// stays and is named — no partial silent loss. Turn
+    /// cost is the largest quantity taken from one stack:
+    /// exactly Classic mark-all with those quantities
+    /// confirmed (slice-5 model). Nothing fits / empty
+    /// pile: message, no turn.
+    fn transfer_take_all(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let Some(tile) = self.transfer_ground_tile() else {
+            return Vec::new();
+        };
+        let stacks = self.tile_stacks(tile);
+        if stacks.is_empty() {
+            self.log("There is nothing to take.".to_string());
+            return self.ui_flush(reg);
+        }
+        let mut remaining = self
+            .weight_capacity_g()
+            .saturating_sub(self.carried_weight_g(reg));
+        let mut plan: Vec<(u32, usize)> = Vec::new();
+        let mut left: Vec<String> = Vec::new();
+        for (id, count) in &stacks {
+            let row = Self::item_row(reg, *id, *count);
+            let take = if row.weight_g == 0 {
+                *count as usize
+            } else {
+                (*count as usize).min((remaining / row.weight_g) as usize)
+            };
+            if take > 0 {
+                remaining -= row.weight_g * take as u64;
+                plan.push((*id, take));
+            }
+            if take < *count as usize {
+                left.push(format!(
+                    "{} x{}",
+                    Self::item_display_name(reg, *id),
+                    *count as usize - take
+                ));
+            }
+        }
+        if plan.is_empty() {
+            self.log(format!(
+                "That is too big to carry. Left behind: {}.",
+                left.join(", ")
+            ));
+            return self.ui_flush(reg);
+        }
+        let turns = plan.iter().map(|&(_, q)| q).max().unwrap_or(1);
+        for (id, qty) in plan {
+            for _ in 0..qty {
+                self.pickup_from_stack_at(reg, id, tile);
+            }
+        }
+        if !left.is_empty() {
+            self.log(format!("Left behind (too heavy): {}.", left.join(", ")));
+        }
+        let mut msgs = Vec::new();
+        for _ in 0..turns {
+            msgs.extend(self.flush_turn(reg));
+        }
+        let view = self.ui_view(reg);
+        self.ui.clamp_transfer_cursors(&view);
+        msgs.extend(self.ui_flush(reg));
+        msgs
+    }
+
+    /// Confirm a selector with Enter: execute the chosen
+    /// rows at their chosen quantities (slice 5: quantity
+    /// prompt, `+/-`; default 1 = the historical one unit
+    /// per stack), close the menu, and flush a turn per
+    /// unit of the largest chosen quantity — the cost of
+    /// that many repeated one-unit confirms. Pickup over
+    /// weight capacity refuses (PIC-07): selector stays
+    /// open, no turn. Multi-select is mark-based; Enter
+    /// with no marks acts on the cursor row alone. An
+    /// empty selection closes and spends NO turn.
     fn confirm_selector(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
         let state = self.ui.state();
         let view = self.ui_view(reg);
         // Install the display-row model the confirm reads
         // (same install the render path performs).
         self.ui.sel_ensure(&view);
-        let selected = self.ui.selection_sources();
-        // The chosen item ids, resolved BEFORE any mutation.
-        let chosen_ids: Vec<u32> = match state {
+        let selected = self.ui.selection_quantities();
+        // The chosen (item id, quantity) pairs, resolved
+        // BEFORE any mutation; quantity clamped to the
+        // stack's count (slice 5 quantity prompt — absent
+        // quantity = 1, the Classic one-unit rule).
+        let chosen: Vec<(u32, usize)> = match state {
             UiState::Pickup => {
                 let stacks = self.player_pos().map(|p| self.tile_stacks(p));
                 selected
                     .iter()
-                    .filter_map(|&i| {
-                        stacks
-                            .as_ref()
-                            .and_then(|s| s.get(i))
-                            .map(|stack| stack.0)
+                    .filter_map(|&(i, qty)| {
+                        stacks.as_ref().and_then(|s| s.get(i)).map(|stack| {
+                            (stack.0, qty.min(stack.1 as usize).max(1))
+                        })
                     })
                     .collect()
             }
             _ => selected
                 .iter()
-                .filter_map(|&i| self.carried_items().get(i).map(|s| s.0))
+                .filter_map(|&(i, qty)| {
+                    self.carried_items()
+                        .get(i)
+                        .map(|s| (s.0, qty.min(s.1 as usize).max(1)))
+                })
                 .collect(),
         };
         let pos = self.player_pos();
-        // The menu closes whatever happens next.
-        self.ui.open(UiState::Gameplay, pos);
-        if selected.is_empty() {
+        if selected.is_empty() || chosen.is_empty() {
+            self.ui.open(UiState::Gameplay, pos);
             return self.ui_flush(reg);
         }
+        // PIC-07 refusal with reason (slice 5; CDDA refuses
+        // over-capacity pickup, the sim always succeeded):
+        // if the chosen units would push carried weight
+        // over capacity, refuse — nothing moves, no turn,
+        // the selector stays open with its marks.
+        if state == UiState::Pickup {
+            let add_g: u64 = selected
+                .iter()
+                .filter_map(|&(i, qty)| {
+                    view.ground_rows
+                        .get(i)
+                        .map(|r| r.weight_g * qty.min(r.count as usize) as u64)
+                })
+                .sum();
+            if view.carried_weight_g + add_g > view.weight_capacity_g {
+                self.log("That is too big to carry.".to_string());
+                return self.ui_flush(reg);
+            }
+        }
+        // Turn cost: the largest chosen quantity — one unit
+        // per stack is the historical 1 turn; taking 3 of
+        // one stack costs the 3 turns three Classic confirms
+        // would (slice 5 decision, gated dual-drive).
+        let turns = chosen.iter().map(|&(_, q)| q).max().unwrap_or(1);
+        self.ui.open(UiState::Gameplay, pos);
         match state {
-            // One unit per chosen ground stack (Parity P3:
-            // the pile is a list of stacks now, so each
-            // chosen stack executes its own pickup).
             UiState::Pickup => {
-                for id in chosen_ids {
-                    self.pickup_from_stack(reg, id);
+                for (id, qty) in chosen {
+                    for _ in 0..qty {
+                        self.pickup_from_stack(reg, id);
+                    }
                 }
             }
             UiState::Drop => {
                 let Some(target) = pos else {
                     return self.ui_flush(reg);
                 };
-                for id in chosen_ids {
-                    self.drop_stack_at(reg, id, target);
+                for (id, qty) in chosen {
+                    for _ in 0..qty {
+                        self.drop_stack_at(reg, id, target);
+                    }
                 }
             }
             // DropAdjacent: the drops wait for the direction
             // prompt — no turn yet, just the closing frame.
+            // Quantities ride as repeated ids.
             UiState::DropAdjacent => {
-                self.pending_drop = chosen_ids;
+                self.pending_drop = chosen
+                    .into_iter()
+                    .flat_map(|(id, qty)| std::iter::repeat_n(id, qty))
+                    .collect();
+                self.pending_drop_turns = turns;
                 self.pending = Some(PendingAction::DropAdjacent);
                 return self.ui_flush(reg);
             }
             _ => return self.ui_flush(reg),
         }
-        let mut msgs = self.flush_turn(reg);
+        let mut msgs = Vec::new();
+        for _ in 0..turns {
+            msgs.extend(self.flush_turn(reg));
+        }
         msgs.extend(self.ui_flush(reg));
         msgs
     }

@@ -39,7 +39,7 @@ use engine::overlay::{resize_action, DebugOverlay, FpsCounter, FramePacer, Resiz
 use engine::world;
 use glam::Vec3;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Modifiers, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
@@ -434,9 +434,13 @@ fn headless_main(args: &[String]) -> ExitCode {
             && m != "crafting-req-materials"
             && m != "crafting-req-skill"
             && m != "character"
+            && m != "pickup"
+            && m != "transfer"
+            && m != "transfer-amount"
+            && m != "palette"
         {
             eprintln!(
-                "headless-capture: --blitz-menu must be options, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill or character (got '{m}')"
+                "headless-capture: --blitz-menu must be options, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, pickup, transfer, transfer-amount or palette (got '{m}')"
             );
             return ExitCode::from(2);
         }
@@ -625,6 +629,11 @@ struct App {
     /// frame seats, so the first key pressed after a menu
     /// opens already routes by the new mode.
     live_mode: proto::UiMode,
+    /// Current keyboard modifiers (slice 5, PAL-00): the
+    /// palette opener is Ctrl+K, so forwarded keys carry
+    /// the modifier bitmask the wire Input already defines
+    /// (1=shift, 2=ctrl, 4=alt, 8=meta).
+    live_modifiers: Modifiers,
     live_input: Option<std::sync::mpsc::Sender<engine::client::LiveInput>>,
     /// Request-id counter for live LookAround terrain picks
     /// (menu-mouse): each terrain click in LookAround runs a
@@ -819,6 +828,7 @@ impl App {
             frame_scratch: engine::frame::FrameScratch::new(),
             live_ui_seq: 0,
             live_mode: proto::UiMode::MapInput,
+            live_modifiers: Modifiers::default(),
             live_input,
             pick_request_id: 0,
             cursor: (0.0, 0.0),
@@ -1869,6 +1879,9 @@ impl ApplicationHandler for App {
                     }
                 }
             }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.live_modifiers = modifiers;
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state != ElementState::Pressed {
                     return;
@@ -1912,7 +1925,22 @@ impl ApplicationHandler for App {
                     }
                     match action {
                         LiveKeyAction::Forward(code) => {
-                            if tx.send(engine::client::LiveInput::Key(code)).is_err()
+                            // Slice 5 (PAL-00): forward the
+                            // modifier bitmask with the key
+                            // (Ctrl+K opens the palette in
+                            // Modern; Classic ignores it).
+                            let state = self.live_modifiers.state();
+                            let mut input = proto::InputT::default();
+                            input.kind = proto::InputKind::Key;
+                            input.key_code = code;
+                            input.pressed = true;
+                            input.modifiers = (state.shift_key() as u32)
+                                | ((state.control_key() as u32) << 1)
+                                | ((state.alt_key() as u32) << 2)
+                                | ((state.super_key() as u32) << 3);
+                            if tx
+                                .send(engine::client::LiveInput::Input(input))
+                                .is_err()
                                 && key_debug_enabled()
                             {
                                 eprintln!("key-debug: forward of {code} failed: channel closed");

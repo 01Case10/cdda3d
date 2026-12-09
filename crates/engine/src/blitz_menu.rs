@@ -30,7 +30,7 @@ use blitz_traits::shell::Viewport;
 use proto::{CraftRequirementKind, CraftRequirementsViewT, InputKind, InputT, MenuViewT};
 use sim::ui::{
     character_encumbrance, body_part_index, CharacterTab, CraftDisplayRow, ItemVerb,
-    MenuStyle, SelRow, Ui, INVENTORY_TABS,
+    MenuStyle, SelRow, TransferSide, Ui, INVENTORY_TABS,
 };
 use sim::{DefRegistry, World};
 use vello_gpu::{RenderOptions, RenderTarget, RenderTargetConfig, Renderer as VelloRenderer};
@@ -40,6 +40,8 @@ pub const OPTIONS_CSS: &str = include_str!("../assets/menus/options.css");
 pub const INVENTORY_CSS: &str = include_str!("../assets/menus/inventory.css");
 pub const CRAFTING_CSS: &str = include_str!("../assets/menus/crafting.css");
 pub const CHARACTER_CSS: &str = include_str!("../assets/menus/character.css");
+pub const SELECTORS_CSS: &str = include_str!("../assets/menus/selectors.css");
+pub const PALETTE_CSS: &str = include_str!("../assets/menus/palette.css");
 
 /// Escape wire text for the document. Menu labels are sim
 /// data, not markup — a label containing `<` must render as
@@ -1585,9 +1587,27 @@ pub fn render_menu_frame(
             let (mut world, reg) = open_character_world(&defs, &scene)?;
             build_character_document(&mut world, &reg, size.0, size.1)
         }
+        "pickup" | "transfer" => {
+            let (mut world, reg) = open_pickup_world(&defs, &scene)?;
+            build_selector_document(&mut world, &reg, size.0, size.1)
+        }
+        // Amount-popup staging: transfer screen on the rock
+        // pile, explicit amount option opened (`a`), amount
+        // lowered to 3 of 5.
+        "transfer-amount" => {
+            let (mut world, reg) = open_pickup_world(&defs, &scene)?;
+            for c in "a--".chars() {
+                world.apply_input(&reg, &key_input(c));
+            }
+            build_selector_document(&mut world, &reg, size.0, size.1)
+        }
+        "palette" => {
+            let (world, _reg) = open_palette_world(&defs, &scene)?;
+            build_palette_document(&world, size.0, size.1)
+        }
         other => {
             return Err(format!(
-                "unknown Blitz menu {other:?} (\"options\", \"inventory\", \"inventory-collapsed\", \"crafting\", \"crafting-req-materials\", \"crafting-req-skill\" or \"character\")"
+                "unknown Blitz menu {other:?} (\"options\", \"inventory\", \"inventory-collapsed\", \"crafting\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"pickup\" or \"palette\")"
             ))
         }
     };
@@ -1931,6 +1951,808 @@ pub fn forward_inventory_click(
         }
     }
     Some(hit)
+}
+
+// ---------------------------------------------------------------------
+// Slice 5: selectors + command palette documents.
+// ---------------------------------------------------------------------
+
+/// Modern transfer document (FO4 rework, Joey 2026-12-08:
+/// "Copy the interaction from fallout 4"): MY INVENTORY
+/// left, GROUND right, flat alphabetical lists with
+/// category arrows at the titles, selected-item detail
+/// between/below the panels, FO4 footer (TRANSFER / TAKE
+/// ALL / SORT / EXIT). Clicking a row moves the whole
+/// stack at once — no marks, no confirm step, no search
+/// box. A stack also shows an explicit "Take amount…" /
+/// "Drop amount…" option (detail pane + footer, Joey
+/// 2026-12-09) opening the popup amount chooser.
+pub fn transfer_html(world: &mut World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    let focus = world.ui.transfer_focus();
+    let mut panels = String::new();
+    for side in [TransferSide::Inventory, TransferSide::Ground] {
+        let (slug, title) = match side {
+            TransferSide::Inventory => ("left", "MY INVENTORY"),
+            TransferSide::Ground => ("right", "GROUND"),
+        };
+        let cat = INVENTORY_TABS[world.ui.transfer_category(side)];
+        let rows = world.ui.transfer_rows(&view, side);
+        let src = world.ui.transfer_source(&view, side);
+        let cursor = world.ui.transfer_cursor(side);
+        let focused = if focus == side { " focused" } else { "" };
+        let mut rows_html = String::new();
+        if rows.is_empty() {
+            rows_html.push_str(r#"<div class="tr-empty">(empty)</div>"#);
+        }
+        for (ordinal, &src_i) in rows.iter().enumerate() {
+            let Some(item) = src.get(src_i) else { continue };
+            let sel = if ordinal == cursor { " selected" } else { "" };
+            let count = if item.count > 1 {
+                format!(" ({})", item.count)
+            } else {
+                String::new()
+            };
+            let tags = format!(
+                "{}{}",
+                if item.worn { r#" <span class="tr-tag">[worn]</span>"# } else { "" },
+                if item.wielded { r#" <span class="tr-tag">[wielded]</span>"# } else { "" },
+            );
+            rows_html.push_str(&format!(
+                r#"<div class="tr-row{sel}" id="tr-row-{slug}-{ordinal}"><span class="tr-name">{}{count}{tags}</span><span class="tr-weight">{:.2} kg</span></div>"#,
+                escape_html(&item.name),
+                kg(item.weight_g * item.count as u64),
+            ));
+        }
+        let foot = match side {
+            TransferSide::Inventory => format!(
+                r#"<div class="tr-capacity">Weight {:.1}/{:.1} lbs</div>"#,
+                lbs(view.carried_weight_g),
+                lbs(view.weight_capacity_g)
+            ),
+            TransferSide::Ground => format!(
+                r#"<div class="tr-capacity">Sort: {}</div>"#,
+                world.ui.transfer_sort().name()
+            ),
+        };
+        panels.push_str(&format!(
+            r#"<section id="tr-panel-{slug}" class="panel tr-panel{focused}">
+  <div class="tr-title"><span class="tr-cat-arrow" id="tr-cat-{slug}-prev">&lt;</span> {title}: {cat} <span class="tr-cat-arrow" id="tr-cat-{slug}-next">&gt;</span></div>
+  <div class="tr-rows">{rows_html}</div>
+  {foot}
+</section>"#
+        ));
+    }
+    let detail_html = match world.ui.transfer_selected(&view) {
+        Some((side, _src, item)) => {
+            let count = if item.count > 1 {
+                format!(" ({})", item.count)
+            } else {
+                String::new()
+            };
+            let description = if item.description.is_empty() {
+                "(no description in defs)".to_string()
+            } else {
+                escape_html(&item.description)
+            };
+            let value = match item.price_cents {
+                Some(price) => format!(
+                    r#"<div>Value <span class="stat-value">${}.{:02}</span></div>"#,
+                    price.abs() / 100,
+                    price.abs() % 100
+                ),
+                None => String::new(),
+            };
+            // Explicit amount option (Joey 2026-12-09):
+            // visible for a stack before any transfer
+            // click; opens the popup amount chooser.
+            let amount_option = if item.count > 1 {
+                let verb = match side {
+                    TransferSide::Ground => "Take",
+                    TransferSide::Inventory => "Drop",
+                };
+                format!(
+                    r#"<div class="verb-button primary" id="tr-amount-option">{verb} amount…</div>"#
+                )
+            } else {
+                String::new()
+            };
+            format!(
+                r#"<h1>{}{count}</h1>
+<p id="tr-description">{description}</p>
+<div class="detail-stats"><div>Weight <span class="stat-value">{:.2} kg</span></div>
+<div>Volume <span class="stat-value">{:.2} L</span></div>{value}</div>{amount_option}"#,
+                escape_html(&item.name),
+                kg(item.weight_g),
+                item.volume_ml as f64 / 1000.0,
+            )
+        }
+        None => "<h1>(nothing selected)</h1>".to_string(),
+    };
+    let prompt_html = match world.ui.transfer_prompt() {
+        Some(prompt) => format!(
+            r#"<div id="tr-prompt-backdrop"><div id="tr-prompt"><div class="tr-prompt-title">{} amount: {}</div>
+<div class="tr-prompt-qty"><span class="qty-button" id="tr-prompt-minus">-</span><span class="tr-prompt-amount">{} / {}</span><span class="qty-button" id="tr-prompt-plus">+</span></div>
+<div class="tr-prompt-buttons"><span class="verb-button" id="tr-prompt-one">1</span><span class="verb-button" id="tr-prompt-half">Half</span><span class="verb-button" id="tr-prompt-all">All</span></div>
+<div class="tr-prompt-buttons"><span class="verb-button primary" id="tr-prompt-confirm">{} {}</span><span class="verb-button" id="tr-prompt-cancel">Cancel</span></div></div></div>"#,
+            prompt.verb(),
+            escape_html(&prompt.name),
+            prompt.qty,
+            prompt.count,
+            prompt.verb(),
+            prompt.qty,
+        ),
+        None => String::new(),
+    };
+    // Footer amount option, stacks only (mirrors the grid).
+    let amount_foot = match world.ui.transfer_selected(&view) {
+        Some((side, _src, item)) if item.count > 1 => {
+            let verb = match side {
+                TransferSide::Ground => "TAKE",
+                TransferSide::Inventory => "DROP",
+            };
+            format!(r#"<span class="tr-foot" id="tr-amount">A) {verb} AMOUNT…</span>"#)
+        }
+        _ => String::new(),
+    };
+    format!(
+        r#"<!DOCTYPE html>
+<html><head><style>{SELECTORS_CSS}</style></head>
+<body><main id="transfer">
+  <div id="tr-panels">{panels}</div>
+  <aside id="tr-detail" class="panel">{detail_html}</aside>
+  <footer id="tr-footer"><span class="tr-foot" id="tr-transfer">[Enter) TRANSFER</span>{amount_foot}<span class="tr-foot" id="tr-take-all">R) TAKE ALL</span><span class="tr-foot" id="tr-sort">Z) SORT</span><span class="tr-foot" id="tr-exit">Esc) EXIT]</span></footer>
+  {prompt_html}
+</main></body></html>"#
+    )
+}
+
+/// Modern selector document (Pickup / Drop / DropAdjacent /
+/// VerbSelect, mockup 06): search + match count, Mark all,
+/// quantity prompt, collapsible category sections, checkbox
+/// rows (no invlet letters), detail/actions pane. Built
+/// from the same display model the grid fallback mirrors.
+pub fn selector_html(world: &mut World, reg: &DefRegistry) -> String {
+    // Pickup/Drop/DropAdjacent in Modern are the FO4
+    // transfer screen; VerbSelect keeps mockup 06 below.
+    if world.ui.is_transfer() {
+        return transfer_html(world, reg);
+    }
+    let view = world.ui_view(reg);
+    world.ui.sel_ensure(&view);
+    let state = world.ui.state();
+    let selector = state.is_selector();
+    let title = match state {
+        sim::ui::UiState::Pickup => "Pick up".to_string(),
+        sim::ui::UiState::Drop => "Drop".to_string(),
+        sim::ui::UiState::DropAdjacent => "Drop adjacent".to_string(),
+        _ => world.ui.verb().title().to_string(),
+    };
+    let src: &[sim::ui::UiItemRow] = match state {
+        sim::ui::UiState::Pickup => &view.ground_rows,
+        sim::ui::UiState::VerbSelect => &view.verb_rows,
+        _ => &view.carried_rows,
+    };
+    let cursor = world.ui.cursor();
+    let matches = world.ui.sel_match_count();
+    let match_word = if matches == 1 { "match" } else { "matches" };
+    let search = world.ui.sel_filter_text().to_string();
+    let search_inner = if search.is_empty() {
+        r#"<span class="placeholder">type to filter</span>"#.to_string()
+    } else {
+        escape_html(&search)
+    };
+    let display: Vec<SelRow> = world.ui.sel_display_rows().to_vec();
+    let mut rows_html = String::new();
+    let mut ordinal = 0usize;
+    for row in &display {
+        match row {
+            SelRow::Heading { name, category, collapsed, count } => {
+                let glyph = if *collapsed { "[+]" } else { "[-]" };
+                let count_txt = if *collapsed {
+                    format!(" ({count})")
+                } else {
+                    String::new()
+                };
+                let slug = category.to_ascii_lowercase();
+                rows_html.push_str(&format!(
+                    r#"<h3 class="category-heading" id="sel-heading-{slug}"><span class="section-toggle" id="sel-toggle-{slug}">{glyph}</span> {}{count_txt}</h3>"#,
+                    escape_html(name)
+                ));
+            }
+            SelRow::Item(src_i) => {
+                if let Some(item) = src.get(*src_i) {
+                    let sel = if ordinal == cursor { " selected" } else { "" };
+                    let count = if item.count > 1 {
+                        format!(" x{}", item.count)
+                    } else {
+                        String::new()
+                    };
+                    let check = if selector {
+                        format!(
+                            r#"<span class="item-check">[{}]</span>"#,
+                            if world.ui.is_marked(*src_i) { "x" } else { " " }
+                        )
+                    } else {
+                        String::new()
+                    };
+                    let take = if selector && world.ui.sel_quantity(*src_i) > 1 {
+                        format!(" (take {})", world.ui.sel_quantity(*src_i))
+                    } else {
+                        String::new()
+                    };
+                    rows_html.push_str(&format!(
+                        r#"<div class="item-row{sel}" id="sel-row-{ordinal}">{check}<span class="item-name">{}{count}{take}</span><span class="item-weight">{:.2} kg</span><span class="item-volume">{:.2} L</span></div>"#,
+                        escape_html(&item.name),
+                        kg(item.weight_g * item.count as u64),
+                        item.volume_ml as f64 * item.count as f64 / 1000.0,
+                    ));
+                }
+                ordinal += 1;
+            }
+        }
+    }
+    if matches == 0 {
+        rows_html.push_str(r#"<div class="worn-empty">(no matches)</div>"#);
+    }
+    let cursor_src = world.ui.cursor_source();
+    let qty_controls = if selector {
+        let (qty, count) = match cursor_src.and_then(|s| src.get(s).map(|r| (s, r))) {
+            Some((s, row)) => (world.ui.sel_quantity(s), row.count),
+            None => (0, 0),
+        };
+        format!(
+            r#"<div class="control-button" id="sel-mark-all">Mark all</div><span class="qty-prompt">Quantity: [ {qty} / {count} ]</span><div class="qty-button" id="sel-qty-minus">-</div><div class="qty-button" id="sel-qty-plus">+</div>"#
+        )
+    } else {
+        r#"<span class="qty-prompt">Only eligible items are listed.</span>"#.to_string()
+    };
+    let vol_ml: u64 = view
+        .carried_rows
+        .iter()
+        .map(|x| x.volume_ml * x.count as u64)
+        .sum();
+    let capacity = format!(
+        "Capacity: {:.1} / {:.1} lbs&nbsp;&nbsp;&nbsp;Volume: {:.2} L",
+        lbs(view.carried_weight_g),
+        lbs(view.weight_capacity_g),
+        vol_ml as f64 / 1000.0
+    );
+    let confirm_label = match state {
+        sim::ui::UiState::Pickup => "Take (pick up)".to_string(),
+        sim::ui::UiState::Drop => "Drop".to_string(),
+        sim::ui::UiState::DropAdjacent => "Drop adjacent...".to_string(),
+        _ => {
+            let mut label = world.ui.verb().menu_label().to_string();
+            if let Some(first) = label.get_mut(0..1) {
+                first.make_ascii_uppercase();
+            }
+            label
+        }
+    };
+    let detail_html = match cursor_src.and_then(|s| src.get(s)) {
+        Some(item) => {
+            let count = if item.count > 1 {
+                format!(" x{}", item.count)
+            } else {
+                String::new()
+            };
+            let description = if item.description.is_empty() {
+                "(no description in defs)".to_string()
+            } else {
+                escape_html(&item.description)
+            };
+            format!(
+                r#"<h1>{}{count} - actions</h1>
+<p id="sel-description">{description}</p>
+<div class="detail-stats"><div>Weight <span class="stat-value">{:.2} kg each</span></div>
+<div>Volume <span class="stat-value">{:.2} L each</span></div></div>
+<div class="verb-button primary" id="sel-confirm">{confirm_label}</div>
+<div class="verb-button" id="sel-mark-all-2">Mark all</div>
+<p class="verb-note">{} marked. Enter confirms; quantity costs a turn per unit beyond the first stack.</p>"#,
+                escape_html(&item.name),
+                kg(item.weight_g),
+                item.volume_ml as f64 / 1000.0,
+                world.ui.marked_count(),
+            )
+        }
+        None => format!(
+            r#"<h1>(nothing selected)</h1>
+<div class="verb-button primary" id="sel-confirm">{confirm_label}</div>"#
+        ),
+    };
+    let footer = if selector {
+        "Click: mark&nbsp;&nbsp;, mark all&nbsp;&nbsp;+/- quantity&nbsp;&nbsp;/ search&nbsp;&nbsp;Enter: confirm&nbsp;&nbsp;Esc: back"
+    } else {
+        "Click: select&nbsp;&nbsp;/ search&nbsp;&nbsp;Enter: confirm&nbsp;&nbsp;Esc: back"
+    };
+    format!(
+        r#"<!DOCTYPE html>
+<html><head><style>{SELECTORS_CSS}</style></head>
+<body><main id="selector">
+  <section id="sel-list-panel" class="panel">
+    <h1>{title}</h1>
+    <div class="search-row"><span class="search-label">Search</span><div id="sel-search">{search_inner}<span id="sel-match-count">{matches} {match_word}</span></div></div>
+    <div class="controls-row">{qty_controls}</div>
+    <div class="capacity-line">{capacity}</div>
+    <div id="sel-rows">{rows_html}</div>
+    <footer>{footer}</footer>
+  </section>
+  <aside id="sel-detail" class="panel">{detail_html}</aside>
+</main></body></html>"#
+    )
+}
+
+pub fn build_selector_document(
+    world: &mut World,
+    reg: &DefRegistry,
+    width: u32,
+    height: u32,
+) -> HtmlDocument {
+    let html = selector_html(world, reg);
+    let config = DocumentConfig {
+        viewport: Some(Viewport {
+            window_size: (width, height),
+            hidpi_scale: 1.0,
+            zoom: 1.0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut doc = HtmlDocument::from_html(&html, config);
+    doc.resolve_and_settle(0.0, None);
+    doc
+}
+
+/// Modern item-action document (mockup 06 right panel):
+/// the cursor item and exactly its applicable verbs.
+pub fn item_action_html(world: &mut World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    let item_name = world
+        .ui
+        .action_source()
+        .and_then(|s| view.carried_rows.get(s))
+        .map(|r| r.name.clone())
+        .unwrap_or_default();
+    let mut verbs = String::new();
+    for (i, entry) in view.action_entries.iter().enumerate() {
+        let mut label = entry.verb.menu_label().to_string();
+        if let Some(first) = label.get_mut(0..1) {
+            first.make_ascii_uppercase();
+        }
+        let slug = entry.verb.menu_label().replace(' ', "-");
+        let primary = if i == 0 { " primary" } else { "" };
+        let sel = if i == world.ui.action_cursor() { " selected" } else { "" };
+        verbs.push_str(&format!(
+            r#"<div class="verb-button{primary}{sel}" id="sel-verb-{slug}">{label} ({})</div>"#,
+            entry.key
+        ));
+    }
+    format!(
+        r#"<!DOCTYPE html>
+<html><head><style>{SELECTORS_CSS}</style></head>
+<body><main id="selector">
+  <section id="sel-detail" class="panel">
+    <h1>{} - actions</h1>
+    <div id="sel-verbs">{verbs}</div>
+    <p class="verb-note">Only verbs that apply to {} are listed. Esc: back</p>
+  </section>
+</main></body></html>"#,
+        escape_html(&item_name),
+        escape_html(&item_name),
+    )
+}
+
+pub fn build_item_action_document(
+    world: &mut World,
+    reg: &DefRegistry,
+    width: u32,
+    height: u32,
+) -> HtmlDocument {
+    let html = item_action_html(world, reg);
+    let config = DocumentConfig {
+        viewport: Some(Viewport {
+            window_size: (width, height),
+            hidpi_scale: 1.0,
+            zoom: 1.0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut doc = HtmlDocument::from_html(&html, config);
+    doc.resolve_and_settle(0.0, None);
+    doc
+}
+
+/// What a click in a Modern selector document hit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SelectorHit {
+    Row(usize),
+    SectionToggle(String),
+    Search,
+    MarkAll,
+    QtyMinus,
+    QtyPlus,
+    Confirm,
+    Verb(ItemVerb),
+    /// Transfer row: (side, ordinal in that panel's list).
+    TransferRow(TransferSide, usize),
+    /// Category arrow: (side, delta).
+    TransferCategory(TransferSide, i32),
+    TakeAll,
+    TransferSort,
+    TransferExit,
+    PromptMinus,
+    PromptPlus,
+    PromptConfirm,
+    PromptCancel,
+    /// Explicit "Take/Drop amount…" option (Joey
+    /// 2026-12-09): opens the popup amount chooser.
+    AmountOption,
+    /// Popup quick choice: set amount to 1 / half / all
+    /// (encoded as the target quantity's kind).
+    PromptQuick(PromptQuick),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptQuick {
+    One,
+    Half,
+    All,
+}
+
+fn selector_hit_from_id(id: &str) -> Option<SelectorHit> {
+    match id {
+        "tr-take-all" => return Some(SelectorHit::TakeAll),
+        "tr-sort" => return Some(SelectorHit::TransferSort),
+        "tr-exit" => return Some(SelectorHit::TransferExit),
+        "tr-transfer" => return Some(SelectorHit::Confirm),
+        "tr-prompt-minus" => return Some(SelectorHit::PromptMinus),
+        "tr-prompt-plus" => return Some(SelectorHit::PromptPlus),
+        "tr-prompt-confirm" => return Some(SelectorHit::PromptConfirm),
+        "tr-prompt-cancel" => return Some(SelectorHit::PromptCancel),
+        "tr-amount-option" | "tr-amount" => return Some(SelectorHit::AmountOption),
+        "tr-prompt-one" => return Some(SelectorHit::PromptQuick(PromptQuick::One)),
+        "tr-prompt-half" => return Some(SelectorHit::PromptQuick(PromptQuick::Half)),
+        "tr-prompt-all" => return Some(SelectorHit::PromptQuick(PromptQuick::All)),
+        "tr-cat-left-prev" => {
+            return Some(SelectorHit::TransferCategory(TransferSide::Inventory, -1))
+        }
+        "tr-cat-left-next" => {
+            return Some(SelectorHit::TransferCategory(TransferSide::Inventory, 1))
+        }
+        "tr-cat-right-prev" => {
+            return Some(SelectorHit::TransferCategory(TransferSide::Ground, -1))
+        }
+        "tr-cat-right-next" => {
+            return Some(SelectorHit::TransferCategory(TransferSide::Ground, 1))
+        }
+        _ => {}
+    }
+    if let Some(rest) = id.strip_prefix("tr-row-") {
+        if let Some(n) = rest.strip_prefix("left-") {
+            return n
+                .parse::<usize>()
+                .ok()
+                .map(|o| SelectorHit::TransferRow(TransferSide::Inventory, o));
+        }
+        if let Some(n) = rest.strip_prefix("right-") {
+            return n
+                .parse::<usize>()
+                .ok()
+                .map(|o| SelectorHit::TransferRow(TransferSide::Ground, o));
+        }
+        return None;
+    }
+    match id {
+        "sel-search" | "sel-match-count" => return Some(SelectorHit::Search),
+        "sel-mark-all" | "sel-mark-all-2" => return Some(SelectorHit::MarkAll),
+        "sel-qty-minus" => return Some(SelectorHit::QtyMinus),
+        "sel-qty-plus" => return Some(SelectorHit::QtyPlus),
+        "sel-confirm" => return Some(SelectorHit::Confirm),
+        _ => {}
+    }
+    if let Some(slug) = id
+        .strip_prefix("sel-toggle-")
+        .or_else(|| id.strip_prefix("sel-heading-"))
+    {
+        return Some(SelectorHit::SectionToggle(slug.to_string()));
+    }
+    if let Some(n) = id.strip_prefix("sel-row-") {
+        return n.parse::<usize>().ok().map(SelectorHit::Row);
+    }
+    if let Some(slug) = id.strip_prefix("sel-verb-") {
+        return [
+            ItemVerb::Wield,
+            ItemVerb::Wear,
+            ItemVerb::TakeOff,
+            ItemVerb::Consume,
+            ItemVerb::Apply,
+            ItemVerb::Read,
+            ItemVerb::Disassemble,
+            ItemVerb::Throw,
+            ItemVerb::Drop,
+        ]
+        .into_iter()
+        .find(|v| v.menu_label().replace(' ', "-") == slug)
+        .map(SelectorHit::Verb);
+    }
+    None
+}
+
+pub fn selector_hit_at(
+    doc: &mut HtmlDocument,
+    x: f32,
+    y: f32,
+) -> Option<SelectorHit> {
+    doc.set_hover_to(x, y);
+    let mut node = doc.hit(x, y)?.node_id;
+    for _ in 0..6 {
+        let current = doc.get_node(node)?;
+        if let Some(id) = current.attr("id".into()) {
+            if let Some(hit) = selector_hit_from_id(id) {
+                return Some(hit);
+            }
+        }
+        node = current.parent_node()?.id;
+    }
+    None
+}
+
+/// Forward a selector document click as the equivalent sim
+/// inputs: row click selects and toggles the mark (Space),
+/// Mark all is `,`, quantity buttons are `+`/`-`, Confirm
+/// is Enter (the world executes), a verb button is its
+/// item-action hotkey.
+pub fn forward_selector_click(
+    world: &mut World,
+    reg: &DefRegistry,
+    doc: &mut HtmlDocument,
+    x: f32,
+    y: f32,
+    button: u8,
+) -> Option<SelectorHit> {
+    if button != 0 {
+        return None;
+    }
+    let hit = selector_hit_at(doc, x, y)?;
+    match hit.clone() {
+        SelectorHit::Row(ordinal) => {
+            select_row(world, reg, ordinal);
+            if world.ui.state().is_selector() {
+                world.apply_input(reg, &key_input(' '));
+            }
+        }
+        SelectorHit::SectionToggle(category) => {
+            world.ui.toggle_selector_section(&category);
+        }
+        SelectorHit::Search => {
+            if !world.ui.sel_editing() {
+                world.apply_input(reg, &key_input('/'));
+            }
+        }
+        SelectorHit::MarkAll => {
+            world.apply_input(reg, &key_input(','));
+        }
+        SelectorHit::QtyMinus => {
+            world.apply_input(reg, &key_input('-'));
+        }
+        SelectorHit::QtyPlus => {
+            world.apply_input(reg, &key_input('+'));
+        }
+        SelectorHit::Confirm => {
+            world.apply_input(reg, &enter_input());
+        }
+        SelectorHit::TransferRow(side, ordinal) => {
+            // FO4: click moves the item — whole stack at
+            // once. Select it, then Enter (the world's
+            // transfer path). Partial amounts go through
+            // the explicit amount option's popup.
+            let view = world.ui_view(reg);
+            world.ui.set_transfer_cursor(&view, side, ordinal);
+            world.apply_input(reg, &enter_input());
+        }
+        SelectorHit::TransferCategory(side, delta) => {
+            let view = world.ui_view(reg);
+            world.ui.cycle_transfer_category(&view, side, delta);
+        }
+        SelectorHit::TakeAll => {
+            world.apply_input(reg, &key_input('r'));
+        }
+        SelectorHit::TransferSort => {
+            world.apply_input(reg, &key_input('z'));
+        }
+        SelectorHit::TransferExit => {
+            world.apply_input(reg, &key_code_input(0x1001));
+        }
+        SelectorHit::PromptMinus => {
+            world.apply_input(reg, &key_input('-'));
+        }
+        SelectorHit::PromptPlus => {
+            world.apply_input(reg, &key_input('+'));
+        }
+        SelectorHit::PromptConfirm => {
+            world.apply_input(reg, &enter_input());
+        }
+        SelectorHit::PromptCancel => {
+            world.apply_input(reg, &key_code_input(0x1001));
+        }
+        SelectorHit::AmountOption => {
+            // Open the popup amount chooser for the
+            // selected stack; no turn, nothing moves.
+            let view = world.ui_view(reg);
+            world.ui.open_transfer_prompt(&view);
+        }
+        SelectorHit::PromptQuick(quick) => {
+            if let Some(prompt) = world.ui.transfer_prompt() {
+                let qty = match quick {
+                    PromptQuick::One => 1,
+                    PromptQuick::Half => (prompt.count / 2).max(1),
+                    PromptQuick::All => prompt.count,
+                };
+                world.ui.set_transfer_prompt_qty(qty);
+            }
+        }
+        SelectorHit::Verb(verb) => {
+            let src = world.ui.action_source()?;
+            let entry = world
+                .item_action_entries(reg, src)
+                .into_iter()
+                .find(|e| e.verb == verb)?;
+            world.apply_input(reg, &key_input(entry.key));
+        }
+    }
+    Some(hit)
+}
+
+/// Command palette document (mockup 04): query line,
+/// filtered entries with key hints, over the world.
+pub fn palette_html(world: &World) -> String {
+    let query = world.ui.palette_query().to_string();
+    let query_inner = if query.is_empty() {
+        r#"<span class="placeholder">type what you want to do</span>"#.to_string()
+    } else {
+        escape_html(&query)
+    };
+    let entries = world.ui.palette_entries();
+    let cursor = world.ui.palette_cursor();
+    // Window around the cursor (the document shows a page;
+    // the sim list is the whole filtered set).
+    let page = 14usize;
+    let top = if cursor >= page { cursor + 1 - page } else { 0 };
+    let mut rows = String::new();
+    if entries.is_empty() {
+        rows.push_str(r#"<div class="pal-empty">(no matching commands)</div>"#);
+    }
+    for (i, entry) in entries.iter().enumerate().skip(top).take(page) {
+        let sel = if i == cursor { " selected" } else { "" };
+        rows.push_str(&format!(
+            r#"<div class="pal-row{sel}" id="pal-row-{i}"><span class="pal-label">{}</span><span class="pal-detail">&nbsp;- {}</span><span class="pal-key">{}</span></div>"#,
+            escape_html(&entry.label),
+            escape_html(&entry.detail),
+            escape_html(&entry.key_hint),
+        ));
+    }
+    format!(
+        r#"<!DOCTYPE html>
+<html><head><style>{PALETTE_CSS}</style></head>
+<body><main id="palette">
+  <section id="pal-panel">
+    <div id="pal-query">&gt; {query_inner}</div>
+    <div id="pal-rows">{rows}</div>
+    <footer><span class="accent">Type what you want to do. No hotkey to memorize.</span><br>Every palette entry runs the same action as its key. Esc: back</footer>
+  </section>
+</main></body></html>"#
+    )
+}
+
+pub fn build_palette_document(
+    world: &World,
+    width: u32,
+    height: u32,
+) -> HtmlDocument {
+    let html = palette_html(world);
+    let config = DocumentConfig {
+        viewport: Some(Viewport {
+            window_size: (width, height),
+            hidpi_scale: 1.0,
+            zoom: 1.0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut doc = HtmlDocument::from_html(&html, config);
+    doc.resolve_and_settle(0.0, None);
+    doc
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PaletteHit {
+    Row(usize),
+}
+
+pub fn palette_hit_at(doc: &mut HtmlDocument, x: f32, y: f32) -> Option<PaletteHit> {
+    doc.set_hover_to(x, y);
+    let mut node = doc.hit(x, y)?.node_id;
+    for _ in 0..6 {
+        let current = doc.get_node(node)?;
+        if let Some(id) = current.attr("id".into()) {
+            if let Some(n) = id.strip_prefix("pal-row-") {
+                return n.parse::<usize>().ok().map(PaletteHit::Row);
+            }
+        }
+        node = current.parent_node()?.id;
+    }
+    None
+}
+
+/// Forward a palette row click: select the entry, then
+/// Enter — the world executes it through its key's path.
+pub fn forward_palette_click(
+    world: &mut World,
+    reg: &DefRegistry,
+    doc: &mut HtmlDocument,
+    x: f32,
+    y: f32,
+    button: u8,
+) -> Option<PaletteHit> {
+    if button != 0 {
+        return None;
+    }
+    let hit = palette_hit_at(doc, x, y)?;
+    let PaletteHit::Row(idx) = hit;
+    world.ui.set_palette_cursor(idx);
+    world.apply_input(reg, &enter_input());
+    Some(hit)
+}
+
+/// Capture staging: the FO4 transfer screen on the rock
+/// tile (wear t-shirt + backpack so the left panel marks
+/// worn rows, hhhh west, g) — inventory left, rock pile
+/// right, rock selected with its detail. Real inputs only.
+pub fn open_pickup_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    for _ in 0..2 {
+        world.apply_input(&reg, &key_input('W'));
+        world.apply_input(&reg, &enter_input());
+    }
+    for c in "hhhhg".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    if world.ui_state() != sim::ui::UiState::Pickup {
+        return Err("staging did not leave Pickup open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging: Modern command palette, query "eat"
+/// typed (mockup 04's composition).
+pub fn open_palette_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    let mut input = key_input('k');
+    input.modifiers = 2; // ctrl
+    world.apply_input(&reg, &input);
+    for c in "eat".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    if world.ui_state() != sim::ui::UiState::Palette {
+        return Err("staging did not leave the palette open".to_string());
+    }
+    Ok((world, reg))
 }
 
 // ---------------------------------------------------------------------
