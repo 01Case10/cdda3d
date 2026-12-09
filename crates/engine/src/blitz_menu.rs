@@ -1591,6 +1591,16 @@ pub fn render_menu_frame(
             let (mut world, reg) = open_pickup_world(&defs, &scene)?;
             build_selector_document(&mut world, &reg, size.0, size.1)
         }
+        // Amount-popup staging: transfer screen on the rock
+        // pile, explicit amount option opened (`a`), amount
+        // lowered to 3 of 5.
+        "transfer-amount" => {
+            let (mut world, reg) = open_pickup_world(&defs, &scene)?;
+            for c in "a--".chars() {
+                world.apply_input(&reg, &key_input(c));
+            }
+            build_selector_document(&mut world, &reg, size.0, size.1)
+        }
         "palette" => {
             let (world, _reg) = open_palette_world(&defs, &scene)?;
             build_palette_document(&world, size.0, size.1)
@@ -1952,9 +1962,11 @@ pub fn forward_inventory_click(
 /// left, GROUND right, flat alphabetical lists with
 /// category arrows at the titles, selected-item detail
 /// between/below the panels, FO4 footer (TRANSFER / TAKE
-/// ALL / SORT / EXIT), quantity prompt overlay on stack
-/// transfer. Clicking a row moves it — no marks, no
-/// confirm step, no search box.
+/// ALL / SORT / EXIT). Clicking a row moves the whole
+/// stack at once — no marks, no confirm step, no search
+/// box. A stack also shows an explicit "Take amount…" /
+/// "Drop amount…" option (detail pane + footer, Joey
+/// 2026-12-09) opening the popup amount chooser.
 pub fn transfer_html(world: &mut World, reg: &DefRegistry) -> String {
     let view = world.ui_view(reg);
     let focus = world.ui.transfer_focus();
@@ -2012,7 +2024,7 @@ pub fn transfer_html(world: &mut World, reg: &DefRegistry) -> String {
         ));
     }
     let detail_html = match world.ui.transfer_selected(&view) {
-        Some((_side, _src, item)) => {
+        Some((side, _src, item)) => {
             let count = if item.count > 1 {
                 format!(" ({})", item.count)
             } else {
@@ -2031,11 +2043,25 @@ pub fn transfer_html(world: &mut World, reg: &DefRegistry) -> String {
                 ),
                 None => String::new(),
             };
+            // Explicit amount option (Joey 2026-12-09):
+            // visible for a stack before any transfer
+            // click; opens the popup amount chooser.
+            let amount_option = if item.count > 1 {
+                let verb = match side {
+                    TransferSide::Ground => "Take",
+                    TransferSide::Inventory => "Drop",
+                };
+                format!(
+                    r#"<div class="verb-button primary" id="tr-amount-option">{verb} amount…</div>"#
+                )
+            } else {
+                String::new()
+            };
             format!(
                 r#"<h1>{}{count}</h1>
 <p id="tr-description">{description}</p>
 <div class="detail-stats"><div>Weight <span class="stat-value">{:.2} kg</span></div>
-<div>Volume <span class="stat-value">{:.2} L</span></div>{value}</div>"#,
+<div>Volume <span class="stat-value">{:.2} L</span></div>{value}</div>{amount_option}"#,
                 escape_html(&item.name),
                 kg(item.weight_g),
                 item.volume_ml as f64 / 1000.0,
@@ -2045,14 +2071,29 @@ pub fn transfer_html(world: &mut World, reg: &DefRegistry) -> String {
     };
     let prompt_html = match world.ui.transfer_prompt() {
         Some(prompt) => format!(
-            r#"<div id="tr-prompt"><div class="tr-prompt-title">Transfer {}</div>
-<div class="tr-prompt-qty">Quantity: [ {} / {} ]</div>
-<div class="tr-prompt-buttons"><span class="qty-button" id="tr-prompt-minus">-</span><span class="qty-button" id="tr-prompt-plus">+</span><span class="verb-button primary" id="tr-prompt-confirm">Transfer</span><span class="verb-button" id="tr-prompt-cancel">Cancel</span></div></div>"#,
+            r#"<div id="tr-prompt-backdrop"><div id="tr-prompt"><div class="tr-prompt-title">{} amount: {}</div>
+<div class="tr-prompt-qty"><span class="qty-button" id="tr-prompt-minus">-</span><span class="tr-prompt-amount">{} / {}</span><span class="qty-button" id="tr-prompt-plus">+</span></div>
+<div class="tr-prompt-buttons"><span class="verb-button" id="tr-prompt-one">1</span><span class="verb-button" id="tr-prompt-half">Half</span><span class="verb-button" id="tr-prompt-all">All</span></div>
+<div class="tr-prompt-buttons"><span class="verb-button primary" id="tr-prompt-confirm">{} {}</span><span class="verb-button" id="tr-prompt-cancel">Cancel</span></div></div></div>"#,
+            prompt.verb(),
             escape_html(&prompt.name),
             prompt.qty,
             prompt.count,
+            prompt.verb(),
+            prompt.qty,
         ),
         None => String::new(),
+    };
+    // Footer amount option, stacks only (mirrors the grid).
+    let amount_foot = match world.ui.transfer_selected(&view) {
+        Some((side, _src, item)) if item.count > 1 => {
+            let verb = match side {
+                TransferSide::Ground => "TAKE",
+                TransferSide::Inventory => "DROP",
+            };
+            format!(r#"<span class="tr-foot" id="tr-amount">A) {verb} AMOUNT…</span>"#)
+        }
+        _ => String::new(),
     };
     format!(
         r#"<!DOCTYPE html>
@@ -2060,7 +2101,7 @@ pub fn transfer_html(world: &mut World, reg: &DefRegistry) -> String {
 <body><main id="transfer">
   <div id="tr-panels">{panels}</div>
   <aside id="tr-detail" class="panel">{detail_html}</aside>
-  <footer id="tr-footer"><span class="tr-foot" id="tr-transfer">[Enter) TRANSFER</span><span class="tr-foot" id="tr-take-all">R) TAKE ALL</span><span class="tr-foot" id="tr-sort">Z) SORT</span><span class="tr-foot" id="tr-exit">Esc) EXIT]</span></footer>
+  <footer id="tr-footer"><span class="tr-foot" id="tr-transfer">[Enter) TRANSFER</span>{amount_foot}<span class="tr-foot" id="tr-take-all">R) TAKE ALL</span><span class="tr-foot" id="tr-sort">Z) SORT</span><span class="tr-foot" id="tr-exit">Esc) EXIT]</span></footer>
   {prompt_html}
 </main></body></html>"#
     )
@@ -2345,6 +2386,19 @@ pub enum SelectorHit {
     PromptPlus,
     PromptConfirm,
     PromptCancel,
+    /// Explicit "Take/Drop amount…" option (Joey
+    /// 2026-12-09): opens the popup amount chooser.
+    AmountOption,
+    /// Popup quick choice: set amount to 1 / half / all
+    /// (encoded as the target quantity's kind).
+    PromptQuick(PromptQuick),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptQuick {
+    One,
+    Half,
+    All,
 }
 
 fn selector_hit_from_id(id: &str) -> Option<SelectorHit> {
@@ -2357,6 +2411,10 @@ fn selector_hit_from_id(id: &str) -> Option<SelectorHit> {
         "tr-prompt-plus" => return Some(SelectorHit::PromptPlus),
         "tr-prompt-confirm" => return Some(SelectorHit::PromptConfirm),
         "tr-prompt-cancel" => return Some(SelectorHit::PromptCancel),
+        "tr-amount-option" | "tr-amount" => return Some(SelectorHit::AmountOption),
+        "tr-prompt-one" => return Some(SelectorHit::PromptQuick(PromptQuick::One)),
+        "tr-prompt-half" => return Some(SelectorHit::PromptQuick(PromptQuick::Half)),
+        "tr-prompt-all" => return Some(SelectorHit::PromptQuick(PromptQuick::All)),
         "tr-cat-left-prev" => {
             return Some(SelectorHit::TransferCategory(TransferSide::Inventory, -1))
         }
@@ -2486,9 +2544,10 @@ pub fn forward_selector_click(
             world.apply_input(reg, &enter_input());
         }
         SelectorHit::TransferRow(side, ordinal) => {
-            // FO4: click moves the item. Select it, then
-            // Enter — the world's transfer path (prompt for
-            // stacks, immediate for singles).
+            // FO4: click moves the item — whole stack at
+            // once. Select it, then Enter (the world's
+            // transfer path). Partial amounts go through
+            // the explicit amount option's popup.
             let view = world.ui_view(reg);
             world.ui.set_transfer_cursor(&view, side, ordinal);
             world.apply_input(reg, &enter_input());
@@ -2517,6 +2576,22 @@ pub fn forward_selector_click(
         }
         SelectorHit::PromptCancel => {
             world.apply_input(reg, &key_code_input(0x1001));
+        }
+        SelectorHit::AmountOption => {
+            // Open the popup amount chooser for the
+            // selected stack; no turn, nothing moves.
+            let view = world.ui_view(reg);
+            world.ui.open_transfer_prompt(&view);
+        }
+        SelectorHit::PromptQuick(quick) => {
+            if let Some(prompt) = world.ui.transfer_prompt() {
+                let qty = match quick {
+                    PromptQuick::One => 1,
+                    PromptQuick::Half => (prompt.count / 2).max(1),
+                    PromptQuick::All => prompt.count,
+                };
+                world.ui.set_transfer_prompt_qty(qty);
+            }
         }
         SelectorHit::Verb(verb) => {
             let src = world.ui.action_source()?;

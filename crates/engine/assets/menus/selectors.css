@@ -212,19 +212,41 @@ main#transfer {
   font-weight: bold;
 }
 .tr-foot:hover { color: #ffffff; }
+/* Amount popup (Joey 2026-12-09): modal window over the
+   transfer screen, requirements-menu pattern — backdrop
+   covers the viewport, panel centred. */
+#tr-prompt-backdrop {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(8, 8, 12, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
 #tr-prompt {
-  align-self: center;
   background: #161c24;
   border: 1px solid #5ab4ff;
   border-radius: 6px;
-  padding: 16px 22px;
+  padding: 18px 24px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  min-width: 360px;
+  gap: 12px;
+  min-width: 380px;
 }
-.tr-prompt-title { color: #ffffff; font-size: 18px; font-weight: bold; }
-.tr-prompt-qty { font-size: 17px; }
+.tr-prompt-title { color: #ffffff; font-size: 19px; font-weight: bold; }
+.tr-prompt-qty {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+}
+.tr-prompt-amount { color: #ffffff; font-size: 34px; font-weight: bold; }
+.tr-prompt-qty .qty-button { font-size: 22px; padding: 2px 14px; }
+#tr-amount-option { margin-top: 4px; text-align: center; }
 .tr-prompt-buttons {
   display: flex;
   flex-direction: row;

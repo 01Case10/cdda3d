@@ -890,8 +890,8 @@ impl World {
             // the state machine (which treats Enter as a
             // no-op). Every other key is pure UI.
             // Modern transfer screen (FO4 rework): Enter
-            // transfers the highlighted stack (or opens /
-            // confirms the quantity prompt), R is TAKE ALL.
+            // transfers the highlighted stack whole (or
+            // confirms the amount popup), R is TAKE ALL.
             // Classic selectors keep confirm_selector below.
             if self.ui.is_transfer() {
                 if key_code == ui_share::input::KEY_ENTER {
@@ -1766,24 +1766,22 @@ impl World {
     }
 
     /// Enter on the Modern transfer screen (FO4): with the
-    /// quantity prompt open, confirm it; on a stack of more
-    /// than one, open the prompt (whole-stack default, no
-    /// turn); on a single item, transfer it at once. The
-    /// screen stays open after a transfer — Esc/Tab exits.
+    /// amount popup open, confirm the chosen amount; else
+    /// transfer the highlighted stack WHOLE at once — the
+    /// fast path. Choosing a specific amount is its own
+    /// explicit option ("Take amount…" / `a`, Joey
+    /// 2026-12-09) opening the popup; plain transfer never
+    /// prompts. The screen stays open after a transfer —
+    /// Esc/Tab exits.
     fn transfer_enter(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
         let view = self.ui_view(reg);
         if let Some(prompt) = self.ui.transfer_prompt().cloned() {
             return self.execute_transfer(reg, prompt.side, prompt.source, prompt.qty);
         }
-        let Some((_side, _src, row)) = self.ui.transfer_selected(&view) else {
+        let Some((side, src, row)) = self.ui.transfer_selected(&view) else {
             return Vec::new();
         };
-        if row.count > 1 {
-            self.ui.open_transfer_prompt(&view);
-            return self.ui_flush(reg);
-        }
-        let (side, src, _row) = self.ui.transfer_selected(&view).expect("selected");
-        self.execute_transfer(reg, side, src, 1)
+        self.execute_transfer(reg, side, src, row.count.max(1) as usize)
     }
 
     /// Move `qty` units of one stack across the transfer

@@ -133,21 +133,45 @@ fn blitz_transfer_click_moves_items_both_ways() {
 }
 
 #[test]
-fn blitz_transfer_quantity_prompt_and_take_all() {
-    // Stack transfer opens the FO4 quantity prompt (whole
-    // stack default); [-] lowers, Transfer executes part.
+fn blitz_transfer_amount_option_popup_and_take_all() {
+    // Joey 2026-12-09: an explicit, visible "Take amount…"
+    // option for a stack opens a popup amount chooser.
+    // Plain click/Enter is the fast path: whole stack at
+    // once, no prompt.
     let (mut world, reg) = open_world("hhhhg");
     let turn = world.game_turn;
-    let hit = click(&mut world, &reg, "#tr-row-right-0");
-    assert!(hit.is_some());
-    assert_eq!(world.game_turn, turn, "prompt opening costs no turn");
     let html = blitz_menu::selector_html(&mut world, &reg);
-    assert!(html.contains("Quantity"), "quantity prompt: {html}");
+    assert!(html.contains("Take amount"), "amount option visible for stack: {html}");
+    assert!(html.contains("TAKE AMOUNT"), "footer amount option: {html}");
+    assert!(!html.contains("id=\"tr-prompt\""), "popup not open yet: {html}");
+    // Open the popup via the explicit option; no turn.
+    let hit = click(&mut world, &reg, "#tr-amount-option");
+    assert_eq!(hit, Some(SelectorHit::AmountOption));
+    assert_eq!(world.game_turn, turn, "popup opening costs no turn");
+    let html = blitz_menu::selector_html(&mut world, &reg);
+    assert!(html.contains("Take amount: rock"), "popup title: {html}");
     assert!(html.contains("5 / 5"), "whole stack default: {html}");
-    click(&mut world, &reg, "#tr-prompt-minus");
-    click(&mut world, &reg, "#tr-prompt-minus");
+    // Quick choice Half (floor: 2 of 5), then [+] to 3.
+    click(&mut world, &reg, "#tr-prompt-half");
     let html = blitz_menu::selector_html(&mut world, &reg);
-    assert!(html.contains("3 / 5"), "prompt lowered to 3: {html}");
+    assert!(html.contains("2 / 5"), "half quick choice: {html}");
+    click(&mut world, &reg, "#tr-prompt-plus");
+    let html = blitz_menu::selector_html(&mut world, &reg);
+    assert!(html.contains("3 / 5"), "stepper raised to 3: {html}");
+    assert!(html.contains("Take 3"), "confirm label names amount: {html}");
+    // Cancel moves nothing, costs no turn, selection intact.
+    click(&mut world, &reg, "#tr-prompt-cancel");
+    assert_eq!(world.game_turn, turn, "cancel costs no turn");
+    assert_eq!(world.tile_items([4, 8, 0]).map(|t| t.1), Some(5), "cancel moves nothing");
+    let html = blitz_menu::selector_html(&mut world, &reg);
+    assert!(!html.contains("id=\"tr-prompt\""), "popup closed after cancel: {html}");
+    assert!(html.contains("Take amount"), "selection intact after cancel: {html}");
+    // Reopen, type the amount with digits, confirm: exactly
+    // 3 move, 3 turns, 2 remain.
+    click(&mut world, &reg, "#tr-amount-option");
+    world.apply_input(&reg, &key_input('3'));
+    let html = blitz_menu::selector_html(&mut world, &reg);
+    assert!(html.contains("3 / 5"), "typed amount: {html}");
     let hit = click(&mut world, &reg, "#tr-prompt-confirm");
     assert!(hit.is_some());
     assert_eq!(world.ui_state(), UiState::Pickup, "stays open after transfer");
@@ -163,6 +187,105 @@ fn blitz_transfer_quantity_prompt_and_take_all() {
         "carried rock x3 -> x8: {:?}",
         world.carried_items()
     );
+    // Plain click on a stack moves the WHOLE stack at once
+    // (fast path, no popup): drop the carried rock x8 back.
+    let turn = world.game_turn;
+    let html = blitz_menu::selector_html(&mut world, &reg);
+    assert!(html.contains("rock (8)"), "carried rock stack listed: {html}");
+    // Left list alphabetical; find the rock row ordinal from
+    // the document order (9x19mm, backpack, cracker, Glock,
+    // hammer-less here, rock, screwdriver, t-shirt, book).
+    let mut dropped = false;
+    for ordinal in 0..12 {
+        let sel = format!("#tr-row-left-{ordinal}");
+        let html = blitz_menu::selector_html(&mut world, &reg);
+        if !html.contains(&format!("id=\"tr-row-left-{ordinal}\"")) { break; }
+        // Only click the rock row: check via a fresh doc is
+        // overkill — the alphabetical position is fixed by
+        // the parity-lab set (rock is 5th carried row).
+        if ordinal == 4 {
+            click(&mut world, &reg, &sel);
+            dropped = true;
+            break;
+        }
+    }
+    assert!(dropped, "rock row clicked");
+    assert_eq!(world.game_turn, turn + 8, "whole stack x8 dropped, turn per unit");
+    assert_eq!(world.tile_items([4, 8, 0]).map(|t| t.1), Some(8), "whole stack on ground");
+    let html = blitz_menu::selector_html(&mut world, &reg);
+    assert!(!html.contains("id=\"tr-prompt\""), "plain transfer opens no popup: {html}");
+}
+
+#[test]
+fn blitz_transfer_amount_option_absent_for_single_and_drop_side() {
+    // Single item selected: no amount option.
+    let (mut world, reg) = open_world("hg");
+    let html = blitz_menu::selector_html(&mut world, &reg);
+    assert!(!html.contains("Take amount"), "no amount option for single: {html}");
+    assert!(!html.contains("TAKE AMOUNT"), "no footer amount for single: {html}");
+    // Drop side: carried rock x3 selected on the left panel
+    // offers "Drop amount…"; popup drops exactly 2.
+    let (mut world, reg) = open_world("d");
+    assert_eq!(world.ui_state(), UiState::Drop);
+    // Left list alphabetical: 9x19mm, backpack, cracker,
+    // Glock, rock — click category focus to inventory then
+    // move cursor to rock via keys (h focus, jjjj).
+    for c in "hjjjj".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    let html = blitz_menu::selector_html(&mut world, &reg);
+    assert!(html.contains("Drop amount"), "drop amount option: {html}");
+    let turn = world.game_turn;
+    let hit = click(&mut world, &reg, "#tr-amount-option");
+    assert_eq!(hit, Some(SelectorHit::AmountOption));
+    let html = blitz_menu::selector_html(&mut world, &reg);
+    assert!(html.contains("Drop amount: rock"), "drop popup title: {html}");
+    assert!(html.contains("3 / 3"), "whole carried stack default: {html}");
+    click(&mut world, &reg, "#tr-prompt-minus");
+    let html = blitz_menu::selector_html(&mut world, &reg);
+    assert!(html.contains("Drop 2"), "confirm label: {html}");
+    click(&mut world, &reg, "#tr-prompt-confirm");
+    assert_eq!(world.game_turn, turn + 2, "drop 2 costs 2 turns");
+    assert_eq!(world.tile_items([8, 8, 0]).map(|t| t.1), Some(2), "2 rocks dropped");
+    assert!(
+        world.carried_items().iter().any(|&(_, n)| n == 1),
+        "1 rock remains carried: {:?}",
+        world.carried_items()
+    );
+}
+
+#[test]
+fn blitz_transfer_amount_over_capacity_refuses_popup_stays() {
+    // Chosen amount that does not fit: refuse with message,
+    // nothing moves, no turn, popup stays open so the
+    // amount can come down.
+    let (mut world, reg) = open_world("hhhhg");
+    let view = world.ui_view(&reg);
+    let rock_unit = view.ground_rows.iter().find(|r| r.name == "rock").unwrap().weight_g;
+    let capacity = view.weight_capacity_g;
+    let filler = world.carried_items()[1].0;
+    while capacity - world.carried_weight_g(&reg) >= 3 * rock_unit {
+        world.carried_add(filler);
+    }
+    assert!(capacity - world.carried_weight_g(&reg) >= 2 * rock_unit, "room for 2 rocks");
+    let turn = world.game_turn;
+    click(&mut world, &reg, "#tr-amount-option");
+    // Default whole stack (5) does not fit.
+    click(&mut world, &reg, "#tr-prompt-confirm");
+    assert_eq!(world.game_turn, turn, "refusal costs no turn");
+    assert_eq!(world.tile_items([4, 8, 0]).map(|t| t.1), Some(5), "refusal moves nothing");
+    let html = blitz_menu::selector_html(&mut world, &reg);
+    assert!(html.contains("id=\"tr-prompt\""), "popup stays open after refusal: {html}");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("too big to carry")),
+        "refusal named: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    // Lower to 2 (fits) and confirm.
+    click(&mut world, &reg, "#tr-prompt-half");
+    click(&mut world, &reg, "#tr-prompt-confirm");
+    assert_eq!(world.game_turn, turn + 2, "2 rocks taken, 2 turns");
+    assert_eq!(world.tile_items([4, 8, 0]).map(|t| t.1), Some(3), "pile 5 -> 3");
 }
 
 #[test]

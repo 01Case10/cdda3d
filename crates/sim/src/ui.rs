@@ -2607,12 +2607,19 @@ impl TransferSort {
     }
 }
 
-/// The FO4 quantity prompt: transferring a stack of more
-/// than one opens it (whole stack default, [-]/[+] adjust,
-/// Enter/click Transfer executes, Esc cancels). `source`
+/// The amount popup (Joey 2026-12-09: "There should be an
+/// option to take a specific amount. That should open up a
+/// pop up window where you can choose the amount to
+/// take"): the explicit "Take amount…"/"Drop amount…"
+/// option (detail-pane button, footer A) AMOUNT, or the
+/// `a` key) opens it for a stack of more than one — whole
+/// stack default, [-]/[+] steppers, 1/Half/All quick
+/// choices, digits type an amount, Enter/click confirms,
+/// Esc cancels. Plain click/Enter transfer is the fast
+/// path and moves the whole stack immediately. `source`
 /// is the stack's index in its side's source list, captured
-/// at open; nothing mutates while the prompt is up, so it
-/// cannot go stale.
+/// at open; nothing mutates while the popup is up, so it
+/// cannot go stale. `typed` is the digit-entry buffer.
 #[derive(Debug, Clone)]
 pub struct TransferPrompt {
     pub side: TransferSide,
@@ -2620,6 +2627,16 @@ pub struct TransferPrompt {
     pub qty: usize,
     pub count: usize,
     pub name: String,
+    pub typed: Option<usize>,
+}
+impl TransferPrompt {
+    /// "Take" from the ground side, "Drop" from inventory.
+    pub fn verb(&self) -> &'static str {
+        match self.side {
+            TransferSide::Ground => "Take",
+            TransferSide::Inventory => "Drop",
+        }
+    }
 }
 
 /// What a grid-mirror click asked the world to execute
@@ -3215,20 +3232,40 @@ impl Ui {
         }
     }
 
-    /// Open the quantity prompt for the selected stack
-    /// (whole-stack default). The world calls this on
-    /// Enter/click when the stack count is above one.
+    /// Open the amount popup for the selected stack
+    /// (whole-stack default). Only for stacks above one —
+    /// a single item has no amount to choose. Opened by
+    /// the explicit amount option, never by plain transfer.
     pub fn open_transfer_prompt(&mut self, view: &UiView) -> bool {
         let Some((side, source, row)) = self.transfer_selected(view) else {
             return false;
         };
+        if row.count <= 1 {
+            return false;
+        }
         self.transfer_prompt = Some(TransferPrompt {
             side,
             source,
-            qty: row.count.max(1) as usize,
-            count: row.count.max(1) as usize,
+            qty: row.count as usize,
+            count: row.count as usize,
             name: row.name.clone(),
+            typed: None,
         });
+        true
+    }
+
+    /// Set the popup amount directly (1/Half/All quick
+    /// choices), clamped to 1..=stack count.
+    pub fn set_transfer_prompt_qty(&mut self, qty: usize) -> bool {
+        let Some(prompt) = &mut self.transfer_prompt else {
+            return false;
+        };
+        prompt.typed = None;
+        let next = qty.clamp(1, prompt.count);
+        if next == prompt.qty {
+            return false;
+        }
+        prompt.qty = next;
         true
     }
 
@@ -3257,12 +3294,16 @@ impl Ui {
                 k if k == KEY_RIGHT => return self.adjust_transfer_prompt(1),
                 _ => {}
             }
+            if key_code == KEY_BACKSPACE {
+                return self.backspace_transfer_prompt();
+            }
             let Some(ch) = char::from_u32(key_code as u32) else {
                 return false;
             };
             return match ch {
                 '+' | '=' => self.adjust_transfer_prompt(1),
                 '-' => self.adjust_transfer_prompt(-1),
+                '0'..='9' => self.type_transfer_prompt(ch as usize - '0' as usize),
                 'q' => {
                     self.transfer_prompt = None;
                     true
@@ -3306,6 +3347,10 @@ impl Ui {
                 self.cycle_transfer_category(view, side, 1)
             }
             'z' | 'Z' => self.cycle_transfer_sort(view),
+            // Explicit amount option (Joey 2026-12-09):
+            // `a` opens the popup amount chooser for the
+            // selected stack; a single item has no amount.
+            'a' | 'A' => self.open_transfer_prompt(view),
             // 'r'/'R' TAKE ALL executes — world-intercepted.
             _ => false,
         }
@@ -3323,11 +3368,38 @@ impl Ui {
         let Some(prompt) = &mut self.transfer_prompt else {
             return false;
         };
+        prompt.typed = None;
         let next = (prompt.qty as i32 + delta).clamp(1, prompt.count as i32) as usize;
         if next == prompt.qty {
             return false;
         }
         prompt.qty = next;
+        true
+    }
+
+    /// Digit entry in the amount popup: digits accumulate
+    /// into the typed buffer (first digit replaces the
+    /// whole-stack default), clamped to the stack count.
+    fn type_transfer_prompt(&mut self, digit: usize) -> bool {
+        let Some(prompt) = &mut self.transfer_prompt else {
+            return false;
+        };
+        let typed = (prompt.typed.unwrap_or(0) * 10 + digit).min(prompt.count);
+        prompt.typed = Some(typed);
+        prompt.qty = typed.max(1);
+        true
+    }
+
+    fn backspace_transfer_prompt(&mut self) -> bool {
+        let Some(prompt) = &mut self.transfer_prompt else {
+            return false;
+        };
+        let Some(typed) = prompt.typed else {
+            return false;
+        };
+        let typed = typed / 10;
+        prompt.typed = if typed == 0 { None } else { Some(typed) };
+        prompt.qty = typed.max(1);
         true
     }
 
@@ -8706,6 +8778,36 @@ impl Ui {
         }
     }
 
+    /// FO4 footer text (grid mirror): the explicit amount
+    /// option appears only while a stack is selected —
+    /// visible before any transfer click (Joey 2026-12-09).
+    fn transfer_footer(&self, view: &UiView) -> String {
+        match self.transfer_selected(view) {
+            Some((side, _src, row)) if row.count > 1 => {
+                let verb = match side {
+                    TransferSide::Ground => "TAKE",
+                    TransferSide::Inventory => "DROP",
+                };
+                format!(
+                    "[Enter) TRANSFER   A) {verb} AMOUNT...   R) TAKE ALL   Z) SORT   Esc) EXIT]"
+                )
+            }
+            _ => "[Enter) TRANSFER   R) TAKE ALL   Z) SORT   Esc) EXIT]".to_string(),
+        }
+    }
+
+    /// Amount popup lines (grid mirror), shared by the
+    /// renderer and the click handler so their geometry
+    /// cannot drift.
+    fn transfer_prompt_lines(prompt: &TransferPrompt) -> [String; 4] {
+        [
+            format!("{} amount: {}", prompt.verb(), prompt.name),
+            format!("Amount: [ {} / {} ]", prompt.qty, prompt.count),
+            "[-] [+]   [1] [Half] [All]".to_string(),
+            format!("[{} {}]   [Cancel]", prompt.verb(), prompt.qty),
+        ]
+    }
+
     /// FO4 transfer screen, grid mirror: two flat panels
     /// over the world, category arrows at the titles,
     /// selected-item detail along the bottom, FO4 footer.
@@ -8842,22 +8944,13 @@ impl Ui {
         }
         // FO4 footer on the border row.
         {
+            let footer = self.transfer_footer(view);
             let g = &mut self.grid;
-            g.text(
-                l + 2,
-                b,
-                "[Enter) TRANSFER   R) TAKE ALL   Z) SORT   Esc) EXIT]",
-                COL_DIM,
-                COL_BG,
-            );
+            g.text(l + 2, b, &footer, COL_DIM, COL_BG);
         }
-        // Quantity prompt overlay, centred.
+        // Amount popup overlay, centred (modal).
         if let Some(prompt) = self.transfer_prompt.clone() {
-            let lines = [
-                format!("Transfer {}", prompt.name),
-                format!("Quantity: [ {} / {} ]", prompt.qty, prompt.count),
-                "[-] [+]   [Transfer]   [Cancel]".to_string(),
-            ];
+            let lines = Self::transfer_prompt_lines(&prompt);
             let w = lines.iter().map(|s| s.chars().count()).max().unwrap_or(20) + 4;
             let h = lines.len() + 2;
             let x0 = (l + r).saturating_sub(w) / 2;
@@ -8884,31 +8977,52 @@ impl Ui {
             return false;
         }
         if let Some(prompt) = self.transfer_prompt.clone() {
-            let lines = [
-                format!("Transfer {}", prompt.name),
-                format!("Quantity: [ {} / {} ]", prompt.qty, prompt.count),
-                "[-] [+]   [Transfer]   [Cancel]".to_string(),
-            ];
+            // Modal popup: steppers + quick choices on line
+            // 3, confirm/cancel on line 4. Spans are found
+            // in the rendered lines themselves.
+            let lines = Self::transfer_prompt_lines(&prompt);
             let w = lines.iter().map(|s| s.chars().count()).max().unwrap_or(20) + 4;
             let h = lines.len() + 2;
             let x0 = (l + r).saturating_sub(w) / 2;
             let y0 = (t + b).saturating_sub(h) / 2;
-            if row == y0 + 3 && col >= x0 + 2 {
-                let rel = col - (x0 + 2);
-                // "[-] [+]   [Transfer]   [Cancel]"
-                return match rel {
-                    0..=2 => self.adjust_transfer_prompt(-1),
-                    4..=6 => self.adjust_transfer_prompt(1),
-                    10..=19 => {
-                        self.transfer_click = Some(TransferClick::Enter);
-                        true
-                    }
-                    23..=30 => {
-                        self.transfer_prompt = None;
-                        true
-                    }
-                    _ => false,
-                };
+            let span = |line: &str, needle: &str| -> Option<(usize, usize)> {
+                let at = line.find(needle)?;
+                Some((x0 + 2 + at, x0 + 2 + at + needle.chars().count()))
+            };
+            let hit = |line: &str, needle: &str| -> bool {
+                span(line, needle).is_some_and(|(a, b)| col >= a && col < b)
+            };
+            if row == y0 + 3 {
+                // "[-] [+]   [1] [Half] [All]"
+                if hit(&lines[2], "[-]") {
+                    return self.adjust_transfer_prompt(-1);
+                }
+                if hit(&lines[2], "[+]") {
+                    return self.adjust_transfer_prompt(1);
+                }
+                if hit(&lines[2], "[1]") {
+                    return self.set_transfer_prompt_qty(1);
+                }
+                if hit(&lines[2], "[Half]") {
+                    return self.set_transfer_prompt_qty((prompt.count / 2).max(1));
+                }
+                if hit(&lines[2], "[All]") {
+                    return self.set_transfer_prompt_qty(prompt.count);
+                }
+                return false;
+            }
+            if row == y0 + 4 {
+                // "[Take N]   [Cancel]" (or Drop)
+                let confirm = format!("[{} {}]", prompt.verb(), prompt.qty);
+                if hit(&lines[3], &confirm) {
+                    self.transfer_click = Some(TransferClick::Enter);
+                    return true;
+                }
+                if hit(&lines[3], "[Cancel]") {
+                    self.transfer_prompt = None;
+                    return true;
+                }
+                return false;
             }
             return false;
         }
@@ -8932,9 +9046,15 @@ impl Ui {
             }
             return false;
         }
-        // Footer TAKE ALL.
+        // Footer: AMOUNT option (stacks only) + TAKE ALL.
         if row == b {
-            let footer = "[Enter) TRANSFER   R) TAKE ALL   Z) SORT   Esc) EXIT]";
+            let footer = self.transfer_footer(view);
+            if let Some(at) = footer.find("AMOUNT") {
+                let start = l + 2 + at - 8; // include "A) TAKE " / "A) DROP "
+                if col >= start && col < l + 2 + at + 9 {
+                    return self.open_transfer_prompt(view);
+                }
+            }
             if let Some(at) = footer.find("TAKE ALL") {
                 let start = l + 2 + at - 3; // include "R) "
                 if col >= start && col < start + 11 {

@@ -1099,17 +1099,21 @@ fn t_pic_quantity_prompt() {
         Some(4),
         "the rock pile on (4,8) shrank 5 -> 4"
     );
-    // (b) Modern: transferring the stack opens the FO4
-    // quantity prompt (whole stack default) on the same tile.
+    // (b) Modern: the explicit "Take amount..." option is
+    // visible for the stack (Joey 2026-12-09) and 'a' opens
+    // the popup amount chooser (whole stack default). Plain
+    // Enter is the fast path — whole stack, no popup —
+    // proven in blitz_selectors_doc.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
     let rows = drive(&mut modern, &reg, "hhhhg");
     assert!(contains(&rows, "GROUND"), "transfer screen: {rows:?}");
+    assert!(contains(&rows, "TAKE AMOUNT"), "amount option visible: {rows:?}");
     let turn = modern.game_turn;
-    modern.apply_input(&reg, &enter_input());
+    modern.apply_input(&reg, &key_input('a'));
     let rows = modern.ui_grid().row_strings();
-    assert!(contains(&rows, "Quantity"), "quantity prompt opens: {rows:?}");
+    assert!(contains(&rows, "Take amount: rock"), "amount popup opens: {rows:?}");
     assert!(contains(&rows, "5 / 5"), "whole stack default: {rows:?}");
-    assert_eq!(modern.game_turn, turn, "prompt opening costs no turn");
+    assert_eq!(modern.game_turn, turn, "popup opening costs no turn");
     // Quantity 3 == three Classic one-unit confirms: carried
     // rock x3 -> x6, pile 5 -> 2, turn cost 3. The screen
     // stays open afterwards (FO4); Esc exits.
@@ -1130,7 +1134,7 @@ fn t_pic_quantity_prompt() {
     // Quantity clamps to the stack count.
     let (mut modern2, reg) = build_lab(MenuStyle::Modern);
     drive(&mut modern2, &reg, "hhhhg");
-    modern2.apply_input(&reg, &enter_input());
+    modern2.apply_input(&reg, &key_input('a'));
     drive(&mut modern2, &reg, "++++++++");
     let rows = modern2.ui_grid().row_strings();
     assert!(contains(&rows, "5 / 5"), "quantity clamps to stack count: {rows:?}");
