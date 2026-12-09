@@ -1231,8 +1231,18 @@ pub fn vehicle_fine_scene(
         }
         let turns = vehicle_quarter_turns(model);
         for ((lx, ly, lz), pmodel) in composed {
-            let Some(abs) = mount_abs.get(&[lx, ly, lz]) else {
-                continue;
+            // A composed tile with no mount at its level
+            // is a height overflow (bus roof past the
+            // 3.0 m z-level): place it one level above
+            // its mount tile. Only exact mounts count as
+            // covered — the overflow must not suppress a
+            // coarse stamp on the level above.
+            let (abs, exact) = match mount_abs.get(&[lx, ly, lz]) {
+                Some(abs) => (*abs, true),
+                None => match mount_abs.get(&[lx, ly, lz - 1]) {
+                    Some(abs) => ([abs[0], abs[1], abs[2] + 1], false),
+                    None => continue,
+                },
             };
             let level = abs[2] - world::HOUSE_MIN_GAME_Z;
             if level < 0 {
@@ -1248,7 +1258,9 @@ pub fn vehicle_fine_scene(
                 furn_id: id,
                 quarter_turns: turns,
             });
-            covered.insert(*abs);
+            if exact {
+                covered.insert(abs);
+            }
         }
     }
     if out.models.is_empty() {

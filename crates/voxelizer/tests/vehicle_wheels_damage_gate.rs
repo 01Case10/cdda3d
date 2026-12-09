@@ -250,10 +250,13 @@ fn hdroof_never_renders_mustard() {
     }
     let models = compose_vehicle(&layout, &sprites);
     let m = model_at(&models, (0, 0)).expect("cabin tile composes");
+    // Height classes (2026-12-08): this hd cabin is
+    // armored light, roof top row 59 (1.88 m), not the
+    // sedan row 45 this test originally sampled.
     let mut top_colours = std::collections::HashSet::new();
     for lx in 0..32u32 {
         for ly in 0..32u32 {
-            if let Some(c) = m.get(lx, 45, ly) {
+            if let Some(c) = m.get(lx, 59, ly) {
                 top_colours.insert([c[0], c[1], c[2]]);
             }
         }
