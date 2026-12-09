@@ -803,6 +803,27 @@ impl World {
                     // Transfer grid click: the click asked the
                     // world to execute (row = Enter, footer =
                     // TAKE ALL) — same paths as the keys.
+                    // Slice 6 Modern grid clicks execute
+                    // through the same paths as their keys.
+                    match self.ui.take_remaining_click() {
+                        Some(crate::ui::RemainingClick::BlindThrow) => {
+                            return self.open_blind_throw(reg);
+                        }
+                        Some(crate::ui::RemainingClick::ConfirmTarget) => {
+                            return self.confirm_targeting(reg);
+                        }
+                        Some(crate::ui::RemainingClick::SwitchAmmo) => {
+                            return self.switch_ammo(reg);
+                        }
+                        Some(crate::ui::RemainingClick::SwitchMode) => {
+                            return self.switch_mode(reg);
+                        }
+                        Some(crate::ui::RemainingClick::WaitEntry(idx)) => {
+                            self.ui.set_cursor(idx);
+                            return self.confirm_wait(reg, ui_share::input::KEY_ENTER);
+                        }
+                        None => {}
+                    }
                     match self.ui.take_transfer_click() {
                         Some(crate::ui::TransferClick::Enter) => {
                             return self.transfer_enter(reg);
@@ -962,6 +983,23 @@ impl World {
                     || ch.is_some_and(|c| entries.iter().any(|e| e.key == c))
                 {
                     return self.confirm_wait(reg, key_code);
+                }
+            }
+            // Slice 6: blind throw (`t` in LookAround,
+            // LOK-08 — upstream LOOK throw_blind) and
+            // targeting ammo/mode switches (`o`, `s`/`F`,
+            // TAR-07 — upstream TARGET SWITCH_AMMO /
+            // SWITCH_MODE). Both styles; no turn.
+            if self.ui.state() == UiState::LookAround
+                && char::from_u32(key_code as u32) == Some('t')
+            {
+                return self.open_blind_throw(reg);
+            }
+            if self.ui.state() == UiState::Targeting && self.ui.target_throw().is_none() {
+                match char::from_u32(key_code as u32) {
+                    Some('o') => return self.switch_ammo(reg),
+                    Some('s' | 'F') => return self.switch_mode(reg),
+                    _ => {}
                 }
             }
             let view = self.ui_view(reg);
@@ -2069,7 +2107,7 @@ impl World {
         let Some(gun) = info.and_then(|i| i.gun.as_ref()) else {
             return Err(format!("The {name} is not a ranged weapon."));
         };
-        let ammo_idx = self.carried_items().iter().position(|&(aid, _)| {
+        let compat = |aid: u32| {
             reg.def_by_id(Kind::Item, aid)
                 .and_then(|d| d.item.as_ref())
                 .is_some_and(|ai| {
@@ -2080,7 +2118,17 @@ impl World {
                         .or(ai.ammo_type.as_deref());
                     t.is_some_and(|t| gun.ammo.iter().any(|g| g == t))
                 })
-        });
+        };
+        // Slice 6 (TAR-07): the selected ammo stack wins
+        // when it is still carried and compatible.
+        let ammo_idx = self
+            .selected_ammo
+            .and_then(|sel| {
+                self.carried_items()
+                    .iter()
+                    .position(|&(aid, _)| aid == sel && compat(aid))
+            })
+            .or_else(|| self.carried_items().iter().position(|&(aid, _)| compat(aid)));
         match ammo_idx {
             Some(i) => Ok((wid, i)),
             None => Err(format!("You have no ammunition for the {name}.")),
@@ -2102,6 +2150,85 @@ impl World {
         }
     }
 
+    /// Compatible carried ammo stack indices for the
+    /// wielded gun, carried order (slice 6, TAR-07).
+    fn compatible_ammo(&self, reg: &DefRegistry) -> Vec<usize> {
+        let Some(wid) = self.wielded_item() else { return Vec::new() };
+        let Some(gun) = reg
+            .def_by_id(Kind::Item, wid)
+            .and_then(|d| d.item.as_ref())
+            .and_then(|i| i.gun.as_ref())
+        else {
+            return Vec::new();
+        };
+        self.carried_items()
+            .iter()
+            .enumerate()
+            .filter(|&(_, &(aid, _))| {
+                reg.def_by_id(Kind::Item, aid)
+                    .and_then(|d| d.item.as_ref())
+                    .is_some_and(|ai| {
+                        let t = ai
+                            .ammo
+                            .as_ref()
+                            .and_then(|a| a.ammo_type.as_deref())
+                            .or(ai.ammo_type.as_deref());
+                        t.is_some_and(|t| gun.ammo.iter().any(|g| g == t))
+                    })
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Switch ammo (`o` in targeting, TAR-07): cycle the
+    /// selected compatible stack. One compatible stack:
+    /// message naming it, selection unchanged. No turn.
+    fn switch_ammo(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let compat = self.compatible_ammo(reg);
+        if compat.is_empty() {
+            return self.ui_flush(reg);
+        }
+        let current = self
+            .selected_ammo
+            .and_then(|sel| compat.iter().position(|&i| self.carried_items()[i].0 == sel))
+            .unwrap_or(0);
+        let next = compat[(current + 1) % compat.len()];
+        let id = self.carried_items()[next].0;
+        self.selected_ammo = Some(id);
+        let name = Self::item_display_name(reg, id);
+        self.log(format!("You switch to {name}."));
+        self.ui_flush(reg)
+    }
+
+    /// Switch firing mode (`s`/`F` in targeting, TAR-07):
+    /// Single <-> Burst (3). Gun defs carry no mode data
+    /// (named gap), so both modes exist for every gun.
+    /// No turn.
+    fn switch_mode(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        self.fire_burst = !self.fire_burst;
+        self.log(if self.fire_burst {
+            "You switch to burst fire."
+        } else {
+            "You switch to single shots."
+        });
+        self.ui_flush(reg)
+    }
+
+    /// Blind throw (LOK-08): `t` in LookAround opens the
+    /// throw selector with the look tile preset as the
+    /// target (upstream plthrow with peek position — item
+    /// prompt, no targeting phase). Empty eligibility
+    /// refuses like the throw verb opener. No turn.
+    fn open_blind_throw(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        if self.verb_eligible(reg, ItemVerb::Throw).is_empty() {
+            self.log(ItemVerb::Throw.empty_message());
+            return self.ui_flush(reg);
+        }
+        let target = self.ui.look_cursor();
+        self.ui.open_blind_throw(target, self.player_pos());
+        self.ui_flush(reg)
+    }
+
     /// Confirm the verb selector with Enter (Lane M2a):
     /// execute the verb on the CURSOR row's stack (the
     /// selector is single-choice — marks play no part, as in
@@ -2118,6 +2245,19 @@ impl World {
             return self.ui_flush(reg);
         };
         if verb == ItemVerb::Throw {
+            // Blind throw (LOK-08): target preset from the
+            // look cursor — execute directly, same throw
+            // rule, turn cost and refusals as targeting.
+            if let Some(target) = self.ui.blind_throw_target() {
+                self.ui.open(UiState::Gameplay, pos);
+                let id = self.carried_items()[mapped as usize].0;
+                if self.exec_throw(reg, id, target) {
+                    let mut msgs = self.flush_turn(reg);
+                    msgs.extend(self.ui_flush(reg));
+                    return msgs;
+                }
+                return self.ui_flush(reg);
+            }
             self.ui.open_targeting(Some(mapped as usize), pos);
             return self.ui_flush(reg);
         }
@@ -2632,8 +2772,23 @@ impl World {
             self.log("That is too far away to shoot.");
             return false;
         }
-        let ammo_id = self.carried_items()[ammo_idx].0;
-        if !self.carried_remove_one(ammo_id) {
+        let (ammo_id, ammo_count) = self.carried_items()[ammo_idx];
+        // Slice 6 (TAR-07): burst mode fires up to 3
+        // rounds from the selected stack in the one turn;
+        // each round applies the hit below. Single fires
+        // one, exactly as before.
+        let rounds = if self.fire_burst {
+            (ammo_count as usize).min(3)
+        } else {
+            1
+        };
+        let mut fired = 0usize;
+        for _ in 0..rounds {
+            if self.carried_remove_one(ammo_id) {
+                fired += 1;
+            }
+        }
+        if fired == 0 {
             return false;
         }
         self.prune_designations();
@@ -2658,11 +2813,17 @@ impl World {
             ));
         }
         if let Some(zid) = self.creature_id_at(target) {
-            self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
+            for _ in 0..fired {
+                self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
+            }
             self.push_effect(hit_flash(target, flight_ms));
         }
         let name = Self::item_display_name(reg, wid);
-        self.log(format!("You fire the {name}."));
+        if fired > 1 {
+            self.log(format!("You fire a burst from the {name}. ({fired} rounds)"));
+        } else {
+            self.log(format!("You fire the {name}."));
+        }
         true
     }
 

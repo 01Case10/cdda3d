@@ -1605,6 +1605,18 @@ pub fn render_menu_frame(
             let (world, _reg) = open_palette_world(&defs, &scene)?;
             build_palette_document(&world, size.0, size.1)
         }
+        "look" => {
+            let (world, reg) = open_look_world(&defs, &scene)?;
+            build_look_document(&world, &reg, size.0, size.1)
+        }
+        "targeting" => {
+            let (world, reg) = open_targeting_world(&defs, &scene)?;
+            build_look_document(&world, &reg, size.0, size.1)
+        }
+        "main-menu" => {
+            let (world, reg) = open_main_menu_world(&defs, &scene)?;
+            build_main_menu_document(&world, &reg, size.0, size.1)
+        }
         other => {
             return Err(format!(
                 "unknown Blitz menu {other:?} (\"options\", \"inventory\", \"inventory-collapsed\", \"crafting\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"pickup\" or \"palette\")"
@@ -2754,6 +2766,601 @@ pub fn open_palette_world(
     }
     Ok((world, reg))
 }
+
+// ---------------------------------------------------------------------
+// Slice 6 — remaining menus in Blitz: LookAround /
+// ExtendedDesc / Targeting, WaitMenu, MessageLog,
+// MainMenu. Mouse-first, no key letters next to items;
+// every click forwards the same sim input the key path
+// sends (same rules, same turn cost). These menus follow
+// the global style only (no per-menu override rows —
+// decision, marked; same as selectors/palette).
+// ---------------------------------------------------------------------
+
+pub const REMAINING_CSS: &str = include_str!("../assets/menus/remaining.css");
+
+fn rem_doc(body: &str) -> String {
+    format!(
+        "<!DOCTYPE html>\n<html><head><style>{REMAINING_CSS}</style></head>\n<body>{body}</body></html>"
+    )
+}
+
+fn build_remaining_document(html: &str, width: u32, height: u32) -> HtmlDocument {
+    let config = DocumentConfig {
+        viewport: Some(Viewport {
+            window_size: (width, height),
+            hidpi_scale: 1.0,
+            zoom: 1.0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut doc = HtmlDocument::from_html(html, config);
+    doc.resolve_and_settle(0.0, None);
+    doc
+}
+
+/// Direction pad (mouse equivalent of the vi/arrow look
+/// cursor keys; clicking a world tile also moves the
+/// cursor through the engine picker, as Classic).
+fn rem_pad_html() -> String {
+    let cells = [
+        (-1, -1, "↖"), (0, -1, "↑"), (1, -1, "↗"),
+        (-1, 0, "←"), (0, 0, "·"), (1, 0, "→"),
+        (-1, 1, "↙"), (0, 1, "↓"), (1, 1, "↘"),
+    ];
+    let mut out = String::from(r#"<div class="rem-pad">"#);
+    for row in 0..3 {
+        out.push_str(r#"<div class="rem-pad-row">"#);
+        for (dx, dy, glyph) in &cells[row * 3..row * 3 + 3] {
+            if *dx == 0 && *dy == 0 {
+                out.push_str(&format!(r#"<div class="rem-pad-btn rem-dim">{glyph}</div>"#));
+            } else {
+                out.push_str(&format!(
+                    r#"<div class="rem-pad-btn" id="rem-dir-{dx}-{dy}">{glyph}</div>"#
+                ));
+            }
+        }
+        out.push_str("</div>");
+    }
+    out.push_str("</div>");
+    out
+}
+
+/// Look / targeting side panel: the tile's real info
+/// lines (terrain/furniture/items/creatures with def
+/// descriptions), plus targeting facts and buttons.
+pub fn look_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    let state = world.ui.state();
+    let targeting = state == sim::ui::UiState::Targeting;
+    let throw = world.ui.target_throw().is_some();
+    let title = if targeting && throw {
+        "Throw"
+    } else if targeting {
+        "Fire"
+    } else {
+        "Look around"
+    };
+    let mut info = String::new();
+    if targeting {
+        if let Some(t) = &view.target {
+            if let Some(item) = &t.throw_item {
+                info.push_str(&format!(
+                    r#"<div class="rem-line rem-accent">Throwing: {}</div>"#,
+                    esc(item)
+                ));
+            }
+            if let Some(gun) = &t.gun_name {
+                info.push_str(&format!(
+                    r#"<div class="rem-line rem-accent">Weapon: {}</div>"#,
+                    esc(gun)
+                ));
+                for (name, n, sel) in &t.ammo {
+                    info.push_str(&format!(
+                        r#"<div class="rem-line{}">Ammo: {} x{}{}</div>"#,
+                        if *sel { " rem-accent" } else { " rem-dim" },
+                        esc(name),
+                        n,
+                        if *sel { " (selected)" } else { "" }
+                    ));
+                }
+                info.push_str(&format!(
+                    r#"<div class="rem-line rem-accent">Mode: {}</div>"#,
+                    esc(&t.mode)
+                ));
+            }
+            info.push_str(&format!(
+                r#"<div class="rem-line {}">Distance: {}.{} / {} tiles{}</div>"#,
+                if t.in_range { "rem-accent" } else { "rem-warn" },
+                t.distance_tenths / 10,
+                (t.distance_tenths % 10).abs(),
+                t.max_range,
+                if t.in_range { "" } else { " (out of range)" }
+            ));
+        }
+    }
+    let mut lines = String::new();
+    for line in &view.look_lines {
+        let class = match line.kind {
+            sim::ui::LookLineKind::Area => "rem-area",
+            sim::ui::LookLineKind::Name => "rem-name",
+            sim::ui::LookLineKind::Body => "rem-body",
+            sim::ui::LookLineKind::Warn => "rem-warn",
+        };
+        lines.push_str(&format!(
+            r#"<div class="rem-line {class}">{}</div>"#,
+            esc(&line.text)
+        ));
+    }
+    let buttons = if targeting && throw {
+        r#"<div class="rem-btns"><div class="rem-btn primary" id="rem-confirm">Confirm throw</div><div class="rem-btn" id="rem-close">Cancel</div></div>"#.to_string()
+    } else if targeting {
+        r#"<div class="rem-btns"><div class="rem-btn primary" id="rem-confirm">Confirm target</div><div class="rem-btn" id="rem-ammo">Switch ammo</div><div class="rem-btn" id="rem-mode">Switch mode</div><div class="rem-btn" id="rem-close">Cancel</div></div>"#.to_string()
+    } else {
+        let fs = if world.ui.look_fast_scroll() { "on" } else { "off" };
+        format!(
+            r#"<div class="rem-btns"><div class="rem-btn primary" id="rem-extended">Extended description</div><div class="rem-btn" id="rem-blind">Blind throw</div></div><div class="rem-btns"><div class="rem-btn" id="rem-fast">Fast scroll: {fs}</div><div class="rem-btn" id="rem-close">Close</div></div>"#
+        )
+    };
+    let pad = rem_pad_html();
+    rem_doc(&format!(
+        r#"<main class="rem-side"><section class="rem-panel">
+<div class="rem-title">{title}</div>
+{info}{lines}{buttons}{pad}
+<div class="rem-footer">Click a direction or a tile to move the cursor. Esc: {}</div>
+</section></main>"#,
+        if targeting { "cancel" } else { "close" }
+    ))
+}
+
+pub fn build_look_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&look_html(world, reg), w, h)
+}
+
+/// Extended description: plain clickable tabs, tab text.
+pub fn extended_desc_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    let active = world.ui.desc_tab();
+    let mut tabs = String::new();
+    for tab in sim::ui::DescTab::ALL {
+        let sel = if tab == active { " selected" } else { "" };
+        tabs.push_str(&format!(
+            r#"<div class="rem-tab{sel}" id="rem-desc-{}">{}</div>"#,
+            tab.key(),
+            esc(tab.name())
+        ));
+    }
+    let lines = active.lines(&view.look_desc);
+    let body = if lines.is_empty() {
+        format!(r#"<div class="rem-line rem-dim">{}</div>"#, esc(active.empty_text()))
+    } else {
+        lines
+            .iter()
+            .map(|l| {
+                if l == "--" {
+                    r#"<div class="rem-line rem-dim">———</div>"#.to_string()
+                } else {
+                    format!(r#"<div class="rem-line rem-body">{}</div>"#, esc(l))
+                }
+            })
+            .collect()
+    };
+    rem_doc(&format!(
+        r#"<main class="rem-centre"><section class="rem-panel rem-wide">
+<div class="rem-title">Extended description</div>
+<div class="rem-tabs">{tabs}</div>
+{body}
+<div class="rem-btns"><div class="rem-btn" id="rem-close">Back to look</div></div>
+</section></main>"#
+    ))
+}
+
+pub fn build_extended_desc_document(
+    world: &World,
+    reg: &DefRegistry,
+    w: u32,
+    h: u32,
+) -> HtmlDocument {
+    build_remaining_document(&extended_desc_html(world, reg), w, h)
+}
+
+/// Wait / sleep picker: clickable durations, no hotkey
+/// letters; click executes through the entry's key path.
+pub fn wait_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    let title = if world.ui.wait_sleep() {
+        "Sleep for how long?"
+    } else {
+        "Wait for how long?"
+    };
+    let cursor = world.ui.cursor();
+    let mut rows = String::new();
+    for (i, e) in view.wait_entries.iter().enumerate() {
+        let sel = if i == cursor { " selected" } else { "" };
+        rows.push_str(&format!(
+            r#"<div class="rem-row{sel}" id="rem-wait-{i}"><span class="grow">{}</span></div>"#,
+            esc(&e.label)
+        ));
+    }
+    rem_doc(&format!(
+        r#"<main class="rem-centre"><section class="rem-panel rem-narrow">
+<div class="rem-title">{title}</div>
+{rows}
+<div class="rem-footer">Click a duration. Esc: cancel</div>
+</section></main>"#
+    ))
+}
+
+pub fn build_wait_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&wait_html(world, reg), w, h)
+}
+
+/// Message log: search box over the filtered, coalesced,
+/// timestamped messages; scroll buttons; Esc back.
+pub fn log_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    let shown = world
+        .ui
+        .log_filter_edit()
+        .unwrap_or_else(|| world.ui.log_filter())
+        .to_string();
+    let editing = world.ui.log_filter_edit().is_some();
+    let filtered = world.ui.log_filtered_messages(&view);
+    let matches = filtered.len();
+    // Page: newest at the bottom, scroll_up pages back.
+    let page = 26usize;
+    let max_up = matches.saturating_sub(page);
+    let up = world.ui.log_scroll_up().min(max_up);
+    let end = matches - up;
+    let start = end.saturating_sub(page);
+    let mut rows = String::new();
+    if matches == 0 {
+        rows.push_str(r#"<div class="rem-line rem-dim">(no messages yet)</div>"#);
+    }
+    for m in &filtered[start..end] {
+        rows.push_str(&format!(
+            r#"<div class="rem-msg"><span class="rem-time">{}</span><span>{}</span></div>"#,
+            esc(&m.time),
+            esc(&m.with_count())
+        ));
+    }
+    rem_doc(&format!(
+        r#"<main class="rem-centre"><section class="rem-panel rem-wide">
+<div class="rem-title">Message log</div>
+<div class="rem-search" id="rem-log-search">Search: {}{} <span class="rem-dim">({matches} matches)</span></div>
+{rows}
+<div class="rem-btns"><div class="rem-btn" id="rem-log-clear">Clear search</div><div class="rem-btn" id="rem-log-up">Scroll up</div><div class="rem-btn" id="rem-log-down">Scroll down</div><div class="rem-btn" id="rem-close">Close</div></div>
+<div class="rem-footer">Filter syntax matches Classic, including type: prefixes (e.g. good:). Esc: close</div>
+</section></main>"#,
+        esc(&shown),
+        if editing { "▌" } else { "" }
+    ))
+}
+
+pub fn build_log_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&log_html(world, reg), w, h)
+}
+
+fn strip_tags(text: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for c in text.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Main menu: same tabs/sub-items/text as Classic,
+/// mouse-first; Settings > Options reaches Options.
+/// Other entries stay display-only, as the sim models
+/// them (no invented New Game/Load/Quit execution).
+pub fn main_menu_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    let cursor = world.ui.cursor();
+    let mut tabs = String::new();
+    for (i, (label, _)) in sim::ui::MENU_TABS.iter().enumerate() {
+        let sel = if i == cursor { " selected" } else { "" };
+        tabs.push_str(&format!(
+            r#"<div class="rem-tab{sel}" id="rem-menu-tab-{i}">{}</div>"#,
+            esc(label)
+        ));
+    }
+    let content = match cursor {
+        0 | 7 => {
+            let text = if cursor == 0 { view.motd.as_deref() } else { view.credits.as_deref() };
+            match text {
+                None => r#"<div class="rem-line rem-dim">(not imported in this defs build)</div>"#.to_string(),
+                Some(text) => {
+                    let plain = strip_tags(text);
+                    let scroll = world.ui.menu_scroll();
+                    let shown: Vec<&str> = plain.lines().skip(scroll).take(24).collect();
+                    format!(r#"<div class="rem-text">{}</div>"#, esc(&shown.join("\n")))
+                }
+            }
+        }
+        _ => {
+            let items = world.ui.menu_sub_items(&view);
+            let sub = world.ui.sub_cursor();
+            let mut rows = String::new();
+            for (i, item) in items.iter().enumerate() {
+                let sel = if i == sub { " selected" } else { "" };
+                rows.push_str(&format!(
+                    r#"<div class="rem-row{sel}" id="rem-menu-item-{i}"><span class="grow">{}</span></div>"#,
+                    esc(item)
+                ));
+            }
+            if items.is_empty() {
+                rows.push_str(r#"<div class="rem-line rem-dim">(nothing here yet)</div>"#);
+            }
+            rows
+        }
+    };
+    let tip = view
+        .tip
+        .as_ref()
+        .map(|t| format!(r#"<div class="rem-footer">Tip of the day: {}</div>"#, esc(t)))
+        .unwrap_or_default();
+    rem_doc(&format!(
+        r#"<main class="rem-centre"><section class="rem-panel rem-wide">
+<div class="rem-title">Cataclysm: Dark Days Ahead</div>
+<div class="rem-sub">{}</div>
+<div class="rem-tabs">{tabs}</div>
+{content}{tip}
+</section></main>"#,
+        esc(sim::ui::MENU_VERSION)
+    ))
+}
+
+pub fn build_main_menu_document(
+    world: &World,
+    reg: &DefRegistry,
+    w: u32,
+    h: u32,
+) -> HtmlDocument {
+    build_remaining_document(&main_menu_html(world, reg), w, h)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemainingHit {
+    Dir(i32, i32),
+    Extended,
+    BlindThrow,
+    FastScroll,
+    Close,
+    Confirm,
+    SwitchAmmo,
+    SwitchMode,
+    DescTab(char),
+    WaitRow(usize),
+    LogSearch,
+    LogClear,
+    LogScrollUp,
+    LogScrollDown,
+    MenuTab(usize),
+    MenuItem(usize),
+}
+
+fn remaining_hit_from_id(id: &str) -> Option<RemainingHit> {
+    match id {
+        "rem-extended" => return Some(RemainingHit::Extended),
+        "rem-blind" => return Some(RemainingHit::BlindThrow),
+        "rem-fast" => return Some(RemainingHit::FastScroll),
+        "rem-close" => return Some(RemainingHit::Close),
+        "rem-confirm" => return Some(RemainingHit::Confirm),
+        "rem-ammo" => return Some(RemainingHit::SwitchAmmo),
+        "rem-mode" => return Some(RemainingHit::SwitchMode),
+        "rem-log-search" => return Some(RemainingHit::LogSearch),
+        "rem-log-clear" => return Some(RemainingHit::LogClear),
+        "rem-log-up" => return Some(RemainingHit::LogScrollUp),
+        "rem-log-down" => return Some(RemainingHit::LogScrollDown),
+        _ => {}
+    }
+    if let Some(rest) = id.strip_prefix("rem-dir-") {
+        let mut parts = rest.split('-');
+        // ids are rem-dir-{dx}-{dy} with signed values, so
+        // split carefully: "-1--1" etc.
+        let _ = &mut parts;
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                if rest == format!("{dx}-{dy}") {
+                    return Some(RemainingHit::Dir(dx, dy));
+                }
+            }
+        }
+        return None;
+    }
+    if let Some(rest) = id.strip_prefix("rem-desc-") {
+        return rest.chars().next().map(RemainingHit::DescTab);
+    }
+    if let Some(rest) = id.strip_prefix("rem-wait-") {
+        return rest.parse().ok().map(RemainingHit::WaitRow);
+    }
+    if let Some(rest) = id.strip_prefix("rem-menu-tab-") {
+        return rest.parse().ok().map(RemainingHit::MenuTab);
+    }
+    if let Some(rest) = id.strip_prefix("rem-menu-item-") {
+        return rest.parse().ok().map(RemainingHit::MenuItem);
+    }
+    None
+}
+
+pub fn remaining_hit_at(doc: &mut HtmlDocument, x: f32, y: f32) -> Option<RemainingHit> {
+    doc.set_hover_to(x, y);
+    let mut node = doc.hit(x, y)?.node_id;
+    for _ in 0..6 {
+        let current = doc.get_node(node)?;
+        if let Some(id) = current.attr("id".into()) {
+            if let Some(hit) = remaining_hit_from_id(id) {
+                return Some(hit);
+            }
+        }
+        node = current.parent_node()?.id;
+    }
+    None
+}
+
+/// Forward a remaining-menu click as the same sim input
+/// its key equivalent sends.
+pub fn forward_remaining_click(
+    world: &mut World,
+    reg: &DefRegistry,
+    doc: &mut HtmlDocument,
+    x: f32,
+    y: f32,
+    button: u8,
+) -> Option<RemainingHit> {
+    if button != 0 {
+        return None;
+    }
+    let hit = remaining_hit_at(doc, x, y)?;
+    let esc_input = || key_code_input(0x1001);
+    match &hit {
+        RemainingHit::Dir(dx, dy) => {
+            let key = match (dx, dy) {
+                (-1, -1) => 'y',
+                (0, -1) => 'k',
+                (1, -1) => 'u',
+                (-1, 0) => 'h',
+                (1, 0) => 'l',
+                (-1, 1) => 'b',
+                (0, 1) => 'j',
+                (1, 1) => 'n',
+                _ => return Some(hit),
+            };
+            world.apply_input(reg, &key_input(key));
+        }
+        RemainingHit::Extended => {
+            world.apply_input(reg, &key_input('e'));
+        }
+        RemainingHit::BlindThrow => {
+            world.apply_input(reg, &key_input('t'));
+        }
+        RemainingHit::FastScroll => {
+            world.apply_input(reg, &key_input('f'));
+        }
+        RemainingHit::Close => {
+            world.apply_input(reg, &esc_input());
+        }
+        RemainingHit::Confirm => {
+            world.apply_input(reg, &enter_input());
+        }
+        RemainingHit::SwitchAmmo => {
+            world.apply_input(reg, &key_input('o'));
+        }
+        RemainingHit::SwitchMode => {
+            world.apply_input(reg, &key_input('s'));
+        }
+        RemainingHit::DescTab(key) => {
+            world.apply_input(reg, &key_input(*key));
+        }
+        RemainingHit::WaitRow(idx) => {
+            // Execute through the entry's own hotkey path.
+            let view = world.ui_view(reg);
+            if let Some(entry) = view.wait_entries.get(*idx) {
+                let key = entry.key;
+                world.apply_input(reg, &key_input(key));
+            }
+        }
+        RemainingHit::LogSearch => {
+            world.apply_input(reg, &key_input('/'));
+        }
+        RemainingHit::LogClear => {
+            world.apply_input(reg, &key_input('r'));
+        }
+        RemainingHit::LogScrollUp => {
+            world.apply_input(reg, &key_code_input(0x1012));
+        }
+        RemainingHit::LogScrollDown => {
+            world.apply_input(reg, &key_code_input(0x1013));
+        }
+        RemainingHit::MenuTab(idx) => {
+            if let Some((_, hot)) = sim::ui::MENU_TABS.get(*idx) {
+                let hot = *hot;
+                world.apply_input(reg, &key_input(hot));
+            }
+        }
+        RemainingHit::MenuItem(idx) => {
+            world.ui.set_sub_cursor(*idx);
+            // Settings > Options opens on click (Enter's
+            // path); other entries select only.
+            if world.ui.cursor() == sim::ui::TAB_SETTINGS && *idx == 0 {
+                world.apply_input(reg, &enter_input());
+            } else {
+                world.snapshot(reg);
+            }
+        }
+    }
+    Some(hit)
+}
+
+/// Capture staging: Modern look panel on the table tile
+/// (walk to (5,5), `;`, cursor north onto f_table).
+pub fn open_look_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    for c in "hhhkkk;k".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    if world.ui_state() != sim::ui::UiState::LookAround {
+        return Err("staging did not leave LookAround open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging: Modern fire targeting (wield Glock,
+/// `f`, cursor east) with weapon/ammo/mode panel.
+pub fn open_targeting_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    world.apply_input(&reg, &key_input('w'));
+    world.apply_input(&reg, &key_input('j'));
+    world.apply_input(&reg, &enter_input());
+    for c in "flll".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    if world.ui_state() != sim::ui::UiState::Targeting {
+        return Err("staging did not leave Targeting open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging: Modern main menu (Settings tab).
+pub fn open_main_menu_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let mut scene =
+        sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    scene.ui_start = Some("main-menu".to_string());
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    world.apply_input(&reg, &key_input('t'));
+    if world.ui_state() != sim::ui::UiState::MainMenu {
+        return Err("staging did not leave MainMenu open".to_string());
+    }
+    Ok((world, reg))
+}
+
 
 // ---------------------------------------------------------------------
 // Rendering: the Options document onto the engine's own wgpu device.

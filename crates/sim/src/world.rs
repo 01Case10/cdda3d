@@ -541,6 +541,18 @@ pub struct World {
     /// mutation in rules.rs); a partial drop leaves the
     /// designation on the remaining units.
     wielded: Option<u32>,
+    /// Slice 6 (TAR-07): selected ammo stack (item id)
+    /// for the wielded gun — `o` in targeting cycles the
+    /// compatible carried stacks; fire consumes this
+    /// stack first. None = first compatible (pre-slice-6
+    /// behaviour). Session state, like the designations.
+    pub selected_ammo: Option<u32>,
+    /// Slice 6 (TAR-07): firing mode — false = Single
+    /// (one round), true = Burst (up to 3 rounds, each
+    /// applying the fire rule's hit). Gun defs carry NO
+    /// firing-mode data (named data gap), so every gun
+    /// offers both modes; `s`/`F` in targeting toggles.
+    pub fire_burst: bool,
     /// The worn set (Lane M2b): item wire ids of carried
     /// stacks currently worn. Same designation model as
     /// `wielded` — a worn stack is still carried (its weight
@@ -1440,6 +1452,8 @@ impl World {
             ui,
             carried,
             wielded: None,
+            selected_ammo: None,
+            fire_burst: false,
             worn: Vec::new(),
             last_pick: None,
             messages: Vec::new(),
@@ -2270,6 +2284,79 @@ impl World {
                 moon_phase: self.moon_phase().to_string(),
             }
         };
+        // Slice 6 targeting panel data.
+        let target = if self.ui.state() == UiState::Targeting {
+            let cursor = self.ui.look_cursor();
+            let (dx, dy) = match player_pos {
+                Some(p) => (cursor[0] - p[0], cursor[1] - p[1]),
+                None => (0, 0),
+            };
+            let dist2 = dx * dx + dy * dy;
+            let throw_item = self.ui.target_throw().and_then(|src| {
+                self.carried.get(src).map(|&(id, _)| Self::item_display_name(reg, id))
+            });
+            let (gun_name, ammo) = if throw_item.is_none() {
+                match self.wielded_item() {
+                    Some(wid) => {
+                        let gun_ammo: Vec<String> = reg
+                            .def_by_id(Kind::Item, wid)
+                            .and_then(|d| d.item.as_ref())
+                            .and_then(|i| i.gun.as_ref())
+                            .map(|g| g.ammo.clone())
+                            .unwrap_or_default();
+                        let compat: Vec<(u32, u16)> = self
+                            .carried
+                            .iter()
+                            .copied()
+                            .filter(|&(aid, _)| {
+                                reg.def_by_id(Kind::Item, aid)
+                                    .and_then(|d| d.item.as_ref())
+                                    .is_some_and(|ai| {
+                                        let t = ai
+                                            .ammo
+                                            .as_ref()
+                                            .and_then(|a| a.ammo_type.as_deref())
+                                            .or(ai.ammo_type.as_deref());
+                                        t.is_some_and(|t| gun_ammo.iter().any(|g| g == t))
+                                    })
+                            })
+                            .collect();
+                        let selected_id = self
+                            .selected_ammo
+                            .filter(|id| compat.iter().any(|&(aid, _)| aid == *id))
+                            .or_else(|| compat.first().map(|&(aid, _)| aid));
+                        (
+                            Some(Self::item_display_name(reg, wid)),
+                            compat
+                                .iter()
+                                .map(|&(aid, n)| {
+                                    (
+                                        Self::item_display_name(reg, aid),
+                                        n,
+                                        Some(aid) == selected_id,
+                                    )
+                                })
+                                .collect(),
+                        )
+                    }
+                    None => (None, Vec::new()),
+                }
+            } else {
+                (None, Vec::new())
+            };
+            Some(crate::ui::UiTargetView {
+                throw_item,
+                gun_name,
+                ammo,
+                mode: if self.fire_burst { "Burst (3)".to_string() } else { "Single".to_string() },
+                burst: self.fire_burst,
+                distance_tenths: ((dist2 as f32).sqrt() * 10.0).round() as i32,
+                max_range: crate::rules::TARGET_MAX_RANGE,
+                in_range: dist2 <= crate::rules::TARGET_MAX_RANGE * crate::rules::TARGET_MAX_RANGE,
+            })
+        } else {
+            None
+        };
         UiView {
             scene_name: self.name.clone(),
             player_pos,
@@ -2316,6 +2403,7 @@ impl World {
             verb_rows,
             action_entries,
             wait_entries,
+            target,
             item_categories: reg
                 .item_categories()
                 .iter()

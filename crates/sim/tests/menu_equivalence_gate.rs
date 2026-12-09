@@ -1251,101 +1251,218 @@ fn t_ver_detail_button_executes_wear() {
     assert_eq!(modern.game_turn, classic_turn, "Modern wear == Classic wear, turn cost");
 }
 
-/// LOG-01..04: message log opens, scrolls, filters — via the
-/// Modern renderer. Un-ignore in slice 6.
+/// LOG-01..06: message log opens, scrolls, filters —
+/// Modern search box over the same messages, same
+/// predicate (incl. type: prefix), same coalescing.
+/// Slice 6: un-ignored, dual-drive.
 #[test]
-#[ignore]
 fn t_log_filter_search() {
-    // (a) Classic: 'P' opens the Message log.
-    let (mut classic, reg) = build_lab(MenuStyle::Classic);
-    classic.apply_input(&reg, &key_input('P'));
-    assert_eq!(classic.ui_state(), sim::ui::UiState::MessageLog);
-    // (b) Modern: a Search box exists in the log.
-    let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    let rows = drive(&mut modern, &reg, "P");
-    assert!(
-        contains(&rows, "Search"),
-        "Modern message log has a Search box: {rows:?}"
-    );
+    // Both styles: pick up the hammer (a real message),
+    // open the log, filter to "hammer".
+    let mut results = Vec::new();
+    for style in [MenuStyle::Classic, MenuStyle::Modern] {
+        let (mut world, reg) = build_lab(style);
+        drive(&mut world, &reg, "hg");
+        world.apply_input(&reg, &enter_input());
+        // Modern transfer stays open after Enter (FO4);
+        // Classic selector closed. Esc either way.
+        world.apply_input(&reg, &esc_input());
+        let turn = world.game_turn;
+        world.apply_input(&reg, &key_input('P'));
+        assert_eq!(world.ui_state(), sim::ui::UiState::MessageLog, "{style:?} log opens");
+        drive(&mut world, &reg, "/hammer");
+        world.apply_input(&reg, &enter_input());
+        let rows = world.ui_grid().row_strings();
+        assert!(
+            contains(&rows, "You pick up the hammer."),
+            "{style:?} filtered log shows the pickup message: {rows:?}"
+        );
+        if style == MenuStyle::Modern {
+            assert!(contains(&rows, "Search: hammer"), "Modern search box: {rows:?}");
+            assert!(contains(&rows, "matches"), "Modern match count: {rows:?}");
+        }
+        assert_eq!(world.game_turn, turn, "{style:?} log navigation costs no turn");
+        world.apply_input(&reg, &esc_input());
+        assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay, "{style:?} Esc closes log");
+        results.push((world.carried_items().to_vec(), world.game_turn));
+    }
+    assert_eq!(results[0], results[1], "log dual-drive: same world, same turns");
 }
 
-/// LOK-01..04, LOK-06: look-around and extended description —
-/// via the Modern renderer. Un-ignore in slice 6.
+/// LOK-01..06: look-around + extended description —
+/// same tile facts both styles, Modern panel/buttons.
+/// Slice 6: un-ignored, dual-drive.
 #[test]
-#[ignore]
 fn t_lok_extended_desc_tabs() {
-    // (a) Classic: ';' opens LookAround, 'e' opens the
-    // extended description for the cursor tile.
-    let (mut classic, reg) = build_lab(MenuStyle::Classic);
-    drive(&mut classic, &reg, ";");
-    assert_eq!(classic.ui_state(), sim::ui::UiState::LookAround);
-    classic.apply_input(&reg, &key_input('e'));
-    assert_eq!(
-        classic.ui_state(),
-        sim::ui::UiState::ExtendedDesc,
-        "Classic 'e' in Look opens ExtendedDesc"
-    );
-    // (b) Modern: the Modern look renderer exists.
-    let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    let rows = drive(&mut modern, &reg, ";");
-    assert!(
-        contains(&rows, "(Modern)"),
-        "Modern look marks its title (Modern): {rows:?}"
-    );
+    let mut grids = Vec::new();
+    for style in [MenuStyle::Classic, MenuStyle::Modern] {
+        let (mut world, reg) = build_lab(style);
+        let turn = world.game_turn;
+        // Walk to (5,5), look, cursor north onto f_table.
+        let rows = drive(&mut world, &reg, "hhhkkk;k");
+        assert_eq!(world.ui_state(), sim::ui::UiState::LookAround, "{style:?} look opens");
+        assert!(contains(&rows, "table"), "{style:?} look panel names the table: {rows:?}");
+        if style == MenuStyle::Modern {
+            assert!(contains(&rows, "(Modern)"), "Modern look title: {rows:?}");
+            assert!(contains(&rows, "[Extended description]"), "Modern buttons: {rows:?}");
+            assert!(contains(&rows, "[Blind throw]"), "Modern blind throw: {rows:?}");
+        }
+        world.apply_input(&reg, &key_input('e'));
+        assert_eq!(world.ui_state(), sim::ui::UiState::ExtendedDesc, "{style:?} extended desc");
+        let rows = world.ui_grid().row_strings();
+        if style == MenuStyle::Modern {
+            assert!(contains(&rows, "Extended description (Modern)"), "{rows:?}");
+            assert!(contains(&rows, "Furniture"), "plain tab names: {rows:?}");
+            assert!(!contains(&rows, "[f] Furniture"), "no key letters in Modern tabs: {rows:?}");
+        }
+        // Tab switch + back + close, no turns anywhere.
+        world.apply_input(&reg, &key_input('t'));
+        world.apply_input(&reg, &esc_input());
+        assert_eq!(world.ui_state(), sim::ui::UiState::LookAround, "{style:?} Esc back to look");
+        world.apply_input(&reg, &esc_input());
+        assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay, "{style:?} Esc closes look");
+        assert_eq!(world.game_turn, turn + 6, "{style:?} only the walk cost turns");
+        grids.push(world.carried_items().to_vec());
+    }
+    assert_eq!(grids[0], grids[1], "look dual-drive: same world");
 }
 
-/// WAI-01..04: wait / sleep pickers — via the Modern renderer.
-/// Un-ignore in slice 6.
+/// LOK-08 blind throw (slice 6, was SIM-CLASSIC-MISSING):
+/// `t` in Look opens the throw selector with the look
+/// tile preset; confirming throws there directly — same
+/// rule/turn/refusals as targeting, both styles.
 #[test]
-#[ignore]
+fn t_lok_blind_throw() {
+    let mut results = Vec::new();
+    for style in [MenuStyle::Classic, MenuStyle::Modern] {
+        let (mut world, reg) = build_lab(style);
+        let turn = world.game_turn;
+        drive(&mut world, &reg, ";");
+        world.apply_input(&reg, &key_input('t'));
+        assert_eq!(
+            world.ui_state(),
+            sim::ui::UiState::VerbSelect,
+            "{style:?} blind throw opens the throw selector"
+        );
+        assert_eq!(world.game_turn, turn, "{style:?} opening costs no turn");
+        world.apply_input(&reg, &enter_input());
+        assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay, "{style:?} throw resolves");
+        assert_eq!(world.game_turn, turn + 1, "{style:?} blind throw costs one turn");
+        results.push((world.carried_items().to_vec(), world.tile_stacks([8, 8, 0])));
+    }
+    assert_eq!(results[0], results[1], "blind throw dual-drive: same item, same tile");
+    // Cancel path: Esc from the selector, no throw, no turn.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let turn = world.game_turn;
+    let carried = world.carried_items().to_vec();
+    drive(&mut world, &reg, ";t");
+    world.apply_input(&reg, &esc_input());
+    assert_eq!(world.carried_items(), carried.as_slice(), "cancelled blind throw keeps items");
+    assert_eq!(world.game_turn, turn, "cancelled blind throw costs no turn");
+}
+
+/// WAI-01..04: wait / sleep pickers — clickable Modern
+/// rows, same durations/turns. Slice 6: un-ignored.
+#[test]
 fn t_wai_sleep_picker() {
-    // (a) Classic: '$' opens the sleep picker.
-    let (mut classic, reg) = build_lab(MenuStyle::Classic);
-    classic.apply_input(&reg, &key_input('$'));
-    assert_eq!(classic.ui_state(), sim::ui::UiState::WaitMenu);
-    // (b) Modern: the Modern wait renderer exists.
-    let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    let rows = drive(&mut modern, &reg, "$");
-    assert!(
-        contains(&rows, "(Modern)"),
-        "Modern wait marks its title (Modern): {rows:?}"
-    );
+    let mut results = Vec::new();
+    for style in [MenuStyle::Classic, MenuStyle::Modern] {
+        let (mut world, reg) = build_lab(style);
+        let turn = world.game_turn;
+        world.apply_input(&reg, &key_input('$'));
+        assert_eq!(world.ui_state(), sim::ui::UiState::WaitMenu, "{style:?} sleep picker");
+        let rows = world.ui_grid().row_strings();
+        if style == MenuStyle::Modern {
+            assert!(contains(&rows, "(Modern)"), "Modern wait title: {rows:?}");
+            assert!(contains(&rows, "Click a duration"), "Modern wait footer: {rows:?}");
+        }
+        // First entry (20 seconds) via Enter.
+        world.apply_input(&reg, &enter_input());
+        assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay, "{style:?} sleep resolves");
+        assert_eq!(world.game_turn, turn + 20, "{style:?} sleep advances 20s");
+        results.push(world.game_turn);
+    }
+    assert_eq!(results[0], results[1], "wait dual-drive: same turns");
+    // Wait (not sleep) hotkey path, Modern.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "|2");
+    assert_eq!(world.game_turn, turn + 60, "wait hotkey '2' = 1 minute");
 }
 
-/// TAR-01..05: targeting confirms, refusals — via the Modern
-/// renderer. TAR-06/07 (aim, ammo/mode) are
-/// SIM-CLASSIC-MISSING and MAP-ONLY in this test.
-/// Un-ignore in slice 6.
+/// TAR-01..05 + TAR-07: targeting confirms/refusals and
+/// switch ammo/firing mode (slice 6 bounded sim support:
+/// selected-ammo state + Single/Burst mode; gun defs
+/// carry no mode data — named gap). TAR-06 aim remains
+/// SIM-CLASSIC-MISSING. Un-ignored, dual-drive.
 #[test]
-#[ignore]
 fn t_tar_fire_targeting_modern() {
-    // (a) Classic: wield the Glock ('w', 'j' past "Nothing",
-    // Enter), then 'f' opens Targeting.
-    let (mut classic, reg) = build_lab(MenuStyle::Classic);
-    drive(&mut classic, &reg, "w");
-    classic.apply_input(&reg, &key_input('j'));
-    classic.apply_input(&reg, &enter_input());
-    assert!(
-        classic.wielded_item().is_some(),
-        "Classic wields the Glock before firing"
-    );
-    classic.apply_input(&reg, &key_input('f'));
-    assert_eq!(
-        classic.ui_state(),
-        sim::ui::UiState::Targeting,
-        "Classic 'f' with a wielded gun opens Targeting"
-    );
-    // (b) Modern: the Modern targeting renderer exists.
-    let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    drive(&mut modern, &reg, "w");
-    modern.apply_input(&reg, &key_input('j'));
-    modern.apply_input(&reg, &enter_input());
-    modern.apply_input(&reg, &key_input('f'));
-    let rows = modern.ui_grid().row_strings();
-    assert!(
-        contains(&rows, "(Modern)"),
-        "Modern targeting marks its title (Modern): {rows:?}"
-    );
+    let mut results = Vec::new();
+    for style in [MenuStyle::Classic, MenuStyle::Modern] {
+        let (mut world, reg) = build_lab(style);
+        drive(&mut world, &reg, "w");
+        world.apply_input(&reg, &key_input('j'));
+        world.apply_input(&reg, &enter_input());
+        assert!(world.wielded_item().is_some(), "{style:?} wields the Glock");
+        world.apply_input(&reg, &key_input('f'));
+        assert_eq!(world.ui_state(), sim::ui::UiState::Targeting, "{style:?} targeting opens");
+        let rows = world.ui_grid().row_strings();
+        if style == MenuStyle::Modern {
+            assert!(contains(&rows, "(Modern)"), "Modern targeting title: {rows:?}");
+            assert!(contains(&rows, "Weapon: Glock"), "Modern weapon line: {rows:?}");
+            assert!(contains(&rows, "Mode: Single"), "Modern mode line: {rows:?}");
+            assert!(contains(&rows, "[Switch ammo]"), "Modern ammo button: {rows:?}");
+        }
+        let turn = world.game_turn;
+        // Switch ammo (one compatible stack: names it, no
+        // turn), switch to burst (no turn), fire: 3 rounds.
+        world.apply_input(&reg, &key_input('o'));
+        world.apply_input(&reg, &key_input('s'));
+        assert_eq!(world.game_turn, turn, "{style:?} switches cost no turn");
+        if style == MenuStyle::Modern {
+            let rows = world.ui_grid().row_strings();
+            assert!(contains(&rows, "Mode: Burst (3)"), "burst shown: {rows:?}");
+        }
+        world.apply_input(&reg, &enter_input());
+        assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay, "{style:?} shot resolves");
+        assert_eq!(world.game_turn, turn + 1, "{style:?} burst costs one turn");
+        results.push(world.carried_items().to_vec());
+    }
+    assert_eq!(results[0], results[1], "targeting dual-drive: same ammo spent");
+    // Single-shot baseline spends exactly one round.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    drive(&mut world, &reg, "w");
+    world.apply_input(&reg, &key_input('j'));
+    world.apply_input(&reg, &enter_input());
+    let before: u16 = world.carried_items().iter().map(|&(_, n)| n).sum();
+    drive(&mut world, &reg, "f");
+    world.apply_input(&reg, &enter_input());
+    let after: u16 = world.carried_items().iter().map(|&(_, n)| n).sum();
+    assert_eq!(before - after, 1, "single shot spends one round");
+}
+
+/// MNU-01..05 Modern main menu (slice 6): same tabs and
+/// entries, Settings reaches Options, display-only
+/// entries stay display-only. Classic untouched.
+#[test]
+fn t_mnu_main_menu_modern() {
+    let (mut world, reg) = build_lab_ui_start(MenuStyle::Modern, "main-menu");
+    // First input republishes in Modern style.
+    world.apply_input(&reg, &key_input('t'));
+    let rows = world.ui_grid().row_strings();
+    assert!(contains(&rows, "(Modern)"), "Modern main menu title: {rows:?}");
+    assert!(contains(&rows, "Settings"), "tabs present: {rows:?}");
+    assert!(contains(&rows, "New Game"), "tabs present: {rows:?}");
+    let rows = world.ui_grid().row_strings();
+    assert!(contains(&rows, "Options"), "Settings entries: {rows:?}");
+    world.apply_input(&reg, &enter_input());
+    assert_eq!(world.ui_state(), sim::ui::UiState::Options, "Settings > Options opens");
+    world.apply_input(&reg, &esc_input());
+    assert_eq!(world.ui_state(), sim::ui::UiState::MainMenu, "Esc back to main menu");
+    // Display-only: Enter on New Game entry does nothing.
+    world.apply_input(&reg, &key_input('n'));
+    world.apply_input(&reg, &enter_input());
+    assert_eq!(world.ui_state(), sim::ui::UiState::MainMenu, "New Game stays display-only");
 }
 
 /// MNU-04: the Menu style control (mockup 05, slice 1).

@@ -2121,6 +2121,17 @@ impl DescTab {
         }
     }
 
+    /// Plain tab name (Modern: no key letters, Joey
+    /// 2026-12-08 — mouse-navigated, keys still work).
+    pub fn name(&self) -> &'static str {
+        match self {
+            DescTab::Creature => "Creature",
+            DescTab::Furniture => "Furniture",
+            DescTab::Terrain => "Terrain",
+            DescTab::Vehicle => "Vehicle/Appliance",
+        }
+    }
+
     pub fn key(&self) -> char {
         match self {
             DescTab::Creature => 'c',
@@ -2172,6 +2183,18 @@ fn desc_tab_spans() -> Vec<(DescTab, usize, usize)> {
         let end = col + tab.title().chars().count();
         spans.push((tab, col, end));
         col = end + 2;
+    }
+    spans
+}
+
+/// Modern tab spans (slice 6): plain names from col 2.
+fn desc_tab_spans_modern() -> Vec<(DescTab, usize, usize)> {
+    let mut spans = Vec::new();
+    let mut col = 2usize;
+    for tab in DescTab::ALL {
+        let end = col + tab.name().chars().count();
+        spans.push((tab, col, end));
+        col = end + 3;
     }
     spans
 }
@@ -2334,6 +2357,29 @@ pub fn character_encumbrance(view: &UiView) -> [PartEncumbrance; 6] {
 
 /// Everything the renderer needs from the world, as plain data
 /// (the world assembles it; ui.rs never touches world state).
+/// Targeting panel data (slice 6): the real facts the
+/// sim knows about the current throw/shot — weapon or
+/// thrown item, compatible carried ammo stacks with the
+/// selected one marked, firing mode, cursor distance and
+/// whether it is inside the shared range cap. No hit
+/// percentage: the sim has no dispersion model, so none
+/// is invented.
+#[derive(Debug, Clone, Default)]
+pub struct UiTargetView {
+    pub throw_item: Option<String>,
+    pub gun_name: Option<String>,
+    /// (display name, count, selected) per compatible
+    /// carried ammo stack, carried order.
+    pub ammo: Vec<(String, u16, bool)>,
+    /// "Single" or "Burst (3)".
+    pub mode: String,
+    pub burst: bool,
+    /// Cursor distance in tenths of a tile.
+    pub distance_tenths: i32,
+    pub max_range: i32,
+    pub in_range: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct UiView {
     pub scene_name: String,
@@ -2410,6 +2456,8 @@ pub struct UiView {
     /// Lane M2: the wait/sleep picker's entries (only read
     /// in the WaitMenu state).
     pub wait_entries: Vec<WaitEntry>,
+    /// Slice 6: targeting panel data (only in Targeting).
+    pub target: Option<UiTargetView>,
     /// Parity P3: the item-category table as (id, display
     /// name, sort_rank) — CDDA's grouping order for the
     /// inventory-family windows (ascending sort_rank).
@@ -2642,6 +2690,19 @@ impl TransferPrompt {
 /// What a grid-mirror click asked the world to execute
 /// (clicks are Ui-side; execution is rules). Consumed by
 /// the world's mouse path right after `apply_click`.
+/// Slice 6: a Modern grid-click execution request for
+/// the remaining menus — the transfer_click shape. The
+/// world drains it after the click and runs the same
+/// rules path as the key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemainingClick {
+    BlindThrow,
+    ConfirmTarget,
+    SwitchAmmo,
+    SwitchMode,
+    WaitEntry(usize),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransferClick {
     /// Transfer the focused row (or confirm the prompt) —
@@ -2752,6 +2813,13 @@ pub struct Ui {
     /// (carried SOURCE index) for a throw, None for fire
     /// (the wielded gun is the payload).
     target_throw: Option<usize>,
+    /// Slice 6 (LOK-08 blind throw): the look cursor's
+    /// tile remembered when `t` in LookAround opens the
+    /// throw selector; confirming executes the throw at
+    /// this tile directly (upstream plthrow with the peek
+    /// position preset — no targeting phase). Cleared on
+    /// every `open`, so it can never go stale.
+    blind_throw_target: Option<[i32; 3]>,
     /// Lane M2: the wait picker is a sleep picker (`$`)
     /// rather than a wait picker (`|`) — same entries,
     /// different title and completion log line.
@@ -2911,6 +2979,7 @@ pub struct Ui {
     transfer_prompt: Option<TransferPrompt>,
     transfer_target: Option<[i32; 3]>,
     transfer_click: Option<TransferClick>,
+    remaining_click: Option<RemainingClick>,
     /// Command palette (slice 5): the search query (typed
     /// live — palette letters type, arrows move), its
     /// cursor, and the state Esc returns to.
@@ -2965,6 +3034,7 @@ impl Ui {
             action_source: None,
             action_cursor: 0,
             target_throw: None,
+            blind_throw_target: None,
             wait_sleep: false,
             sel_filter: String::new(),
             sel_edit: None,
@@ -3006,6 +3076,7 @@ impl Ui {
             transfer_prompt: None,
             transfer_target: None,
             transfer_click: None,
+            remaining_click: None,
             palette_query: String::new(),
             palette_cursor: 0,
             palette_prev: UiState::Gameplay,
@@ -3102,6 +3173,9 @@ impl Ui {
     /// Take a pending grid-click execution request.
     pub fn take_transfer_click(&mut self) -> Option<TransferClick> {
         self.transfer_click.take()
+    }
+    pub fn take_remaining_click(&mut self) -> Option<RemainingClick> {
+        self.remaining_click.take()
     }
 
     /// One panel's source rows.
@@ -4008,6 +4082,7 @@ impl Ui {
     /// Enter a UI state (from Gameplay, on its binding key).
     /// The look cursor starts on the player.
     pub fn open(&mut self, state: UiState, player_pos: Option<[i32; 3]>) {
+        self.blind_throw_target = None;
         self.state = state;
         self.cursor = 0;
         self.marked.clear();
@@ -4043,6 +4118,7 @@ impl Ui {
         self.transfer_prompt = None;
         self.transfer_target = None;
         self.transfer_click = None;
+        self.remaining_click = None;
         if state == UiState::Character {
             self.char_tab = CharacterTab::Stats;
         }
@@ -4099,6 +4175,67 @@ impl Ui {
     /// for a throw, None for fire.
     pub fn target_throw(&self) -> Option<usize> {
         self.target_throw
+    }
+
+    /// Open the blind-throw selector (LOK-08): the throw
+    /// verb selector with the look tile remembered.
+    pub fn open_blind_throw(&mut self, target: [i32; 3], player_pos: Option<[i32; 3]>) {
+        self.open_verb(ItemVerb::Throw, player_pos);
+        self.blind_throw_target = Some(target);
+    }
+
+    pub fn blind_throw_target(&self) -> Option<[i32; 3]> {
+        self.blind_throw_target
+    }
+
+    /// Slice 6 menus (look/targeting/wait/log/main menu)
+    /// follow the GLOBAL style only — no per-menu
+    /// override rows exist for them (decision, marked:
+    /// same as selectors/palette in slice 5).
+    pub fn modern_remaining(&self) -> bool {
+        self.menu_style == MenuStyle::Modern
+    }
+
+    pub fn log_filter(&self) -> &str {
+        &self.log_filter
+    }
+    pub fn log_filter_edit(&self) -> Option<&str> {
+        self.log_filter_edit.as_deref()
+    }
+    pub fn log_scroll_up(&self) -> usize {
+        self.scroll_up
+    }
+    /// Filtered message count under the active filter
+    /// (the Modern search box's match count; same
+    /// predicate as Classic).
+    /// Messages under the active filter, oldest first
+    /// (the Modern log document's rows).
+    pub fn log_filtered_messages<'a>(&self, view: &'a UiView) -> Vec<&'a UiMessage> {
+        view.messages
+            .iter()
+            .filter(|m| Self::log_filter_match(m, &self.log_filter))
+            .collect()
+    }
+    pub fn log_match_count(&self, view: &UiView) -> usize {
+        view.messages
+            .iter()
+            .filter(|m| Self::log_filter_match(m, &self.log_filter))
+            .count()
+    }
+    pub fn sub_cursor(&self) -> usize {
+        self.sub_cursor
+    }
+    pub fn menu_scroll(&self) -> usize {
+        self.menu_scroll
+    }
+    pub fn look_fast_scroll(&self) -> bool {
+        self.look_fast_scroll
+    }
+    pub fn set_cursor(&mut self, idx: usize) {
+        self.cursor = idx;
+    }
+    pub fn set_sub_cursor(&mut self, idx: usize) {
+        self.sub_cursor = idx;
     }
 
     /// Open the wait picker (`sleep` = the `$` sleep picker
@@ -5733,11 +5870,17 @@ impl Ui {
         // tab bar selects that tab (the renderer's spans).
         if self.state == UiState::ExtendedDesc {
             let layout = self.layout();
-            if y < 0 || y >= layout.cell_h as i32 || x < 0 {
+            let modern = self.modern_remaining();
+            let tab_row = if modern { 1 } else { 0 };
+            if y < (tab_row * layout.cell_h as usize) as i32
+                || y >= ((tab_row + 1) * layout.cell_h as usize) as i32
+                || x < 0
+            {
                 return false;
             }
             let col = (x as usize) / layout.cell_w.max(1) as usize;
-            for (tab, start, end) in desc_tab_spans() {
+            let spans = if modern { desc_tab_spans_modern() } else { desc_tab_spans() };
+            for (tab, start, end) in spans {
                 if col >= start && col < end {
                     if tab == self.desc_tab {
                         return false;
@@ -5751,6 +5894,121 @@ impl Ui {
         }
         if self.state == UiState::MainMenu {
             return self.apply_menu_click(x, y, view);
+        }
+        // Slice 6 Modern grid clicks: footer buttons on
+        // look/targeting, wait rows execute, log search/
+        // clear/scroll. Classic clicks unchanged (look/
+        // targeting/log have no clickable rows there;
+        // wait selects via the generic path below).
+        if self.modern_remaining() {
+            let layout = self.layout();
+            let cx = (x.max(0) as usize) / layout.cell_w.max(1) as usize;
+            let cy = (y.max(0) as usize) / layout.cell_h.max(1) as usize;
+            match self.state {
+                UiState::LookAround | UiState::Targeting => {
+                    let sb = layout.sidebar_col;
+                    if cx < sb + 2 {
+                        return false;
+                    }
+                    let rel = cx - (sb + 2);
+                    if self.state == UiState::Targeting {
+                        if cy == layout.rows.saturating_sub(3) {
+                            self.remaining_click = Some(RemainingClick::ConfirmTarget);
+                            return true;
+                        }
+                        if cy == layout.rows.saturating_sub(2) && self.target_throw.is_none() {
+                            // "[Switch ammo] [Mode: ...]"
+                            self.remaining_click = Some(if rel < 14 {
+                                RemainingClick::SwitchAmmo
+                            } else {
+                                RemainingClick::SwitchMode
+                            });
+                            return true;
+                        }
+                        if cy == layout.rows.saturating_sub(2) {
+                            self.state = UiState::Gameplay;
+                            return true;
+                        }
+                        return false;
+                    }
+                    if cy == layout.rows.saturating_sub(4) {
+                        self.remaining_click = Some(RemainingClick::BlindThrow);
+                        return true;
+                    }
+                    if cy == layout.rows.saturating_sub(3) {
+                        self.open_extended_desc(view);
+                        return true;
+                    }
+                    if cy == layout.rows.saturating_sub(2) {
+                        // "[Fast scroll: off] [Close]"
+                        let fs_len = "[Fast scroll: off] ".len();
+                        if rel < fs_len {
+                            self.look_fast_scroll = !self.look_fast_scroll;
+                        } else {
+                            self.state = UiState::Gameplay;
+                        }
+                        return true;
+                    }
+                    return false;
+                }
+                UiState::WaitMenu => {
+                    let entries = &view.wait_entries;
+                    let title_len = if self.wait_sleep { 28 } else { 27 };
+                    let w = entries
+                        .iter()
+                        .map(|e| 4 + e.label.chars().count())
+                        .max()
+                        .unwrap_or(0)
+                        .max(title_len + 4)
+                        + 2;
+                    let h = entries.len() + 4;
+                    let x0 = layout.cols.saturating_sub(w) / 2;
+                    let y0 = layout.rows.saturating_sub(h) / 2;
+                    if cx >= x0 && cx < x0 + w && cy >= y0 + 2 && cy < y0 + 2 + entries.len() {
+                        let idx = cy - (y0 + 2);
+                        self.cursor = idx;
+                        self.remaining_click = Some(RemainingClick::WaitEntry(idx));
+                        return true;
+                    }
+                    return false;
+                }
+                UiState::MessageLog => {
+                    if cy == 2 {
+                        // Search row; [Clear] at its end.
+                        let shown = self
+                            .log_filter_edit
+                            .clone()
+                            .unwrap_or_else(|| self.log_filter.clone());
+                        let clear_at = 2 + format!(
+                            "Search: {shown}   ({} matches)   ",
+                            self.log_match_count(view)
+                        )
+                        .chars()
+                        .count();
+                        if cx >= clear_at {
+                            if self.log_filter.is_empty() && self.log_filter_edit.is_none() {
+                                return false;
+                            }
+                            self.log_filter.clear();
+                            self.log_filter_edit = None;
+                            self.scroll_up = 0;
+                            return true;
+                        }
+                        self.log_filter_edit = Some(self.log_filter.clone());
+                        return true;
+                    }
+                    if cy == layout.rows.saturating_sub(2) {
+                        // "[Scroll up] [Scroll down]"
+                        return if cx < 14 {
+                            self.scroll_log(view, 1)
+                        } else {
+                            self.scroll_log(view, -1)
+                        };
+                    }
+                    return false;
+                }
+                _ => {}
+            }
         }
         // The Options screen (slice 1): a click on a
         // radio row selects that style; a click on an
@@ -6922,10 +7180,12 @@ impl Ui {
     fn render_wait_menu(&mut self, view: &UiView, layout: &Layout) {
         self.render_gameplay(view, layout);
         let entries = &view.wait_entries;
-        let title = if self.wait_sleep {
-            "Sleep for how long?"
-        } else {
-            "Wait for how long?"
+        let modern = self.modern_remaining();
+        let title = match (self.wait_sleep, modern) {
+            (true, true) => "Sleep for how long? (Modern)",
+            (true, false) => "Sleep for how long?",
+            (false, true) => "Wait for how long? (Modern)",
+            (false, false) => "Wait for how long?",
         };
         let w = entries
             .iter()
@@ -6934,7 +7194,7 @@ impl Ui {
             .unwrap_or(0)
             .max(title.chars().count() + 4)
             + 2;
-        let h = entries.len() + 3;
+        let h = entries.len() + if modern { 4 } else { 3 };
         let x0 = layout.cols.saturating_sub(w) / 2;
         let y0 = layout.rows.saturating_sub(h) / 2;
         let g = &mut self.grid;
@@ -6949,7 +7209,16 @@ impl Ui {
                 g.fill_bg(x0 + 1, y, w - 2, 1, COL_HILITE_BG);
             }
             let fg = if selected { COL_ACCENT } else { COL_FG };
-            g.text(x0 + 2, y, &format!("{} {}", e.key, e.label), fg, bg);
+            if modern {
+                // Mouse-first: no hotkey letters (Joey
+                // 2026-12-08); click executes, keys work.
+                g.text(x0 + 2, y, &e.label, fg, bg);
+            } else {
+                g.text(x0 + 2, y, &format!("{} {}", e.key, e.label), fg, bg);
+            }
+        }
+        if modern && layout.rows >= 1 {
+            g.text(x0 + 2, y0 + h - 1, "Click a duration   Esc: cancel", COL_DIM, COL_BG);
         }
     }
 
@@ -8648,6 +8917,9 @@ impl Ui {
     /// (LOG_FLOW new_bottom); `scroll_up` pages toward the
     /// oldest lines.
     fn render_messages(&mut self, view: &UiView, layout: &Layout) {
+        if self.modern_remaining() {
+            return self.render_messages_modern(view, layout);
+        }
         let width = self.log_width();
         let rows = layout.rows;
         let page = self.log_page_rows();
@@ -8730,6 +9002,59 @@ impl Ui {
                     g.text(width - 3, y, " >", COL_DIM, COL_BG);
                 }
             }
+        }
+    }
+
+    /// MessageLog Modern mirror (slice 6): search box
+    /// over the same filtered, coalesced, timestamped
+    /// lines Classic shows; click Search to edit the
+    /// filter, [Clear] resets, scroll buttons + wheel +
+    /// keys scroll. Same predicate, same messages.
+    fn render_messages_modern(&mut self, view: &UiView, layout: &Layout) {
+        let width = self.log_width();
+        let rows = layout.rows;
+        let lines = self.log_display_lines(view);
+        let total = lines.len();
+        let page = rows.saturating_sub(6).max(1);
+        let max_up = total.saturating_sub(page);
+        let up = self.scroll_up.min(max_up);
+        let end = total - up;
+        let start = end.saturating_sub(page);
+        let shown = self.log_filter_edit.clone().unwrap_or_else(|| self.log_filter.clone());
+        let matches = self.log_match_count(view);
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if width >= 2 && rows >= 2 {
+            g.border(0, 0, width, rows, COL_DIM, COL_BG);
+        }
+        g.text_bold(2, 1, "Message log (Modern)", COL_ACCENT, COL_BG);
+        g.text(
+            2,
+            2,
+            &format!("Search: {shown}   ({matches} matches)   [Clear]"),
+            COL_FG,
+            COL_BG,
+        );
+        if total == 0 {
+            g.text(2, 4, "(no messages yet)", COL_DIM, COL_BG);
+        }
+        for (i, line) in lines[start..end].iter().enumerate() {
+            let y = 4 + i;
+            if y + 2 >= rows {
+                break;
+            }
+            if let Some(time) = &line.time {
+                let tx = 12usize.saturating_sub(time.chars().count());
+                g.text(tx, y, time, COL_LIGHT_BLUE, COL_BG);
+            }
+            if line.bracket != ' ' {
+                g.put(11, y, line.bracket, COL_DIM, COL_BG);
+            }
+            draw_cells(g, 13, y, &line.cells, COL_BG);
+        }
+        if rows >= 2 {
+            g.text(2, rows - 2, "[Scroll up] [Scroll down]", COL_DIM, COL_BG);
+            g.text(2, rows - 1, "Esc: close", COL_DIM, COL_BG);
         }
     }
 
@@ -9545,6 +9870,10 @@ impl Ui {
     /// is conveyed by the cursor on the map (the frame
     /// carries it as the look cursor for the engine).
     fn render_look(&mut self, view: &UiView, layout: &Layout) {
+        let modern = self.modern_remaining();
+        let state = self.state;
+        let target_throw = self.target_throw;
+        let look_fast_scroll = self.look_fast_scroll;
         let g = &mut self.grid;
         g.clear(COL_CLEAR);
         let sb = layout.sidebar_col;
@@ -9562,10 +9891,13 @@ impl Ui {
         // with its own title (the same panel machinery;
         // CDDA's targeting overlay names the action the
         // same way).
-        let title = match self.state {
-            UiState::Targeting if self.target_throw.is_some() => "< Throw >",
-            UiState::Targeting => "< Fire >",
-            _ => "< Look around >",
+        let title = match (state, modern) {
+            (UiState::Targeting, true) if target_throw.is_some() => "< Throw (Modern) >",
+            (UiState::Targeting, true) => "< Fire (Modern) >",
+            (UiState::Targeting, false) if target_throw.is_some() => "< Throw >",
+            (UiState::Targeting, false) => "< Fire >",
+            (_, true) => "< Look around (Modern) >",
+            (_, false) => "< Look around >",
         };
         let tx = sb + w.saturating_sub(title.len()) / 2;
         g.text(tx, 0, title, COL_GREEN, COL_BG);
@@ -9575,8 +9907,42 @@ impl Ui {
         // reserved for the hints, as in CDDA (last_line =
         // getmaxy-4), so content stops above them.
         let inner_w = w.saturating_sub(3).max(1);
-        let last_content_row = layout.rows.saturating_sub(4);
+        let last_content_row = layout.rows.saturating_sub(if modern { 6 } else { 4 });
         let mut row = 1usize;
+        // Slice 6 Modern targeting: the real weapon/ammo/
+        // mode/distance facts above the tile lines.
+        if modern && state == UiState::Targeting {
+            if let Some(t) = &view.target {
+                let mut info: Vec<String> = Vec::new();
+                if let Some(item) = &t.throw_item {
+                    info.push(format!("Throwing: {item}"));
+                }
+                if let Some(gun) = &t.gun_name {
+                    info.push(format!("Weapon: {gun}"));
+                    for (name, n, sel) in &t.ammo {
+                        info.push(format!(
+                            "Ammo: {name} x{n}{}",
+                            if *sel { " (selected)" } else { "" }
+                        ));
+                    }
+                    info.push(format!("Mode: {}", t.mode));
+                }
+                info.push(format!(
+                    "Distance: {}.{} / {} tiles{}",
+                    t.distance_tenths / 10,
+                    (t.distance_tenths % 10).abs(),
+                    t.max_range,
+                    if t.in_range { "" } else { " (out of range)" }
+                ));
+                for line in info {
+                    if row > last_content_row { break; }
+                    let fg = if line.contains("out of range") { COL_LIGHT_RED } else { COL_ACCENT };
+                    g.text(sb + 2, row, &line, fg, COL_BG);
+                    row += 1;
+                }
+                row += 1;
+            }
+        }
         'lines: for line in &view.look_lines {
             let fg = match line.kind {
                 LookLineKind::Area => COL_YELLOW,
@@ -9621,8 +9987,43 @@ impl Ui {
         // context's key letters + action names). The
         // fast-scroll line brightens while the toggle is on
         // (c_light_green vs c_green upstream).
-        if layout.rows >= 4 {
-            if self.state == UiState::Targeting {
+        if layout.rows >= 4 && modern {
+            // Mouse-first buttons (clickable in the grid
+            // mirror; the Blitz document is primary).
+            if state == UiState::Targeting {
+                g.text(sb + 2, layout.rows - 3, "[Confirm target]", COL_LIGHT_GREEN, COL_BG);
+                if target_throw.is_none() {
+                    let mode = view.target.as_ref().map(|t| t.mode.as_str()).unwrap_or("Single");
+                    g.text(
+                        sb + 2,
+                        layout.rows - 2,
+                        &format!("[Switch ammo] [Mode: {mode}]"),
+                        COL_GREEN,
+                        COL_BG,
+                    );
+                } else {
+                    g.text(sb + 2, layout.rows - 2, "[Cancel]", COL_GREEN, COL_BG);
+                }
+            } else {
+                g.text(
+                    sb + 2,
+                    layout.rows - 3,
+                    "[Extended description]",
+                    COL_LIGHT_GREEN,
+                    COL_BG,
+                );
+                g.text(sb + 2, layout.rows - 4, "[Blind throw]", COL_LIGHT_GREEN, COL_BG);
+                let fs = if look_fast_scroll { "on" } else { "off" };
+                g.text(
+                    sb + 2,
+                    layout.rows - 2,
+                    &format!("[Fast scroll: {fs}] [Close]"),
+                    COL_GREEN,
+                    COL_BG,
+                );
+            }
+        } else if layout.rows >= 4 {
+            if state == UiState::Targeting {
                 // Lane M2: the targeting hints are its
                 // confirm/cancel keys.
                 g.text(
@@ -9641,7 +10042,7 @@ impl Ui {
                     COL_LIGHT_GREEN,
                     COL_BG,
                 );
-                let fs_col = if self.look_fast_scroll {
+                let fs_col = if look_fast_scroll {
                     COL_LIGHT_GREEN
                 } else {
                     COL_GREEN
@@ -9659,15 +10060,35 @@ impl Ui {
     /// is opaque (COL_BG everywhere): the window covers
     /// the whole terminal upstream, so no terrain rect.
     fn render_extended_desc(&mut self, view: &UiView, layout: &Layout) {
-        // Text first (the display lines borrow &self; the
-        // grid borrows &mut self).
         let lines = self.desc_display_lines(view);
-        let page = self.desc_page_rows();
         let scroll = self.desc_scroll;
         let active = self.desc_tab;
+        let modern = self.modern_remaining();
         let g = &mut self.grid;
         g.clear(COL_CLEAR);
         g.fill_bg(0, 0, layout.cols, layout.rows, COL_BG);
+        if modern {
+            // Slice 6: title + plain clickable tab names
+            // (no key letters), text below.
+            g.text_bold(2, 0, "Extended description (Modern)", COL_ACCENT, COL_BG);
+            for (tab, start, _end) in desc_tab_spans_modern() {
+                let (fg, bg) = if tab == active {
+                    (COL_BG, COL_ACCENT)
+                } else {
+                    (COL_FG, COL_BG)
+                };
+                g.text(start, 1, tab.name(), fg, bg);
+            }
+            let page = layout.rows.saturating_sub(3).max(1);
+            for (i, line) in lines.iter().skip(scroll).take(page).enumerate() {
+                g.text(2, 2 + i, line, COL_LIGHT_GRAY, COL_BG);
+            }
+            if layout.rows >= 1 {
+                g.text(2, layout.rows - 1, "Esc: back to look", COL_DIM, COL_BG);
+            }
+            return;
+        }
+        let page = layout.rows.saturating_sub(1).max(1);
         // Tab bar.
         for (tab, start, _end) in desc_tab_spans() {
             let (fg, bg) = if tab == active {
@@ -9688,7 +10109,7 @@ impl Ui {
     /// the sim's one scene as its one world, in CDDA's
     /// "Name (savecount)" shape; the World tab leads with
     /// "Create World", as upstream's does.
-    fn menu_sub_items(&self, view: &UiView) -> Vec<String> {
+    pub fn menu_sub_items(&self, view: &UiView) -> Vec<String> {
         match self.cursor {
             TAB_NEW_GAME => NEW_GAME_ITEMS.iter().map(|s| s.to_string()).collect(),
             TAB_LOAD => vec![format!("{} (1)", view.scene_name)],
@@ -9813,6 +10234,33 @@ impl Ui {
     /// activate an entry (display-only, map M2).
     fn apply_menu_click(&mut self, x: i32, y: i32, view: &UiView) -> bool {
         let layout = self.layout();
+        if self.modern_remaining() {
+            let cx = (x.max(0) as usize) / (layout.cell_w as usize).max(1);
+            let cy = (y.max(0) as usize) / (layout.cell_h as usize).max(1);
+            if cy == 5 {
+                for (i, &(tx, tw)) in Self::modern_menu_tab_spans(&layout).iter().enumerate() {
+                    if cx >= tx && cx < tx + tw {
+                        return self.menu_goto_tab(i);
+                    }
+                }
+                return false;
+            }
+            let items = self.menu_sub_items(view);
+            if cy >= 7 && cy < 7 + items.len() {
+                let idx = cy - 7;
+                let changed = idx != self.sub_cursor;
+                self.sub_cursor = idx;
+                // Mouse-first: clicking Settings > Options
+                // opens it (Enter's path); other entries
+                // stay display-only, as Classic.
+                if self.cursor == TAB_SETTINGS && idx == 0 {
+                    self.open(UiState::Options, None);
+                    return true;
+                }
+                return changed;
+            }
+            return false;
+        }
         let geom = menu_geom(&layout);
         let cx = (x.max(0) as usize) / (layout.cell_w as usize).max(1);
         let cy = (y.max(0) as usize) / (layout.cell_h as usize).max(1);
@@ -9990,6 +10438,92 @@ impl Ui {
         moved || self.options_activate()
     }
 
+    /// Modern main-menu tab spans (grid mirror): labels
+    /// spread across the width from col 2, no hotkey
+    /// highlighting (mouse-first).
+    fn modern_menu_tab_spans(layout: &Layout) -> Vec<(usize, usize)> {
+        let total: usize = MENU_TABS.iter().map(|(l, _)| l.chars().count() + 2).sum();
+        let gap = layout.cols.saturating_sub(total) / (MENU_TABS.len() + 1);
+        let mut col = gap.max(1);
+        let mut spans = Vec::new();
+        for (label, _) in MENU_TABS {
+            let w = label.chars().count() + 2;
+            spans.push((col, w));
+            col += w + gap;
+        }
+        spans
+    }
+
+    /// MainMenu Modern mirror (slice 6): same tabs, same
+    /// sub-items, same text panes, same display-only
+    /// entries — Settings > Options still reaches the
+    /// Options screen (click or Enter). Classic untouched.
+    fn render_menu_modern(&mut self, view: &UiView, layout: &Layout) {
+        let items = self.menu_sub_items(view);
+        let spans = Self::modern_menu_tab_spans(layout);
+        let cursor = self.cursor;
+        let sub = self.sub_cursor;
+        let scroll = self.menu_scroll;
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        let title = "Cataclysm: Dark Days Ahead (Modern)";
+        let tx = layout.cols.saturating_sub(title.len()) / 2;
+        g.text_bold(tx, 2, title, COL_LIGHT_CYAN, COL_BG);
+        let vx = layout.cols.saturating_sub(MENU_VERSION.len()) / 2;
+        g.text(vx, 3, MENU_VERSION, COL_LIGHT_BLUE, COL_BG);
+        for (i, ((label, _), &(x, w))) in MENU_TABS.iter().zip(spans.iter()).enumerate() {
+            let selected = i == cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(x, 5, w, 1, COL_HILITE_BG);
+            }
+            let fg = if selected { COL_ACCENT } else { COL_FG };
+            g.text(x + 1, 5, label, fg, bg);
+        }
+        match cursor {
+            TAB_MOTD | TAB_CREDITS => {
+                let text = if cursor == TAB_MOTD { view.motd.as_deref() } else { view.credits.as_deref() };
+                let base = if cursor == TAB_MOTD { COL_LIGHT_RED } else { COL_LIGHT_GRAY };
+                match text {
+                    None => { g.text(4, 7, "(not imported in this defs build)", COL_DIM, COL_BG); }
+                    Some(text) => {
+                        let w = layout.cols.saturating_sub(8).clamp(20, 100);
+                        let folded = fold_cells(&tagged_cells(text, base), w);
+                        let page = layout.rows.saturating_sub(10).max(1);
+                        for (i, line) in folded.iter().skip(scroll).take(page).enumerate() {
+                            draw_cells(g, 4, 7 + i, line, COL_BG);
+                        }
+                    }
+                }
+            }
+            _ => {
+                let x = (layout.cols / 2).saturating_sub(16).min(layout.cols.saturating_sub(20));
+                for (i, item) in items.iter().enumerate() {
+                    let y = 7 + i;
+                    if y + 2 >= layout.rows { break; }
+                    let selected = i == sub;
+                    let bg = if selected { COL_HILITE_BG } else { COL_BG };
+                    if selected {
+                        g.fill_bg(x, y, 36.min(layout.cols.saturating_sub(x)), 1, COL_HILITE_BG);
+                    }
+                    let fg = if selected { COL_ACCENT } else { COL_FG };
+                    g.text(x + 2, y, item, fg, bg);
+                }
+                if cursor == TAB_NEW_GAME {
+                    let hint = NEW_GAME_HINTS[sub.min(NEW_GAME_HINTS.len() - 1)];
+                    g.text(4, layout.rows.saturating_sub(3), hint, COL_YELLOW, COL_BG);
+                }
+            }
+        }
+        if let Some(tip) = &view.tip {
+            let line = format!("Tip of the day: {tip}");
+            let tx = layout.cols.saturating_sub(line.chars().count()) / 2;
+            if layout.rows >= 2 {
+                g.text(tx, layout.rows - 2, &line, COL_LIGHT_CYAN, COL_BG);
+            }
+        }
+    }
+
     /// The main menu (Lane P6): CDDA 0.I-1's opening screen
     /// (main_menu.cpp print_menu) at the sim's grid size —
     /// the ASCII title art from the defs meta (data-driven:
@@ -10000,6 +10534,9 @@ impl Ui {
     /// hint), and the tip of the day. Entries remain
     /// display-only (map M2/M6, by design).
     fn render_menu(&mut self, view: &UiView, layout: &Layout) {
+        if self.modern_remaining() {
+            return self.render_menu_modern(view, layout);
+        }
         let geom = menu_geom(layout);
         {
             let g = &mut self.grid;

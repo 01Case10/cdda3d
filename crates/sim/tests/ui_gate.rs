@@ -845,6 +845,7 @@ fn t2_torn_frame_race() {
                 verb_rows: Vec::new(),
                 action_entries: Vec::new(),
                 wait_entries: Vec::new(),
+                target: None,
                 item_categories: Vec::new(),
                 // Lane P2 sidebar fields: inert values — this
                 // fixture drives the Inventory state, which
