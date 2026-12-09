@@ -1157,6 +1157,41 @@ fn prop_model_data(model: &voxelizer::PropModel) -> materials::PropModelData {
     }
 }
 
+/// Absolute tile for one composed model, and whether it
+/// is an exact mount (covered). A composed tile with no
+/// mount is either a height overflow (bus roof / military
+/// rotor past the 3.0 m z-level, keyed one level up) or
+/// a horizontal overhang (rotor blades past the
+/// fuselage, a wheel-disc tip past the front tile —
+/// Joey 2026-12-08 heli rotor assets, docs
+/// vehicle-stage-g.md §16): place it by the vehicle
+/// transform — a reference mount's absolute tile plus
+/// the tile delta rotated by the same quarter turns the
+/// model itself gets (one turn maps (a, b) to (-b, a),
+/// vehicle_quarter_turns' mapping; diagonal facings take
+/// the same least-wrong turn). Dropping such models
+/// truncated the rotor blades to the footprint.
+fn composed_tile_abs(
+    mount_abs: &std::collections::HashMap<[i32; 3], [i32; 3]>,
+    turns: u8,
+    tile: (i32, i32, i32),
+) -> Option<([i32; 3], bool)> {
+    let (lx, ly, lz) = tile;
+    if let Some(abs) = mount_abs.get(&[lx, ly, lz]) {
+        return Some((*abs, true));
+    }
+    // Deterministic reference: the smallest mount key.
+    let (ref_mount, ref_abs) = mount_abs.iter().min_by_key(|(m, _)| **m)?;
+    let (mut dx, mut dy) = (lx - ref_mount[0], ly - ref_mount[1]);
+    for _ in 0..turns {
+        (dx, dy) = (-dy, dx);
+    }
+    Some((
+        [ref_abs[0] + dx, ref_abs[1] + dy, ref_abs[2] + (lz - ref_mount[2])],
+        false,
+    ))
+}
+
 /// Stage-G (docs/vehicle-stage-g.md §5 S3): compose a
 /// vehicle scene's fine models into a prop scene, plus the
 /// absolute tiles they cover (whose coarse stamps the
@@ -1231,18 +1266,12 @@ pub fn vehicle_fine_scene(
         }
         let turns = vehicle_quarter_turns(model);
         for ((lx, ly, lz), pmodel) in composed {
-            // A composed tile with no mount at its level
-            // is a height overflow (bus roof past the
-            // 3.0 m z-level): place it one level above
-            // its mount tile. Only exact mounts count as
-            // covered — the overflow must not suppress a
-            // coarse stamp on the level above.
-            let (abs, exact) = match mount_abs.get(&[lx, ly, lz]) {
-                Some(abs) => (*abs, true),
-                None => match mount_abs.get(&[lx, ly, lz - 1]) {
-                    Some(abs) => ([abs[0], abs[1], abs[2] + 1], false),
-                    None => continue,
-                },
+            // Only exact mounts count as covered — an
+            // overhang/overflow model must not suppress
+            // a coarse stamp on a tile the vehicle does
+            // not occupy.
+            let Some((abs, exact)) = composed_tile_abs(&mount_abs, turns, (lx, ly, lz)) else {
+                continue;
             };
             let level = abs[2] - world::HOUSE_MIN_GAME_Z;
             if level < 0 {
