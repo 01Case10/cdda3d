@@ -435,10 +435,11 @@ fn headless_main(args: &[String]) -> ExitCode {
             && m != "crafting-req-skill"
             && m != "character"
             && m != "pickup"
+            && m != "transfer"
             && m != "palette"
         {
             eprintln!(
-                "headless-capture: --blitz-menu must be options, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, pickup or palette (got '{m}')"
+                "headless-capture: --blitz-menu must be options, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, pickup, transfer or palette (got '{m}')"
             );
             return ExitCode::from(2);
         }

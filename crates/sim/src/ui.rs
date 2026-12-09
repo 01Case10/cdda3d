@@ -1854,6 +1854,16 @@ pub struct UiItemRow {
     /// pane. Empty when the def carries none — never
     /// invented text.
     pub description: String,
+    /// Transfer screen (FO4 rework): this carried stack is
+    /// worn / wielded (world-filled on carried rows only;
+    /// ground rows are always false). The left panel marks
+    /// worn rows, FO4-style.
+    pub worn: bool,
+    pub wielded: bool,
+    /// The def's price in cents (P1 item summary), when it
+    /// carries one — the transfer detail's Value line.
+    /// None = no price in defs, shown as absent, never 0.
+    pub price_cents: Option<i64>,
 }
 
 /// An item verb (Lane M2): the actions the item-action
@@ -2542,6 +2552,88 @@ pub const INVENTORY_TABS: [&str; 7] = [
 /// set (spare parts, containers, other, ...) show under
 /// All only — the tabs are a filter, never a hiding place
 /// for a capability: All always carries everything.
+/// Transfer screen sides (FO4 rework, Joey 2026-12-08:
+/// "Copy the interaction from fallout 4"). Modern Pickup /
+/// Drop / DropAdjacent are one two-panel transfer screen:
+/// left = MY INVENTORY, right = GROUND (the tile; for
+/// DropAdjacent the chosen adjacent tile). Clicking /
+/// Enter on a row moves it to the other side immediately
+/// — no marks, no confirm step. Classic keeps CDDA's
+/// mark-and-confirm selector untouched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferSide {
+    Inventory,
+    Ground,
+}
+impl TransferSide {
+    pub fn index(self) -> usize {
+        match self {
+            TransferSide::Inventory => 0,
+            TransferSide::Ground => 1,
+        }
+    }
+    pub fn other(self) -> TransferSide {
+        match self {
+            TransferSide::Inventory => TransferSide::Ground,
+            TransferSide::Ground => TransferSide::Inventory,
+        }
+    }
+}
+
+/// Transfer list sort (FO4's Z) SORT): alphabetical by
+/// default (FO4's flat list), then heaviest stack, then
+/// bulkiest stack. Category cycling (the ◀ ▶ at the panel
+/// title) filters; sort orders within the filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferSort {
+    Alpha,
+    Weight,
+    Volume,
+}
+impl TransferSort {
+    pub fn name(self) -> &'static str {
+        match self {
+            TransferSort::Alpha => "Name",
+            TransferSort::Weight => "Weight",
+            TransferSort::Volume => "Volume",
+        }
+    }
+    pub fn next(self) -> TransferSort {
+        match self {
+            TransferSort::Alpha => TransferSort::Weight,
+            TransferSort::Weight => TransferSort::Volume,
+            TransferSort::Volume => TransferSort::Alpha,
+        }
+    }
+}
+
+/// The FO4 quantity prompt: transferring a stack of more
+/// than one opens it (whole stack default, [-]/[+] adjust,
+/// Enter/click Transfer executes, Esc cancels). `source`
+/// is the stack's index in its side's source list, captured
+/// at open; nothing mutates while the prompt is up, so it
+/// cannot go stale.
+#[derive(Debug, Clone)]
+pub struct TransferPrompt {
+    pub side: TransferSide,
+    pub source: usize,
+    pub qty: usize,
+    pub count: usize,
+    pub name: String,
+}
+
+/// What a grid-mirror click asked the world to execute
+/// (clicks are Ui-side; execution is rules). Consumed by
+/// the world's mouse path right after `apply_click`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferClick {
+    /// Transfer the focused row (or confirm the prompt) —
+    /// the Enter path.
+    Enter,
+    /// TAKE ALL — the `r` path.
+    TakeAll,
+}
+
 pub fn inventory_tab_for_category(category: &str) -> usize {
     match category {
         "guns" | "weapons" | "WEAPON_HELD" | "magazines" => 1,
@@ -2787,6 +2879,21 @@ pub struct Ui {
     /// DropAdjacent / VerbSelect — session state like the
     /// inventory's, search overrides it the same way.
     sel_collapsed: std::collections::HashSet<String>,
+    /// Transfer screen (FO4 rework): focused panel, each
+    /// panel's cursor (ordinal in its flat filtered list),
+    /// each panel's category filter (index into
+    /// INVENTORY_TABS), the sort mode, the open quantity
+    /// prompt, the DropAdjacent destination tile (None =
+    /// the player's own tile), and a pending grid-click
+    /// execution request. Modern view state only; Classic
+    /// never reads any of it. Reset on `open`.
+    transfer_focus: TransferSide,
+    transfer_cursor: [usize; 2],
+    transfer_cat: [usize; 2],
+    transfer_sort: TransferSort,
+    transfer_prompt: Option<TransferPrompt>,
+    transfer_target: Option<[i32; 3]>,
+    transfer_click: Option<TransferClick>,
     /// Command palette (slice 5): the search query (typed
     /// live — palette letters type, arrows move), its
     /// cursor, and the state Esc returns to.
@@ -2875,6 +2982,13 @@ impl Ui {
             char_collapsed: std::collections::HashSet::new(),
             sel_qty: std::collections::HashMap::new(),
             sel_collapsed: std::collections::HashSet::new(),
+            transfer_focus: TransferSide::Ground,
+            transfer_cursor: [0, 0],
+            transfer_cat: [0, 0],
+            transfer_sort: TransferSort::Alpha,
+            transfer_prompt: None,
+            transfer_target: None,
+            transfer_click: None,
             palette_query: String::new(),
             palette_cursor: 0,
             palette_prev: UiState::Gameplay,
@@ -2927,6 +3041,294 @@ impl Ui {
     /// Crafting / Character only). Marked decision.
     pub fn modern_selectors(&self) -> bool {
         self.menu_style == MenuStyle::Modern
+    }
+
+    /// Whether the current state is the Modern transfer
+    /// screen (Pickup / Drop / DropAdjacent in Modern
+    /// style). VerbSelect/ItemAction are not transfer —
+    /// they keep the slice-5 shape.
+    pub fn is_transfer(&self) -> bool {
+        self.state.is_selector() && self.modern_selectors()
+    }
+
+    /// Open DropAdjacent as a transfer screen on the chosen
+    /// adjacent tile (Modern `D`: destination first, then
+    /// transfer — the FO4 screen with the tile kept).
+    pub fn open_transfer_adjacent(
+        &mut self,
+        target: [i32; 3],
+        player_pos: Option<[i32; 3]>,
+    ) {
+        self.open(UiState::DropAdjacent, player_pos);
+        self.transfer_target = Some(target);
+        self.transfer_focus = TransferSide::Inventory;
+    }
+
+    pub fn transfer_focus(&self) -> TransferSide {
+        self.transfer_focus
+    }
+    pub fn transfer_cursor(&self, side: TransferSide) -> usize {
+        self.transfer_cursor[side.index()]
+    }
+    pub fn transfer_category(&self, side: TransferSide) -> usize {
+        self.transfer_cat[side.index()]
+    }
+    pub fn transfer_sort(&self) -> TransferSort {
+        self.transfer_sort
+    }
+    pub fn transfer_prompt(&self) -> Option<&TransferPrompt> {
+        self.transfer_prompt.as_ref()
+    }
+    pub fn transfer_target(&self) -> Option<[i32; 3]> {
+        self.transfer_target
+    }
+    /// Take a pending grid-click execution request.
+    pub fn take_transfer_click(&mut self) -> Option<TransferClick> {
+        self.transfer_click.take()
+    }
+
+    /// One panel's source rows.
+    pub fn transfer_source<'a>(&self, view: &'a UiView, side: TransferSide) -> &'a [UiItemRow] {
+        match side {
+            TransferSide::Inventory => &view.carried_rows,
+            TransferSide::Ground => &view.ground_rows,
+        }
+    }
+
+    /// One panel's flat display list as SOURCE indices:
+    /// category-filtered (the panel's ◀ ▶ cycle), then
+    /// sorted (alphabetical default — FO4's flat list; no
+    /// grouping, no collapsible sections on transfer).
+    pub fn transfer_rows(&self, view: &UiView, side: TransferSide) -> Vec<usize> {
+        let src = self.transfer_source(view, side);
+        let cat = self.transfer_cat[side.index()];
+        let mut idx: Vec<usize> = (0..src.len())
+            .filter(|&i| {
+                cat == 0 || inventory_tab_for_category(&src[i].category) == cat
+            })
+            .collect();
+        match self.transfer_sort {
+            TransferSort::Alpha => {
+                idx.sort_by(|&a, &b| {
+                    src[a]
+                        .name
+                        .to_lowercase()
+                        .cmp(&src[b].name.to_lowercase())
+                        .then(a.cmp(&b))
+                });
+            }
+            TransferSort::Weight => {
+                idx.sort_by(|&a, &b| {
+                    (src[b].weight_g * src[b].count as u64)
+                        .cmp(&(src[a].weight_g * src[a].count as u64))
+                        .then(src[a].name.to_lowercase().cmp(&src[b].name.to_lowercase()))
+                });
+            }
+            TransferSort::Volume => {
+                idx.sort_by(|&a, &b| {
+                    (src[b].volume_ml * src[b].count as u64)
+                        .cmp(&(src[a].volume_ml * src[a].count as u64))
+                        .then(src[a].name.to_lowercase().cmp(&src[b].name.to_lowercase()))
+                });
+            }
+        }
+        idx
+    }
+
+    /// The focused panel's selected stack: (side, source
+    /// index, row). The detail pane and the Enter transfer
+    /// both read this.
+    pub fn transfer_selected(&self, view: &UiView) -> Option<(TransferSide, usize, UiItemRow)> {
+        let side = self.transfer_focus;
+        let rows = self.transfer_rows(view, side);
+        let src = *rows.get(self.transfer_cursor[side.index()])?;
+        let row = self.transfer_source(view, side).get(src)?.clone();
+        Some((side, src, row))
+    }
+
+    /// Focus a panel and put its cursor on `ordinal`
+    /// (clamped to the panel's list). Mouse-first entry:
+    /// the Blitz row click sets this, then Enter transfers.
+    pub fn set_transfer_cursor(&mut self, view: &UiView, side: TransferSide, ordinal: usize) {
+        let len = self.transfer_rows(view, side).len();
+        self.transfer_focus = side;
+        self.transfer_cursor[side.index()] = if len == 0 {
+            0
+        } else {
+            ordinal.min(len - 1)
+        };
+    }
+
+    /// Cycle one panel's category filter (the ◀ ▶ at its
+    /// title; FO4 cycles the focused panel's category).
+    /// Cursor resets to the new list's first row.
+    pub fn cycle_transfer_category(
+        &mut self,
+        view: &UiView,
+        side: TransferSide,
+        delta: i32,
+    ) -> bool {
+        let n = INVENTORY_TABS.len() as i32;
+        let cur = self.transfer_cat[side.index()] as i32;
+        self.transfer_cat[side.index()] = (cur + delta).rem_euclid(n) as usize;
+        self.transfer_cursor[side.index()] = 0;
+        let _ = view;
+        true
+    }
+
+    /// Cycle the sort mode (FO4's Z), keeping the focused
+    /// selection on the same stack where it survives.
+    pub fn cycle_transfer_sort(&mut self, view: &UiView) -> bool {
+        let selected = self.transfer_selected(view).map(|(side, src, _)| (side, src));
+        self.transfer_sort = self.transfer_sort.next();
+        if let Some((side, src)) = selected {
+            let rows = self.transfer_rows(view, side);
+            if let Some(ordinal) = rows.iter().position(|&i| i == src) {
+                self.transfer_cursor[side.index()] = ordinal;
+            }
+        }
+        true
+    }
+
+    fn move_transfer_cursor(&mut self, view: &UiView, delta: i32) -> bool {
+        let side = self.transfer_focus;
+        let len = self.transfer_rows(view, side).len();
+        if len == 0 {
+            return false;
+        }
+        let cur = self.transfer_cursor[side.index()] as i32;
+        let next = (cur + delta).clamp(0, len as i32 - 1) as usize;
+        if next == self.transfer_cursor[side.index()] {
+            return false;
+        }
+        self.transfer_cursor[side.index()] = next;
+        true
+    }
+
+    /// Clamp both cursors after a transfer mutated the
+    /// lists (stacks moved/merged/emptied under them).
+    pub fn clamp_transfer_cursors(&mut self, view: &UiView) {
+        for side in [TransferSide::Inventory, TransferSide::Ground] {
+            let len = self.transfer_rows(view, side).len();
+            let cur = &mut self.transfer_cursor[side.index()];
+            *cur = if len == 0 { 0 } else { (*cur).min(len - 1) };
+        }
+    }
+
+    /// Open the quantity prompt for the selected stack
+    /// (whole-stack default). The world calls this on
+    /// Enter/click when the stack count is above one.
+    pub fn open_transfer_prompt(&mut self, view: &UiView) -> bool {
+        let Some((side, source, row)) = self.transfer_selected(view) else {
+            return false;
+        };
+        self.transfer_prompt = Some(TransferPrompt {
+            side,
+            source,
+            qty: row.count.max(1) as usize,
+            count: row.count.max(1) as usize,
+            name: row.name.clone(),
+        });
+        true
+    }
+
+    pub fn close_transfer_prompt(&mut self) {
+        self.transfer_prompt = None;
+    }
+
+    /// Transfer-screen keys (FO4): Left/Right (h/l) switch
+    /// panels, j/k/arrows move, Q/E cycle the focused
+    /// panel's category, Z cycles sort, Esc/Tab exit,
+    /// Enter transfers and R take-alls — both EXECUTE, so
+    /// the world intercepts them before this handler (they
+    /// are no-ops here, the selector-Enter shape). While
+    /// the quantity prompt is open: +/- adjust, Esc
+    /// cancels the prompt, Enter confirms (world). No
+    /// search, no marks, no invlets on transfer.
+    fn apply_transfer_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        if self.transfer_prompt.is_some() {
+            match key_code {
+                k if k == KEY_ESCAPE => {
+                    self.transfer_prompt = None;
+                    return true;
+                }
+                k if k == KEY_ENTER => return false,
+                k if k == KEY_LEFT => return self.adjust_transfer_prompt(-1),
+                k if k == KEY_RIGHT => return self.adjust_transfer_prompt(1),
+                _ => {}
+            }
+            let Some(ch) = char::from_u32(key_code as u32) else {
+                return false;
+            };
+            return match ch {
+                '+' | '=' => self.adjust_transfer_prompt(1),
+                '-' => self.adjust_transfer_prompt(-1),
+                'q' => {
+                    self.transfer_prompt = None;
+                    true
+                }
+                _ => false,
+            };
+        }
+        match key_code {
+            k if k == KEY_ESCAPE || k == KEY_TAB => {
+                self.state = UiState::Gameplay;
+                self.transfer_target = None;
+                return true;
+            }
+            k if k == KEY_ENTER => return false,
+            k if k == KEY_UP => return self.move_transfer_cursor(view, -1),
+            k if k == KEY_DOWN => return self.move_transfer_cursor(view, 1),
+            k if k == KEY_PAGE_UP => return self.move_transfer_cursor(view, -10),
+            k if k == KEY_PAGE_DOWN => return self.move_transfer_cursor(view, 10),
+            k if k == KEY_LEFT => {
+                return self.set_transfer_focus(TransferSide::Inventory)
+            }
+            k if k == KEY_RIGHT => {
+                return self.set_transfer_focus(TransferSide::Ground)
+            }
+            _ => {}
+        }
+        let Some(ch) = char::from_u32(key_code as u32) else {
+            return false;
+        };
+        match ch {
+            'j' => self.move_transfer_cursor(view, 1),
+            'k' => self.move_transfer_cursor(view, -1),
+            'h' => self.set_transfer_focus(TransferSide::Inventory),
+            'l' => self.set_transfer_focus(TransferSide::Ground),
+            'q' => {
+                let side = self.transfer_focus;
+                self.cycle_transfer_category(view, side, -1)
+            }
+            'e' => {
+                let side = self.transfer_focus;
+                self.cycle_transfer_category(view, side, 1)
+            }
+            'z' | 'Z' => self.cycle_transfer_sort(view),
+            // 'r'/'R' TAKE ALL executes — world-intercepted.
+            _ => false,
+        }
+    }
+
+    fn set_transfer_focus(&mut self, side: TransferSide) -> bool {
+        if self.transfer_focus == side {
+            return false;
+        }
+        self.transfer_focus = side;
+        true
+    }
+
+    fn adjust_transfer_prompt(&mut self, delta: i32) -> bool {
+        let Some(prompt) = &mut self.transfer_prompt else {
+            return false;
+        };
+        let next = (prompt.qty as i32 + delta).clamp(1, prompt.count as i32) as usize;
+        if next == prompt.qty {
+            return false;
+        }
+        prompt.qty = next;
+        true
     }
 
     // ---- Command palette (slice 5) -------------------------
@@ -3555,6 +3957,20 @@ impl Ui {
         self.craft_edit = None;
         self.craft_cursor_restore = None;
         self.craft_requirements_open = false;
+        // Transfer screen resets per open; the focused
+        // panel is the side the verb came from (Pickup
+        // starts on the ground pile, Drop on your bag).
+        self.transfer_focus = if state == UiState::Pickup {
+            TransferSide::Ground
+        } else {
+            TransferSide::Inventory
+        };
+        self.transfer_cursor = [0, 0];
+        self.transfer_cat = [0, 0];
+        self.transfer_sort = TransferSort::Alpha;
+        self.transfer_prompt = None;
+        self.transfer_target = None;
+        self.transfer_click = None;
         if state == UiState::Character {
             self.char_tab = CharacterTab::Stats;
         }
@@ -4458,6 +4874,12 @@ impl Ui {
         if self.state == UiState::ExtendedDesc {
             return self.apply_desc_key(key_code, view);
         }
+        // The Modern transfer screen (FO4 rework) has its
+        // own key set — panels, category cycle, sort,
+        // quantity prompt. Enter/R execute (world).
+        if self.is_transfer() {
+            return self.apply_transfer_key(key_code, view);
+        }
         // The item-action menu likewise (Lane M2): cursor +
         // Esc back to Inventory; Enter and the entry hotkeys
         // execute, so the world intercepts them first.
@@ -5193,6 +5615,13 @@ impl Ui {
         if self.state == UiState::Character {
             return self.apply_character_click(x, y, view);
         }
+        // Transfer screen (FO4 rework): row clicks transfer
+        // (via the pending-request the world executes),
+        // category arrows cycle, footer TAKE ALL, prompt
+        // buttons adjust/confirm/cancel.
+        if self.is_transfer() {
+            return self.apply_transfer_click(x, y, view);
+        }
         // Command palette (slice 5): a click selects the
         // entry row (execution is Enter / the Blitz row
         // click, world-intercepted).
@@ -5368,6 +5797,11 @@ impl Ui {
         // LookAround's wheel belongs to the world cursor.
         if self.state == UiState::LookAround {
             return false;
+        }
+        // Transfer screen: the wheel moves the focused
+        // panel's cursor.
+        if self.is_transfer() {
+            return self.move_transfer_cursor(view, delta);
         }
         // Parity P3: the inventory family's cursor range is
         // its display model's item rows.
@@ -8227,6 +8661,311 @@ impl Ui {
         }
     }
 
+    /// Transfer window rect (grid cells): the Pickup
+    /// geometry for all three transfer states — full
+    /// width, rows 10..34 of 45.
+    fn transfer_win(&self, layout: &Layout) -> (usize, usize, usize, usize) {
+        (
+            layout.rows * 10 / 45,
+            0,
+            layout.rows * 34 / 45,
+            layout.cols - 1,
+        )
+    }
+
+    /// Panel column spans: (left_x, left_right, right_x,
+    /// right_right) — MY INVENTORY left, GROUND right.
+    fn transfer_panels(
+        &self,
+        win: (usize, usize, usize, usize),
+    ) -> (usize, usize, usize, usize) {
+        let (_t, l, _b, r) = win;
+        let mid = (l + r) / 2;
+        (l + 2, mid.saturating_sub(2), mid + 2, r.saturating_sub(2))
+    }
+
+    fn transfer_title(&self, side: TransferSide) -> String {
+        let name = match side {
+            TransferSide::Inventory => "MY INVENTORY",
+            TransferSide::Ground => "GROUND",
+        };
+        format!(
+            "< {name}: {} >",
+            INVENTORY_TABS[self.transfer_cat[side.index()]]
+        )
+    }
+
+    /// First visible ordinal of a panel's list (cursor
+    /// kept in the page; shared by renderer and click).
+    fn transfer_top(&self, side: TransferSide, page: usize) -> usize {
+        let cursor = self.transfer_cursor[side.index()];
+        if page == 0 || cursor < page {
+            0
+        } else {
+            cursor + 1 - page
+        }
+    }
+
+    /// FO4 transfer screen, grid mirror: two flat panels
+    /// over the world, category arrows at the titles,
+    /// selected-item detail along the bottom, FO4 footer.
+    /// The Blitz document is primary; this mirrors it so
+    /// the equivalence gate drives it headless.
+    fn render_transfer_modern(&mut self, view: &UiView, layout: &Layout) {
+        self.render_gameplay(view, layout);
+        let win = self.transfer_win(layout);
+        let (t, l, b, r) = win;
+        {
+            let g = &mut self.grid;
+            if r > l && b > t {
+                g.fill_bg(l, t, r - l + 1, b - t + 1, COL_BG);
+                g.border(l, t, r - l + 1, b - t + 1, COL_FG, COL_BG);
+            }
+        }
+        let (lx, lr, rx, rr) = self.transfer_panels(win);
+        let list_top = t + 3;
+        let list_bottom = b.saturating_sub(5);
+        let page = list_bottom.saturating_sub(list_top) + 1;
+        for side in [TransferSide::Inventory, TransferSide::Ground] {
+            let (px, pr) = match side {
+                TransferSide::Inventory => (lx, lr),
+                TransferSide::Ground => (rx, rr),
+            };
+            let focused = self.transfer_focus == side;
+            let title = self.transfer_title(side);
+            let rows = self.transfer_rows(view, side);
+            let src = self.transfer_source(view, side);
+            let top = self.transfer_top(side, page);
+            let cursor = self.transfer_cursor[side.index()];
+            let g = &mut self.grid;
+            let title_fg = if focused { COL_ACCENT } else { COL_DIM };
+            g.text_bold(px, t + 1, &title, title_fg, COL_BG);
+            if rows.is_empty() {
+                g.text(px + 2, list_top, "(empty)", COL_DIM, COL_BG);
+            }
+            for (i, &src_i) in rows.iter().enumerate().skip(top).take(page) {
+                let Some(row) = src.get(src_i) else { continue };
+                let y = list_top + (i - top);
+                let selected = i == cursor;
+                let bg = if selected && focused {
+                    COL_HILITE_BG
+                } else {
+                    COL_BG
+                };
+                if selected && focused && pr > px {
+                    g.fill_bg(px, y, pr - px + 1, 1, COL_HILITE_BG);
+                }
+                let marker = if selected { ">" } else { " " };
+                let mut line = format!("{marker} {}", row.name);
+                if row.count > 1 {
+                    line.push_str(&format!(" ({})", row.count));
+                }
+                if row.worn {
+                    line.push_str(" [worn]");
+                }
+                if row.wielded {
+                    line.push_str(" [wielded]");
+                }
+                let wv = format!("{:.2} kg", row.weight_g as f64 * row.count as f64 / 1000.0);
+                let name_w = pr
+                    .saturating_sub(px)
+                    .saturating_sub(wv.chars().count() + 1)
+                    .max(4);
+                let line: String = line.chars().take(name_w).collect();
+                let fg = if selected && focused { COL_ACCENT } else { COL_FG };
+                g.text(px, y, &line, fg, bg);
+                let x = pr.saturating_sub(wv.chars().count());
+                g.text(x, y, &wv, COL_DIM, bg);
+            }
+        }
+        // Capacity under the left panel (FO4's weight line),
+        // sort mode under the right.
+        {
+            let g = &mut self.grid;
+            g.text(
+                lx,
+                b - 4,
+                &format!(
+                    "Weight {:.1}/{:.1} lbs",
+                    lbs(view.carried_weight_g),
+                    lbs(view.weight_capacity_g)
+                ),
+                COL_DIM,
+                COL_BG,
+            );
+            g.text(
+                rx,
+                b - 4,
+                &format!("Sort: {}", self.transfer_sort.name()),
+                COL_DIM,
+                COL_BG,
+            );
+            for y in (t + 1)..b {
+                g.put((l + r) / 2, y, '│', COL_DIM, COL_BG);
+            }
+        }
+        // Selected-item detail along the bottom.
+        if let Some((_side, _src, row)) = self.transfer_selected(view) {
+            let g = &mut self.grid;
+            let mut name = row.name.clone();
+            if row.count > 1 {
+                name.push_str(&format!(" ({})", row.count));
+            }
+            let desc: String = row
+                .description
+                .chars()
+                .take(r.saturating_sub(l + name.chars().count() + 6))
+                .collect();
+            g.text_bold(l + 2, b - 3, &name, COL_ACCENT, COL_BG);
+            if !desc.is_empty() {
+                g.text(
+                    l + 4 + name.chars().count(),
+                    b - 3,
+                    &desc,
+                    COL_FG,
+                    COL_BG,
+                );
+            }
+            let mut stats = format!(
+                "Weight {:.2} kg   Volume {:.2} L",
+                row.weight_g as f64 / 1000.0,
+                litres(row.volume_ml)
+            );
+            if let Some(price) = row.price_cents {
+                stats.push_str(&format!(
+                    "   Value ${}.{:02}",
+                    price.abs() / 100,
+                    price.abs() % 100
+                ));
+            }
+            g.text(l + 2, b - 2, &stats, COL_DIM, COL_BG);
+        }
+        // FO4 footer on the border row.
+        {
+            let g = &mut self.grid;
+            g.text(
+                l + 2,
+                b,
+                "[Enter) TRANSFER   R) TAKE ALL   Z) SORT   Esc) EXIT]",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+        // Quantity prompt overlay, centred.
+        if let Some(prompt) = self.transfer_prompt.clone() {
+            let lines = [
+                format!("Transfer {}", prompt.name),
+                format!("Quantity: [ {} / {} ]", prompt.qty, prompt.count),
+                "[-] [+]   [Transfer]   [Cancel]".to_string(),
+            ];
+            let w = lines.iter().map(|s| s.chars().count()).max().unwrap_or(20) + 4;
+            let h = lines.len() + 2;
+            let x0 = (l + r).saturating_sub(w) / 2;
+            let y0 = (t + b).saturating_sub(h) / 2;
+            let g = &mut self.grid;
+            g.fill_bg(x0, y0, w, h, COL_BG);
+            g.border(x0, y0, w, h, COL_FG, COL_BG);
+            for (i, line) in lines.iter().enumerate() {
+                g.text(x0 + 2, y0 + 1 + i, line, COL_FG, COL_BG);
+            }
+        }
+    }
+
+    /// Transfer grid click: prompt buttons first (modal),
+    /// then category arrows, list rows (transfer via the
+    /// pending request), and the footer TAKE ALL.
+    fn apply_transfer_click(&mut self, x: i32, y: i32, view: &UiView) -> bool {
+        let layout = self.layout();
+        let win = self.transfer_win(&layout);
+        let (t, l, b, r) = win;
+        let col = (x.max(0) as usize) / layout.cell_w.max(1) as usize;
+        let row = (y.max(0) as usize) / layout.cell_h.max(1) as usize;
+        if col < l || col > r || row < t || row > b {
+            return false;
+        }
+        if let Some(prompt) = self.transfer_prompt.clone() {
+            let lines = [
+                format!("Transfer {}", prompt.name),
+                format!("Quantity: [ {} / {} ]", prompt.qty, prompt.count),
+                "[-] [+]   [Transfer]   [Cancel]".to_string(),
+            ];
+            let w = lines.iter().map(|s| s.chars().count()).max().unwrap_or(20) + 4;
+            let h = lines.len() + 2;
+            let x0 = (l + r).saturating_sub(w) / 2;
+            let y0 = (t + b).saturating_sub(h) / 2;
+            if row == y0 + 3 && col >= x0 + 2 {
+                let rel = col - (x0 + 2);
+                // "[-] [+]   [Transfer]   [Cancel]"
+                return match rel {
+                    0..=2 => self.adjust_transfer_prompt(-1),
+                    4..=6 => self.adjust_transfer_prompt(1),
+                    10..=19 => {
+                        self.transfer_click = Some(TransferClick::Enter);
+                        true
+                    }
+                    23..=30 => {
+                        self.transfer_prompt = None;
+                        true
+                    }
+                    _ => false,
+                };
+            }
+            return false;
+        }
+        let (lx, lr, rx, rr) = self.transfer_panels(win);
+        // Category arrows on the title row.
+        if row == t + 1 {
+            for side in [TransferSide::Inventory, TransferSide::Ground] {
+                let px = match side {
+                    TransferSide::Inventory => lx,
+                    TransferSide::Ground => rx,
+                };
+                let title_len = self.transfer_title(side).chars().count();
+                if col == px {
+                    self.transfer_focus = side;
+                    return self.cycle_transfer_category(view, side, -1);
+                }
+                if col == px + title_len - 1 {
+                    self.transfer_focus = side;
+                    return self.cycle_transfer_category(view, side, 1);
+                }
+            }
+            return false;
+        }
+        // Footer TAKE ALL.
+        if row == b {
+            let footer = "[Enter) TRANSFER   R) TAKE ALL   Z) SORT   Esc) EXIT]";
+            if let Some(at) = footer.find("TAKE ALL") {
+                let start = l + 2 + at - 3; // include "R) "
+                if col >= start && col < start + 11 {
+                    self.transfer_click = Some(TransferClick::TakeAll);
+                    return true;
+                }
+            }
+            return false;
+        }
+        let list_top = t + 3;
+        let list_bottom = b.saturating_sub(5);
+        if row < list_top || row > list_bottom {
+            return false;
+        }
+        let page = list_bottom - list_top + 1;
+        let side = if col <= lr {
+            TransferSide::Inventory
+        } else if col >= rx && col <= rr {
+            TransferSide::Ground
+        } else {
+            return false;
+        };
+        let ordinal = self.transfer_top(side, page) + (row - list_top);
+        if ordinal >= self.transfer_rows(view, side).len() {
+            return false;
+        }
+        self.set_transfer_cursor(view, side, ordinal);
+        self.transfer_click = Some(TransferClick::Enter);
+        true
+    }
+
     /// Modern selector grid fallback (slice 5, mockup 06):
     /// search + match count, [Mark all], quantity prompt,
     /// collapsible category sections, checkbox rows with
@@ -8236,6 +8975,11 @@ impl Ui {
     /// by Pickup / Drop / DropAdjacent / VerbSelect (verb
     /// selector: single-choice, no marks/quantity).
     fn render_selector_modern(&mut self, view: &UiView, layout: &Layout) {
+        // Pickup/Drop/DropAdjacent in Modern are the FO4
+        // transfer screen; VerbSelect keeps mockup 06.
+        if self.state.is_selector() {
+            return self.render_transfer_modern(view, layout);
+        }
         self.sel_ensure(view);
         let win = self.sel_base(view, layout);
         let (t, l, b, r) = win;

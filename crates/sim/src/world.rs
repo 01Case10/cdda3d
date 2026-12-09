@@ -1553,6 +1553,11 @@ impl World {
             description: def
                 .and_then(|d| d.description.clone())
                 .unwrap_or_default(),
+            // Filled by ui_view on carried rows (designations
+            // are world state, not def data).
+            worn: false,
+            wielded: false,
+            price_cents: info.and_then(|i| i.price_cents),
         }
     }
 
@@ -2091,10 +2096,14 @@ impl World {
         // The Pickup selector's rows: the FULL stack list of
         // the pile on the player's own tile (Parity P3,
         // D4=A — the pre-P3 view carried only the top stack).
-        let ground_stacks: Vec<(u32, u16)> = match self.player_pos() {
-            Some(p) => self.tile_stacks(p),
-            None => Vec::new(),
-        };
+        // Transfer screen: DropAdjacent's right panel is the
+        // chosen adjacent tile; every other ground read is
+        // the player's own tile (Classic never sets a target).
+        let ground_stacks: Vec<(u32, u16)> =
+            match self.ui.transfer_target().or_else(|| self.player_pos()) {
+                Some(p) => self.tile_stacks(p),
+                None => Vec::new(),
+            };
         let ground_items: Vec<(String, u16)> = ground_stacks
             .iter()
             .map(|&(id, n)| (Self::item_display_name(reg, id), n))
@@ -2106,7 +2115,12 @@ impl World {
         let carried_rows: Vec<crate::ui::UiItemRow> = self
             .carried
             .iter()
-            .map(|&(id, n)| Self::item_row(reg, id, n))
+            .map(|&(id, n)| {
+                let mut row = Self::item_row(reg, id, n);
+                row.worn = self.is_worn(id);
+                row.wielded = self.wielded_item() == Some(id);
+                row
+            })
             .collect();
         // Lane M2 view data: the wielded/worn display names
         // (sidebar wield line, worn panes), the verb
@@ -2138,6 +2152,9 @@ impl World {
                             volume_ml: 0,
                             length_mm: 0,
                             description: String::new(),
+                            worn: false,
+                            wielded: false,
+                            price_cents: None,
                         }
                     } else {
                         let (id, n) = self.carried[m as usize];

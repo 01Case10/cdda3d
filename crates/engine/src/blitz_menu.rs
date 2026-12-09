@@ -30,7 +30,7 @@ use blitz_traits::shell::Viewport;
 use proto::{CraftRequirementKind, CraftRequirementsViewT, InputKind, InputT, MenuViewT};
 use sim::ui::{
     character_encumbrance, body_part_index, CharacterTab, CraftDisplayRow, ItemVerb,
-    MenuStyle, SelRow, Ui, INVENTORY_TABS,
+    MenuStyle, SelRow, TransferSide, Ui, INVENTORY_TABS,
 };
 use sim::{DefRegistry, World};
 use vello_gpu::{RenderOptions, RenderTarget, RenderTargetConfig, Renderer as VelloRenderer};
@@ -1587,7 +1587,7 @@ pub fn render_menu_frame(
             let (mut world, reg) = open_character_world(&defs, &scene)?;
             build_character_document(&mut world, &reg, size.0, size.1)
         }
-        "pickup" => {
+        "pickup" | "transfer" => {
             let (mut world, reg) = open_pickup_world(&defs, &scene)?;
             build_selector_document(&mut world, &reg, size.0, size.1)
         }
@@ -1947,12 +1947,136 @@ pub fn forward_inventory_click(
 // Slice 5: selectors + command palette documents.
 // ---------------------------------------------------------------------
 
+/// Modern transfer document (FO4 rework, Joey 2026-12-08:
+/// "Copy the interaction from fallout 4"): MY INVENTORY
+/// left, GROUND right, flat alphabetical lists with
+/// category arrows at the titles, selected-item detail
+/// between/below the panels, FO4 footer (TRANSFER / TAKE
+/// ALL / SORT / EXIT), quantity prompt overlay on stack
+/// transfer. Clicking a row moves it — no marks, no
+/// confirm step, no search box.
+pub fn transfer_html(world: &mut World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    let focus = world.ui.transfer_focus();
+    let mut panels = String::new();
+    for side in [TransferSide::Inventory, TransferSide::Ground] {
+        let (slug, title) = match side {
+            TransferSide::Inventory => ("left", "MY INVENTORY"),
+            TransferSide::Ground => ("right", "GROUND"),
+        };
+        let cat = INVENTORY_TABS[world.ui.transfer_category(side)];
+        let rows = world.ui.transfer_rows(&view, side);
+        let src = world.ui.transfer_source(&view, side);
+        let cursor = world.ui.transfer_cursor(side);
+        let focused = if focus == side { " focused" } else { "" };
+        let mut rows_html = String::new();
+        if rows.is_empty() {
+            rows_html.push_str(r#"<div class="tr-empty">(empty)</div>"#);
+        }
+        for (ordinal, &src_i) in rows.iter().enumerate() {
+            let Some(item) = src.get(src_i) else { continue };
+            let sel = if ordinal == cursor { " selected" } else { "" };
+            let count = if item.count > 1 {
+                format!(" ({})", item.count)
+            } else {
+                String::new()
+            };
+            let tags = format!(
+                "{}{}",
+                if item.worn { r#" <span class="tr-tag">[worn]</span>"# } else { "" },
+                if item.wielded { r#" <span class="tr-tag">[wielded]</span>"# } else { "" },
+            );
+            rows_html.push_str(&format!(
+                r#"<div class="tr-row{sel}" id="tr-row-{slug}-{ordinal}"><span class="tr-name">{}{count}{tags}</span><span class="tr-weight">{:.2} kg</span></div>"#,
+                escape_html(&item.name),
+                kg(item.weight_g * item.count as u64),
+            ));
+        }
+        let foot = match side {
+            TransferSide::Inventory => format!(
+                r#"<div class="tr-capacity">Weight {:.1}/{:.1} lbs</div>"#,
+                lbs(view.carried_weight_g),
+                lbs(view.weight_capacity_g)
+            ),
+            TransferSide::Ground => format!(
+                r#"<div class="tr-capacity">Sort: {}</div>"#,
+                world.ui.transfer_sort().name()
+            ),
+        };
+        panels.push_str(&format!(
+            r#"<section id="tr-panel-{slug}" class="panel tr-panel{focused}">
+  <div class="tr-title"><span class="tr-cat-arrow" id="tr-cat-{slug}-prev">&lt;</span> {title}: {cat} <span class="tr-cat-arrow" id="tr-cat-{slug}-next">&gt;</span></div>
+  <div class="tr-rows">{rows_html}</div>
+  {foot}
+</section>"#
+        ));
+    }
+    let detail_html = match world.ui.transfer_selected(&view) {
+        Some((_side, _src, item)) => {
+            let count = if item.count > 1 {
+                format!(" ({})", item.count)
+            } else {
+                String::new()
+            };
+            let description = if item.description.is_empty() {
+                "(no description in defs)".to_string()
+            } else {
+                escape_html(&item.description)
+            };
+            let value = match item.price_cents {
+                Some(price) => format!(
+                    r#"<div>Value <span class="stat-value">${}.{:02}</span></div>"#,
+                    price.abs() / 100,
+                    price.abs() % 100
+                ),
+                None => String::new(),
+            };
+            format!(
+                r#"<h1>{}{count}</h1>
+<p id="tr-description">{description}</p>
+<div class="detail-stats"><div>Weight <span class="stat-value">{:.2} kg</span></div>
+<div>Volume <span class="stat-value">{:.2} L</span></div>{value}</div>"#,
+                escape_html(&item.name),
+                kg(item.weight_g),
+                item.volume_ml as f64 / 1000.0,
+            )
+        }
+        None => "<h1>(nothing selected)</h1>".to_string(),
+    };
+    let prompt_html = match world.ui.transfer_prompt() {
+        Some(prompt) => format!(
+            r#"<div id="tr-prompt"><div class="tr-prompt-title">Transfer {}</div>
+<div class="tr-prompt-qty">Quantity: [ {} / {} ]</div>
+<div class="tr-prompt-buttons"><span class="qty-button" id="tr-prompt-minus">-</span><span class="qty-button" id="tr-prompt-plus">+</span><span class="verb-button primary" id="tr-prompt-confirm">Transfer</span><span class="verb-button" id="tr-prompt-cancel">Cancel</span></div></div>"#,
+            escape_html(&prompt.name),
+            prompt.qty,
+            prompt.count,
+        ),
+        None => String::new(),
+    };
+    format!(
+        r#"<!DOCTYPE html>
+<html><head><style>{SELECTORS_CSS}</style></head>
+<body><main id="transfer">
+  <div id="tr-panels">{panels}</div>
+  <aside id="tr-detail" class="panel">{detail_html}</aside>
+  <footer id="tr-footer"><span class="tr-foot" id="tr-transfer">[Enter) TRANSFER</span><span class="tr-foot" id="tr-take-all">R) TAKE ALL</span><span class="tr-foot" id="tr-sort">Z) SORT</span><span class="tr-foot" id="tr-exit">Esc) EXIT]</span></footer>
+  {prompt_html}
+</main></body></html>"#
+    )
+}
+
 /// Modern selector document (Pickup / Drop / DropAdjacent /
 /// VerbSelect, mockup 06): search + match count, Mark all,
 /// quantity prompt, collapsible category sections, checkbox
 /// rows (no invlet letters), detail/actions pane. Built
 /// from the same display model the grid fallback mirrors.
 pub fn selector_html(world: &mut World, reg: &DefRegistry) -> String {
+    // Pickup/Drop/DropAdjacent in Modern are the FO4
+    // transfer screen; VerbSelect keeps mockup 06 below.
+    if world.ui.is_transfer() {
+        return transfer_html(world, reg);
+    }
     let view = world.ui_view(reg);
     world.ui.sel_ensure(&view);
     let state = world.ui.state();
@@ -2210,9 +2334,58 @@ pub enum SelectorHit {
     QtyPlus,
     Confirm,
     Verb(ItemVerb),
+    /// Transfer row: (side, ordinal in that panel's list).
+    TransferRow(TransferSide, usize),
+    /// Category arrow: (side, delta).
+    TransferCategory(TransferSide, i32),
+    TakeAll,
+    TransferSort,
+    TransferExit,
+    PromptMinus,
+    PromptPlus,
+    PromptConfirm,
+    PromptCancel,
 }
 
 fn selector_hit_from_id(id: &str) -> Option<SelectorHit> {
+    match id {
+        "tr-take-all" => return Some(SelectorHit::TakeAll),
+        "tr-sort" => return Some(SelectorHit::TransferSort),
+        "tr-exit" => return Some(SelectorHit::TransferExit),
+        "tr-transfer" => return Some(SelectorHit::Confirm),
+        "tr-prompt-minus" => return Some(SelectorHit::PromptMinus),
+        "tr-prompt-plus" => return Some(SelectorHit::PromptPlus),
+        "tr-prompt-confirm" => return Some(SelectorHit::PromptConfirm),
+        "tr-prompt-cancel" => return Some(SelectorHit::PromptCancel),
+        "tr-cat-left-prev" => {
+            return Some(SelectorHit::TransferCategory(TransferSide::Inventory, -1))
+        }
+        "tr-cat-left-next" => {
+            return Some(SelectorHit::TransferCategory(TransferSide::Inventory, 1))
+        }
+        "tr-cat-right-prev" => {
+            return Some(SelectorHit::TransferCategory(TransferSide::Ground, -1))
+        }
+        "tr-cat-right-next" => {
+            return Some(SelectorHit::TransferCategory(TransferSide::Ground, 1))
+        }
+        _ => {}
+    }
+    if let Some(rest) = id.strip_prefix("tr-row-") {
+        if let Some(n) = rest.strip_prefix("left-") {
+            return n
+                .parse::<usize>()
+                .ok()
+                .map(|o| SelectorHit::TransferRow(TransferSide::Inventory, o));
+        }
+        if let Some(n) = rest.strip_prefix("right-") {
+            return n
+                .parse::<usize>()
+                .ok()
+                .map(|o| SelectorHit::TransferRow(TransferSide::Ground, o));
+        }
+        return None;
+    }
     match id {
         "sel-search" | "sel-match-count" => return Some(SelectorHit::Search),
         "sel-mark-all" | "sel-mark-all-2" => return Some(SelectorHit::MarkAll),
@@ -2311,6 +2484,39 @@ pub fn forward_selector_click(
         }
         SelectorHit::Confirm => {
             world.apply_input(reg, &enter_input());
+        }
+        SelectorHit::TransferRow(side, ordinal) => {
+            // FO4: click moves the item. Select it, then
+            // Enter — the world's transfer path (prompt for
+            // stacks, immediate for singles).
+            let view = world.ui_view(reg);
+            world.ui.set_transfer_cursor(&view, side, ordinal);
+            world.apply_input(reg, &enter_input());
+        }
+        SelectorHit::TransferCategory(side, delta) => {
+            let view = world.ui_view(reg);
+            world.ui.cycle_transfer_category(&view, side, delta);
+        }
+        SelectorHit::TakeAll => {
+            world.apply_input(reg, &key_input('r'));
+        }
+        SelectorHit::TransferSort => {
+            world.apply_input(reg, &key_input('z'));
+        }
+        SelectorHit::TransferExit => {
+            world.apply_input(reg, &key_code_input(0x1001));
+        }
+        SelectorHit::PromptMinus => {
+            world.apply_input(reg, &key_input('-'));
+        }
+        SelectorHit::PromptPlus => {
+            world.apply_input(reg, &key_input('+'));
+        }
+        SelectorHit::PromptConfirm => {
+            world.apply_input(reg, &enter_input());
+        }
+        SelectorHit::PromptCancel => {
+            world.apply_input(reg, &key_code_input(0x1001));
         }
         SelectorHit::Verb(verb) => {
             let src = world.ui.action_source()?;
@@ -2425,9 +2631,10 @@ pub fn forward_palette_click(
     Some(hit)
 }
 
-/// Capture staging: Modern Pickup on the rock tile
-/// (hhhh west, g), rock marked, quantity raised to 3 —
-/// mockup 06's quantity prompt from real inputs.
+/// Capture staging: the FO4 transfer screen on the rock
+/// tile (wear t-shirt + backpack so the left panel marks
+/// worn rows, hhhh west, g) — inventory left, rock pile
+/// right, rock selected with its detail. Real inputs only.
 pub fn open_pickup_world(
     defs_path: &std::path::Path,
     scene_path: &std::path::Path,
@@ -2437,12 +2644,13 @@ pub fn open_pickup_world(
     let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
     world.snapshot(&reg);
     world.ui.set_menu_style(MenuStyle::Modern);
+    for _ in 0..2 {
+        world.apply_input(&reg, &key_input('W'));
+        world.apply_input(&reg, &enter_input());
+    }
     for c in "hhhhg".chars() {
         world.apply_input(&reg, &key_input(c));
     }
-    world.apply_input(&reg, &key_input(' '));
-    world.apply_input(&reg, &key_input('+'));
-    world.apply_input(&reg, &key_input('+'));
     if world.ui_state() != sim::ui::UiState::Pickup {
         return Err("staging did not leave Pickup open".to_string());
     }

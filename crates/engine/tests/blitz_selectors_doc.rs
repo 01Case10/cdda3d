@@ -1,7 +1,10 @@
-//! Slice 5 — Modern selectors in Blitz (mockup 06):
-//! Pickup/Drop/DropAdjacent/VerbSelect/ItemAction,
-//! mouse-first. Document asserted from live sim state,
-//! clicks forwarded as the equivalent sim inputs.
+//! Slice 5 — Modern selectors in Blitz: Pickup/Drop/
+//! DropAdjacent are the FO4-style transfer screen (Joey
+//! 2026-12-08: copy Fallout 4's interaction — two panels,
+//! click to move, TAKE ALL, quantity prompt, no marks);
+//! VerbSelect/ItemAction keep the mockup-06 shape.
+//! Document asserted from live sim state, clicks
+//! forwarded as the equivalent sim inputs.
 
 use std::path::PathBuf;
 
@@ -19,6 +22,11 @@ fn key_input(c: char) -> InputT {
     input.kind = InputKind::Key;
     input.key_code = c as i32;
     input.pressed = true;
+    input
+}
+fn esc_input() -> InputT {
+    let mut input = key_input('\n');
+    input.key_code = 0x1001;
     input
 }
 fn enter_input() -> InputT {
@@ -58,99 +66,190 @@ fn click(world: &mut World, reg: &DefRegistry, selector: &str) -> Option<Selecto
 }
 
 #[test]
-fn blitz_pickup_document_from_live_state() {
+fn blitz_transfer_document_from_live_state() {
+    // FO4 transfer screen: MY INVENTORY left, GROUND right,
+    // flat alphabetical lists, category arrows, TAKE ALL
+    // footer. No search box, no marks, no confirm step.
     let (mut world, reg) = open_world("hg");
     assert_eq!(world.ui_state(), UiState::Pickup);
     let html = blitz_menu::selector_html(&mut world, &reg);
     for token in [
-        "Pick up",
-        "Search",
-        "1 match",
-        "Mark all",
-        "Quantity: [ 1 / 1 ]",
-        "Capacity:",
-        "[-]",
-        "Tools",
-        "[ ]",
+        "MY INVENTORY",
+        "GROUND",
+        "TAKE ALL",
+        "TRANSFER",
+        "EXIT",
         "hammer",
-        "hammer - actions",
-        "Take (pick up)",
+        "Glock carry pistol",
+        "t-shirt",
+        "Weight",
+        "Volume",
     ] {
-        assert!(html.contains(token), "{token} in pickup document");
+        assert!(html.contains(token), "{token} in transfer document");
     }
-    // No invlet letters next to items in Modern.
-    assert!(!html.contains("a - hammer"), "no invlet in Modern pickup");
+    for token in ["Search", "Mark all", "[ ]", "[-]", "Take (pick up)"] {
+        assert!(!html.contains(token), "{token} must be gone from transfer");
+    }
+    // Flat alphabetical: 9x19mm before Glock before backpack
+    // on the left panel (source order is Glock first).
+    let ammo = html.find("9x19mm").expect("ammo row");
+    let pack = html.find("backpack").expect("backpack row");
+    let glock = html.find("Glock carry pistol").expect("glock row");
+    assert!(ammo < pack && pack < glock, "left list is alphabetical");
 }
 
 #[test]
-fn blitz_pickup_click_mark_markall_collapse_search() {
-    // Drop selector: several categories to collapse.
+fn blitz_transfer_click_moves_items_both_ways() {
+    // Click a ground item: it transfers immediately, the
+    // screen stays open, one turn for one unit.
+    let (mut world, reg) = open_world("hg");
+    let turn = world.game_turn;
+    let hit = click(&mut world, &reg, "#tr-row-right-0");
+    assert!(hit.is_some(), "ground row click hits");
+    assert_eq!(world.ui_state(), UiState::Pickup, "transfer screen stays open");
+    assert_eq!(world.game_turn, turn + 1, "one unit, one turn");
+    assert!(
+        world.carried_items().iter().any(|&(_, n)| n == 1)
+            && world.tile_stacks([7, 8, 0]).is_empty(),
+        "hammer moved to inventory: {:?}",
+        world.carried_items()
+    );
+    // Click an inventory item: it drops to the ground tile.
+    // Left list alphabetical: row 3 is the Glock (9x19mm,
+    // backpack, cracker, Glock).
+    let hit = click(&mut world, &reg, "#tr-row-left-3");
+    assert!(hit.is_some(), "inventory row click hits");
+    assert_eq!(world.ui_state(), UiState::Pickup, "still open after drop");
+    assert_eq!(world.game_turn, turn + 2, "drop costs its turn");
+    assert_eq!(
+        world.tile_items([7, 8, 0]).map(|t| t.1),
+        Some(1),
+        "glock now on the ground tile"
+    );
+    // Esc exits, no turn.
+    world.apply_input(&reg, &esc_input());
+    assert_eq!(world.ui_state(), UiState::Gameplay, "Esc exits transfer");
+    assert_eq!(world.game_turn, turn + 2, "exit costs no turn");
+}
+
+#[test]
+fn blitz_transfer_quantity_prompt_and_take_all() {
+    // Stack transfer opens the FO4 quantity prompt (whole
+    // stack default); [-] lowers, Transfer executes part.
+    let (mut world, reg) = open_world("hhhhg");
+    let turn = world.game_turn;
+    let hit = click(&mut world, &reg, "#tr-row-right-0");
+    assert!(hit.is_some());
+    assert_eq!(world.game_turn, turn, "prompt opening costs no turn");
+    let html = blitz_menu::selector_html(&mut world, &reg);
+    assert!(html.contains("Quantity"), "quantity prompt: {html}");
+    assert!(html.contains("5 / 5"), "whole stack default: {html}");
+    click(&mut world, &reg, "#tr-prompt-minus");
+    click(&mut world, &reg, "#tr-prompt-minus");
+    let html = blitz_menu::selector_html(&mut world, &reg);
+    assert!(html.contains("3 / 5"), "prompt lowered to 3: {html}");
+    let hit = click(&mut world, &reg, "#tr-prompt-confirm");
+    assert!(hit.is_some());
+    assert_eq!(world.ui_state(), UiState::Pickup, "stays open after transfer");
+    assert_eq!(world.game_turn, turn + 3, "a turn per unit");
+    assert_eq!(world.tile_items([4, 8, 0]).map(|t| t.1), Some(2), "pile 5 -> 2");
+    // TAKE ALL takes the rest of the pile.
+    let hit = click(&mut world, &reg, "#tr-take-all");
+    assert!(hit.is_some(), "take-all button hits");
+    assert!(world.tile_stacks([4, 8, 0]).is_empty(), "pile emptied by take all");
+    assert_eq!(world.game_turn, turn + 5, "take-all 2 units, 2 more turns");
+    assert!(
+        world.carried_items().iter().any(|&(_, n)| n == 8),
+        "carried rock x3 -> x8: {:?}",
+        world.carried_items()
+    );
+}
+
+#[test]
+fn blitz_transfer_category_cycle_and_capacity_refusal() {
+    // Category arrows cycle the focused panel's filter.
     let (mut world, reg) = open_world("d");
     assert_eq!(world.ui_state(), UiState::Drop);
     let turn = world.game_turn;
-    // Row click selects and toggles the mark.
-    let hit = click(&mut world, &reg, "#sel-row-0");
-    assert_eq!(hit, Some(SelectorHit::Row(0)));
-    assert_eq!(world.ui.marked_count(), 1, "click marks");
+    let hit = click(&mut world, &reg, "#tr-cat-left-next");
+    assert!(hit.is_some(), "category arrow hits: {hit:?}");
     let html = blitz_menu::selector_html(&mut world, &reg);
-    assert!(html.contains("[x]"), "marked checkbox renders");
-    // Click again unmarks.
-    click(&mut world, &reg, "#sel-row-0");
-    assert_eq!(world.ui.marked_count(), 0, "click unmarks");
-    // Mark all (PIC-04).
-    let hit = click(&mut world, &reg, "#sel-mark-all");
-    assert_eq!(hit, Some(SelectorHit::MarkAll));
-    assert_eq!(world.ui.marked_count(), 8, "mark-all marks every stack");
-    // Collapse a section via its heading.
-    let hit = click(&mut world, &reg, "#sel-heading-guns");
-    assert_eq!(hit, Some(SelectorHit::SectionToggle("guns".to_string())));
-    let html = blitz_menu::selector_html(&mut world, &reg);
-    assert!(html.contains("[+]"), "collapsed glyph");
-    assert!(!html.contains("Glock carry pistol"), "collapsed rows hidden");
-    // Expand again.
-    click(&mut world, &reg, "#sel-heading-guns");
-    let html = blitz_menu::selector_html(&mut world, &reg);
-    assert!(html.contains("Glock carry pistol"), "expanded rows back");
-    // Search click opens the filter; typing filters live.
-    let hit = click(&mut world, &reg, "#sel-search");
-    assert_eq!(hit, Some(SelectorHit::Search));
-    for c in "rock".chars() {
-        world.apply_input(&reg, &key_input(c));
+    assert!(html.contains("Weapons"), "category cycled to Weapons: {html}");
+    assert!(html.contains("Glock carry pistol"), "weapon shown");
+    assert!(!html.contains("screwdriver"), "non-weapon filtered out");
+    assert_eq!(world.game_turn, turn, "category cycling costs no turn");
+    // Capacity refusal: fill the pack, click the hammer —
+    // it stays on the ground, no turn, screen stays open.
+    let (mut world, reg) = open_world("h");
+    let capacity = world.ui_view(&reg).weight_capacity_g;
+    let glock = world.carried_items()[0].0;
+    while world.carried_weight_g(&reg) + 500 <= capacity {
+        world.carried_add(glock);
     }
-    let html = blitz_menu::selector_html(&mut world, &reg);
-    assert!(html.contains("1 match"), "search match count: {html}");
-    assert!(html.contains("rock"), "match shown");
-    assert!(!html.contains("Glock carry pistol"), "non-match filtered out");
-    assert_eq!(world.game_turn, turn, "navigation/search costs no turn");
+    world.apply_input(&reg, &key_input('g'));
+    let turn = world.game_turn;
+    let carried = world.carried_items().to_vec();
+    click(&mut world, &reg, "#tr-row-right-0");
+    assert_eq!(world.ui_state(), UiState::Pickup, "refusal stays open");
+    assert_eq!(world.game_turn, turn, "refusal costs no turn");
+    assert_eq!(world.carried_items(), carried.as_slice(), "refusal takes nothing");
+    assert_eq!(world.tile_items([7, 8, 0]).map(|t| t.1), Some(1), "hammer stays");
 }
 
 #[test]
-fn blitz_pickup_quantity_and_confirm_executes() {
+fn blitz_transfer_take_all_partial_fit_names_leftovers() {
+    // TAKE ALL with room for only part of the pile: what
+    // fits moves (partial stack included), the rest stays
+    // and is named — no silent loss. Turn cost is the
+    // largest quantity taken from one stack.
     let (mut world, reg) = open_world("hhhhg");
-    let turn = world.game_turn;
-    // Quantity + button raises the prompt and marks.
-    let hit = click(&mut world, &reg, "#sel-qty-plus");
-    assert_eq!(hit, Some(SelectorHit::QtyPlus));
-    click(&mut world, &reg, "#sel-qty-plus");
-    let html = blitz_menu::selector_html(&mut world, &reg);
-    assert!(html.contains("Quantity: [ 3 / 5 ]"), "quantity prompt: {html}");
-    assert!(html.contains("(take 3)"), "row shows take count");
-    // Quantity - lowers it.
-    let hit = click(&mut world, &reg, "#sel-qty-minus");
-    assert_eq!(hit, Some(SelectorHit::QtyMinus));
-    let html = blitz_menu::selector_html(&mut world, &reg);
-    assert!(html.contains("Quantity: [ 2 / 5 ]"), "quantity lowered");
-    // Confirm button executes once: 2 units, 2 turns.
-    let hit = click(&mut world, &reg, "#sel-confirm");
-    assert_eq!(hit, Some(SelectorHit::Confirm));
-    assert_eq!(world.ui_state(), UiState::Gameplay, "confirm closes");
-    assert_eq!(world.game_turn, turn + 2, "a turn per unit");
+    assert_eq!(world.ui_state(), UiState::Pickup);
+    let view = world.ui_view(&reg);
+    let rock = view
+        .ground_rows
+        .iter()
+        .find(|r| r.name == "rock")
+        .expect("rock pile on the ground side");
+    assert_eq!(rock.count, 5);
+    let rock_unit = rock.weight_g;
+    let capacity = view.weight_capacity_g;
+    let filler = world.carried_items()[1].0; // 9mm stack
+    while capacity - world.carried_weight_g(&reg) >= 3 * rock_unit {
+        world.carried_add(filler);
+    }
+    let remaining = capacity - world.carried_weight_g(&reg);
     assert!(
-        world.carried_items().iter().any(|&(_, n)| n == 5),
-        "carried rock x3 -> x5: {:?}",
-        world.carried_items()
+        remaining >= 2 * rock_unit,
+        "room for exactly 2 of 5 rocks (remaining {remaining} g, rock {rock_unit} g)"
     );
-    assert_eq!(world.tile_items([4, 8, 0]).map(|t| t.1), Some(3), "pile 5 -> 3");
+    let rock_id = world.tile_stacks([4, 8, 0])[0].0;
+    let carried_rocks = |w: &World| {
+        w.carried_items()
+            .iter()
+            .find(|(id, _)| *id == rock_id)
+            .map(|(_, n)| *n)
+            .unwrap_or(0)
+    };
+    assert_eq!(carried_rocks(&world), 3);
+    let turn = world.game_turn;
+    let hit = click(&mut world, &reg, "#tr-take-all");
+    assert!(hit.is_some(), "take-all footer hits");
+    assert_eq!(world.ui_state(), UiState::Pickup, "screen stays open");
+    assert_eq!(carried_rocks(&world), 5, "2 of 5 rocks taken");
+    assert_eq!(
+        world.tile_stacks([4, 8, 0]),
+        vec![(rock_id, 3)],
+        "3 rocks left behind"
+    );
+    assert_eq!(world.game_turn, turn + 2, "turns = largest quantity taken");
+    assert!(
+        world
+            .messages
+            .iter()
+            .any(|m| m.text.contains("Left behind") && m.text.contains("rock")),
+        "leftover named in the log: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
 }
 
 #[test]

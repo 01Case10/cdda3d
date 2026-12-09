@@ -1012,47 +1012,65 @@ fn t_pal_opens_and_eat_entry() {
     assert_ne!(classic2.player_pos(), pos_before, "Classic Ctrl+K still moves north");
 }
 
-/// PIC-01..03, PIC-08, PIC-09: pickup opens, marks, filters,
-/// shows weight/volume — via the Modern renderer (mockup 06).
-/// Un-ignore in slice 5.
+/// PIC-01..04, PIC-08, PIC-09: pickup opens, transfers,
+/// take-all, shows weight/volume — via the Modern FO4-style
+/// transfer screen (Joey 2026-12-08: copy Fallout 4's
+/// interaction; replaces slice 5's mark-and-confirm Modern
+/// leg — same world-effect assertions, new input script).
 #[test]
-fn t_pic_search_and_marks() {
+fn t_pic_transfer_and_take_all() {
     // (a) Classic: step west onto the hammer tile ('h') and
     // 'g' opens Pickup over the tile's stacks (parity_lab
     // drive "hg" — the player's own tile (8,8) has no stacks).
+    // Mark + Enter takes the hammer, one turn, menu closes.
     let (mut classic, reg) = build_lab(MenuStyle::Classic);
     let rows = drive(&mut classic, &reg, "hg");
     assert_eq!(classic.ui_state(), sim::ui::UiState::Pickup);
     assert!(contains(&rows, "[ ] hammer"), "Classic pickup lists the hammer");
-    // (b) Modern: a search box exists in Pickup (same tile).
-    let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    let rows = drive(&mut modern, &reg, "hg");
-    assert!(
-        contains(&rows, "Search"),
-        "Modern pickup has a Search box: {rows:?}"
-    );
-    assert!(contains(&rows, "[-] Tools"), "collapsible section heading: {rows:?}");
-    assert!(contains(&rows, "[ ] hammer"), "checkbox row, no invlet: {rows:?}");
-    // Search filters (live, no turn), Esc clears the edit.
-    let turn = modern.game_turn;
-    drive(&mut modern, &reg, "/ham");
-    let rows = modern.ui_grid().row_strings();
-    assert!(contains(&rows, "1 match"), "search match count: {rows:?}");
-    modern.apply_input(&reg, &esc_input());
-    // Mark-all (PIC-04) then confirm: same world effect as
-    // Classic mark + Enter on this tile.
-    drive(&mut modern, &reg, ",");
-    let rows = modern.ui_grid().row_strings();
-    assert!(contains(&rows, "[x] hammer"), "mark-all marks the hammer: {rows:?}");
-    modern.apply_input(&reg, &enter_input());
-    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
-    assert_eq!(modern.game_turn, turn + 1, "one stack, one turn");
     classic.apply_input(&reg, &key_input(' '));
     classic.apply_input(&reg, &enter_input());
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
+    // (b) Modern: the transfer screen — MY INVENTORY left,
+    // GROUND right, TAKE ALL footer, no search/marks.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let rows = drive(&mut modern, &reg, "hg");
+    let turn = modern.game_turn;
+    assert!(contains(&rows, "MY INVENTORY"), "left panel: {rows:?}");
+    assert!(contains(&rows, "GROUND"), "right panel: {rows:?}");
+    assert!(contains(&rows, "TAKE ALL"), "FO4 footer: {rows:?}");
+    assert!(contains(&rows, "hammer"), "ground pile listed");
+    assert!(!contains(&rows, "Search"), "no search box on transfer");
+    assert!(!contains(&rows, "[ ]"), "no mark checkboxes on transfer");
+    // Enter transfers the highlighted ground item at once;
+    // the screen STAYS OPEN (FO4), one turn for one unit.
+    modern.apply_input(&reg, &enter_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Pickup, "transfer stays open");
+    assert_eq!(modern.game_turn, turn + 1, "one stack, one turn");
+    modern.apply_input(&reg, &esc_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay, "Esc exits");
     assert_eq!(
         snapshot(&modern).0, snapshot(&classic).0,
-        "Modern mark-all pickup == Classic mark pickup"
+        "Modern transfer pickup == Classic mark pickup"
     );
+    // TAKE ALL (PIC-04's Modern home now): the rock pile
+    // x5 in one action == Classic mark-all + quantity 5 +
+    // confirm — same carried, same turn cost (5).
+    let (mut classic2, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut classic2, &reg, "hhhhg,++++");
+    classic2.apply_input(&reg, &enter_input());
+    let (mut modern2, reg) = build_lab(MenuStyle::Modern);
+    drive(&mut modern2, &reg, "hhhhg");
+    let turn2 = modern2.game_turn;
+    modern2.apply_input(&reg, &key_input('r'));
+    assert_eq!(modern2.ui_state(), sim::ui::UiState::Pickup, "take-all stays open");
+    assert_eq!(modern2.game_turn, turn2 + 5, "take-all 5 units, 5 turns");
+    assert!(modern2.tile_stacks([4, 8, 0]).is_empty(), "pile emptied");
+    modern2.apply_input(&reg, &esc_input());
+    assert_eq!(
+        snapshot(&modern2).0, snapshot(&classic2).0,
+        "Modern take-all == Classic mark-all quantity-5 confirm"
+    );
+    assert_eq!(modern2.game_turn, classic2.game_turn, "same turn cost");
 }
 
 /// PIC-05, DRO-05: quantity prompts. SIM-CLASSIC-MISSING
@@ -1081,23 +1099,25 @@ fn t_pic_quantity_prompt() {
         Some(4),
         "the rock pile on (4,8) shrank 5 -> 4"
     );
-    // (b) Modern: a quantity prompt exists on the same tile.
+    // (b) Modern: transferring the stack opens the FO4
+    // quantity prompt (whole stack default) on the same tile.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
     let rows = drive(&mut modern, &reg, "hhhhg");
-    assert!(
-        contains(&rows, "Quantity"),
-        "Modern pickup offers a Quantity prompt: {rows:?}"
-    );
-    // Quantity 3 in one confirm == three Classic one-unit
-    // confirms: carried rock x3 -> x6, pile 5 -> 2, and the
-    // turn cost is 3 (a turn per unit, as repeated Classic
-    // confirms would spend).
+    assert!(contains(&rows, "GROUND"), "transfer screen: {rows:?}");
     let turn = modern.game_turn;
-    drive(&mut modern, &reg, "++");
-    let rows = modern.ui_grid().row_strings();
-    assert!(contains(&rows, "[ 3 / 5 ]"), "quantity prompt shows 3/5: {rows:?}");
     modern.apply_input(&reg, &enter_input());
-    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
+    let rows = modern.ui_grid().row_strings();
+    assert!(contains(&rows, "Quantity"), "quantity prompt opens: {rows:?}");
+    assert!(contains(&rows, "5 / 5"), "whole stack default: {rows:?}");
+    assert_eq!(modern.game_turn, turn, "prompt opening costs no turn");
+    // Quantity 3 == three Classic one-unit confirms: carried
+    // rock x3 -> x6, pile 5 -> 2, turn cost 3. The screen
+    // stays open afterwards (FO4); Esc exits.
+    drive(&mut modern, &reg, "--");
+    let rows = modern.ui_grid().row_strings();
+    assert!(contains(&rows, "3 / 5"), "quantity prompt shows 3/5: {rows:?}");
+    modern.apply_input(&reg, &enter_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Pickup, "stays open");
     assert!(
         snapshot(&modern).0.iter().any(|&(_, n)| n == 6),
         "quantity 3 takes three units: {:?}",
@@ -1105,14 +1125,21 @@ fn t_pic_quantity_prompt() {
     );
     assert_eq!(modern.tile_items([4, 8, 0]).map(|t| t.1), Some(2), "pile 5 -> 2");
     assert_eq!(modern.game_turn, turn + 3, "a turn per unit taken");
+    modern.apply_input(&reg, &esc_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
     // Quantity clamps to the stack count.
     let (mut modern2, reg) = build_lab(MenuStyle::Modern);
-    drive(&mut modern2, &reg, "hhhhg++++++++");
+    drive(&mut modern2, &reg, "hhhhg");
+    modern2.apply_input(&reg, &enter_input());
+    drive(&mut modern2, &reg, "++++++++");
     let rows = modern2.ui_grid().row_strings();
-    assert!(contains(&rows, "[ 5 / 5 ]"), "quantity clamps to stack count: {rows:?}");
+    assert!(contains(&rows, "5 / 5"), "quantity clamps to stack count: {rows:?}");
+    // Prompt Esc cancels back to the transfer screen.
+    modern2.apply_input(&reg, &esc_input());
+    assert_eq!(modern2.ui_state(), sim::ui::UiState::Pickup, "prompt Esc cancels");
     // Over-capacity refusal (PIC-07): fill the pack to
-    // near capacity, then confirming a pickup refuses —
-    // selector stays open, no turn, nothing taken.
+    // near capacity, then transferring refuses — screen
+    // stays open, no turn, nothing taken.
     let (mut modern3, reg) = build_lab(MenuStyle::Modern);
     let capacity = modern3.ui_view(&reg).weight_capacity_g;
     let glock = modern3.carried_items()[0].0;
@@ -1120,14 +1147,13 @@ fn t_pic_quantity_prompt() {
         modern3.carried_add(glock);
     }
     drive(&mut modern3, &reg, "hg");
-    modern3.apply_input(&reg, &key_input(' '));
     let turn3 = modern3.game_turn;
     let carried3 = snapshot(&modern3).0;
     modern3.apply_input(&reg, &enter_input());
     assert_eq!(
         modern3.ui_state(),
         sim::ui::UiState::Pickup,
-        "over-capacity pickup refuses and stays open"
+        "over-capacity transfer refuses and stays open"
     );
     assert_eq!(modern3.game_turn, turn3, "refusal costs no turn");
     assert_eq!(snapshot(&modern3).0, carried3, "refusal takes nothing");
@@ -1147,22 +1173,34 @@ fn t_dro_adjacent_destination() {
     let (carried, state, _) = snapshot(&classic);
     assert_eq!(state, sim::ui::UiState::Gameplay);
     assert_eq!(carried.len(), before - 1, "one stack dropped adjacent: {carried:?}");
-    // (b) Modern: the Modern drop renderer exists.
+    // (b) Modern: 'D' picks the destination FIRST (the
+    // direction prompt), then the transfer screen opens on
+    // that tile — FO4 interaction, destination kept.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    let rows = drive(&mut modern, &reg, "D");
-    assert!(
-        contains(&rows, "(Modern)"),
-        "Modern drop marks its title (Modern): {rows:?}"
-    );
-    assert!(contains(&rows, "Search"), "Modern drop has a Search box");
-    // Dual-drive: Modern confirm + direction lands the
-    // same stack on the same tile at the same turn cost.
     let modern_turn = modern.game_turn;
-    modern.apply_input(&reg, &enter_input());
+    drive(&mut modern, &reg, "D");
+    assert_eq!(
+        modern.ui_state(),
+        sim::ui::UiState::Gameplay,
+        "Modern D arms the direction prompt first"
+    );
     modern.apply_input(&reg, &key_input('l'));
+    assert_eq!(modern.ui_state(), sim::ui::UiState::DropAdjacent);
+    let rows = modern.ui_grid().row_strings();
+    assert!(contains(&rows, "MY INVENTORY"), "transfer left panel: {rows:?}");
+    assert!(contains(&rows, "GROUND"), "transfer right panel: {rows:?}");
+    assert!(!contains(&rows, "Search"), "no search box on transfer");
+    // Dual-drive: transfer the same stack Classic dropped
+    // (the Glock — fourth row of the flat alphabetical left
+    // list: 9x19mm, backpack, cracker, Glock) to the same
+    // tile at the same cost.
+    drive(&mut modern, &reg, "jjj");
+    modern.apply_input(&reg, &enter_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::DropAdjacent, "stays open");
+    assert_eq!(modern.game_turn, modern_turn + 1, "one stack, one turn");
+    modern.apply_input(&reg, &esc_input());
     assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
     assert_eq!(snapshot(&modern).0, snapshot(&classic).0, "Modern drop-adjacent == Classic");
-    assert_eq!(modern.game_turn, modern_turn + 1, "one stack, one turn");
     assert_eq!(
         modern.tile_items([9, 8, 0]).map(|t| t.1),
         classic.tile_items([9, 8, 0]).map(|t| t.1),

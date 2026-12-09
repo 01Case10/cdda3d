@@ -702,6 +702,10 @@ pub enum PendingAction {
     /// (in `World::pending_drop`) onto the adjacent tile and
     /// flushes the turn.
     DropAdjacent,
+    /// Modern drop-to-adjacent (FO4 transfer rework): armed
+    /// by `D` itself; the direction key picks the tile, then
+    /// the transfer screen opens on it. Not a turn.
+    TransferAdjacent,
 }
 
 /// Movement direction (dx, dy) for a key char, if it is one.
@@ -796,6 +800,18 @@ impl World {
                 }
                 let view = self.ui_view(reg);
                 if self.ui.apply_click(input.mouse_x, input.mouse_y, &view) {
+                    // Transfer grid click: the click asked the
+                    // world to execute (row = Enter, footer =
+                    // TAKE ALL) — same paths as the keys.
+                    match self.ui.take_transfer_click() {
+                        Some(crate::ui::TransferClick::Enter) => {
+                            return self.transfer_enter(reg);
+                        }
+                        Some(crate::ui::TransferClick::TakeAll) => {
+                            return self.transfer_take_all(reg);
+                        }
+                        None => {}
+                    }
                     return self.ui_flush(reg);
                 }
                 Vec::new()
@@ -873,6 +889,20 @@ impl World {
             // drop), so the world intercepts it here, before
             // the state machine (which treats Enter as a
             // no-op). Every other key is pure UI.
+            // Modern transfer screen (FO4 rework): Enter
+            // transfers the highlighted stack (or opens /
+            // confirms the quantity prompt), R is TAKE ALL.
+            // Classic selectors keep confirm_selector below.
+            if self.ui.is_transfer() {
+                if key_code == ui_share::input::KEY_ENTER {
+                    return self.transfer_enter(reg);
+                }
+                if matches!(char::from_u32(key_code as u32), Some('r' | 'R'))
+                    && self.ui.transfer_prompt().is_none()
+                {
+                    return self.transfer_take_all(reg);
+                }
+            }
             if key_code == ui_share::input::KEY_ENTER && self.ui.state().is_selector() {
                 return self.confirm_selector(reg);
             }
@@ -1012,6 +1042,16 @@ impl World {
                     // Drop-to-adjacent (Lane M1): drop the
                     // selector's chosen stacks onto the
                     // adjacent tile; the turn flushes.
+                    PendingAction::TransferAdjacent => {
+                        // Destination picked: open the transfer
+                        // screen on that tile. Not a turn.
+                        let Some(pos) = self.player_pos() else {
+                            return Vec::new();
+                        };
+                        let target = [pos[0] + dir.0, pos[1] + dir.1, pos[2]];
+                        self.ui.open_transfer_adjacent(target, Some(pos));
+                        return self.ui_flush(reg);
+                    }
                     PendingAction::DropAdjacent => {
                         self.apply_drop_adjacent(reg, dir);
                         // Slice 5: quantity turn cost (max
@@ -1150,8 +1190,16 @@ impl World {
             // prompt (PendingAction::DropAdjacent) and the
             // direction key executes the drops there.
             'D' => {
-                self.ui.open(UiState::DropAdjacent, self.player_pos());
-                self.ui_flush(reg)
+                if self.ui.modern_selectors() {
+                    // FO4 transfer: destination first, then
+                    // the transfer screen on that tile.
+                    self.pending = Some(PendingAction::TransferAdjacent);
+                    self.log("Drop where? Choose a direction.".to_string());
+                    self.ui_flush(reg)
+                } else {
+                    self.ui.open(UiState::DropAdjacent, self.player_pos());
+                    self.ui_flush(reg)
+                }
             }
             // Item verbs (Lane M2; 0.I-1 keybindings:
             // "wield" = 'w', "wear" = 'W', "take_off" = 'T',
@@ -1358,7 +1406,10 @@ impl World {
             PendingAction::Close => transform(def, |d| &d.close_result),
             // Bash / Examine / DropAdjacent never reach here
             // (apply_key routes them elsewhere); no transform.
-            PendingAction::Bash | PendingAction::Examine | PendingAction::DropAdjacent => None,
+            PendingAction::Bash
+            | PendingAction::Examine
+            | PendingAction::DropAdjacent
+            | PendingAction::TransferAdjacent => None,
         };
         let Some(sid) = sid else {
             return; // no such transform: no-op
@@ -1378,7 +1429,9 @@ impl World {
             // Unreachable: Examine / DropAdjacent have no
             // terrain transform (their sid is None above, so
             // this function already returned).
-            PendingAction::Examine | PendingAction::DropAdjacent => {
+            PendingAction::Examine
+            | PendingAction::DropAdjacent
+            | PendingAction::TransferAdjacent => {
                 "You look closely.".to_string()
             }
         });
@@ -1637,6 +1690,13 @@ impl World {
         let Some(pos) = self.player_pos() else {
             return false;
         };
+        self.pickup_from_stack_at(reg, id, pos)
+    }
+
+    /// Pickup one unit from the pile on tile `pos` (the
+    /// transfer screen's ground side may be an adjacent
+    /// tile, DropAdjacent).
+    fn pickup_from_stack_at(&mut self, reg: &DefRegistry, id: u32, pos: [i32; 3]) -> bool {
         if self.remove_tile_item(pos, id, 1) == 0 {
             return false;
         }
@@ -1697,6 +1757,158 @@ impl World {
                 self.ui_flush(reg)
             }
         }
+    }
+
+    /// The tile the transfer screen's ground side reads:
+    /// the DropAdjacent destination, else the player's tile.
+    fn transfer_ground_tile(&self) -> Option<[i32; 3]> {
+        self.ui.transfer_target().or_else(|| self.player_pos())
+    }
+
+    /// Enter on the Modern transfer screen (FO4): with the
+    /// quantity prompt open, confirm it; on a stack of more
+    /// than one, open the prompt (whole-stack default, no
+    /// turn); on a single item, transfer it at once. The
+    /// screen stays open after a transfer — Esc/Tab exits.
+    fn transfer_enter(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let view = self.ui_view(reg);
+        if let Some(prompt) = self.ui.transfer_prompt().cloned() {
+            return self.execute_transfer(reg, prompt.side, prompt.source, prompt.qty);
+        }
+        let Some((_side, _src, row)) = self.ui.transfer_selected(&view) else {
+            return Vec::new();
+        };
+        if row.count > 1 {
+            self.ui.open_transfer_prompt(&view);
+            return self.ui_flush(reg);
+        }
+        let (side, src, _row) = self.ui.transfer_selected(&view).expect("selected");
+        self.execute_transfer(reg, side, src, 1)
+    }
+
+    /// Move `qty` units of one stack across the transfer
+    /// screen. One rules path with Classic: the same
+    /// pickup/drop unit rules, the same capacity refusal
+    /// (PIC-07: nothing moves, no turn, screen stays open,
+    /// prompt stays up so the quantity can come down), and
+    /// the slice-5 turn model — a turn per unit, the cost
+    /// of that many Classic one-unit confirms.
+    fn execute_transfer(
+        &mut self,
+        reg: &DefRegistry,
+        side: crate::ui::TransferSide,
+        source: usize,
+        qty: usize,
+    ) -> Vec<MessageT> {
+        use crate::ui::TransferSide;
+        let Some(tile) = self.transfer_ground_tile() else {
+            return Vec::new();
+        };
+        let (id, count) = match side {
+            TransferSide::Ground => match self.tile_stacks(tile).get(source) {
+                Some(&(id, n)) => (id, n),
+                None => return Vec::new(),
+            },
+            TransferSide::Inventory => match self.carried_items().get(source) {
+                Some(&(id, n)) => (id, n),
+                None => return Vec::new(),
+            },
+        };
+        let qty = qty.min(count as usize).max(1);
+        if side == TransferSide::Ground {
+            let row = Self::item_row(reg, id, count);
+            let add_g = row.weight_g * qty as u64;
+            if self.carried_weight_g(reg) + add_g > self.weight_capacity_g() {
+                self.log("That is too big to carry.".to_string());
+                return self.ui_flush(reg);
+            }
+        }
+        self.ui.close_transfer_prompt();
+        for _ in 0..qty {
+            match side {
+                TransferSide::Ground => {
+                    self.pickup_from_stack_at(reg, id, tile);
+                }
+                TransferSide::Inventory => {
+                    self.drop_stack_at(reg, id, tile);
+                }
+            }
+        }
+        let mut msgs = Vec::new();
+        for _ in 0..qty {
+            msgs.extend(self.flush_turn(reg));
+        }
+        let view = self.ui_view(reg);
+        self.ui.clamp_transfer_cursors(&view);
+        msgs.extend(self.ui_flush(reg));
+        msgs
+    }
+
+    /// TAKE ALL (FO4's R): everything on the ground side
+    /// that fits, whole stacks first in pile order, a
+    /// partial stack when only part fits. What does not fit
+    /// stays and is named — no partial silent loss. Turn
+    /// cost is the largest quantity taken from one stack:
+    /// exactly Classic mark-all with those quantities
+    /// confirmed (slice-5 model). Nothing fits / empty
+    /// pile: message, no turn.
+    fn transfer_take_all(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let Some(tile) = self.transfer_ground_tile() else {
+            return Vec::new();
+        };
+        let stacks = self.tile_stacks(tile);
+        if stacks.is_empty() {
+            self.log("There is nothing to take.".to_string());
+            return self.ui_flush(reg);
+        }
+        let mut remaining = self
+            .weight_capacity_g()
+            .saturating_sub(self.carried_weight_g(reg));
+        let mut plan: Vec<(u32, usize)> = Vec::new();
+        let mut left: Vec<String> = Vec::new();
+        for (id, count) in &stacks {
+            let row = Self::item_row(reg, *id, *count);
+            let take = if row.weight_g == 0 {
+                *count as usize
+            } else {
+                (*count as usize).min((remaining / row.weight_g) as usize)
+            };
+            if take > 0 {
+                remaining -= row.weight_g * take as u64;
+                plan.push((*id, take));
+            }
+            if take < *count as usize {
+                left.push(format!(
+                    "{} x{}",
+                    Self::item_display_name(reg, *id),
+                    *count as usize - take
+                ));
+            }
+        }
+        if plan.is_empty() {
+            self.log(format!(
+                "That is too big to carry. Left behind: {}.",
+                left.join(", ")
+            ));
+            return self.ui_flush(reg);
+        }
+        let turns = plan.iter().map(|&(_, q)| q).max().unwrap_or(1);
+        for (id, qty) in plan {
+            for _ in 0..qty {
+                self.pickup_from_stack_at(reg, id, tile);
+            }
+        }
+        if !left.is_empty() {
+            self.log(format!("Left behind (too heavy): {}.", left.join(", ")));
+        }
+        let mut msgs = Vec::new();
+        for _ in 0..turns {
+            msgs.extend(self.flush_turn(reg));
+        }
+        let view = self.ui_view(reg);
+        self.ui.clamp_transfer_cursors(&view);
+        msgs.extend(self.ui_flush(reg));
+        msgs
     }
 
     /// Confirm a selector with Enter: execute the chosen
