@@ -9,7 +9,8 @@ use crate::{
     FieldOnTileT, HelloAckT, HelloT, InputKind, InputT, LightUpdateT, LitLevel,
     MenuRowKind, MenuRowT, MenuViewT, MessageT, PickResultT, PingT, PongT, ResizeT,
     ShutdownT, SnapshotT, SubmapBlockT, TileChangeT, TileDefT, TileDefsT, TileKind,
-    UiFrameT, UiMode, VehiclePartStateT, VehicleT, PROTOCOL_VERSION,
+    UiFrameT, UiMode, VehiclePartStateT, VehicleT, VideoResolutionT,
+    VideoSettingsRequestT, VideoStateT, WindowMode, PROTOCOL_VERSION,
 };
 
 /// The canonical sample environment: noon, clear, spring (Phase 10).
@@ -794,11 +795,68 @@ pub fn sample_menu_view() -> MenuViewT {
                 "Default (Modern)",
                 16,
             ),
+            // Video rows (slice 2): no VideoState in the
+            // fixture, so they render disabled.
+            row(
+                "video-mode",
+                "Window mode: not available in this session",
+                None,
+                MenuRowKind::Row,
+                false,
+                "not available in this session",
+                19,
+            ),
+            row(
+                "video-resolution",
+                "Resolution: not available in this session",
+                None,
+                MenuRowKind::Row,
+                false,
+                "not available in this session",
+                20,
+            ),
         ]),
         cursor: 0,
         footer: Some("j/k move   Enter: select   t: Settings   Esc: back".into()),
         cell_w: 10,
         cell_h: 19,
+    }
+}
+
+/// The canonical sample VideoState (video options slice 2):
+/// Windowed 1280x720 on a 2560x1440 monitor. The engine builds
+/// the real one from its settings + the monitor's modes; this
+/// is the round-trip fixture.
+pub fn sample_video_state() -> VideoStateT {
+    let res = |width: u32, height: u32, refresh_millihertz: u32| VideoResolutionT {
+        width,
+        height,
+        refresh_millihertz,
+    };
+    VideoStateT {
+        mode: WindowMode::Windowed,
+        resolution: Some(Box::new(res(1280, 720, 144_000))),
+        resolutions: Some(vec![
+            res(2560, 1440, 144_000),
+            res(1920, 1080, 144_000),
+            res(1280, 720, 144_000),
+            res(800, 600, 60_000),
+        ]),
+        native_resolution: Some(Box::new(res(2560, 1440, 144_000))),
+    }
+}
+
+/// The canonical sample VideoSettingsRequest: pick exclusive
+/// fullscreen at 1920x1080 (the refresh field is the engine's
+/// to decide, D3 — a request carries 0 there).
+pub fn sample_video_settings_request() -> VideoSettingsRequestT {
+    VideoSettingsRequestT {
+        mode: WindowMode::Fullscreen,
+        resolution: Some(Box::new(VideoResolutionT {
+            width: 1920,
+            height: 1080,
+            refresh_millihertz: 0,
+        })),
     }
 }
 
@@ -920,5 +978,10 @@ pub fn all_sample_messages() -> Vec<MessageT> {
             requirements_open: true,
         })),
         MessageT::MenuView(Box::new(sample_menu_view())),
+        // Video options (2026-12-14, slice 2): appended in
+        // the union after MenuView, VideoState then
+        // VideoSettingsRequest — same order here.
+        MessageT::VideoState(Box::new(sample_video_state())),
+        MessageT::VideoSettingsRequest(Box::new(sample_video_settings_request())),
     ]
 }

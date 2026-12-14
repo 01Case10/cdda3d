@@ -382,6 +382,23 @@ fn serve_one(
                     &MessageT::Snapshot(Box::new(world.snapshot(reg))),
                 )?;
             }
+            MessageT::VideoState(state) => {
+                // Video options (slice 2): the engine's
+                // authoritative echo seeds/corrects the
+                // Options holder; reply with a UI publish
+                // so the rows show the confirmed values.
+                eprintln!(
+                    "sim-server: video state mode={:?} resolution={:?}",
+                    state.mode,
+                    state
+                        .resolution
+                        .as_ref()
+                        .map(|r| (r.width, r.height))
+                );
+                for msg in world.apply_video_state(reg, &state) {
+                    send(&mut stream, &msg)?;
+                }
+            }
             MessageT::PickResult(p) => {
                 // S4: recorded on the world (a pick is a query
                 // answer — it never mutates the world). The one

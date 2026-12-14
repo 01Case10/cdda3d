@@ -853,6 +853,16 @@ fn describe(msg: &MessageT) -> String {
             v.rows.as_ref().map_or(0, |r| r.len()),
             v.cursor
         ),
+        MessageT::VideoState(v) => format!(
+            "VideoState mode={:?} resolution={:?}",
+            v.mode,
+            v.resolution.as_ref().map(|r| (r.width, r.height))
+        ),
+        MessageT::VideoSettingsRequest(v) => format!(
+            "VideoSettingsRequest mode={:?} resolution={:?}",
+            v.mode,
+            v.resolution.as_ref().map(|r| (r.width, r.height))
+        ),
         MessageT::Ping(p) => format!("Ping nonce={}", p.nonce),
         MessageT::Pong(p) => format!("Pong nonce={}", p.nonce),
         MessageT::Input(_) => "Input".to_string(),
@@ -1722,6 +1732,8 @@ fn message_kind_name(msg: &MessageT) -> &'static str {
         MessageT::Effects(_) => "Effects",
         MessageT::UiFrame(_) => "UiFrame",
         MessageT::MenuView(_) => "MenuView",
+        MessageT::VideoState(_) => "VideoState",
+        MessageT::VideoSettingsRequest(_) => "VideoSettingsRequest",
         MessageT::Input(_) => "Input",
         MessageT::Ping(_) => "Ping",
         MessageT::Pong(_) => "Pong",

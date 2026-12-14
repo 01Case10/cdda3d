@@ -39,7 +39,7 @@ use std::path::PathBuf;
 
 use proto::{
     decode_message, encode_message, CraftRequirementKind, CraftRequirementsViewT, InputKind,
-    InputT, MessageT, UiFrameT, UiMode,
+    InputT, MessageT, UiFrameT, UiMode, VideoResolutionT, VideoStateT, WindowMode,
 };
 use sim::ui::{MenuId, MenuStyle};
 use sim::{DefRegistry, Scene, World};
@@ -1800,6 +1800,172 @@ fn t_mnu_menu_style_control() {
         fresh.ui_grid().row_strings(),
         "toggled Classic grid matches a fresh Classic world"
     );
+}
+
+/// Video options slice 2 (plan
+/// ~/workspace/your_files/video-options-plan-2026-12-14.md
+/// §2.5/§3): the Video rows are present and cyclable in
+/// BOTH styles from the one row model — grid labels and
+/// MenuView rows agree (Classic/Modern row parity), a pick
+/// emits VideoSettingsRequest without moving the displayed
+/// value, and only the engine's VideoState echo updates
+/// the rows. Before any echo the rows are disabled.
+#[test]
+fn t_video_options_rows_both_styles() {
+    const KEY_LEFT: i32 = 0x1010;
+    const KEY_RIGHT: i32 = 0x1011;
+    fn video_state(mode: WindowMode, res: (u32, u32), refresh: u32) -> VideoStateT {
+        let r = |w: u32, h: u32, hz: u32| {
+            let mut res = VideoResolutionT::default();
+            res.width = w;
+            res.height = h;
+            res.refresh_millihertz = hz;
+            res
+        };
+        let mut state = VideoStateT::default();
+        state.mode = mode;
+        state.resolution = Some(Box::new(r(res.0, res.1, refresh)));
+        state.resolutions = Some(vec![
+            r(2560, 1440, 144_000),
+            r(1920, 1080, 144_000),
+            r(1280, 720, 60_000),
+            r(800, 600, 60_000),
+        ]);
+        state.native_resolution = Some(Box::new(r(2560, 1440, 144_000)));
+        state
+    }
+    fn requests(msgs: &[MessageT]) -> Vec<(WindowMode, (u32, u32))> {
+        msgs.iter()
+            .filter_map(|m| match m {
+                MessageT::VideoSettingsRequest(req) => Some((
+                    req.mode,
+                    req.resolution
+                        .as_ref()
+                        .map(|r| (r.width, r.height))
+                        .unwrap_or((0, 0)),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    for style in [MenuStyle::Classic, MenuStyle::Modern] {
+        let (mut world, reg) = build_lab_ui_start(style, "main-menu");
+        world.apply_input(&reg, &key_input('t'));
+        world.apply_input(&reg, &enter_input());
+        assert_eq!(world.ui_state(), sim::ui::UiState::Options, "{style:?}");
+
+        // Before any echo: disabled rows, cycling emits
+        // nothing.
+        let rows = world.ui_grid().row_strings();
+        assert!(contains(&rows, "Video"), "{style:?} Video heading: {rows:?}");
+        assert!(
+            contains(&rows, "Window mode: not available in this session"),
+            "{style:?} disabled mode row: {rows:?}"
+        );
+        drive(&mut world, &reg, "jjjjj");
+        assert_eq!(world.ui.cursor(), 5, "{style:?} cursor on Window mode");
+        let msgs = world.apply_input(&reg, &key_code_input(KEY_RIGHT));
+        assert!(requests(&msgs).is_empty(), "{style:?} no echo, no request");
+
+        // The engine echo seeds the holder; rows show the
+        // confirmed values in grid AND MenuView (parity).
+        world.apply_video_state(&reg, &video_state(WindowMode::Windowed, (1280, 720), 60_000));
+        let rows = world.ui_grid().row_strings();
+        assert!(contains(&rows, "Window mode: Windowed"), "{style:?}: {rows:?}");
+        assert!(contains(&rows, "Resolution: 1280x720"), "{style:?}: {rows:?}");
+        let view = world.ui.options_menu_view();
+        let view_rows = view.rows.expect("rows");
+        assert_eq!(view_rows.len(), 7, "{style:?} seven rows");
+        assert_eq!(view_rows[5].id.as_deref(), Some("video-mode"));
+        assert_eq!(view_rows[6].id.as_deref(), Some("video-resolution"));
+        for row in &view_rows[5..] {
+            let label = row.label.as_deref().unwrap();
+            assert!(
+                contains(&rows, label),
+                "{style:?} MenuView label {label:?} is on the grid: {rows:?}"
+            );
+        }
+        assert_eq!(view_rows[5].checked_text.as_deref(), Some("Windowed"));
+        assert_eq!(view_rows[6].checked_text.as_deref(), Some("1280x720"));
+
+        // Right cycles the mode: request emitted, displayed
+        // value unmoved until the echo.
+        let msgs = world.apply_input(&reg, &key_code_input(KEY_RIGHT));
+        assert_eq!(
+            requests(&msgs),
+            vec![(WindowMode::Borderless, (1280, 720))],
+            "{style:?} mode pick requests Borderless at the current resolution"
+        );
+        let rows = world.ui_grid().row_strings();
+        assert!(
+            contains(&rows, "Window mode: Windowed"),
+            "{style:?} unconfirmed pick is not displayed: {rows:?}"
+        );
+
+        // Echo Borderless: resolution row shows native and
+        // refuses to cycle.
+        world.apply_video_state(
+            &reg,
+            &video_state(WindowMode::Borderless, (1280, 720), 60_000),
+        );
+        let rows = world.ui_grid().row_strings();
+        assert!(contains(&rows, "Window mode: Borderless"), "{style:?}: {rows:?}");
+        assert!(
+            contains(&rows, "Resolution: native 2560x1440"),
+            "{style:?} borderless resolution row: {rows:?}"
+        );
+        drive(&mut world, &reg, "j");
+        assert_eq!(world.ui.cursor(), 6, "{style:?} cursor on Resolution");
+        let msgs = world.apply_input(&reg, &key_code_input(KEY_RIGHT));
+        assert!(
+            requests(&msgs).is_empty(),
+            "{style:?} resolution row disabled in Borderless"
+        );
+        let msgs = world.apply_input(&reg, &enter_input());
+        assert!(requests(&msgs).is_empty(), "{style:?} Enter also disabled there");
+
+        // Back to Windowed via Left on the mode row, echo,
+        // then cycle the resolution both ways + Enter.
+        drive(&mut world, &reg, "k");
+        let msgs = world.apply_input(&reg, &key_code_input(KEY_LEFT));
+        assert_eq!(
+            requests(&msgs),
+            vec![(WindowMode::Windowed, (1280, 720))],
+            "{style:?} Left cycles Borderless back to Windowed"
+        );
+        world.apply_video_state(&reg, &video_state(WindowMode::Windowed, (1280, 720), 60_000));
+        drive(&mut world, &reg, "j");
+        let msgs = world.apply_input(&reg, &key_code_input(KEY_RIGHT));
+        assert_eq!(
+            requests(&msgs),
+            vec![(WindowMode::Windowed, (800, 600))],
+            "{style:?} Right steps down the descending list"
+        );
+        let msgs = world.apply_input(&reg, &key_code_input(KEY_LEFT));
+        assert_eq!(
+            requests(&msgs),
+            vec![(WindowMode::Windowed, (1920, 1080))],
+            "{style:?} Left steps up the list"
+        );
+        let msgs = world.apply_input(&reg, &enter_input());
+        assert_eq!(
+            requests(&msgs),
+            vec![(WindowMode::Windowed, (800, 600))],
+            "{style:?} Enter cycles forward like Right"
+        );
+
+        // Fullscreen echo shows the refresh (D3).
+        world.apply_video_state(
+            &reg,
+            &video_state(WindowMode::Fullscreen, (1920, 1080), 144_000),
+        );
+        let rows = world.ui_grid().row_strings();
+        assert!(
+            contains(&rows, "Resolution: 1920x1080 @ 144 Hz"),
+            "{style:?} fullscreen refresh in row: {rows:?}"
+        );
+    }
 }
 
 /// OVM-01/02/06: overmap opens, cursor travels, closes.

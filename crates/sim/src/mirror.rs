@@ -324,7 +324,9 @@ impl Mirror {
             MessageT::EnvironmentUpdate(_)
             | MessageT::Effects(_)
             | MessageT::UiFrame(_)
-            | MessageT::MenuView(_) => {}
+            | MessageT::MenuView(_)
+            | MessageT::VideoState(_)
+            | MessageT::VideoSettingsRequest(_) => {}
             other => return Err(format!("mirror: unexpected message {other:?}")),
         }
         Ok(())

@@ -70,6 +70,7 @@ fn connect_config(rx: std::sync::mpsc::Receiver<LiveInput>) -> ConnectConfig {
         captures: None,
         models_dir: None,
         billboards_dir: None,
+        video_requests: None,
     }
 }
 

@@ -86,6 +86,7 @@ fn run_session(
             captures: None,
             models_dir: None,
             billboards_dir: None,
+            video_requests: None,
         },
     );
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);

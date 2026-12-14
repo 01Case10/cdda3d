@@ -66,6 +66,7 @@ use proto::sync::{DeltaDecision, HeartbeatTracker, SeqTracker};
 use proto::{
     decode_message, encode_message, FrameDecoder, FrameEncoder, InputKind, InputT, MessageT,
     PickResultT, PingT, ResyncRequestT, ShutdownT, SnapshotT, TileDefsT,
+    VideoSettingsRequestT, VideoStateT,
 };
 
 use crate::capture::{CaptureArgs, CaptureError};
@@ -416,6 +417,15 @@ pub enum LiveInput {
     /// as a `PickResult` message; NOT counted in
     /// `inputs_sent` (that counter counts Input messages).
     Pick(Box<PickResultT>),
+    /// The authoritative video state echo (video options
+    /// slice 2): the windowed app sends it when the window
+    /// opens and whenever the applied state changes; the
+    /// input lane forwards it as a `VideoState` message.
+    /// Queued on this channel before the handshake
+    /// completes, it still lands right after it — the lane
+    /// only starts once the handshake is done. NOT counted
+    /// in `inputs_sent`.
+    VideoState(Box<VideoStateT>),
 }
 
 impl From<i32> for LiveInput {
@@ -503,6 +513,15 @@ pub struct ConnectConfig {
     /// failure is logged and the session continues without
     /// billboards (presentation, not protocol).
     pub billboards_dir: Option<PathBuf>,
+    /// Video options (slice 2): where `VideoSettingsRequest`
+    /// picks from the game go — the windowed app's receiver,
+    /// which validates/applies/persists and echoes the
+    /// corrected `VideoState` back on the input channel.
+    /// `None` (headless `--connect`: no window to apply to)
+    /// logs and drops picks; the game's rows then stay at
+    /// the last echo, and with no echo ever sent they render
+    /// disabled ("not available in this session").
+    pub video_requests: Option<mpsc::Sender<VideoSettingsRequestT>>,
 }
 
 impl Default for ConnectConfig {
@@ -517,6 +536,7 @@ impl Default for ConnectConfig {
             captures: None,
             models_dir: None,
             billboards_dir: None,
+            video_requests: None,
         }
     }
 }
@@ -550,6 +570,7 @@ struct Stats {
     ui_frames: usize,
     menu_views: usize,
     craft_verdicts: usize,
+    video_requests: usize,
     pongs: usize,
     inputs_sent: usize,
 }
@@ -590,6 +611,10 @@ struct Session {
     /// Snapshot is already coming). Cleared when a Snapshot
     /// is accepted.
     resync_pending: bool,
+    /// Video options (slice 2): picks from the game are
+    /// forwarded to the windowed app here (see
+    /// `ConnectConfig::video_requests`).
+    video_requests: Option<mpsc::Sender<VideoSettingsRequestT>>,
 }
 
 impl Session {
@@ -895,6 +920,32 @@ impl Session {
                     let _ = tx.send((**note).clone());
                 }
             }
+            MessageT::VideoSettingsRequest(req) => {
+                // Video options (slice 2): a pick from the
+                // Options rows. The windowed app validates
+                // against the real monitor, applies,
+                // persists, and echoes the corrected
+                // VideoState on the input channel. No app
+                // linked (headless --connect): log and drop
+                // — there is no window to apply to, and the
+                // rows keep showing the last echo.
+                self.stats.video_requests += 1;
+                println!(
+                    "connect: video settings request mode={:?} resolution={:?}",
+                    req.mode,
+                    req.resolution.as_ref().map(|r| (r.width, r.height))
+                );
+                match &self.video_requests {
+                    Some(tx) => {
+                        if tx.send((**req).clone()).is_err() {
+                            println!("connect: video request dropped (window app gone)");
+                        }
+                    }
+                    None => {
+                        println!("connect: video request dropped (no window linked)");
+                    }
+                }
+            }
             MessageT::Ping(p) => {
                 let mut pong = proto::PongT::default();
                 pong.nonce = p.nonce;
@@ -1014,6 +1065,9 @@ fn spawn_input_lane(
                         }
                         LiveInput::Input(input) => (MessageT::Input(Box::new(input)), true),
                         LiveInput::Pick(pick) => (MessageT::PickResult(pick), false),
+                        LiveInput::VideoState(state) => {
+                            (MessageT::VideoState(state), false)
+                        }
                     };
                     let framed = FrameEncoder::encode(&encode_message(&msg));
                     let _guard = send_lock.lock().expect("send lock");
@@ -1099,6 +1153,7 @@ pub fn run_connect_with(
         capture_outcomes: Vec::new(),
         first_capture_done: false,
         resync_pending: false,
+        video_requests: config.video_requests,
     };
     // Entity billboards: load the sprite atlas once, up front;
     // a failure leaves captures billboard-less (logged).
@@ -1324,7 +1379,7 @@ pub fn run_connect_with(
     let _ = ui_lane.join();
     println!(
         "connect: session ended — {} snapshots, {} deltas, {} light updates, {} env updates, \
-         {} effects, {} ui frames, {} menu views, {} pongs, {} inputs sent; player at {:?}",
+         {} effects, {} ui frames, {} menu views, {} video requests, {} pongs, {} inputs sent; player at {:?}",
         session.stats.snapshots,
         session.stats.deltas,
         session.stats.light_updates,
@@ -1332,6 +1387,7 @@ pub fn run_connect_with(
         session.stats.effects,
         session.stats.ui_frames,
         session.stats.menu_views,
+        session.stats.video_requests,
         session.stats.pongs,
         session.stats.inputs_sent,
         session.player_pos

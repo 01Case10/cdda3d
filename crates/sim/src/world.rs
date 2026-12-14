@@ -2995,9 +2995,32 @@ impl World {
         let Some(frame) = self.refresh_ui(reg) else {
             return Vec::new();
         };
-        let mut msgs = self.ui_pre_frame_messages(reg);
+        let mut msgs = Vec::new();
+        // Video options (slice 2): a queued pick rides
+        // FIRST, before the pre-frame messages and the
+        // UiFrame — whose grid still shows the confirmed
+        // values, because the holder only moves on the
+        // engine's VideoState echo (plan §2.1).
+        if let Some(request) = self.ui.take_video_request() {
+            msgs.push(MessageT::VideoSettingsRequest(Box::new(request)));
+        }
+        msgs.extend(self.ui_pre_frame_messages(reg));
         msgs.push(MessageT::UiFrame(Box::new(frame)));
         msgs
+    }
+
+    /// Apply the engine's authoritative `VideoState` echo
+    /// (video options slice 2) and republish the UI so the
+    /// Options rows show the confirmed (possibly clamped)
+    /// values. The reply is the usual publish; outside
+    /// Options it is one UiFrame with unchanged content.
+    pub fn apply_video_state(
+        &mut self,
+        reg: &DefRegistry,
+        state: &proto::VideoStateT,
+    ) -> Vec<MessageT> {
+        self.ui.apply_video_state(state);
+        self.ui_messages(reg)
     }
 
     /// Attach the server-side file store (after the handshake

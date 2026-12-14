@@ -109,11 +109,19 @@ fn modern_options_flush_publishes_menu_view_before_ui_frame() {
     );
     assert!(view.cell_w > 0 && view.cell_h > 0, "cell metrics ride the wire");
     let rows = view.rows.as_ref().expect("rows present");
-    assert_eq!(rows.len(), 5, "two radios + three override rows");
+    assert_eq!(rows.len(), 7, "two radios + three override rows + two video rows");
     let ids: Vec<&str> = rows.iter().map(|r| r.id.as_deref().unwrap()).collect();
     assert_eq!(
         ids,
-        ["modern-radio", "classic-radio", "ov-inventory", "ov-crafting", "ov-character"]
+        [
+            "modern-radio",
+            "classic-radio",
+            "ov-inventory",
+            "ov-crafting",
+            "ov-character",
+            "video-mode",
+            "video-resolution",
+        ]
     );
     assert_eq!(rows[0].kind, MenuRowKind::Radio);
     assert_eq!(rows[0].checked_text.as_deref(), Some("(*)"));
@@ -138,10 +146,26 @@ fn modern_options_flush_publishes_menu_view_before_ui_frame() {
         assert_eq!(row.checked_text.as_deref(), Some("Default (Modern)"));
         assert!(!row.selected);
     }
+    // Video rows (slice 2): no VideoState echo in this
+    // fixture session, so they render disabled rather than
+    // inventing values (plan §2.5).
+    assert_eq!(
+        rows[5].label.as_deref(),
+        Some("Window mode: not available in this session")
+    );
+    assert_eq!(
+        rows[5].checked_text.as_deref(),
+        Some("not available in this session")
+    );
+    assert_eq!(
+        rows[6].label.as_deref(),
+        Some("Resolution: not available in this session")
+    );
+    assert_eq!(rows[6].detail.as_deref(), Some("Physical pixels."));
     // Grid rows ride along so the engine can synthesise the grid
     // click without the sim (must match Ui::OPTIONS_SELECT_ROWS).
     let grid_rows: Vec<i32> = rows.iter().map(|r| r.grid_row).collect();
-    assert_eq!(grid_rows, [5, 8, 14, 15, 16]);
+    assert_eq!(grid_rows, [5, 8, 14, 15, 16, 19, 20]);
 
     // The payload survives the wire: encode/decode round-trip.
     let decoded = decode_message(&encode_message(&msgs[0])).expect("MenuView decodes");
@@ -213,13 +237,24 @@ fn document_from_menu_view_alone_matches_and_click_flips() {
         "MenuView document == in-process document"
     );
     let mut doc = blitz_menu::build_menu_document(&decoded, 800, 600);
-    for sel in ["#options", "#modern-radio", "#classic-radio", "#overrides"] {
+    for sel in [
+        "#options",
+        "#modern-radio",
+        "#classic-radio",
+        "#overrides",
+        "#video",
+        "#video-mode",
+        "#video-resolution",
+    ] {
         assert!(
             doc.query_selector(sel).unwrap().is_some(),
             "document has {sel}"
         );
     }
-    assert_eq!(doc.query_selector_all(".override-row").unwrap().len(), 3);
+    // Three override rows + the two video rows (slice 2
+    // renders them in the override-row shape until slice 3
+    // templates the Video section).
+    assert_eq!(doc.query_selector_all(".override-row").unwrap().len(), 5);
 
     // A click through that document synthesises the grid click for
     // the row — exactly what the in-process forwarding sends.

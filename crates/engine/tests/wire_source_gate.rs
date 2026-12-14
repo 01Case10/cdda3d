@@ -390,6 +390,7 @@ fn connect_session_captures_live_wire_world() {
             }),
             models_dir: None,
             billboards_dir: None,
+            video_requests: None,
         },
     );
 

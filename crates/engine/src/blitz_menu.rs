@@ -84,18 +84,34 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
     let sel = |row: &proto::MenuRowT| if row.selected { " selected" } else { "" };
     let title = esc(view.title.as_deref().unwrap_or(""));
     let footer = esc(view.footer.as_deref().unwrap_or(""));
-    if view.menu_id.as_deref() == Some("options") && rows.len() == 5 {
-        let overrides: Vec<String> = rows[2..]
-            .iter()
-            .map(|row| {
-                format!(
-                    r#"<div class="override-row{}" id="{}">{}</div>"#,
-                    sel(row),
-                    esc(row.id.as_deref().unwrap_or("")),
-                    display_label(row.label.as_deref().unwrap_or(""))
-                )
-            })
-            .collect();
+    // Slice 2 (video options) grew the row model 5 -> 7
+    // (video-mode / video-resolution after the overrides).
+    // Until slice 3 gives the Video section its own
+    // template/CSS, the extra rows render with the
+    // override-row shape under their own heading — real
+    // labels, real ids, and the live click path already
+    // resolves through the payload's id/grid_row, so they
+    // are clickable today. (Slice-3 overlap point: this
+    // guard + the section below.)
+    if view.menu_id.as_deref() == Some("options") && rows.len() >= 5 {
+        let row_div = |row: &proto::MenuRowT| {
+            format!(
+                r#"<div class="override-row{}" id="{}">{}</div>"#,
+                sel(row),
+                esc(row.id.as_deref().unwrap_or("")),
+                display_label(row.label.as_deref().unwrap_or(""))
+            )
+        };
+        let overrides: Vec<String> = rows[2..5].iter().map(row_div).collect();
+        let video: Vec<String> = rows[5..].iter().map(row_div).collect();
+        let video_section = if video.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "  <section id=\"video\"><h2>Video</h2>\n{}\n  </section>\n",
+                video.join("\n")
+            )
+        };
         return format!(
             r#"<!DOCTYPE html>
 <html><head><style>{OPTIONS_CSS}</style></head>
@@ -111,7 +127,7 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
   <section id="overrides"><h2>Per-menu override:</h2>
 {}
   </section>
-  <footer>{footer}</footer>
+{video_section}  <footer>{footer}</footer>
 </main></body></html>"#,
             sel(&rows[0]),
             esc(rows[0].id.as_deref().unwrap_or("")),
@@ -1638,20 +1654,24 @@ pub fn render_menu_frame(
 // Input forwarding: document hit -> the grid menu's own sim input.
 // ---------------------------------------------------------------------
 
-/// Document selectors for the five selectable Options rows, in cursor
-/// order (0 = Modern radio, 1 = Classic radio, 2..4 = overrides).
-pub const OPTIONS_ROW_SELECTORS: [&str; 5] = [
+/// Document selectors for the seven selectable Options rows, in cursor
+/// order (0 = Modern radio, 1 = Classic radio, 2..4 = overrides,
+/// 5..6 = video rows, slice 2).
+pub const OPTIONS_ROW_SELECTORS: [&str; 7] = [
     "#modern-radio",
     "#classic-radio",
     "#ov-inventory",
     "#ov-crafting",
     "#ov-character",
+    "#video-mode",
+    "#video-resolution",
 ];
 
-/// The grid rows those five rows live on — must match
-/// `Ui::OPTIONS_SELECT_ROWS` ([5, 8, 14, 15, 16]). The forwarding layer
-/// translates a document hit into the grid click for that row.
-pub const OPTIONS_GRID_ROWS: [usize; 5] = [5, 8, 14, 15, 16];
+/// The grid rows those seven rows live on — must match
+/// `Ui::OPTIONS_SELECT_ROWS` ([5, 8, 14, 15, 16, 19, 20]). The
+/// forwarding layer translates a document hit into the grid click
+/// for that row.
+pub const OPTIONS_GRID_ROWS: [usize; 7] = [5, 8, 14, 15, 16, 19, 20];
 
 fn mouse_input(x: i32, y: i32) -> InputT {
     let mut input = InputT::default();

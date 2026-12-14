@@ -245,6 +245,7 @@ fn start_session(scene_file: PathBuf, tag: &str) -> Session {
             captures: None,
             models_dir: Some(ultica.clone()),
             billboards_dir: Some(ultica),
+            video_requests: None,
         },
     );
     // The established run_session pattern (wire_gi_gate): wait for
