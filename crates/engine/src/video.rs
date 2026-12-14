@@ -1,0 +1,786 @@
+//! Video settings (video-options plan, slice 1): window mode +
+//! resolution, owned by the engine — only the engine can see
+//! monitors, apply a mode, or know the size before any sim
+//! connects. Decisions D1-D8 all A (Joey, 2026-12-14): Windowed
+//! 1280x720 default, borderless = native-resolution borderless
+//! fullscreen, no refresh-rate row (exclusive picks the highest
+//! refresh at the chosen size), resolution list from the
+//! monitor's modes at >=800x600, settings in the platform config
+//! dir, dragged windowed size remembered (not position), no
+//! Alt+Enter. The keep/revert confirm (D7) is slice 4; the
+//! Options rows are slices 2-3 — this module is settings,
+//! persistence, CLI overrides and the pure mode/resolution
+//! validation those slices build on.
+//!
+//! Sizes are physical pixels end to end (what the surface
+//! renders), matching the plan's §2.3.
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+/// Smallest resolution the Options list offers (D4): below this
+/// the grid menus stop fitting.
+pub const MIN_RESOLUTION: (u32, u32) = (800, 600);
+
+/// Sanity cap for a size read from the settings file or CLI: far
+/// above any real display, low enough that a hand-edited file
+/// cannot ask the surface for an absurd allocation.
+const MAX_DIMENSION: u32 = 16384;
+
+/// Settings-file format version written by `save`.
+const SETTINGS_VERSION: u64 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowMode {
+    Windowed,
+    /// Borderless fullscreen at the monitor's native resolution
+    /// (D2): no resolution of its own.
+    Borderless,
+    /// Exclusive fullscreen at the chosen resolution (D3:
+    /// highest refresh the monitor offers at that size).
+    Fullscreen,
+}
+
+impl WindowMode {
+    /// The CLI / settings-file spelling.
+    pub fn name(self) -> &'static str {
+        match self {
+            WindowMode::Windowed => "windowed",
+            WindowMode::Borderless => "borderless",
+            WindowMode::Fullscreen => "fullscreen",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<WindowMode> {
+        match s {
+            "windowed" => Some(WindowMode::Windowed),
+            "borderless" => Some(WindowMode::Borderless),
+            "fullscreen" => Some(WindowMode::Fullscreen),
+            _ => None,
+        }
+    }
+}
+
+/// The engine's video settings: what the window opens as, and
+/// what the Options screen (slice 2) will edit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VideoSettings {
+    pub mode: WindowMode,
+    /// Chosen resolution, physical pixels. Drives exclusive
+    /// fullscreen and, until a drag says otherwise, the windowed
+    /// size. Ignored in borderless (native resolution, D2).
+    pub resolution: (u32, u32),
+    /// Last dragged windowed size (D6: size remembered, position
+    /// not). `None` = the windowed size is `resolution`.
+    pub windowed_size: Option<(u32, u32)>,
+}
+
+impl Default for VideoSettings {
+    /// D1: first run opens Windowed at 1280x720, explicitly —
+    /// not the platform-default window size.
+    fn default() -> Self {
+        VideoSettings {
+            mode: WindowMode::Windowed,
+            resolution: (1280, 720),
+            windowed_size: None,
+        }
+    }
+}
+
+impl VideoSettings {
+    /// The size a Windowed window opens / returns to: the
+    /// remembered drag size if there is one, else the chosen
+    /// resolution.
+    pub fn effective_windowed_size(&self) -> (u32, u32) {
+        self.windowed_size.unwrap_or(self.resolution)
+    }
+
+    /// Parse settings-file JSON. Field-by-field fallback: a
+    /// corrupt file, a non-object root, an unknown version, or a
+    /// missing/wrong-typed/invalid field yields defaults for the
+    /// affected fields — a hand-edited file must never stop the
+    /// game opening (plan §2.4).
+    pub fn from_json(text: &str) -> VideoSettings {
+        let default = VideoSettings::default();
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+            return default;
+        };
+        let Some(obj) = value.as_object() else {
+            return default;
+        };
+        // A version this build does not understand may give the
+        // fields different meanings; fall back wholesale rather
+        // than guess. A missing version reads as version 1 (the
+        // fields are self-describing).
+        if let Some(version) = obj.get("version") {
+            if version.as_u64() != Some(SETTINGS_VERSION) {
+                return default;
+            }
+        }
+        VideoSettings {
+            mode: obj
+                .get("window_mode")
+                .and_then(|v| v.as_str())
+                .and_then(WindowMode::parse)
+                .unwrap_or(default.mode),
+            resolution: obj
+                .get("resolution")
+                .and_then(parse_size_value)
+                .unwrap_or(default.resolution),
+            windowed_size: match obj.get("windowed_size") {
+                // Absent or explicit null: no remembered drag.
+                None => None,
+                Some(v) if v.is_null() => None,
+                Some(v) => parse_size_value(v),
+            },
+        }
+    }
+
+    fn to_json(&self) -> String {
+        #[derive(Serialize)]
+        struct SettingsFile {
+            version: u64,
+            window_mode: WindowMode,
+            resolution: [u32; 2],
+            windowed_size: Option<[u32; 2]>,
+        }
+        let file = SettingsFile {
+            version: SETTINGS_VERSION,
+            window_mode: self.mode,
+            resolution: [self.resolution.0, self.resolution.1],
+            windowed_size: self.windowed_size.map(|(w, h)| [w, h]),
+        };
+        // Serializing this fixed shape cannot fail; the fallback
+        // is unreachable and only avoids an unwrap in a save path.
+        serde_json::to_string_pretty(&file).unwrap_or_else(|_| "{}".to_string())
+    }
+}
+
+/// A `[width, height]` JSON pair of sane physical-pixel sizes.
+fn parse_size_value(value: &serde_json::Value) -> Option<(u32, u32)> {
+    let pair = value.as_array()?;
+    if pair.len() != 2 {
+        return None;
+    }
+    let dim = |v: &serde_json::Value| -> Option<u32> {
+        let n = v.as_u64()?;
+        if n == 0 || n > MAX_DIMENSION as u64 {
+            return None;
+        }
+        Some(n as u32)
+    };
+    Some((dim(&pair[0])?, dim(&pair[1])?))
+}
+
+/// Where the settings file lives (D5), as a pure function of an
+/// environment lookup so both platform shapes are testable on
+/// either OS. `None` when the needed variable is absent/empty —
+/// then there is no persistence and defaults rule.
+///
+/// - Windows: `%APPDATA%\CDDAVoxel\settings.json`
+/// - Linux: `$XDG_CONFIG_HOME/cdda-voxel/settings.json`, else
+///   `$HOME/.config/cdda-voxel/settings.json`. A relative
+///   `XDG_CONFIG_HOME` is ignored (the XDG spec says relative
+///   paths are invalid there), falling back to `$HOME`.
+pub fn settings_path_from_env(
+    windows: bool,
+    env: impl Fn(&str) -> Option<String>,
+) -> Option<PathBuf> {
+    let nonempty = |name: &str| env(name).filter(|v| !v.is_empty());
+    if windows {
+        let appdata = nonempty("APPDATA")?;
+        Some(
+            PathBuf::from(appdata)
+                .join("CDDAVoxel")
+                .join("settings.json"),
+        )
+    } else if let Some(xdg) = nonempty("XDG_CONFIG_HOME").filter(|v| Path::new(v).is_absolute()) {
+        Some(PathBuf::from(xdg).join("cdda-voxel").join("settings.json"))
+    } else {
+        let home = nonempty("HOME")?;
+        Some(
+            PathBuf::from(home)
+                .join(".config")
+                .join("cdda-voxel")
+                .join("settings.json"),
+        )
+    }
+}
+
+/// This platform's settings path, from the real environment.
+pub fn settings_path() -> Option<PathBuf> {
+    settings_path_from_env(cfg!(windows), |name| std::env::var(name).ok())
+}
+
+/// Load settings from `path`. Missing file = defaults (first
+/// run). Unreadable/corrupt = defaults with a log line; loading
+/// never fails startup.
+pub fn load(path: Option<&Path>) -> VideoSettings {
+    let Some(path) = path else {
+        return VideoSettings::default();
+    };
+    match std::fs::read_to_string(path) {
+        Ok(text) => {
+            if !text.trim().is_empty() && serde_json::from_str::<serde_json::Value>(&text).is_err()
+            {
+                eprintln!(
+                    "voxel-engine: settings file {} is not valid JSON; using defaults",
+                    path.display()
+                );
+            }
+            VideoSettings::from_json(&text)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => VideoSettings::default(),
+        Err(e) => {
+            eprintln!(
+                "voxel-engine: cannot read settings file {} ({e}); using defaults",
+                path.display()
+            );
+            VideoSettings::default()
+        }
+    }
+}
+
+/// Save settings atomically-ish (plan §2.4): create the parent
+/// dir, write a temp file beside the target, rename over it —
+/// a crash mid-save leaves the old file, never a half-written
+/// one.
+pub fn save(path: &Path, settings: &VideoSettings) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    let result =
+        std::fs::write(&tmp, settings.to_json() + "\n").and_then(|()| std::fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// CLI overrides (`--window-mode`, `--resolution`). Precedence:
+/// CLI > settings file > default (plan §2.4). Any override
+/// suppresses settings-file writes for the whole run, so a
+/// testing launch never rewrites the player's file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CliOverrides {
+    pub mode: Option<WindowMode>,
+    pub resolution: Option<(u32, u32)>,
+}
+
+impl CliOverrides {
+    pub fn is_overridden(&self) -> bool {
+        self.mode.is_some() || self.resolution.is_some()
+    }
+
+    /// Apply over file/default settings. A CLI resolution also
+    /// clears the remembered drag size, so the window actually
+    /// opens at the size the flag named.
+    pub fn apply(&self, mut settings: VideoSettings) -> VideoSettings {
+        if let Some(mode) = self.mode {
+            settings.mode = mode;
+        }
+        if let Some(resolution) = self.resolution {
+            settings.resolution = resolution;
+            settings.windowed_size = None;
+        }
+        settings
+    }
+}
+
+/// Parse `--window-mode <mode>` / `--resolution <WxH>` out of
+/// the full argument list (other flags are not this function's
+/// business). A repeated flag's last value wins. Invalid or
+/// missing values are an error naming the flag — never a silent
+/// fallback, so a typo'd launch script fails loudly.
+pub fn parse_cli(args: &[String]) -> Result<CliOverrides, String> {
+    let mut overrides = CliOverrides::default();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--window-mode" => {
+                let value = args.get(i + 1).ok_or_else(|| {
+                    "--window-mode needs a value (windowed|borderless|fullscreen)".to_string()
+                })?;
+                overrides.mode = Some(WindowMode::parse(value).ok_or_else(|| {
+                    format!(
+                        "invalid --window-mode '{value}' (expected windowed|borderless|fullscreen)"
+                    )
+                })?);
+                i += 2;
+            }
+            "--resolution" => {
+                let value = args.get(i + 1).ok_or_else(|| {
+                    "--resolution needs a value (WxH, e.g. 1920x1080)".to_string()
+                })?;
+                overrides.resolution = Some(parse_resolution(value).ok_or_else(|| {
+                    format!("invalid --resolution '{value}' (expected WxH, e.g. 1920x1080)")
+                })?);
+                i += 2;
+            }
+            _ => i += 1,
+        }
+    }
+    Ok(overrides)
+}
+
+/// `WxH` in physical pixels, both dimensions sane. No floor:
+/// the >=800x600 rule (D4) governs the Options list, not an
+/// explicit flag or a hand-edited file.
+pub fn parse_resolution(s: &str) -> Option<(u32, u32)> {
+    let (w, h) = s.split_once('x')?;
+    let dim = |part: &str| -> Option<u32> {
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let n: u32 = part.parse().ok()?;
+        (n > 0 && n <= MAX_DIMENSION).then_some(n)
+    };
+    Some((dim(w)?, dim(h)?))
+}
+
+/// Everything the windowed app needs to open in the chosen mode
+/// and persist later changes: the resolved settings (CLI already
+/// applied), where they save to, and whether a CLI override
+/// suppresses writes this run.
+#[derive(Debug, Clone, Default)]
+pub struct VideoLaunch {
+    pub settings: VideoSettings,
+    pub settings_path: Option<PathBuf>,
+    pub cli_overridden: bool,
+}
+
+impl VideoLaunch {
+    /// Resolve from the real environment + CLI: settings file
+    /// (or defaults) with CLI overrides on top.
+    pub fn resolve(overrides: CliOverrides) -> VideoLaunch {
+        let settings_path = settings_path();
+        VideoLaunch {
+            settings: overrides.apply(load(settings_path.as_deref())),
+            settings_path,
+            cli_overridden: overrides.is_overridden(),
+        }
+    }
+
+    /// Persist `settings` unless a CLI override suppresses
+    /// writes or there is nowhere to write. Failures log, never
+    /// fail the run.
+    pub fn persist(&self, settings: &VideoSettings) {
+        if self.cli_overridden {
+            return;
+        }
+        if let Some(path) = &self.settings_path {
+            if let Err(e) = save(path, settings) {
+                eprintln!(
+                    "voxel-engine: cannot save settings to {} ({e})",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+/// One monitor video mode as the pure helpers see it:
+/// `(width, height, refresh_millihertz)`, physical pixels.
+pub type ModeSpec = (u32, u32, u32);
+
+/// The selectable resolutions for a monitor (D4): its modes'
+/// sizes deduped, below-800x600 dropped, sorted descending by
+/// area (then width, then height). `current` is always in the
+/// list — even below the floor or unreported by this monitor
+/// (a dragged size, another monitor's config) — so the Options
+/// row can always show the size actually in use. A zero current
+/// is not a size and is not included.
+pub fn resolution_list(modes: &[ModeSpec], current: (u32, u32)) -> Vec<(u32, u32)> {
+    let mut sizes: Vec<(u32, u32)> = modes
+        .iter()
+        .map(|&(w, h, _)| (w, h))
+        .filter(|&(w, h)| w >= MIN_RESOLUTION.0 && h >= MIN_RESOLUTION.1)
+        .collect();
+    if current.0 > 0 && current.1 > 0 && !sizes.contains(&current) {
+        sizes.push(current);
+    }
+    sizes.sort_by(|a, b| {
+        let area = |s: &(u32, u32)| s.0 as u64 * s.1 as u64;
+        area(b)
+            .cmp(&area(a))
+            .then(b.0.cmp(&a.0))
+            .then(b.1.cmp(&a.1))
+    });
+    sizes.dedup();
+    sizes
+}
+
+/// Pick the exclusive-fullscreen mode for `wanted` (D3): an
+/// exact size at the highest refresh the monitor offers there;
+/// if the monitor has no such size, the nearest size — smallest
+/// area difference, ties broken by higher refresh, then larger
+/// area, then wider, then taller. `None` only when the monitor
+/// reports no modes at all (caller falls back to borderless).
+pub fn pick_exclusive_mode(modes: &[ModeSpec], wanted: (u32, u32)) -> Option<ModeSpec> {
+    let exact = modes
+        .iter()
+        .filter(|&&(w, h, _)| (w, h) == wanted)
+        .max_by_key(|&&(_, _, refresh)| refresh);
+    if let Some(&mode) = exact {
+        return Some(mode);
+    }
+    let wanted_area = wanted.0 as i64 * wanted.1 as i64;
+    modes.iter().copied().min_by(|a, b| {
+        let area = |m: &ModeSpec| m.0 as i64 * m.1 as i64;
+        let diff = |m: &ModeSpec| (area(m) - wanted_area).abs();
+        diff(a)
+            .cmp(&diff(b))
+            .then(b.2.cmp(&a.2))
+            .then(area(b).cmp(&area(a)))
+            .then(b.0.cmp(&a.0))
+            .then(b.1.cmp(&a.1))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn default_is_windowed_1280x720() {
+        let s = VideoSettings::default();
+        assert_eq!(s.mode, WindowMode::Windowed);
+        assert_eq!(s.resolution, (1280, 720));
+        assert_eq!(s.windowed_size, None);
+        assert_eq!(s.effective_windowed_size(), (1280, 720));
+    }
+
+    #[test]
+    fn effective_windowed_size_prefers_remembered_drag() {
+        let s = VideoSettings {
+            windowed_size: Some((1600, 900)),
+            ..VideoSettings::default()
+        };
+        assert_eq!(s.effective_windowed_size(), (1600, 900));
+    }
+
+    #[test]
+    fn mode_names_round_trip() {
+        for mode in [
+            WindowMode::Windowed,
+            WindowMode::Borderless,
+            WindowMode::Fullscreen,
+        ] {
+            assert_eq!(WindowMode::parse(mode.name()), Some(mode));
+        }
+        assert_eq!(WindowMode::parse("Windowed"), None);
+        assert_eq!(WindowMode::parse(""), None);
+    }
+
+    #[test]
+    fn corrupt_json_falls_back_to_defaults() {
+        for text in ["", "not json", "{", "[1,2]", "42", "\"windowed\"", "null"] {
+            assert_eq!(
+                VideoSettings::from_json(text),
+                VideoSettings::default(),
+                "input: {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn partial_fields_fall_back_individually() {
+        // Only the mode present: the rest default.
+        let s = VideoSettings::from_json(r#"{"window_mode":"borderless"}"#);
+        assert_eq!(s.mode, WindowMode::Borderless);
+        assert_eq!(s.resolution, (1280, 720));
+        assert_eq!(s.windowed_size, None);
+
+        // Wrong-typed / invalid fields fall back; valid
+        // neighbours survive.
+        let s = VideoSettings::from_json(
+            r#"{"version":1,"window_mode":"sideways","resolution":[1920,1080],
+                "windowed_size":"big"}"#,
+        );
+        assert_eq!(s.mode, WindowMode::Windowed);
+        assert_eq!(s.resolution, (1920, 1080));
+        assert_eq!(s.windowed_size, None);
+
+        let s = VideoSettings::from_json(
+            r#"{"window_mode":3,"resolution":[0,1080],"windowed_size":[1600,900]}"#,
+        );
+        assert_eq!(s.mode, WindowMode::Windowed);
+        assert_eq!(s.resolution, (1280, 720));
+        assert_eq!(s.windowed_size, Some((1600, 900)));
+
+        // Malformed size shapes.
+        for bad in ["[1920]", "[1920,1080,60]", "[-1920,1080]", "[1920.5,1080]"] {
+            let s = VideoSettings::from_json(&format!(r#"{{"resolution":{bad}}}"#));
+            assert_eq!(s.resolution, (1280, 720), "input: {bad}");
+        }
+
+        // Unknown keys are ignored (future fields).
+        let s =
+            VideoSettings::from_json(r#"{"version":1,"window_mode":"fullscreen","vsync":true}"#);
+        assert_eq!(s.mode, WindowMode::Fullscreen);
+    }
+
+    #[test]
+    fn unknown_version_falls_back_wholesale() {
+        let s = VideoSettings::from_json(
+            r#"{"version":2,"window_mode":"fullscreen","resolution":[3840,2160]}"#,
+        );
+        assert_eq!(s, VideoSettings::default());
+        let s = VideoSettings::from_json(r#"{"version":"1","window_mode":"fullscreen"}"#);
+        assert_eq!(s, VideoSettings::default());
+    }
+
+    #[test]
+    fn save_load_round_trip_in_temp_dir() {
+        let dir =
+            std::env::temp_dir().join(format!("cdda-voxel-video-test-{}", std::process::id()));
+        let path = dir.join("nested").join("settings.json");
+        let settings = VideoSettings {
+            mode: WindowMode::Fullscreen,
+            resolution: (2560, 1440),
+            windowed_size: Some((1600, 900)),
+        };
+        save(&path, &settings).expect("save");
+        assert_eq!(load(Some(&path)), settings);
+        // The temp file is renamed away, not left behind.
+        let leftovers: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
+            .collect();
+        assert!(leftovers.is_empty(), "temp leftovers: {leftovers:?}");
+        // Overwrite with defaults round-trips too (null size).
+        save(&path, &VideoSettings::default()).expect("re-save");
+        assert_eq!(load(Some(&path)), VideoSettings::default());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn load_missing_or_no_path_is_defaults() {
+        assert_eq!(load(None), VideoSettings::default());
+        let missing = std::env::temp_dir().join("cdda-voxel-video-test-absent/settings.json");
+        assert_eq!(load(Some(&missing)), VideoSettings::default());
+    }
+
+    #[test]
+    fn settings_path_windows_shape() {
+        let env = |name: &str| match name {
+            "APPDATA" => Some(r"C:\Users\grave\AppData\Roaming".to_string()),
+            _ => None,
+        };
+        let path = settings_path_from_env(true, env).expect("path");
+        // Component-wise: separators differ when this test runs
+        // on Linux, the shape must not.
+        let tail: Vec<String> = path
+            .components()
+            .rev()
+            .take(2)
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(tail, ["settings.json", "CDDAVoxel"]);
+        assert!(path.starts_with(r"C:\Users\grave\AppData\Roaming"));
+
+        // No APPDATA (or empty): no persistence.
+        assert_eq!(settings_path_from_env(true, |_| None), None);
+        assert_eq!(settings_path_from_env(true, |_| Some(String::new())), None);
+    }
+
+    #[test]
+    fn settings_path_linux_shape() {
+        // XDG set (absolute): wins over HOME.
+        let env = |name: &str| match name {
+            "XDG_CONFIG_HOME" => Some("/home/joey/.config-xdg".to_string()),
+            "HOME" => Some("/home/joey".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            settings_path_from_env(false, env),
+            Some(PathBuf::from(
+                "/home/joey/.config-xdg/cdda-voxel/settings.json"
+            ))
+        );
+        // XDG unset: HOME/.config.
+        let env = |name: &str| (name == "HOME").then(|| "/home/joey".to_string());
+        assert_eq!(
+            settings_path_from_env(false, env),
+            Some(PathBuf::from("/home/joey/.config/cdda-voxel/settings.json"))
+        );
+        // Relative XDG is invalid per spec: falls back to HOME.
+        let env = |name: &str| match name {
+            "XDG_CONFIG_HOME" => Some("relative/config".to_string()),
+            "HOME" => Some("/home/joey".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            settings_path_from_env(false, env),
+            Some(PathBuf::from("/home/joey/.config/cdda-voxel/settings.json"))
+        );
+        // Neither: no persistence.
+        assert_eq!(settings_path_from_env(false, |_| None), None);
+    }
+
+    #[test]
+    fn cli_parse_and_precedence() {
+        // No flags: no override, file/default settings stand.
+        let none = parse_cli(&args(&["--connect-window", "sock"])).unwrap();
+        assert_eq!(none, CliOverrides::default());
+        assert!(!none.is_overridden());
+
+        let both = parse_cli(&args(&[
+            "--window-mode",
+            "fullscreen",
+            "--resolution",
+            "2560x1440",
+        ]))
+        .unwrap();
+        assert!(both.is_overridden());
+        let file = VideoSettings {
+            mode: WindowMode::Borderless,
+            resolution: (1920, 1080),
+            windowed_size: Some((1600, 900)),
+        };
+        let resolved = both.apply(file);
+        assert_eq!(resolved.mode, WindowMode::Fullscreen);
+        assert_eq!(resolved.resolution, (2560, 1440));
+        // CLI resolution clears the remembered drag size so the
+        // window opens at the size the flag named.
+        assert_eq!(resolved.effective_windowed_size(), (2560, 1440));
+
+        // Mode-only override keeps file resolution + drag size.
+        let mode_only = parse_cli(&args(&["--window-mode", "windowed"])).unwrap();
+        let resolved = mode_only.apply(file);
+        assert_eq!(resolved.mode, WindowMode::Windowed);
+        assert_eq!(resolved.resolution, (1920, 1080));
+        assert_eq!(resolved.effective_windowed_size(), (1600, 900));
+
+        // Repeated flag: last wins.
+        let repeated = parse_cli(&args(&[
+            "--window-mode",
+            "windowed",
+            "--window-mode",
+            "borderless",
+        ]))
+        .unwrap();
+        assert_eq!(repeated.mode, Some(WindowMode::Borderless));
+    }
+
+    #[test]
+    fn cli_invalid_values_are_errors() {
+        for bad in [
+            vec!["--window-mode"],
+            vec!["--window-mode", "sideways"],
+            vec!["--window-mode", "Windowed"],
+            vec!["--resolution"],
+            vec!["--resolution", "1920"],
+            vec!["--resolution", "1920x"],
+            vec!["--resolution", "x1080"],
+            vec!["--resolution", "0x1080"],
+            vec!["--resolution", "1920x0"],
+            vec!["--resolution", "-1920x1080"],
+            vec!["--resolution", "1920X1080"],
+            vec!["--resolution", "1920x1080x60"],
+        ] {
+            let err = parse_cli(&args(&bad)).expect_err(&format!("{bad:?} must error"));
+            assert!(
+                err.contains(bad[0]),
+                "error names the flag: {err} (args {bad:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn resolution_list_dedupes_floors_sorts_includes_current() {
+        let modes: Vec<ModeSpec> = vec![
+            (1920, 1080, 60000),
+            (1920, 1080, 144000),
+            (2560, 1440, 144000),
+            (1280, 720, 60000),
+            (640, 480, 60000), // below floor
+            (800, 600, 60000), // exactly the floor: kept
+            (1920, 1200, 60000),
+            (3440, 1440, 100000),
+        ];
+        assert_eq!(
+            resolution_list(&modes, (1920, 1080)),
+            vec![
+                (3440, 1440),
+                (2560, 1440),
+                (1920, 1200),
+                (1920, 1080),
+                (1280, 720),
+                (800, 600),
+            ]
+        );
+        // Current size unreported by this monitor: included,
+        // sorted into place.
+        assert_eq!(
+            resolution_list(&modes, (1600, 900)),
+            vec![
+                (3440, 1440),
+                (2560, 1440),
+                (1920, 1200),
+                (1920, 1080),
+                (1600, 900),
+                (1280, 720),
+                (800, 600),
+            ]
+        );
+        // Current below the floor: still included (it is the
+        // size in use; the row must be able to show it).
+        let list = resolution_list(&modes, (640, 480));
+        assert_eq!(list.last(), Some(&(640, 480)));
+        // No modes at all: just the current size.
+        assert_eq!(resolution_list(&[], (1280, 720)), vec![(1280, 720)]);
+        assert!(resolution_list(&[], (0, 0)).is_empty());
+    }
+
+    #[test]
+    fn exclusive_pick_highest_refresh_at_exact_size() {
+        let modes: Vec<ModeSpec> = vec![
+            (2560, 1440, 60000),
+            (2560, 1440, 144000),
+            (2560, 1440, 120000),
+            (1920, 1080, 240000),
+        ];
+        assert_eq!(
+            pick_exclusive_mode(&modes, (2560, 1440)),
+            Some((2560, 1440, 144000))
+        );
+    }
+
+    #[test]
+    fn exclusive_pick_nearest_size_fallback() {
+        let modes: Vec<ModeSpec> = vec![
+            (1920, 1080, 60000),
+            (2560, 1440, 144000),
+            (1280, 720, 60000),
+        ];
+        // 1680x1050 is nearer 1920x1080 than 1280x720 by area.
+        assert_eq!(
+            pick_exclusive_mode(&modes, (1680, 1050)),
+            Some((1920, 1080, 60000))
+        );
+        // Larger than everything: the largest mode.
+        assert_eq!(
+            pick_exclusive_mode(&modes, (5120, 2880)),
+            Some((2560, 1440, 144000))
+        );
+        // Equal area difference: higher refresh wins.
+        let tie: Vec<ModeSpec> = vec![(1000, 1000, 60000), (2000, 500, 120000)];
+        assert_eq!(
+            pick_exclusive_mode(&tie, (1500, 1000)),
+            Some((2000, 500, 120000))
+        );
+        // No modes: None (caller falls back to borderless).
+        assert_eq!(pick_exclusive_mode(&[], (1920, 1080)), None);
+    }
+}

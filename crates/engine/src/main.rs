@@ -36,13 +36,16 @@ use engine::capture::{run_capture, CaptureArgs, RendererKind};
 use engine::cutaway::CutawayState;
 use engine::frame::BillboardScene;
 use engine::overlay::{resize_action, DebugOverlay, FpsCounter, FramePacer, ResizeAction};
+use engine::video::{VideoLaunch, VideoSettings, WindowMode};
 use engine::world;
 use glam::Vec3;
 use winit::application::ApplicationHandler;
+use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, Modifiers, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
-use winit::window::{Window, WindowId};
+use winit::monitor::{MonitorHandle, VideoModeHandle};
+use winit::window::{Fullscreen, Window, WindowId};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -58,6 +61,25 @@ fn main() -> ExitCode {
             }
         };
     }
+    // Video options (slice 1): --window-mode / --resolution
+    // overrides, parsed before the live session spawns so an
+    // invalid value fails without side effects. The headless
+    // paths above already returned; --scene-report/--help below
+    // ignore video flags entirely.
+    let video_overrides = match engine::video::parse_cli(&args) {
+        Ok(overrides) => overrides,
+        Err(e) => {
+            if args
+                .iter()
+                .any(|a| a == "--scene-report" || a == "--help" || a == "-h")
+            {
+                engine::video::CliOverrides::default()
+            } else {
+                eprintln!("voxel-engine: {e}");
+                return ExitCode::from(2);
+            }
+        }
+    };
     // --connect-window: spawn the live session on its thread
     // (it owns the socket), then run the windowed app with the
     // session's published wire scene + key channel linked in.
@@ -149,7 +171,8 @@ fn main() -> ExitCode {
              --size WxH --out file.png] [--scene-report] \
              [--renderer raster|rt] [--textures dir] [--effects effects.json] \
              [--billboards fixture|sample:<atlas-dir>|<atlas-dir>] [--light-hour H] [--ui-stub] \
-             [--fine-props] [--connect <unix-socket>] [--connect-window <unix-socket>]"
+             [--fine-props] [--window-mode windowed|borderless|fullscreen] \
+             [--resolution WxH] [--connect <unix-socket>] [--connect-window <unix-socket>]"
         );
         return ExitCode::SUCCESS;
     }
@@ -206,6 +229,7 @@ fn main() -> ExitCode {
             .filter(|&v| v >= 1)
             .unwrap_or(1),
         fine_props: args.iter().any(|a| a == "--fine-props"),
+        video_launch: VideoLaunch::resolve(video_overrides),
         live: live_link,
     });
     // The window is closed and the app (with the key channel's
@@ -511,6 +535,10 @@ struct WindowConfig {
     transient_fixture_ms: Option<u64>,
     render_scale: u32,
     fine_props: bool,
+    /// Video options (slice 1): resolved settings (settings
+    /// file + CLI overrides) the window opens with, plus where
+    /// later changes persist.
+    video_launch: VideoLaunch,
     /// `--connect-window`: seat the live session's wire world
     /// (see `LiveWindowLink`). `None` = the fixture app.
     live: Option<LiveWindowLink>,
@@ -667,6 +695,11 @@ struct App {
     /// onto them. Starts at zero: with no pan, follow
     /// lands exactly on the player.
     pan_offset: Vec3,
+    /// Video options (slice 1): current settings (in
+    /// `video.settings` — mode, resolution, remembered
+    /// windowed size), the settings-file path, and whether a
+    /// CLI override suppresses writes this run.
+    video: VideoLaunch,
     started: Instant,
 }
 
@@ -840,6 +873,7 @@ impl App {
             pan_from: None,
             last_follow_tile: None,
             pan_offset: Vec3::ZERO,
+            video: cfg.video_launch,
             started: Instant::now(),
         }
     }
@@ -849,6 +883,98 @@ impl App {
     /// so a "remesh" is just a dirty mark now.
     fn remesh(&mut self) {
         self.pacer.mark_world_dirty();
+    }
+
+    /// Persist the current video settings (unless a CLI
+    /// override suppresses writes this run).
+    fn persist_video_settings(&self) {
+        let settings = self.video.settings;
+        self.video.persist(&settings);
+    }
+
+    /// Apply new video settings to the live window (slice 1;
+    /// slice 2's Options rows call this). Before `resumed` there
+    /// is no window yet — the settings are stored and
+    /// `resumed` opens with them. A changed resolution clears
+    /// the remembered drag size, so an explicit pick is not
+    /// overridden by an old drag. Fallbacks (no monitor,
+    /// exclusive mode unavailable) correct the stored mode to
+    /// what actually happened, so the settings never claim a
+    /// mode the window is not in. Persists after applying,
+    /// unless CLI-overridden.
+    #[allow(dead_code)] // slice 2's Options rows are the caller
+    fn apply_video_settings(&mut self, mut settings: VideoSettings) {
+        if settings.resolution != self.video.settings.resolution {
+            settings.windowed_size = None;
+        }
+        if let Some(gpu) = &self.gpu {
+            let window = &gpu.window;
+            match settings.mode {
+                WindowMode::Windowed => {
+                    // Leaving fullscreen, in this order (plan
+                    // §2.2): drop fullscreen, restore
+                    // decorations, then size — sizing first
+                    // would fight the fullscreen mode.
+                    window.set_fullscreen(None);
+                    window.set_decorations(true);
+                    let size = settings.effective_windowed_size();
+                    let _ = window.request_inner_size(PhysicalSize::new(size.0, size.1));
+                }
+                WindowMode::Borderless => {
+                    match window
+                        .current_monitor()
+                        .or_else(|| window.primary_monitor())
+                    {
+                        Some(monitor) => {
+                            window.set_decorations(false);
+                            window.set_fullscreen(Some(Fullscreen::Borderless(Some(monitor))));
+                        }
+                        None => {
+                            eprintln!(
+                                "voxel-engine: borderless requested but no monitor found; staying windowed"
+                            );
+                            settings.mode = WindowMode::Windowed;
+                            window.set_fullscreen(None);
+                            window.set_decorations(true);
+                        }
+                    }
+                }
+                WindowMode::Fullscreen => {
+                    let monitor = window
+                        .current_monitor()
+                        .or_else(|| window.primary_monitor());
+                    match exclusive_video_mode(monitor.as_ref(), settings.resolution) {
+                        Some(mode) => {
+                            window.set_decorations(false);
+                            window.set_fullscreen(Some(Fullscreen::Exclusive(mode)));
+                        }
+                        None => match monitor {
+                            Some(monitor) => {
+                                eprintln!(
+                                    "voxel-engine: no exclusive video mode for {}x{}; falling back to borderless",
+                                    settings.resolution.0, settings.resolution.1
+                                );
+                                settings.mode = WindowMode::Borderless;
+                                window.set_decorations(false);
+                                window.set_fullscreen(Some(Fullscreen::Borderless(Some(monitor))));
+                            }
+                            None => {
+                                eprintln!(
+                                    "voxel-engine: fullscreen requested but no monitor found; staying windowed"
+                                );
+                                settings.mode = WindowMode::Windowed;
+                                window.set_fullscreen(None);
+                                window.set_decorations(true);
+                            }
+                        },
+                    }
+                }
+            }
+            window.request_redraw();
+        }
+        self.video.settings = settings;
+        self.pacer.mark_world_dirty();
+        self.persist_video_settings();
     }
 
     /// Poll the session's shared slots WITHOUT seating or
@@ -1589,16 +1715,89 @@ impl App {
     }
 }
 
+/// The exclusive-fullscreen video mode for `resolution` on
+/// `monitor`: exact size at the highest refresh, else the
+/// nearest size (`engine::video::pick_exclusive_mode`, D3).
+/// `None` when there is no monitor or it reports no modes.
+fn exclusive_video_mode(
+    monitor: Option<&MonitorHandle>,
+    resolution: (u32, u32),
+) -> Option<VideoModeHandle> {
+    let modes: Vec<VideoModeHandle> = monitor?.video_modes().collect();
+    let specs: Vec<engine::video::ModeSpec> = modes
+        .iter()
+        .map(|m| {
+            let size = m.size();
+            (size.width, size.height, m.refresh_rate_millihertz())
+        })
+        .collect();
+    let picked = engine::video::pick_exclusive_mode(&specs, resolution)?;
+    modes.into_iter().find(|m| {
+        let size = m.size();
+        (size.width, size.height, m.refresh_rate_millihertz()) == picked
+    })
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.gpu.is_some() {
             return;
         }
-        let window = Arc::new(
-            event_loop
-                .create_window(Window::default_attributes().with_title("CDDA Voxel"))
-                .expect("create window"),
-        );
+        // Video options (slice 1): the first frame is already
+        // in the chosen mode — attributes carry size,
+        // decorations and fullscreen, no windowed flash.
+        // Fallbacks correct the stored mode to what actually
+        // opened (the file is rewritten on close/apply, not
+        // here).
+        let settings = self.video.settings;
+        let windowed = settings.effective_windowed_size();
+        let mut attributes = Window::default_attributes()
+            .with_title("CDDA Voxel")
+            .with_inner_size(PhysicalSize::new(windowed.0, windowed.1))
+            .with_decorations(settings.mode == WindowMode::Windowed);
+        match settings.mode {
+            WindowMode::Windowed => {}
+            WindowMode::Borderless => match event_loop.primary_monitor() {
+                Some(monitor) => {
+                    attributes =
+                        attributes.with_fullscreen(Some(Fullscreen::Borderless(Some(monitor))));
+                }
+                None => {
+                    eprintln!(
+                        "voxel-engine: borderless requested but no monitor found; opening windowed"
+                    );
+                    self.video.settings.mode = WindowMode::Windowed;
+                    attributes = attributes.with_decorations(true);
+                }
+            },
+            WindowMode::Fullscreen => {
+                let monitor = event_loop.primary_monitor();
+                match exclusive_video_mode(monitor.as_ref(), settings.resolution) {
+                    Some(mode) => {
+                        attributes = attributes.with_fullscreen(Some(Fullscreen::Exclusive(mode)));
+                    }
+                    None => match monitor {
+                        Some(monitor) => {
+                            eprintln!(
+                                "voxel-engine: no exclusive video mode for {}x{}; falling back to borderless",
+                                settings.resolution.0, settings.resolution.1
+                            );
+                            self.video.settings.mode = WindowMode::Borderless;
+                            attributes = attributes
+                                .with_fullscreen(Some(Fullscreen::Borderless(Some(monitor))));
+                        }
+                        None => {
+                            eprintln!(
+                                "voxel-engine: fullscreen requested but no monitor found; opening windowed"
+                            );
+                            self.video.settings.mode = WindowMode::Windowed;
+                            attributes = attributes.with_decorations(true);
+                        }
+                    },
+                }
+            }
+        }
+        let window = Arc::new(event_loop.create_window(attributes).expect("create window"));
         let size = window.inner_size();
         let size = (size.width.max(1), size.height.max(1));
         let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
@@ -1709,8 +1908,27 @@ impl ApplicationHandler for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                // D6: the remembered windowed size (and any
+                // mode/resolution change) persists on close —
+                // not on every resize event.
+                self.persist_video_settings();
+                event_loop.exit();
+            }
             WindowEvent::Resized(new_size) => {
+                // D6: remember the dragged windowed size in
+                // memory (saved on close). Maximized and
+                // fullscreen sizes are not windowed sizes.
+                if self.video.settings.mode == WindowMode::Windowed
+                    && new_size.width > 0
+                    && new_size.height > 0
+                    && self
+                        .gpu
+                        .as_ref()
+                        .is_some_and(|gpu| !gpu.window.is_maximized())
+                {
+                    self.video.settings.windowed_size = Some((new_size.width, new_size.height));
+                }
                 let Some(gpu) = &mut self.gpu else { return };
                 match resize_action(gpu.size, (new_size.width, new_size.height)) {
                     ResizeAction::Ignore => {}
@@ -1968,6 +2186,7 @@ impl ApplicationHandler for App {
                 let mut camera_moved = true;
                 match event.physical_key {
                     PhysicalKey::Code(KeyCode::Escape) => {
+                        self.persist_video_settings();
                         event_loop.exit();
                         return;
                     }
@@ -2560,6 +2779,7 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            video_launch: VideoLaunch::default(),
             live: None,
         });
         app.frame_args.size = (320, 180);
@@ -2604,6 +2824,7 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            video_launch: VideoLaunch::default(),
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -2932,6 +3153,7 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            video_launch: VideoLaunch::default(),
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: ui_share.clone(),
@@ -3002,6 +3224,7 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            video_launch: VideoLaunch::default(),
             live: Some(LiveWindowLink {
                 share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -3033,6 +3256,7 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            video_launch: VideoLaunch::default(),
             live: None,
         });
         let mut fixture = fixture;
@@ -3090,6 +3314,7 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            video_launch: VideoLaunch::default(),
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -3153,6 +3378,7 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            video_launch: VideoLaunch::default(),
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -3226,6 +3452,7 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            video_launch: VideoLaunch::default(),
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -3290,6 +3517,7 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            video_launch: VideoLaunch::default(),
             live: Some(LiveWindowLink {
                 share: share2.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -3532,6 +3760,7 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            video_launch: VideoLaunch::default(),
             live: Some(LiveWindowLink {
                 share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -3555,6 +3784,7 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            video_launch: VideoLaunch::default(),
             live: None,
         });
         assert!(stub.pan_allowed(), "stub fixture is MapInput: pan allowed");
@@ -3630,6 +3860,7 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            video_launch: VideoLaunch::default(),
             live: Some(LiveWindowLink {
                 share,
                 ui_share: ui_share.clone(),
