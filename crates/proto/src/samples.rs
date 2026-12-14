@@ -744,6 +744,7 @@ pub fn sample_menu_view() -> MenuViewT {
             selected,
             checked_text: Some(checked.into()),
             grid_row,
+            enabled: true,
         }
     };
     MenuViewT {

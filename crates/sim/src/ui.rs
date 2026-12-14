@@ -4224,7 +4224,8 @@ impl Ui {
                    kind: MenuRowKind,
                    selected: bool,
                    checked_text: String,
-                   grid_row: i32| {
+                   grid_row: i32,
+                   enabled: bool| {
             let mut row = MenuRowT::default();
             row.id = Some(id);
             row.label = Some(label);
@@ -4233,6 +4234,7 @@ impl Ui {
             row.selected = selected;
             row.checked_text = Some(checked_text);
             row.grid_row = grid_row;
+            row.enabled = enabled;
             row
         };
         let mut rows = vec![
@@ -4247,6 +4249,7 @@ impl Ui {
                 self.cursor == 0,
                 mark(MenuStyle::Modern).to_string(),
                 Self::OPTIONS_SELECT_ROWS[0] as i32,
+                true,
             ),
             row(
                 "classic-radio".to_string(),
@@ -4259,6 +4262,7 @@ impl Ui {
                 self.cursor == 1,
                 mark(MenuStyle::Classic).to_string(),
                 Self::OPTIONS_SELECT_ROWS[1] as i32,
+                true,
             ),
         ];
         for (i, menu) in MenuId::ALL.iter().enumerate() {
@@ -4274,14 +4278,22 @@ impl Ui {
                 self.cursor == i + 2,
                 checked,
                 Self::OPTIONS_SELECT_ROWS[i + 2] as i32,
+                true,
             ));
         }
-        // Video rows (slice 2): stable ids video-mode /
+        // Video rows (slices 2-3): stable ids video-mode /
         // video-resolution, checked_text carrying the
         // confirmed value — the same rows the grid draws,
-        // so Modern row parity holds before slice 3 gives
-        // the section its own template/CSS.
+        // so Modern row parity holds. `enabled` is explicit
+        // on the wire (slice 3) so the document renders the
+        // disabled states without parsing display text:
+        // both rows disabled before the first echo, the
+        // resolution row disabled in Borderless (D2).
         let video_texts = self.video_row_texts();
+        let video_enabled = [
+            self.video.is_some(),
+            matches!(&self.video, Some(v) if v.mode != WindowMode::Borderless),
+        ];
         for (i, (id, detail)) in [
             ("video-mode", None),
             // Plan §2.3: sizes are physical pixels; say so
@@ -4300,6 +4312,7 @@ impl Ui {
                 self.cursor == i + 5,
                 checked.clone(),
                 Self::OPTIONS_SELECT_ROWS[i + 5] as i32,
+                video_enabled[i],
             ));
         }
         let mut view = MenuViewT::default();

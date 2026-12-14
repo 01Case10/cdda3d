@@ -4629,6 +4629,7 @@ struct MenuRowT : public ::flatbuffers::NativeTable {
   bool selected = false;
   std::string checked_text{};
   int32_t grid_row = -1;
+  bool enabled = true;
 };
 
 struct MenuRow FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
@@ -4641,7 +4642,8 @@ struct MenuRow FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_KIND = 10,
     VT_SELECTED = 12,
     VT_CHECKED_TEXT = 14,
-    VT_GRID_ROW = 16
+    VT_GRID_ROW = 16,
+    VT_ENABLED = 18
   };
   /// Stable id, e.g. "modern-radio", "ov-inventory". The
   /// document element id; hit-testing resolves through it.
@@ -4676,6 +4678,15 @@ struct MenuRow FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   int32_t grid_row() const {
     return GetField<int32_t>(VT_GRID_ROW, -1);
   }
+  /// False = the row renders disabled and activating it is
+  /// a no-op in the sim rules (video rows before the first
+  /// VideoState echo; the resolution row in Borderless).
+  /// Explicit on the wire so the document never has to
+  /// infer state by parsing display text. Default true:
+  /// rows from senders predating this field are enabled.
+  bool enabled() const {
+    return GetField<uint8_t>(VT_ENABLED, 1) != 0;
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyOffset(verifier, VT_ID) &&
@@ -4689,6 +4700,7 @@ struct MenuRow FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyOffset(verifier, VT_CHECKED_TEXT) &&
            verifier.VerifyString(checked_text()) &&
            VerifyField<int32_t>(verifier, VT_GRID_ROW, 4) &&
+           VerifyField<uint8_t>(verifier, VT_ENABLED, 1) &&
            verifier.EndTable();
   }
   MenuRowT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -4721,6 +4733,9 @@ struct MenuRowBuilder {
   void add_grid_row(int32_t grid_row) {
     fbb_.AddElement<int32_t>(MenuRow::VT_GRID_ROW, grid_row, -1);
   }
+  void add_enabled(bool enabled) {
+    fbb_.AddElement<uint8_t>(MenuRow::VT_ENABLED, static_cast<uint8_t>(enabled), 1);
+  }
   explicit MenuRowBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -4740,13 +4755,15 @@ inline ::flatbuffers::Offset<MenuRow> CreateMenuRow(
     cdda::ipc::MenuRowKind kind = cdda::ipc::MenuRowKind_Radio,
     bool selected = false,
     ::flatbuffers::Offset<::flatbuffers::String> checked_text = 0,
-    int32_t grid_row = -1) {
+    int32_t grid_row = -1,
+    bool enabled = true) {
   MenuRowBuilder builder_(_fbb);
   builder_.add_grid_row(grid_row);
   builder_.add_checked_text(checked_text);
   builder_.add_detail(detail);
   builder_.add_label(label);
   builder_.add_id(id);
+  builder_.add_enabled(enabled);
   builder_.add_selected(selected);
   builder_.add_kind(kind);
   return builder_.Finish();
@@ -4760,7 +4777,8 @@ inline ::flatbuffers::Offset<MenuRow> CreateMenuRowDirect(
     cdda::ipc::MenuRowKind kind = cdda::ipc::MenuRowKind_Radio,
     bool selected = false,
     const char *checked_text = nullptr,
-    int32_t grid_row = -1) {
+    int32_t grid_row = -1,
+    bool enabled = true) {
   auto id__ = id ? _fbb.CreateString(id) : 0;
   auto label__ = label ? _fbb.CreateString(label) : 0;
   auto detail__ = detail ? _fbb.CreateString(detail) : 0;
@@ -4773,7 +4791,8 @@ inline ::flatbuffers::Offset<MenuRow> CreateMenuRowDirect(
       kind,
       selected,
       checked_text__,
-      grid_row);
+      grid_row,
+      enabled);
 }
 
 ::flatbuffers::Offset<MenuRow> CreateMenuRow(::flatbuffers::FlatBufferBuilder &_fbb, const MenuRowT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
@@ -7330,6 +7349,7 @@ inline void MenuRow::UnPackTo(MenuRowT *_o, const ::flatbuffers::resolver_functi
   { auto _e = selected(); _o->selected = _e; }
   { auto _e = checked_text(); if (_e) _o->checked_text = _e->str(); }
   { auto _e = grid_row(); _o->grid_row = _e; }
+  { auto _e = enabled(); _o->enabled = _e; }
 }
 
 inline ::flatbuffers::Offset<MenuRow> MenuRow::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuRowT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -7347,6 +7367,7 @@ inline ::flatbuffers::Offset<MenuRow> CreateMenuRow(::flatbuffers::FlatBufferBui
   auto _selected = _o->selected;
   auto _checked_text = _o->checked_text.empty() ? 0 : _fbb.CreateString(_o->checked_text);
   auto _grid_row = _o->grid_row;
+  auto _enabled = _o->enabled;
   return cdda::ipc::CreateMenuRow(
       _fbb,
       _id,
@@ -7355,7 +7376,8 @@ inline ::flatbuffers::Offset<MenuRow> CreateMenuRow(::flatbuffers::FlatBufferBui
       _kind,
       _selected,
       _checked_text,
-      _grid_row);
+      _grid_row,
+      _enabled);
 }
 
 inline MenuViewT::MenuViewT(const MenuViewT &o)
