@@ -1617,6 +1617,10 @@ pub fn render_menu_frame(
             let (world, reg) = open_main_menu_world(&defs, &scene)?;
             build_main_menu_document(&world, &reg, size.0, size.1)
         }
+        "context" => {
+            let (world, reg) = open_context_world(&defs, &scene)?;
+            build_context_document(&world, &reg, size.0, size.1)
+        }
         other => {
             return Err(format!(
                 "unknown Blitz menu {other:?} (\"options\", \"inventory\", \"inventory-collapsed\", \"crafting\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"pickup\" or \"palette\")"
@@ -3363,6 +3367,125 @@ pub fn open_main_menu_world(
     Ok((world, reg))
 }
 
+
+
+// ---------------------------------------------------------------------
+// Slice 9 — right-click contextual dropdown in Blitz.
+// Tile-name header, one button per valid action (the sim's
+// valid-actions query), panel at the click anchor. Clicking
+// an entry executes through the same sim path as its key /
+// menu equivalent; click elsewhere or Esc closes, no turn.
+// Mouse-first, no key letters; j/k + Enter also work in the
+// sim state (CDDA menu navigation). Global style only.
+// ---------------------------------------------------------------------
+
+pub const CONTEXT_CSS: &str = include_str!("../assets/menus/context.css");
+
+pub fn context_html(world: &World, _reg: &DefRegistry) -> String {
+    let (ax, ay) = world.ui.context_anchor();
+    let left = ax.clamp(0, 980);
+    let top = ay.clamp(0, 420);
+    let cursor = world.ui.cursor();
+    let mut rows = String::new();
+    for (i, action) in world.ui.context_entries().iter().enumerate() {
+        let sel = if i == cursor { " selected" } else { "" };
+        rows.push_str(&format!(
+            r#"<div class="ctx-row{sel}" id="ctx-{i}">{}</div>"#,
+            esc(action.label())
+        ));
+    }
+    format!(
+        "<!DOCTYPE html>\n<html><head><style>{CONTEXT_CSS}</style></head>\n<body>\
+         <section class=\"ctx-panel\" style=\"left:{left}px;top:{top}px\">\
+         <div class=\"ctx-title\">{}</div>{rows}\
+         <div class=\"ctx-footer\">Click an action. Esc: close</div>\
+         </section></body></html>",
+        esc(world.ui.context_title())
+    )
+}
+
+pub fn build_context_document(
+    world: &World,
+    reg: &DefRegistry,
+    w: u32,
+    h: u32,
+) -> HtmlDocument {
+    build_remaining_document(&context_html(world, reg), w, h)
+}
+
+pub fn context_hit_at(doc: &mut HtmlDocument, x: f32, y: f32) -> Option<usize> {
+    doc.set_hover_to(x, y);
+    let mut node = doc.hit(x, y)?.node_id;
+    for _ in 0..6 {
+        let current = doc.get_node(node)?;
+        if let Some(id) = current.attr("id".into()) {
+            if let Some(rest) = id.strip_prefix("ctx-") {
+                return rest.parse().ok();
+            }
+        }
+        node = current.parent_node()?.id;
+    }
+    None
+}
+
+/// Forward a dropdown click: an entry executes through the
+/// sim's tile-action path; a click hitting no entry closes
+/// the dropdown (Esc's path), no turn either way.
+pub fn forward_context_click(
+    world: &mut World,
+    reg: &DefRegistry,
+    doc: &mut HtmlDocument,
+    x: f32,
+    y: f32,
+    button: u8,
+) -> Option<usize> {
+    if button != 0 {
+        return None;
+    }
+    match context_hit_at(doc, x, y) {
+        Some(idx) => {
+            world.execute_context_entry(reg, idx);
+            Some(idx)
+        }
+        None => {
+            world.apply_input(reg, &key_code_input(0x1001));
+            None
+        }
+    }
+}
+
+/// Capture staging: Modern dropdown on the hammer pile
+/// (wield the Glock first so Fire at joins the entries).
+pub fn open_context_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    world.apply_input(&reg, &key_input('w'));
+    world.apply_input(&reg, &key_input('j'));
+    world.apply_input(&reg, &enter_input());
+    // The live right-click flow: button-2 anchor + pick.
+    let mut input = InputT::default();
+    input.kind = InputKind::MouseButton;
+    input.mouse_x = 500;
+    input.mouse_y = 320;
+    input.button = 2;
+    input.pressed = true;
+    world.apply_input(&reg, &input);
+    let mut pick = proto::PickResultT::default();
+    pick.request_id = 1;
+    pick.hit = true;
+    pick.pos = Some(proto::Vec3iT { x: 7, y: 8, z: 0 });
+    world.apply_pick_result(&reg, &pick);
+    if world.ui_state() != sim::ui::UiState::ContextMenu {
+        return Err("staging did not leave the dropdown open".to_string());
+    }
+    Ok((world, reg))
+}
 
 // ---------------------------------------------------------------------
 // Rendering: the Options document onto the engine's own wgpu device.

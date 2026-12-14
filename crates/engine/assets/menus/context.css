@@ -1,0 +1,38 @@
+/* Slice 9 — right-click contextual dropdown stylesheet
+   (Blitz, real CSS). Panel opens at the click anchor over
+   the live 3D world; mockup-01 palette. */
+body {
+  background: transparent;
+  color: #d2d2c8;
+  font-family: sans-serif;
+  font-size: 15px;
+  margin: 0;
+}
+.ctx-panel {
+  position: absolute;
+  width: 240px;
+  background: #121218;
+  border: 1px solid #5a6a7a;
+  border-radius: 6px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+}
+.ctx-title {
+  color: #ffffff;
+  font-size: 18px;
+  font-weight: bold;
+  border-bottom: 3px solid #5a6a7a;
+  padding-bottom: 5px;
+  margin-bottom: 8px;
+}
+.ctx-row {
+  display: flex;
+  flex-direction: row;
+  padding: 7px 10px;
+  border-radius: 3px;
+  color: #d2d2c8;
+}
+.ctx-row:hover { background: #24344a; }
+.ctx-row.selected { background: #2f4f7f; color: #ffffff; }
+.ctx-footer { color: #96968e; margin-top: 10px; font-size: 13px; }

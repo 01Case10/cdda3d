@@ -441,9 +441,10 @@ fn headless_main(args: &[String]) -> ExitCode {
             && m != "look"
             && m != "targeting"
             && m != "main-menu"
+            && m != "context"
         {
             eprintln!(
-                "headless-capture: --blitz-menu must be options, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, pickup, transfer, transfer-amount, palette, look, targeting or main-menu (got '{m}')"
+                "headless-capture: --blitz-menu must be options, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, pickup, transfer, transfer-amount, palette, look, targeting, main-menu or context (got '{m}')"
             );
             return ExitCode::from(2);
         }
@@ -1793,7 +1794,16 @@ impl ApplicationHandler for App {
                     // MouseButton Input (button 2, balanced
                     // state — the fork distinguishes them) in
                     // BOTH modes. Live sessions send it to the
-                    // sim; the stub fixture sinks it.
+                    // sim; the stub fixture sinks it. Slice 9:
+                    // a press in MapInput also runs the terrain
+                    // pick and sends the PickResult after the
+                    // button press — in Modern the sim opens
+                    // the tile's contextual dropdown at the
+                    // click anchor; in Classic the sim records
+                    // and ignores it (right-click unchanged).
+                    // Right never orbited/panned the camera
+                    // (left-drag/middle-drag own those), so
+                    // there is no camera conflict.
                     MouseButton::Right => {
                         let pressed = state == ElementState::Pressed;
                         if let Some(tx) = self.live_input.clone() {
@@ -1816,8 +1826,26 @@ impl ApplicationHandler for App {
                                     window,
                                     ui_size,
                                 ) {
+                                    let (mx, my) = (input.mouse_x, input.mouse_y);
                                     let _ =
                                         tx.send(engine::client::LiveInput::Input(input));
+                                    if pressed && self.live_mode == proto::UiMode::MapInput {
+                                        let rect = prepared.terrain_rect.unwrap_or(
+                                            ui_share::TerrainRect {
+                                                x: 0,
+                                                y: 0,
+                                                w: prepared.size.0 as i32,
+                                                h: prepared.size.1 as i32,
+                                            },
+                                        );
+                                        if let Some(pick) =
+                                            self.live_look_pick(Some(rect), mx, my)
+                                        {
+                                            let _ = tx.send(
+                                                engine::client::LiveInput::Pick(Box::new(pick)),
+                                            );
+                                        }
+                                    }
                                 }
                             }
                         } else {

@@ -43,6 +43,7 @@ pub mod rules;
 pub mod scenario;
 pub mod scenes;
 pub mod server;
+pub mod tile_actions;
 pub mod ui;
 pub mod visibility;
 pub mod world;

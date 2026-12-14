@@ -774,7 +774,23 @@ impl World {
                 self.apply_key(reg, input.key_code, input.modifiers)
             }
             InputKind::MouseButton => {
-                if !input.pressed || self.ui.mode() != UiMode::UiInput {
+                if !input.pressed {
+                    return Vec::new();
+                }
+                // Slice 9: a right-button press in Gameplay is
+                // the contextual dropdown's anchor (Modern
+                // only); the tile itself arrives as the
+                // engine's terrain PickResult, which opens the
+                // dropdown (world.rs `apply_pick_result`).
+                // Classic parks nothing and the pick is
+                // ignored there — right-click unchanged.
+                if input.button == 2 && self.ui.state() == UiState::Gameplay {
+                    if self.ui.modern_selectors() {
+                        self.ui.set_pending_context_anchor((input.mouse_x, input.mouse_y));
+                    }
+                    return Vec::new();
+                }
+                if self.ui.mode() != UiMode::UiInput {
                     return Vec::new();
                 }
                 // Right button (upstream MOUSE_RIGHT = QUIT
@@ -805,6 +821,9 @@ impl World {
                     // TAKE ALL) — same paths as the keys.
                     // Slice 6 Modern grid clicks execute
                     // through the same paths as their keys.
+                    if let Some(idx) = self.ui.take_context_click() {
+                        return self.execute_context_entry(reg, idx);
+                    }
                     match self.ui.take_remaining_click() {
                         Some(crate::ui::RemainingClick::BlindThrow) => {
                             return self.open_blind_throw(reg);
@@ -858,7 +877,7 @@ impl World {
     /// the store write failed (`refresh_ui` logs it) — a
     /// MenuView is never sent without its UiFrame, so the
     /// engine's pairing rule cannot strand a stale menu.
-    fn ui_flush(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+    pub(crate) fn ui_flush(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
         // MenuView (Modern) and the crafting verdict
         // (Crafting open) ride immediately before their
         // UiFrame (ui_messages pairing rule).
@@ -866,7 +885,7 @@ impl World {
     }
 
     /// One pressed Key, routed by the UI mode (S4).
-    fn apply_key(&mut self, reg: &DefRegistry, key_code: i32, modifiers: u32) -> Vec<MessageT> {
+    pub(crate) fn apply_key(&mut self, reg: &DefRegistry, key_code: i32, modifiers: u32) -> Vec<MessageT> {
         // Command palette opener: F4 (Joey 2026-12-09:
         // keyboard matches CDDA exactly; the palette maps
         // to a key with no CDDA action bound). F4 is bound
@@ -902,6 +921,15 @@ impl World {
                 self.ui.open_palette();
             }
             return self.ui_flush(reg);
+        }
+        // Enter in the contextual dropdown executes the
+        // cursor entry (slice 9; j/k/arrows navigate — CDDA
+        // menu navigation, no invented bindings).
+        if key_code == ui_share::input::KEY_ENTER
+            && self.ui.state() == UiState::ContextMenu
+        {
+            let idx = self.ui.cursor();
+            return self.execute_context_entry(reg, idx);
         }
         // Enter in the palette executes the selected entry
         // through its own key's path (world intercept, the
@@ -1526,7 +1554,7 @@ impl World {
     /// not count; the harvest actors count — whether the
     /// plant is currently harvestable is state the sim does
     /// not carry, declared).
-    fn can_examine_at(&self, reg: &DefRegistry, pos: [i32; 3]) -> bool {
+    pub(crate) fn can_examine_at(&self, reg: &DefRegistry, pos: [i32; 3]) -> bool {
         if self.creature_id_at(pos).is_some() {
             return true;
         }
@@ -1566,7 +1594,7 @@ impl World {
     /// A console tile's outcome is the generic line (the
     /// computer UI is not modelled, declared); a trap
     /// tile's likewise names the trap. Never a turn.
-    fn apply_examine(&mut self, reg: &DefRegistry, pos: [i32; 3]) {
+    pub(crate) fn apply_examine(&mut self, reg: &DefRegistry, pos: [i32; 3]) {
         if let Some(cid) = self.creature_id_at(pos) {
             if let Some(e) = self.entities.iter().find(|e| e.id == cid) {
                 let name = reg
@@ -2114,7 +2142,7 @@ impl World {
     /// one of the gun's; Err with the CDDA-class refusal
     /// otherwise (avatar_action.cpp's fire refusals: not
     /// wielding a ranged weapon / no ammunition).
-    fn wielded_gun_ammo(&self, reg: &DefRegistry) -> Result<(u32, usize), String> {
+    pub(crate) fn wielded_gun_ammo(&self, reg: &DefRegistry) -> Result<(u32, usize), String> {
         let Some(wid) = self.wielded_item() else {
             return Err("You are not wielding a gun.".to_string());
         };
