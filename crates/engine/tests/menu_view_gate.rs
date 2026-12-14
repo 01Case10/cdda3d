@@ -251,10 +251,11 @@ fn document_from_menu_view_alone_matches_and_click_flips() {
             "document has {sel}"
         );
     }
-    // Three override rows + the two video rows (slice 2
-    // renders them in the override-row shape until slice 3
-    // templates the Video section).
-    assert_eq!(doc.query_selector_all(".override-row").unwrap().len(), 5);
+    // Three override rows + the two video rows, which carry
+    // their own class since slice 3 templated the Video
+    // section.
+    assert_eq!(doc.query_selector_all(".override-row").unwrap().len(), 3);
+    assert_eq!(doc.query_selector_all(".video-row").unwrap().len(), 2);
 
     // A click through that document synthesises the grid click for
     // the row — exactly what the in-process forwarding sends.

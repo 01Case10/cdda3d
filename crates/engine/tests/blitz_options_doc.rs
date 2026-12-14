@@ -45,7 +45,10 @@ use blitz_traits::events::UiEvent;
 use blitz_traits::node_id::NodeId;
 use engine::blitz_menu;
 use keyboard_types::{Key, NamedKey};
-use proto::{InputKind, InputT};
+use proto::{
+    InputKind, InputT, MessageT, VideoResolutionT, VideoSettingsRequestT, VideoStateT,
+    WindowMode,
+};
 use sim::ui::{MenuId, MenuStyle};
 use sim::{DefRegistry, Scene, World};
 
@@ -128,11 +131,12 @@ fn assert_options_rows(doc: &HtmlDocument, global: MenuStyle) {
         doc.query_selector("#overrides").unwrap().is_some(),
         "overrides section"
     );
-    // Three override rows + two video rows (slice 2 renders
-    // the Video section in the override-row shape until
-    // slice 3 templates it).
+    // Three override rows; the two video rows carry their
+    // own class since slice 3 templated the Video section.
     let rows = doc.query_selector_all(".override-row").unwrap();
-    assert_eq!(rows.len(), 5, "three override rows + two video rows");
+    assert_eq!(rows.len(), 3, "three override rows");
+    let video_rows = doc.query_selector_all(".video-row").unwrap();
+    assert_eq!(video_rows.len(), 2, "two video rows");
     assert!(
         doc.query_selector("#video").unwrap().is_some(),
         "video section"
@@ -677,4 +681,187 @@ fn blitz_options_renders_to_texture() {
         transparent > total / 3,
         "transparent surround (world shows through): {transparent}/{total} px"
     );
+}
+
+/// Click a video row through the document and capture the
+/// messages the sim publishes for that click — a queued
+/// pick rides first in `ui_messages`, so `apply_input`'s
+/// return is where the VideoSettingsRequest is observed
+/// (the shared `forward_blitz_click` discards it).
+fn click_video_row(
+    world: &mut World,
+    reg: &DefRegistry,
+    harness: &mut Harness,
+    selector: &str,
+) -> (Option<usize>, Option<VideoSettingsRequestT>) {
+    let (x, y) = harness.center_of(selector);
+    let ev = mouse_pointer_event(x, y);
+    let recorded = harness.dispatch_recorded([
+        UiEvent::PointerDown(ev.clone()),
+        UiEvent::PointerUp(ev),
+    ]);
+    harness.pump();
+    assert!(
+        recorded.iter().any(|e| e == "click"),
+        "document dispatches a click DOM event, got {recorded:?}"
+    );
+    let hit = harness.hit(x, y).expect("click point hits the document");
+    let row = blitz_hit_row(harness, hit.node_id);
+    let Some(row) = row else {
+        return (None, None);
+    };
+    let input = blitz_menu::grid_click_input(world, row);
+    let msgs = world.apply_input(reg, &input);
+    let request = msgs.into_iter().find_map(|m| match m {
+        MessageT::VideoSettingsRequest(req) => Some(*req),
+        _ => None,
+    });
+    (Some(row), request)
+}
+
+/// A VideoState echo as the engine sends it after handshake
+/// (slice 2): Windowed at 1920x1080 on a 2560x1440 monitor.
+fn video_echo(mode: WindowMode) -> VideoStateT {
+    let res = |width: u32, height: u32, refresh_millihertz: u32| {
+        let mut r = VideoResolutionT::default();
+        r.width = width;
+        r.height = height;
+        r.refresh_millihertz = refresh_millihertz;
+        r
+    };
+    let mut state = VideoStateT::default();
+    state.mode = mode;
+    state.resolution = Some(Box::new(res(1920, 1080, 144_000)));
+    state.resolutions = Some(vec![
+        res(2560, 1440, 144_000),
+        res(1920, 1080, 144_000),
+        res(1280, 720, 60_000),
+    ]);
+    state.native_resolution = Some(Box::new(res(2560, 1440, 144_000)));
+    state
+}
+
+fn options_html_of(world: &World) -> String {
+    let doc = blitz_menu::build_options_document(&world.ui, 800, 600);
+    doc.get_node(doc.query_selector("#options").unwrap().unwrap())
+        .unwrap()
+        .outer_html()
+}
+
+/// Slice 3: the Video section shows the engine-confirmed
+/// values from the MenuView payload, and clicking each video
+/// row forwards the same grid click (same sim rules path):
+/// first click moves the cursor, second cycles and queues a
+/// VideoSettingsRequest while the row keeps showing the
+/// confirmed value until the echo. In Borderless the
+/// resolution row renders disabled with the native size and
+/// clicking it queues nothing.
+#[test]
+fn blitz_options_video_rows_from_echo_and_clicks() {
+    let (mut world, reg) = open_options();
+    world.ui.apply_video_state(&video_echo(WindowMode::Windowed));
+    let html = options_html_of(&world);
+    for token in [
+        "Video",
+        "Window mode",
+        "Windowed",
+        "Resolution",
+        "1920x1080",
+        "Physical pixels.",
+    ] {
+        assert!(html.contains(token), "video section shows {token:?}: {html}");
+    }
+    assert!(
+        !html.contains("video-row disabled") && !html.contains("video-row selected disabled"),
+        "both video rows enabled in Windowed: {html}"
+    );
+
+    // Click the Window mode row through the document.
+    let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
+    let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-mode");
+    assert_eq!(row, Some(5), "click hits the Window mode row");
+    assert_eq!(world.ui.cursor(), 5, "first click moves the cursor");
+    assert!(request.is_none(), "first click queues no request");
+    let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-mode");
+    assert_eq!(row, Some(5), "second click still hits the Window mode row");
+    let request = request.expect("second click queues a VideoSettingsRequest");
+    assert_eq!(
+        request.mode,
+        WindowMode::Borderless,
+        "click cycles Windowed -> Borderless"
+    );
+    // Unconfirmed pick is never displayed: still Windowed
+    // until the engine echo lands.
+    let html = options_html_of(&world);
+    assert!(
+        html.contains("Windowed") && !html.contains("Borderless"),
+        "row holds the confirmed value before the echo: {html}"
+    );
+
+    // Engine echoes Borderless: mode row updates, resolution
+    // row renders disabled showing the native size (D2).
+    world.ui.apply_video_state(&video_echo(WindowMode::Borderless));
+    let html = options_html_of(&world);
+    assert!(html.contains("Borderless"), "echo updates mode row: {html}");
+    assert!(
+        html.contains("native 2560x1440"),
+        "disabled resolution row shows native size: {html}"
+    );
+    assert!(
+        html.contains("disabled") && html.contains("video-resolution"),
+        "resolution row carries the disabled class in Borderless: {html}"
+    );
+
+    // Clicking the disabled resolution row queues nothing.
+    let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
+    let (row, _) = click_video_row(&mut world, &reg, &mut harness, "#video-resolution");
+    assert_eq!(row, Some(6), "click hits the Resolution row");
+    let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-resolution");
+    assert_eq!(row, Some(6), "second click still hits the Resolution row");
+    assert!(
+        request.is_none(),
+        "disabled resolution row queues no request"
+    );
+
+    // Back in Windowed, the resolution row cycles: click
+    // queues the next size down the list (slice-2 direction).
+    world.ui.apply_video_state(&video_echo(WindowMode::Windowed));
+    let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
+    // Cursor is already on the resolution row, so one click
+    // activates it.
+    let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-resolution");
+    assert_eq!(row, Some(6), "click hits the Resolution row");
+    let request = request.expect("resolution click queues a VideoSettingsRequest");
+    let picked = request.resolution.expect("request carries a resolution");
+    assert_eq!(
+        (picked.width, picked.height),
+        (1280, 720),
+        "click cycles 1920x1080 down to 1280x720"
+    );
+}
+
+/// Slice 3: before any VideoState echo (fixture session, fork
+/// without the message) both video rows render disabled with
+/// "not available in this session" — never invented values —
+/// and clicking them queues nothing.
+#[test]
+fn blitz_options_video_rows_disabled_before_echo() {
+    let (mut world, reg) = open_options();
+    let html = options_html_of(&world);
+    assert_eq!(
+        html.matches("not available in this session").count(),
+        2,
+        "both video rows say not available: {html}"
+    );
+    assert_eq!(
+        html.matches("disabled").count(),
+        2,
+        "both video rows carry the disabled class: {html}"
+    );
+    let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
+    let (row, _) = click_video_row(&mut world, &reg, &mut harness, "#video-mode");
+    assert_eq!(row, Some(5), "click hits the Window mode row");
+    let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-mode");
+    assert_eq!(row, Some(5), "second click still hits the Window mode row");
+    assert!(request.is_none(), "disabled mode row queues no request");
 }

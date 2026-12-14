@@ -73,3 +73,63 @@ footer {
   color: #96968e;
   margin-top: 16px;
 }
+
+/* Video section (video options slice 3): label left, the
+   engine-confirmed value as a pill on the right. Same
+   indent and selection language as the override rows. */
+.video-row {
+  display: flex;
+  align-items: center;
+  padding: 3px 8px 3px 24px;
+  border-radius: 4px;
+}
+
+.video-row.selected {
+  background: #32465e;
+}
+
+.video-row:hover {
+  background: #24344a;
+}
+
+.video-label {
+  flex: 1;
+}
+
+.video-value {
+  background: #24344a;
+  color: #78dc8c;
+  padding: 1px 10px;
+  border-radius: 4px;
+  margin-left: 16px;
+  white-space: nowrap;
+}
+
+.video-row.selected .video-value {
+  background: #1c2a3c;
+}
+
+/* Disabled video rows (before the first VideoState echo;
+   resolution in Borderless): dim, no hover affordance.
+   The cursor can still land here, so selected keeps a
+   muted highlight. */
+.video-row.disabled {
+  color: #96968e;
+}
+
+.video-row.disabled:hover {
+  background: transparent;
+}
+
+.video-row.disabled.selected {
+  background: #26262e;
+}
+
+.video-row.disabled .video-value {
+  background: #22222c;
+  color: #96968e;
+}
+
+.video-desc {
+  margin-left: 24px;
+}

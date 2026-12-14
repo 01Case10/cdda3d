@@ -464,6 +464,7 @@ fn headless_main(args: &[String]) -> ExitCode {
         // over the frame ("options", "inventory",
         // "inventory-collapsed", "crafting").
         if m != "options"
+            && m != "options-video"
             && m != "inventory"
             && m != "inventory-collapsed"
             && m != "crafting"
@@ -479,7 +480,7 @@ fn headless_main(args: &[String]) -> ExitCode {
             && m != "main-menu"
         {
             eprintln!(
-                "headless-capture: --blitz-menu must be options, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, pickup, transfer, transfer-amount, palette, look, targeting or main-menu (got '{m}')"
+                "headless-capture: --blitz-menu must be options, options-video, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, pickup, transfer, transfer-amount, palette, look, targeting or main-menu (got '{m}')"
             );
             return ExitCode::from(2);
         }

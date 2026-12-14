@@ -597,6 +597,13 @@ table MenuRow {
   /// the sim (click y = grid_row * cell_h + cell_h / 2).
   /// -1 = no grid row (not clickable through the grid path).
   grid_row: int32 = -1;
+  /// False = the row renders disabled and activating it is
+  /// a no-op in the sim rules (video rows before the first
+  /// VideoState echo; the resolution row in Borderless).
+  /// Explicit on the wire so the document never has to
+  /// infer state by parsing display text. Default true:
+  /// rows from senders predating this field are enabled.
+  enabled: bool = true;
 }
 
 table MenuView {

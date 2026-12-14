@@ -110,7 +110,11 @@ implementation is `crates/proto`; the reference C++ peer for tests is
   itself in the echo. Sizes are physical pixels. Old readers
   ignore both members; a game that never receives
   `VideoState` shows the video rows disabled ("not available
-  in this session").
+  in this session"). `MenuRow.enabled` (additive, default
+  true, slice 3) carries that disabled state explicitly —
+  both video rows before the first echo, the resolution row
+  in Borderless — so the document renders it without parsing
+  display text.
 - **Heartbeat:** either side may `Ping` at any time; the peer answers
   `Pong` with the same nonce. Expected cadence is 1 s; a peer that sends
   nothing for 3 s is considered dead and the other side shuts down

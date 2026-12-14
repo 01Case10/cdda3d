@@ -27,7 +27,10 @@ use blitz_html::HtmlDocument;
 use blitz_paint::paint_scene;
 use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::Viewport;
-use proto::{CraftRequirementKind, CraftRequirementsViewT, InputKind, InputT, MenuViewT};
+use proto::{
+    CraftRequirementKind, CraftRequirementsViewT, InputKind, InputT, MenuViewT,
+    VideoResolutionT, VideoStateT, WindowMode,
+};
 use sim::ui::{
     character_encumbrance, body_part_index, CharacterTab, CraftDisplayRow, ItemVerb,
     MenuStyle, SelRow, TransferSide, Ui, INVENTORY_TABS,
@@ -84,15 +87,17 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
     let sel = |row: &proto::MenuRowT| if row.selected { " selected" } else { "" };
     let title = esc(view.title.as_deref().unwrap_or(""));
     let footer = esc(view.footer.as_deref().unwrap_or(""));
-    // Slice 2 (video options) grew the row model 5 -> 7
-    // (video-mode / video-resolution after the overrides).
-    // Until slice 3 gives the Video section its own
-    // template/CSS, the extra rows render with the
-    // override-row shape under their own heading — real
-    // labels, real ids, and the live click path already
-    // resolves through the payload's id/grid_row, so they
-    // are clickable today. (Slice-3 overlap point: this
-    // guard + the section below.)
+    // Options template: Menu style radios, per-menu
+    // overrides, then the Video section (video options
+    // slices 2-3: video-mode / video-resolution after the
+    // overrides). Video rows render label + value pill from
+    // the payload — checked_text is the engine-confirmed
+    // value, `enabled` drives the disabled styling — and
+    // clicks resolve through the payload's id/grid_row to
+    // the same grid click, so the sim rules path (cycle,
+    // request, echo) is shared with Classic. Sections here
+    // do not collapse (Menu style / overrides never did),
+    // so Video matches them rather than inventing a pattern.
     if view.menu_id.as_deref() == Some("options") && rows.len() >= 5 {
         let row_div = |row: &proto::MenuRowT| {
             format!(
@@ -103,7 +108,31 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
             )
         };
         let overrides: Vec<String> = rows[2..5].iter().map(row_div).collect();
-        let video: Vec<String> = rows[5..].iter().map(row_div).collect();
+        let video: Vec<String> = rows[5..]
+            .iter()
+            .map(|row| {
+                // The wire label is "Window mode: Windowed";
+                // the document sets name and value apart, as
+                // it does the radio dash. checked_text is the
+                // value half, verbatim from the payload.
+                let label = row.label.as_deref().unwrap_or("");
+                let name = label.split(": ").next().unwrap_or(label);
+                let disabled = if row.enabled { "" } else { " disabled" };
+                let detail = row
+                    .detail
+                    .as_deref()
+                    .map(|d| format!(r#"<p class="desc video-desc">{}</p>"#, esc(d)))
+                    .unwrap_or_default();
+                format!(
+                    r#"<div class="video-row{}{}" id="{}"><span class="video-label">{}</span><span class="video-value">{}</span></div>{detail}"#,
+                    sel(row),
+                    disabled,
+                    esc(row.id.as_deref().unwrap_or("")),
+                    display_label(name),
+                    esc(row.checked_text.as_deref().unwrap_or(""))
+                )
+            })
+            .collect();
         let video_section = if video.is_empty() {
             String::new()
         } else {
@@ -1490,6 +1519,59 @@ fn key_code_input(code: i32) -> InputT {
     input
 }
 
+/// Drive a live sim world to the Modern Options screen
+/// staged for the Video-section capture (video options
+/// slice 3): Modern style, cursor on the Window mode row,
+/// and a VideoState echo applied exactly as the engine's
+/// post-handshake echo would land — Windowed at the capture
+/// size on a 2560x1440 monitor — so the rows show confirmed
+/// values instead of the fixture session's disabled
+/// "not available in this session". The echo is staging
+/// data (no monitor exists headlessly); everything rendered
+/// from it goes through the sim holder + MenuView payload,
+/// same as live.
+pub fn open_options_video_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+    size: (u32, u32),
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_options_world(defs_path, scene_path)?;
+    world.ui.set_menu_style(MenuStyle::Modern);
+    let res = |width: u32, height: u32, refresh_millihertz: u32| {
+        let mut r = VideoResolutionT::default();
+        r.width = width;
+        r.height = height;
+        r.refresh_millihertz = refresh_millihertz;
+        r
+    };
+    let modes = [
+        (2560, 1440, 144_000),
+        (1920, 1080, 144_000),
+        (1600, 900, 60_000),
+        (1280, 720, 60_000),
+        (800, 600, 60_000),
+    ];
+    let refresh = modes
+        .iter()
+        .find(|&&(w, h, _)| (w, h) == size)
+        .map(|&(_, _, hz)| hz)
+        .unwrap_or(60_000);
+    let mut state = VideoStateT::default();
+    state.mode = WindowMode::Windowed;
+    state.resolution = Some(Box::new(res(size.0, size.1, refresh)));
+    state.resolutions = Some(modes.iter().map(|&(w, h, hz)| res(w, h, hz)).collect());
+    state.native_resolution = Some(Box::new(res(2560, 1440, 144_000)));
+    world.ui.apply_video_state(&state);
+    // Cursor to the Window mode row (row 5) by real inputs.
+    for _ in 0..5 {
+        world.apply_input(&reg, &key_input('j'));
+    }
+    if world.ui_state() != sim::ui::UiState::Options {
+        return Err("staging did not leave the Options screen open".to_string());
+    }
+    Ok((world, reg))
+}
+
 /// Drive a live sim world to the Modern Inventory screen for
 /// the headless capture, staged to mockup 01's composition by
 /// real inputs only: wear the t-shirt and backpack (so the
@@ -1572,6 +1654,13 @@ pub fn render_menu_frame(
     let mut doc = match name {
         "options" => {
             let (world, _reg) = open_options_world(&defs, &scene)?;
+            build_options_document(&world.ui, size.0, size.1)
+        }
+        // Video-section sign-off staging (slice 3): Modern
+        // Options with an engine echo applied, so the Video
+        // rows show confirmed values at the capture size.
+        "options-video" => {
+            let (world, _reg) = open_options_video_world(&defs, &scene, size)?;
             build_options_document(&world.ui, size.0, size.1)
         }
         "inventory" => {
