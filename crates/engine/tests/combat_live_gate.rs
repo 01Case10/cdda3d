@@ -67,6 +67,7 @@ fn live_melee_scratch_publishes_to_transient_share() {
             share: Some(share.clone()),
             ui_share: None,
             menu_share: None,
+            hud_share: None,
             transient_share: Some(transient_share.clone()),
             clock_start: None,
             captures: None,

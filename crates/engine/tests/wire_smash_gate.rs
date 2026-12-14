@@ -65,6 +65,7 @@ fn connect_config(rx: std::sync::mpsc::Receiver<LiveInput>) -> ConnectConfig {
         share: None,
         ui_share: None,
         menu_share: None,
+        hud_share: None,
         transient_share: None,
         clock_start: None,
         captures: None,

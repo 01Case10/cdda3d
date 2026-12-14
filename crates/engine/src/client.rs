@@ -338,41 +338,69 @@ pub type SharedUiScene = Arc<Mutex<Option<crate::frame::UiPrepared>>>;
 /// exactly as before).
 pub type SharedMenuView = Arc<Mutex<Option<proto::MenuViewT>>>;
 
-/// The MenuView/UiFrame pairing rule, as a unit: the sim
-/// sends `MenuView` immediately BEFORE its `UiFrame` when
-/// the open menu is Modern, and nothing when it is not.
-/// A `MenuView` is therefore held pending and published
-/// only when its `UiFrame` arrives; a `UiFrame` with no
-/// pending `MenuView` clears the slot. Publishing on the
-/// pair (not on the `MenuView` alone) keeps the Blitz
-/// menu and the grid frame it accompanies in step, and
-/// the clear is how switching back to Classic (or closing
-/// the menu) hands the screen back to the grid.
+/// The published live Modern HUD (slice 8): the latest
+/// `HudView` the sim paired with a `UiFrame`, polled per
+/// frame by the windowed app, which builds the Blitz HUD
+/// document from it alone. `None` = Classic (global style
+/// Classic, or a peer that never sends one — the sim-drawn
+/// grid sidebar stands, exactly as before).
+pub type SharedHudView = Arc<Mutex<Option<proto::HudViewT>>>;
+
+/// The pre-frame pairing rule, as a unit (slice 8
+/// generalization): the sim sends `HudView` (global
+/// Modern, any state) then `MenuView` (open menu Modern)
+/// immediately BEFORE their `UiFrame`, and nothing for
+/// whichever does not apply. Each is therefore held
+/// pending and published only when its `UiFrame` arrives;
+/// a `UiFrame` with no pending `HudView`/`MenuView`
+/// clears that slot. Publishing on the pair (not on the
+/// payload alone) keeps the Blitz HUD/menu and the grid
+/// frame they accompany in step, and the clears are how
+/// switching back to Classic (or closing the menu) hands
+/// the screen back to the grid.
 pub struct MenuViewPairing {
-    pending: Option<proto::MenuViewT>,
-    share: Option<SharedMenuView>,
+    pending_menu: Option<proto::MenuViewT>,
+    menu_share: Option<SharedMenuView>,
+    pending_hud: Option<proto::HudViewT>,
+    hud_share: Option<SharedHudView>,
 }
 
 impl MenuViewPairing {
-    pub fn new(share: Option<SharedMenuView>) -> Self {
+    pub fn new(
+        menu_share: Option<SharedMenuView>,
+        hud_share: Option<SharedHudView>,
+    ) -> Self {
         Self {
-            pending: None,
-            share,
+            pending_menu: None,
+            menu_share,
+            pending_hud: None,
+            hud_share,
         }
     }
 
     /// A `MenuView` arrived: hold it for its `UiFrame`.
     pub fn ingest_menu(&mut self, view: proto::MenuViewT) {
-        self.pending = Some(view);
+        self.pending_menu = Some(view);
     }
 
-    /// A `UiFrame` arrived: publish the pending `MenuView`
-    /// with it, or clear the slot if none was paired.
+    /// A `HudView` arrived: hold it for its `UiFrame`.
+    pub fn ingest_hud(&mut self, view: proto::HudViewT) {
+        self.pending_hud = Some(view);
+    }
+
+    /// A `UiFrame` arrived: publish the pending `HudView`
+    /// and `MenuView` with it, clearing each slot whose
+    /// payload was not paired.
     pub fn ingest_frame(&mut self) {
-        if let Some(share) = &self.share {
-            *share.lock().expect("menu share lock") = self.pending.take();
+        if let Some(share) = &self.hud_share {
+            *share.lock().expect("hud share lock") = self.pending_hud.take();
         } else {
-            self.pending = None;
+            self.pending_hud = None;
+        }
+        if let Some(share) = &self.menu_share {
+            *share.lock().expect("menu share lock") = self.pending_menu.take();
+        } else {
+            self.pending_menu = None;
         }
     }
 }
@@ -475,6 +503,10 @@ pub struct ConnectConfig {
     /// Publish the paired `MenuView` after every `UiFrame`
     /// ingest (the windowed app's Blitz menu source).
     pub menu_share: Option<SharedMenuView>,
+    /// Publish the paired `HudView` after every `UiFrame`
+    /// ingest (slice 8 — the windowed app's Blitz HUD
+    /// source).
+    pub hud_share: Option<SharedHudView>,
     /// Publish the live transient snapshot after every
     /// `Effects` ingest (slice 4 — the windowed app's live
     /// scratch/tracer source).
@@ -512,6 +544,7 @@ impl Default for ConnectConfig {
             share: None,
             ui_share: None,
             menu_share: None,
+            hud_share: None,
             transient_share: None,
             clock_start: None,
             captures: None,
@@ -549,6 +582,7 @@ struct Stats {
     effects: usize,
     ui_frames: usize,
     menu_views: usize,
+    hud_views: usize,
     craft_verdicts: usize,
     pongs: usize,
     inputs_sent: usize,
@@ -866,6 +900,14 @@ impl Session {
                 self.live.note_effects(fx, now_ms(self.start));
                 self.publish_transients();
             }
+            MessageT::HudView(view) => {
+                self.stats.hud_views += 1;
+                // Held pending until its UiFrame pairs it
+                // (see MenuViewPairing): stream order here
+                // is the pairing guarantee. Slice 8 order:
+                // HudView -> MenuView -> verdict -> UiFrame.
+                self.menu_pairing.ingest_hud((**view).clone());
+            }
             MessageT::MenuView(view) => {
                 self.stats.menu_views += 1;
                 // Held pending until its UiFrame pairs it
@@ -876,10 +918,10 @@ impl Session {
             MessageT::CraftRequirementsView(_view) => {
                 // Requirements verdict (slice 3): paired with
                 // the UiFrame that follows, like MenuView.
-                // Ingested and counted; rendering the live
-                // Crafting document from payloads waits on
-                // Crafting publishing a MenuView (today only
-                // Options does), so the grid menu shows.
+                // Ingested and counted; the same verdict
+                // rides inside the Crafting MenuView payload
+                // (slice 8), which is what the live document
+                // renders its Craft button/overlay from.
                 self.stats.craft_verdicts += 1;
             }
             MessageT::UiFrame(note) => {
@@ -1093,7 +1135,10 @@ pub fn run_connect_with(
         share: config.share,
         transient_share: config.transient_share,
         ui_tx: Some(ui_tx),
-        menu_pairing: MenuViewPairing::new(config.menu_share.clone()),
+        menu_pairing: MenuViewPairing::new(
+            config.menu_share.clone(),
+            config.hud_share.clone(),
+        ),
         send_lock: send_lock.clone(),
         captures: config.captures,
         capture_outcomes: Vec::new(),
@@ -1174,14 +1219,17 @@ pub fn run_connect_with(
     let snap = session.expect("Snapshot")?;
     session.ingest(&snap)?;
     // Pre-UiFrame pairing messages may precede the handshake
-    // UiFrame: a MenuView when the opening menu is Modern, a
-    // CraftRequirementsView when the scene starts in
-    // Crafting (both, in that order, when both apply).
-    // Accept the sequence (ingest holds the MenuView pending,
-    // the UiFrame publishes it); a bare UiFrame is the
-    // Classic/fork shape.
+    // UiFrame, in slice-8 order: a HudView when the global
+    // style is Modern, a MenuView when the opening menu is
+    // Modern, a CraftRequirementsView when the scene starts
+    // in Crafting. Accept the sequence (ingest holds each
+    // pending, the UiFrame publishes them); a bare UiFrame
+    // is the Classic/fork shape.
     loop {
         match session.expect("UiFrame")? {
+            MessageT::HudView(view) => {
+                session.ingest(&MessageT::HudView(view))?;
+            }
             MessageT::MenuView(view) => {
                 session.ingest(&MessageT::MenuView(view))?;
             }
@@ -1324,13 +1372,14 @@ pub fn run_connect_with(
     let _ = ui_lane.join();
     println!(
         "connect: session ended — {} snapshots, {} deltas, {} light updates, {} env updates, \
-         {} effects, {} ui frames, {} menu views, {} pongs, {} inputs sent; player at {:?}",
+         {} effects, {} ui frames, {} hud views, {} menu views, {} pongs, {} inputs sent; player at {:?}",
         session.stats.snapshots,
         session.stats.deltas,
         session.stats.light_updates,
         session.stats.env_updates,
         session.stats.effects,
         session.stats.ui_frames,
+        session.stats.hud_views,
         session.stats.menu_views,
         session.stats.pongs,
         session.stats.inputs_sent,

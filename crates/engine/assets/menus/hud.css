@@ -1,0 +1,130 @@
+/* Slice 8 — Modern gameplay HUD stylesheet (Blitz, real
+   CSS). Joey's rule: in Modern the sim publishes DATA,
+   never pixels — this document is the whole gameplay
+   chrome: a right sidebar panel (body-part HP grid with
+   bars, the Classic sidebar's label/value facts, the
+   minimap glyph block) and a message-log panel
+   bottom-left (recent messages, newest last; placement
+   is an assistant call). Body transparent so the world
+   shows everywhere else; panels never cover the whole
+   screen. Palette follows the menu CSS family
+   (inventory.css / character.css). */
+body {
+  background: transparent;
+  color: #d2d2c8;
+  font-family: sans-serif;
+  font-size: 12.5px;
+  margin: 0;
+}
+
+main#hud {
+  position: relative;
+}
+
+.panel {
+  background: #121218;
+  border: 1px solid #5a6a7a;
+  border-radius: 6px;
+  padding: 8px 11px;
+}
+
+/* Right sidebar, like Classic. Fixed width so the world
+   keeps the rest of the screen. */
+#hud-sidebar {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  width: 252px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+/* Body-part HP grid: name, bar, plain HP value. */
+#hud-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hud-part {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.hud-part-name {
+  min-width: 76px;
+  color: #ffffff;
+}
+
+.hud-bar {
+  flex-grow: 1;
+  height: 8px;
+  border: 1px solid #5a6a7a;
+  background: #0c0c12;
+  display: flex;
+  flex-direction: row;
+}
+
+.hud-fill { background: #58c472; height: 8px; }
+.hud-fill.hurt { background: #e0a83c; }
+.hud-fill.critical { background: #e05252; }
+
+.hud-part-hp {
+  min-width: 32px;
+  text-align: right;
+}
+
+/* Sidebar label/value lines, Classic order. */
+#hud-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.hud-line {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.hud-label {
+  color: #96968e;
+}
+
+.hud-value {
+  color: #d2d2c8;
+  text-align: right;
+}
+
+/* Minimap glyph rows, monospace block. */
+#hud-minimap {
+  font-family: monospace;
+  font-size: 11px;
+  line-height: 1.05;
+  white-space: pre;
+  color: #d2d2c8;
+  background: #0c0c12;
+  border: 1px solid #5a6a7a;
+  padding: 4px 6px;
+  overflow: hidden;
+}
+
+/* Message log, bottom-left, clear of the sidebar. */
+#hud-log {
+  position: fixed;
+  left: 10px;
+  bottom: 10px;
+  width: 520px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hud-log-line {
+  color: #d2d2c8;
+  line-height: 1.3;
+}
