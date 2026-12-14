@@ -853,6 +853,12 @@ fn describe(msg: &MessageT) -> String {
             v.rows.as_ref().map_or(0, |r| r.len()),
             v.cursor
         ),
+        MessageT::HudView(h) => format!(
+            "HudView sidebar={} body={} log={}",
+            h.sidebar.as_ref().map_or(0, |v| v.len()),
+            h.body_parts.as_ref().map_or(0, |v| v.len()),
+            h.log.as_ref().map_or(0, |v| v.len())
+        ),
         MessageT::Ping(p) => format!("Ping nonce={}", p.nonce),
         MessageT::Pong(p) => format!("Pong nonce={}", p.nonce),
         MessageT::Input(_) => "Input".to_string(),
@@ -1722,6 +1728,7 @@ fn message_kind_name(msg: &MessageT) -> &'static str {
         MessageT::Effects(_) => "Effects",
         MessageT::UiFrame(_) => "UiFrame",
         MessageT::MenuView(_) => "MenuView",
+        MessageT::HudView(_) => "HudView",
         MessageT::Input(_) => "Input",
         MessageT::Ping(_) => "Ping",
         MessageT::Pong(_) => "Pong",

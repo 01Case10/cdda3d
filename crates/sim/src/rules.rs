@@ -351,7 +351,13 @@
 //!   carries actions (the engine sends both for printable
 //!   keys), and the sim's UI states have no text fields — Text
 //!   is accepted and ignored in both modes, so a Key+Text pair
-//!   can never double-drive anything.
+//!   can never double-drive anything. ONE exception (slice
+//!   8): a Text input `menu-action:<element-id>` is a Modern
+//!   document click with no CDDA key (section toggle, tab /
+//!   row / part selection, can-craft checkbox, requirements
+//!   close) and dispatches through the display-model methods
+//!   in the open menu's effective Modern style only; Classic
+//!   ignores it, and every other Text keeps the rule above.
 //! - MouseButton in MapInput: the engine does not forward
 //!   terrain clicks as Inputs (it picks and answers with a
 //!   PickResult message instead — gate 4.11); panel clicks do
@@ -847,21 +853,222 @@ impl World {
                 }
                 Vec::new()
             }
-            // Text (see module docs), MouseMove, Focus: accepted,
-            // no effect, no reply.
+            InputKind::Text => {
+                // Slice 8: only the `menu-action:<id>`
+                // prefix is intercepted (Modern document
+                // clicks with no CDDA key). Every other
+                // Text input keeps its old meaning:
+                // accepted, no effect, no reply (the
+                // scenario runner's Text steps rely on
+                // that).
+                match input
+                    .text
+                    .as_deref()
+                    .and_then(|t| t.strip_prefix("menu-action:"))
+                {
+                    Some(id) => {
+                        let id = id.to_string();
+                        self.apply_menu_action(reg, &id)
+                    }
+                    None => Vec::new(),
+                }
+            }
+            // MouseMove, Focus: accepted, no effect, no reply.
             _ => Vec::new(),
         }
     }
 
+    /// Slice 8 click dispatch: a Modern document click
+    /// with no CDDA key arrives as a Text input
+    /// `menu-action:<element-id>` (mouse-only actions:
+    /// section toggles, tab/subtab/row/part selection,
+    /// the can-craft checkbox, requirements close).
+    /// Clicks WITH a CDDA key never come here — the
+    /// payload's `action_keys` send the keys themselves
+    /// (verb buttons Enter+hotkey, Craft Enter,
+    /// favourite `*`, search `/`). Dispatch reuses the
+    /// display-model methods exactly as the engine's
+    /// in-process `forward_*_click` does, per open
+    /// state, and only in that menu's effective Modern
+    /// style — Classic ignores every menu-action (its
+    /// grid clicks are MouseButton inputs, unchanged).
+    /// A change publishes like any other UI input
+    /// (`ui_flush`: HudView/MenuView/verdict + UiFrame);
+    /// a no-op, unknown id, or Classic menu-action
+    /// publishes nothing. Right-click row selection +
+    /// Enter is engine-side (action + Enter key input),
+    /// not here.
+    fn apply_menu_action(
+        &mut self,
+        reg: &DefRegistry,
+        id: &str,
+    ) -> Vec<MessageT> {
+        use crate::ui::{
+            craft_slug, CharacterTab, CraftDisplayRow, MenuId, MenuStyle,
+            INVENTORY_TABS,
+        };
+        let modern = |ui: &crate::ui::Ui, menu: MenuId| {
+            ui.effective_menu_style(menu) == MenuStyle::Modern
+        };
+        let changed = match self.ui.state() {
+            UiState::Inventory if modern(&self.ui, MenuId::Inventory) => {
+                if let Some(name) = id.strip_prefix("tab-") {
+                    match INVENTORY_TABS
+                        .iter()
+                        .position(|t| t.to_ascii_lowercase() == name)
+                    {
+                        Some(tab) if tab != self.ui.inventory_tab() => {
+                            self.ui.set_inventory_tab(tab);
+                            true
+                        }
+                        _ => false,
+                    }
+                } else if let Some(category) = id
+                    .strip_prefix("inv-heading-")
+                    .or_else(|| id.strip_prefix("inv-toggle-"))
+                {
+                    self.ui.toggle_inventory_section(category)
+                } else if let Some(n) = id
+                    .strip_prefix("inv-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    // Respect the selector display model:
+                    // the ordinal must be a visible item
+                    // row (headings/collapsed rows have no
+                    // ordinal), exactly the range j/k walk.
+                    let view = self.ui_view(reg);
+                    self.ui.sel_ensure(&view);
+                    if n < self.ui.sel_item_count() && n != self.ui.cursor() {
+                        self.ui.set_cursor(n);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+            UiState::Crafting if modern(&self.ui, MenuId::Crafting) => {
+                // The requirements menu is modal: Close /
+                // backdrop dismisses, every other action
+                // is swallowed so nothing moves under it
+                // (the in-process forward's rule).
+                if self.ui.craft_requirements_open() {
+                    if id == "craft-req-close" || id == "craft-req-backdrop" {
+                        self.ui.close_craft_requirements()
+                    } else {
+                        false
+                    }
+                } else if id == "craft-can-craft" {
+                    let view = self.ui_view(reg);
+                    self.ui.toggle_craft_can_craft_only(&view)
+                } else if id == "craft-req-close"
+                    || id == "craft-req-backdrop"
+                {
+                    self.ui.close_craft_requirements()
+                } else if let Some(slug) = id.strip_prefix("craft-tab-") {
+                    let view = self.ui_view(reg);
+                    let display = self.ui.craft_display(&view);
+                    match display
+                        .tabs
+                        .iter()
+                        .position(|t| craft_slug(&t.id) == slug)
+                    {
+                        Some(tab) => self.ui.select_craft_tab(tab),
+                        None => false,
+                    }
+                } else if let Some(sub) = id
+                    .strip_prefix("craft-sub-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    self.ui.select_craft_sub(sub)
+                } else if let Some(slug) = id
+                    .strip_prefix("craft-heading-")
+                    .or_else(|| id.strip_prefix("craft-toggle-"))
+                {
+                    let view = self.ui_view(reg);
+                    let display = self.ui.craft_display(&view);
+                    let key = display.rows.iter().find_map(|row| match row {
+                        CraftDisplayRow::Heading { key, .. }
+                            if craft_slug(key) == slug =>
+                        {
+                            Some(key.clone())
+                        }
+                        _ => None,
+                    });
+                    match key {
+                        Some(key) => {
+                            self.ui.toggle_craft_section(&key, &view)
+                        }
+                        None => false,
+                    }
+                } else if let Some(n) = id
+                    .strip_prefix("craft-fav-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    // Select the row, then the `*` key
+                    // path (the in-process forward's
+                    // shape) — one favourite toggle,
+                    // through the keyboard rules.
+                    let view = self.ui_view(reg);
+                    self.ui.select_craft_row(n, &view);
+                    let mut input = InputT::default();
+                    input.kind = InputKind::Key;
+                    input.key_code = '*' as i32;
+                    input.pressed = true;
+                    return self.apply_input(reg, &input);
+                } else if let Some(n) = id
+                    .strip_prefix("craft-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.select_craft_row(n, &view)
+                } else {
+                    false
+                }
+            }
+            UiState::Character if modern(&self.ui, MenuId::Character) => {
+                if let Some(slug) = id.strip_prefix("char-tab-") {
+                    match CharacterTab::ALL.iter().find(|t| t.slug() == slug)
+                    {
+                        Some(tab) => self.ui.set_character_tab(*tab),
+                        None => false,
+                    }
+                } else if let Some(key) = id
+                    .strip_prefix("char-heading-")
+                    .or_else(|| id.strip_prefix("char-toggle-"))
+                {
+                    self.ui.toggle_character_section(key)
+                } else if let Some(part) = id
+                    .strip_prefix("char-row-part-")
+                    .or_else(|| id.strip_prefix("char-part-"))
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    self.ui.select_character_part(part)
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
+        if changed {
+            self.ui_flush(reg)
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Publish the UI after a state-machine change: the
-    /// MenuView (Modern only) + its UiFrame, or nothing if
+    /// pre-frame messages (HudView / MenuView / crafting
+    /// verdict, slice 8 order) + their UiFrame, or
+    /// nothing if
     /// the store write failed (`refresh_ui` logs it) — a
     /// MenuView is never sent without its UiFrame, so the
     /// engine's pairing rule cannot strand a stale menu.
     fn ui_flush(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
-        // MenuView (Modern) and the crafting verdict
-        // (Crafting open) ride immediately before their
-        // UiFrame (ui_messages pairing rule).
+        // HudView / MenuView / crafting verdict ride
+        // immediately before their UiFrame, in that
+        // order (ui_messages pairing rule).
         self.ui_messages(reg)
     }
 

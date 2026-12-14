@@ -290,10 +290,11 @@ fn serve_one(
     let frame = world
         .ui_attach_file(reg, ui_shm_path.to_path_buf(), ui_w, ui_h)
         .map_err(proto::ProtoError::Malformed)?;
-    // MenuView (Modern opening menu) and the crafting
-    // verdict (scene starts in Crafting) ride immediately
-    // before their UiFrame, handshake included — the
-    // client's handshake ingest accepts the pair.
+    // HudView (global Modern), MenuView (Modern opening
+    // menu) and the crafting verdict (scene starts in
+    // Crafting) ride immediately before their UiFrame,
+    // in that order, handshake included — the client's
+    // handshake ingest accepts the sequence.
     for msg in world.ui_pre_frame_messages(reg) {
         send(&mut stream, &msg)?;
     }

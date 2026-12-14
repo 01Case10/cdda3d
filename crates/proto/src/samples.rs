@@ -743,6 +743,9 @@ pub fn sample_menu_view() -> MenuViewT {
             selected,
             checked_text: Some(checked.into()),
             grid_row,
+            // Slice 8 appended fields: schema defaults, so
+            // the sample's wire bytes are unchanged.
+            ..Default::default()
         }
     };
     MenuViewT {
@@ -799,6 +802,9 @@ pub fn sample_menu_view() -> MenuViewT {
         footer: Some("j/k move   Enter: select   t: Settings   Esc: back".into()),
         cell_w: 10,
         cell_h: 19,
+        // Slice 8 appended fields: schema defaults, so
+        // the sample's wire bytes are unchanged.
+        ..Default::default()
     }
 }
 

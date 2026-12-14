@@ -2968,21 +2968,92 @@ impl World {
     }
 
     /// The pre-UiFrame wire messages for one UI publish, in
-    /// order: `MenuView` when the open menu is Modern (slice
-    /// 1B follow-up — a `UiFrame` with no preceding `MenuView`
-    /// clears the Blitz menu), then `CraftRequirementsView`
-    /// while Crafting is open (slice 3 — requirements met or
-    /// not, over the wire). Classic with no crafting verdict
-    /// is exactly the one `UiFrame` it always was. Every
-    /// publish point goes through here so the pairing can
-    /// never split.
+    /// order (slice 8): `HudView` when the global menu
+    /// style is Modern (any state — the engine draws the
+    /// HUD via Blitz; a `UiFrame` with no preceding
+    /// `HudView` means Classic and the grid sidebar
+    /// stands), then `MenuView` when the open menu is
+    /// Modern (Options under global Modern, as slice 1B;
+    /// Inventory/Crafting/Character under their effective
+    /// style, overrides included — a `UiFrame` with no
+    /// preceding `MenuView` clears the Blitz menu), then
+    /// `CraftRequirementsView` while Crafting is open
+    /// (slice 3 — requirements met or not, over the wire,
+    /// both styles). Classic global with no Modern menu
+    /// and no crafting verdict is exactly the one
+    /// `UiFrame` it always was. Every publish point goes
+    /// through here so the pairing can never split.
     pub fn ui_pre_frame_messages(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
-        let mut msgs = Vec::new();
-        if let Some(view) = self.ui.menu_view() {
-            msgs.push(MessageT::MenuView(Box::new(view)));
+        use crate::ui::{MenuId, MenuStyle};
+        // The crafting payload/verdict need the crafting
+        // index; install it exactly as
+        // `craft_requirements_message` / `refresh_ui` do,
+        // so a standalone pre-frame call (no refresh
+        // first) still publishes the real display model.
+        if self.ui.state() == UiState::Crafting
+            && !self.ui.has_crafting_index()
+            && reg.recipe_count() > 0
+        {
+            self.ui.set_crafting_index(std::sync::Arc::new(
+                crate::ui::CraftingIndex::build(reg),
+            ));
         }
-        if let Some(verdict) = self.craft_requirements_message(reg) {
-            msgs.push(verdict);
+        let global_modern = self.ui.menu_style() == MenuStyle::Modern;
+        let menu_modern = match self.ui.state() {
+            UiState::Options => global_modern,
+            UiState::Inventory => {
+                self.ui.effective_menu_style(MenuId::Inventory)
+                    == MenuStyle::Modern
+            }
+            UiState::Crafting => {
+                self.ui.effective_menu_style(MenuId::Crafting)
+                    == MenuStyle::Modern
+            }
+            UiState::Character => {
+                self.ui.effective_menu_style(MenuId::Character)
+                    == MenuStyle::Modern
+            }
+            _ => false,
+        };
+        let crafting = self.ui.state() == UiState::Crafting;
+        if !global_modern && !menu_modern && !crafting {
+            return Vec::new();
+        }
+        // One view build feeds HUD, menu payload and the
+        // crafting verdict (the verdict evaluation is
+        // `craft_requirements_message`'s, on this view).
+        let view = self.ui_view(reg);
+        let mut msgs = Vec::new();
+        if global_modern {
+            msgs.push(MessageT::HudView(Box::new(self.ui.hud_view(&view))));
+        }
+        if menu_modern {
+            let payload = match self.ui.state() {
+                UiState::Options => self.ui.options_menu_view(),
+                UiState::Inventory => {
+                    // Verb entries for the cursor item,
+                    // after the display model settles (the
+                    // builder re-ensures; cursor_source
+                    // must read the settled model).
+                    self.ui.sel_ensure(&view);
+                    let entries = match self.ui.cursor_source() {
+                        Some(src) => self.item_action_entries(reg, src),
+                        None => Vec::new(),
+                    };
+                    self.ui.inventory_menu_view(&view, &entries)
+                }
+                UiState::Crafting => self.ui.crafting_menu_view(&view),
+                UiState::Character => self.ui.character_menu_view(&view),
+                _ => unreachable!("menu_modern gates the states above"),
+            };
+            msgs.push(MessageT::MenuView(Box::new(payload)));
+        }
+        if crafting {
+            if let Some(verdict) = self.ui.craft_verdict_view(&view) {
+                msgs.push(MessageT::CraftRequirementsView(Box::new(
+                    verdict.to_proto(),
+                )));
+            }
         }
         msgs
     }

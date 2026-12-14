@@ -1,0 +1,466 @@
+//! Menu slice 8 gate (sim half): live-loop publish +
+//! Modern HUD payloads and `menu-action:` click
+//! dispatch.
+//!
+//! The sim publishes DATA, never pixels: in Modern the
+//! engine draws via Blitz from these payloads, so this
+//! gate asserts the payloads carry the facts the
+//! in-process documents read (tabs, rows, detail,
+//! buttons with action keys, HUD sidebar) and the
+//! publish order HudView -> MenuView ->
+//! CraftRequirementsView -> UiFrame. Classic publishes
+//! exactly what it always did (UiFrame, plus the
+//! crafting verdict exception) and ignores
+//! menu-actions.
+
+use std::path::PathBuf;
+
+use proto::{HudViewT, InputKind, InputT, MenuRowKind, MenuViewT, MessageT};
+use sim::ui::{MenuId, MenuStyle};
+use sim::{DefRegistry, Scene, World};
+
+fn defs_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tools/sim-defs/generated/defs.json")
+}
+
+fn scene_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("scenes/{name}.toml"))
+}
+
+const KEY_ENTER: i32 = 0x1002;
+const KEY_ESCAPE: i32 = 0x1001;
+
+fn key_input(c: char) -> InputT {
+    key_code_input(c as i32)
+}
+
+fn key_code_input(code: i32) -> InputT {
+    let mut input = InputT::default();
+    input.kind = InputKind::Key;
+    input.key_code = code;
+    input.pressed = true;
+    input
+}
+
+fn text_input(text: &str) -> InputT {
+    let mut input = InputT::default();
+    input.kind = InputKind::Text;
+    input.text = Some(text.to_string());
+    input
+}
+
+fn menu_action(id: &str) -> InputT {
+    text_input(&format!("menu-action:{id}"))
+}
+
+fn build_lab(style: MenuStyle) -> (World, DefRegistry) {
+    let reg = DefRegistry::load(&defs_path()).expect("registry loads");
+    let scene = Scene::load_file(&scene_path("parity_lab")).expect("parity_lab loads");
+    let mut world = World::from_scene(&reg, &scene).expect("world builds");
+    world.snapshot(&reg);
+    world.ui.set_menu_style(style);
+    (world, reg)
+}
+
+fn kinds(msgs: &[MessageT]) -> Vec<&'static str> {
+    msgs.iter()
+        .map(|m| match m {
+            MessageT::HudView(_) => "HudView",
+            MessageT::MenuView(_) => "MenuView",
+            MessageT::CraftRequirementsView(_) => "CraftRequirementsView",
+            MessageT::UiFrame(_) => "UiFrame",
+            _ => "Other",
+        })
+        .collect()
+}
+
+fn menu(msgs: &[MessageT]) -> &MenuViewT {
+    msgs.iter()
+        .find_map(|m| match m {
+            MessageT::MenuView(v) => Some(&**v),
+            _ => None,
+        })
+        .expect("MenuView in flush")
+}
+
+fn hud(msgs: &[MessageT]) -> &HudViewT {
+    msgs.iter()
+        .find_map(|m| match m {
+            MessageT::HudView(h) => Some(&**h),
+            _ => None,
+        })
+        .expect("HudView in flush")
+}
+
+#[test]
+fn modern_publish_payloads_and_menu_action_dispatch() {
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+
+    // Gameplay: HudView + UiFrame, sidebar facts as data.
+    let msgs = world.ui_messages(&reg);
+    assert_eq!(kinds(&msgs), ["HudView", "UiFrame"]);
+    let h = hud(&msgs);
+    let labels: Vec<&str> = h
+        .sidebar
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|l| l.label.as_deref())
+        .collect();
+    for want in [
+        "Stam", "Speed", "Move", "Str", "Dex", "Power", "Int", "Per", "Safe",
+        "Focus", "Mood", "Weariness", "Activity", "Pain", "Thirst", "Rest",
+        "Hunger", "Weary Malus", "Place", "Lighting", "Weather", "Moon",
+        "Date", "Time", "Weight",
+    ] {
+        assert!(labels.contains(&want), "HUD sidebar missing {want}: {labels:?}");
+    }
+    assert_eq!(h.body_parts.as_deref().map_or(0, |v| v.len()), 6);
+    assert!(h.log.as_deref().map_or(0, |v| v.len()) <= 20);
+    assert!(h.cell_w > 0 && h.cell_h > 0);
+
+    // Inventory: HudView + MenuView + UiFrame.
+    let msgs = world.apply_input(&reg, &key_input('i'));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    let v = menu(&msgs);
+    assert_eq!(v.menu_id.as_deref(), Some("inventory"));
+    assert_eq!(v.tabs.as_deref().map_or(0, |t| t.len()), 7);
+    assert_eq!(v.tabs.as_deref().unwrap()[0].id.as_deref(), Some("tab-all"));
+    assert!(v.tabs.as_deref().unwrap()[0].selected);
+    assert_eq!(v.search_text.as_deref(), Some(""));
+    assert_eq!(v.match_count, 8, "parity_lab carried stacks");
+    let rows = v.rows.as_deref().unwrap_or(&[]);
+    assert!(rows.iter().any(|r| r.kind == MenuRowKind::Heading));
+    let items: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == MenuRowKind::Row)
+        .collect();
+    assert_eq!(items.len(), 8);
+    assert!(items[0].selected);
+    assert_eq!(items[0].ordinal, 0);
+    assert_eq!(
+        items[0].columns.as_deref().map_or(0, |c| c.len()),
+        2,
+        "weight/volume columns"
+    );
+    assert!(v.header_line.as_deref().unwrap_or("").contains("Weight"));
+    let panels = v.panels.as_deref().unwrap_or(&[]);
+    assert_eq!(panels.len(), 1);
+    assert_eq!(
+        panels[0].title.as_deref(),
+        Some("WORN - pinned, always visible")
+    );
+    let detail = v.detail.as_deref().expect("detail pane");
+    assert!(!detail.title.as_deref().unwrap_or("").is_empty());
+    let buttons = detail.buttons.as_deref().unwrap_or(&[]);
+    assert!(buttons.len() >= 2, "verbs + Examine: {buttons:?}");
+    assert_eq!(buttons.last().unwrap().id.as_deref(), Some("verb-examine"));
+    assert!(buttons.last().unwrap().action_keys.is_none());
+    for b in &buttons[..buttons.len() - 1] {
+        let keys = b.action_keys.as_deref().unwrap_or(&[]);
+        assert_eq!(keys.len(), 2, "verb button keys: {b:?}");
+        assert_eq!(keys[0], KEY_ENTER);
+    }
+    assert!(buttons[0].selected, "primary verb marked");
+
+    // Row selection via menu-action.
+    let msgs = world.apply_input(&reg, &menu_action("inv-row-1"));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert_eq!(menu(&msgs).cursor, 1);
+
+    // Tab selection via menu-action.
+    let msgs = world.apply_input(&reg, &menu_action("tab-weapons"));
+    let v = menu(&msgs);
+    assert!(v.tabs.as_deref().unwrap()[1].selected);
+    assert_eq!(v.match_count, 1, "only the glock is a weapon");
+    let msgs = world.apply_input(&reg, &menu_action("tab-all"));
+    assert_eq!(menu(&msgs).match_count, 8);
+
+    // Section toggle via menu-action (heading id from
+    // the payload itself).
+    let heading_id = menu(&msgs)
+        .rows
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .find(|r| r.kind == MenuRowKind::Heading)
+        .and_then(|r| r.id.clone())
+        .expect("a heading row");
+    let msgs = world.apply_input(&reg, &menu_action(&heading_id));
+    let collapsed = menu(&msgs)
+        .rows
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .find(|r| r.id.as_deref() == Some(heading_id.as_str()))
+        .expect("heading still present");
+    assert!(collapsed.collapsed, "section collapsed: {collapsed:?}");
+    assert!(collapsed.count > 0);
+    let msgs = world.apply_input(&reg, &menu_action(&heading_id));
+    let expanded = menu(&msgs)
+        .rows
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .find(|r| r.id.as_deref() == Some(heading_id.as_str()))
+        .expect("heading still present");
+    assert!(!expanded.collapsed);
+
+    // Unknown ids and non-menu-action Text publish nothing.
+    assert!(world
+        .apply_input(&reg, &menu_action("inv-row-999"))
+        .is_empty());
+    assert!(world.apply_input(&reg, &text_input("hello")).is_empty());
+
+    // Crafting opens on the wildcard tab's FAVORITE
+    // subtab (empty: no recipe selected, so no verdict
+    // yet — the pre-slice-8 rule). Selecting the NESTED
+    // subtab by menu-action publishes the full order:
+    // HudView + MenuView + verdict + UiFrame.
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    let msgs = world.apply_input(&reg, &key_input('&'));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert_eq!(
+        menu(&msgs)
+            .detail
+            .as_deref()
+            .expect("detail")
+            .title
+            .as_deref(),
+        Some("(no recipe selected)")
+    );
+    let nested_sub = menu(&msgs)
+        .subtabs
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .find(|t| t.label.as_deref() == Some("NESTED"))
+        .and_then(|t| t.id.clone())
+        .expect("NESTED subtab");
+    let msgs = world.apply_input(&reg, &menu_action(&nested_sub));
+    assert_eq!(
+        kinds(&msgs),
+        ["HudView", "MenuView", "CraftRequirementsView", "UiFrame"]
+    );
+    let v = menu(&msgs);
+    assert_eq!(v.menu_id.as_deref(), Some("crafting"));
+    let tabs = v.tabs.as_deref().unwrap_or(&[]);
+    assert!(!tabs.is_empty(), "category tabs");
+    assert!(!v.subtabs.as_deref().unwrap_or(&[]).is_empty());
+    let rows = v.rows.as_deref().unwrap_or(&[]);
+    assert!(rows.len() <= 34, "windowed to PAGE: {}", rows.len());
+    assert!(v.match_count > 0);
+    let detail = v.detail.as_deref().expect("detail pane");
+    assert!(detail.has_verdict);
+    let groups: Vec<&str> = detail
+        .groups
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|g| g.title.as_deref())
+        .collect();
+    assert_eq!(groups, ["SKILLS", "COMPONENTS", "TOOLS", "RESULT"]);
+    let buttons = detail.buttons.as_deref().unwrap_or(&[]);
+    assert_eq!(buttons.len(), 2);
+    assert_eq!(buttons[0].id.as_deref(), Some("craft-favorite"));
+    assert_eq!(buttons[0].action_keys.as_deref(), Some(&['*' as i32][..]));
+    assert_eq!(buttons[1].id.as_deref(), Some("craft-button"));
+    assert_eq!(buttons[1].action_keys.as_deref(), Some(&[KEY_ENTER][..]));
+    // The payload verdict is the standalone verdict.
+    let standalone = msgs
+        .iter()
+        .find_map(|m| match m {
+            MessageT::CraftRequirementsView(c) => Some(&**c),
+            _ => None,
+        })
+        .expect("standalone verdict");
+    let riding = v.requirements.as_deref().expect("payload verdict");
+    assert_eq!(riding.recipe_id, standalone.recipe_id);
+    assert_eq!(riding.met, standalone.met);
+
+    // Can-craft checkbox via menu-action, on and off.
+    let msgs = world.apply_input(&reg, &menu_action("craft-can-craft"));
+    assert!(menu(&msgs)
+        .flags
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .any(|f| f == "can_craft_only"));
+    let msgs = world.apply_input(&reg, &menu_action("craft-can-craft"));
+    assert!(menu(&msgs).flags.as_deref().unwrap_or(&[]).is_empty());
+
+    // Row + favourite-star via menu-action.
+    let msgs = world.apply_input(&reg, &menu_action("craft-row-1"));
+    assert_eq!(menu(&msgs).cursor, 1);
+    let msgs = world.apply_input(&reg, &menu_action("craft-fav-0"));
+    let row0 = menu(&msgs)
+        .rows
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .find(|r| r.ordinal == 0)
+        .expect("row 0");
+    assert!(row0.favorite, "star toggled on: {row0:?}");
+    assert_eq!(menu(&msgs).cursor, 0, "fav click selects its row");
+
+    // Tab + subtab via menu-action (ids from payload).
+    let second_tab = tabs[1].id.clone().expect("second tab id");
+    let msgs = world.apply_input(&reg, &menu_action(&second_tab));
+    assert!(menu(&msgs)
+        .tabs
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .any(|t| t.id.as_deref() == Some(second_tab.as_str()) && t.selected));
+    if menu(&msgs).subtabs.as_deref().map_or(0, |s| s.len()) > 1 {
+        let msgs = world.apply_input(&reg, &menu_action("craft-sub-1"));
+        assert!(menu(&msgs).subtabs.as_deref().unwrap()[1].selected);
+        world.apply_input(&reg, &menu_action("craft-sub-0"));
+    }
+    let first_tab = tabs[0].id.clone().expect("first tab id");
+    world.apply_input(&reg, &menu_action(&first_tab));
+
+    // Requirements menu: search an unmet recipe, attempt
+    // it (Enter), the modal opens; menu-actions under it
+    // are swallowed; backdrop closes it.
+    for c in "/bandage".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &key_code_input(KEY_ENTER)); // commit filter
+    let msgs = world.apply_input(&reg, &key_code_input(KEY_ENTER)); // attempt
+    let v = menu(&msgs);
+    let req = v.requirements.as_deref().expect("payload verdict");
+    assert!(!req.met, "bandage is unmet from the lab set");
+    assert!(req.requirements_open, "attempt opened the menu");
+    assert!(world
+        .apply_input(&reg, &menu_action("craft-row-0"))
+        .is_empty());
+    let msgs = world.apply_input(&reg, &menu_action("craft-req-backdrop"));
+    assert_eq!(
+        kinds(&msgs),
+        ["HudView", "MenuView", "CraftRequirementsView", "UiFrame"]
+    );
+    assert!(
+        !menu(&msgs)
+            .requirements
+            .as_deref()
+            .expect("payload verdict")
+            .requirements_open
+    );
+
+    // Character: HudView + MenuView + UiFrame.
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    let msgs = world.apply_input(&reg, &key_input('@'));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    let v = menu(&msgs);
+    assert_eq!(v.menu_id.as_deref(), Some("character"));
+    assert_eq!(v.tabs.as_deref().map_or(0, |t| t.len()), 7);
+    assert!(v
+        .flags
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .any(|f| f == "body_map"));
+    let body = &v.panels.as_deref().unwrap_or(&[])[0];
+    let body_lines = body.lines.as_deref().unwrap_or(&[]);
+    assert_eq!(body_lines.len(), 6);
+    assert!(body_lines
+        .iter()
+        .all(|l| l.id.as_deref().unwrap_or("").starts_with("char-part-")));
+    assert!(v
+        .rows
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .any(|r| r.kind == MenuRowKind::Heading));
+    let detail = v.detail.as_deref().expect("detail pane");
+    assert!(detail.title.as_deref().unwrap_or("").contains('%'));
+    let groups: Vec<&str> = detail
+        .groups
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|g| g.title.as_deref())
+        .collect();
+    assert_eq!(groups, ["ARMOR ON THIS PART", "EFFECTS"]);
+
+    // Tab / part / section via menu-action.
+    let msgs = world.apply_input(&reg, &menu_action("char-tab-skills"));
+    let v = menu(&msgs);
+    assert!(v.tabs.as_deref().unwrap()[2].selected);
+    assert!(
+        !v.flags
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .any(|f| f == "body_map"),
+        "no body map on Skills"
+    );
+    let msgs = world.apply_input(&reg, &menu_action("char-part-0"));
+    assert!(menu(&msgs)
+        .detail
+        .as_deref()
+        .expect("detail")
+        .title
+        .as_deref()
+        .unwrap_or("")
+        .starts_with("HEAD"));
+    let msgs = world.apply_input(
+        &reg,
+        &menu_action("char-heading-skills-trained"),
+    );
+    assert!(menu(&msgs)
+        .rows
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .any(|r| r.id.as_deref() == Some("char-heading-skills-trained")
+            && r.collapsed));
+}
+
+#[test]
+fn classic_publish_unchanged_and_menu_action_ignored() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+
+    // Gameplay + Inventory + Character: exactly UiFrame.
+    assert_eq!(kinds(&world.ui_messages(&reg)), ["UiFrame"]);
+    let msgs = world.apply_input(&reg, &key_input('i'));
+    assert_eq!(kinds(&msgs), ["UiFrame"]);
+    // Classic ignores menu-actions entirely.
+    assert!(world
+        .apply_input(&reg, &menu_action("tab-weapons"))
+        .is_empty());
+    assert!(world
+        .apply_input(&reg, &menu_action("inv-row-1"))
+        .is_empty());
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+
+    // Crafting keeps only the pre-slice-8 verdict
+    // exception (it opens on the empty FAVORITE subtab,
+    // so the verdict appears once a recipe is selected
+    // via the filter).
+    let msgs = world.apply_input(&reg, &key_input('&'));
+    assert_eq!(kinds(&msgs), ["UiFrame"]);
+    for c in "/bandage".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    let msgs = world.apply_input(&reg, &key_code_input(KEY_ENTER));
+    assert_eq!(kinds(&msgs), ["CraftRequirementsView", "UiFrame"]);
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    let msgs = world.apply_input(&reg, &key_input('@'));
+    assert_eq!(kinds(&msgs), ["UiFrame"]);
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+
+    // Per-menu Modern override under Classic global:
+    // MenuView without HudView, dispatch live.
+    world
+        .ui
+        .set_menu_override(MenuId::Inventory, Some(MenuStyle::Modern));
+    let msgs = world.apply_input(&reg, &key_input('i'));
+    assert_eq!(kinds(&msgs), ["MenuView", "UiFrame"]);
+    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("inventory"));
+    let msgs = world.apply_input(&reg, &menu_action("tab-weapons"));
+    assert_eq!(kinds(&msgs), ["MenuView", "UiFrame"]);
+    assert_eq!(menu(&msgs).match_count, 1);
+}
