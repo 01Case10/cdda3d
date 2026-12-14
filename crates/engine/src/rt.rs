@@ -26,6 +26,196 @@ use crate::cutaway::CutawayMode;
 use crate::frustum::{ChunkAabb, Frustum};
 use crate::world;
 
+// ---------------------------------------------------------------------
+// RT measurement logs (frustum follow-ups 2+3, slice 0; Joey
+// 2026-12-09: "Add logs that do this measurement for us in the
+// console").
+//
+// `build_ms` alone cannot decide the quantized-cache (D8) or
+// per-chunk-tree questions: it covers world build + variant /
+// shore / blend prep + lit rewrite + prune + tree build in one
+// number, and there was no trace-only number at all. With
+// `CDDA_VOXEL_RT_MEASURE=1` in the environment, every RT scene
+// build and every traced frame prints one parseable console line:
+//
+//   [rt-measure] build builder=wire_props world_ms=.. prep_ms=..
+//     prune_ms=.. tree_ms=.. renderer_ms=.. textures_ms=..
+//     build_ms=.. leaves=.. nodes=.. fine_leaves=.. fine_nodes=..
+//     culled_chunks=..
+//   [rt-measure] frame cached=false size=2560x1440 leaves=..
+//     nodes=.. fine_leaves=.. fine_nodes=.. culled_chunks=..
+//     build_ms=.. trace_wall_ms=.. target=(x,y) yaw=.. pitch=..
+//     distance=..
+//
+// `build_ms` keeps its historical definition (world through tree
+// build, before renderer creation and texture attach) so existing
+// reports stay comparable; the phase fields split it, and
+// `renderer_ms` / `textures_ms` cover what `build_ms` never did.
+// `trace_wall_ms` is wall time around the trace dispatch plus the
+// device poll wait — on hardware that is the GPU trace time plus
+// submission overhead, labelled wall because it is not a GPU
+// timestamp query. Camera fields are on the frame line so a PC
+// run can match full-tree (live, `cached=true`, `culled_chunks=0`)
+// against pruned-tree (capture, `culled_chunks>0`) trace times at
+// the same camera, and count frames dwelled per camera bucket —
+// the three terms of the D8 decision rule
+// (quantized-rt-cache-plan §2.3). Off by default; when off, the
+// only cost is one cached bool check per build/frame and the
+// `Instant` reads the builders already did for `build_ms`.
+// ---------------------------------------------------------------------
+
+/// Parse the `CDDA_VOXEL_RT_MEASURE` value: unset, empty and
+/// `"0"` are off (the `CDDA_VOXEL_KEY_DEBUG` convention in
+/// main.rs); anything else is on.
+fn parse_rt_measure_env(value: Option<&str>) -> bool {
+    matches!(value, Some(v) if !v.is_empty() && v != "0")
+}
+
+/// Whether RT measurement console logs are enabled. Read once.
+pub fn rt_measure_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        parse_rt_measure_env(std::env::var("CDDA_VOXEL_RT_MEASURE").ok().as_deref())
+    })
+}
+
+/// Phase timer for one RT scene build. Marks are recorded whether
+/// or not logging is enabled (a handful of `Instant` reads next
+/// to a multi-second build); only the console line is gated.
+struct RtPhaseTimer {
+    start: Instant,
+    last: Instant,
+    phases: Vec<(&'static str, f64)>,
+}
+
+impl RtPhaseTimer {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            start: now,
+            last: now,
+            phases: Vec::new(),
+        }
+    }
+
+    /// Close the phase that just finished under `name`.
+    fn mark(&mut self, name: &'static str) {
+        let now = Instant::now();
+        self.phases
+            .push((name, now.duration_since(self.last).as_secs_f64() * 1000.0));
+        self.last = now;
+    }
+
+    /// Milliseconds since construction — the historical
+    /// `build_ms` when read right after the tree build.
+    fn elapsed_ms(&self) -> f64 {
+        self.start.elapsed().as_secs_f64() * 1000.0
+    }
+
+    fn phase_ms(&self, name: &str) -> f64 {
+        self.phases
+            .iter()
+            .filter(|(n, _)| *n == name)
+            .map(|(_, ms)| *ms)
+            .sum()
+    }
+
+    /// Print the `[rt-measure] build ...` line if enabled.
+    /// `build_ms` is passed in (historical definition, read by
+    /// the caller right after the tree build) rather than
+    /// recomputed, so the log and `BuiltRtScene::build_ms` can
+    /// never disagree.
+    #[allow(clippy::too_many_arguments)]
+    fn log_build(
+        &self,
+        builder: &str,
+        build_ms: f64,
+        leaves: usize,
+        nodes: usize,
+        fine_leaves: usize,
+        fine_nodes: usize,
+        culled_chunks: usize,
+    ) {
+        if rt_measure_enabled() {
+            eprintln!(
+                "{}",
+                format_rt_measure_build(
+                    builder,
+                    self.phase_ms("world"),
+                    self.phase_ms("prep"),
+                    self.phase_ms("prune"),
+                    self.phase_ms("tree"),
+                    self.phase_ms("renderer"),
+                    self.phase_ms("textures"),
+                    build_ms,
+                    leaves,
+                    nodes,
+                    fine_leaves,
+                    fine_nodes,
+                    culled_chunks,
+                )
+            );
+        }
+    }
+}
+
+/// The `[rt-measure] build ...` console line. Pure, so the
+/// format is unit-tested without a GPU or an environment.
+#[allow(clippy::too_many_arguments)]
+fn format_rt_measure_build(
+    builder: &str,
+    world_ms: f64,
+    prep_ms: f64,
+    prune_ms: f64,
+    tree_ms: f64,
+    renderer_ms: f64,
+    textures_ms: f64,
+    build_ms: f64,
+    leaves: usize,
+    nodes: usize,
+    fine_leaves: usize,
+    fine_nodes: usize,
+    culled_chunks: usize,
+) -> String {
+    format!(
+        "[rt-measure] build builder={builder} world_ms={world_ms:.2} \
+         prep_ms={prep_ms:.2} prune_ms={prune_ms:.2} tree_ms={tree_ms:.2} \
+         renderer_ms={renderer_ms:.2} textures_ms={textures_ms:.2} \
+         build_ms={build_ms:.2} leaves={leaves} nodes={nodes} \
+         fine_leaves={fine_leaves} fine_nodes={fine_nodes} \
+         culled_chunks={culled_chunks}"
+    )
+}
+
+/// The `[rt-measure] frame ...` console line. Pure, as above.
+#[allow(clippy::too_many_arguments)]
+fn format_rt_measure_frame(
+    cached: bool,
+    width: u32,
+    height: u32,
+    leaves: usize,
+    nodes: usize,
+    fine_leaves: usize,
+    fine_nodes: usize,
+    culled_chunks: usize,
+    build_ms: f64,
+    trace_wall_ms: f64,
+    target: (f32, f32),
+    yaw_deg: f32,
+    pitch_deg: f32,
+    distance: f32,
+) -> String {
+    format!(
+        "[rt-measure] frame cached={cached} size={width}x{height} \
+         leaves={leaves} nodes={nodes} fine_leaves={fine_leaves} \
+         fine_nodes={fine_nodes} culled_chunks={culled_chunks} \
+         build_ms={build_ms:.2} trace_wall_ms={trace_wall_ms:.2} \
+         target=({:.1},{:.1}) yaw={yaw_deg:.1} pitch={pitch_deg:.1} \
+         distance={distance:.1}",
+        target.0, target.1
+    )
+}
+
 /// Fake-data material resolution: mesher fake tile id -> UltiCa
 /// game id whose voxelizer material stands in for it. Every id here
 /// was verified present in the real UltiCa `materials.json`
@@ -647,6 +837,7 @@ fn render_built_rt(
     sky: Option<&lighting::SkyUniforms>,
     emitters: Option<&lighting::EmitterUniforms>,
     build_ms: f64,
+    cached: bool,
 ) -> RtFrameOut {
     match sky {
         Some(s) => built.scene.set_sky(queue, s),
@@ -661,6 +852,7 @@ fn render_built_rt(
     let (width, height) = (args.size.0.max(1), args.size.1.max(1));
     let aspect = width as f32 / height as f32;
     let camera = capture_camera(args, aspect);
+    let trace_t0 = Instant::now();
     let frame = if args.macro_debug_height {
         built.renderer.render_macro_debug_height(
             device,
@@ -675,6 +867,27 @@ fn render_built_rt(
             .render(device, queue, &built.scene, &camera, (width, height), true)
     };
     let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    if rt_measure_enabled() {
+        eprintln!(
+            "{}",
+            format_rt_measure_frame(
+                cached,
+                width,
+                height,
+                built.leaves,
+                built.nodes,
+                built.fine_leaves,
+                built.fine_nodes,
+                built.culled_chunks,
+                build_ms,
+                trace_t0.elapsed().as_secs_f64() * 1000.0,
+                args.camera_target,
+                args.yaw_deg,
+                args.pitch_deg,
+                args.distance,
+            )
+        );
+    }
     RtFrameOut {
         color: frame.color,
         depth: frame.depth,
@@ -894,7 +1107,7 @@ pub fn render_rt_frame_cached(
     let key = RtCacheKey::from_args(args);
     if let Some(c) = cache.as_ref() {
         if c.key == key {
-            return Ok(render_built_rt(&c.built, device, queue, args, sky, emitters, 0.0));
+            return Ok(render_built_rt(&c.built, device, queue, args, sky, emitters, 0.0, true));
         }
     }
     let builds = cache.as_ref().map(|c| c.builds).unwrap_or(0) + 1;
@@ -903,7 +1116,7 @@ pub fn render_rt_frame_cached(
         .map(|c| c.dispatch_cap)
         .unwrap_or(SOFTWARE_DISPATCH_CAP);
     let built = build_rt_scene(device, queue, args, dispatch_cap, None)?;
-    let out = render_built_rt(&built, device, queue, args, sky, emitters, built.build_ms);
+    let out = render_built_rt(&built, device, queue, args, sky, emitters, built.build_ms, false);
     *cache = Some(RtSceneCache {
         key,
         built,
@@ -1007,6 +1220,7 @@ fn render_rt_frame_inner(
         sky,
         emitters,
         built.build_ms,
+        false,
     ))
 }
 
@@ -1225,7 +1439,7 @@ fn build_rt_scene(
             return build_rt_scene_props(device, queue, args, props, dispatch_cap, frustum);
         }
     }
-    let t0 = Instant::now();
+    let mut timer = RtPhaseTimer::new();
     // Phase 2h.3: with a lighting scene, the world is built
     // through the Phase 7 visibility contract (BLANK voxels never
     // enter the tree, MEMORIZED voxels carry the pinned
@@ -1284,6 +1498,7 @@ fn build_rt_scene(
             veh_mats.as_ref(),
         ),
     };
+    timer.mark("world");
     // Brick-face plan (2026-12-01): the wire arms of the
     // multitile and shore preparations were never wired here
     // (only blend was) — a wire world rendered every connected
@@ -1327,6 +1542,7 @@ fn build_rt_scene(
     // lit rewrite, just before the tree build, so neighbour
     // reads at chunk borders are unaffected. The live cached
     // path passes `None` and builds the full tree.
+    timer.mark("prep");
     let anchor = frustum.map(|_| tree_anchor(&voxel_world));
     let culled_chunks = match frustum {
         Some(f) => {
@@ -1342,15 +1558,18 @@ fn build_rt_scene(
         }
         None => 0,
     };
+    timer.mark("prune");
     let built = build_tree(&voxel_world, anchor.unwrap_or_default())
         .map_err(|e| CaptureError::Device(format!("treebuild: {e}")))?;
-    let build_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    timer.mark("tree");
+    let build_ms = timer.elapsed_ms();
     let (mut renderer, mut scene) = RtRenderer::with_scene(device, queue, &built);
     renderer.set_dispatch_cap(dispatch_cap);
     // Tiling plan P1: level-relative side v from the scene scale
     // (these capture builders all use the default scale).
     scene.level_blocks =
         mesher::scale::WorldScale::default().blocks_per_z_level as f32;
+    timer.mark("renderer");
     let texture_stats = match (wire, &args.textures) {
         (None, Some(dir)) => Some(attach_fake_textures(
             device,
@@ -1378,6 +1597,16 @@ fn build_rt_scene(
         },
         _ => None,
     };
+    timer.mark("textures");
+    timer.log_build(
+        "coarse",
+        build_ms,
+        built.leaf_count(),
+        built.node_count(),
+        0,
+        0,
+        culled_chunks,
+    );
     Ok(BuiltRtScene {
         renderer,
         scene,
@@ -1537,7 +1766,7 @@ fn build_rt_scene_props(
     dispatch_cap: u32,
     frustum: Option<&Frustum>,
 ) -> Result<BuiltRtScene, CaptureError> {
-    let t0 = Instant::now();
+    let mut timer = RtPhaseTimer::new();
     let levels = capture_visible_levels(args.cutaway_z);
     let sample = args.snapshot == "sample-scene";
     let scale = mesher::scale::WorldScale::default();
@@ -1636,6 +1865,7 @@ fn build_rt_scene_props(
         // cells the stamped geometry encloses.
         fine_world = fine_occlusion_rewrite(&fine_world, &filtered, &layer);
     }
+    timer.mark("world");
     let assignments = match &args.textures {
         Some(dir) => prepare_fake_variants(&mut coarse_world, dir)?,
         None => Vec::new(),
@@ -1690,6 +1920,7 @@ fn build_rt_scene_props(
     // a prop whose coarse tile is culled cannot leave a
     // floating fine tree behind. The live cached path passes
     // `None` and builds both trees whole.
+    timer.mark("prep");
     let coarse_anchor = frustum.map(|_| tree_anchor(&coarse_world));
     let fine_anchor = frustum.map(|_| tree_anchor(&fine_world));
     let culled_chunks = match frustum {
@@ -1703,6 +1934,7 @@ fn build_rt_scene_props(
         }
         None => 0,
     };
+    timer.mark("prune");
     let built = build_tree(&coarse_world, coarse_anchor.unwrap_or_default())
         .map_err(|e| CaptureError::Device(format!("treebuild: {e}")))?;
     let fine_built = if fine_world.is_empty() {
@@ -1713,17 +1945,29 @@ fn build_rt_scene_props(
                 .map_err(|e| CaptureError::Device(format!("treebuild fine: {e}")))?,
         )
     };
-    let build_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    timer.mark("tree");
+    let build_ms = timer.elapsed_ms();
     let (mut renderer, mut scene) =
         RtRenderer::with_scene_fine(device, queue, &built, fine_built.as_ref());
     renderer.set_dispatch_cap(dispatch_cap);
     // Tiling plan P1: level-relative side v from the scene scale.
     scene.level_blocks = scale.blocks_per_z_level as f32;
+    timer.mark("renderer");
     if let Some(spec) = &attach_spec {
         scene
             .attach_textures(device, queue, spec)
             .map_err(CaptureError::Device)?;
     }
+    timer.mark("textures");
+    timer.log_build(
+        "props",
+        build_ms,
+        built.leaf_count(),
+        built.node_count(),
+        fine_built.as_ref().map(|b| b.leaf_count()).unwrap_or(0),
+        fine_built.as_ref().map(|b| b.node_count()).unwrap_or(0),
+        culled_chunks,
+    );
     Ok(BuiltRtScene {
         renderer,
         scene,
@@ -1761,7 +2005,7 @@ fn build_rt_scene_wire_props(
     dispatch_cap: u32,
     frustum: Option<&Frustum>,
 ) -> Result<BuiltRtScene, CaptureError> {
-    let t0 = Instant::now();
+    let mut timer = RtPhaseTimer::new();
     let levels = capture_visible_levels(args.cutaway_z);
     let scale = mesher::scale::WorldScale::default();
     // The wire filtered map carries the conditional cutaway
@@ -1910,6 +2154,7 @@ fn build_rt_scene_wire_props(
         fine_world = lit_rewrite(&fine_world, lit, true, &exposure);
         fine_world = fine_occlusion_rewrite(&fine_world, &filtered, &layer);
     }
+    timer.mark("world");
     let assignments = match tex_ids {
         Some((dir, ids)) => prepare_variants_with(&mut coarse_world, dir, ids)?,
         None => Vec::new(),
@@ -1979,6 +2224,7 @@ fn build_rt_scene_wire_props(
     // a prop whose coarse tile is culled cannot leave a
     // floating fine tree behind. The live cached path passes
     // `None` and builds both trees whole.
+    timer.mark("prep");
     let coarse_anchor = frustum.map(|_| tree_anchor(&coarse_world));
     let fine_anchor = frustum.map(|_| tree_anchor(&fine_world));
     let culled_chunks = match frustum {
@@ -1992,6 +2238,7 @@ fn build_rt_scene_wire_props(
         }
         None => 0,
     };
+    timer.mark("prune");
     let built = build_tree(&coarse_world, coarse_anchor.unwrap_or_default())
         .map_err(|e| CaptureError::Device(format!("treebuild: {e}")))?;
     let fine_built = if fine_world.is_empty() {
@@ -2002,17 +2249,29 @@ fn build_rt_scene_wire_props(
                 .map_err(|e| CaptureError::Device(format!("treebuild fine: {e}")))?,
         )
     };
-    let build_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    timer.mark("tree");
+    let build_ms = timer.elapsed_ms();
     let (mut renderer, mut scene) =
         RtRenderer::with_scene_fine(device, queue, &built, fine_built.as_ref());
     renderer.set_dispatch_cap(dispatch_cap);
     // Tiling plan P1: level-relative side v from the scene scale.
     scene.level_blocks = scale.blocks_per_z_level as f32;
+    timer.mark("renderer");
     if let Some(spec) = &attach_spec {
         scene
             .attach_textures(device, queue, spec)
             .map_err(CaptureError::Device)?;
     }
+    timer.mark("textures");
+    timer.log_build(
+        "wire_props",
+        build_ms,
+        built.leaf_count(),
+        built.node_count(),
+        fine_built.as_ref().map(|b| b.leaf_count()).unwrap_or(0),
+        fine_built.as_ref().map(|b| b.node_count()).unwrap_or(0),
+        culled_chunks,
+    );
     Ok(BuiltRtScene {
         renderer,
         scene,
@@ -2413,5 +2672,64 @@ impl RtBlit {
             pass.draw(0..3, 0..1);
         }
         queue.submit([encoder.finish()]);
+    }
+}
+
+#[cfg(test)]
+mod rt_measure_tests {
+    use super::*;
+
+    #[test]
+    fn rt_measure_env_parsing() {
+        assert!(!parse_rt_measure_env(None));
+        assert!(!parse_rt_measure_env(Some("")));
+        assert!(!parse_rt_measure_env(Some("0")));
+        assert!(parse_rt_measure_env(Some("1")));
+        assert!(parse_rt_measure_env(Some("yes")));
+    }
+
+    #[test]
+    fn rt_measure_build_line_format() {
+        let line = format_rt_measure_build(
+            "wire_props", 10.0, 20.0, 1.5, 30.0, 5.0, 7.0, 61.5, 3435, 3701, 100, 120, 40,
+        );
+        assert_eq!(
+            line,
+            "[rt-measure] build builder=wire_props world_ms=10.00 \
+             prep_ms=20.00 prune_ms=1.50 tree_ms=30.00 \
+             renderer_ms=5.00 textures_ms=7.00 build_ms=61.50 \
+             leaves=3435 nodes=3701 fine_leaves=100 fine_nodes=120 \
+             culled_chunks=40"
+        );
+    }
+
+    #[test]
+    fn rt_measure_frame_line_format() {
+        let line = format_rt_measure_frame(
+            true, 2560, 1440, 3435, 3701, 0, 0, 0, 0.0, 4.25, (2.0, 141.0), 0.0, 55.0, 30.0,
+        );
+        assert_eq!(
+            line,
+            "[rt-measure] frame cached=true size=2560x1440 \
+             leaves=3435 nodes=3701 fine_leaves=0 fine_nodes=0 \
+             culled_chunks=0 build_ms=0.00 trace_wall_ms=4.25 \
+             target=(2.0,141.0) yaw=0.0 pitch=55.0 distance=30.0"
+        );
+    }
+
+    #[test]
+    fn rt_measure_phase_timer_splits_and_sums() {
+        let mut timer = RtPhaseTimer::new();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        timer.mark("world");
+        timer.mark("prep");
+        timer.mark("tree");
+        assert!(timer.phase_ms("world") >= 1.0);
+        assert_eq!(timer.phase_ms("prune"), 0.0);
+        let split = timer.phase_ms("world") + timer.phase_ms("prep") + timer.phase_ms("tree");
+        // Phases partition the elapsed time (small slack for the
+        // final Instant read).
+        assert!(split <= timer.elapsed_ms() + 1.0);
+        assert!(timer.elapsed_ms() >= split - 1.0);
     }
 }
