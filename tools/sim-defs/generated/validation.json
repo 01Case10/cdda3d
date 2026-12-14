@@ -606,6 +606,106 @@
     "NO_INSTALL_HIDDEN"
    ],
    "pass": true
+  },
+  {
+   "check": "wheel.vpart == wheel/200/under, install mechanics 0/900s, lug_wrench tool",
+   "actual": {
+    "item": "wheel",
+    "durability": 200,
+    "location": "under"
+   },
+   "pass": true
+  },
+  {
+   "check": "frame.vpart install == mechanics 1/3600s",
+   "actual": {
+    "skills": [
+     [
+      "mechanics",
+      1
+     ]
+    ],
+    "time_seconds": 3600,
+    "components": [
+     [
+      [
+       "welding_rod_steel",
+       200
+      ],
+      [
+       "welding_wire_steel",
+       200
+      ],
+      [
+       "brazing_rod_bronze",
+       200
+      ]
+     ],
+     [
+      [
+       "nuts_bolts",
+       40
+      ]
+     ]
+    ],
+    "tools": [
+     [
+      [
+       "welder",
+       4000
+      ],
+      [
+       "welding_kit",
+       4000
+      ],
+      [
+       "welder_crude",
+       8000
+      ],
+      [
+       "integrated_welder",
+       6000
+      ],
+      [
+       "oxy_torch",
+       200
+      ]
+     ]
+    ],
+    "qualities": [
+     [
+      "GLARE",
+      1
+     ],
+     [
+      "WRENCH",
+      2
+     ],
+     [
+      "DRILL",
+      2
+     ]
+    ]
+   },
+   "pass": true
+  },
+  {
+   "check": "engine_v8.vpart == v8_combustion/400, install mechanics 3",
+   "actual": {
+    "item": "v8_combustion",
+    "durability": 400,
+    "fuel_type": "gasoline"
+   },
+   "pass": true
+  },
+  {
+   "check": "turret_m249.vpart inherits turret_generic (item m249, durability 400, install 100s)",
+   "actual": {
+    "item": "m249",
+    "durability": 400,
+    "location": "on_roof"
+   },
+   "pass": true
   }
  ],
  "parity_p1": {

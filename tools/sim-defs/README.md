@@ -148,6 +148,37 @@ Monster=4, Item=5, VehiclePart=6.
   sim's `data_gate` pins. The sim side is
   `crates/sim/src/defs.rs` (`ItemInfo`, `Recipe`,
   `DefRegistry::recipes_for_result` / `recipes_in_category`).
+- Vehicle-editing slice 0 (2026-12-14, plan
+  `vehicle-editing-menu-plan-2026-12-14.md` §2.5; sim-internal,
+  never on the wire): every VehiclePart def carries a `vpart`
+  block read from the resolved entry — install `item`,
+  `durability`, `location` slot, `categories`,
+  `fuel_type`/`fuel_options`, cargo `size_ml` (JSON `size`, a
+  volume; the one bare-int form parses as millilitres, the
+  game's units convention), `breaks_into` yields (ranges split
+  into `_min`/`_max`; the bare-string form is an item-group
+  id), `abstract` (always false — abstract entries are
+  copy-from parents and are never emitted), and
+  install/removal/repair `requirements` in the recipe
+  requirement shape (skills, `time_seconds`, components/tools
+  alternative groups, qualities) with `using` bundles folded
+  through the same `build_requirements` expansion recipes use,
+  so one requirement evaluator serves both. Synthesized
+  turrets inherit `turret_generic`'s block with the gun as
+  `item`, exactly as their entries are synthesized; the
+  install/removal skills and times the game computes for
+  turrets at load (`veh_type.cpp`) are not emitted — a
+  declared gap. Census at the pinned commit (699 parts: 462
+  JSON + 237 turrets): item/durability/categories 699,
+  requirements 670 (install 630, removal 660, repair 363),
+  location 621, fuel_type 64, fuel_options 14, size_ml 101,
+  breaks_into 679; every `item` reference resolves to an Item
+  def (zero dangling). Per-field counts land in
+  `build_report.json` (`vehicle_editing_slice0`); validate
+  spot-checks wheel/frame/engine_v8/turret_m249. The sim side
+  is `crates/sim/src/defs.rs` (`VPartInfo`,
+  `VPartRequirements`), gated by
+  `crates/sim/tests/vpart_defs_gate.rs`.
 
 ## Documented deviations from the real adapter
 
