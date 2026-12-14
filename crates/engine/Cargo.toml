@@ -36,6 +36,7 @@ winit = "0.30"
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
 image = { version = "0.25", default-features = false, features = ["png"] }
+serde = { version = "1.0", features = ["derive"] }
 serde_json = "1"
 # Slice 1B retry (wgpu-30 landed, main bf9f477): Blitz menus render
 # in the engine — document (blitz-dom/blitz-html), paint

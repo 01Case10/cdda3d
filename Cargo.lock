@@ -1281,6 +1281,7 @@ dependencies = [
  "naga",
  "pollster 0.4.0",
  "proto",
+ "serde",
  "serde_json",
  "sim",
  "tileset",
