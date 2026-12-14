@@ -106,6 +106,10 @@ fn main() -> ExitCode {
             // emitters' start times share an epoch.
             let transient_share: engine::client::SharedTransients =
                 std::sync::Arc::new(std::sync::Mutex::new(None));
+            // Video options (slice 2): the session forwards
+            // Options picks here; the app applies + echoes.
+            let (video_tx, video_rx) =
+                std::sync::mpsc::channel::<proto::VideoSettingsRequestT>();
             let session_clock = std::time::Instant::now();
             live_session = Some(engine::client::spawn_connect(
                 std::path::Path::new(&socket),
@@ -133,6 +137,7 @@ fn main() -> ExitCode {
                     // (see `App::new`).
                     billboards_dir: value_after(&args, "--textures")
                         .map(std::path::PathBuf::from),
+                    video_requests: Some(video_tx),
                 },
             ));
             Some(LiveWindowLink {
@@ -142,6 +147,7 @@ fn main() -> ExitCode {
                 transient_share,
                 clock_start: session_clock,
                 input: tx,
+                video_requests: video_rx,
             })
         }
         None => None,
@@ -266,6 +272,12 @@ struct LiveWindowLink {
     /// the same epoch as the emitters' start times.
     clock_start: std::time::Instant,
     input: std::sync::mpsc::Sender<engine::client::LiveInput>,
+    /// Video options (slice 2): picks from the game's
+    /// Options rows, forwarded by the session thread; the
+    /// app drains them in `about_to_wait`, applies through
+    /// `apply_video_settings`, and echoes the corrected
+    /// `VideoState` back on `input`.
+    video_requests: std::sync::mpsc::Receiver<proto::VideoSettingsRequestT>,
 }
 
 /// Shared by the headless and windowed entry points: build the
@@ -700,6 +712,16 @@ struct App {
     /// windowed size), the settings-file path, and whether a
     /// CLI override suppresses writes this run.
     video: VideoLaunch,
+    /// Video options (slice 2): Options picks forwarded by
+    /// the session thread, drained in `about_to_wait`.
+    /// `None` outside a live session (the fixture app's
+    /// Options rows stay disabled — no echo ever sent).
+    live_video_requests: Option<std::sync::mpsc::Receiver<proto::VideoSettingsRequestT>>,
+    /// When the remembered windowed size last changed by
+    /// dragging: the `VideoState` echo for a drag is
+    /// coalesced until the size settles (a drag fires a
+    /// resize per pixel; the sim republishes per echo).
+    video_drag_echo_since: Option<Instant>,
     started: Instant,
 }
 
@@ -758,6 +780,7 @@ impl App {
             live_transient_share,
             live_clock_start,
             live_input,
+            live_video_requests,
         ) =
             match cfg.live {
                 Some(link) => {
@@ -802,9 +825,10 @@ impl App {
                     Some(link.transient_share),
                     Some(link.clock_start),
                     Some(link.input),
+                    Some(link.video_requests),
                 )
             }
-            None => (None, None, None, None, None, None),
+            None => (None, None, None, None, None, None, None),
         };
         // Stub UI: a fixed 640x360 synthetic frame in an in-memory
         // store (the compositor stretches it to the window).
@@ -874,6 +898,8 @@ impl App {
             last_follow_tile: None,
             pan_offset: Vec3::ZERO,
             video: cfg.video_launch,
+            live_video_requests,
+            video_drag_echo_since: None,
             started: Instant::now(),
         }
     }
@@ -901,8 +927,9 @@ impl App {
     /// exclusive mode unavailable) correct the stored mode to
     /// what actually happened, so the settings never claim a
     /// mode the window is not in. Persists after applying,
-    /// unless CLI-overridden.
-    #[allow(dead_code)] // slice 2's Options rows are the caller
+    /// unless CLI-overridden, then echoes the corrected
+    /// `VideoState` (slice 2) so the Options rows show
+    /// what actually happened.
     fn apply_video_settings(&mut self, mut settings: VideoSettings) {
         if settings.resolution != self.video.settings.resolution {
             settings.windowed_size = None;
@@ -975,6 +1002,81 @@ impl App {
         self.video.settings = settings;
         self.pacer.mark_world_dirty();
         self.persist_video_settings();
+        self.send_video_state();
+    }
+
+    /// The current monitor's modes + native size, as the
+    /// pure video helpers see them. No window yet (or no
+    /// monitor): no modes, no native — the echo then
+    /// carries just the current size.
+    fn monitor_modes(&self) -> (Vec<engine::video::ModeSpec>, Option<(u32, u32)>) {
+        let Some(gpu) = &self.gpu else {
+            return (Vec::new(), None);
+        };
+        let Some(monitor) = gpu
+            .window
+            .current_monitor()
+            .or_else(|| gpu.window.primary_monitor())
+        else {
+            return (Vec::new(), None);
+        };
+        let modes = monitor
+            .video_modes()
+            .map(|m| {
+                let size = m.size();
+                (size.width, size.height, m.refresh_rate_millihertz())
+            })
+            .collect();
+        let native = monitor.size();
+        (modes, Some((native.width, native.height)))
+    }
+
+    /// Echo the authoritative video state to the game
+    /// (slice 2, plan §2.1): on window open, after every
+    /// applied pick, and (coalesced) after a drag settles.
+    /// Rides the live input channel, so an echo queued
+    /// before the handshake lands right after it. No live
+    /// session = no echo (the fixture app's rows stay
+    /// disabled, as the plan's §2.5 requires).
+    fn send_video_state(&mut self) {
+        let Some(tx) = &self.live_input else {
+            return;
+        };
+        let (modes, native) = self.monitor_modes();
+        let state = engine::video::video_state(&self.video.settings, &modes, native);
+        let _ = tx.send(engine::client::LiveInput::VideoState(Box::new(state)));
+        self.video_drag_echo_since = None;
+    }
+
+    /// Drain Options picks forwarded by the session thread
+    /// (slice 2): validate each against the real monitor,
+    /// apply through slice 1's path (which persists and
+    /// echoes the corrected state). Called from
+    /// `about_to_wait` — the live loop polls there, so a
+    /// pick applies within a frame of arriving.
+    fn drain_video_requests(&mut self) {
+        let Some(rx) = &self.live_video_requests else {
+            return;
+        };
+        let mut picks = Vec::new();
+        while let Ok(pick) = rx.try_recv() {
+            picks.push(pick);
+        }
+        for pick in picks {
+            let (modes, _native) = self.monitor_modes();
+            let resolution = pick
+                .resolution
+                .as_ref()
+                .map(|r| (r.width, r.height))
+                .unwrap_or((0, 0));
+            let settings = engine::video::validate_request(
+                self.video.settings,
+                pick.mode.into(),
+                resolution,
+                &modes,
+            );
+            self.apply_video_settings(settings);
+        }
     }
 
     /// Poll the session's shared slots WITHOUT seating or
@@ -1862,6 +1964,12 @@ impl ApplicationHandler for App {
         });
         self.remesh();
         self.gpu.as_ref().unwrap().window.request_redraw();
+        // Video options (slice 2): seed the game's Options
+        // holder with the authoritative state now that the
+        // window (and its monitor) exists. Queued on the
+        // input channel, it lands right after the handshake
+        // whenever that completes.
+        self.send_video_state();
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
@@ -1882,6 +1990,17 @@ impl ApplicationHandler for App {
         // falls back to a timed wake, purely so publishes are
         // still polled with bounded latency; it presents
         // nothing, so the interval caps nothing.
+        // Video options (slice 2): apply any Options picks
+        // the session forwarded, and echo a settled drag
+        // size (coalesced 250 ms after the last resize, so
+        // a drag does not make the sim republish per pixel).
+        self.drain_video_requests();
+        if self
+            .video_drag_echo_since
+            .is_some_and(|since| since.elapsed() > std::time::Duration::from_millis(250))
+        {
+            self.send_video_state();
+        }
         if self.poll_live() {
             self.pacer.mark_world_dirty();
         }
@@ -1927,7 +2046,14 @@ impl ApplicationHandler for App {
                         .as_ref()
                         .is_some_and(|gpu| !gpu.window.is_maximized())
                 {
-                    self.video.settings.windowed_size = Some((new_size.width, new_size.height));
+                    let dragged = (new_size.width, new_size.height);
+                    if self.video.settings.windowed_size != Some(dragged) {
+                        self.video.settings.windowed_size = Some(dragged);
+                        // Slice 2: the authoritative size
+                        // changed; echo it once the drag
+                        // settles (about_to_wait coalesces).
+                        self.video_drag_echo_since = Some(Instant::now());
+                    }
                 }
                 let Some(gpu) = &mut self.gpu else { return };
                 match resize_action(gpu.size, (new_size.width, new_size.height)) {
@@ -2830,7 +2956,9 @@ mod app_wiring_tests {
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-                clock_start: std::time::Instant::now(),                input: tx,
+                clock_start: std::time::Instant::now(),
+                input: tx,
+                video_requests: std::sync::mpsc::channel().1,
             }),
         });
         // A published wire scene whose only entity is the
@@ -3159,7 +3287,9 @@ mod app_wiring_tests {
                 ui_share: ui_share.clone(),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-                clock_start: std::time::Instant::now(),                input: tx,
+                clock_start: std::time::Instant::now(),
+                input: tx,
+                video_requests: std::sync::mpsc::channel().1,
             }),
         });
         assert!(!app.poll_live(), "nothing published: no wake");
@@ -3230,7 +3360,9 @@ mod app_wiring_tests {
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-                clock_start: std::time::Instant::now(),                input: tx,
+                clock_start: std::time::Instant::now(),
+                input: tx,
+                video_requests: std::sync::mpsc::channel().1,
             }),
         });
         assert!(app.pacer.should_render(), "first frame always renders");
@@ -3320,7 +3452,9 @@ mod app_wiring_tests {
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-                clock_start: std::time::Instant::now(),                input: tx,
+                clock_start: std::time::Instant::now(),
+                input: tx,
+                video_requests: std::sync::mpsc::channel().1,
             }),
         });
         let publish = |app: &mut App, x: i32, y: i32| {
@@ -3384,7 +3518,9 @@ mod app_wiring_tests {
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-                clock_start: std::time::Instant::now(),                input: tx,
+                clock_start: std::time::Instant::now(),
+                input: tx,
+                video_requests: std::sync::mpsc::channel().1,
             }),
         });
         let publish = |app: &mut App, x: i32, y: i32| {
@@ -3458,7 +3594,9 @@ mod app_wiring_tests {
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-                clock_start: std::time::Instant::now(),                input: tx,
+                clock_start: std::time::Instant::now(),
+                input: tx,
+                video_requests: std::sync::mpsc::channel().1,
             }),
         });
         let publish = |app: &mut App, x: i32, y: i32| {
@@ -3523,7 +3661,9 @@ mod app_wiring_tests {
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-                clock_start: std::time::Instant::now(),                input: tx2,
+                clock_start: std::time::Instant::now(),
+                input: tx2,
+                video_requests: std::sync::mpsc::channel().1,
             }),
         });
         let publish2 = |app: &mut App, x: i32, y: i32| {
@@ -3766,7 +3906,9 @@ mod app_wiring_tests {
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-                clock_start: std::time::Instant::now(),                input: tx,
+                clock_start: std::time::Instant::now(),
+                input: tx,
+                video_requests: std::sync::mpsc::channel().1,
             }),
         });
         assert!(app.pan_allowed(), "MapInput: pan allowed");
@@ -3866,7 +4008,9 @@ mod app_wiring_tests {
                 ui_share: ui_share.clone(),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
-                clock_start: std::time::Instant::now(),                input: tx,
+                clock_start: std::time::Instant::now(),
+                input: tx,
+                video_requests: std::sync::mpsc::channel().1,
             }),
         });
         assert!(app.frame_args.ui.is_none(), "no UI before any publish");
@@ -3893,5 +4037,81 @@ mod app_wiring_tests {
             Some([5, 5, 0]),
             "the published frame's look cursor is seated for drawing"
         );
+    }
+
+    /// Video options slice 2 wiring: an Options pick
+    /// forwarded by the session is drained by the app,
+    /// validated, applied through slice 1's path (stored
+    /// settings move; no window on this VM, so `resumed`
+    /// would open with them), and the corrected VideoState
+    /// echo goes back on the live input channel. A
+    /// Borderless pick keeps the stored resolution (D2).
+    #[test]
+    fn video_pick_drains_applies_and_echoes() {
+        let (tx, rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
+        let (video_tx, video_rx) =
+            std::sync::mpsc::channel::<proto::VideoSettingsRequestT>();
+        let mut app = App::new(WindowConfig {
+            renderer_kind: RendererKind::Raster,
+            textures_dir: None,
+            effects: None,
+            billboards: None,
+            ui_stub: false,
+            light_hour: None,
+            vehicle_fixture: false,
+            transient_fixture_ms: None,
+            render_scale: 1,
+            fine_props: false,
+            video_launch: VideoLaunch::default(),
+            live: Some(LiveWindowLink {
+                share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                clock_start: std::time::Instant::now(),
+                input: tx,
+                video_requests: video_rx,
+            }),
+        });
+        let pick = |mode: proto::WindowMode, w: u32, h: u32| {
+            let mut req = proto::VideoSettingsRequestT::default();
+            req.mode = mode;
+            let mut res = proto::VideoResolutionT::default();
+            res.width = w;
+            res.height = h;
+            req.resolution = Some(Box::new(res));
+            req
+        };
+        let echo = |rx: &std::sync::mpsc::Receiver<engine::client::LiveInput>| {
+            match rx.try_recv() {
+                Ok(engine::client::LiveInput::VideoState(state)) => state,
+                other => panic!("expected VideoState echo, got {:?}", other.map(|_| ())),
+            }
+        };
+
+        video_tx
+            .send(pick(proto::WindowMode::Fullscreen, 1920, 1080))
+            .expect("send pick");
+        app.drain_video_requests();
+        assert_eq!(app.video.settings.mode, WindowMode::Fullscreen);
+        assert_eq!(app.video.settings.resolution, (1920, 1080));
+        let state = echo(&rx);
+        assert_eq!(state.mode, proto::WindowMode::Fullscreen);
+        let res = state.resolution.expect("echo resolution");
+        assert_eq!((res.width, res.height), (1920, 1080));
+        // No window/monitor on this VM: the list is just
+        // the size in use.
+        assert_eq!(state.resolutions.expect("echo list").len(), 1);
+
+        // Borderless ignores the requested resolution: the
+        // stored 1920x1080 survives for the return trip.
+        video_tx
+            .send(pick(proto::WindowMode::Borderless, 800, 600))
+            .expect("send pick");
+        app.drain_video_requests();
+        assert_eq!(app.video.settings.mode, WindowMode::Borderless);
+        assert_eq!(app.video.settings.resolution, (1920, 1080));
+        let state = echo(&rx);
+        assert_eq!(state.mode, proto::WindowMode::Borderless);
     }
 }

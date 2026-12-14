@@ -128,8 +128,23 @@ fn assert_options_rows(doc: &HtmlDocument, global: MenuStyle) {
         doc.query_selector("#overrides").unwrap().is_some(),
         "overrides section"
     );
+    // Three override rows + two video rows (slice 2 renders
+    // the Video section in the override-row shape until
+    // slice 3 templates it).
     let rows = doc.query_selector_all(".override-row").unwrap();
-    assert_eq!(rows.len(), 3, "three per-menu override rows");
+    assert_eq!(rows.len(), 5, "three override rows + two video rows");
+    assert!(
+        doc.query_selector("#video").unwrap().is_some(),
+        "video section"
+    );
+    assert!(
+        doc.query_selector("#video-mode").unwrap().is_some(),
+        "video mode row"
+    );
+    assert!(
+        doc.query_selector("#video-resolution").unwrap().is_some(),
+        "video resolution row"
+    );
     let root = doc.query_selector("#options").unwrap().unwrap();
     let html = doc.get_node(root).unwrap().outer_html();
     for token in [

@@ -442,6 +442,118 @@ pub fn pick_exclusive_mode(modes: &[ModeSpec], wanted: (u32, u32)) -> Option<Mod
     })
 }
 
+/// Validate a `VideoSettingsRequest` pick against the real
+/// monitor (slice 2, plan §2.1): the settings the engine
+/// will actually apply, persist and echo. Pure — the window
+/// work is `App::apply_video_settings`, whose own fallbacks
+/// (no monitor at all) correct the mode further.
+///
+/// - An insane resolution (zero, or past the sanity cap)
+///   keeps the current one: a foreign sender cannot ask
+///   the surface for an absurd allocation.
+/// - Borderless ignores the requested resolution (D2: it
+///   has none of its own; the stored choice survives for
+///   the return to Windowed/Fullscreen).
+/// - Fullscreen clamps to the exclusive mode that will
+///   actually be set — exact size at the highest refresh,
+///   else the nearest size (`pick_exclusive_mode`, D3) —
+///   so the echo shows the real size, not the pick.
+/// - Windowed takes the requested size as-is (any size a
+///   window can be dragged to is legitimate there).
+pub fn validate_request(
+    current: VideoSettings,
+    mode: WindowMode,
+    resolution: (u32, u32),
+    modes: &[ModeSpec],
+) -> VideoSettings {
+    let sane = resolution.0 > 0
+        && resolution.1 > 0
+        && resolution.0 <= MAX_DIMENSION
+        && resolution.1 <= MAX_DIMENSION;
+    let resolution = match mode {
+        WindowMode::Borderless => current.resolution,
+        WindowMode::Fullscreen if sane => pick_exclusive_mode(modes, resolution)
+            .map(|(w, h, _)| (w, h))
+            .unwrap_or(resolution),
+        _ if sane => resolution,
+        _ => current.resolution,
+    };
+    VideoSettings {
+        mode,
+        resolution,
+        windowed_size: current.windowed_size,
+    }
+}
+
+/// Highest refresh (millihertz) the monitor offers at
+/// `size`; 0 when it reports no such mode.
+fn refresh_at(modes: &[ModeSpec], size: (u32, u32)) -> u32 {
+    modes
+        .iter()
+        .filter(|&&(w, h, _)| (w, h) == size)
+        .map(|&(_, _, refresh)| refresh)
+        .max()
+        .unwrap_or(0)
+}
+
+impl From<WindowMode> for proto::WindowMode {
+    fn from(mode: WindowMode) -> proto::WindowMode {
+        match mode {
+            WindowMode::Windowed => proto::WindowMode::Windowed,
+            WindowMode::Borderless => proto::WindowMode::Borderless,
+            WindowMode::Fullscreen => proto::WindowMode::Fullscreen,
+        }
+    }
+}
+
+impl From<proto::WindowMode> for WindowMode {
+    fn from(mode: proto::WindowMode) -> WindowMode {
+        // FlatBuffers enums are open: an unknown future
+        // mode reads as Windowed, never a panic.
+        match mode {
+            proto::WindowMode::Borderless => WindowMode::Borderless,
+            proto::WindowMode::Fullscreen => WindowMode::Fullscreen,
+            _ => WindowMode::Windowed,
+        }
+    }
+}
+
+/// Build the authoritative `VideoState` echo (slice 2) from
+/// the applied settings, the current monitor's modes and
+/// its native size (`None` = no monitor to ask; the native
+/// falls back to the current resolution and the list to
+/// just the current size). The `resolution` field is the
+/// effective windowed size in Windowed (a dragged size is
+/// the size in use), the chosen size otherwise.
+pub fn video_state(
+    settings: &VideoSettings,
+    modes: &[ModeSpec],
+    native: Option<(u32, u32)>,
+) -> proto::VideoStateT {
+    let current = match settings.mode {
+        WindowMode::Windowed => settings.effective_windowed_size(),
+        _ => settings.resolution,
+    };
+    let wire_res = |size: (u32, u32)| {
+        let mut res = proto::VideoResolutionT::default();
+        res.width = size.0;
+        res.height = size.1;
+        res.refresh_millihertz = refresh_at(modes, size);
+        res
+    };
+    let mut state = proto::VideoStateT::default();
+    state.mode = settings.mode.into();
+    state.resolution = Some(Box::new(wire_res(current)));
+    state.resolutions = Some(
+        resolution_list(modes, current)
+            .into_iter()
+            .map(wire_res)
+            .collect(),
+    );
+    state.native_resolution = Some(Box::new(wire_res(native.unwrap_or(current))));
+    state
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -782,5 +894,101 @@ mod tests {
         );
         // No modes: None (caller falls back to borderless).
         assert_eq!(pick_exclusive_mode(&[], (1920, 1080)), None);
+    }
+
+    #[test]
+    fn validate_request_clamps_fullscreen_to_a_real_mode() {
+        let modes: Vec<ModeSpec> = vec![
+            (2560, 1440, 144000),
+            (1920, 1080, 60000),
+            (1280, 720, 60000),
+        ];
+        let current = VideoSettings::default();
+        // A size the monitor cannot do exclusively clamps
+        // to the nearest real mode (the echo then corrects
+        // the row — slice 2's visible correction).
+        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), &modes);
+        assert_eq!(got.mode, WindowMode::Fullscreen);
+        assert_eq!(got.resolution, (1920, 1080));
+        // An exact size passes through.
+        let got = validate_request(current, WindowMode::Fullscreen, (2560, 1440), &modes);
+        assert_eq!(got.resolution, (2560, 1440));
+        // No modes known: the pick stands (apply falls
+        // back to borderless/windowed and corrects mode).
+        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), &[]);
+        assert_eq!(got.resolution, (1680, 1050));
+    }
+
+    #[test]
+    fn validate_request_borderless_keeps_stored_resolution() {
+        let current = VideoSettings {
+            mode: WindowMode::Windowed,
+            resolution: (1920, 1080),
+            windowed_size: Some((1600, 900)),
+        };
+        let got = validate_request(current, WindowMode::Borderless, (800, 600), &[]);
+        assert_eq!(got.mode, WindowMode::Borderless);
+        assert_eq!(got.resolution, (1920, 1080));
+        assert_eq!(got.windowed_size, Some((1600, 900)));
+    }
+
+    #[test]
+    fn validate_request_rejects_insane_sizes() {
+        let current = VideoSettings::default();
+        for bad in [(0, 720), (1280, 0), (99999, 720), (1280, 99999)] {
+            let got = validate_request(current, WindowMode::Windowed, bad, &[]);
+            assert_eq!(got.resolution, (1280, 720), "input: {bad:?}");
+        }
+        // A sane windowed pick passes through as-is.
+        let got = validate_request(current, WindowMode::Windowed, (1680, 1050), &[]);
+        assert_eq!(got.resolution, (1680, 1050));
+    }
+
+    #[test]
+    fn video_state_echo_carries_list_native_and_refresh() {
+        let modes: Vec<ModeSpec> = vec![
+            (2560, 1440, 60000),
+            (2560, 1440, 144000),
+            (1920, 1080, 144000),
+            (640, 480, 60000),
+        ];
+        let settings = VideoSettings {
+            mode: WindowMode::Fullscreen,
+            resolution: (1920, 1080),
+            windowed_size: None,
+        };
+        let state = video_state(&settings, &modes, Some((2560, 1440)));
+        assert_eq!(state.mode, proto::WindowMode::Fullscreen);
+        let res = state.resolution.expect("resolution present");
+        assert_eq!((res.width, res.height), (1920, 1080));
+        assert_eq!(res.refresh_millihertz, 144000);
+        let list: Vec<(u32, u32, u32)> = state
+            .resolutions
+            .expect("list present")
+            .iter()
+            .map(|r| (r.width, r.height, r.refresh_millihertz))
+            .collect();
+        // Deduped, >=800x600, descending, highest refresh
+        // per size.
+        assert_eq!(list, vec![(2560, 1440, 144000), (1920, 1080, 144000)]);
+        let native = state.native_resolution.expect("native present");
+        assert_eq!((native.width, native.height), (2560, 1440));
+    }
+
+    #[test]
+    fn video_state_windowed_echoes_effective_drag_size() {
+        let settings = VideoSettings {
+            mode: WindowMode::Windowed,
+            resolution: (1280, 720),
+            windowed_size: Some((1600, 900)),
+        };
+        // No monitor: list is just the size in use, native
+        // falls back to it.
+        let state = video_state(&settings, &[], None);
+        let res = state.resolution.expect("resolution present");
+        assert_eq!((res.width, res.height), (1600, 900));
+        assert_eq!(state.resolutions.expect("list").len(), 1);
+        let native = state.native_resolution.expect("native present");
+        assert_eq!((native.width, native.height), (1600, 900));
     }
 }

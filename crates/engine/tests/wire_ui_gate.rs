@@ -71,6 +71,7 @@ fn session_publishes_ui_frames_and_the_inventory_opens() {
             captures: None,
             models_dir: None,
             billboards_dir: None,
+            video_requests: None,
         },
     );
 
@@ -298,6 +299,7 @@ fn session_opens_the_message_log_over_the_socket() {
             captures: None,
             models_dir: None,
             billboards_dir: None,
+            video_requests: None,
         },
     );
 

@@ -54,7 +54,8 @@ pub use generated::cdda::ipc::{
     ItemStackOnTileT, ItemStackT, LightUpdateT, LitLevel, MenuRowKind, MenuRowT, MenuViewT,
     MessageT, PickResultT, PingT, PongT, ResizeT, ResyncRequestT, ShutdownT, SnapshotT,
     SubmapBlockT, TileChangeT, TileDefT, TileDefsT, TileKind, UiFrameT, UiMode, Vec3i, Vec3iT,
-    VehiclePartStateT, VehicleT,
+    VehiclePartStateT, VehicleT, VideoResolutionT, VideoSettingsRequestT, VideoStateT,
+    WindowMode,
 };
 
 #[derive(Debug)]

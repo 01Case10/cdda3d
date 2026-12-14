@@ -68,7 +68,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
-use proto::{MenuRowKind, MenuRowT, MenuViewT, UiFrameT, UiMode};
+use proto::{
+    MenuRowKind, MenuRowT, MenuViewT, UiFrameT, UiMode, VideoResolutionT,
+    VideoSettingsRequestT, VideoStateT, WindowMode,
+};
 use ui_share::frame::frame_notification;
 use ui_share::store::{DirtyRect, StoreError, UiShmStore};
 use ui_share::synthetic::synthetic_terrain_rect;
@@ -1693,6 +1696,163 @@ impl MenuId {
     }
 }
 
+/// Video options (plan ~/workspace/your_files/
+/// video-options-plan-2026-12-14.md §2.1, slice 2): the sim's
+/// holder copy of the engine's authoritative video state.
+/// Seeded and corrected ONLY by the engine's `VideoState`
+/// echo — a pick in Options queues a `VideoSettingsRequest`
+/// and the rows keep showing the confirmed values until the
+/// echo lands, so a clamped/rejected pick visibly corrects
+/// itself instead of the row lying. `None` on the Ui (no
+/// VideoState yet: fixture app, fork without the message)
+/// renders the rows disabled, "not available in this
+/// session", rather than invented values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoHolder {
+    pub mode: WindowMode,
+    /// Current/chosen resolution, physical pixels (the
+    /// effective windowed size in Windowed, the actual
+    /// exclusive size in Fullscreen, the stored choice in
+    /// Borderless — see the schema's VideoState doc).
+    pub resolution: (u32, u32),
+    /// Highest refresh at `resolution`, millihertz; 0 =
+    /// unknown. Shown in the row in Fullscreen (D3).
+    pub refresh_millihertz: u32,
+    /// Selectable resolutions in the engine's order
+    /// (descending), each with its highest refresh. The
+    /// current size is always present.
+    pub resolutions: Vec<(u32, u32, u32)>,
+    /// The monitor's native resolution (what Borderless
+    /// covers; the disabled resolution row shows it).
+    pub native_resolution: (u32, u32),
+}
+
+impl VideoHolder {
+    /// Sanitise a wire VideoState into the holder: zero sizes
+    /// are not sizes and drop out, the current size is forced
+    /// into the list (the engine guarantees it; a foreign
+    /// sender might not), and a missing native falls back to
+    /// the current resolution.
+    pub fn from_wire(state: &VideoStateT) -> VideoHolder {
+        let size = |r: &Option<Box<VideoResolutionT>>| -> Option<(u32, u32, u32)> {
+            let r = r.as_ref()?;
+            (r.width > 0 && r.height > 0).then_some((r.width, r.height, r.refresh_millihertz))
+        };
+        let (resolution, refresh_millihertz) = match size(&state.resolution) {
+            Some((w, h, refresh)) => ((w, h), refresh),
+            None => ((1280, 720), 0),
+        };
+        let mut resolutions: Vec<(u32, u32, u32)> = state
+            .resolutions
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .filter(|r| r.width > 0 && r.height > 0)
+            .map(|r| (r.width, r.height, r.refresh_millihertz))
+            .collect();
+        resolutions.dedup_by(|a, b| (a.0, a.1) == (b.0, b.1));
+        if !resolutions.iter().any(|&(w, h, _)| (w, h) == resolution) {
+            resolutions.push((resolution.0, resolution.1, refresh_millihertz));
+        }
+        let native_resolution = size(&state.native_resolution)
+            .map(|(w, h, _)| (w, h))
+            .unwrap_or(resolution);
+        VideoHolder {
+            // FlatBuffers enums are open: an unknown future
+            // mode reads as Windowed, never a panic.
+            mode: match state.mode {
+                WindowMode::Borderless => WindowMode::Borderless,
+                WindowMode::Fullscreen => WindowMode::Fullscreen,
+                _ => WindowMode::Windowed,
+            },
+            resolution,
+            refresh_millihertz,
+            resolutions,
+            native_resolution,
+        }
+    }
+
+    /// The mode row's value text.
+    pub fn mode_text(&self) -> &'static str {
+        match self.mode {
+            WindowMode::Borderless => "Borderless",
+            WindowMode::Fullscreen => "Fullscreen",
+            _ => "Windowed",
+        }
+    }
+
+    /// The resolution row's value text: the chosen size
+    /// (with the refresh in Fullscreen, D3), or the native
+    /// size in Borderless, where the row is disabled (D2).
+    pub fn resolution_text(&self) -> String {
+        match self.mode {
+            WindowMode::Borderless => format!(
+                "native {}x{}",
+                self.native_resolution.0, self.native_resolution.1
+            ),
+            WindowMode::Fullscreen if self.refresh_millihertz > 0 => format!(
+                "{}x{} @ {} Hz",
+                self.resolution.0,
+                self.resolution.1,
+                (self.refresh_millihertz + 500) / 1000
+            ),
+            _ => format!("{}x{}", self.resolution.0, self.resolution.1),
+        }
+    }
+
+    /// The mode a cycle step picks (Windowed -> Borderless
+    /// -> Fullscreen, wrapping; Left reverses).
+    fn cycled_mode(&self, forward: bool) -> WindowMode {
+        match (self.mode, forward) {
+            (WindowMode::Windowed, true) => WindowMode::Borderless,
+            (WindowMode::Borderless, true) => WindowMode::Fullscreen,
+            (WindowMode::Fullscreen, true) => WindowMode::Windowed,
+            (WindowMode::Windowed, false) => WindowMode::Fullscreen,
+            (WindowMode::Fullscreen, false) => WindowMode::Borderless,
+            (WindowMode::Borderless, false) => WindowMode::Windowed,
+            // Unknown future mode (sanitised on ingest, so
+            // unreachable in practice): cycle as Windowed.
+            (_, true) => WindowMode::Borderless,
+            (_, false) => WindowMode::Fullscreen,
+        }
+    }
+
+    /// The resolution a cycle step picks: the next entry in
+    /// the engine's descending list (Right/Enter steps down
+    /// the list, Left steps up), wrapping. A current size
+    /// missing from the list (foreign echo) steps to the
+    /// first entry.
+    fn cycled_resolution(&self, forward: bool) -> (u32, u32) {
+        let n = self.resolutions.len();
+        let at = self
+            .resolutions
+            .iter()
+            .position(|&(w, h, _)| (w, h) == self.resolution);
+        let next = match (at, forward) {
+            (Some(i), true) => (i + 1) % n,
+            (Some(i), false) => (i + n - 1) % n,
+            (None, _) => 0,
+        };
+        let (w, h, _) = self.resolutions[next];
+        (w, h)
+    }
+
+    /// Build the request a pick sends: both fields always
+    /// (a mode cycle carries the current resolution, a
+    /// resolution cycle the current mode). The refresh is
+    /// the engine's to decide (D3) — 0 in a request.
+    fn request(&self, mode: WindowMode, resolution: (u32, u32)) -> VideoSettingsRequestT {
+        let mut req = VideoSettingsRequestT::default();
+        req.mode = mode;
+        let mut res = VideoResolutionT::default();
+        res.width = resolution.0;
+        res.height = resolution.1;
+        res.refresh_millihertz = 0;
+        req.resolution = Some(Box::new(res));
+        req
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiState {
     Gameplay,
@@ -2780,6 +2940,17 @@ pub struct Ui {
     /// global (D5 in-memory now — no save format exists
     /// for Options yet).
     menu_overrides: [Option<MenuStyle>; 3],
+    /// Video options holder (slice 2): the engine's last
+    /// `VideoState` echo, or `None` before any arrives
+    /// (rows disabled). Only the echo writes this — a pick
+    /// queues `pending_video_request` and the rows keep
+    /// showing the confirmed values until the echo lands.
+    video: Option<VideoHolder>,
+    /// A video pick waiting to ride the next UI publish
+    /// (`World::ui_messages` takes it and sends it before
+    /// the UiFrame, whose grid still shows the confirmed
+    /// values).
+    pending_video_request: Option<VideoSettingsRequestT>,
     store: UiShmStore,
     kind: StoreKind,
     width: u32,
@@ -3037,6 +3208,8 @@ impl Ui {
             state: UiState::Gameplay,
             menu_style: MenuStyle::Classic,
             menu_overrides: [None; 3],
+            video: None,
+            pending_video_request: None,
             store,
             kind,
             width,
@@ -3136,6 +3309,56 @@ impl Ui {
     /// Applies immediately: the next render uses it.
     pub fn set_menu_override(&mut self, menu: MenuId, style: Option<MenuStyle>) {
         self.menu_overrides[menu.index()] = style;
+    }
+
+    /// The video holder (slice 2): `None` until the
+    /// engine's first `VideoState` echo arrives.
+    pub fn video(&self) -> Option<&VideoHolder> {
+        self.video.as_ref()
+    }
+
+    /// Apply the engine's authoritative `VideoState` echo:
+    /// the ONLY write path for the holder (plan §2.1 — the
+    /// sim never displays an unconfirmed value, so a
+    /// clamped/rejected pick corrects itself here).
+    pub fn apply_video_state(&mut self, state: &VideoStateT) {
+        self.video = Some(VideoHolder::from_wire(state));
+    }
+
+    /// Take a queued video pick for the next UI publish
+    /// (the `take_transfer_click` shape).
+    pub fn take_video_request(&mut self) -> Option<VideoSettingsRequestT> {
+        self.pending_video_request.take()
+    }
+
+    /// The two Video rows' (label, value) text, shared by
+    /// the grid renderer and `options_menu_view` so Classic
+    /// and Modern can never disagree (row parity). Before
+    /// any echo both read "not available in this session"
+    /// (plan §2.5) — never invented values.
+    fn video_row_texts(&self) -> [(String, String); 2] {
+        match &self.video {
+            Some(video) => [
+                (
+                    format!("Window mode: {}", video.mode_text()),
+                    video.mode_text().to_string(),
+                ),
+                (
+                    format!("Resolution: {}", video.resolution_text()),
+                    video.resolution_text(),
+                ),
+            ],
+            None => [
+                (
+                    "Window mode: not available in this session".to_string(),
+                    "not available in this session".to_string(),
+                ),
+                (
+                    "Resolution: not available in this session".to_string(),
+                    "not available in this session".to_string(),
+                ),
+            ],
+        }
     }
 
     pub fn mode(&self) -> UiMode {
@@ -4051,6 +4274,32 @@ impl Ui {
                 self.cursor == i + 2,
                 checked,
                 Self::OPTIONS_SELECT_ROWS[i + 2] as i32,
+            ));
+        }
+        // Video rows (slice 2): stable ids video-mode /
+        // video-resolution, checked_text carrying the
+        // confirmed value — the same rows the grid draws,
+        // so Modern row parity holds before slice 3 gives
+        // the section its own template/CSS.
+        let video_texts = self.video_row_texts();
+        for (i, (id, detail)) in [
+            ("video-mode", None),
+            // Plan §2.3: sizes are physical pixels; say so
+            // where the row can carry a detail line.
+            ("video-resolution", Some("Physical pixels.".to_string())),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (label, checked) = &video_texts[i];
+            rows.push(row(
+                id.to_string(),
+                label.clone(),
+                detail,
+                MenuRowKind::Row,
+                self.cursor == i + 5,
+                checked.clone(),
+                Self::OPTIONS_SELECT_ROWS[i + 5] as i32,
             ));
         }
         let mut view = MenuViewT::default();
@@ -10314,24 +10563,29 @@ impl Ui {
         false
     }
 
-    /// Options screen rows (slice 1): the selectable
-    /// rows' grid rows — the two style radios, then the
-    /// three per-menu override rows (Inventory / Crafting
-    /// / Character). Shared by the renderer, the key
-    /// handler's cursor math, and the click hit-test, so
-    /// the three can never disagree about which row is
-    /// which. The cursor indexes these rows (0..5).
-    const OPTIONS_SELECT_ROWS: [usize; 5] = [5, 8, 14, 15, 16];
+    /// Options screen rows (slice 1; video rows slice 2):
+    /// the selectable rows' grid rows — the two style
+    /// radios, the three per-menu override rows (Inventory
+    /// / Crafting / Character), then the Video section's
+    /// Window mode / Resolution rows (heading on row 18).
+    /// Shared by the renderer, the key handler's cursor
+    /// math, and the click hit-test, so the three can
+    /// never disagree about which row is which. The cursor
+    /// indexes these rows (0..7).
+    const OPTIONS_SELECT_ROWS: [usize; 7] = [5, 8, 14, 15, 16, 19, 20];
 
-    /// Options keys (slice 1): Up/Down (or j/k) move
-    /// between the two style radios and the three
-    /// per-menu override rows; Enter/Space selects a
-    /// radio or cycles an override forward (Left cycles
-    /// it back, Right forward); the radios also answer
+    /// Options keys (slice 1; video rows slice 2):
+    /// Up/Down (or j/k) move between the two style
+    /// radios, the three per-menu override rows and the
+    /// two Video rows; Enter selects a radio or cycles
+    /// an override/Video row forward (Left cycles it
+    /// back, Right forward); the radios also answer
     /// Left/Right directly (Left = Classic, Right =
-    /// Modern). Esc / `q` / `t` return to the MainMenu
-    /// Settings tab. Pure UI — no turn, and the style
-    /// flips the moment it is selected (no confirm).
+    /// Modern). No new bindings (keyboard parity). Esc /
+    /// `q` return to the MainMenu Settings tab. Pure UI
+    /// — no turn; the style flips the moment it is
+    /// selected, a video pick applies on the engine's
+    /// echo (no confirm until slice 4).
     fn apply_options_key(&mut self, key_code: i32) -> bool {
         match key_code {
             k if k == KEY_ESCAPE => return self.options_back(),
@@ -10402,11 +10656,42 @@ impl Ui {
         true
     }
 
-    /// Enter/Space on the cursor row: select the radio's
-    /// style, or cycle the override row forward.
+    /// Cycle a Video row (slice 2): queue the pick as a
+    /// `VideoSettingsRequest` for the next publish. The
+    /// holder is NOT touched — the row keeps showing the
+    /// confirmed value until the engine's echo lands
+    /// (plan §2.1). Returns false (no request, no change)
+    /// when the row is disabled: no echo yet, or the
+    /// resolution row in Borderless (D2: borderless has
+    /// no resolution of its own). The cursor can still
+    /// land on a disabled row; it just cannot cycle it.
+    fn options_cycle_video(&mut self, forward: bool) -> bool {
+        let Some(video) = &self.video else {
+            return false;
+        };
+        let request = match self.cursor {
+            5 => video.request(video.cycled_mode(forward), video.resolution),
+            6 => {
+                if video.mode == WindowMode::Borderless {
+                    return false;
+                }
+                video.request(video.mode, video.cycled_resolution(forward))
+            }
+            _ => return false,
+        };
+        self.pending_video_request = Some(request);
+        true
+    }
+
+    /// Enter on the cursor row: select the radio's style,
+    /// cycle the override row forward, or cycle a Video
+    /// row forward (the override rows' shape).
     fn options_activate(&mut self) -> bool {
         if let Some(menu) = self.options_override_menu() {
             return self.options_cycle_override(menu, true);
+        }
+        if self.cursor >= 5 {
+            return self.options_cycle_video(true);
         }
         let style = if self.cursor == 0 {
             MenuStyle::Modern
@@ -10421,10 +10706,13 @@ impl Ui {
     }
 
     /// Left on the cursor row: Classic for a radio, cycle
-    /// back for an override row.
+    /// back for an override or Video row.
     fn options_set_left(&mut self) -> bool {
         if let Some(menu) = self.options_override_menu() {
             return self.options_cycle_override(menu, false);
+        }
+        if self.cursor >= 5 {
+            return self.options_cycle_video(false);
         }
         if self.menu_style == MenuStyle::Classic {
             return false;
@@ -10434,10 +10722,13 @@ impl Ui {
     }
 
     /// Right on the cursor row: Modern for a radio, cycle
-    /// forward for an override row.
+    /// forward for an override or Video row.
     fn options_set_right(&mut self) -> bool {
         if let Some(menu) = self.options_override_menu() {
             return self.options_cycle_override(menu, true);
+        }
+        if self.cursor >= 5 {
+            return self.options_cycle_video(true);
         }
         if self.menu_style == MenuStyle::Modern {
             return false;
@@ -10446,11 +10737,12 @@ impl Ui {
         true
     }
 
-    /// Options clicks (slice 1): a click on a radio row
-    /// selects that style; a click on an override row
-    /// cycles it forward. A click that only moves the
-    /// cursor still counts as a change (the highlight
-    /// moves), so it returns true.
+    /// Options clicks (slice 1; video rows slice 2): a
+    /// click on a radio row selects that style; a click
+    /// on an override or Video row cycles it forward. A
+    /// click that only moves the cursor still counts as
+    /// a change (the highlight moves), so it returns
+    /// true.
     fn apply_options_click(&mut self, x: i32, y: i32) -> bool {
         let layout = self.layout();
         let col = (x.max(0) as usize) / layout.cell_w.max(1) as usize;
@@ -10778,6 +11070,20 @@ impl Ui {
                 None => format!("{}: Default ({})", menu.name(), global.name()),
             })
             .collect();
+        // Video rows (slice 2): same texts as the MenuView
+        // rows. Disabled rows (no echo yet; resolution in
+        // Borderless) render dim.
+        let video_lines: Vec<String> = self
+            .video_row_texts()
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect();
+        let video_disabled = [
+            self.video.is_none(),
+            self.video
+                .as_ref()
+                .is_none_or(|v| v.mode == WindowMode::Borderless),
+        ];
         let g = &mut self.grid;
         g.clear(COL_BG);
         let lx = 2usize;
@@ -10808,7 +11114,11 @@ impl Ui {
             match i {
                 0 => g.text(lx, y, &modern_line, COL_FG, bg),
                 1 => g.text(lx, y, &classic_line, COL_FG, bg),
-                _ => g.text(lx + 2, y, &override_lines[i - 2], COL_FG, bg),
+                2..=4 => g.text(lx + 2, y, &override_lines[i - 2], COL_FG, bg),
+                _ => {
+                    let fg = if video_disabled[i - 5] { COL_DIM } else { COL_FG };
+                    g.text(lx + 2, y, &video_lines[i - 5], fg, bg)
+                }
             };
         }
         put(g, 6, "Same actions as Classic. Nothing removed.", COL_DIM);
@@ -10821,6 +11131,9 @@ impl Ui {
         put(g, 11, "Applies immediately. No restart.", COL_FG);
         if rows > 13 {
             g.text_bold(lx, 13, "Per-menu override:", COL_FG, COL_BG);
+        }
+        if rows > 18 {
+            g.text_bold(lx, 18, "Video", COL_FG, COL_BG);
         }
         if rows >= 1 && cols >= 4 {
             g.text(

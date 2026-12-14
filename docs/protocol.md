@@ -94,6 +94,23 @@ implementation is `crates/proto`; the reference C++ peer for tests is
   requirements menu from the payload alone. A `UiFrame` with
   no preceding verdict means no crafting menu. Old readers
   ignore the unknown member and render the grid as before.
+- **Video options (additive, 2026-12-14):** `VideoState`
+  (engine → game) and `VideoSettingsRequest` (game → engine)
+  are appended last in the `Message` union, in that order; no
+  version bump. The engine owns the window/monitor/settings
+  and echoes the authoritative state (mode, current
+  resolution, the monitor's selectable resolutions ≥800×600
+  with highest refresh per size, native resolution) right
+  after the handshake and whenever it changes; the game
+  holds that copy for its Options rows and never displays an
+  unconfirmed value. A pick sends `VideoSettingsRequest`
+  (both fields always); the engine validates against the
+  real monitor, applies, persists, and echoes the corrected
+  `VideoState` — a clamped/rejected pick visibly corrects
+  itself in the echo. Sizes are physical pixels. Old readers
+  ignore both members; a game that never receives
+  `VideoState` shows the video rows disabled ("not available
+  in this session").
 - **Heartbeat:** either side may `Ping` at any time; the peer answers
   `Pong` with the same nonce. Expected cadence is 1 s; a peer that sends
   nothing for 3 s is considered dead and the other side shuts down

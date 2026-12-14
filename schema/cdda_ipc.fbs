@@ -698,6 +698,67 @@ table ResyncRequest {
 }
 
 // ---------------------------------------------------------------------------
+// Video options (2026-12-14, video-options plan slice 2)
+// ---------------------------------------------------------------------------
+
+/// Window mode (D1-D8 all A): Windowed, borderless fullscreen
+/// at the monitor's native resolution, or exclusive fullscreen
+/// at the chosen resolution. Additive only: never renumber.
+enum WindowMode : ubyte {
+  Windowed = 0,
+  Borderless = 1,
+  Fullscreen = 2,
+}
+
+/// One selectable resolution, physical pixels (plan §2.3: what
+/// the surface renders, not logical/scaled pixels).
+/// `refresh_millihertz` is the highest refresh the monitor
+/// offers at this size (D3: exclusive fullscreen uses it and
+/// the row shows it); 0 = unknown / no exact video mode.
+table VideoResolution {
+  width: uint32;
+  height: uint32;
+  refresh_millihertz: uint32;
+}
+
+/// Engine -> game: the authoritative video state (plan §2.1).
+/// The engine owns the settings, the monitor and the window;
+/// the sim holds this copy purely to render the Options rows
+/// and never displays an unconfirmed value. Sent right after
+/// the handshake and whenever the authoritative state changes
+/// (a request applied/clamped, a dragged windowed size). A
+/// pick the engine clamped or rejected visibly corrects itself
+/// in this echo instead of the row lying.
+table VideoState {
+  mode: WindowMode;
+  /// The current/chosen resolution: the effective windowed
+  /// size in Windowed, the actual exclusive size in
+  /// Fullscreen, the stored choice in Borderless (where the
+  /// row is disabled and shows `native_resolution` instead).
+  resolution: VideoResolution;
+  /// Selectable resolutions for the current monitor: its own
+  /// modes deduped to sizes (highest refresh kept per size),
+  /// >=800x600, sorted descending, current size always
+  /// included even if the monitor does not report it (D4).
+  resolutions: [VideoResolution];
+  /// The current monitor's native resolution (what Borderless
+  /// covers). Falls back to `resolution` when the engine has
+  /// no monitor to ask.
+  native_resolution: VideoResolution;
+}
+
+/// Game -> engine: the mode/resolution the user just picked in
+/// Options (both fields always — a mode cycle carries the
+/// current resolution, a resolution cycle the current mode).
+/// The engine validates against the real monitor, applies,
+/// persists, and echoes the corrected `VideoState`; the game
+/// updates its rows from the echo only.
+table VideoSettingsRequest {
+  mode: WindowMode;
+  resolution: VideoResolution;
+}
+
+// ---------------------------------------------------------------------------
 // Envelope: one frame = one of these
 // ---------------------------------------------------------------------------
 
@@ -732,6 +793,14 @@ union Message {
   // follow-up) — union ids are positional.
   CraftRequirementsView,
   MenuView,
+  // Video options (2026-12-14, slice 2): appended last for
+  // the same reason. Old readers see unknown members and
+  // ignore them (Options then shows the video rows disabled,
+  // "not available in this session"). Landing order:
+  // VideoState (engine -> game) then VideoSettingsRequest
+  // (game -> engine) — union ids are positional.
+  VideoState,
+  VideoSettingsRequest,
 }
 
 table Envelope {
