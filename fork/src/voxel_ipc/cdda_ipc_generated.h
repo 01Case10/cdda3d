@@ -124,6 +124,14 @@ struct MenuView;
 struct MenuViewBuilder;
 struct MenuViewT;
 
+struct HudLogSegment;
+struct HudLogSegmentBuilder;
+struct HudLogSegmentT;
+
+struct HudLogEntry;
+struct HudLogEntryBuilder;
+struct HudLogEntryT;
+
 struct HudView;
 struct HudViewBuilder;
 struct HudViewT;
@@ -473,6 +481,111 @@ inline const char *EnumNameMenuRowKind(MenuRowKind e) {
   if (::flatbuffers::IsOutRange(e, MenuRowKind_Radio, MenuRowKind_Text)) return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesMenuRowKind()[index];
+}
+
+/// Message-log entry category (HUD redesign, mockup 03
+/// BG3 combat log): what kind of event a log line is, as
+/// sim data — the engine colours/filters by category and
+/// segment kind, never by parsing the text. `Ambient` is
+/// the default (old payloads / uncategorised lines).
+enum MsgCategory : uint8_t {
+  MsgCategory_Ambient = 0,
+  MsgCategory_System = 1,
+  MsgCategory_PlayerAction = 2,
+  MsgCategory_EnemyAction = 3,
+  MsgCategory_DamageDealt = 4,
+  MsgCategory_DamageTaken = 5,
+  MsgCategory_Kill = 6,
+  MsgCategory_Item = 7,
+  MsgCategory_MIN = MsgCategory_Ambient,
+  MsgCategory_MAX = MsgCategory_Item
+};
+
+inline const MsgCategory (&EnumValuesMsgCategory())[8] {
+  static const MsgCategory values[] = {
+    MsgCategory_Ambient,
+    MsgCategory_System,
+    MsgCategory_PlayerAction,
+    MsgCategory_EnemyAction,
+    MsgCategory_DamageDealt,
+    MsgCategory_DamageTaken,
+    MsgCategory_Kill,
+    MsgCategory_Item
+  };
+  return values;
+}
+
+inline const char * const *EnumNamesMsgCategory() {
+  static const char * const names[9] = {
+    "Ambient",
+    "System",
+    "PlayerAction",
+    "EnemyAction",
+    "DamageDealt",
+    "DamageTaken",
+    "Kill",
+    "Item",
+    nullptr
+  };
+  return names;
+}
+
+inline const char *EnumNameMsgCategory(MsgCategory e) {
+  if (::flatbuffers::IsOutRange(e, MsgCategory_Ambient, MsgCategory_Item)) return "";
+  const size_t index = static_cast<size_t>(e);
+  return EnumNamesMsgCategory()[index];
+}
+
+/// One coloured span of a log entry (mockup 03 inline
+/// highlighting): the sim marks actor/target/number/item
+/// spans when it logs the event. Segments concatenate to
+/// the entry's plain `text` exactly.
+enum MsgSegKind : uint8_t {
+  MsgSegKind_Plain = 0,
+  MsgSegKind_Player = 1,
+  MsgSegKind_Enemy = 2,
+  MsgSegKind_DamageDealt = 3,
+  MsgSegKind_DamageTaken = 4,
+  MsgSegKind_Kill = 5,
+  MsgSegKind_Item = 6,
+  MsgSegKind_Ambient = 7,
+  MsgSegKind_MIN = MsgSegKind_Plain,
+  MsgSegKind_MAX = MsgSegKind_Ambient
+};
+
+inline const MsgSegKind (&EnumValuesMsgSegKind())[8] {
+  static const MsgSegKind values[] = {
+    MsgSegKind_Plain,
+    MsgSegKind_Player,
+    MsgSegKind_Enemy,
+    MsgSegKind_DamageDealt,
+    MsgSegKind_DamageTaken,
+    MsgSegKind_Kill,
+    MsgSegKind_Item,
+    MsgSegKind_Ambient
+  };
+  return values;
+}
+
+inline const char * const *EnumNamesMsgSegKind() {
+  static const char * const names[9] = {
+    "Plain",
+    "Player",
+    "Enemy",
+    "DamageDealt",
+    "DamageTaken",
+    "Kill",
+    "Item",
+    "Ambient",
+    nullptr
+  };
+  return names;
+}
+
+inline const char *EnumNameMsgSegKind(MsgSegKind e) {
+  if (::flatbuffers::IsOutRange(e, MsgSegKind_Plain, MsgSegKind_Ambient)) return "";
+  const size_t index = static_cast<size_t>(e);
+  return EnumNamesMsgSegKind()[index];
 }
 
 enum InputKind : uint8_t {
@@ -5617,6 +5730,209 @@ inline ::flatbuffers::Offset<MenuView> CreateMenuViewDirect(
 
 ::flatbuffers::Offset<MenuView> CreateMenuView(::flatbuffers::FlatBufferBuilder &_fbb, const MenuViewT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
 
+struct HudLogSegmentT : public ::flatbuffers::NativeTable {
+  typedef HudLogSegment TableType;
+  std::string text{};
+  cdda::ipc::MsgSegKind kind = cdda::ipc::MsgSegKind_Plain;
+};
+
+struct HudLogSegment FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef HudLogSegmentT NativeTableType;
+  typedef HudLogSegmentBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_TEXT = 4,
+    VT_KIND = 6
+  };
+  const ::flatbuffers::String *text() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_TEXT);
+  }
+  cdda::ipc::MsgSegKind kind() const {
+    return static_cast<cdda::ipc::MsgSegKind>(GetField<uint8_t>(VT_KIND, 0));
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyOffset(verifier, VT_TEXT) &&
+           verifier.VerifyString(text()) &&
+           VerifyField<uint8_t>(verifier, VT_KIND, 1) &&
+           verifier.EndTable();
+  }
+  HudLogSegmentT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(HudLogSegmentT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<HudLogSegment> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const HudLogSegmentT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct HudLogSegmentBuilder {
+  typedef HudLogSegment Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_text(::flatbuffers::Offset<::flatbuffers::String> text) {
+    fbb_.AddOffset(HudLogSegment::VT_TEXT, text);
+  }
+  void add_kind(cdda::ipc::MsgSegKind kind) {
+    fbb_.AddElement<uint8_t>(HudLogSegment::VT_KIND, static_cast<uint8_t>(kind), 0);
+  }
+  explicit HudLogSegmentBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<HudLogSegment> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<HudLogSegment>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<HudLogSegment> CreateHudLogSegment(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    ::flatbuffers::Offset<::flatbuffers::String> text = 0,
+    cdda::ipc::MsgSegKind kind = cdda::ipc::MsgSegKind_Plain) {
+  HudLogSegmentBuilder builder_(_fbb);
+  builder_.add_text(text);
+  builder_.add_kind(kind);
+  return builder_.Finish();
+}
+
+inline ::flatbuffers::Offset<HudLogSegment> CreateHudLogSegmentDirect(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    const char *text = nullptr,
+    cdda::ipc::MsgSegKind kind = cdda::ipc::MsgSegKind_Plain) {
+  auto text__ = text ? _fbb.CreateString(text) : 0;
+  return cdda::ipc::CreateHudLogSegment(
+      _fbb,
+      text__,
+      kind);
+}
+
+::flatbuffers::Offset<HudLogSegment> CreateHudLogSegment(::flatbuffers::FlatBufferBuilder &_fbb, const HudLogSegmentT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
+struct HudLogEntryT : public ::flatbuffers::NativeTable {
+  typedef HudLogEntry TableType;
+  cdda::ipc::MsgCategory category = cdda::ipc::MsgCategory_Ambient;
+  bool combat = false;
+  std::string text{};
+  int32_t count = 0;
+  std::vector<std::unique_ptr<cdda::ipc::HudLogSegmentT>> segments{};
+  HudLogEntryT() = default;
+  HudLogEntryT(const HudLogEntryT &o);
+  HudLogEntryT(HudLogEntryT&&) FLATBUFFERS_NOEXCEPT = default;
+  HudLogEntryT &operator=(HudLogEntryT o) FLATBUFFERS_NOEXCEPT;
+};
+
+/// One structured message-log entry for the Modern HUD
+/// combat log: category + segments + repeat count. The
+/// plain `text` is the same line Classic shows (without
+/// the " x N" suffix; `count` carries it).
+struct HudLogEntry FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef HudLogEntryT NativeTableType;
+  typedef HudLogEntryBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_CATEGORY = 4,
+    VT_COMBAT = 6,
+    VT_TEXT = 8,
+    VT_COUNT = 10,
+    VT_SEGMENTS = 12
+  };
+  cdda::ipc::MsgCategory category() const {
+    return static_cast<cdda::ipc::MsgCategory>(GetField<uint8_t>(VT_CATEGORY, 0));
+  }
+  /// True when the entry belongs on the COMBAT tab
+  /// (attacks, hits, kills — including a missed shot,
+  /// whose category is PlayerAction).
+  bool combat() const {
+    return GetField<uint8_t>(VT_COMBAT, 0) != 0;
+  }
+  const ::flatbuffers::String *text() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_TEXT);
+  }
+  int32_t count() const {
+    return GetField<int32_t>(VT_COUNT, 0);
+  }
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::HudLogSegment>> *segments() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::HudLogSegment>> *>(VT_SEGMENTS);
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyField<uint8_t>(verifier, VT_CATEGORY, 1) &&
+           VerifyField<uint8_t>(verifier, VT_COMBAT, 1) &&
+           VerifyOffset(verifier, VT_TEXT) &&
+           verifier.VerifyString(text()) &&
+           VerifyField<int32_t>(verifier, VT_COUNT, 4) &&
+           VerifyOffset(verifier, VT_SEGMENTS) &&
+           verifier.VerifyVector(segments()) &&
+           verifier.VerifyVectorOfTables(segments()) &&
+           verifier.EndTable();
+  }
+  HudLogEntryT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(HudLogEntryT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<HudLogEntry> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const HudLogEntryT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct HudLogEntryBuilder {
+  typedef HudLogEntry Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_category(cdda::ipc::MsgCategory category) {
+    fbb_.AddElement<uint8_t>(HudLogEntry::VT_CATEGORY, static_cast<uint8_t>(category), 0);
+  }
+  void add_combat(bool combat) {
+    fbb_.AddElement<uint8_t>(HudLogEntry::VT_COMBAT, static_cast<uint8_t>(combat), 0);
+  }
+  void add_text(::flatbuffers::Offset<::flatbuffers::String> text) {
+    fbb_.AddOffset(HudLogEntry::VT_TEXT, text);
+  }
+  void add_count(int32_t count) {
+    fbb_.AddElement<int32_t>(HudLogEntry::VT_COUNT, count, 0);
+  }
+  void add_segments(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::HudLogSegment>>> segments) {
+    fbb_.AddOffset(HudLogEntry::VT_SEGMENTS, segments);
+  }
+  explicit HudLogEntryBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<HudLogEntry> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<HudLogEntry>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<HudLogEntry> CreateHudLogEntry(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    cdda::ipc::MsgCategory category = cdda::ipc::MsgCategory_Ambient,
+    bool combat = false,
+    ::flatbuffers::Offset<::flatbuffers::String> text = 0,
+    int32_t count = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::HudLogSegment>>> segments = 0) {
+  HudLogEntryBuilder builder_(_fbb);
+  builder_.add_segments(segments);
+  builder_.add_count(count);
+  builder_.add_text(text);
+  builder_.add_combat(combat);
+  builder_.add_category(category);
+  return builder_.Finish();
+}
+
+inline ::flatbuffers::Offset<HudLogEntry> CreateHudLogEntryDirect(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    cdda::ipc::MsgCategory category = cdda::ipc::MsgCategory_Ambient,
+    bool combat = false,
+    const char *text = nullptr,
+    int32_t count = 0,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::HudLogSegment>> *segments = nullptr) {
+  auto text__ = text ? _fbb.CreateString(text) : 0;
+  auto segments__ = segments ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::HudLogSegment>>(*segments) : 0;
+  return cdda::ipc::CreateHudLogEntry(
+      _fbb,
+      category,
+      combat,
+      text__,
+      count,
+      segments__);
+}
+
+::flatbuffers::Offset<HudLogEntry> CreateHudLogEntry(::flatbuffers::FlatBufferBuilder &_fbb, const HudLogEntryT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
 struct HudViewT : public ::flatbuffers::NativeTable {
   typedef HudView TableType;
   std::vector<std::unique_ptr<cdda::ipc::MenuLineT>> sidebar{};
@@ -5624,6 +5940,7 @@ struct HudViewT : public ::flatbuffers::NativeTable {
   std::vector<std::string> log{};
   uint32_t cell_w = 0;
   uint32_t cell_h = 0;
+  std::vector<std::unique_ptr<cdda::ipc::HudLogEntryT>> log_entries{};
   HudViewT() = default;
   HudViewT(const HudViewT &o);
   HudViewT(HudViewT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -5646,7 +5963,8 @@ struct HudView FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_BODY_PARTS = 6,
     VT_LOG = 8,
     VT_CELL_W = 10,
-    VT_CELL_H = 12
+    VT_CELL_H = 12,
+    VT_LOG_ENTRIES = 14
   };
   /// Sidebar label/value lines in Classic sidebar
   /// order (Stam..Weight), then one "minimap" line per
@@ -5671,6 +5989,13 @@ struct HudView FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   uint32_t cell_h() const {
     return GetField<uint32_t>(VT_CELL_H, 0);
   }
+  /// HUD redesign appended field (additive): the same
+  /// recent messages as structured entries (category +
+  /// segments) for the BG3 combat log. Old readers keep
+  /// using `log`; the engine prefers entries when present.
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::HudLogEntry>> *log_entries() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::HudLogEntry>> *>(VT_LOG_ENTRIES);
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyOffset(verifier, VT_SIDEBAR) &&
@@ -5684,6 +6009,9 @@ struct HudView FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            verifier.VerifyVectorOfStrings(log()) &&
            VerifyField<uint32_t>(verifier, VT_CELL_W, 4) &&
            VerifyField<uint32_t>(verifier, VT_CELL_H, 4) &&
+           VerifyOffset(verifier, VT_LOG_ENTRIES) &&
+           verifier.VerifyVector(log_entries()) &&
+           verifier.VerifyVectorOfTables(log_entries()) &&
            verifier.EndTable();
   }
   HudViewT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -5710,6 +6038,9 @@ struct HudViewBuilder {
   void add_cell_h(uint32_t cell_h) {
     fbb_.AddElement<uint32_t>(HudView::VT_CELL_H, cell_h, 0);
   }
+  void add_log_entries(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::HudLogEntry>>> log_entries) {
+    fbb_.AddOffset(HudView::VT_LOG_ENTRIES, log_entries);
+  }
   explicit HudViewBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -5727,8 +6058,10 @@ inline ::flatbuffers::Offset<HudView> CreateHudView(
     ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuLine>>> body_parts = 0,
     ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>>> log = 0,
     uint32_t cell_w = 0,
-    uint32_t cell_h = 0) {
+    uint32_t cell_h = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::HudLogEntry>>> log_entries = 0) {
   HudViewBuilder builder_(_fbb);
+  builder_.add_log_entries(log_entries);
   builder_.add_cell_h(cell_h);
   builder_.add_cell_w(cell_w);
   builder_.add_log(log);
@@ -5743,17 +6076,20 @@ inline ::flatbuffers::Offset<HudView> CreateHudViewDirect(
     const std::vector<::flatbuffers::Offset<cdda::ipc::MenuLine>> *body_parts = nullptr,
     const std::vector<::flatbuffers::Offset<::flatbuffers::String>> *log = nullptr,
     uint32_t cell_w = 0,
-    uint32_t cell_h = 0) {
+    uint32_t cell_h = 0,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::HudLogEntry>> *log_entries = nullptr) {
   auto sidebar__ = sidebar ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuLine>>(*sidebar) : 0;
   auto body_parts__ = body_parts ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuLine>>(*body_parts) : 0;
   auto log__ = log ? _fbb.CreateVector<::flatbuffers::Offset<::flatbuffers::String>>(*log) : 0;
+  auto log_entries__ = log_entries ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::HudLogEntry>>(*log_entries) : 0;
   return cdda::ipc::CreateHudView(
       _fbb,
       sidebar__,
       body_parts__,
       log__,
       cell_w,
-      cell_h);
+      cell_h,
+      log_entries__);
 }
 
 ::flatbuffers::Offset<HudView> CreateHudView(::flatbuffers::FlatBufferBuilder &_fbb, const HudViewT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
@@ -8193,6 +8529,91 @@ inline ::flatbuffers::Offset<MenuView> CreateMenuView(::flatbuffers::FlatBufferB
       _requirements);
 }
 
+inline HudLogSegmentT *HudLogSegment::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<HudLogSegmentT>(new HudLogSegmentT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void HudLogSegment::UnPackTo(HudLogSegmentT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = text(); if (_e) _o->text = _e->str(); }
+  { auto _e = kind(); _o->kind = _e; }
+}
+
+inline ::flatbuffers::Offset<HudLogSegment> HudLogSegment::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const HudLogSegmentT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateHudLogSegment(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<HudLogSegment> CreateHudLogSegment(::flatbuffers::FlatBufferBuilder &_fbb, const HudLogSegmentT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const HudLogSegmentT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _text = _o->text.empty() ? 0 : _fbb.CreateString(_o->text);
+  auto _kind = _o->kind;
+  return cdda::ipc::CreateHudLogSegment(
+      _fbb,
+      _text,
+      _kind);
+}
+
+inline HudLogEntryT::HudLogEntryT(const HudLogEntryT &o)
+      : category(o.category),
+        combat(o.combat),
+        text(o.text),
+        count(o.count) {
+  segments.reserve(o.segments.size());
+  for (const auto &segments_ : o.segments) { segments.emplace_back((segments_) ? new cdda::ipc::HudLogSegmentT(*segments_) : nullptr); }
+}
+
+inline HudLogEntryT &HudLogEntryT::operator=(HudLogEntryT o) FLATBUFFERS_NOEXCEPT {
+  std::swap(category, o.category);
+  std::swap(combat, o.combat);
+  std::swap(text, o.text);
+  std::swap(count, o.count);
+  std::swap(segments, o.segments);
+  return *this;
+}
+
+inline HudLogEntryT *HudLogEntry::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<HudLogEntryT>(new HudLogEntryT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void HudLogEntry::UnPackTo(HudLogEntryT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = category(); _o->category = _e; }
+  { auto _e = combat(); _o->combat = _e; }
+  { auto _e = text(); if (_e) _o->text = _e->str(); }
+  { auto _e = count(); _o->count = _e; }
+  { auto _e = segments(); if (_e) { _o->segments.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->segments[_i]) { _e->Get(_i)->UnPackTo(_o->segments[_i].get(), _resolver); } else { _o->segments[_i] = std::unique_ptr<cdda::ipc::HudLogSegmentT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->segments.resize(0); } }
+}
+
+inline ::flatbuffers::Offset<HudLogEntry> HudLogEntry::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const HudLogEntryT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateHudLogEntry(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<HudLogEntry> CreateHudLogEntry(::flatbuffers::FlatBufferBuilder &_fbb, const HudLogEntryT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const HudLogEntryT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _category = _o->category;
+  auto _combat = _o->combat;
+  auto _text = _o->text.empty() ? 0 : _fbb.CreateString(_o->text);
+  auto _count = _o->count;
+  auto _segments = _o->segments.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::HudLogSegment>> (_o->segments.size(), [](size_t i, _VectorArgs *__va) { return CreateHudLogSegment(*__va->__fbb, __va->__o->segments[i].get(), __va->__rehasher); }, &_va ) : 0;
+  return cdda::ipc::CreateHudLogEntry(
+      _fbb,
+      _category,
+      _combat,
+      _text,
+      _count,
+      _segments);
+}
+
 inline HudViewT::HudViewT(const HudViewT &o)
       : log(o.log),
         cell_w(o.cell_w),
@@ -8201,6 +8622,8 @@ inline HudViewT::HudViewT(const HudViewT &o)
   for (const auto &sidebar_ : o.sidebar) { sidebar.emplace_back((sidebar_) ? new cdda::ipc::MenuLineT(*sidebar_) : nullptr); }
   body_parts.reserve(o.body_parts.size());
   for (const auto &body_parts_ : o.body_parts) { body_parts.emplace_back((body_parts_) ? new cdda::ipc::MenuLineT(*body_parts_) : nullptr); }
+  log_entries.reserve(o.log_entries.size());
+  for (const auto &log_entries_ : o.log_entries) { log_entries.emplace_back((log_entries_) ? new cdda::ipc::HudLogEntryT(*log_entries_) : nullptr); }
 }
 
 inline HudViewT &HudViewT::operator=(HudViewT o) FLATBUFFERS_NOEXCEPT {
@@ -8209,6 +8632,7 @@ inline HudViewT &HudViewT::operator=(HudViewT o) FLATBUFFERS_NOEXCEPT {
   std::swap(log, o.log);
   std::swap(cell_w, o.cell_w);
   std::swap(cell_h, o.cell_h);
+  std::swap(log_entries, o.log_entries);
   return *this;
 }
 
@@ -8226,6 +8650,7 @@ inline void HudView::UnPackTo(HudViewT *_o, const ::flatbuffers::resolver_functi
   { auto _e = log(); if (_e) { _o->log.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { _o->log[_i] = _e->Get(_i)->str(); } } else { _o->log.resize(0); } }
   { auto _e = cell_w(); _o->cell_w = _e; }
   { auto _e = cell_h(); _o->cell_h = _e; }
+  { auto _e = log_entries(); if (_e) { _o->log_entries.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->log_entries[_i]) { _e->Get(_i)->UnPackTo(_o->log_entries[_i].get(), _resolver); } else { _o->log_entries[_i] = std::unique_ptr<cdda::ipc::HudLogEntryT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->log_entries.resize(0); } }
 }
 
 inline ::flatbuffers::Offset<HudView> HudView::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const HudViewT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -8241,13 +8666,15 @@ inline ::flatbuffers::Offset<HudView> CreateHudView(::flatbuffers::FlatBufferBui
   auto _log = _o->log.size() ? _fbb.CreateVectorOfStrings(_o->log) : 0;
   auto _cell_w = _o->cell_w;
   auto _cell_h = _o->cell_h;
+  auto _log_entries = _o->log_entries.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::HudLogEntry>> (_o->log_entries.size(), [](size_t i, _VectorArgs *__va) { return CreateHudLogEntry(*__va->__fbb, __va->__o->log_entries[i].get(), __va->__rehasher); }, &_va ) : 0;
   return cdda::ipc::CreateHudView(
       _fbb,
       _sidebar,
       _body_parts,
       _log,
       _cell_w,
-      _cell_h);
+      _cell_h,
+      _log_entries);
 }
 
 inline InputT *Input::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {

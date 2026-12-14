@@ -366,10 +366,13 @@
 
 use std::collections::HashMap;
 
-use proto::{EffectEventT, EffectKind, InputKind, InputT, LitLevel, MessageT, UiMode, Vec3iT};
+use proto::{
+    EffectEventT, EffectKind, InputKind, InputT, LitLevel, MessageT, MsgCategory, MsgSegKind,
+    UiMode, Vec3iT,
+};
 
 use crate::defs::{Def, DefRegistry, Kind};
-use crate::ui::{ItemVerb, MsgClass, UiState};
+use crate::ui::{ItemVerb, LogSegment, MsgClass, UiState};
 use crate::visibility;
 use crate::world::World;
 
@@ -1554,7 +1557,9 @@ impl World {
         };
         let target = [pos[0] + dir.0, pos[1] + dir.1, pos[2]];
         if let Some(zid) = self.creature_id_at(target) {
-            self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
+            let name = self.entity_display_name(reg, zid);
+            let killed = self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
+            self.log_player_hit(&name, PLAYER_MELEE_DAMAGE, killed);
             self.push_effect(hit_flash(target, 0));
             // The scratch runs attacker -> victim (D1); the
             // victim flash above is unchanged.
@@ -1938,7 +1943,15 @@ impl World {
             }
             self.push_effect(hit_flash(target, 0));
             self.push_effect(bash_sound(target));
-            self.log("You smash it.");
+            self.log_entry(
+                MsgClass::Neutral,
+                MsgCategory::PlayerAction,
+                false,
+                vec![
+                    LogSegment::new("You", MsgSegKind::Player),
+                    LogSegment::plain(" smash it."),
+                ],
+            );
             return true;
         }
         // Terrain: no bash_result = unbashable.
@@ -1965,7 +1978,15 @@ impl World {
         self.set_terrain(target, new_id);
         self.push_effect(hit_flash(target, 0));
         self.push_effect(bash_sound(target));
-        self.log("You smash it.");
+        self.log_entry(
+                MsgClass::Neutral,
+                MsgCategory::PlayerAction,
+                false,
+                vec![
+                    LogSegment::new("You", MsgSegKind::Player),
+                    LogSegment::plain(" smash it."),
+                ],
+            );
         true
     }
 
@@ -1991,7 +2012,7 @@ impl World {
         }
         self.carried_add(id);
         let name = Self::item_display_name(reg, id);
-        self.log(format!("You pick up the {name}."));
+        self.log_you_item("pick up", &name, MsgCategory::Item, false);
         true
     }
 
@@ -2017,7 +2038,7 @@ impl World {
         // item unwields it — the M2a carried-model rule).
         self.prune_designations();
         let name = Self::item_display_name(reg, id);
-        self.log(format!("You drop the {name}."));
+        self.log_you_item("drop", &name, MsgCategory::Item, false);
         true
     }
 
@@ -2447,7 +2468,17 @@ impl World {
         let id = self.carried_items()[next].0;
         self.selected_ammo = Some(id);
         let name = Self::item_display_name(reg, id);
-        self.log(format!("You switch to {name}."));
+        self.log_entry(
+            MsgClass::Neutral,
+            MsgCategory::Item,
+            false,
+            vec![
+                LogSegment::new("You", MsgSegKind::Player),
+                LogSegment::plain(" switch to "),
+                LogSegment::new(name.clone(), MsgSegKind::Item),
+                LogSegment::plain("."),
+            ],
+        );
         self.ui_flush(reg)
     }
 
@@ -2736,7 +2767,7 @@ impl World {
         if result_id != 0 {
             self.carried_add(result_id);
         }
-        self.log(format!("You craft the {}.", recipe.result_name));
+        self.log_you_item("craft", &recipe.result_name, MsgCategory::PlayerAction, false);
         let secs = recipe.time_seconds.unwrap_or(1).clamp(1, 86_400);
         self.set_turn_seconds(secs as i32);
         // The list must rebuild against the new inventory
@@ -2787,7 +2818,7 @@ impl World {
         };
         self.set_wielded(None);
         let name = Self::item_display_name(reg, wid);
-        self.log(format!("You unwield the {name}."));
+        self.log_you_item("unwield", &name, MsgCategory::Item, false);
         true
     }
 
@@ -2833,7 +2864,7 @@ impl World {
                     return false;
                 }
                 self.set_wielded(Some(id));
-                self.log(format!("You wield the {name}."));
+                self.log_you_item("wield", &name, MsgCategory::Item, false);
                 true
             }
             ItemVerb::Wear => {
@@ -2845,7 +2876,7 @@ impl World {
                     return false;
                 }
                 self.set_worn(id, true);
-                self.log(format!("You wear the {name}."));
+                self.log_you_item("wear", &name, MsgCategory::Item, false);
                 true
             }
             ItemVerb::TakeOff => {
@@ -2853,7 +2884,7 @@ impl World {
                     return false;
                 }
                 self.set_worn(id, false);
-                self.log(format!("You take off the {name}."));
+                self.log_you_item("take off", &name, MsgCategory::Item, false);
                 true
             }
             ItemVerb::Consume => {
@@ -2872,8 +2903,18 @@ impl World {
                 }
                 self.prune_designations();
                 match kcal {
-                    Some(k) => self.log(format!("You {word} the {name} ({k} kcal).")),
-                    None => self.log(format!("You {word} the {name}.")),
+                    Some(k) => self.log_entry(
+                        MsgClass::Neutral,
+                        MsgCategory::Item,
+                        false,
+                        vec![
+                            LogSegment::new("You", MsgSegKind::Player),
+                            LogSegment::plain(format!(" {word} the ")),
+                            LogSegment::new(name.clone(), MsgSegKind::Item),
+                            LogSegment::plain(format!(" ({k} kcal).")),
+                        ],
+                    ),
+                    None => self.log_you_item(word, &name, MsgCategory::Item, false),
                 }
                 true
             }
@@ -2895,7 +2936,7 @@ impl World {
                     }
                     self.prune_designations();
                 }
-                self.log(format!("You use the {name}."));
+                self.log_you_item("use", &name, MsgCategory::PlayerAction, false);
                 true
             }
             ItemVerb::Read => {
@@ -2904,7 +2945,7 @@ impl World {
                     return false;
                 };
                 let secs = book.time_seconds.unwrap_or(60);
-                self.log(format!("You read the {name}."));
+                self.log_you_item("read", &name, MsgCategory::PlayerAction, false);
                 self.set_turn_seconds(secs.clamp(1, 86_400) as i32);
                 true
             }
@@ -2936,7 +2977,7 @@ impl World {
                     }
                 }
                 self.prune_designations();
-                self.log(format!("You disassemble the {name}."));
+                self.log_you_item("disassemble", &name, MsgCategory::PlayerAction, false);
                 true
             }
             ItemVerb::Throw | ItemVerb::Drop => false,
@@ -2985,8 +3026,13 @@ impl World {
                 flight_ms,
             ));
         }
+        // Action line before the result line (BG3 log
+        // order: fire/throw, then the hit it caused).
+        self.log_you_item("throw", &name, MsgCategory::PlayerAction, true);
         if let Some(zid) = creature {
-            self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
+            let target_name = self.entity_display_name(reg, zid);
+            let killed = self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
+            self.log_player_hit(&target_name, PLAYER_MELEE_DAMAGE, killed);
             self.push_effect(hit_flash(target, flight_ms));
         }
         // The thrown item lands on the target tile — on a
@@ -2996,7 +3042,6 @@ impl World {
             self.carried_add(id);
         }
         self.prune_designations();
-        self.log(format!("You throw the {name}."));
         true
     }
 
@@ -3063,17 +3108,35 @@ impl World {
                 flight_ms,
             ));
         }
-        if let Some(zid) = self.creature_id_at(target) {
-            for _ in 0..fired {
-                self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
-            }
-            self.push_effect(hit_flash(target, flight_ms));
-        }
+        // Action line before the result line (above).
         let name = Self::item_display_name(reg, wid);
         if fired > 1 {
-            self.log(format!("You fire a burst from the {name}. ({fired} rounds)"));
+            self.log_entry(
+                MsgClass::Neutral,
+                MsgCategory::PlayerAction,
+                true,
+                vec![
+                    LogSegment::new("You", MsgSegKind::Player),
+                    LogSegment::plain(" fire a burst from the "),
+                    LogSegment::new(name.clone(), MsgSegKind::Item),
+                    LogSegment::plain(format!(". ({fired} rounds)")),
+                ],
+            );
         } else {
-            self.log(format!("You fire the {name}."));
+            self.log_you_item("fire", &name, MsgCategory::PlayerAction, true);
+        }
+        if let Some(zid) = self.creature_id_at(target) {
+            let target_name = self.entity_display_name(reg, zid);
+            let mut killed = false;
+            for _ in 0..fired {
+                killed |= self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
+            }
+            self.log_player_hit(
+                &target_name,
+                PLAYER_MELEE_DAMAGE * fired as i32,
+                killed,
+            );
+            self.push_effect(hit_flash(target, flight_ms));
         }
         true
     }
@@ -3551,7 +3614,15 @@ impl World {
                     // engine) — only speed and cruise die;
                     // releasing is '^'s job.
                     self.push_effect(hit_flash(at, 0));
-                    self.log_class(format!("The {name} crashes!"), MsgClass::Bad);
+                    self.log_entry(
+                        MsgClass::Bad,
+                        MsgCategory::Ambient,
+                        false,
+                        vec![LogSegment::new(
+                            format!("The {name} crashes!"),
+                            MsgSegKind::Ambient,
+                        )],
+                    );
                     crashed = true;
                     break;
                 }
@@ -3643,6 +3714,9 @@ impl World {
                     .and_then(|e| reg.def_by_id(Kind::Monster, e.type_def))
                     .map_or(0, |d| d.melee_expected());
                 self.damage_entity(reg, player_id, dmg);
+                if dmg > 0 {
+                    self.log_creature_hit(reg, id, dmg);
+                }
                 self.push_effect(hit_flash(player_pos, 0));
                 self.push_effect(melee_sound(pos, player_pos));
                 if melee_visible(player_pos, self.player_pos(), &self.visible_tiles()) {

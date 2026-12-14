@@ -742,6 +742,57 @@ table MenuView {
   requirements: CraftRequirementsView;
 }
 
+/// Message-log entry category (HUD redesign, mockup 03
+/// BG3 combat log): what kind of event a log line is, as
+/// sim data — the engine colours/filters by category and
+/// segment kind, never by parsing the text. `Ambient` is
+/// the default (old payloads / uncategorised lines).
+enum MsgCategory : ubyte {
+  Ambient = 0,
+  System = 1,
+  PlayerAction = 2,
+  EnemyAction = 3,
+  DamageDealt = 4,
+  DamageTaken = 5,
+  Kill = 6,
+  Item = 7,
+}
+
+/// One coloured span of a log entry (mockup 03 inline
+/// highlighting): the sim marks actor/target/number/item
+/// spans when it logs the event. Segments concatenate to
+/// the entry's plain `text` exactly.
+enum MsgSegKind : ubyte {
+  Plain = 0,
+  Player = 1,
+  Enemy = 2,
+  DamageDealt = 3,
+  DamageTaken = 4,
+  Kill = 5,
+  Item = 6,
+  Ambient = 7,
+}
+
+table HudLogSegment {
+  text: string;
+  kind: MsgSegKind;
+}
+
+/// One structured message-log entry for the Modern HUD
+/// combat log: category + segments + repeat count. The
+/// plain `text` is the same line Classic shows (without
+/// the " x N" suffix; `count` carries it).
+table HudLogEntry {
+  category: MsgCategory;
+  /// True when the entry belongs on the COMBAT tab
+  /// (attacks, hits, kills — including a missed shot,
+  /// whose category is PlayerAction).
+  combat: bool;
+  text: string;
+  count: int32;
+  segments: [HudLogSegment];
+}
+
 /// The Modern gameplay HUD (slice 8): the sidebar facts
 /// as data. Sent immediately BEFORE its UiFrame (ahead
 /// of any MenuView) whenever the global menu style is
@@ -764,6 +815,11 @@ table HudView {
   /// The sim grid's cell size, as on MenuView.
   cell_w: uint32;
   cell_h: uint32;
+  /// HUD redesign appended field (additive): the same
+  /// recent messages as structured entries (category +
+  /// segments) for the BG3 combat log. Old readers keep
+  /// using `log`; the engine prefers entries when present.
+  log_entries: [HudLogEntry];
 }
 
 // ---------------------------------------------------------------------------

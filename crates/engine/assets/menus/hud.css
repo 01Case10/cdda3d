@@ -1,14 +1,15 @@
-/* Slice 8 — Modern gameplay HUD stylesheet (Blitz, real
-   CSS). Joey's rule: in Modern the sim publishes DATA,
-   never pixels — this document is the whole gameplay
-   chrome: a right sidebar panel (body-part HP grid with
-   bars, the Classic sidebar's label/value facts, the
-   minimap glyph block) and a message-log panel
-   bottom-left (recent messages, newest last; placement
-   is an assistant call). Body transparent so the world
-   shows everywhere else; panels never cover the whole
-   screen. Palette follows the menu CSS family
-   (inventory.css / character.css). */
+/* Modern gameplay HUD stylesheet (Blitz, real CSS).
+   HUD redesign, mockup 03 (Joey-approved 2026-12-14):
+   essentials status panel top-right (164px, HP bars +
+   wielding/stam/move/weight/place/time) and a BG3-style
+   combat log bottom-left (~452x205, ALL/COMBAT/DIALOGUE
+   tabs, expand chevron, scrollbar, inline segment
+   colours). Both windows are movable/resizable by
+   mouse: geometry rides inline styles from the
+   engine-side HudLayout; this sheet is the look.
+   Joey's rule stands: in Modern the sim publishes DATA,
+   never pixels. Body transparent so the world shows
+   everywhere else. */
 body {
   background: transparent;
   color: #d2d2c8;
@@ -25,22 +26,22 @@ main#hud {
   background: #121218;
   border: 1px solid #5a6a7a;
   border-radius: 6px;
-  padding: 8px 11px;
 }
 
-/* Right sidebar, like Classic. Fixed width so the world
-   keeps the rest of the screen. */
-#hud-sidebar {
+.hud-window {
   position: fixed;
-  top: 10px;
-  right: 10px;
-  width: 252px;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+/* --- Status window (essentials only) --- */
+#hud-sidebar {
+  padding: 8px 10px;
   display: flex;
   flex-direction: column;
   gap: 7px;
 }
 
-/* Body-part HP grid: name, bar, plain HP value. */
 #hud-body {
   display: flex;
   flex-direction: column;
@@ -51,12 +52,13 @@ main#hud {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .hud-part-name {
-  min-width: 76px;
+  min-width: 44px;
   color: #ffffff;
+  font-size: 11.5px;
 }
 
 .hud-bar {
@@ -73,22 +75,23 @@ main#hud {
 .hud-fill.critical { background: #e05252; }
 
 .hud-part-hp {
-  min-width: 32px;
+  min-width: 26px;
   text-align: right;
 }
 
-/* Sidebar label/value lines, Classic order. */
 #hud-stats {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  border-top: 1px solid #2c3440;
+  padding-top: 6px;
 }
 
 .hud-line {
   display: flex;
   flex-direction: row;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 }
 
 .hud-label {
@@ -100,31 +103,115 @@ main#hud {
   text-align: right;
 }
 
-/* Minimap glyph rows, monospace block. */
-#hud-minimap {
-  font-family: monospace;
-  font-size: 11px;
-  line-height: 1.05;
-  white-space: pre;
-  color: #d2d2c8;
-  background: #0c0c12;
-  border: 1px solid #5a6a7a;
-  padding: 4px 6px;
-  overflow: hidden;
-}
-
-/* Message log, bottom-left, clear of the sidebar. */
-#hud-log {
-  position: fixed;
-  left: 10px;
-  bottom: 10px;
-  width: 520px;
+.hud-wielding {
   display: flex;
   flex-direction: column;
-  gap: 2px;
 }
 
-.hud-log-line {
+.hud-wielding-name {
   color: #d2d2c8;
+  text-align: right;
+}
+
+/* --- BG3 combat log --- */
+#hud-log {
+  display: flex;
+  flex-direction: column;
+}
+
+#hud-log-header {
+  height: 28px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+  padding: 0 10px;
+  border-bottom: 1px solid #2c3440;
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+}
+
+.hud-tab {
+  color: #96968e;
+  padding: 3px 1px;
+}
+
+.hud-tab.active {
+  color: #e8e4d8;
+  border-bottom: 2px solid #c8a84c;
+}
+
+.hud-tab.disabled {
+  color: #55555e;
+}
+
+.hud-log-reset {
+  margin-left: auto;
+  color: #96968e;
+  font-size: 11px;
+}
+
+.hud-log-expand {
+  color: #d2d2c8;
+  font-size: 13px;
+  padding: 0 2px;
+}
+
+#hud-log-entries {
+  flex-grow: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  overflow: hidden;
+  padding: 6px 22px 8px 12px;
+  gap: 3px;
+}
+
+.hud-log-entry {
   line-height: 1.3;
+  color: #d2d2c8;
+}
+
+/* Inline segment colours (mockup 03 / BG3): actor names
+   and numbers highlighted, ambient grey italic. */
+.seg-player { color: #4cc8dc; font-weight: bold; }
+.seg-enemy { color: #e05252; font-weight: bold; }
+.seg-damage-dealt { color: #e0a83c; font-weight: bold; }
+.seg-damage-taken { color: #e06a3c; font-weight: bold; }
+.seg-kill { color: #58c472; font-weight: bold; }
+.seg-item { color: #c8a84c; }
+.seg-ambient { color: #96968e; font-style: italic; }
+.seg-count { color: #96968e; }
+.cat-kill { color: #a8d8a8; }
+.cat-ambient { color: #96968e; font-style: italic; }
+
+.hud-log-scrollbar {
+  position: absolute;
+  top: 34px;
+  right: 5px;
+  bottom: 8px;
+  width: 4px;
+  background: #23232c;
+  border-radius: 2px;
+}
+
+.hud-log-thumb {
+  position: absolute;
+  left: 0;
+  width: 4px;
+  background: #5a6a7a;
+  border-radius: 2px;
+}
+
+/* Resize grip, bottom-right corner of each window. */
+.hud-resize-grip {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 0;
+  height: 0;
+  border-left: 10px solid transparent;
+  border-bottom: 10px solid #5a6a7a;
+  opacity: 0.7;
 }

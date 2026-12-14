@@ -444,6 +444,7 @@ fn headless_main(args: &[String]) -> ExitCode {
             && m != "crafting-req-skill"
             && m != "character"
             && m != "hud"
+            && m != "hud-moved"
             && m != "pickup"
             && m != "transfer"
             && m != "transfer-amount"
@@ -453,7 +454,7 @@ fn headless_main(args: &[String]) -> ExitCode {
             && m != "main-menu"
         {
             eprintln!(
-                "headless-capture: --blitz-menu must be options, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, hud, pickup, transfer, transfer-amount, palette, look, targeting or main-menu (got '{m}')"
+                "headless-capture: --blitz-menu must be options, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, hud, hud-moved, pickup, transfer, transfer-amount, palette, look, targeting or main-menu (got '{m}')"
             );
             return ExitCode::from(2);
         }
@@ -573,6 +574,10 @@ struct LiveBlitzHud {
     view: proto::HudViewT,
     renderer: engine::blitz_menu::BlitzMenuRenderer,
     size: (u32, u32),
+    /// Layout the seated document was built at (HUD
+    /// redesign: movable/resizable windows — a layout
+    /// change rebuilds exactly like a view change).
+    layout: engine::blitz_menu::HudLayout,
 }
 
 struct App {
@@ -642,7 +647,24 @@ struct App {
     live_hud: Option<LiveBlitzHud>,
     /// The last `HudView` whose Blitz build/render failed:
     /// not retried until the published view changes.
-    live_hud_failed: Option<proto::HudViewT>,
+    live_hud_failed: Option<(proto::HudViewT, engine::blitz_menu::HudLayout)>,
+    /// Session HUD layout (mockup 03 default until the
+    /// user moves/resizes a window; session-only, D5).
+    hud_layout: engine::blitz_menu::HudLayout,
+    /// True once the user customises the layout: before
+    /// that, the layout re-derives from the window size
+    /// so the default anchors hold at any resolution.
+    hud_layout_customized: bool,
+    /// In-flight HUD window drag: the press, the grab
+    /// point, and the layout at grab time (deltas apply
+    /// from that base, never accumulate). While set,
+    /// cursor moves drag the window — no camera orbit,
+    /// no pan, no game input.
+    hud_drag: Option<(
+        engine::blitz_menu::HudPress,
+        (f64, f64),
+        engine::blitz_menu::HudLayout,
+    )>,
     /// The session thread's published transient snapshot,
     /// polled per frame into `frame_args.transients` (slice 4
     /// — the live scratch/tracer source). Re-stamped to the
@@ -869,6 +891,9 @@ impl App {
             live_hud_share,
             live_hud: None,
             live_hud_failed: None,
+            hud_layout: engine::blitz_menu::HudLayout::default_for((1280, 720)),
+            hud_layout_customized: false,
+            hud_drag: None,
             live_transient_share,
             live_clock_start,
             frame_scratch: engine::frame::FrameScratch::new(),
@@ -948,8 +973,15 @@ impl App {
         if let Some(share) = &self.live_hud_share {
             let published = share.lock().expect("hud share lock").clone();
             let seated = self.live_hud.as_ref().map(|b| &b.view);
-            if published.as_ref() != seated
-                && published.as_ref() != self.live_hud_failed.as_ref()
+            let layout_stale = self
+                .live_hud
+                .as_ref()
+                .is_some_and(|b| b.layout != self.hud_layout);
+            if (published.as_ref() != seated || layout_stale)
+                && self
+                    .live_hud_failed
+                    .as_ref()
+                    .is_none_or(|(v, l)| Some(v) != published.as_ref() || *l != self.hud_layout)
             {
                 changed = true;
             }
@@ -1079,15 +1111,24 @@ impl App {
             self.live_hud_failed = None;
             return;
         };
-        if self.live_hud_failed.as_ref() == Some(&view) {
-            return;
-        }
         let Some(gpu) = &self.gpu else { return };
         let size = gpu.size;
-        let current = self
-            .live_hud
+        if !self.hud_layout_customized {
+            self.hud_layout = engine::blitz_menu::HudLayout::default_for(size);
+        } else {
+            self.hud_layout.clamp(size);
+        }
+        if self
+            .live_hud_failed
             .as_ref()
-            .is_some_and(|b| b.view == view && b.size == size);
+            .is_some_and(|(v, l)| *v == view && *l == self.hud_layout)
+        {
+            return;
+        }
+        let layout = self.hud_layout.clone();
+        let current = self.live_hud.as_ref().is_some_and(|b| {
+            b.view == view && b.size == size && b.layout == layout
+        });
         if current {
             return;
         }
@@ -1109,12 +1150,15 @@ impl App {
             ),
         };
         let built = renderer.and_then(|mut renderer| {
-            let mut doc = engine::blitz_menu::build_hud_document(&view, size.0, size.1);
+            let mut doc = engine::blitz_menu::build_hud_document_with_layout(
+                &view, &layout, size.0, size.1,
+            );
             renderer.render(&mut doc)?;
             Ok(LiveBlitzHud {
                 view: view.clone(),
                 renderer,
                 size,
+                layout: layout.clone(),
             })
         });
         match built {
@@ -1131,7 +1175,7 @@ impl App {
                 eprintln!("voxel-engine: Blitz HUD build failed ({e}); grid sidebar shows");
                 self.live_hud = None;
                 self.frame_args.blitz_hud = None;
-                self.live_hud_failed = Some(view);
+                self.live_hud_failed = Some((view, layout));
             }
         }
     }
@@ -1531,6 +1575,22 @@ impl App {
     /// the router's mode does (the stub frame is MapInput);
     /// with neither, the map is showing, so panning is
     /// allowed.
+    /// Is the cursor over a seated HUD window (mockup
+    /// 03)? Presses/wheel there belong to the window:
+    /// no camera drag/pan/zoom, no game input. A modal
+    /// Blitz menu above the HUD takes precedence.
+    fn cursor_on_hud(&self) -> bool {
+        self.live_hud.is_some()
+            && self.live_blitz.is_none()
+            && self.gpu.as_ref().is_some_and(|gpu| {
+                engine::blitz_menu::hud_press(
+                    &self.hud_layout,
+                    (self.cursor.0 as f32, self.cursor.1 as f32),
+                    gpu.size,
+                ) != engine::blitz_menu::HudPress::Outside
+            })
+    }
+
     fn pan_allowed(&self) -> bool {
         if self.live_input.is_some() {
             self.live_mode == proto::UiMode::MapInput
@@ -1646,6 +1706,54 @@ impl App {
                 }
             }
             return;
+        }
+        // HUD windows (mockup 03 movable/resizable): in
+        // gameplay (MapInput, no modal menu above), a
+        // press on a HUD window is the HUD's — drag,
+        // resize, tab, expand, reset, or swallowed
+        // inside. It never starts a camera drag and
+        // never sends a game input. Outside both windows
+        // the gameplay path below proceeds as today.
+        if self.live_mode == proto::UiMode::MapInput {
+            self.sync_blitz_hud();
+            if self.live_hud.is_some() {
+                if let Some(gpu) = &self.gpu {
+                    let size = gpu.size;
+                    let press = engine::blitz_menu::hud_press(
+                        &self.hud_layout,
+                        (self.cursor.0 as f32, self.cursor.1 as f32),
+                        size,
+                    );
+                    use engine::blitz_menu::HudPress;
+                    match press {
+                        HudPress::Drag(_) => {
+                            self.hud_drag =
+                                Some((press, self.cursor, self.hud_layout.clone()));
+                            return;
+                        }
+                        HudPress::Tab(tab) => {
+                            self.hud_layout.log_tab = tab;
+                            self.hud_layout_customized = true;
+                            self.pacer.mark_world_dirty();
+                            return;
+                        }
+                        HudPress::Expand => {
+                            self.hud_layout.toggle_expand(size);
+                            self.hud_layout_customized = true;
+                            self.pacer.mark_world_dirty();
+                            return;
+                        }
+                        HudPress::Reset => {
+                            self.hud_layout.reset(size);
+                            self.hud_layout_customized = false;
+                            self.pacer.mark_world_dirty();
+                            return;
+                        }
+                        HudPress::Inside => return,
+                        HudPress::Outside => {}
+                    }
+                }
+            }
         }
         let Some(prepared) = self.live_ui_prepared() else {
             // No UI frame yet: mode is the MapInput default.
@@ -1881,6 +1989,25 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 let prev = self.cursor;
                 self.cursor = (position.x, position.y);
+                // HUD window drag (mockup 03): the window
+                // follows the cursor from the grab-time
+                // base layout — no orbit, no pan, no hover,
+                // no game input while it lasts.
+                if let Some((press, grab, base)) = self.hud_drag.clone() {
+                    if let Some(gpu) = &self.gpu {
+                        let size = gpu.size;
+                        let mut layout = base;
+                        layout.drag_to(
+                            press,
+                            (grab.0 as f32, grab.1 as f32),
+                            (self.cursor.0 as f32, self.cursor.1 as f32),
+                            size,
+                        );
+                        self.hud_layout = layout;
+                        self.hud_layout_customized = true;
+                        self.pacer.mark_world_dirty();
+                    }
+                } else
                 // Middle-drag pan (mouse-camera lane): grab
                 // the world and move it with the cursor — NOT
                 // an orbit, NOT a pick, NOT forwarded to the
@@ -1924,7 +2051,10 @@ impl ApplicationHandler for App {
                                 self.handle_click_press();
                             }
                         }
-                        ElementState::Released => self.drag_from = None,
+                        ElementState::Released => {
+                            self.drag_from = None;
+                            self.hud_drag = None;
+                        }
                     },
                     // Middle: pan anchor in MapInput only — a
                     // menu open (UiInput) ignores the press
@@ -1937,7 +2067,9 @@ impl ApplicationHandler for App {
                             if self.live_input.is_some() {
                                 self.poll_live();
                             }
-                            if self.pan_allowed() {
+                            // A middle press on a HUD window
+                            // is the window's, not a pan.
+                            if !self.cursor_on_hud() && self.pan_allowed() {
                                 self.pan_from = Some(self.cursor);
                             }
                         }
@@ -1957,6 +2089,17 @@ impl ApplicationHandler for App {
                     // (back out, as Escape).
                     MouseButton::Right => {
                         let pressed = state == ElementState::Pressed;
+                        // A right press/release on a HUD
+                        // window in gameplay is the
+                        // window's: no game input (the
+                        // modal-menu path below still wins
+                        // when a menu is open).
+                        if self.live_input.is_some()
+                            && self.live_mode == proto::UiMode::MapInput
+                            && self.cursor_on_hud()
+                        {
+                            return;
+                        }
                         if let Some(tx) = self.live_input.clone() {
                             self.poll_live();
                             if pressed {
@@ -2009,6 +2152,12 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if self.live_input.is_some()
+                    && self.live_mode == proto::UiMode::MapInput
+                    && self.cursor_on_hud()
+                {
+                    return;
+                }
                 // Menu-mouse + mouse-camera lane: in a live
                 // session with a menu open, the wheel scrolls
                 // the sim's selection; on the map it zooms the

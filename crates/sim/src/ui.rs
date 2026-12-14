@@ -69,8 +69,8 @@ use std::path::PathBuf;
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use proto::{
-    HudViewT, MenuDetailT, MenuGroupT, MenuLineT, MenuRowKind, MenuRowT, MenuViewT,
-    UiFrameT, UiMode,
+    HudLogEntryT, HudLogSegmentT, HudViewT, MenuDetailT, MenuGroupT, MenuLineT, MenuRowKind,
+    MenuRowT, MenuViewT, MsgCategory, MsgSegKind, UiFrameT, UiMode,
 };
 use ui_share::frame::frame_notification;
 use ui_share::store::{DirtyRect, StoreError, UiShmStore};
@@ -198,17 +198,50 @@ impl MsgClass {
     }
 }
 
+/// One coloured span of a message-log entry (HUD
+/// redesign, mockup 03 BG3 combat log): the sim marks
+/// actor/target/number/item spans when it logs the
+/// event, so the Modern HUD's inline highlighting is
+/// data-driven — the engine never parses message text
+/// to guess what to colour. Segments concatenate to
+/// the entry's plain text exactly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogSegment {
+    pub text: String,
+    pub kind: MsgSegKind,
+}
+
+impl LogSegment {
+    pub fn plain(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            kind: MsgSegKind::Plain,
+        }
+    }
+    pub fn new(text: impl Into<String>, kind: MsgSegKind) -> Self {
+        Self {
+            text: text.into(),
+            kind,
+        }
+    }
+}
+
 /// One message-log record as the renderer sees it (plain
 /// data, world-assembled like the rest of UiView): the
 /// game-time-of-day stamp, the class, the bare text, and
 /// the repeat count (CDDA's coalescing — the renderer
 /// appends " x N" the way `get_with_count` does).
+/// `category`/`combat`/`segments` are the HUD redesign's
+/// structured form (mockup 03); Classic renders `text`.
 #[derive(Debug, Clone)]
 pub struct UiMessage {
     pub time: String,
     pub class: MsgClass,
     pub text: String,
     pub count: u32,
+    pub category: MsgCategory,
+    pub combat: bool,
+    pub segments: Vec<LogSegment>,
 }
 
 impl UiMessage {
@@ -4928,10 +4961,38 @@ impl Ui {
             .iter()
             .map(|m| m.with_count())
             .collect();
+        // Structured entries for the BG3 combat log
+        // (mockup 03): a deeper tail than the plain
+        // sidebar strings, so the expanded log window
+        // has history to show.
+        let entry_start = view.messages.len().saturating_sub(60);
+        let log_entries: Vec<HudLogEntryT> = view.messages[entry_start..]
+            .iter()
+            .map(|m| {
+                let mut entry = HudLogEntryT::default();
+                entry.category = m.category;
+                entry.combat = m.combat;
+                entry.text = Some(m.text.clone());
+                entry.count = m.count as i32;
+                entry.segments = Some(
+                    m.segments
+                        .iter()
+                        .map(|s| {
+                            let mut seg = HudLogSegmentT::default();
+                            seg.text = Some(s.text.clone());
+                            seg.kind = s.kind;
+                            seg
+                        })
+                        .collect(),
+                );
+                entry
+            })
+            .collect();
         let mut out = HudViewT::default();
         out.sidebar = Some(sidebar);
         out.body_parts = Some(body_parts);
         out.log = Some(log);
+        out.log_entries = Some(log_entries);
         out.cell_w = self.font.cell_w;
         out.cell_h = self.font.cell_h;
         out

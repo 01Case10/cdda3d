@@ -741,8 +741,10 @@ fn live_loop_crafting_and_character_click_routing() {
 
 /// HUD facts == Classic sidebar facts: the same staging
 /// driven Classic (grid sidebar) and Modern (HudView) —
-/// every sidebar fact the Classic grid shows rides in the
-/// HudView and in the HUD document.
+/// every sidebar fact the Classic grid shows still rides
+/// in the HudView payload; the HUD document shows the
+/// mockup-03 essentials subset (the dropped fields live
+/// on Character/Look, minimap dropped outright).
 #[test]
 fn hud_facts_match_classic_sidebar() {
     // Modern leg.
@@ -766,21 +768,34 @@ fn hud_facts_match_classic_sidebar() {
 
     let sidebar = hud.sidebar.as_ref().expect("sidebar lines");
     assert!(!sidebar.is_empty(), "sidebar facts published");
-    for line in sidebar {
-        let label = line.label.as_deref().unwrap_or("");
+    // Essentials (mockup 03) in the document; dropped
+    // fields published but not drawn.
+    for label in ["Stam", "Move", "Weight", "Place", "Time"] {
+        let line = sidebar
+            .iter()
+            .find(|l| l.label.as_deref() == Some(label))
+            .unwrap_or_else(|| panic!("{label} in HudView sidebar"));
         let value = line.value.as_deref().unwrap_or("");
-        if label == "minimap" {
-            assert!(
-                hud_html.contains(value),
-                "minimap row in HUD document: {value:?}"
-            );
-            continue;
-        }
         assert!(
             hud_html.contains(label) && hud_html.contains(value),
-            "HUD document carries {label}={value}"
+            "HUD document carries essential {label}={value}"
         );
     }
+    for label in ["Str", "Dex", "Int", "Per", "Weather", "Moon", "Weariness"] {
+        assert!(
+            sidebar.iter().any(|l| l.label.as_deref() == Some(label)),
+            "{label} still published in payload"
+        );
+        assert!(
+            !hud_html.contains(label),
+            "dropped field {label} not in HUD document"
+        );
+    }
+    assert!(
+        sidebar.iter().any(|l| l.label.as_deref() == Some("minimap")),
+        "minimap rows still published"
+    );
+    assert!(!hud_html.contains("hud-minimap"), "minimap not drawn");
     // The headline sidebar facts are in the Classic grid
     // too — same facts, two renderers.
     for label in ["Stam", "Speed", "Str", "Dex", "Int", "Per", "Weight"] {
@@ -802,12 +817,21 @@ fn hud_facts_match_classic_sidebar() {
         assert!(hud_html.contains(part.label.as_deref().unwrap_or("")));
         assert!(hud_html.contains(part.value.as_deref().unwrap_or("")));
     }
-    for msg in hud.log.as_ref().expect("log lines") {
-        assert!(hud_html.contains(msg.as_str()), "log line in HUD: {msg}");
+    // Structured entries: every segment's text rides in
+    // the document (spans break contiguity by design).
+    let entries = hud.log_entries.as_ref().expect("structured log entries");
+    assert!(!entries.is_empty(), "log entries published");
+    for entry in entries {
+        for seg in entry.segments.as_ref().expect("segments") {
+            let text = seg.text.as_deref().unwrap_or("");
+            assert!(
+                hud_html.contains(text),
+                "log segment in HUD: {text:?}"
+            );
+        }
     }
     assert!(hud_html.contains("id=\"hud-sidebar\""));
     assert!(hud_html.contains("id=\"hud-log\""));
-    assert!(hud_html.contains("id=\"hud-minimap\""));
 }
 
 /// Modern suppression, pixel level: with a Blitz HUD (or

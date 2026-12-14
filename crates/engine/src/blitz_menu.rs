@@ -838,21 +838,297 @@ fn character_detail_html(view: &MenuViewT, body_lines: &[MenuLineT]) -> String {
     )
 }
 
+/// Which combat-log tab is showing (mockup 03 header).
+/// Dialogue has no CDDA message source yet: the tab
+/// renders disabled and cannot be selected (marked
+/// decision — it becomes real when the sim categorises
+/// dialogue, not before).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogTab {
+    All,
+    Combat,
+    Dialogue,
+}
+
+/// One HUD window's rectangle in viewport pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HudWindow {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl HudWindow {
+    fn contains(&self, px: f32, py: f32) -> bool {
+        px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
+    }
+    fn clamp_inside(&mut self, viewport: (u32, u32), min_w: f32, min_h: f32) {
+        let (vw, vh) = (viewport.0 as f32, viewport.1 as f32);
+        self.w = self.w.clamp(min_w.min(vw), vw);
+        self.h = self.h.clamp(min_h.min(vh), vh);
+        self.x = self.x.clamp(0.0, (vw - self.w).max(0.0));
+        self.y = self.y.clamp(0.0, (vh - self.h).max(0.0));
+    }
+}
+
+/// What a press on the HUD resolved to (mockup 03
+/// windows are movable/resizable by mouse — Joey
+/// 2026-12-14; mouse-only, no invented keys).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HudHit {
+    StatusMove,
+    StatusResize,
+    LogMove,
+    LogResize,
+}
+
+/// The outcome of a left press against the HUD layout:
+/// a drag to start, a header control, a press the HUD
+/// swallows (inside a window — never a camera drag,
+/// never a game input), or a press outside both windows
+/// (gameplay/camera path proceeds exactly as today).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HudPress {
+    Drag(HudHit),
+    Tab(LogTab),
+    Expand,
+    Reset,
+    Inside,
+    Outside,
+}
+
+/// Engine-side HUD layout state (session-only for now,
+/// D5 — the settings file is the video lane's; marked
+/// decision, persistence rides it later). Default =
+/// mockup 03: essentials status panel 164px top-right,
+/// BG3 combat log 452x205 bottom-left.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HudLayout {
+    pub status: HudWindow,
+    pub log: HudWindow,
+    pub log_tab: LogTab,
+    pub log_expanded: bool,
+    /// Log rect before expanding, restored on collapse.
+    pre_expand: Option<HudWindow>,
+}
+
+pub const HUD_STATUS_MIN: (f32, f32) = (130.0, 150.0);
+pub const HUD_LOG_MIN: (f32, f32) = (240.0, 110.0);
+const HUD_LOG_HEADER_H: f32 = 28.0;
+const HUD_RESIZE_GRIP: f32 = 16.0;
+
+impl HudLayout {
+    pub fn default_for(viewport: (u32, u32)) -> Self {
+        let (vw, vh) = (viewport.0 as f32, viewport.1 as f32);
+        let mut layout = Self {
+            status: HudWindow {
+                x: vw - 10.0 - 164.0,
+                y: 10.0,
+                w: 164.0,
+                h: 276.0,
+            },
+            log: HudWindow {
+                x: 10.0,
+                y: vh - 10.0 - 205.0,
+                w: 452.0,
+                h: 205.0,
+            },
+            log_tab: LogTab::All,
+            log_expanded: false,
+            pre_expand: None,
+        };
+        layout.clamp(viewport);
+        layout
+    }
+
+    pub fn clamp(&mut self, viewport: (u32, u32)) {
+        self.status
+            .clamp_inside(viewport, HUD_STATUS_MIN.0, HUD_STATUS_MIN.1);
+        self.log
+            .clamp_inside(viewport, HUD_LOG_MIN.0, HUD_LOG_MIN.1);
+    }
+
+    pub fn reset(&mut self, viewport: (u32, u32)) {
+        *self = Self::default_for(viewport);
+    }
+
+    /// Expand chevron: grow the log upward (bottom edge
+    /// pinned) to show more history; collapse restores
+    /// the exact pre-expand rect.
+    pub fn toggle_expand(&mut self, viewport: (u32, u32)) {
+        if self.log_expanded {
+            if let Some(prev) = self.pre_expand.take() {
+                self.log = prev;
+            }
+            self.log_expanded = false;
+        } else {
+            self.pre_expand = Some(self.log);
+            let bottom = self.log.y + self.log.h;
+            let target_h = (self.log.h * 1.9).max(380.0);
+            self.log.h = target_h.min(viewport.1 as f32 - 20.0).max(self.log.h);
+            self.log.y = bottom - self.log.h;
+            self.log_expanded = true;
+        }
+        self.clamp(viewport);
+    }
+
+    /// Apply a drag: `from` is the grab point, `to` the
+    /// current cursor. Callers keep the layout as it was
+    /// at grab time and re-apply from that base on each
+    /// move, so deltas never accumulate.
+    pub fn drag_to(
+        &mut self,
+        press: HudPress,
+        from: (f32, f32),
+        to: (f32, f32),
+        viewport: (u32, u32),
+    ) {
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        match press {
+            HudPress::Drag(HudHit::StatusMove) => {
+                self.status.x += dx;
+                self.status.y += dy;
+            }
+            HudPress::Drag(HudHit::StatusResize) => {
+                self.status.w += dx;
+                self.status.h += dy;
+            }
+            HudPress::Drag(HudHit::LogMove) => {
+                self.log.x += dx;
+                self.log.y += dy;
+                // A moved log's pre-expand rect moves too,
+                // so collapse lands where the user put it.
+                if let Some(prev) = &mut self.pre_expand {
+                    prev.x += dx;
+                    prev.y += dy;
+                }
+            }
+            HudPress::Drag(HudHit::LogResize) => {
+                self.log.w += dx;
+                self.log.h += dy;
+                self.log_expanded = false;
+                self.pre_expand = None;
+            }
+            _ => {}
+        }
+        self.clamp(viewport);
+    }
+}
+
+/// Resolve a left press at `cursor` against the HUD
+/// layout. Log first (it carries the controls), then
+/// status. Header zones match hud.css geometry: tabs
+/// left, Reset + expand chevron right, drag elsewhere
+/// in the header; resize grip bottom-right of each
+/// window; status drags by its whole body (it has no
+/// controls).
+pub fn hud_press(layout: &HudLayout, cursor: (f32, f32), _viewport: (u32, u32)) -> HudPress {
+    let (px, py) = cursor;
+    let log = &layout.log;
+    if log.contains(px, py) {
+        let lx = px - log.x;
+        let ly = py - log.y;
+        if lx >= log.w - HUD_RESIZE_GRIP && ly >= log.h - HUD_RESIZE_GRIP {
+            return HudPress::Drag(HudHit::LogResize);
+        }
+        if ly < HUD_LOG_HEADER_H {
+            if lx < 48.0 {
+                return HudPress::Tab(LogTab::All);
+            }
+            if lx < 118.0 {
+                return HudPress::Tab(LogTab::Combat);
+            }
+            if lx < 196.0 {
+                // DIALOGUE: disabled, no CDDA source yet.
+                return HudPress::Inside;
+            }
+            if lx >= log.w - 30.0 {
+                return HudPress::Expand;
+            }
+            if lx >= log.w - 76.0 {
+                return HudPress::Reset;
+            }
+            return HudPress::Drag(HudHit::LogMove);
+        }
+        return HudPress::Inside;
+    }
+    let status = &layout.status;
+    if status.contains(px, py) {
+        let sx = px - status.x;
+        let sy = py - status.y;
+        if sx >= status.w - HUD_RESIZE_GRIP && sy >= status.h - HUD_RESIZE_GRIP {
+            return HudPress::Drag(HudHit::StatusResize);
+        }
+        return HudPress::Drag(HudHit::StatusMove);
+    }
+    HudPress::Outside
+}
+
+/// Segment kind -> CSS class (mockup 03 colours).
+fn seg_class(kind: proto::MsgSegKind) -> &'static str {
+    use proto::MsgSegKind as K;
+    match kind {
+        K::Plain => "seg-plain",
+        K::Player => "seg-player",
+        K::Enemy => "seg-enemy",
+        K::DamageDealt => "seg-damage-dealt",
+        K::DamageTaken => "seg-damage-taken",
+        K::Kill => "seg-kill",
+        K::Item => "seg-item",
+        K::Ambient => "seg-ambient",
+        _ => "seg-plain",
+    }
+}
+
+fn hud_entry_html(entry: &proto::HudLogEntryT) -> String {
+    let segments: String = entry
+        .segments
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .map(|s| {
+            format!(
+                r#"<span class="{}">{}</span>"#,
+                seg_class(s.kind),
+                escape_html(pstr(&s.text))
+            )
+        })
+        .collect();
+    let body = if segments.is_empty() {
+        escape_html(pstr(&entry.text))
+    } else {
+        segments
+    };
+    let count = if entry.count > 1 {
+        format!(r#" <span class="seg-count">(x{})</span>"#, entry.count)
+    } else {
+        String::new()
+    };
+    let cat = format!("{:?}", entry.category).to_lowercase();
+    format!(r#"<div class="hud-log-entry cat-{cat}">{body}{count}</div>"#)
+}
+
 /// The Modern gameplay HUD document from its `HudView`
-/// payload alone (slice 8; Joey's rule: in Modern the sim
-/// publishes DATA, never pixels — the engine draws
-/// everything via Blitz and nothing sim-drawn composites
-/// under Modern): a right sidebar panel (body-part HP
-/// grid with bars, the sidebar label/value lines, the
-/// minimap as a monospace glyph block) and a message-log
-/// panel bottom-left (recent messages, newest last), over
-/// a transparent background so the world shows elsewhere.
-/// The log placement (bottom-left, clear of the sidebar)
-/// is an assistant call, marked for Joey.
+/// payload alone, at the mockup-03 default layout for a
+/// 1280x720 viewport. Live code uses
+/// `hud_html_with_layout` with the session layout.
 pub fn hud_html(view: &HudViewT) -> String {
-    // Body-part HP grid in body-part index order
-    // (head, torso, l-arm, r-arm, l-leg, r-leg as the sim
-    // publishes them): name, bar, plain HP value.
+    hud_html_with_layout(view, &HudLayout::default_for((1280, 720)))
+}
+
+/// The Modern gameplay HUD document (HUD redesign,
+/// mockup 03, Joey-approved): essentials status panel
+/// (body-part HP bars, wielding, stam, move, weight,
+/// place, time — the dropped Classic fields live on
+/// Character/Look) and the BG3 combat log (ALL/COMBAT/
+/// DIALOGUE tabs, expand chevron, scrollbar, inline
+/// segment highlighting from sim-published segments).
+/// Window geometry comes from the engine-side layout
+/// state (movable/resizable); content from the payload
+/// alone. Nothing sim-drawn composites under Modern.
+pub fn hud_html_with_layout(view: &HudViewT, layout: &HudLayout) -> String {
+    // Body-part HP rows in body-part index order.
     let parts: Vec<String> = view
         .body_parts
         .as_deref()
@@ -875,57 +1151,127 @@ pub fn hud_html(view: &HudViewT) -> String {
             )
         })
         .collect();
-    // Sidebar lines in Classic sidebar order; the minimap
-    // glyph rows (label "minimap") form the monospace
-    // block under them.
-    let mut sidebar_rows = String::new();
-    let mut minimap_rows: Vec<String> = Vec::new();
-    for line in view.sidebar.as_deref().unwrap_or(&[]) {
-        if pstr(&line.label) == "minimap" {
-            minimap_rows.push(escape_html(pstr(&line.value)));
-        } else {
-            sidebar_rows.push_str(&format!(
-                r#"<div class="hud-line"><span class="hud-label">{}</span><span class="hud-value">{}</span></div>"#,
-                escape_html(pstr(&line.label)),
-                escape_html(pstr(&line.value))
+    // Essentials only (mockup 03): the payload still
+    // publishes every Classic sidebar fact (gated vs
+    // Classic); the engine selects what the status
+    // window shows. Date+Time combine into one Time row.
+    let sidebar = view.sidebar.as_deref().unwrap_or(&[]);
+    let fact = |label: &str| {
+        sidebar
+            .iter()
+            .find(|l| pstr(&l.label) == label)
+            .map(|l| pstr(&l.value).to_string())
+    };
+    let mut stats = String::new();
+    if let Some(wielding) = fact("Wielding") {
+        stats.push_str(&format!(
+            r#"<div class="hud-wielding"><span class="hud-label">Wielding</span><span class="hud-wielding-name">{}</span></div>"#,
+            escape_html(&wielding)
+        ));
+    }
+    for label in ["Stam", "Move", "Weight", "Place"] {
+        if let Some(value) = fact(label) {
+            stats.push_str(&format!(
+                r#"<div class="hud-line"><span class="hud-label">{label}</span><span class="hud-value">{}</span></div>"#,
+                escape_html(&value)
             ));
         }
     }
-    let minimap = if minimap_rows.is_empty() {
-        String::new()
-    } else {
-        format!(
-            r#"<div id="hud-minimap">{}</div>"#,
-            minimap_rows.join("\n")
-        )
+    let time = match (fact("Date"), fact("Time")) {
+        (Some(d), Some(t)) => Some(format!("{d} {t}")),
+        (None, Some(t)) => Some(t),
+        (Some(d), None) => Some(d),
+        (None, None) => None,
     };
-    let log_rows: Vec<String> = view
-        .log
-        .as_deref()
-        .unwrap_or(&[])
-        .iter()
-        .map(|msg| format!(r#"<div class="hud-log-line">{}</div>"#, escape_html(msg)))
-        .collect();
+    if let Some(time) = time {
+        stats.push_str(&format!(
+            r#"<div class="hud-line"><span class="hud-label">Time</span><span class="hud-value">{}</span></div>"#,
+            escape_html(&time)
+        ));
+    }
+    // Combat log entries, filtered by the active tab.
+    // Structured entries when published; plain strings
+    // from an older payload render uncoloured.
+    let entries: Vec<String> = match &view.log_entries {
+        Some(entries) => entries
+            .iter()
+            .filter(|e| layout.log_tab != LogTab::Combat || e.combat)
+            .map(hud_entry_html)
+            .collect(),
+        None => view
+            .log
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .map(|msg| format!(r#"<div class="hud-log-entry">{}</div>"#, escape_html(msg)))
+            .collect(),
+    };
+    // Decorative scrollbar thumb: fraction of history
+    // visible at the current window height (entries
+    // anchor to the bottom, newest last).
+    let capacity = ((layout.log.h - HUD_LOG_HEADER_H) / 18.0).max(1.0);
+    let total = entries.len().max(1) as f32;
+    let thumb_pct = (capacity / total).clamp(0.08, 1.0) * 100.0;
+    let tab_class = |tab: LogTab| {
+        if layout.log_tab == tab {
+            "hud-tab active"
+        } else {
+            "hud-tab"
+        }
+    };
+    let chevron = if layout.log_expanded { "v" } else { "^" };
+    let s = &layout.status;
+    let l = &layout.log;
     format!(
         r#"<!DOCTYPE html>
 <html><head><style>{HUD_CSS}</style></head>
 <body><main id="hud">
-  <aside id="hud-sidebar" class="panel">
-    <section id="hud-body">{}</section>
-    <section id="hud-stats">{sidebar_rows}</section>
-    {minimap}
+  <aside id="hud-sidebar" class="panel hud-window" style="left:{sx}px;top:{sy}px;width:{sw}px;height:{sh}px">
+    <section id="hud-body">{parts}</section>
+    <section id="hud-stats">{stats}</section>
+    <div class="hud-resize-grip"></div>
   </aside>
-  <section id="hud-log" class="panel">{}</section>
+  <section id="hud-log" class="panel hud-window" style="left:{lx}px;top:{ly}px;width:{lw}px;height:{lh}px">
+    <header id="hud-log-header">
+      <span class="{all_class}">ALL</span><span class="{combat_class}">COMBAT</span><span class="hud-tab disabled">DIALOGUE</span>
+      <span class="hud-log-reset">Reset</span><span class="hud-log-expand">{chevron}</span>
+    </header>
+    <div id="hud-log-entries">{entries}</div>
+    <div class="hud-log-scrollbar"><div class="hud-log-thumb" style="height:{thumb_pct:.0}%;top:{thumb_top:.0}%"></div></div>
+    <div class="hud-resize-grip"></div>
+  </section>
 </main></body></html>"#,
-        parts.join("\n"),
-        log_rows.join("\n"),
+        sx = s.x as i32,
+        sy = s.y as i32,
+        sw = s.w as i32,
+        sh = s.h as i32,
+        lx = l.x as i32,
+        ly = l.y as i32,
+        lw = l.w as i32,
+        lh = l.h as i32,
+        parts = parts.join("\n"),
+        entries = entries.join("\n"),
+        all_class = tab_class(LogTab::All),
+        combat_class = tab_class(LogTab::Combat),
+        thumb_top = 100.0 - thumb_pct,
     )
 }
 
-/// Build the HUD document from its `HudView` payload,
-/// laid out for a `width` x `height` viewport. The live
-/// loop's builder: no sim in scope.
+/// Build the HUD document from its `HudView` payload at
+/// the default layout, laid out for a `width` x
+/// `height` viewport.
 pub fn build_hud_document(view: &HudViewT, width: u32, height: u32) -> HtmlDocument {
+    build_hud_document_with_layout(view, &HudLayout::default_for((width, height)), width, height)
+}
+
+/// Build the HUD document at a session layout (moved /
+/// resized windows, active tab, expanded log).
+pub fn build_hud_document_with_layout(
+    view: &HudViewT,
+    layout: &HudLayout,
+    width: u32,
+    height: u32,
+) -> HtmlDocument {
     let config = DocumentConfig {
         viewport: Some(Viewport {
             window_size: (width, height),
@@ -935,7 +1281,7 @@ pub fn build_hud_document(view: &HudViewT, width: u32, height: u32) -> HtmlDocum
         }),
         ..Default::default()
     };
-    let mut doc = HtmlDocument::from_html(&hud_html(view), config);
+    let mut doc = HtmlDocument::from_html(&hud_html_with_layout(view, layout), config);
     doc.resolve_and_settle(0.0, None);
     doc
 }
@@ -1687,6 +2033,43 @@ pub fn open_hud_world(
     Ok((world, reg))
 }
 
+/// HUD redesign staging (mockup 03): Modern gameplay
+/// with a real combat log — wear (item entries), wield
+/// the Glock, step beside the parity_lab zombie, bump
+/// it (damage dealt; it hits back on the turn flush:
+/// damage taken), then fire into it (fire + hit lines).
+/// Every log entry is sim state from real inputs; the
+/// teleport beside the zombie is staging placement, the
+/// same kind open_look_world's walk performs by keys.
+pub fn open_hud_combat_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_hud_world(defs_path, scene_path)?;
+    // Wield the Glock (selector: Nothing row, then Glock).
+    world.apply_input(&reg, &key_input('w'));
+    world.apply_input(&reg, &key_input('j'));
+    world.apply_input(&reg, &enter_input());
+    // Beside the zombie (it wanders on world turns, so
+    // read its live position), bump east into it.
+    let zombie = world
+        .entities
+        .iter()
+        .find(|e| Some(e.id) != world.player_id)
+        .and_then(|e| e.pos.as_ref().map(|p| [p.x, p.y, p.z]))
+        .ok_or("staging zombie missing")?;
+    world.set_player_pos([zombie[0] - 1, zombie[1], zombie[2]]);
+    world.apply_input(&reg, &key_input('l'));
+    // Fire east into it: targeting, cursor east, confirm.
+    world.apply_input(&reg, &key_input('f'));
+    world.apply_input(&reg, &key_input('l'));
+    world.apply_input(&reg, &enter_input());
+    if world.ui_state() != sim::ui::UiState::Gameplay {
+        return Err("staging did not return to gameplay".to_string());
+    }
+    Ok((world, reg))
+}
+
 /// Resolve the workspace root by walking up from the current exe
 /// (then the working directory): the directory holding the
 /// workspace `Cargo.toml` this repo belongs to. The headless
@@ -1751,12 +2134,38 @@ pub fn render_menu_frame(
             build_menu_document(&payload, size.0, size.1)
         }
         "hud" => {
-            // Slice 8: Modern gameplay HUD from the
-            // HudView payload alone, over the world.
-            let (world, reg) = open_hud_world(&defs, &scene)?;
+            // HUD redesign (mockup 03): Modern gameplay
+            // HUD from the HudView payload alone, combat
+            // log staged, default layout, over the world.
+            let (world, reg) = open_hud_combat_world(&defs, &scene)?;
             let view = world.ui_view(&reg);
             let payload = world.ui.hud_view(&view);
             build_hud_document(&payload, size.0, size.1)
+        }
+        "hud-moved" => {
+            // Movable/resizable proof: the same HUD with
+            // both windows dragged/resized from default
+            // through the real layout drag path.
+            let (world, reg) = open_hud_combat_world(&defs, &scene)?;
+            let view = world.ui_view(&reg);
+            let payload = world.ui.hud_view(&view);
+            let mut layout = HudLayout::default_for(size);
+            let base = layout.clone();
+            let grab = (base.log.x + 200.0, base.log.y + 8.0);
+            let press = hud_press(&base, grab, size);
+            layout.drag_to(press, grab, (grab.0 + 260.0, grab.1 - 190.0), size);
+            let base = layout.clone();
+            let corner = (
+                base.log.x + base.log.w - 4.0,
+                base.log.y + base.log.h - 4.0,
+            );
+            let press = hud_press(&base, corner, size);
+            layout.drag_to(press, corner, (corner.0 + 130.0, corner.1 + 70.0), size);
+            let base = layout.clone();
+            let grab = (base.status.x + 40.0, base.status.y + 40.0);
+            let press = hud_press(&base, grab, size);
+            layout.drag_to(press, grab, (grab.0 - 330.0, grab.1 + 210.0), size);
+            build_hud_document_with_layout(&payload, &layout, size.0, size.1)
         }
         // Collapsible-sections proof staging: the same
         // world with SPARE PARTS collapsed (cursor was on

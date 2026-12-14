@@ -62,8 +62,8 @@ use std::path::PathBuf;
 
 use proto::{
     DeltaT, DisplayedFieldT, EffectEventT, EffectsT, EntityT, EnvironmentUpdateT, Facing,
-    FieldOnTileT, LightUpdateT, LitLevel, MessageT, PickResultT, SnapshotT, SubmapBlockT,
-    TileChangeT, UiFrameT, Vec3iT, VehiclePartStateT, VehicleT,
+    FieldOnTileT, LightUpdateT, LitLevel, MessageT, MsgCategory, MsgSegKind, PickResultT,
+    SnapshotT, SubmapBlockT, TileChangeT, UiFrameT, Vec3iT, VehiclePartStateT, VehicleT,
 };
 use ui_share::store::UiShmStore;
 
@@ -72,7 +72,7 @@ use crate::environment::{self, WeatherState};
 use crate::rules::PendingAction;
 use crate::scenes::{LightSpec, Scene, WeatherStep, SUBMAP};
 use crate::ui::{
-    CellGrid, LookLine, MsgClass, Ui, UiDescTabs, UiMessage, UiState, UiView,
+    CellGrid, LogSegment, LookLine, MsgClass, Ui, UiDescTabs, UiMessage, UiState, UiView,
     DEFAULT_UI_SIZE,
 };
 use crate::visibility::{self, BlockVis};
@@ -404,6 +404,14 @@ pub struct LogMessage {
     pub class: MsgClass,
     pub text: String,
     pub count: u32,
+    /// HUD redesign (mockup 03): the structured form —
+    /// category, COMBAT-tab membership, and coloured
+    /// segments concatenating to `text`. Plain `log()`
+    /// lines are System/Plain; combat and item call
+    /// sites log structured entries via `log_entry`.
+    pub category: MsgCategory,
+    pub combat: bool,
+    pub segments: Vec<LogSegment>,
 }
 
 impl LogMessage {
@@ -2044,6 +2052,28 @@ impl World {
     /// timestamp instead of appending a new record).
     pub fn log_class(&mut self, text: impl Into<String>, class: MsgClass) {
         let text = text.into();
+        self.log_entry(
+            class,
+            MsgCategory::System,
+            false,
+            vec![LogSegment::plain(text)],
+        );
+    }
+
+    /// Append a structured message (HUD redesign, mockup
+    /// 03): category + combat flag + coloured segments.
+    /// The plain text Classic shows is the segments
+    /// concatenated — one source, two renderers.
+    /// Coalescing matches `log_class` (same text+class
+    /// within 3 turns bumps the count).
+    pub fn log_entry(
+        &mut self,
+        class: MsgClass,
+        category: MsgCategory,
+        combat: bool,
+        segments: Vec<LogSegment>,
+    ) {
+        let text: String = segments.iter().map(|s| s.text.as_str()).collect();
         let turn = self.game_turn;
         if let Some(last) = self.messages.last_mut() {
             if last.text == text && last.class == class && turn - last.turn <= 3 {
@@ -2057,7 +2087,106 @@ impl World {
             class,
             text,
             count: 1,
+            category,
+            combat,
+            segments,
         });
+    }
+
+    /// "You {verb} the {item}." as a structured entry:
+    /// player span cyan, item span gold (mockup 03).
+    /// `category` is Item for handling, PlayerAction for
+    /// use/craft/fire/throw; `combat` marks fire/throw
+    /// for the COMBAT tab.
+    pub fn log_you_item(
+        &mut self,
+        verb: &str,
+        item: &str,
+        category: MsgCategory,
+        combat: bool,
+    ) {
+        self.log_entry(
+            MsgClass::Neutral,
+            category,
+            combat,
+            vec![
+                LogSegment::new("You", MsgSegKind::Player),
+                LogSegment::plain(format!(" {verb} the ")),
+                LogSegment::new(item.to_string(), MsgSegKind::Item),
+                LogSegment::plain("."),
+            ],
+        );
+    }
+
+    /// Display name of a creature entity (its monster
+    /// def's name), for combat log lines.
+    pub fn entity_display_name(&self, reg: &DefRegistry, id: u64) -> String {
+        self.entities
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| reg.def_by_id(Kind::Monster, e.type_def))
+            .map(|d| def_display_name(Some(d), d.id))
+            .unwrap_or_else(|| "creature".to_string())
+    }
+
+    /// Combat log: the player dealt `damage` to a
+    /// creature (bump/throw/fire hit), plus the kill
+    /// line when it died. CDDA logs these lines; the
+    /// sim previously dealt the damage silently.
+    /// `name` is captured by the caller BEFORE the
+    /// damage lands: a kill removes the entity, so the
+    /// name is unrecoverable afterwards.
+    pub fn log_player_hit(&mut self, name: &str, damage: i32, killed: bool) {
+        let name = name.to_string();
+        self.log_entry(
+            MsgClass::Good,
+            MsgCategory::DamageDealt,
+            true,
+            vec![
+                LogSegment::new("You", MsgSegKind::Player),
+                LogSegment::plain(" hit the "),
+                LogSegment::new(name.clone(), MsgSegKind::Enemy),
+                LogSegment::plain(" for "),
+                LogSegment::new(damage.to_string(), MsgSegKind::DamageDealt),
+                LogSegment::plain(" damage."),
+            ],
+        );
+        if killed {
+            self.log_entry(
+                MsgClass::Good,
+                MsgCategory::Kill,
+                true,
+                vec![
+                    LogSegment::new("You", MsgSegKind::Player),
+                    LogSegment::plain(" kill the "),
+                    LogSegment::new(name, MsgSegKind::Enemy),
+                    LogSegment::new("!", MsgSegKind::Kill),
+                ],
+            );
+        }
+    }
+
+    /// Combat log: a creature hit the player.
+    pub fn log_creature_hit(&mut self, reg: &DefRegistry, attacker: u64, damage: i32) {
+        let name = self.entity_display_name(reg, attacker);
+        let mut chars = name.chars();
+        let name = match chars.next() {
+            Some(f) => f.to_uppercase().collect::<String>() + chars.as_str(),
+            None => name,
+        };
+        self.log_entry(
+            MsgClass::Bad,
+            MsgCategory::DamageTaken,
+            true,
+            vec![
+                LogSegment::new(name, MsgSegKind::Enemy),
+                LogSegment::plain(" hits "),
+                LogSegment::new("you", MsgSegKind::Player),
+                LogSegment::plain(" for "),
+                LogSegment::new(damage.to_string(), MsgSegKind::DamageTaken),
+                LogSegment::plain(" damage."),
+            ],
+        );
     }
 
     /// CDDA's time-of-day stamp for a calendar turn
@@ -2379,6 +2508,9 @@ impl World {
                     class: m.class,
                     text: m.text.clone(),
                     count: m.count,
+                    category: m.category,
+                    combat: m.combat,
+                    segments: m.segments.clone(),
                 })
                 .collect(),
             motd: reg.motd().map(str::to_string),
