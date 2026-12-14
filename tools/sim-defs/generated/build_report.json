@@ -302,5 +302,21 @@
   "recipes_raw": 5632,
   "tips": 138,
   "title_lines": 18
+ },
+ "vehicle_editing_slice0": {
+  "vpart_location_empty": 2,
+  "vparts_with_block": 699,
+  "vparts_with_breaks_into": 679,
+  "vparts_with_categories": 699,
+  "vparts_with_durability": 699,
+  "vparts_with_fuel_options": 14,
+  "vparts_with_fuel_type": 64,
+  "vparts_with_install": 630,
+  "vparts_with_item": 699,
+  "vparts_with_location": 621,
+  "vparts_with_removal": 660,
+  "vparts_with_repair": 363,
+  "vparts_with_requirements": 670,
+  "vparts_with_size_ml": 101
  }
 }

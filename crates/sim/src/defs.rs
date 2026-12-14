@@ -150,6 +150,124 @@ pub struct Def {
     /// item defs whose JSON carries any of it. Sim-internal.
     #[serde(default)]
     pub item: Option<ItemInfo>,
+    /// The vehicle-editing slice-0 block (plan 2026-12-14
+    /// §2.5), present on every VehiclePart def. Sim-internal —
+    /// TileDef has no such fields on the wire. `None` for
+    /// other kinds and in a pre-slice-0 defs.json.
+    #[serde(default)]
+    pub vpart: Option<VPartInfo>,
+}
+
+/// One install/removal/repair requirement of a vehicle part
+/// (vehicle-editing slice 0), in exactly the recipe
+/// requirement shape: the importer folds the JSON `using`
+/// bundles through the same expansion recipes use, so one
+/// requirement evaluator serves crafting and vehicle editing.
+/// `components`/`tools` are alternative groups (a list of
+/// groups, each a list of (item id, count) alternatives; a
+/// negative tool count is the game's "tool with charges"
+/// convention, carried verbatim from the expansion).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct VPartRequirement {
+    /// (skill id, level) pairs, e.g. ("mechanics", 3).
+    #[serde(default)]
+    pub skills: Vec<(String, i32)>,
+    /// The verb's duration in seconds (JSON `"60 m"` -> 3600).
+    #[serde(default)]
+    pub time_seconds: Option<i64>,
+    #[serde(default)]
+    pub components: Vec<Vec<(String, i64)>>,
+    #[serde(default)]
+    pub tools: Vec<Vec<(String, i64)>>,
+    /// (quality id, level) pairs, e.g. ("WRENCH", 2).
+    #[serde(default)]
+    pub qualities: Vec<(String, i32)>,
+}
+
+/// A vehicle part's install/removal/repair requirements.
+/// Each verb is present only when the JSON defines it
+/// (turret_generic, hence every synthesized turret, has
+/// install/removal but no repair).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct VPartRequirements {
+    #[serde(default)]
+    pub install: Option<VPartRequirement>,
+    #[serde(default)]
+    pub removal: Option<VPartRequirement>,
+    #[serde(default)]
+    pub repair: Option<VPartRequirement>,
+}
+
+/// One `breaks_into` yield of a destroyed/removed-broken
+/// part: an item (or an item-group id in `group` — the
+/// bare-string JSON form) with count/charges ranges split
+/// into min/max (the armor encumbrance precedent), an
+/// optional probability percent, container item, and damage
+/// range. Only the fields the JSON carries are present.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct BreaksInto {
+    #[serde(default)]
+    pub item: Option<String>,
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub count_min: Option<i64>,
+    #[serde(default)]
+    pub count_max: Option<i64>,
+    #[serde(default)]
+    pub charges_min: Option<i64>,
+    #[serde(default)]
+    pub charges_max: Option<i64>,
+    #[serde(default)]
+    pub prob: Option<i32>,
+    #[serde(default)]
+    pub container_item: Option<String>,
+    #[serde(default)]
+    pub damage_min: Option<i64>,
+    #[serde(default)]
+    pub damage_max: Option<i64>,
+}
+
+/// The vehicle-editing slice-0 summary (plan 2026-12-14
+/// §2.5): the editing data extracted importer-side from the
+/// resolved vehicle_part JSON. Every field is optional — a
+/// part carries only what its JSON defines — except
+/// `abstract_`, which is always false on an emitted def
+/// (abstract entries are copy-from parents, never emitted;
+/// the flag is explicit so slice 1 need not guess).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct VPartInfo {
+    #[serde(default, rename = "abstract")]
+    pub abstract_: bool,
+    /// The inventory item that installs as this part.
+    #[serde(default)]
+    pub item: Option<String>,
+    /// Full part HP (the denominator slice 1's real-HP model
+    /// derives the wire `hp_frac` from).
+    #[serde(default)]
+    pub durability: Option<i32>,
+    /// Mount slot: "under", "center", "on_roof", "structure",
+    /// "engine_block", ... Absent on parts with no slot.
+    #[serde(default)]
+    pub location: Option<String>,
+    /// Install-menu categories ("movement", "hull", ...).
+    #[serde(default)]
+    pub categories: Vec<String>,
+    /// Fuel the part burns/stores ("gasoline", "battery",
+    /// ...), when it has one.
+    #[serde(default)]
+    pub fuel_type: Option<String>,
+    /// Accepted fuel item ids, when the JSON lists them
+    /// (multi-fuel engines).
+    #[serde(default)]
+    pub fuel_options: Vec<String>,
+    /// Cargo capacity in millilitres (JSON `size`).
+    #[serde(default)]
+    pub size_ml: Option<i64>,
+    #[serde(default)]
+    pub breaks_into: Vec<BreaksInto>,
+    #[serde(default)]
+    pub requirements: Option<VPartRequirements>,
 }
 
 /// One armor portion of an item (P1): body parts covered,
@@ -598,6 +716,12 @@ impl DefRegistry {
 
     pub fn len(&self) -> usize {
         self.defs.len()
+    }
+
+    /// Every def, in file order (kind by kind, sorted
+    /// string_id within a kind).
+    pub fn defs(&self) -> &[Def] {
+        &self.defs
     }
 
     pub fn is_empty(&self) -> bool {

@@ -98,6 +98,25 @@ also hides turrets whose gun is migrated-from or
 blacklisted; the importer does not load the migration/
 blacklist data, so those turrets stay visible — the flag
 only hides an install-menu entry and no sim rule reads it.
+
+Vehicle-editing slice 0 (2026-12-14, plan
+vehicle-editing-menu-plan-2026-12-14.md §2.5): every
+VehiclePart def also carries a sim-internal `vpart` block —
+install `item`, `durability`, `location` slot, `categories`,
+`fuel_type`/`fuel_options`, cargo `size_ml`, `breaks_into`
+yields, `abstract` (always false: abstract entries are
+copy-from parents, never emitted), and install/removal/
+repair `requirements` in the recipe requirement shape
+(skills, time_seconds, components/tools alternative groups,
+qualities), with `using` bundles folded through the same
+build_requirements expansion recipes use. Read from the
+RESOLVED entry, so copy-from inheritance — and turret
+synthesis, whose entries are turret_generic copies — applies
+exactly as for the older fields. The game computes turret
+install/removal skills and times at load (veh_type.cpp);
+those computed values are still not emitted (the generic's
+requirements ride instead) — a declared gap for the slice
+that first reads turret requirements.
 """
 
 import argparse
@@ -1276,6 +1295,182 @@ def build_qualities(by_type):
     return out
 
 
+# --------------------------------------------------------------------------
+# Vehicle-editing slice 0 (plan 2026-12-14 §2.5): the vpart block
+# --------------------------------------------------------------------------
+
+def _range_pair(value):
+    """A breaks_into count/charges/damage value -> (min, max):
+    a bare int is a fixed amount, a [min, max] list a range.
+    Anything else -> (None, None)."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value, value
+    if isinstance(value, list) and value and all(
+            isinstance(x, int) and not isinstance(x, bool)
+            for x in value):
+        return value[0], value[-1]
+    return None, None
+
+
+def _breaks_into(value, stats):
+    """`breaks_into` -> a list of yield entries. The list form
+    carries {item, count|charges [min, max] or int, prob,
+    container-item, damage}; a {group} entry names an item
+    group; the bare-string form is a group id too (the
+    ig_vp_* salvage groups). Ranges are split into _min/_max
+    fields (the armor encumbrance precedent); only present
+    fields are emitted. Unrecognised entries are counted in
+    stats, never guessed at."""
+    if isinstance(value, str) and value:
+        return [{"group": value}]
+    out = []
+    if isinstance(value, list):
+        for entry in value:
+            if not isinstance(entry, dict):
+                stats["vpart_breaks_into_unparsed"] += 1
+                continue
+            row = {}
+            for field, key in (("item", "item"), ("group", "group"),
+                               ("container-item", "container_item")):
+                val = entry.get(field)
+                if isinstance(val, str) and val:
+                    row[key] = val
+            for field in ("count", "charges", "damage"):
+                lo, hi = _range_pair(entry.get(field))
+                if lo is not None:
+                    row[f"{field}_min"] = lo
+                    row[f"{field}_max"] = hi
+            prob = _int_or_none(entry.get("prob"))
+            if prob is not None:
+                row["prob"] = prob
+            if row:
+                out.append(row)
+            else:
+                stats["vpart_breaks_into_unparsed"] += 1
+    return out
+
+
+def _using_pairs(value):
+    """A requirement verb's `using`: [[requirement id,
+    multiplier], ...] in most of the corpus, a bare string id
+    in 13 places. -> [[id, multiplier], ...]."""
+    if isinstance(value, str) and value:
+        return [[value, 1]]
+    pairs = _pairs(value)
+    if pairs:
+        return pairs
+    return [[v, 1] for v in as_str_list(value)]
+
+
+def _vpart_requirement(verb_entry, expanded_reqs, raw_reqs, stats):
+    """One install/removal/repair requirement -> the recipe
+    requirement shape (build_recipes): skills pairs,
+    time_seconds, and components/tools alternative groups +
+    quality pairs with literal LIST refs spliced and `using`
+    requirement bundles folded in (counts scaled by the
+    multiplier, quality levels not scaled, a duplicated
+    quality keeps the higher level) — the same merge the game
+    does, so the crafting requirement evaluator consumes both
+    without a second format. Only present fields are emitted."""
+    if not isinstance(verb_entry, dict):
+        return None
+    out = {}
+    skills = _pairs(verb_entry.get("skills"))
+    if skills:
+        out["skills"] = skills
+    time_s = parse_duration_s(verb_entry.get("time"), stats)
+    if time_s is not None:
+        out["time_seconds"] = time_s
+
+    def plain(groups, field):
+        if any(alt[2] for g in groups for alt in g):
+            return _expand_list_refs(groups, raw_reqs, field, stats)
+        return [[[a[0], a[1]] for a in g] for g in groups]
+
+    components = plain(_nested_pairs_marked(verb_entry.get("components")),
+                       "components")
+    tools = plain(_nested_pairs_marked(verb_entry.get("tools")), "tools")
+    qualities = _quality_pairs(verb_entry.get("qualities"))
+    for req_id, mult in _using_pairs(verb_entry.get("using")):
+        req = expanded_reqs.get(req_id)
+        if req is None:
+            stats["vpart_using_unresolved"] += 1
+            continue
+        for group in req["components"]:
+            components.append([[i, c * mult] for i, c in group])
+        for group in req["tools"]:
+            tools.append([[i, c * mult] for i, c in group])
+        for qid, lvl in req["qualities"]:
+            for have_q in qualities:
+                if have_q[0] == qid:
+                    have_q[1] = max(have_q[1], lvl)
+                    break
+            else:
+                qualities.append([qid, lvl])
+    if components:
+        out["components"] = components
+    if tools:
+        out["tools"] = tools
+    if qualities:
+        out["qualities"] = qualities
+    return out
+
+
+def extract_vpart_info(entry, expanded_reqs, raw_reqs, stats):
+    """The vehicle-editing slice-0 block from a RESOLVED
+    vehicle_part entry (copy-from already applied, exactly as
+    for name/flags; synthesized turrets are deep copies of
+    turret_generic with the gun as `item`, so they inherit the
+    generic's block the way the game synthesizes them).
+    Sim-internal, like the P1 item summary — none of it is a
+    wire field. Only present fields are emitted, except
+    `abstract`: abstract entries are copy-from parents and are
+    never emitted as defs, so every emitted part carries
+    abstract=false explicitly."""
+    info = {"abstract": False}
+    item = entry.get("item")
+    if isinstance(item, str) and item:
+        info["item"] = item
+    durability = _int_or_none(entry.get("durability"))
+    if durability is not None:
+        info["durability"] = durability
+    location = entry.get("location")
+    if isinstance(location, str) and location:
+        info["location"] = location
+    elif location is not None:
+        stats["vpart_location_empty"] += 1
+    categories = as_str_list(entry.get("categories"))
+    if categories:
+        info["categories"] = categories
+    fuel_type = entry.get("fuel_type")
+    if isinstance(fuel_type, str) and fuel_type:
+        info["fuel_type"] = fuel_type
+    fuel_options = as_str_list(entry.get("fuel_options"))
+    if fuel_options:
+        info["fuel_options"] = fuel_options
+    # `size` is the part's cargo capacity, a volume ("25 L");
+    # the one bare-int form (app_microwave, 20) parses as
+    # millilitres, the game's units convention for a bare
+    # number — faithful to the data, however odd.
+    size_ml = parse_volume_ml(entry.get("size"), stats)
+    if size_ml is not None:
+        info["size_ml"] = size_ml
+    breaks = _breaks_into(entry.get("breaks_into"), stats)
+    if breaks:
+        info["breaks_into"] = breaks
+    requirements = entry.get("requirements")
+    if isinstance(requirements, dict):
+        verbs = {}
+        for verb in ("install", "removal", "repair"):
+            parsed = _vpart_requirement(requirements.get(verb),
+                                        expanded_reqs, raw_reqs, stats)
+            if parsed is not None:
+                verbs[verb] = parsed
+        if verbs:
+            info["requirements"] = verbs
+    return info
+
+
 def _read_tagged_text(path):
     """A CDDA plain-text data file (MOTD / title / credits):
     comment lines (leading '#') stripped, as the game's
@@ -1527,6 +1722,11 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
     color_per_kind = {}
     color_names_used = Counter()
     p1_stats = Counter()
+    # Vehicle-editing slice 0: vpart-block extraction stats and
+    # the requirement-expansion tables its `using` refs fold
+    # through (built once, lazily, on the VehiclePart kind).
+    vpart_stats = Counter()
+    vpart_reqs = None
     all_defs = []
     resolved_items = {}
     turret_stats = {}
@@ -1684,6 +1884,29 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
                 if info:
                     row["item"] = info
                     p1_stats["items_with_info"] += 1
+            if kind == 6:
+                # Vehicle-editing slice 0 (plan 2026-12-14
+                # §2.5): the editing data the display-only
+                # vpart defs never carried. Turret synthesis
+                # above already mutated `resolved`, so
+                # synthesized turrets extract from their
+                # turret_generic copy like any other part.
+                if vpart_reqs is None:
+                    vpart_reqs = build_requirements(by_type, vpart_stats)
+                info = extract_vpart_info(entry, vpart_reqs[0],
+                                          vpart_reqs[1], vpart_stats)
+                row["vpart"] = info
+                vpart_stats["vparts_with_block"] += 1
+                for field in ("item", "durability", "location",
+                              "categories", "fuel_type", "fuel_options",
+                              "size_ml", "breaks_into", "requirements"):
+                    # `in`, not truthiness: size_ml 0 (eight
+                    # parts carry size "0 ml") is present data.
+                    if field in info:
+                        vpart_stats[f"vparts_with_{field}"] += 1
+                for verb in ("install", "removal", "repair"):
+                    if info.get("requirements", {}).get(verb) is not None:
+                        vpart_stats[f"vparts_with_{verb}"] += 1
             if kind in TER_FURN_KINDS:
                 coverage = _int_or_none(entry.get("coverage"))
                 if coverage is not None:
@@ -1789,6 +2012,12 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
     p1_stats["title_lines"] = len(meta["title"])
     p1_stats["credits_chars"] = len(meta["credits"] or "")
     build_report["parity_p1"] = dict(sorted(p1_stats.items()))
+    # Vehicle-editing slice 0 census: how many of the emitted
+    # VehiclePart defs carry each vpart-block field, plus the
+    # extraction counters (unresolved `using`, unparsed
+    # breaks_into, empty location) — visible, never silent.
+    build_report["vehicle_editing_slice0"] = dict(
+        sorted(vpart_stats.items()))
     table = {
         "protocol_version": 1,
         "source": "CDDA 0.I-1 (release tag 0.I-1, 7b2efa5c)",
@@ -2044,6 +2273,56 @@ def spot_checks(defs):
         "check": "turret_generic NO_INSTALL_HIDDEN after synthesis",
         "actual": generic.get("flags"),
         "pass": "NO_INSTALL_HIDDEN" in (generic.get("flags") or [])})
+    # Vehicle-editing slice 0 spot checks, hand-verified
+    # against the 0.I-1 vehicleparts JSON: wheel (item wheel,
+    # durability 200, location under, install mechanics 0 /
+    # "15 m" / vehicle_fasten expanded to lug_wrench tools),
+    # frame (install mechanics 1 / "60 m"), engine_v8 (item
+    # v8_combustion, durability 400, install mechanics 3), and
+    # a synthesized turret inheriting turret_generic's block.
+    wheel_vp = by_id.get((6, "wheel"), {}).get("vpart", {})
+    wheel_inst = wheel_vp.get("requirements", {}).get("install", {})
+    checks.append({
+        "check": "wheel.vpart == wheel/200/under, install "
+                 "mechanics 0/900s, lug_wrench tool",
+        "actual": {k: wheel_vp.get(k) for k in
+                   ("item", "durability", "location")},
+        "pass": wheel_vp.get("item") == "wheel"
+        and wheel_vp.get("durability") == 200
+        and wheel_vp.get("location") == "under"
+        and wheel_inst.get("skills") == [["mechanics", 0]]
+        and wheel_inst.get("time_seconds") == 900
+        and any(alt[0] == "lug_wrench"
+                for group in wheel_inst.get("tools", [])
+                for alt in group)})
+    frame_inst = by_id.get((6, "frame"), {}).get("vpart", {}) \
+        .get("requirements", {}).get("install", {})
+    checks.append({
+        "check": "frame.vpart install == mechanics 1/3600s",
+        "actual": frame_inst,
+        "pass": frame_inst.get("skills") == [["mechanics", 1]]
+        and frame_inst.get("time_seconds") == 3600})
+    engine_vp = by_id.get((6, "engine_v8"), {}).get("vpart", {})
+    engine_inst = engine_vp.get("requirements", {}).get("install", {})
+    checks.append({
+        "check": "engine_v8.vpart == v8_combustion/400, "
+                 "install mechanics 3",
+        "actual": {k: engine_vp.get(k) for k in
+                   ("item", "durability", "fuel_type")},
+        "pass": engine_vp.get("item") == "v8_combustion"
+        and engine_vp.get("durability") == 400
+        and engine_inst.get("skills") == [["mechanics", 3]]})
+    turret_vp = by_id.get((6, "turret_m249"), {}).get("vpart", {})
+    checks.append({
+        "check": "turret_m249.vpart inherits turret_generic "
+                 "(item m249, durability 400, install 100s)",
+        "actual": {k: turret_vp.get(k) for k in
+                   ("item", "durability", "location")},
+        "pass": turret_vp.get("item") == "m249"
+        and turret_vp.get("durability") == 400
+        and turret_vp.get("location") == "on_roof"
+        and turret_vp.get("requirements", {})
+        .get("install", {}).get("time_seconds") == 100})
     return checks
 
 
