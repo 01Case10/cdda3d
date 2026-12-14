@@ -2969,7 +2969,12 @@ impl World {
 
     /// The pre-UiFrame wire messages for one UI publish, in
     /// order (slice 8): `HudView` when the global menu
-    /// style is Modern (any state — the engine draws the
+    /// style is Modern in Gameplay or an 8a menu state
+    /// (Options/Inventory/Crafting/Character — 8b states
+    /// publish no HUD yet, so their grid mirror still
+    /// draws instead of being suppressed under a HUD
+    /// with no menu document; interim, named) — the
+    /// engine draws the
     /// HUD via Blitz; a `UiFrame` with no preceding
     /// `HudView` means Classic and the grid sidebar
     /// stands), then `MenuView` when the open menu is
@@ -3024,7 +3029,15 @@ impl World {
         // `craft_requirements_message`'s, on this view).
         let view = self.ui_view(reg);
         let mut msgs = Vec::new();
-        if global_modern {
+        let hud_state = matches!(
+            self.ui.state(),
+            UiState::Gameplay
+                | UiState::Options
+                | UiState::Inventory
+                | UiState::Crafting
+                | UiState::Character
+        );
+        if global_modern && hud_state {
             msgs.push(MessageT::HudView(Box::new(self.ui.hud_view(&view))));
         }
         if menu_modern {

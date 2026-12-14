@@ -912,7 +912,21 @@ impl World {
         };
         let changed = match self.ui.state() {
             UiState::Inventory if modern(&self.ui, MenuId::Inventory) => {
-                if let Some(name) = id.strip_prefix("tab-") {
+                if id == "inv-search" || id == "inv-match-count" {
+                    // Search-box click opens filter entry
+                    // (the `/` key path); already editing
+                    // is a no-op — `/` typed then would
+                    // enter the filter text.
+                    if self.ui.sel_editing() {
+                        false
+                    } else {
+                        let mut input = InputT::default();
+                        input.kind = InputKind::Key;
+                        input.key_code = '/' as i32;
+                        input.pressed = true;
+                        return self.apply_input(reg, &input);
+                    }
+                } else if let Some(name) = id.strip_prefix("tab-") {
                     match INVENTORY_TABS
                         .iter()
                         .position(|t| t.to_ascii_lowercase() == name)
@@ -958,6 +972,18 @@ impl World {
                         self.ui.close_craft_requirements()
                     } else {
                         false
+                    }
+                } else if id == "craft-search"
+                    || id == "craft-match-count"
+                {
+                    if self.ui.craft_editing() {
+                        false
+                    } else {
+                        let mut input = InputT::default();
+                        input.kind = InputKind::Key;
+                        input.key_code = '/' as i32;
+                        input.pressed = true;
+                        return self.apply_input(reg, &input);
                     }
                 } else if id == "craft-can-craft" {
                     let view = self.ui_view(reg);
