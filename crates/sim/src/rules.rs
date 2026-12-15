@@ -1374,6 +1374,35 @@ impl World {
         // UiInput: the state machine consumes the key; the
         // world does not change and no turn is consumed.
         if self.ui.mode() == UiMode::UiInput {
+            // Vehicle editing slice 1: session invalidation
+            // is checked on input — if the vehicle is gone
+            // (all parts removed / vehicle removed) or the
+            // player is out of examine range of every part,
+            // the session closes with a message instead of
+            // acting on stale state. Never a turn.
+            if self.ui.state() == UiState::VehicleInteract {
+                let valid = match (self.ui.veh_edit_session(), self.player_pos()) {
+                    (Some(session), Some(player)) => self
+                        .vehicles
+                        .iter()
+                        .find(|v| v.id == session.vehicle_id)
+                        .is_some_and(|v| {
+                            !v.parts.is_empty()
+                                && v.parts.iter().any(|p| {
+                                    let abs = v.part_abs(p);
+                                    abs[2] == player[2]
+                                        && (abs[0] - player[0]).abs() <= 1
+                                        && (abs[1] - player[1]).abs() <= 1
+                                })
+                        }),
+                    _ => false,
+                };
+                if !valid {
+                    self.ui.close_vehicle_interact();
+                    self.log("The vehicle is no longer within reach.");
+                    return self.ui_flush(reg);
+                }
+            }
             // Lane M1: Enter in a selector state CONFIRMS —
             // confirmation executes world rules (pickup /
             // drop), so the world intercepts it here, before
@@ -1606,7 +1635,9 @@ impl World {
         // UI-open keys (i/&/;) stay live under control — they
         // are not turns — so they bypass this block and reach
         // their match arms below.
-        if self.controlling_vehicle.is_some() && !matches!(key, 'i' | '&' | ';' | 'x' | 'P' | '@') {
+        if self.controlling_vehicle.is_some()
+            && !matches!(key, 'i' | '&' | ';' | 'x' | 'P' | '@' | 'e')
+        {
             if let Some(dir) = arrow_dir.or_else(|| direction_for_key(key)) {
                 self.pldrive(dir);
             }
@@ -1654,6 +1685,16 @@ impl World {
             // arm the direction prompt. Examining is never a
             // turn: every path is one UiFrame or nothing.
             'e' => {
+                // While driving, upstream examines the
+                // current tile without asking (game::examine
+                // player_in_control branch) — slice 1: that
+                // opens VEH_INTERACT on the controls mount.
+                if self.controlling_vehicle.is_some() {
+                    if let Some(pos) = self.player_pos() {
+                        self.apply_examine(reg, pos);
+                    }
+                    return self.ui_flush(reg);
+                }
                 let targets = self.examine_targets(reg);
                 match targets.len() {
                     0 => {
@@ -1959,9 +2000,13 @@ impl World {
     /// D3=A): CDDA's game::examine candidate set —
     /// `points_in_radius(player, 1)` (the 3×3 around the
     /// player, the player's own tile included) filtered by
-    /// `can_examine_at`. Vehicle tiles are NOT targets
-    /// (declared: upstream opens the vehicle interact menu;
-    /// the sim's vehicle interaction is the driving lane).
+    /// `can_examine_at`, PLUS vehicle tiles (vehicle
+    /// editing slice 1: upstream `game::exam_vehicle`
+    /// opens VEH_INTERACT there; the pre-slice-1 exclusion
+    /// is removed). `can_examine_at` itself is unchanged,
+    /// so slice 9's dropdown does not gain a vehicle entry
+    /// this slice — that seam (`tile_actions` reading
+    /// `can_examine_at`) is slice 5/6's to open.
     pub fn examine_targets(&self, reg: &DefRegistry) -> Vec<[i32; 3]> {
         let Some(pos) = self.player_pos() else {
             return Vec::new();
@@ -1970,7 +2015,7 @@ impl World {
         for dy in -1..=1 {
             for dx in -1..=1 {
                 let p = [pos[0] + dx, pos[1] + dy, pos[2]];
-                if self.can_examine_at(reg, p) {
+                if self.can_examine_at(reg, p) || self.vehicle_part_at(p).is_some() {
                     out.push(p);
                 }
             }
@@ -2028,6 +2073,11 @@ impl World {
     /// A console tile's outcome is the generic line (the
     /// computer UI is not modelled, declared); a trap
     /// tile's likewise names the trap. Never a turn.
+    ///
+    /// Vehicle editing slice 1: a vehicle tile opens
+    /// VEH_INTERACT (upstream `game::exam_vehicle`) with
+    /// the cursor on that tile's mount — checked after
+    /// the creature branch, before terrain/furniture.
     pub(crate) fn apply_examine(&mut self, reg: &DefRegistry, pos: [i32; 3]) {
         if let Some(cid) = self.creature_id_at(pos) {
             if let Some(e) = self.entities.iter().find(|e| e.id == cid) {
@@ -2042,6 +2092,19 @@ impl World {
                     })
                     .unwrap_or_else(|| e.sprite_id.clone().unwrap_or_default());
                 self.log(&format!("There is a {name}."));
+            }
+            return;
+        }
+        if let Some((vehicle_id, part_index)) = self.vehicle_part_at(pos) {
+            if let Some(vehicle) = self.vehicles.iter().find(|v| v.id == vehicle_id) {
+                let mount = vehicle.parts[part_index].mount;
+                let selected = crate::veh_edit::parts_at_mount(vehicle, mount)
+                    .iter()
+                    .position(|&i| i == part_index)
+                    .unwrap_or(0);
+                self.ui.open_vehicle_interact(crate::veh_edit::VehEditSession::new(
+                    vehicle_id, mount, selected,
+                ));
             }
             return;
         }

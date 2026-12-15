@@ -254,12 +254,14 @@ fn vehicle_damage_breaks_and_remove_part() {
         .expect("door part index");
     assert_eq!(parts[&door_key].1, 255, "door starts undamaged");
 
-    // Damage 100: hp_frac drops, broken flag stays clear.
+    // Damage 100 REAL HP (vehicle editing slice 1: amount
+    // was hp_frac points pre-slice-1): door durability 225,
+    // hp 225-100=125, derived hp_frac round(125*255/225)=142.
     assert!(drv.world.damage_vehicle_part(CAR, door_index, 100));
     let d = drv.delta('.');
     let v = vehicle_update(&d, CAR).expect("damage rides a vehicle_update");
     let p = parts_by_key(&drv.reg, v);
-    assert_eq!(p[&door_key].1, 155, "hp_frac drops by the damage amount");
+    assert_eq!(p[&door_key].1, 142, "hp_frac derives from real HP");
     assert_eq!(p[&door_key].2 & 2, 0, "not broken above 0 hp (FLAG_BROKEN bit 1)");
 
     // Damage past 0: hp_frac floors at 0 and the broken flag

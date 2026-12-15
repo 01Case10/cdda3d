@@ -58,7 +58,11 @@
 //!   - `[[vpart]]`: `vehicle` (id of a `[[vehicle]]`), `type`
 //!     (VehiclePart string id), `mount`, `hp_frac`, `flags`, and
 //!     optionally `pos` (a declared absolute position, S1-era
-//!     fixtures). Since S6 the store derives absolutes from
+//!     fixtures). Vehicle editing slice 1 adds optional `hp`
+//!     (real HP; wins over the `hp_frac` seed), `label`,
+//!     `fuel_item` + `fuel_charges`, `ammo_item` +
+//!     `ammo_charges`, and `cargo = ["item:count", ...]`.
+//!     Since S6 the store derives absolutes from
 //!     origin + mount + face_deg; a declared `pos` is used only
 //!     to seed the origin of a vehicle that declares none
 //!     (from its first part: origin = pos - precalc(mount)), so
@@ -169,6 +173,11 @@ pub struct VPartSpec {
     pub mount: [i32; 3],
     pub hp_frac: u8,
     pub flags: u32,
+    /// Vehicle editing slice 1: explicit real HP (wins
+    /// over the `hp_frac` seed conversion).
+    pub hp: Option<i32>,
+    pub label: Option<String>,
+    pub contents: crate::veh_edit::PartContents,
 }
 
 #[derive(Debug, Clone)]
@@ -983,6 +992,41 @@ impl RawDoc {
                 }
                 "vpart" => {
                     let ctx = "[[vpart]]";
+                    // Slice 1 contents seeding: fuel/ammo as
+                    // item + charges key pairs, cargo as
+                    // "item:count" strings (the TOML subset
+                    // has no nested tables in array tables).
+                    let fuel = match opt_string(map, "fuel_item", ctx)? {
+                        Some(item) => Some(crate::veh_edit::FuelContents {
+                            item,
+                            charges: opt_int(map, "fuel_charges", ctx)?.unwrap_or(0),
+                        }),
+                        None => None,
+                    };
+                    let ammo = match opt_string(map, "ammo_item", ctx)? {
+                        Some(item) => Some(crate::veh_edit::FuelContents {
+                            item,
+                            charges: opt_int(map, "ammo_charges", ctx)?.unwrap_or(0),
+                        }),
+                        None => None,
+                    };
+                    let mut cargo = Vec::new();
+                    if let Some(v) = get(map, "cargo") {
+                        for entry in as_str_array(v, "vpart.cargo")? {
+                            let (item, count) = match entry.rsplit_once(':') {
+                                Some((item, n)) => (
+                                    item.to_string(),
+                                    n.parse::<u16>().map_err(|_| {
+                                        format!(
+                                            "scene: vpart.cargo entry '{entry}' count is not a number"
+                                        )
+                                    })?,
+                                ),
+                                None => (entry, 1),
+                            };
+                            cargo.push((item, count));
+                        }
+                    }
                     vparts.push(VPartSpec {
                         vehicle: opt_int(map, "vehicle", ctx)?.unwrap_or(1) as u64,
                         type_id: as_string(req(map, "type", ctx)?, "vpart.type")?,
@@ -990,6 +1034,9 @@ impl RawDoc {
                         mount: opt_pos(map, "mount", ctx)?.unwrap_or([0, 0, 0]),
                         hp_frac: opt_int(map, "hp_frac", ctx)?.unwrap_or(255) as u8,
                         flags: opt_int(map, "flags", ctx)?.unwrap_or(0) as u32,
+                        hp: opt_int(map, "hp", ctx)?.map(|n| n as i32),
+                        label: opt_string(map, "label", ctx)?,
+                        contents: crate::veh_edit::PartContents { fuel, cargo, ammo },
                     });
                 }
                 "light" => {

@@ -209,6 +209,13 @@ pub const VPART_FLAG_ROOF: u32 = 1 << 2;
 /// the vehicle frame and never changes as the vehicle moves
 /// or turns (the engine's `PartKey` notion). The wire
 /// absolute position is derived, never stored.
+///
+/// Vehicle editing slice 1 (D5=A): real HP against the
+/// def's imported `durability`; the wire `hp_frac` is
+/// derived (`veh_edit::hp_frac_from_hp`, nearest rounding),
+/// so the wire meaning is unchanged. Contents and label
+/// are sim-internal (no `VehicleT` slot — slice 5's
+/// payload problem, declared).
 #[derive(Debug, Clone, PartialEq)]
 pub struct VehiclePartState {
     /// VehiclePart wire id (per-kind, registry).
@@ -216,8 +223,26 @@ pub struct VehiclePartState {
     /// Mount in the vehicle frame: x forward, y across,
     /// z up — CDDA's vehicle JSON part locations.
     pub mount: [i32; 3],
-    pub hp_frac: u8,
+    /// Real hit points, 0..=durability. 0 = broken.
+    pub hp: i32,
+    /// Full HP from the def at load (fallback 255 when the
+    /// def carries no durability — `veh_edit::durability_of`).
+    pub durability: i32,
     pub flags: u32,
+    /// Bounded contents (fuel/cargo/ammo), empty by default.
+    pub contents: crate::veh_edit::PartContents,
+    /// Player label (upstream relabel `a`), when set.
+    pub label: Option<String>,
+}
+
+impl VehiclePartState {
+    /// The derived wire fraction (see struct docs).
+    pub fn hp_frac(&self) -> u8 {
+        crate::veh_edit::hp_frac_from_hp(self.hp, self.durability)
+    }
+    pub fn is_broken(&self) -> bool {
+        self.hp <= 0
+    }
 }
 
 /// One vehicle in the sim store (S6). The wire form
@@ -283,7 +308,7 @@ impl VehicleState {
                 w.vpart = p.vpart;
                 w.abs_pos = Some(v3(abs[0], abs[1], abs[2]));
                 w.mount = Some(v3(p.mount[0], p.mount[1], p.mount[2]));
-                w.hp_frac = p.hp_frac;
+                w.hp_frac = p.hp_frac();
                 w.flags = p.flags;
                 w
             })
@@ -1314,11 +1339,52 @@ impl World {
                             scene.name, p.type_id
                         ));
                     }
+                    // Slice 1: real HP. An explicit scene
+                    // `hp` wins; else the `hp_frac` seed
+                    // converts against durability (nearest
+                    // rounding, veh_edit::hp_from_frac), so
+                    // existing scenes (all seeds 255) produce
+                    // the identical wire vehicles.
+                    let durability = crate::veh_edit::durability_of(
+                        reg.def_by_id(Kind::VehiclePart, id),
+                    );
+                    let hp = p
+                        .hp
+                        .unwrap_or_else(|| crate::veh_edit::hp_from_frac(p.hp_frac, durability))
+                        .clamp(0, durability);
+                    let mut flags = p.flags;
+                    if hp <= 0 {
+                        flags |= VPART_FLAG_BROKEN;
+                    }
+                    // Contents seeding validates its item ids
+                    // (scene honesty: no silent dangling ids).
+                    let check_item = |item: &str| -> Result<(), String> {
+                        if reg.id_of(Kind::Item, item) == 0 {
+                            Err(format!(
+                                "scene '{}': vpart '{}' contents item '{}' is not an Item def",
+                                scene.name, p.type_id, item
+                            ))
+                        } else {
+                            Ok(())
+                        }
+                    };
+                    if let Some(f) = &p.contents.fuel {
+                        check_item(&f.item)?;
+                    }
+                    if let Some(a) = &p.contents.ammo {
+                        check_item(&a.item)?;
+                    }
+                    for (item, _) in &p.contents.cargo {
+                        check_item(item)?;
+                    }
                     Ok(VehiclePartState {
                         vpart: id,
                         mount: p.mount,
-                        hp_frac: p.hp_frac,
-                        flags: p.flags,
+                        hp,
+                        durability,
+                        flags,
+                        contents: p.contents.clone(),
+                        label: p.label.clone(),
                     })
                 })
                 .collect::<Result<_, _>>()?;
@@ -1962,10 +2028,14 @@ impl World {
         None
     }
 
-    /// Damage a part: `hp_frac` drops by `amount`
-    /// (saturating); at 0 the broken flag sets — the sim's
-    /// `vehicle_part::is_broken()` (hp == 0). The change rides
-    /// the next flush's Delta as a wholesale vehicle update.
+    /// Damage a part by `amount` REAL hit points (vehicle
+    /// editing slice 1: pre-slice-1 this subtracted from
+    /// the 0-255 `hp_frac` scale; the scenario DSL's
+    /// `amount` now means HP against the part's durability,
+    /// upstream's own unit). Saturating; at 0 the broken
+    /// flag sets — `vehicle_part::is_broken()` (hp == 0).
+    /// The change rides the next flush's Delta as a
+    /// wholesale vehicle update.
     pub fn damage_vehicle_part(&mut self, id: u64, part_index: usize, amount: u8) -> bool {
         let Some(v) = self.vehicles.iter_mut().find(|v| v.id == id) else {
             return false;
@@ -1973,8 +2043,8 @@ impl World {
         let Some(p) = v.parts.get_mut(part_index) else {
             return false;
         };
-        p.hp_frac = p.hp_frac.saturating_sub(amount);
-        if p.hp_frac == 0 {
+        p.hp = (p.hp - amount as i32).max(0);
+        if p.hp == 0 {
             p.flags |= VPART_FLAG_BROKEN;
         }
         true
@@ -2033,6 +2103,48 @@ impl World {
     /// The current UI state.
     pub fn ui_state(&self) -> UiState {
         self.ui.state()
+    }
+
+    /// The vehicle-interact session, when open (slice 1).
+    pub fn veh_edit_session(&self) -> Option<&crate::veh_edit::VehEditSession> {
+        self.ui.veh_edit_session()
+    }
+
+    /// The shared vehicle-editing view model for the open
+    /// session (slice 1); None when no session is open or
+    /// its vehicle is gone.
+    pub fn veh_edit_view(&self, reg: &DefRegistry) -> Option<crate::veh_edit::VehEditView> {
+        let session = self.ui.veh_edit_session()?;
+        self.veh_edit_view_for(reg, session.vehicle_id, session.cursor_mount)
+    }
+
+    /// The view model for a vehicle at a cursor mount,
+    /// independent of any open session (gate/helper entry;
+    /// the session path above is the live one).
+    pub fn veh_edit_view_for(
+        &self,
+        reg: &DefRegistry,
+        vehicle_id: u64,
+        cursor_mount: [i32; 3],
+    ) -> Option<crate::veh_edit::VehEditView> {
+        let vehicle = self.vehicles.iter().find(|v| v.id == vehicle_id)?;
+        let selected = self
+            .ui
+            .veh_edit_session()
+            .filter(|s| s.vehicle_id == vehicle_id && s.cursor_mount == cursor_mount)
+            .map(|s| s.selected)
+            .unwrap_or(0);
+        let (have, qualities, _too_dark) = self.craft_view_data(reg);
+        Some(crate::veh_edit::build_view(
+            reg,
+            vehicle,
+            cursor_mount,
+            selected,
+            &self.player_skills,
+            &have,
+            &qualities,
+            self.controlling_vehicle == Some(vehicle_id),
+        ))
     }
 
     /// The most recent PickResult received, if any.
@@ -2568,6 +2680,11 @@ impl World {
             craft_too_dark,
             craft_skills,
             character,
+            veh_edit: if self.ui.state() == UiState::VehicleInteract {
+                self.veh_edit_view(reg)
+            } else {
+                None
+            },
         }
     }
 
@@ -3228,6 +3345,9 @@ impl World {
                 UiState::MessageLog => self.ui.log_menu_view(&view),
                 UiState::MainMenu => self.ui.main_menu_menu_view(&view),
                 UiState::ContextMenu => self.ui.context_menu_view(),
+                // Vehicle editing slice 1: interim generic
+                // rows (slice 5 builds the real document).
+                UiState::VehicleInteract => self.ui.vehicle_interact_menu_view(&view),
                 UiState::Gameplay => {
                     unreachable!("menu_modern gates Gameplay out")
                 }
