@@ -853,6 +853,20 @@ impl World {
                     }
                     // Slice 12: right-click backs out of
                     // debug/editmap through their own Esc.
+                    // Slice 13: right-click is QUIT in the
+                    // minigame contexts (MOUSE_RIGHT).
+                    if self.ui.state().is_minigame() {
+                        let (changed, action) = self
+                            .ui
+                            .apply_minigame_key(ui_share::input::KEY_ESCAPE);
+                        if let Some(action) = action {
+                            return self.execute_minigame_action(reg, action);
+                        }
+                        if changed {
+                            return self.ui_flush(reg);
+                        }
+                        return Vec::new();
+                    }
                     if matches!(
                         self.ui.state(),
                         UiState::DebugMenu
@@ -889,6 +903,11 @@ impl World {
                 }
                 let view = self.ui_view(reg);
                 if self.ui.apply_click(input.mouse_x, input.mouse_y, &view) {
+                    // Slice 13 board click may have exited a
+                    // game (win/boom confirm click).
+                    if let Some(action) = self.ui.take_minigame_pending() {
+                        return self.execute_minigame_action(reg, action);
+                    }
                     // Slice 10 click-parked action.
                     if let Some(action) = self.ui.take_cg_pending() {
                         return self.execute_new_game_action(reg, action);
@@ -1042,6 +1061,18 @@ impl World {
                         }
                         Some(crate::ui::RemainingClick::EditConfirm) => {
                             return self.execute_edit_confirm(reg);
+                        }
+                        Some(crate::ui::RemainingClick::MinigameConfirm) => {
+                            let (changed, action) = self
+                                .ui
+                                .apply_minigame_key(ui_share::input::KEY_ENTER);
+                            if let Some(action) = action {
+                                return self.execute_minigame_action(reg, action);
+                            }
+                            if changed {
+                                return self.ui_flush(reg);
+                            }
+                            return Vec::new();
                         }
                         None => {}
                     }
@@ -1624,7 +1655,8 @@ impl World {
             || (matches!(
                 self.ui.state(),
                 UiState::DebugMenu | UiState::DebugMode | UiState::EditMap
-            ) && !self.ui.debug_capturing()))
+            ) && !self.ui.debug_capturing())
+            || self.ui.state().is_minigame())
         {
             let prev = self.ui.state();
             self.ui.open_help(prev);
@@ -2205,6 +2237,18 @@ impl World {
                 let (changed, action) = self.ui.apply_editmap_key(key_code, &view);
                 if let Some(action) = action {
                     return self.execute_debug_ui_action(reg, action);
+                }
+                if changed {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
+            // Slice 13 minigames: logic keys are the Ui's,
+            // exit dispatches centrally (15-minute chunk).
+            if self.ui.state().is_minigame() {
+                let (changed, action) = self.ui.apply_minigame_key(key_code);
+                if let Some(action) = action {
+                    return self.execute_minigame_action(reg, action);
                 }
                 if changed {
                     return self.ui_flush(reg);
@@ -3304,7 +3348,67 @@ impl World {
                 self.ui.open_debug_mode(self.player_pos());
                 self.ui_flush(reg)
             }
+            crate::ui::PaletteAction::PlayGame => self.open_play_game(reg),
         }
+    }
+
+    /// Slice 13 declared entry: "Play a game" opens the
+    /// CDDA choice only with a carried PORTABLE_GAME
+    /// device; otherwise refuses by name (minigames.rs).
+    fn open_play_game(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let device = self.carried_items().iter().find_map(|&(id, _)| {
+            let is_device = reg
+                .def_by_id(Kind::Item, id)
+                .and_then(|d| d.item.as_ref())
+                .is_some_and(|it| {
+                    it.use_actions.iter().any(|a| a == "PORTABLE_GAME")
+                });
+            is_device.then(|| Self::item_display_name(reg, id))
+        });
+        match device {
+            Some(name) => {
+                let seed = self.rng.next_u64() as i64;
+                self.ui.open_game_choice(name, seed);
+            }
+            None => {
+                self.ui.open(UiState::Gameplay, self.player_pos());
+                self.log(
+                    "You need a handheld game system or similar device to play a game.",
+                );
+            }
+        }
+        self.ui_flush(reg)
+    }
+
+    /// The centralized minigame-exit dispatcher (slice
+    /// 13): CDDA's 15-minute ACT_GAME chunk as one turn,
+    /// the play line, and the score (morale unmodelled,
+    /// declared in minigames.rs).
+    fn execute_minigame_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::ui::MinigameAction,
+    ) -> Vec<MessageT> {
+        let crate::ui::MinigameAction::Exit {
+            kind,
+            raw_score,
+            device,
+            message,
+        } = action;
+        if let Some(message) = message {
+            self.log(message);
+        }
+        self.log(format!("You play on your {device} for a while."));
+        self.log(format!(
+            "{} score: {} (morale bonus {} in CDDA; morale not modelled).",
+            kind.label(),
+            raw_score,
+            kind.morale_score(raw_score)
+        ));
+        self.set_turn_seconds(crate::minigames::GAME_SECONDS);
+        let mut msgs = self.flush_turn(reg);
+        msgs.extend(self.ui_flush(reg));
+        msgs
     }
 
     /// Execute action-menu row `idx` (Enter or click):
@@ -9169,6 +9273,18 @@ impl World {
     /// activate) land here — one path, no duplicated
     /// handler logic.
     fn execute_apply_action(&mut self, reg: &DefRegistry, id: u32) -> Vec<MessageT> {
+        // Slice 13: a PORTABLE_GAME device opens CDDA's
+        // "What do you want to play?" (iuse::portable_game).
+        let is_game_device = reg
+            .def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref())
+            .is_some_and(|it| it.use_actions.iter().any(|a| a == "PORTABLE_GAME"));
+        if is_game_device {
+            let seed = self.rng.next_u64() as i64;
+            self.ui
+                .open_game_choice(Self::item_display_name(reg, id), seed);
+            return self.ui_flush(reg);
+        }
         let is_repair_tool = reg
             .def_by_id(Kind::Item, id)
             .and_then(|d| d.item.as_ref())

@@ -42,6 +42,7 @@ pub mod editmap;
 pub mod diary;
 pub mod factions;
 pub mod managers;
+pub mod minigames;
 pub mod missions;
 pub mod npc;
 pub mod defs;

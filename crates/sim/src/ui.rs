@@ -2204,6 +2204,16 @@ pub enum UiState {
     /// Slice 12: map editor (editmap::edit) + the
     /// teleport/kill-area cursor surfaces. Interim.
     EditMap,
+    /// Slice 13: "What do you want to play?" (CDDA
+    /// iuse::portable_game uilist). Interim.
+    GameChoice,
+    /// Slice 13: Sokoban (SOKOBAN context). Interim.
+    Sokoban,
+    /// Slice 13: Minesweeper (MINESWEEPER context,
+    /// difficulty choice first). Interim.
+    Minesweeper,
+    /// Slice 13: Lights On (LIGHTSON context). Interim.
+    LightsOn,
 }
 
 /// One contextual-dropdown entry (slice 9): an action valid
@@ -2307,6 +2317,10 @@ impl UiState {
             "action-menu" | "action_menu" | "actions" => Some(UiState::ActionMenu),
             "debug" | "debug-menu" | "debug_menu" => Some(UiState::DebugMenu),
             "editmap" | "map-editor" | "map_editor" => Some(UiState::EditMap),
+            "game-choice" | "game_choice" | "play" => Some(UiState::GameChoice),
+            "sokoban" => Some(UiState::Sokoban),
+            "minesweeper" => Some(UiState::Minesweeper),
+            "lightson" | "lights-on" | "lights_on" => Some(UiState::LightsOn),
             "pickup" => Some(UiState::Pickup),
             "drop" => Some(UiState::Drop),
             "drop_adjacent" | "drop-adjacent" | "dropadjacent" => Some(UiState::DropAdjacent),
@@ -2377,6 +2391,10 @@ impl UiState {
             UiState::DebugMode => "debug_mode",
             UiState::DebugPick => "debug_pick",
             UiState::EditMap => "editmap",
+            UiState::GameChoice => "game_choice",
+            UiState::Sokoban => "sokoban",
+            UiState::Minesweeper => "minesweeper",
+            UiState::LightsOn => "lightson",
         }
     }
 
@@ -2443,6 +2461,21 @@ impl UiState {
                 | UiState::DebugMode
                 | UiState::DebugPick
                 | UiState::EditMap
+                | UiState::GameChoice
+                | UiState::Sokoban
+                | UiState::Minesweeper
+                | UiState::LightsOn
+        )
+    }
+
+    /// Slice 13 minigame states.
+    pub fn is_minigame(&self) -> bool {
+        matches!(
+            self,
+            UiState::GameChoice
+                | UiState::Sokoban
+                | UiState::Minesweeper
+                | UiState::LightsOn
         )
     }
 
@@ -2854,6 +2887,11 @@ pub enum PaletteAction {
     /// Toggle debug mode (slice 12): CDDA `debug_mode`
     /// is unbound; same declared route.
     DebugMode,
+    /// Play a game (slice 13): CDDA entry is Applying a
+    /// PORTABLE_GAME device; the palette / action-menu
+    /// entry is the declared addition and keeps CDDA's
+    /// device gating (minigames.rs module docs).
+    PlayGame,
 }
 
 /// The five slice-8 managers (CDDA handle_main_menu
@@ -3320,6 +3358,20 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("EDITMAP_SHAPE", "Enter", "Confirm selection", true),
     ("OVERMAP", "r", "Reveal map (debug overmap editor only)", true),
     ("OVERMAP", "d", "Teleport to cursor (debug overmap editor only)", true),
+    // Slice 13 minigame contexts (keybindings.json
+    // SOKOBAN / MINESWEEPER / LIGHTSON + cardinal/QUIT).
+    ("SOKOBAN", "= / +", "Next level", true),
+    ("SOKOBAN", "-", "Previous level", true),
+    ("SOKOBAN", "r", "Reset level", true),
+    ("SOKOBAN", "u", "Undo move", true),
+    ("SOKOBAN", "h / j / k / l", "Move (push packages onto goals)", true),
+    ("MINESWEEPER", "n", "Create new level", true),
+    ("MINESWEEPER", "f", "Toggle flag", true),
+    ("MINESWEEPER", "Enter", "Reveal square", true),
+    ("MINESWEEPER", "h / j / k / l", "Move cursor", true),
+    ("LIGHTSON", "Space / 5", "Toggle lights", true),
+    ("LIGHTSON", "r", "Reset level", true),
+    ("LIGHTSON", "h / j / k / l / y / u / b / n", "Move cursor", true),
 ];
 
 /// A text filter with CDDA's FILTER edit shape (shared
@@ -4751,6 +4803,9 @@ pub enum RemainingClick {
     /// Slice 12: clicking the editmap cursor cell in a
     /// confirm mode (teleport / kill-area) confirms it.
     EditConfirm,
+    /// Slice 13: clicking the selected game-choice /
+    /// difficulty row confirms it (Enter shape).
+    MinigameConfirm,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5540,6 +5595,8 @@ pub struct Ui {
     text_entry: Option<TextState>,
     edit: EditState,
     overmap_debug: OvermapDebugMode,
+    /// Slice 13 minigame transient state.
+    minigame: MinigameUi,
     /// ActionMenu: the open category (None = top level).
     action_category: Option<usize>,
     /// Options return origin (slice 1).
@@ -5878,6 +5935,7 @@ impl Ui {
             text_entry: None,
             edit: EditState::default(),
             overmap_debug: OvermapDebugMode::None,
+            minigame: MinigameUi::default(),
             help_filter: TextFilter::default(),
             help_prev: UiState::Gameplay,
             list_filter: TextFilter::default(),
@@ -6585,6 +6643,17 @@ impl Ui {
                 key_hint: String::new(),
                 keywords: "debug mode filters".to_string(),
                 action: PaletteAction::DebugMode,
+            });
+        }
+        // Play a game (slice 13): declared entry, device
+        // gating in the world dispatcher.
+        if matches("play game sokoban minesweeper lights handheld console") {
+            out.push(PaletteEntry {
+                label: "Play a game".to_string(),
+                detail: "Sokoban, Minesweeper, Lights on! (needs a game device)".to_string(),
+                key_hint: String::new(),
+                keywords: "play game sokoban minesweeper lights".to_string(),
+                action: PaletteAction::PlayGame,
             });
         }
         if !tokens.is_empty() {
@@ -10953,6 +11022,13 @@ impl Ui {
                     key_hint: String::new(),
                     kind: ActionMenuKind::Action(PaletteAction::DebugMode),
                 });
+                // Slice 13: Play a game (declared entry,
+                // device-gated; minigames.rs docs).
+                rows.push(ActionMenuEntry {
+                    label: "Play a game\u{2026}".to_string(),
+                    key_hint: String::new(),
+                    kind: ActionMenuKind::Action(PaletteAction::PlayGame),
+                });
                 rows
             }
             Some(cat) => {
@@ -12857,6 +12933,12 @@ impl Ui {
             UiState::DebugMode => 2 + crate::debug::DEBUG_FILTERS.len(),
             UiState::DebugPick => self.pick_display_rows(_view).len(),
             UiState::EditMap => 0,
+            UiState::GameChoice => crate::minigames::GAME_CHOICES.len(),
+            UiState::Minesweeper => match self.minigame.mine_phase {
+                MinePhase::Difficulty => 4,
+                _ => 0,
+            },
+            UiState::Sokoban | UiState::LightsOn => 0,
             UiState::MainMenu => MENU_TABS.len(),
             _ => 0,
         }
@@ -14501,6 +14583,10 @@ impl Ui {
             UiState::DebugMode => self.render_debug_mode(view, &layout),
             UiState::DebugPick => self.render_debug_pick(view, &layout),
             UiState::EditMap => self.render_editmap(view, &layout),
+            UiState::GameChoice => self.render_game_choice(view, &layout),
+            UiState::Sokoban => self.render_sokoban(view, &layout),
+            UiState::Minesweeper => self.render_minesweeper(view, &layout),
+            UiState::LightsOn => self.render_lightson(view, &layout),
         }
         // Slice 3 examine-contents overlay sits over
         // Inventory / AdvancedInventory.
@@ -24908,6 +24994,16 @@ impl Ui {
         if self.state.is_manager() {
             return self.apply_manager_click(col, row, view);
         }
+        // Slice 13 board click (mouse only): click a cell
+        // to move the cursor there; clicking the cursor
+        // cell confirms (Minesweeper CONFIRM / Lights On
+        // toggle); Sokoban click an adjacent cell to move.
+        if matches!(self.state, UiState::Sokoban | UiState::LightsOn)
+            || (self.state == UiState::Minesweeper
+                && self.minigame.mine_phase == MinePhase::Playing)
+        {
+            return self.apply_minigame_click(col, row);
+        }
         // Slice 11 click (mouse only): chat/select/npc-menu
         // rows from row 3; dialogue responses at the foot;
         // trade pane rows focus/select, selected toggles.
@@ -25251,6 +25347,10 @@ impl Ui {
                 }
                 UiState::DebugMenu | UiState::DebugMode | UiState::DebugPick => {
                     self.remaining_click = Some(RemainingClick::DebugConfirm);
+                    true
+                }
+                UiState::GameChoice | UiState::Minesweeper => {
+                    self.remaining_click = Some(RemainingClick::MinigameConfirm);
                     true
                 }
                 _ => false,
@@ -29776,6 +29876,774 @@ impl Ui {
         }
         if layout.rows >= 1 {
             g.text(2, layout.rows - 1, hint, COL_DIM, COL_BG);
+        }
+    }
+}
+
+
+// ---- Classic-menus slice 13: minigames Ui ----
+
+/// Minesweeper sub-phase: CDDA asks difficulty first
+/// (uilist, allow_cancel = false), Custom then asks
+/// width / height / bombs (string_input_popup loop).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MinePhase {
+    Difficulty,
+    Custom { stage: u8, buf: String, w: usize, h: usize },
+    Playing,
+}
+
+/// Slice 13 transient state (minigames.rs logic).
+#[derive(Debug, Clone, Default)]
+pub struct MinigameUi {
+    device: String,
+    seed: i64,
+    notice: String,
+    sokoban: Option<crate::minigames::Sokoban>,
+    mines: Option<crate::minigames::Minesweeper>,
+    lights: Option<crate::minigames::LightsOn>,
+    mine_phase: MinePhase,
+    pending: Option<MinigameAction>,
+}
+
+impl Default for MinePhase {
+    fn default() -> Self {
+        MinePhase::Difficulty
+    }
+}
+
+/// Minigame execution request (slice 13): leaving a game
+/// spends CDDA's 15-minute ACT_GAME chunk and logs the
+/// score — the world's, dispatched centrally in rules.rs
+/// `execute_minigame_action`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MinigameAction {
+    Exit {
+        kind: crate::minigames::GameKind,
+        raw_score: i32,
+        device: String,
+        /// CDDA popup line on win/boom, logged at exit.
+        message: Option<String>,
+    },
+}
+
+/// CDDA cardinal keys (UP/DOWN/LEFT/RIGHT bindings):
+/// vi keys, arrows, main-row 8/2/4/6, keypad 8/2/4/6.
+fn cardinal_dir(key_code: i32, ch: Option<char>) -> Option<(i32, i32)> {
+    match key_code {
+        k if k == KEY_LEFT => return Some((-1, 0)),
+        k if k == KEY_RIGHT => return Some((1, 0)),
+        k if k == KEY_UP => return Some((0, -1)),
+        k if k == KEY_DOWN => return Some((0, 1)),
+        k if k == KEY_KEYPAD_0 + 4 => return Some((-1, 0)),
+        k if k == KEY_KEYPAD_0 + 6 => return Some((1, 0)),
+        k if k == KEY_KEYPAD_0 + 8 => return Some((0, -1)),
+        k if k == KEY_KEYPAD_0 + 2 => return Some((0, 1)),
+        _ => {}
+    }
+    match ch {
+        Some('h' | '4') => Some((-1, 0)),
+        Some('l' | '6') => Some((1, 0)),
+        Some('k' | '8') => Some((0, -1)),
+        Some('j' | '2') => Some((0, 1)),
+        _ => None,
+    }
+}
+
+/// CDDA register_directions (Lights On): cardinal plus
+/// diagonals y/u/b/n, 7/9/1/3, keypad diagonals.
+fn directions_dir(key_code: i32, ch: Option<char>) -> Option<(i32, i32)> {
+    if let Some(d) = cardinal_dir(key_code, ch) {
+        return Some(d);
+    }
+    if let Some(d) = keypad_dir(key_code) {
+        return Some(d);
+    }
+    match ch {
+        Some('y' | '7') => Some((-1, -1)),
+        Some('u' | '9') => Some((1, -1)),
+        Some('b' | '1') => Some((-1, 1)),
+        Some('n' | '3') => Some((1, 1)),
+        _ => None,
+    }
+}
+
+impl Ui {
+    /// Open "What do you want to play?" on a device
+    /// (Apply PORTABLE_GAME / declared palette entry).
+    pub fn open_game_choice(&mut self, device: String, seed: i64) {
+        self.open(UiState::GameChoice, None);
+        self.minigame = MinigameUi {
+            device,
+            seed,
+            ..MinigameUi::default()
+        };
+    }
+
+    pub fn take_minigame_pending(&mut self) -> Option<MinigameAction> {
+        self.minigame.pending.take()
+    }
+
+    fn minigame_exit(
+        &mut self,
+        kind: crate::minigames::GameKind,
+        raw_score: i32,
+        message: Option<String>,
+    ) -> (bool, Option<MinigameAction>) {
+        self.state = UiState::Gameplay;
+        (
+            true,
+            Some(MinigameAction::Exit {
+                kind,
+                raw_score,
+                device: self.minigame.device.clone(),
+                message,
+            }),
+        )
+    }
+
+    /// Minigame keys (SOKOBAN / MINESWEEPER / LIGHTSON
+    /// contexts + the choice uilist). View/logic keys are
+    /// the Ui's; leaving returns a MinigameAction.
+    pub fn apply_minigame_key(
+        &mut self,
+        key_code: i32,
+    ) -> (bool, Option<MinigameAction>) {
+        use crate::minigames::GameKind;
+        let ch = char::from_u32(key_code as u32);
+        match self.state {
+            UiState::GameChoice => {
+                if key_code == KEY_ESCAPE || matches!(ch, Some('q' | 'Q' | ' ')) {
+                    self.state = UiState::Gameplay;
+                    return (true, None);
+                }
+                let len = crate::minigames::GAME_CHOICES.len();
+                match key_code {
+                    k if k == KEY_DOWN => return (self.move_cursor(1, len), None),
+                    k if k == KEY_UP => return (self.move_cursor(-1, len), None),
+                    _ => {}
+                }
+                let idx = if key_code == KEY_ENTER {
+                    Some(self.cursor.min(len - 1))
+                } else if ch == Some('j') {
+                    return (self.move_cursor(1, len), None);
+                } else if ch == Some('k') {
+                    return (self.move_cursor(-1, len), None);
+                } else {
+                    ch.and_then(|c| {
+                        crate::minigames::GAME_CHOICES
+                            .iter()
+                            .position(|(hot, _, _, _)| *hot == c)
+                    })
+                };
+                let Some(idx) = idx else { return (false, None) };
+                self.cursor = idx;
+                let (_, label, game, reason) = crate::minigames::GAME_CHOICES[idx];
+                match game {
+                    None => {
+                        self.minigame.notice = format!("{label}: {reason}");
+                        (true, None)
+                    }
+                    Some(GameKind::Sokoban) => {
+                        self.minigame.sokoban =
+                            Some(crate::minigames::Sokoban::new());
+                        self.minigame.notice.clear();
+                        self.state = UiState::Sokoban;
+                        (true, None)
+                    }
+                    Some(GameKind::Minesweeper) => {
+                        self.minigame.mines = None;
+                        self.minigame.mine_phase = MinePhase::Difficulty;
+                        self.minigame.notice.clear();
+                        self.cursor = 0;
+                        self.state = UiState::Minesweeper;
+                        (true, None)
+                    }
+                    Some(GameKind::LightsOn) => {
+                        let seed = self.minigame.seed;
+                        self.minigame.seed = seed.wrapping_add(1);
+                        self.minigame.lights =
+                            Some(crate::minigames::LightsOn::new(seed));
+                        self.minigame.notice.clear();
+                        self.state = UiState::LightsOn;
+                        (true, None)
+                    }
+                }
+            }
+            UiState::Sokoban => {
+                let Some(g) = &mut self.minigame.sokoban else {
+                    self.state = UiState::Gameplay;
+                    return (true, None);
+                };
+                if key_code == KEY_ESCAPE || matches!(ch, Some('q' | 'Q' | ' ')) {
+                    let raw = g.score();
+                    return self.minigame_exit(GameKind::Sokoban, raw, None);
+                }
+                if let Some((dx, dy)) = cardinal_dir(key_code, ch) {
+                    use crate::minigames::SokobanEvent;
+                    let won_level = g.level_index() + 1;
+                    let ev = g.move_dir(dx, dy);
+                    self.minigame.notice = match ev {
+                        SokobanEvent::Won => {
+                            format!("Level {won_level} complete!")
+                        }
+                        _ => String::new(),
+                    };
+                    return (true, None);
+                }
+                match ch {
+                    Some('=' | '+') => g.next_level(),
+                    Some('-') => g.prev_level(),
+                    Some('r') => g.reset(),
+                    Some('u') => {
+                        g.undo();
+                    }
+                    _ if key_code == ui_share::input::KEY_KEYPAD_PLUS => {
+                        g.next_level()
+                    }
+                    _ if key_code == ui_share::input::KEY_KEYPAD_MINUS => {
+                        g.prev_level()
+                    }
+                    _ => return (false, None),
+                }
+                self.minigame.notice.clear();
+                (true, None)
+            }
+            UiState::Minesweeper => self.apply_minesweeper_key(key_code, ch),
+            UiState::LightsOn => {
+                let Some(g) = &mut self.minigame.lights else {
+                    self.state = UiState::Gameplay;
+                    return (true, None);
+                };
+                // QUIT is Esc/q/Q here: Space is TOGGLE_SPACE.
+                if key_code == KEY_ESCAPE || matches!(ch, Some('q' | 'Q')) {
+                    let raw = g.score();
+                    return self.minigame_exit(GameKind::LightsOn, raw, None);
+                }
+                if matches!(ch, Some(' ' | '5'))
+                    || key_code == KEY_KEYPAD_0 + 5
+                {
+                    let won = g.toggle();
+                    self.minigame.notice = if won {
+                        "Congratulations, you won!".to_string()
+                    } else {
+                        String::new()
+                    };
+                    return (true, None);
+                }
+                if ch == Some('r') {
+                    g.reset();
+                    self.minigame.notice.clear();
+                    return (true, None);
+                }
+                if let Some((dx, dy)) = directions_dir(key_code, ch) {
+                    g.move_cursor(dx, dy);
+                    return (true, None);
+                }
+                (false, None)
+            }
+            _ => (false, None),
+        }
+    }
+
+    fn apply_minesweeper_key(
+        &mut self,
+        key_code: i32,
+        ch: Option<char>,
+    ) -> (bool, Option<MinigameAction>) {
+        use crate::minigames::{GameKind, MineEvent, Minesweeper};
+        match self.minigame.mine_phase.clone() {
+            MinePhase::Difficulty => {
+                // CDDA: allow_cancel = false — no QUIT here.
+                let len = 4;
+                match key_code {
+                    k if k == KEY_DOWN => return (self.move_cursor(1, len), None),
+                    k if k == KEY_UP => return (self.move_cursor(-1, len), None),
+                    _ => {}
+                }
+                let idx = if key_code == KEY_ENTER {
+                    Some(self.cursor.min(len - 1))
+                } else if ch == Some('j') {
+                    return (self.move_cursor(1, len), None);
+                } else if ch == Some('k') {
+                    return (self.move_cursor(-1, len), None);
+                } else {
+                    ch.and_then(|c| match c {
+                        'b' => Some(0),
+                        'i' => Some(1),
+                        'e' => Some(2),
+                        'c' => Some(3),
+                        _ => None,
+                    })
+                };
+                let Some(idx) = idx else { return (false, None) };
+                self.cursor = idx;
+                if idx < 3 {
+                    let (_, _, w, h, bombs) =
+                        crate::minigames::MINE_DIFFICULTIES[idx];
+                    let seed = self.minigame.seed;
+                    self.minigame.seed = seed.wrapping_add(1);
+                    self.minigame.mines = Some(Minesweeper::new(w, h, bombs, seed));
+                    self.minigame.mine_phase = MinePhase::Playing;
+                    self.minigame.notice.clear();
+                } else {
+                    self.minigame.mine_phase = MinePhase::Custom {
+                        stage: 0,
+                        buf: String::new(),
+                        w: 0,
+                        h: 0,
+                    };
+                    self.minigame.notice.clear();
+                }
+                (true, None)
+            }
+            MinePhase::Custom { stage, mut buf, w, h } => {
+                if key_code == KEY_ESCAPE {
+                    // Declared: CDDA re-asks forever; Esc
+                    // backs out to the difficulty list.
+                    self.minigame.mine_phase = MinePhase::Difficulty;
+                    self.cursor = 3;
+                    return (true, None);
+                }
+                if key_code == KEY_BACKSPACE {
+                    buf.pop();
+                    self.minigame.mine_phase =
+                        MinePhase::Custom { stage, buf, w, h };
+                    return (true, None);
+                }
+                if let Some(c) = ch.filter(|c| c.is_ascii_digit()) {
+                    if buf.len() < 4 {
+                        buf.push(c);
+                    }
+                    self.minigame.mine_phase =
+                        MinePhase::Custom { stage, buf, w, h };
+                    return (true, None);
+                }
+                if key_code != KEY_ENTER {
+                    return (false, None);
+                }
+                let val: usize = buf.parse().unwrap_or(0);
+                let (min, max) = match stage {
+                    0 => (crate::minigames::MINE_MIN, crate::minigames::MINE_MAX_W),
+                    1 => (crate::minigames::MINE_MIN, crate::minigames::MINE_MAX_H),
+                    _ => {
+                        let area = w * h;
+                        (area / 10, area * 6 / 10)
+                    }
+                };
+                if val < min || val > max {
+                    self.minigame.notice =
+                        format!("Min: {min} Max: {max} (CDDA re-asks)");
+                    self.minigame.mine_phase = MinePhase::Custom {
+                        stage,
+                        buf: String::new(),
+                        w,
+                        h,
+                    };
+                    return (true, None);
+                }
+                self.minigame.notice.clear();
+                match stage {
+                    0 => {
+                        self.minigame.mine_phase = MinePhase::Custom {
+                            stage: 1,
+                            buf: String::new(),
+                            w: val,
+                            h,
+                        };
+                    }
+                    1 => {
+                        self.minigame.mine_phase = MinePhase::Custom {
+                            stage: 2,
+                            buf: String::new(),
+                            w,
+                            h: val,
+                        };
+                    }
+                    _ => {
+                        let seed = self.minigame.seed;
+                        self.minigame.seed = seed.wrapping_add(1);
+                        self.minigame.mines =
+                            Some(Minesweeper::new(w, h, val, seed));
+                        self.minigame.mine_phase = MinePhase::Playing;
+                    }
+                }
+                (true, None)
+            }
+            MinePhase::Playing => {
+                let Some(g) = &mut self.minigame.mines else {
+                    self.minigame.mine_phase = MinePhase::Difficulty;
+                    return (true, None);
+                };
+                if key_code == KEY_ESCAPE || matches!(ch, Some('q' | 'Q' | ' ')) {
+                    let raw = g.score();
+                    return self.minigame_exit(GameKind::Minesweeper, raw, None);
+                }
+                if ch == Some('n') {
+                    self.minigame.mine_phase = MinePhase::Difficulty;
+                    self.cursor = 0;
+                    self.minigame.notice.clear();
+                    return (true, None);
+                }
+                if ch == Some('f') {
+                    g.flag();
+                    return (true, None);
+                }
+                // KEYPAD_ENTER reuses KEY_ENTER (ui-share).
+                if key_code == KEY_ENTER {
+                    return match g.confirm() {
+                        MineEvent::Boom => {
+                            let raw = g.score();
+                            self.minigame_exit(
+                                GameKind::Minesweeper,
+                                raw,
+                                Some(
+                                    "Boom, you're dead!  Better luck next time."
+                                        .to_string(),
+                                ),
+                            )
+                        }
+                        MineEvent::Won => {
+                            let raw = g.score();
+                            self.minigame_exit(
+                                GameKind::Minesweeper,
+                                raw,
+                                Some("Congratulations, you won!".to_string()),
+                            )
+                        }
+                        _ => (true, None),
+                    };
+                }
+                if let Some((dx, dy)) = cardinal_dir(key_code, ch) {
+                    g.move_cursor(dx, dy);
+                    return (true, None);
+                }
+                (false, None)
+            }
+        }
+    }
+
+    /// Board origin in cells (renderer + click share it).
+    fn minigame_board_origin() -> (usize, usize) {
+        (4, 6)
+    }
+
+    fn apply_minigame_click(&mut self, col: usize, row: usize) -> bool {
+        let (ox, oy) = Self::minigame_board_origin();
+        if col < ox || row < oy {
+            return false;
+        }
+        let (cx, cy) = (col - ox, row - oy);
+        match self.state {
+            UiState::Sokoban => {
+                let Some(g) = &self.minigame.sokoban else { return false };
+                if cx >= g.width() || cy >= g.height() {
+                    return false;
+                }
+                let (px, py) = g.player();
+                let (dx, dy) = (cx as i32 - px, cy as i32 - py);
+                if dx.abs() + dy.abs() != 1 {
+                    return false;
+                }
+                let key = match (dx, dy) {
+                    (1, 0) => 'l',
+                    (-1, 0) => 'h',
+                    (0, 1) => 'j',
+                    _ => 'k',
+                };
+                let (changed, action) = self.apply_minigame_key(key as i32);
+                self.minigame.pending = action;
+                changed
+            }
+            UiState::Minesweeper => {
+                let Some(g) = &mut self.minigame.mines else { return false };
+                if cx >= g.width() || cy >= g.height() {
+                    return false;
+                }
+                if g.cursor() == (cx, cy) {
+                    let (changed, action) = self.apply_minigame_key(KEY_ENTER);
+                    self.minigame.pending = action;
+                    return changed;
+                }
+                g.set_cursor(cx, cy);
+                true
+            }
+            UiState::LightsOn => {
+                let Some(g) = &mut self.minigame.lights else { return false };
+                if cx >= g.width() || cy >= g.height() {
+                    return false;
+                }
+                if g.cursor() == (cx, cy) {
+                    let (changed, action) = self.apply_minigame_key('5' as i32);
+                    self.minigame.pending = action;
+                    return changed;
+                }
+                g.set_cursor(cx, cy);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn render_game_choice(&mut self, _view: &UiView, layout: &Layout) {
+        let rows: Vec<String> = crate::minigames::GAME_CHOICES
+            .iter()
+            .map(|(hot, label, game, reason)| {
+                if game.is_some() {
+                    format!("{hot}  {label}")
+                } else {
+                    format!("{hot}  {label}  [{reason}]")
+                }
+            })
+            .collect();
+        let subtitle = if self.minigame.notice.is_empty() {
+            format!("on your {}", self.minigame.device)
+        } else {
+            self.minigame.notice.clone()
+        };
+        self.render_classic_list(
+            layout,
+            "What do you want to play?",
+            &subtitle,
+            &rows,
+            "",
+            "j/k move   hotkey/Enter choose   Esc/q cancel",
+        );
+    }
+
+    fn render_sokoban(&mut self, _view: &UiView, layout: &Layout) {
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.rows > 1 {
+            g.text_bold(2, 1, "Sokoban", COL_ACCENT, COL_BG);
+        }
+        let Some(game) = &self.minigame.sokoban else { return };
+        let lines = [
+            format!("Level: {}/{}", game.level_index() + 1, game.level_count()),
+            format!("Score: {}", game.score()),
+            format!("Moves: {}", game.moves()),
+            format!("Total moves: {}", game.total_moves()),
+        ];
+        for (i, line) in lines.iter().enumerate() {
+            if 2 + i < layout.rows {
+                g.text(3, 2 + i, line, COL_FG, COL_BG);
+            }
+        }
+        if !self.minigame.notice.is_empty() && layout.rows > 2 {
+            g.text(24, 2, &self.minigame.notice, COL_GREEN, COL_BG);
+        }
+        let (ox, oy) = Self::minigame_board_origin();
+        for y in 0..game.height() {
+            for x in 0..game.width() {
+                let c = game.cell(x as i32, y as i32);
+                // CDDA draws goals as red-background
+                // space/$/@; the Classic grid keeps the
+                // level glyphs (. and *) with goal colour.
+                let (glyph, fg) = match c {
+                    '#' => ('#', COL_FG),
+                    '$' => ('$', COL_ACCENT),
+                    '*' => ('*', COL_GREEN),
+                    '.' => ('.', COL_RED),
+                    '@' | '+' => ('@', COL_GREEN),
+                    _ => (' ', COL_BG),
+                };
+                if ox + x < layout.cols && oy + y < layout.rows.saturating_sub(1) {
+                    g.set(
+                        ox + x,
+                        oy + y,
+                        Cell { ch: glyph, fg, bg: COL_BG, bold: c == '@', underline: false },
+                    );
+                }
+            }
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "<+> next  <-> prev  <r>eset  <q>uit  <u>ndo move  (h/j/k/l move)",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    fn render_minesweeper(&mut self, _view: &UiView, layout: &Layout) {
+        match self.minigame.mine_phase.clone() {
+            MinePhase::Difficulty => {
+                let mut rows: Vec<String> = crate::minigames::MINE_DIFFICULTIES
+                    .iter()
+                    .map(|(label, hot, w, h, bombs)| {
+                        format!("{hot}  {label}  ({w}x{h}, {bombs} bombs)")
+                    })
+                    .collect();
+                rows.push("c  Custom".to_string());
+                self.render_classic_list(
+                    layout,
+                    "Game Difficulty",
+                    "Minesweeper",
+                    &rows,
+                    "",
+                    "j/k move   hotkey/Enter choose",
+                );
+            }
+            MinePhase::Custom { stage, buf, .. } => {
+                let title = match stage {
+                    0 => "Level width:",
+                    1 => "Level height:",
+                    _ => "Number of bombs:",
+                };
+                let subtitle = if self.minigame.notice.is_empty() {
+                    "type a number, Enter confirms".to_string()
+                } else {
+                    self.minigame.notice.clone()
+                };
+                let rows = vec![format!("{buf}_")];
+                self.render_classic_list(
+                    layout,
+                    title,
+                    &subtitle,
+                    &rows,
+                    "",
+                    "Enter confirm   Esc back",
+                );
+            }
+            MinePhase::Playing => {
+                let g = &mut self.grid;
+                g.clear(COL_BG);
+                if layout.rows > 1 {
+                    g.text_bold(2, 1, "Minesweeper", COL_ACCENT, COL_BG);
+                }
+                let Some(game) = &self.minigame.mines else { return };
+                let flags = (0..game.height())
+                    .flat_map(|y| (0..game.width()).map(move |x| (x, y)))
+                    .filter(|&(x, y)| game.flagged_at(x, y))
+                    .count();
+                if layout.rows > 2 {
+                    g.text(
+                        3,
+                        2,
+                        &format!(
+                            "{}x{}  bombs: {}  flags: {}",
+                            game.width(),
+                            game.height(),
+                            game.bomb_count(),
+                            flags
+                        ),
+                        COL_FG,
+                        COL_BG,
+                    );
+                }
+                let (ox, oy) = Self::minigame_board_origin();
+                for y in 0..game.height() {
+                    for x in 0..game.width() {
+                        let glyph = game.display_at(x, y);
+                        let fg = match glyph {
+                            '#' => COL_FG,
+                            '!' => COL_ACCENT,
+                            '*' => COL_RED,
+                            ' ' => COL_DIM,
+                            _ => COL_GREEN,
+                        };
+                        let bg = if game.cursor() == (x, y) {
+                            COL_HILITE_BG
+                        } else {
+                            COL_BG
+                        };
+                        if ox + x < layout.cols
+                            && oy + y < layout.rows.saturating_sub(1)
+                        {
+                            g.set(
+                                ox + x,
+                                oy + y,
+                                Cell {
+                                    ch: glyph,
+                                    fg,
+                                    bg,
+                                    bold: game.cursor() == (x, y),
+                                    underline: false,
+                                },
+                            );
+                        }
+                    }
+                }
+                if layout.rows >= 1 {
+                    g.text(
+                        2,
+                        layout.rows - 1,
+                        "<n>ew level  <f>lag  <q>uit  Enter reveal  (h/j/k/l move)",
+                        COL_DIM,
+                        COL_BG,
+                    );
+                }
+            }
+        }
+    }
+
+    fn render_lightson(&mut self, _view: &UiView, layout: &Layout) {
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.rows > 1 {
+            g.text_bold(2, 1, "Lights on!", COL_ACCENT, COL_BG);
+        }
+        let Some(game) = &self.minigame.lights else { return };
+        if layout.rows > 2 {
+            g.text(
+                3,
+                2,
+                &format!("Wins: {}  Score: {}", game.wins(), game.score()),
+                COL_FG,
+                COL_BG,
+            );
+        }
+        if !self.minigame.notice.is_empty() && layout.rows > 3 {
+            g.text(3, 3, &self.minigame.notice, COL_GREEN, COL_BG);
+        }
+        let (ox, oy) = Self::minigame_board_origin();
+        for y in 0..game.height() {
+            for x in 0..game.width() {
+                let on = game.on_at(x, y);
+                let glyph = if on { '#' } else { '-' };
+                let fg = if on { COL_FG } else { COL_DIM };
+                let bg = if game.cursor() == (x, y) {
+                    COL_HILITE_BG
+                } else {
+                    COL_BG
+                };
+                if ox + x < layout.cols && oy + y < layout.rows.saturating_sub(1) {
+                    g.set(
+                        ox + x,
+                        oy + y,
+                        Cell {
+                            ch: glyph,
+                            fg,
+                            bg,
+                            bold: game.cursor() == (x, y),
+                            underline: false,
+                        },
+                    );
+                }
+            }
+        }
+        let legend_y = oy + game.height() + 1;
+        if legend_y + 2 < layout.rows {
+            g.text(2, legend_y, "Game goal: Switch all the lights on.", COL_DIM, COL_BG);
+            g.text(2, legend_y + 1, "Legend: # on, - off.", COL_DIM, COL_BG);
+            g.text(
+                2,
+                legend_y + 2,
+                "Toggle lights switches selected light and 4 its neighbors.",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "<spacebar or 5> toggle lights  <r>eset  <q>uit",
+                COL_DIM,
+                COL_BG,
+            );
         }
     }
 }

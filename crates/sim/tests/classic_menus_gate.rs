@@ -4970,3 +4970,318 @@ fn debug_catalogue_complete_and_help_rows() {
     drive(&mut world, &reg, "r/debug");
     assert!(contains(&world, "Debug menu"), "debug help rows: {:?}", rows(&world));
 }
+
+// ---- Classic-menus slice 13: minigames ----
+
+/// Sokoban logic (CDDA iuse_software_sokoban.cpp): push a
+/// package onto every goal to win (+500 once per level,
+/// auto-advance), walls/packages block, UNDO restores the
+/// pre-move board, RESET/NEXT/PREV wrap. CDDA move-count
+/// quirk: a push does not increment Moves (iMoves-- then
+/// ++), Total moves always increments.
+#[test]
+fn sokoban_logic_push_win_undo_and_levels() {
+    use sim::minigames::{Sokoban, SokobanEvent, SOKOBAN_LEVELS};
+    assert_eq!(SOKOBAN_LEVELS.len(), 10, "bounded subset of CDDA's 228");
+    let mut g = Sokoban::new();
+    assert_eq!(g.level_index(), 0);
+    assert_eq!(g.cell(1, 7), '@', "level 1 transcribed verbatim");
+    g.next_level();
+    assert_eq!(g.level_index(), 1);
+    g.prev_level();
+    g.prev_level();
+    assert_eq!(g.level_index(), 9, "PREV wraps to last");
+    g.next_level();
+    assert_eq!(g.level_index(), 0, "NEXT wraps to first");
+
+    let mut g = Sokoban::from_level(&["######", "#@ $.#", "#    #", "######"]);
+    assert_eq!(g.move_dir(-1, 0), SokobanEvent::Blocked, "wall blocks");
+    assert_eq!(g.moves(), 0);
+    assert_eq!(g.move_dir(1, 0), SokobanEvent::Moved);
+    assert_eq!(g.moves(), 1, "plain move counts");
+    assert_eq!(g.move_dir(1, 0), SokobanEvent::Won, "push onto goal wins");
+    assert_eq!(g.score(), 500, "CDDA +500 per level won");
+    assert_eq!(g.moves(), 0, "auto-advanced and reset (single level wraps)");
+    assert_eq!(g.total_moves(), 2, "total survives advance");
+    // Winning the same level again does not re-score.
+    g.move_dir(1, 0);
+    assert_eq!(g.move_dir(1, 0), SokobanEvent::Won);
+    assert_eq!(g.score(), 500, "mAlreadyWon: no double score");
+
+    // Undo restores player + package; reset restores level.
+    let mut g = Sokoban::from_level(&["#######", "#@ $ .#", "#######"]);
+    g.move_dir(1, 0);
+    assert_eq!(g.move_dir(1, 0), SokobanEvent::Moved, "push, not yet on goal");
+    assert_eq!(g.cell(4, 1), '$');
+    assert_eq!(g.moves(), 1, "push does not increment Moves (CDDA quirk)");
+    assert!(g.undo(), "undo the push");
+    assert_eq!(g.cell(3, 1), '$', "package back");
+    assert_eq!(g.player(), (2, 1));
+    assert!(g.undo(), "undo the plain move");
+    assert_eq!(g.player(), (1, 1));
+    assert!(!g.undo(), "undo stack empty");
+    g.move_dir(1, 0);
+    g.reset();
+    assert_eq!(g.player(), (1, 1));
+    assert_eq!(g.moves(), 0);
+    // Package against a wall cannot be pushed.
+    let mut g = Sokoban::from_level(&["#####", "#@$##", "#####"]);
+    assert_eq!(g.move_dir(1, 0), SokobanEvent::Blocked);
+}
+
+/// Minesweeper logic (CDDA iuse_software_minesweeper.cpp):
+/// seeded bomb placement (no first-click safety in CDDA),
+/// adjacency numbers, flood reveal through zeroes (and
+/// through flags, CDDA rec_reveal), FLAG toggles, CONFIRM
+/// on a bomb booms (even flagged), all safe seen wins.
+#[test]
+fn minesweeper_logic_seeded_reveal_flag_lose_win() {
+    use sim::minigames::{MineEvent, Minesweeper, MINE_DIFFICULTIES};
+    assert_eq!(MINE_DIFFICULTIES[0], ("Beginner", 'b', 8, 8, 10));
+    assert_eq!(MINE_DIFFICULTIES[1], ("Intermediate", 'i', 16, 16, 40));
+    assert_eq!(MINE_DIFFICULTIES[2], ("Expert", 'e', 30, 16, 99));
+    let a = Minesweeper::new(8, 8, 10, 42);
+    let b = Minesweeper::new(8, 8, 10, 42);
+    let bombs = |g: &Minesweeper| {
+        (0..8).flat_map(|y| (0..8).map(move |x| (x, y))).filter(|&(x, y)| g.bomb_at(x, y)).count()
+    };
+    assert_eq!(bombs(&a), 10);
+    assert_eq!(
+        (0..8).flat_map(|y| (0..8).map(move |x| (x, y))).filter(|&(x, y)| a.bomb_at(x, y)).collect::<Vec<_>>(),
+        (0..8).flat_map(|y| (0..8).map(move |x| (x, y))).filter(|&(x, y)| b.bomb_at(x, y)).collect::<Vec<_>>(),
+        "same seed, same board"
+    );
+    // Numbers + flood: one bomb in the corner.
+    let mut g = Minesweeper::from_bombs(4, 4, &[(0, 0)]);
+    assert_eq!(g.number_at(1, 1), 1);
+    assert_eq!(g.number_at(3, 3), 0);
+    g.set_cursor(3, 3);
+    assert_eq!(g.confirm(), MineEvent::Won, "flood reveals every safe cell");
+    assert_eq!(g.score(), 30, "CDDA win score");
+    // Flag toggle + flagged safe cell blocks the win until seen.
+    let mut g = Minesweeper::from_bombs(2, 2, &[(0, 0)]);
+    g.set_cursor(1, 1);
+    g.flag();
+    assert!(g.flagged_at(1, 1));
+    assert_eq!(g.confirm(), MineEvent::None, "CONFIRM on flagged safe does nothing");
+    g.flag();
+    assert!(!g.flagged_at(1, 1), "flag toggles off");
+    g.set_cursor(1, 0);
+    assert_eq!(g.confirm(), MineEvent::Revealed);
+    g.set_cursor(0, 1);
+    assert_eq!(g.confirm(), MineEvent::Revealed);
+    g.set_cursor(1, 1);
+    assert_eq!(g.confirm(), MineEvent::Won);
+    // Boom, including through a flag (CDDA checks bomb first).
+    let mut g = Minesweeper::from_bombs(2, 2, &[(0, 0)]);
+    g.flag();
+    assert_eq!(g.confirm(), MineEvent::Boom);
+    assert!(g.boom());
+    assert_eq!(g.score(), 5, "CDDA default score stands");
+    assert_eq!(g.display_at(0, 0), '!', "CDDA keeps the flag glyph after boom");
+    let mut g = Minesweeper::from_bombs(2, 2, &[(0, 0), (1, 1)]);
+    assert_eq!(g.confirm(), MineEvent::Boom);
+    assert_eq!(g.display_at(1, 1), '*', "unflagged bombs shown after boom");
+    // Cursor clamps at edges (CDDA move-if-inside).
+    let mut g = Minesweeper::from_bombs(3, 3, &[(2, 2)]);
+    g.move_cursor(-1, -1);
+    assert_eq!(g.cursor(), (0, 0));
+    g.move_cursor(1, 0);
+    assert_eq!(g.cursor(), (1, 0));
+}
+
+/// Lights On logic (CDDA iuse_software_lightson.cpp):
+/// toggle = self + 4 neighbours, win = ALL ON, generated
+/// levels are all-on scrambled by distinct toggles (so
+/// solvable), RESET restores the scramble, score is
+/// min(15, wins * 3).
+#[test]
+fn lightson_logic_toggle_win_reset_and_generation() {
+    use sim::minigames::LightsOn;
+    let mut g = LightsOn::from_grid(&[&[false, false], &[false, true]]);
+    assert_eq!(g.cursor(), (0, 0));
+    assert!(g.toggle(), "toggling (0,0) flips self+right+down: all on wins");
+    assert_eq!(g.wins(), 1);
+    assert_eq!(g.score(), 3);
+    // After a win CDDA deals a fresh level.
+    assert!(!g.all_on() || g.width() > 0);
+    let g2 = LightsOn::new(7);
+    let g3 = LightsOn::new(7);
+    assert_eq!((g2.width(), g2.height()), (g3.width(), g3.height()), "seeded size");
+    assert!((4..=6).contains(&g2.width()), "CDDA width rng(4,6)");
+    assert!((2..=7).contains(&g2.height()), "CDDA height = half-perimeter - width");
+    assert_eq!(
+        (0..g2.height()).flat_map(|y| (0..g2.width()).map(move |x| (x, y))).map(|(x, y)| g2.on_at(x, y)).collect::<Vec<_>>(),
+        (0..g3.height()).flat_map(|y| (0..g3.width()).map(move |x| (x, y))).map(|(x, y)| g3.on_at(x, y)).collect::<Vec<_>>(),
+        "same seed, same scramble"
+    );
+    // Reset restores the dealt scramble and cursor.
+    let mut g = LightsOn::new(11);
+    let dealt: Vec<bool> = (0..g.height())
+        .flat_map(|y| (0..g.width()).map(move |x| (x, y)))
+        .map(|(x, y)| g.on_at(x, y))
+        .collect();
+    g.move_cursor(1, 1);
+    g.toggle();
+    g.reset();
+    assert_eq!(g.cursor(), (0, 0));
+    assert_eq!(
+        (0..g.height()).flat_map(|y| (0..g.width()).map(move |x| (x, y))).map(|(x, y)| g.on_at(x, y)).collect::<Vec<_>>(),
+        dealt,
+        "reset restores scramble"
+    );
+    // Cursor clamps (CDDA clamp).
+    g.move_cursor(-5, -5);
+    assert_eq!(g.cursor(), (0, 0));
+}
+
+/// Entry (CDDA iuse::portable_game): Apply a carried
+/// PORTABLE_GAME item (handheld game system) opens "What
+/// do you want to play?" with CDDA's six entries; the
+/// three in-scope games start, the rest are declared
+/// unavailable. Cancelling costs no time; quitting a game
+/// spends CDDA's 15-minute ACT_GAME chunk and logs the
+/// score (morale itself unmodelled, declared).
+#[test]
+fn minigame_entry_via_apply_and_exit_spends_15_minutes() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    add_item(&mut world, &reg, "portable_game", 1);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "a");
+    click_text(&mut world, &reg, "handheld game system");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "GameChoice", "{:?}", rows(&world));
+    for token in ["What do you want to play?", "Sokoban", "Minesweeper", "Lights on!"] {
+        assert!(contains(&world, token), "choice shows {token}: {:?}", rows(&world));
+    }
+    assert_eq!(world.game_turn, turn, "choice menu is not a turn");
+    // Out-of-scope entries are declared, never fake-played.
+    drive(&mut world, &reg, "1");
+    assert_eq!(state(&world), "GameChoice");
+    assert!(contains(&world, "unavailable"), "{:?}", rows(&world));
+    // Cancel: no time.
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn, "cancel costs nothing");
+    // Play Sokoban, move, quit with q: exactly 15 minutes.
+    drive(&mut world, &reg, "a");
+    click_text(&mut world, &reg, "handheld game system");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "3");
+    assert_eq!(state(&world), "Sokoban", "{:?}", rows(&world));
+    assert!(contains(&world, "Level: 1/10"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "lluu");
+    assert_eq!(world.game_turn, turn, "in-game keys spend no sim time");
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn + 900, "CDDA 15-minute game chunk");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("play on your handheld game system")),
+        "CDDA play line: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    assert_eq!(carried_count(&world, &reg, "portable_game"), 1, "device not consumed");
+}
+
+/// Minesweeper + Lights On through the UI: difficulty
+/// choice (b/i/e/c hotkeys, CDDA uilist), FLAG/CONFIRM/
+/// NEW keys, Lights On space/5 toggle + r reset, QUIT
+/// keys (Esc/q/Q/Space per generic QUIT, space being
+/// TOGGLE in Lights On). Interim Modern: Classic grid,
+/// no MenuView/HudView publish.
+#[test]
+fn minigame_minesweeper_lightson_ui_and_interim_modern() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    add_item(&mut world, &reg, "portable_game", 1);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "a");
+    click_text(&mut world, &reg, "handheld game system");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "4");
+    assert_eq!(state(&world), "Minesweeper", "{:?}", rows(&world));
+    assert!(contains(&world, "Game Difficulty"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "b");
+    assert!(contains(&world, "Minesweeper"), "{:?}", rows(&world));
+    assert!(contains(&world, "########"), "8-wide beginner board: {:?}", rows(&world));
+    drive(&mut world, &reg, "f");
+    assert!(contains(&world, "!#######"), "flag at cursor: {:?}", rows(&world));
+    drive(&mut world, &reg, "n");
+    assert!(contains(&world, "Game Difficulty"), "NEW re-asks difficulty");
+    drive(&mut world, &reg, "i");
+    assert!(contains(&world, "################"), "16-wide intermediate: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn + 900);
+
+    // Lights On: space toggles (not QUIT), r resets, q quits.
+    drive(&mut world, &reg, "a");
+    click_text(&mut world, &reg, "handheld game system");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "5");
+    assert_eq!(state(&world), "LightsOn", "{:?}", rows(&world));
+    assert!(contains(&world, "Lights on!"), "{:?}", rows(&world));
+    let before = rows(&world);
+    drive(&mut world, &reg, " ");
+    assert_eq!(state(&world), "LightsOn", "space toggles, does not quit");
+    assert_ne!(rows(&world), before, "toggle changed the board");
+    drive(&mut world, &reg, "r");
+    assert_eq!(rows(&world), before, "reset restores dealt board");
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn + 1800);
+
+    // Interim Modern: Classic grid under Modern, no publish.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    add_item(&mut world, &reg, "portable_game", 1);
+    drive(&mut world, &reg, "a");
+    click_text(&mut world, &reg, "handheld game system");
+    let msgs = world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "GameChoice");
+    assert!(contains(&world, "What do you want to play?"), "Classic grid under Modern");
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_) | MessageT::HudView(_))),
+        "interim: no publish"
+    );
+    assert!(world.ui.menu_view().is_none());
+    drive(&mut world, &reg, "3");
+    assert_eq!(state(&world), "Sokoban");
+    assert!(contains(&world, "Sokoban"), "Classic grid under Modern: {:?}", rows(&world));
+}
+
+/// Declared palette/action entry: "Play a game" requires
+/// a carried PORTABLE_GAME device (CDDA gating); without
+/// one it refuses by name and opens nothing.
+#[test]
+fn minigame_palette_entry_requires_device() {
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    world.apply_input(&reg, &code(KEY_F4));
+    drive(&mut world, &reg, "play game");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Gameplay", "{:?}", rows(&world));
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("need")),
+        "refusal logged: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    add_item(&mut world, &reg, "portable_game", 1);
+    world.apply_input(&reg, &code(KEY_F4));
+    drive(&mut world, &reg, "play game");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "GameChoice", "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+}
+
+/// Help lists the three minigame contexts with CDDA keys.
+#[test]
+fn minigame_help_rows() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut world, &reg, "?/sokoban");
+    assert!(contains(&world, "Next level"), "SOKOBAN rows: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "r/minesweeper");
+    assert!(contains(&world, "Toggle flag"), "MINESWEEPER rows: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "r/lightson");
+    assert!(contains(&world, "Toggle lights"), "LIGHTSON rows: {:?}", rows(&world));
+}

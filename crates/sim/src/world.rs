@@ -5460,7 +5460,11 @@ impl World {
             | UiState::DebugMenu
             | UiState::DebugMode
             | UiState::DebugPick
-            | UiState::EditMap => false,
+            | UiState::EditMap
+            | UiState::GameChoice
+            | UiState::Sokoban
+            | UiState::Minesweeper
+            | UiState::LightsOn => false,
             UiState::Inventory => {
                 self.ui.effective_menu_style(MenuId::Inventory)
                     == MenuStyle::Modern
@@ -5571,7 +5575,11 @@ impl World {
                 | UiState::DebugMenu
                 | UiState::DebugMode
                 | UiState::DebugPick
-                | UiState::EditMap => {
+                | UiState::EditMap
+                | UiState::GameChoice
+                | UiState::Sokoban
+                | UiState::Minesweeper
+                | UiState::LightsOn => {
                     unreachable!("menu_modern gates these states out")
                 }
             };
