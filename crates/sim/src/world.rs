@@ -671,6 +671,24 @@ pub struct World {
     /// chargen baseline. Feeds the sidebar stat lines and the
     /// derived speed / weight capacity.
     pub player_stats: PlayerStats,
+    /// Slice 10 created-character identity: name +
+    /// profession/scenario ids. Empty for scene-started
+    /// games (their rendering is unchanged).
+    pub player_name: String,
+    pub player_profession: String,
+    pub player_scenario: String,
+    /// Slice 10 world state: the created world's options
+    /// (None until a world is created / a game starts),
+    /// the in-flight worldgen/chargen session, in-memory
+    /// character templates (save excluded), and the
+    /// MONSTER_SPEED creature-tick cadence accumulator.
+    pub world_options: Option<crate::chargen::WorldOptions>,
+    pub new_game: Option<crate::chargen::NewGameSession>,
+    pub templates: Vec<crate::chargen::CharTemplate>,
+    pub monster_speed_pct: i32,
+    pub monster_move_credit: i32,
+    /// Scene seed (slice 10: the default world seed).
+    pub scene_seed: i64,
     /// The player's skill levels (the skill model, Joey
     /// 2026-12-08): skill id -> level, seeded from the
     /// scene's `skills` key at world creation. Absent id =
@@ -1671,6 +1689,15 @@ impl World {
                 perception: s[3],
             }),
             player_skills: scene.skills.iter().cloned().collect(),
+            player_name: String::new(),
+            player_profession: String::new(),
+            player_scenario: String::new(),
+            world_options: None,
+            new_game: None,
+            templates: Vec::new(),
+            monster_speed_pct: 100,
+            monster_move_credit: 0,
+            scene_seed: scene.seed,
             player_vitals: {
                 let mut v = PlayerVitals::default();
                 for (k, value) in &scene.vitals { v.set(k, *value); }
@@ -3398,12 +3425,29 @@ impl World {
         let character = {
             let in_character = self.ui.state() == UiState::Character;
             let skills = if in_character {
-                let mut ids: std::collections::BTreeSet<String> = reg
-                    .recipes()
+                // Slice 10: the imported skill table
+                // (sort_rank order, displayable skills) is
+                // the universe when present; older defs
+                // fall back to the recipe corpus ids.
+                let mut ids: Vec<String> = reg
+                    .skills()
                     .iter()
-                    .filter_map(|r| r.skill_used.clone())
+                    .filter(|k| k.display_category.as_deref() != Some("none"))
+                    .map(|k| k.id.clone())
                     .collect();
-                ids.extend(self.player_skills.keys().cloned());
+                if ids.is_empty() {
+                    let set: std::collections::BTreeSet<String> = reg
+                        .recipes()
+                        .iter()
+                        .filter_map(|r| r.skill_used.clone())
+                        .collect();
+                    ids = set.into_iter().collect();
+                }
+                for id in self.player_skills.keys() {
+                    if !ids.contains(id) {
+                        ids.push(id.clone());
+                    }
+                }
                 ids.into_iter()
                     .map(|id| {
                         let level = self.player_skill(&id);
@@ -3772,6 +3816,7 @@ impl World {
         } else {
             crate::ui::UiManagerView::default()
         };
+        let chargen = self.chargen_view(reg);
         UiView {
             scene_name: self.name.clone(),
             player_pos,
@@ -3877,6 +3922,17 @@ impl World {
             zones,
             zone_types,
             managers,
+            chargen,
+            player_name: self.player_name.clone(),
+            player_profession: reg
+                .profession(&self.player_profession)
+                .map(|p| p.name.clone())
+                .unwrap_or_default(),
+            worlds: self
+                .world_options
+                .as_ref()
+                .map(|w| vec![w.name.clone()])
+                .unwrap_or_default(),
         }
     }
 
@@ -5172,7 +5228,13 @@ impl World {
             | UiState::Safemode
             | UiState::AutoNotes
             | UiState::Distraction
-            | UiState::Colors => false,
+            | UiState::Colors
+            | UiState::WorldGen
+            | UiState::WorldGenMods
+            | UiState::WorldGenOptions
+            | UiState::CharGen
+            | UiState::TemplateSelect
+            | UiState::WorldManage => false,
             UiState::Inventory => {
                 self.ui.effective_menu_style(MenuId::Inventory)
                     == MenuStyle::Modern
@@ -5268,7 +5330,13 @@ impl World {
                 | UiState::Safemode
                 | UiState::AutoNotes
                 | UiState::Distraction
-                | UiState::Colors => {
+                | UiState::Colors
+                | UiState::WorldGen
+                | UiState::WorldGenMods
+                | UiState::WorldGenOptions
+                | UiState::CharGen
+                | UiState::TemplateSelect
+                | UiState::WorldManage => {
                     unreachable!("menu_modern gates these states out")
                 }
             };
@@ -5796,6 +5864,251 @@ impl World {
         };
         if let Some(e) = self.entities.iter_mut().find(|e| e.id == id) {
             e.hp_frac = frac;
+        }
+    }
+
+    /// Slice 10 chargen/worldgen view data: built while
+    /// a new-game state or the MainMenu is up (the
+    /// managers-view shape). Catalogs come from the
+    /// imported profession/skill/scenario tables,
+    /// filtered by the session scenario + meta-progress.
+    pub fn chargen_view(&self, reg: &DefRegistry) -> crate::chargen::ChargenView {
+        use crate::chargen::*;
+        if !self.ui.state().is_new_game() && self.ui.state() != UiState::MainMenu {
+            return ChargenView::default();
+        }
+        let session = self.new_game.clone();
+        let (scenario_id, meta, male, outfit_male) = match &session {
+            Some(s) => (
+                s.build.scenario.clone(),
+                s.world.meta_progress,
+                s.build.male,
+                s.build.outfit_male,
+            ),
+            None => ("evacuee".to_string(), true, true, true),
+        };
+        let professions = permitted_professions(reg, &scenario_id, meta)
+            .into_iter()
+            .map(|p| prof_row(p, male, outfit_male))
+            .collect();
+        let hobbies = reg
+            .professions()
+            .iter()
+            .filter(|p| p.hobby)
+            .filter(|p| !(meta && p.requirement.is_some()))
+            .map(|p| prof_row(p, male, outfit_male))
+            .collect();
+        let scenarios = reg
+            .scenarios()
+            .iter()
+            .filter(|s| !(meta && s.requirement.is_some()))
+            .map(|s| ScenRow {
+                id: s.id.clone(),
+                name: s.name.clone(),
+                description: s.description.clone().unwrap_or_default(),
+                points: s.point_cost(),
+                start_name: s.start_name.clone().unwrap_or_default(),
+            })
+            .collect();
+        let forbidden: Vec<String> = reg
+            .scenario(&scenario_id)
+            .map(|s| s.forbidden_traits.clone())
+            .unwrap_or_default();
+        let traits = reg
+            .mutations()
+            .iter()
+            .filter(|m| m.starting_trait && m.valid && m.player_display)
+            .filter(|m| !forbidden.contains(&m.id))
+            .map(|m| TraitRow {
+                id: m.id.clone(),
+                name: m.name.clone(),
+                description: m.description.clone().unwrap_or_default(),
+                points: m.points.unwrap_or(0),
+            })
+            .collect();
+        let skills = reg
+            .skills()
+            .iter()
+            .filter(|k| k.display_category.as_deref() != Some("none"))
+            .map(|k| SkillRow {
+                id: k.id.clone(),
+                name: k.name.clone(),
+                description: k.description.clone().unwrap_or_default(),
+            })
+            .collect();
+        let locations = reg
+            .scenario(&scenario_id)
+            .map(|s| {
+                s.allowed_locs
+                    .iter()
+                    .map(|id| {
+                        let name = reg
+                            .start_location(id)
+                            .map(|l| l.name.clone())
+                            .filter(|n| !n.is_empty())
+                            .unwrap_or_else(|| id.clone());
+                        (id.clone(), name)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (locked_traits, points_line, overspend, unspent) = match &session {
+            Some(s) => (
+                s.build.locked_traits(reg),
+                points_line(s.pool, reg, &s.build),
+                overspend_popup(s.pool, reg, &s.build).map(str::to_string),
+                has_unspent(s.pool, reg, &s.build),
+            ),
+            None => (Vec::new(), String::new(), None, false),
+        };
+        ChargenView {
+            session,
+            professions,
+            hobbies,
+            scenarios,
+            traits,
+            skills,
+            templates: self.templates.iter().map(|t| t.name.clone()).collect(),
+            locations,
+            locked_traits,
+            points_line,
+            overspend,
+            unspent,
+        }
+    }
+
+    /// Slice 10: clear carried/worn/wielded (created
+    /// character gear replaces the scene stand-in's).
+    pub fn clear_carried(&mut self) {
+        self.carried.clear();
+        self.worn.clear();
+        self.wielded = None;
+    }
+
+    /// Slice 10 SPAWN_DENSITY: scale the scene monster
+    /// population at game start (declared scene-population
+    /// scaling). Duplicates copy existing monsters onto
+    /// free passable tiles near them; excess removes from
+    /// the end. Deterministic (world RNG).
+    pub fn scale_monster_population(&mut self, reg: &DefRegistry, density: f32) {
+        let monsters: Vec<(u64, u32, Option<String>, [i32; 3])> = self
+            .entities
+            .iter()
+            .filter(|e| Some(e.id) != self.player_id)
+            .map(|e| {
+                let pos = e
+                    .pos
+                    .as_ref()
+                    .map(|p| [p.x, p.y, p.z])
+                    .unwrap_or([0, 0, 0]);
+                (e.id, e.type_def, e.sprite_id.clone(), pos)
+            })
+            .collect();
+        if monsters.is_empty() {
+            return;
+        }
+        let target = ((monsters.len() as f32 * density).round() as usize).min(200);
+        if target < monsters.len() {
+            let remove: Vec<u64> = monsters[target..].iter().map(|m| m.0).collect();
+            self.entities.retain(|e| !remove.contains(&e.id));
+            for id in remove {
+                self.hp.remove(&id);
+            }
+            return;
+        }
+        let mut spawned = monsters.len();
+        let mut guard = 0;
+        while spawned < target && guard < 4000 {
+            guard += 1;
+            let (_, _, sprite, pos) =
+                &monsters[(self.rng.below(monsters.len() as u64)) as usize];
+            let Some(sprite) = sprite.clone() else {
+                break;
+            };
+            let dx = self.rng.below(9) as i32 - 4;
+            let dy = self.rng.below(9) as i32 - 4;
+            let at = [pos[0] + dx, pos[1] + dy, pos[2]];
+            if self.entity_at(at).is_some() || !self.passable(reg, at) {
+                continue;
+            }
+            if self.spawn_monster(reg, &sprite, at).is_some() {
+                spawned += 1;
+            }
+        }
+    }
+
+    /// Slice 10 ITEM_SPAWNRATE: scale ground stack counts
+    /// at game start (declared). Stacks rounding to zero
+    /// are removed.
+    pub fn scale_ground_items(&mut self, rate: f32) {
+        if (rate - 1.0).abs() < f32::EPSILON {
+            return;
+        }
+        for block in &mut self.blocks {
+            let mut changed = false;
+            for tile in &mut block.tiles {
+                let before = tile.items.len();
+                tile.items.retain_mut(|(_, count)| {
+                    let next = (*count as f32 * rate).round();
+                    if next < 1.0 {
+                        false
+                    } else {
+                        *count = (next as u16).max(1);
+                        true
+                    }
+                });
+                if tile.items.len() != before {
+                    changed = true;
+                }
+            }
+            if changed {
+                self.dirty
+                    .insert((block.origin.x, block.origin.y, block.origin.z));
+            }
+        }
+    }
+
+    /// Slice 10 MONSTER_RESILIENCE: scale monster HP.
+    pub fn scale_monster_hp(&mut self, reg: &DefRegistry, pct: i32) {
+        if pct == 100 {
+            return;
+        }
+        let ids: Vec<u64> = self
+            .entities
+            .iter()
+            .filter(|e| Some(e.id) != self.player_id)
+            .map(|e| e.id)
+            .collect();
+        for id in ids {
+            if let Some(hp) = self.hp.get_mut(&id) {
+                *hp = ((*hp as i64 * pct as i64) / 100).max(1) as i32;
+            }
+            self.sync_hp_frac(reg, id);
+        }
+    }
+
+    /// Slice 10 BLACK_ROAD (Surrounded start): zombies on
+    /// free passable tiles around the player.
+    pub fn spawn_surrounded(&mut self, reg: &DefRegistry, count: usize) {
+        let Some(pos) = self.player_pos() else {
+            return;
+        };
+        let mut spawned = 0;
+        let mut guard = 0;
+        while spawned < count && guard < 2000 {
+            guard += 1;
+            let dx = self.rng.below(13) as i32 - 6;
+            let dy = self.rng.below(13) as i32 - 6;
+            if dx.abs() < 3 && dy.abs() < 3 {
+                continue;
+            }
+            let at = [pos[0] + dx, pos[1] + dy, pos[2]];
+            if self.entity_at(at).is_some() || !self.passable(reg, at) {
+                continue;
+            }
+            if self.spawn_monster(reg, "mon_zombie", at).is_some() {
+                spawned += 1;
+            }
         }
     }
 
@@ -6486,7 +6799,14 @@ impl World {
             self.tick_fields(reg);
             self.tick_vehicles(reg);
             self.recompute_visibility(reg);
-            self.tick_creatures(reg);
+            // Slice 10 MONSTER_SPEED: creature ticks run
+            // at speed% cadence (100 = exactly one pass,
+            // the scene-started behaviour unchanged).
+            self.monster_move_credit += self.monster_speed_pct;
+            while self.monster_move_credit >= 100 {
+                self.monster_move_credit -= 100;
+                self.tick_creatures(reg);
+            }
             // Slice 8: auto-notes discovery/notes over the
             // fresh visibility, then the safemode
             // hostile-spotted evaluation (rules.rs).

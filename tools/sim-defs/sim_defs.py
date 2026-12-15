@@ -118,6 +118,15 @@ those computed values are still not emitted (the generic's
 requirements ride instead) — a declared gap for the slice
 that first reads turret requirements.
 
+Classic-menus slice 10 (2026-12-15, chargen + worldgen):
+top-level `professions` (320 `profession` entries incl.
+121 hobbies: points, skills, locked traits, proficiencies,
+flags, requirement, starting items flattened per outfit set
+-- collections recursive, distributions first-entry declared),
+`skills` (28, sort_rank order), `scenarios` (60: points,
+allowed_locs, permitted professions, forced traits, start
+dates) and `start_locations` sections. Additive only.
+
 Classic-menus slice 3 (2026-12-15, advanced inventory /
 container contents / volume capacity): per-item `pockets`
 (the resolved `pocket_data` list: `pocket_type`,
@@ -1843,6 +1852,251 @@ def build_zone_types(by_type):
     return out
 
 
+def _flatten_item_entries(entries, groups, stats, depth=0):
+    """Profession starting-item entries -> flat gear rows
+    [{item, count, auto_wield?, no_auto_equip?}] (slice 10).
+    CDDA loads these as item_groups (profession.cpp
+    load_item_group over both/male/female): a `collection`
+    group yields every entry, a `distribution` group yields
+    one weighted pick. The sim's bounded deterministic form:
+    collections flatten recursively; a distribution yields
+    its FIRST entry (declared -- no item-group rolls in the
+    sim, the slice-7 construction precedent). `count` wins,
+    else `charges` (ammo/magazines), else 1; container-item /
+    contents-item / ammo-item ride as their own gear rows;
+    custom-flags auto_wield / no_auto_equip are carried
+    (newcharacter.cpp add_profession_items). Unresolvable
+    groups/entries are counted in stats, never guessed."""
+    out = []
+    if depth > 8 or not isinstance(entries, list):
+        if entries:
+            stats["profession_items_unparsed"] += 1
+        return out
+    for entry in entries:
+        if not isinstance(entry, dict):
+            stats["profession_items_unparsed"] += 1
+            continue
+        flags = as_str_list(entry.get("custom-flags"))
+        if isinstance(entry.get("group"), str):
+            group = groups.get(entry["group"])
+            if group is None:
+                stats["profession_item_groups_missing"] += 1
+                continue
+            sub = group.get("entries") or []
+            if group.get("subtype") == "distribution":
+                sub = sub[:1]
+                stats["profession_item_distributions_first"] += 1
+            rows = _flatten_item_entries(sub, groups, stats, depth + 1)
+            for row in rows:
+                for flag in ("auto_wield", "no_auto_equip"):
+                    if flag in flags:
+                        row[flag] = True
+            out.extend(rows)
+            continue
+        # Inline sub-groups (item_group entry shape):
+        # collection yields every entry, distribution its
+        # first (declared, as for named groups above).
+        inline = None
+        if isinstance(entry.get("collection"), list):
+            inline = entry["collection"]
+        elif isinstance(entry.get("distribution"), list):
+            inline = entry["distribution"][:1]
+            stats["profession_item_distributions_first"] += 1
+        if inline is not None:
+            rows = _flatten_item_entries(inline, groups, stats,
+                                         depth + 1)
+            for row in rows:
+                for flag in ("auto_wield", "no_auto_equip"):
+                    if flag in flags:
+                        row[flag] = True
+            out.extend(rows)
+            continue
+        item = entry.get("item")
+        if not isinstance(item, str) or not item:
+            stats["profession_items_unparsed"] += 1
+            continue
+        count = _int_or_none(entry.get("count"))
+        if count is None and isinstance(entry.get("count"), list) \
+                and entry["count"]:
+            # [min, max] roll: bounded form takes the min.
+            count = _int_or_none(entry["count"][0])
+        if count is None:
+            count = _int_or_none(entry.get("charges"))
+        row = {"item": item, "count": max(1, count or 1)}
+        for flag in ("auto_wield", "no_auto_equip"):
+            if flag in flags:
+                row[flag] = True
+        out.append(row)
+        for field in ("container-item", "contents-item",
+                      "ammo-item", "entry-wrapper"):
+            extra = entry.get(field)
+            if isinstance(extra, str) and extra:
+                out.append({"item": extra, "count": 1})
+            elif isinstance(extra, list):
+                for sub_item in extra:
+                    if isinstance(sub_item, str) and sub_item:
+                        out.append({"item": sub_item, "count": 1})
+        contents_group = entry.get("contents-group")
+        if isinstance(contents_group, str) and contents_group:
+            out.extend(_flatten_item_entries(
+                [{"group": contents_group}], groups, stats,
+                depth + 1))
+    return out
+
+
+def build_professions(by_type, stats):
+    """The profession table (Classic-menus slice 10):
+    resolved `profession` entries (data/json/professions.json
+    + hobbies.json; subtype "hobby" = BACKGROUND tab,
+    profession.cpp is_hobby), sorted by id. Carries what
+    chargen reads (newcharacter.cpp set_profession /
+    set_hobbies, profession.cpp load): name (male/female
+    forms when the JSON carries them), description, points
+    (point_cost), skills [[id, level]], traits (locked
+    traits), proficiencies, flags, requirement (meta
+    progression gate id), and starting items flattened per
+    outfit set (both/male/female) by _flatten_item_entries.
+    Missions/vehicle/pets/addictions/recipes are not
+    imported (declared sim-side gaps)."""
+    groups = {}
+    for _rel, entry in by_type.get("item_group", []):
+        gid = entry.get("id")
+        if isinstance(gid, str) and gid:
+            groups[gid] = entry
+    resolved, _report = resolve_entries(by_type.get("profession", []))
+    out = []
+    for pid in sorted(resolved):
+        entry = resolved[pid]
+        name, _fb = extract_name(entry, pid)
+        row = {"id": pid, "name": name}
+        raw_name = entry.get("name")
+        if isinstance(raw_name, dict):
+            for field, key in (("name_male", "name_male"),
+                               ("name_female", "name_female")):
+                val = raw_name.get(field)
+                if isinstance(val, str) and val:
+                    row[key] = val
+        desc = extract_description(entry)
+        if desc:
+            row["description"] = desc
+        points = _int_or_none(entry.get("points"))
+        if points is not None:
+            row["points"] = points
+        if entry.get("subtype") == "hobby":
+            row["hobby"] = True
+        skills = []
+        for sk in entry.get("skills") or []:
+            if isinstance(sk, dict) and isinstance(sk.get("name"), str):
+                level = _int_or_none(sk.get("level"))
+                if level is not None:
+                    skills.append([sk["name"], level])
+        if skills:
+            row["skills"] = skills
+        for field in ("traits", "proficiencies", "flags"):
+            vals = as_str_list(entry.get(field))
+            if vals:
+                row[field] = vals
+        req = entry.get("requirement")
+        if isinstance(req, str) and req:
+            row["requirement"] = req
+        items = entry.get("items")
+        if isinstance(items, dict):
+            for outfit in ("both", "male", "female"):
+                sub = items.get(outfit)
+                entries = sub.get("entries") if isinstance(sub, dict) else None
+                rows = _flatten_item_entries(entries, groups, stats)
+                if rows:
+                    row[f"items_{outfit}"] = rows
+        out.append(row)
+    return out
+
+
+def build_skills(by_type):
+    """The skill table (slice 10): resolved `skill` entries
+    (data/json/skills.json), in sort_rank order (the chargen
+    SKILLS tab order, skill.cpp display sort). Carries name,
+    description, display_category, sort_rank."""
+    resolved, _report = resolve_entries(by_type.get("skill", []))
+    out = []
+    for sid, entry in resolved.items():
+        name, _fb = extract_name(entry, sid)
+        row = {"id": sid, "name": name}
+        desc = extract_description(entry)
+        if desc:
+            row["description"] = desc
+        cat = entry.get("display_category")
+        if isinstance(cat, str) and cat:
+            row["display_category"] = cat
+        rank = _int_or_none(entry.get("sort_rank"))
+        if rank is not None:
+            row["sort_rank"] = rank
+        out.append(row)
+    out.sort(key=lambda r: (r.get("sort_rank", 0), r["id"]))
+    return out
+
+
+def build_scenarios(by_type):
+    """The scenario table (slice 10): resolved `scenario`
+    entries (data/json/scenarios.json), sorted by id.
+    Carries what chargen reads (newcharacter.cpp
+    set_scenario, scenario.cpp load): name, description,
+    points, start_name, allowed_locs, professions (the
+    permitted-profession restriction when present),
+    add_professions, flags, forced_traits, traits,
+    forbidden_traits, requirement, and the start_of_*
+    calendar objects verbatim ({hour, day, season, year}).
+    Missions/eoc/map_extra/surround_groups/vehicle are not
+    imported (declared sim-side gaps)."""
+    resolved, _report = resolve_entries(by_type.get("scenario", []))
+    out = []
+    for sid in sorted(resolved):
+        entry = resolved[sid]
+        name, _fb = extract_name(entry, sid)
+        row = {"id": sid, "name": name}
+        desc = extract_description(entry)
+        if desc:
+            row["description"] = desc
+        points = _int_or_none(entry.get("points"))
+        if points is not None:
+            row["points"] = points
+        start_name = entry.get("start_name")
+        if isinstance(start_name, str) and start_name:
+            row["start_name"] = start_name
+        for field in ("allowed_locs", "professions",
+                      "add_professions", "flags", "forced_traits",
+                      "traits", "forbidden_traits"):
+            vals = as_str_list(entry.get(field))
+            if vals:
+                row[field] = vals
+        req = entry.get("requirement")
+        if isinstance(req, str) and req:
+            row["requirement"] = req
+        for field in ("start_of_cataclysm", "start_of_game"):
+            val = entry.get(field)
+            if isinstance(val, dict) and val:
+                row[field] = {
+                    k: val[k] for k in ("hour", "day", "season", "year")
+                    if k in val
+                }
+        out.append(row)
+    return out
+
+
+def build_start_locations(by_type):
+    """The start-location table (slice 10): resolved
+    `start_location` entries, sorted by id -- the CHOOSE_LOCATION
+    (/) list names for a scenario's allowed_locs."""
+    resolved, _report = resolve_entries(
+        by_type.get("start_location", []))
+    out = []
+    for lid in sorted(resolved):
+        entry = resolved[lid]
+        name, _fb = extract_name(entry, lid)
+        out.append({"id": lid, "name": name})
+    return out
+
+
+
 # --------------------------------------------------------------------------
 # Vehicle-editing slice 0 (plan 2026-12-14 §2.5): the vpart block
 # --------------------------------------------------------------------------
@@ -2557,6 +2811,10 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
     constructions, construction_groups, construction_categories = \
         build_constructions(by_type, p1_stats)
     zone_types = build_zone_types(by_type)
+    professions = build_professions(by_type, p1_stats)
+    skills = build_skills(by_type)
+    scenarios = build_scenarios(by_type)
+    start_locations = build_start_locations(by_type)
     meta = build_meta(data_dir)
     p1_stats["item_categories"] = len(item_categories)
     p1_stats["recipe_categories"] = len(recipe_categories)
@@ -2568,6 +2826,10 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
     p1_stats["construction_groups"] = len(construction_groups)
     p1_stats["construction_categories"] = len(construction_categories)
     p1_stats["zone_types"] = len(zone_types)
+    p1_stats["professions"] = len(professions)
+    p1_stats["skills"] = len(skills)
+    p1_stats["scenarios"] = len(scenarios)
+    p1_stats["start_locations"] = len(start_locations)
     p1_stats["tips"] = len(meta["tips"])
     p1_stats["motd_chars"] = len(meta["motd"] or "")
     p1_stats["title_lines"] = len(meta["title"])
@@ -2595,6 +2857,10 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
         "construction_groups": construction_groups,
         "construction_categories": construction_categories,
         "zone_types": zone_types,
+        "professions": professions,
+        "skills": skills,
+        "scenarios": scenarios,
+        "start_locations": start_locations,
         "meta": meta,
     }
     return table, build_report
@@ -3296,6 +3562,58 @@ def run_validate(data_dir, defs_path, known_dangling_path, tile_config,
     if not lig or lig.get("hidden") is not True \
             or lig.get("can_be_personal"):
         failures.append("zone type spot check failed: LOOT_ITEM_GROUP")
+    # Slice 10 chargen tables: recomputation + spot checks
+    # (unemployed gear/skills shape, evacuee points/locs,
+    # fabrication sort rank).
+    exp_profs = build_professions(
+        by_type_v, {"profession_items_unparsed": 0,
+                    "profession_item_groups_missing": 0,
+                    "profession_item_distributions_first": 0})
+    act_profs = table.get("professions", [])
+    p1_checks["professions_expected"] = len(exp_profs)
+    p1_checks["professions_actual"] = len(act_profs)
+    if len(act_profs) != len(exp_profs):
+        failures.append(
+            f"profession count mismatch: expected {len(exp_profs)} "
+            f"from source, got {len(act_profs)}")
+    unemployed = next((p for p in act_profs
+                       if p.get("id") == "unemployed"), None)
+    unemp_items = [r.get("item") for r in
+                   (unemployed or {}).get("items_both", [])]
+    unemp_ok = bool(unemployed) and unemployed.get("points") == 0 \
+        and "jeans" in unemp_items and "pockknife" in unemp_items
+    p1_checks["unemployed_inputs"] = unemp_ok
+    if not unemp_ok:
+        failures.append("profession spot check failed: unemployed")
+    exp_skills = build_skills(by_type_v)
+    act_skills = table.get("skills", [])
+    p1_checks["skills_expected"] = len(exp_skills)
+    p1_checks["skills_actual"] = len(act_skills)
+    if len(act_skills) != len(exp_skills):
+        failures.append("skill count mismatch")
+    fab = next((k for k in act_skills if k.get("id") == "fabrication"),
+               None)
+    if not fab or fab.get("sort_rank") != 17000:
+        failures.append("skill spot check failed: fabrication")
+    exp_scen = build_scenarios(by_type_v)
+    act_scen = table.get("scenarios", [])
+    p1_checks["scenarios_expected"] = len(exp_scen)
+    p1_checks["scenarios_actual"] = len(act_scen)
+    if len(act_scen) != len(exp_scen):
+        failures.append("scenario count mismatch")
+    evacuee = next((c for c in act_scen if c.get("id") == "evacuee"),
+                   None)
+    evac_ok = bool(evacuee) and evacuee.get("points") == 0 \
+        and "sloc_shelter_a" in evacuee.get("allowed_locs", [])
+    p1_checks["evacuee_inputs"] = evac_ok
+    if not evac_ok:
+        failures.append("scenario spot check failed: evacuee")
+    exp_locs = build_start_locations(by_type_v)
+    act_locs = table.get("start_locations", [])
+    p1_checks["start_locations_expected"] = len(exp_locs)
+    p1_checks["start_locations_actual"] = len(act_locs)
+    if len(act_locs) != len(exp_locs):
+        failures.append("start location count mismatch")
     bandages = next((d for d in defs if d.get("kind") == 5
                      and d.get("string_id") == "bandages"), None)
     heal = (bandages or {}).get("item", {}).get("heal", {})

@@ -421,3 +421,39 @@ fn slice7_construction_zone_import() {
     let lig = reg.zone_type("LOOT_ITEM_GROUP").expect("LOOT_ITEM_GROUP");
     assert!(lig.hidden && !lig.can_be_personal);
 }
+
+/// Slice 10: profession/skill/scenario/start-location
+/// import — counts and spot values from the 0.I-1 corpus.
+#[test]
+fn slice10_chargen_import() {
+    let reg = registry();
+    assert_eq!(reg.professions().len(), 320, "profession table");
+    assert_eq!(
+        reg.professions().iter().filter(|p| p.hobby).count(),
+        121,
+        "hobbies are the BACKGROUND tab"
+    );
+    assert_eq!(reg.skills().len(), 28, "skill table");
+    assert_eq!(reg.skills()[0].id, "melee", "sort_rank order");
+    assert_eq!(reg.scenarios().len(), 60, "scenario table");
+    assert_eq!(reg.start_locations().len(), 110, "start locations");
+    let survivor = reg.profession("unemployed").expect("unemployed");
+    assert_eq!(survivor.name, "Survivor");
+    assert_eq!(survivor.point_cost(), 0);
+    let gear: Vec<&str> = survivor
+        .items_both
+        .iter()
+        .map(|i| i.item.as_str())
+        .collect();
+    for item in ["jeans", "longshirt", "sneakers", "pockknife"] {
+        assert!(gear.contains(&item), "survivor gear {item}: {gear:?}");
+    }
+    let driving = reg.profession("driving_license").expect("hobby");
+    assert!(driving.hobby);
+    assert!(driving.skills.contains(&("driving".to_string(), 2)));
+    let fabrication = reg.skill("fabrication").expect("fabrication");
+    assert_eq!(fabrication.sort_rank, Some(17000));
+    let evacuee = reg.scenario("evacuee").expect("evacuee");
+    assert_eq!(evacuee.point_cost(), 0);
+    assert!(evacuee.allowed_locs.contains(&"sloc_shelter_a".to_string()));
+}

@@ -2158,6 +2158,27 @@ pub enum UiState {
     /// an entry runs exactly its key's path. Classic has
     /// no palette — F4 there does nothing, as in CDDA.
     Palette,
+    /// Worldgen basic (Classic-menus slice 10): CDDA
+    /// `show_worldgen_basic` (worldfactory.cpp) -- world
+    /// name + the three WORLDGEN sliders, [m] mods, [s]
+    /// advanced, [f] finish, [a] randomize, [r] reset.
+    /// Interim Classic (chargen.rs module docs).
+    WorldGen,
+    /// Mod manager (slice 10): CDDA MODMANAGER_DIALOG
+    /// over the core-only mod corpus. Interim Classic.
+    WorldGenMods,
+    /// Worldgen advanced settings (slice 10): CDDA
+    /// world_default options. Interim Classic.
+    WorldGenOptions,
+    /// Character creation (slice 10): CDDA
+    /// `avatar::create` eight tabs. Interim Classic.
+    CharGen,
+    /// Preset Character template list (slice 10):
+    /// in-memory templates (save excluded). Interim.
+    TemplateSelect,
+    /// World tab manage-world uilist (slice 10):
+    /// main_menu.cpp world_tab entries. Interim.
+    WorldManage,
 }
 
 /// One contextual-dropdown entry (slice 9): an action valid
@@ -2256,6 +2277,8 @@ impl UiState {
             "distraction" | "distractions" => Some(UiState::Distraction),
             "colors" | "color" => Some(UiState::Colors),
             "list-items" | "list_items" | "listitems" => Some(UiState::ListItems),
+            "worldgen" => Some(UiState::WorldGen),
+            "chargen" => Some(UiState::CharGen),
             "action-menu" | "action_menu" | "actions" => Some(UiState::ActionMenu),
             "pickup" => Some(UiState::Pickup),
             "drop" => Some(UiState::Drop),
@@ -2312,6 +2335,12 @@ impl UiState {
             UiState::ActionMenu => "action_menu",
             UiState::Palette => "palette",
             UiState::ContextMenu => "context_menu",
+            UiState::WorldGen => "worldgen",
+            UiState::WorldGenMods => "worldgen_mods",
+            UiState::WorldGenOptions => "worldgen_options",
+            UiState::CharGen => "chargen",
+            UiState::TemplateSelect => "template_select",
+            UiState::WorldManage => "world_manage",
         }
     }
 
@@ -2363,6 +2392,28 @@ impl UiState {
                 | UiState::AutoNotes
                 | UiState::Distraction
                 | UiState::Colors
+                | UiState::WorldGen
+                | UiState::WorldGenMods
+                | UiState::WorldGenOptions
+                | UiState::CharGen
+                | UiState::TemplateSelect
+                | UiState::WorldManage
+        )
+    }
+
+    /// Slice 10 new-game states (worldgen / chargen /
+    /// templates / world manage): keys dispatch through
+    /// `apply_new_game_key` + rules'
+    /// `execute_new_game_action`.
+    pub fn is_new_game(&self) -> bool {
+        matches!(
+            self,
+            UiState::WorldGen
+                | UiState::WorldGenMods
+                | UiState::WorldGenOptions
+                | UiState::CharGen
+                | UiState::TemplateSelect
+                | UiState::WorldManage
         )
     }
 
@@ -2976,6 +3027,33 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("DEFAULTMODE", "(unbound)", "Color manager", true),
     ("DEFAULTMODE", "S", "Save and quit", false),
     // Implemented menu contexts.
+    ("WORLDGEN_CONFIRM_DIALOG", "m", "Open mod manager", true),
+    ("WORLDGEN_CONFIRM_DIALOG", "s", "Advanced settings", true),
+    ("WORLDGEN_CONFIRM_DIALOG", "f", "Finish world generation", true),
+    ("WORLDGEN_CONFIRM_DIALOG", "a", "Randomize sliders", true),
+    ("WORLDGEN_CONFIRM_DIALOG", "r", "Reset world options", true),
+    ("WORLDGEN_CONFIRM_DIALOG", "*", "Pick random world name", true),
+    ("WORLDGEN_CONFIRM_DIALOG", "Esc / q", "Abort world generation", true),
+    ("MODMANAGER_DIALOG", "s", "Save mods as default", true),
+    ("MODMANAGER_DIALOG", "v", "View mod description", true),
+    ("MODMANAGER_DIALOG", "Esc / q", "Quit mod manager", true),
+    ("NEW_CHAR", "Tab / Shift+Tab", "Next / previous tab (Tab on DESCRIPTION finishes)", true),
+    ("NEW_CHAR", "Enter", "Confirm selection", true),
+    ("NEW_CHAR", "Esc", "Return to main menu", true),
+    ("NEW_CHAR", "@", "Change gender", true),
+    ("NEW_CHAR", "$", "Change outfit", true),
+    ("NEW_CHAR", "f or /", "Filter list", true),
+    ("NEW_CHAR", "r", "Reset filter", true),
+    ("NEW_CHAR", "s", "Sort list", true),
+    ("NEW_CHAR", "*", "Randomize", true),
+    ("NEW_CHAR_DESCRIPTION", "!", "Save character template", true),
+    ("NEW_CHAR_DESCRIPTION", "n", "Randomize character name", true),
+    ("NEW_CHAR_DESCRIPTION", "#", "Change cataclysm start date", true),
+    ("NEW_CHAR_DESCRIPTION", "&", "Change game start date", true),
+    ("NEW_CHAR_DESCRIPTION", "~", "Reset calendar", true),
+    ("NEW_CHAR_DESCRIPTION", "/", "Choose starting location", true),
+    ("NEW_CHAR_DESCRIPTION", "%", "Reroll character (random entry)", true),
+    ("NEW_CHAR_DESCRIPTION", "^", "Reroll character and scenario (random entry)", true),
     ("HELP_KEYBINDINGS", "/ or f", "Filter keybindings", true),
     ("HELP_KEYBINDINGS", "r", "Reset filter", true),
     ("HELP_KEYBINDINGS", "Esc", "Exit this keybinding screen", true),
@@ -4107,6 +4185,16 @@ pub struct UiView {
     /// states (managers.rs). Colors state is Ui-owned
     /// (global config, like menu style) and not here.
     pub managers: UiManagerView,
+    /// Slice 10 chargen/worldgen data (only built while
+    /// a new-game state or the MainMenu is up).
+    pub chargen: crate::chargen::ChargenView,
+    /// Created character's name / profession display
+    /// name (slice 10); empty for scene-started games.
+    pub player_name: String,
+    pub player_profession: String,
+    /// Created world names (slice 10 World tab); empty =
+    /// the scene stands in as the one world.
+    pub worlds: Vec<String>,
 }
 
 /// Slice-8 manager view data: the world-owned states,
@@ -5398,6 +5486,58 @@ pub struct Ui {
     /// Save changes restores it.
     colors: crate::managers::ColorState,
     colors_snapshot: Option<crate::managers::ColorState>,
+    /// Slice 10 worldgen/chargen view state: chargen
+    /// tab + per-tab cursors (persist across tab
+    /// switches), list-tab filters/sorts, notice line,
+    /// modal sub-mode, a pending world action parked by
+    /// clicks / MainMenu Enter (rules executes it), and
+    /// the worldgen/advanced/template/manage cursors.
+    cg_tab: usize,
+    cg_cursors: [usize; 8],
+    cg_filters: [TextFilter; 4],
+    cg_sort_name: [bool; 4],
+    cg_notice: String,
+    cg_mode: CgMode,
+    cg_pending: Option<crate::chargen::NewGameAction>,
+    wg_cursor: usize,
+    adv_cursor: usize,
+    tmpl_cursor: usize,
+    manage_cursor: usize,
+}
+
+/// Slice 10 modal sub-modes (query_yn / string_input /
+/// uilist pickers over the worldgen/chargen screens).
+#[derive(Debug, Clone, PartialEq)]
+pub enum CgMode {
+    Normal,
+    /// query_yn: y runs `action` (after any queued
+    /// follow-up queries), n/Esc/q cancels the chain.
+    Confirm {
+        prompt: String,
+        action: crate::chargen::NewGameAction,
+        then: Vec<(String, crate::chargen::NewGameAction)>,
+    },
+    TextEdit {
+        title: String,
+        buf: String,
+        purpose: CgEdit,
+    },
+    /// CHOOSE_LOCATION picker (cursor 0 = random).
+    LocationSelect { cursor: usize },
+    /// Bounded calendar-date editor (# / &).
+    DateEdit { game: bool, date: crate::chargen::CalDate },
+    /// Template LOAD/DELETE/CANCEL popup (l/d/c).
+    TemplateChoice { name: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CgEdit {
+    WorldName,
+    Advanced(usize),
+    CharName,
+    TemplateName,
+    Age,
+    Height,
 }
 
 impl std::fmt::Debug for Ui {
@@ -5587,6 +5727,17 @@ impl Ui {
             help_manager: None,
             colors: crate::managers::ColorState::default(),
             colors_snapshot: None,
+            cg_tab: 0,
+            cg_cursors: [0; 8],
+            cg_filters: Default::default(),
+            cg_sort_name: [false; 4],
+            cg_notice: String::new(),
+            cg_mode: CgMode::Normal,
+            cg_pending: None,
+            wg_cursor: 0,
+            adv_cursor: 0,
+            tmpl_cursor: 0,
+            manage_cursor: 0,
         }
     }
 
@@ -6284,9 +6435,25 @@ impl Ui {
         match self.char_tab {
             CharacterTab::Stats => {
                 let st = view.stats;
+                // Slice 10: a created character's identity
+                // heads the Stats tab; scene-started games
+                // (no name) render exactly as before.
+                let identity = if view.player_name.is_empty() {
+                    Vec::new()
+                } else {
+                    let mut lines = vec![plain(format!("Name: {}", view.player_name))];
+                    if !view.player_profession.is_empty() {
+                        lines.push(plain(format!(
+                            "Profession: {}",
+                            view.player_profession
+                        )));
+                    }
+                    vec![section("identity", "Identity", lines)]
+                };
                 let mean = parts.iter().sum::<i32>() / 6;
                 let v = view.character.vitals;
-                vec![
+                let mut sections = identity;
+                sections.extend([
                     section("attributes", "Attributes", vec![
                         plain(format!("Strength: {}", st.strength)),
                         plain(format!("Dexterity: {}", st.dexterity)),
@@ -6312,7 +6479,8 @@ impl Ui {
                         plain(format!("Rest: {}", v.rest)),
                         plain(format!("Moon: {}", view.character.moon_phase)),
                     ]),
-                ]
+                ]);
+                sections
             }
             CharacterTab::Encumbrance => {
                 let enc = character_encumbrance(view);
@@ -8748,6 +8916,47 @@ impl Ui {
         self.mgr_notice.clear();
         self.mgr_col = 0;
         self.mgr_click_confirm = false;
+        // Slice 10: entering a new-game screen fresh
+        // resets its view state (tab POINTS, cursors,
+        // filters, modal). Help over one does NOT come
+        // through here with a new-game target, so the
+        // round trip keeps the screen as it was.
+        if state.is_new_game() {
+            self.cg_tab = 0;
+            self.cg_cursors = [0; 8];
+            self.cg_filters = Default::default();
+            self.cg_sort_name = [false; 4];
+            self.cg_notice.clear();
+            self.cg_mode = CgMode::Normal;
+            self.wg_cursor = 0;
+            self.adv_cursor = 0;
+            self.tmpl_cursor = 0;
+            self.manage_cursor = 0;
+        }
+    }
+
+    /// Slice 10: land on a MainMenu tab/sub-item (the
+    /// return shape for worldgen/chargen aborts and
+    /// world creation).
+    pub fn open_main_menu(&mut self, tab: usize, sub: usize) {
+        self.open(UiState::MainMenu, None);
+        self.cursor = tab.min(MENU_TABS.len() - 1);
+        self.sub_cursor = sub;
+    }
+
+    /// Slice 10 accessors for rules.rs.
+    pub fn take_cg_pending(&mut self) -> Option<crate::chargen::NewGameAction> {
+        self.cg_pending.take()
+    }
+    pub fn cg_set_tab(&mut self, tab: usize) {
+        self.cg_tab = tab.min(7);
+    }
+    pub fn cg_set_notice(&mut self, notice: String) {
+        self.cg_notice = notice;
+    }
+    pub fn cg_capturing(&self) -> bool {
+        self.cg_mode != CgMode::Normal
+            || self.cg_filters.iter().any(|f| f.editing())
     }
 
     // ---- Slice 8 managers -----------------------------------
@@ -12302,6 +12511,12 @@ impl Ui {
             | UiState::Distraction
             | UiState::Colors => self.mgr_len(_view),
             UiState::Palette => self.palette_entries().len(),
+            UiState::WorldGen => 7,
+            UiState::WorldGenOptions => crate::chargen::ADVANCED_ROWS,
+            UiState::WorldGenMods => 1,
+            UiState::TemplateSelect => _view.chargen.templates.len() + 1,
+            UiState::WorldManage => 6,
+            UiState::CharGen => self.cg_list_len(_view),
             UiState::ContextMenu => self.context_entries.len(),
             UiState::MainMenu => MENU_TABS.len(),
             _ => 0,
@@ -12521,6 +12736,12 @@ impl Ui {
             // World-mutating keys dispatch centrally in
             // rules.rs; a bare Ui applies the view half.
             return self.apply_manager_key(key_code, view).0;
+        }
+        // Slice 10 new-game states: same shape (rules
+        // intercepts first for Shift+Tab modifiers; the
+        // action parks in cg_pending either way).
+        if self.state.is_new_game() {
+            return self.apply_new_game_key(key_code, 0, view).0;
         }
         if self.state == UiState::Palette {
             return self.apply_palette_key(key_code);
@@ -13605,6 +13826,10 @@ impl Ui {
         if delta == 0 {
             return false;
         }
+        // Slice 10: wheel moves the new-game cursor.
+        if self.state.is_new_game() {
+            return self.apply_new_game_wheel(delta, view);
+        }
         // MessageLog (Lane M1): the wheel scrolls the text —
         // the established convention (+1 = selection DOWN,
         // toward newer content) moves the view toward the
@@ -13922,6 +14147,12 @@ impl Ui {
             UiState::ActionMenu => self.render_actions_menu(view, &layout),
             UiState::Palette => self.render_palette(view, &layout),
             UiState::ContextMenu => self.render_context_menu(view, &layout),
+            UiState::WorldGen => self.render_worldgen(view, &layout),
+            UiState::WorldGenMods => self.render_worldgen_mods(view, &layout),
+            UiState::WorldGenOptions => self.render_worldgen_options(view, &layout),
+            UiState::CharGen => self.render_chargen(view, &layout),
+            UiState::TemplateSelect => self.render_templates(view, &layout),
+            UiState::WorldManage => self.render_world_manage(view, &layout),
         }
         // Slice 3 examine-contents overlay sits over
         // Inventory / AdvancedInventory.
@@ -23532,6 +23763,10 @@ impl Ui {
         let layout = self.layout();
         let col = (x.max(0) as usize) / layout.cell_w.max(1) as usize;
         let row = (y.max(0) as usize) / layout.cell_h.max(1) as usize;
+        // Slice 10 new-game click (mouse only).
+        if self.state.is_new_game() {
+            return self.apply_new_game_click(col, row, view);
+        }
         // Slice 8 manager click (mouse only).
         if self.state.is_manager() {
             return self.apply_manager_click(col, row, view);
@@ -24235,11 +24470,25 @@ impl Ui {
     pub fn menu_sub_items(&self, view: &UiView) -> Vec<String> {
         match self.cursor {
             TAB_NEW_GAME => NEW_GAME_ITEMS.iter().map(|s| s.to_string()).collect(),
-            TAB_LOAD => vec![format!("{} (1)", view.scene_name)],
-            TAB_WORLD => vec![
-                "Create World".to_string(),
-                format!("{} (1)", view.scene_name),
-            ],
+            TAB_LOAD => {
+                // Display-only (save excluded): the
+                // created worlds, or the scene as the one
+                // world before any creation.
+                if view.worlds.is_empty() {
+                    vec![format!("{} (1)", view.scene_name)]
+                } else {
+                    view.worlds.iter().map(|w| format!("{w} (1)")).collect()
+                }
+            }
+            TAB_WORLD => {
+                let mut items = vec!["Create World".to_string()];
+                if view.worlds.is_empty() {
+                    items.push(format!("{} (1)", view.scene_name));
+                } else {
+                    items.extend(view.worlds.iter().map(|w| format!("{w} (1)")));
+                }
+                items
+            }
             TAB_SETTINGS => SETTINGS_ITEMS.iter().map(|s| s.to_string()).collect(),
             _ => Vec::new(),
         }
@@ -24350,6 +24599,18 @@ impl Ui {
                         return true;
                     }
                 }
+                // Slice 10: New Game / World entries are
+                // functional (main_menu.cpp new_character_tab
+                // / world_tab); the world executes the
+                // parked action. Load / Tutorial stay
+                // display-only (save system excluded).
+                if matches!(self.cursor, TAB_NEW_GAME | TAB_WORLD) {
+                    self.cg_pending = Some(crate::chargen::NewGameAction::MenuEnter {
+                        tab: self.cursor,
+                        sub: self.sub_cursor,
+                    });
+                    return true;
+                }
                 return false;
             }
             k if k == KEY_PAGE_UP => return self.menu_scroll_or_sub(-22, view),
@@ -24412,6 +24673,15 @@ impl Ui {
                         return true;
                     }
                 }
+                // Slice 10: clicking a New Game / World row
+                // activates it (mouse addition, Enter's path).
+                if matches!(self.cursor, TAB_NEW_GAME | TAB_WORLD) {
+                    self.cg_pending = Some(crate::chargen::NewGameAction::MenuEnter {
+                        tab: self.cursor,
+                        sub: idx,
+                    });
+                    return true;
+                }
                 return changed;
             }
             return false;
@@ -24432,9 +24702,20 @@ impl Ui {
             let (bx, by, bw, bh) = menu_sub_box(&geom, self.cursor, &items);
             if cx > bx && cx + 1 < bx + bw && cy > by && cy + 1 < by + bh {
                 let idx = cy - by - 1;
-                if idx < items.len() && idx != self.sub_cursor {
+                if idx < items.len() {
+                    let changed = idx != self.sub_cursor;
                     self.sub_cursor = idx;
-                    return true;
+                    // Slice 10: New Game / World rows
+                    // activate on click (Enter's path).
+                    if matches!(self.cursor, TAB_NEW_GAME | TAB_WORLD) {
+                        self.cg_pending =
+                            Some(crate::chargen::NewGameAction::MenuEnter {
+                                tab: self.cursor,
+                                sub: idx,
+                            });
+                        return true;
+                    }
+                    return changed;
                 }
             }
         }
@@ -25170,6 +25451,2301 @@ fn menu_sub_box(
     let x = geom.tabs[tab].0;
     let bottom = geom.tab_row - 2;
     (x, bottom + 1 - h, w, h)
+}
+
+impl Ui {
+    // ---- Slice 10: worldgen / chargen -------------------
+    //
+    // Classic screens + CDDA keys (chargen.rs module
+    // docs); mouse row/tab clicks are the only addition.
+    // View state lives here; every world mutation returns
+    // a NewGameAction for rules' execute_new_game_action
+    // (clicks and MainMenu Enter park it in cg_pending).
+
+    const CG_TABS: [&str; 8] = [
+        "POINTS", "SCENARIO", "PROFESSION", "BACKGROUND", "STATS", "TRAITS", "SKILLS",
+        "DESCRIPTION",
+    ];
+    const CG_LIST_TOP: usize = 5;
+
+    fn cg_page(&self) -> usize {
+        self.layout().rows.saturating_sub(9).max(1)
+    }
+
+    /// Filter slot for a list tab (scenario/profession/
+    /// background/traits), None for the other tabs.
+    fn cg_filter_slot(tab: usize) -> Option<usize> {
+        match tab {
+            1 => Some(0),
+            2 => Some(1),
+            3 => Some(2),
+            5 => Some(3),
+            _ => None,
+        }
+    }
+
+    /// Display indices for a list tab under its filter +
+    /// sort (points, then name; `s` toggles name sort --
+    /// CDDA SORT). Traits sort points descending.
+    fn cg_display(&self, view: &UiView, tab: usize) -> Vec<usize> {
+        let cg = &view.chargen;
+        let Some(slot) = Self::cg_filter_slot(tab) else {
+            return Vec::new();
+        };
+        let filter = &self.cg_filters[slot];
+        let by_name = self.cg_sort_name[slot];
+        let mut rows: Vec<(usize, String, i32)> = match tab {
+            1 => cg
+                .scenarios
+                .iter()
+                .enumerate()
+                .map(|(i, r)| (i, r.name.clone(), r.points))
+                .collect(),
+            2 => cg
+                .professions
+                .iter()
+                .enumerate()
+                .map(|(i, r)| (i, r.name.clone(), r.points))
+                .collect(),
+            3 => cg
+                .hobbies
+                .iter()
+                .enumerate()
+                .map(|(i, r)| (i, r.name.clone(), r.points))
+                .collect(),
+            _ => cg
+                .traits
+                .iter()
+                .enumerate()
+                .map(|(i, r)| (i, r.name.clone(), r.points))
+                .collect(),
+        };
+        rows.retain(|(_, name, _)| filter.matches(name));
+        if by_name {
+            rows.sort_by(|a, b| a.1.cmp(&b.1));
+        } else if tab == 5 {
+            rows.sort_by(|a, b| b.2.cmp(&a.2).then(a.1.cmp(&b.1)));
+        } else {
+            rows.sort_by(|a, b| a.2.cmp(&b.2).then(a.1.cmp(&b.1)));
+        }
+        rows.into_iter().map(|(i, _, _)| i).collect()
+    }
+
+    fn cg_list_len(&self, view: &UiView) -> usize {
+        match self.cg_tab {
+            0 => view
+                .chargen
+                .session
+                .as_ref()
+                .map_or(1, |s| s.world.offered_pools().len()),
+            4 => 4,
+            6 => view.chargen.skills.len(),
+            7 => 7,
+            tab => self.cg_display(view, tab).len(),
+        }
+    }
+
+    fn cg_cursor(&self, view: &UiView) -> usize {
+        let len = self.cg_list_len(view);
+        if len == 0 {
+            0
+        } else {
+            self.cg_cursors[self.cg_tab].min(len - 1)
+        }
+    }
+
+    fn cg_move(&mut self, view: &UiView, delta: i32) -> bool {
+        let len = self.cg_list_len(view);
+        if len == 0 {
+            return false;
+        }
+        let cur = self.cg_cursor(view) as i32;
+        let next = (cur + delta).rem_euclid(len as i32) as usize;
+        if next == self.cg_cursors[self.cg_tab] {
+            return false;
+        }
+        self.cg_cursors[self.cg_tab] = next;
+        true
+    }
+
+    /// Sync a single-select tab's cursor to the current
+    /// selection on entry (scenario/profession/pool), and
+    /// BACKGROUND to its first selected hobby.
+    fn cg_sync_cursor(&mut self, view: &UiView) {
+        let Some(session) = &view.chargen.session else {
+            return;
+        };
+        let build = &session.build;
+        match self.cg_tab {
+            0 => {
+                let offered = session.world.offered_pools();
+                if let Some(i) = offered.iter().position(|p| *p == session.pool) {
+                    self.cg_cursors[0] = i;
+                }
+            }
+            1 | 2 | 3 => {
+                let display = self.cg_display(view, self.cg_tab);
+                let want = match self.cg_tab {
+                    1 => view
+                        .chargen
+                        .scenarios
+                        .iter()
+                        .position(|r| r.id == build.scenario),
+                    2 => view
+                        .chargen
+                        .professions
+                        .iter()
+                        .position(|r| r.id == build.profession),
+                    _ => view
+                        .chargen
+                        .hobbies
+                        .iter()
+                        .position(|r| build.hobbies.contains(&r.id)),
+                };
+                if let Some(want) = want {
+                    if let Some(i) = display.iter().position(|d| *d == want) {
+                        self.cg_cursors[self.cg_tab] = i;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn cg_goto_tab(&mut self, view: &UiView, tab: usize) -> bool {
+        let tab = tab % 8;
+        if tab == self.cg_tab {
+            return false;
+        }
+        self.cg_tab = tab;
+        self.cg_notice.clear();
+        self.cg_sync_cursor(view);
+        true
+    }
+
+    /// Tab on DESCRIPTION: CDDA finish validation +
+    /// query chain (overspend popup as the notice line;
+    /// unspent / empty-name / final queries).
+    fn cg_finish_attempt(&mut self, view: &UiView) -> bool {
+        use crate::chargen::NewGameAction;
+        if let Some(popup) = &view.chargen.overspend {
+            self.cg_notice = popup.clone();
+            return true;
+        }
+        let mut queries: Vec<(String, NewGameAction)> = Vec::new();
+        if view.chargen.unspent {
+            queries.push((
+                "Remaining points will be discarded, are you sure you want to proceed?"
+                    .to_string(),
+                NewGameAction::FinishChar,
+            ));
+        }
+        let name_empty = view
+            .chargen
+            .session
+            .as_ref()
+            .is_some_and(|s| s.build.name.trim().is_empty());
+        if name_empty {
+            queries.push((
+                "Are you SURE you're finished? Your name will be randomly generated."
+                    .to_string(),
+                NewGameAction::FinishChar,
+            ));
+        } else {
+            queries.push((
+                "Are you SURE you're finished?".to_string(),
+                NewGameAction::FinishChar,
+            ));
+        }
+        let (prompt, action) = queries.remove(0);
+        self.cg_mode = CgMode::Confirm {
+            prompt,
+            action,
+            then: queries,
+        };
+        true
+    }
+
+    fn cg_confirm(
+        &mut self,
+        prompt: &str,
+        action: crate::chargen::NewGameAction,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        self.cg_mode = CgMode::Confirm {
+            prompt: prompt.to_string(),
+            action,
+            then: Vec::new(),
+        };
+        (true, None)
+    }
+
+    /// Modal key handling; None = not modal.
+    fn cg_modal_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> Option<(bool, Option<crate::chargen::NewGameAction>)> {
+        use crate::chargen::NewGameAction;
+        match self.cg_mode.clone() {
+            CgMode::Normal => None,
+            CgMode::Confirm { action, then, .. } => {
+                let ch = char::from_u32(key_code as u32);
+                match ch {
+                    Some('y' | 'Y') => {
+                        if then.is_empty() {
+                            self.cg_mode = CgMode::Normal;
+                            Some((true, Some(action)))
+                        } else {
+                            let mut then = then;
+                            let (prompt, next) = then.remove(0);
+                            self.cg_mode = CgMode::Confirm {
+                                prompt,
+                                action: next,
+                                then,
+                            };
+                            Some((true, None))
+                        }
+                    }
+                    Some('n' | 'N' | 'q' | 'Q') => {
+                        self.cg_mode = CgMode::Normal;
+                        Some((true, None))
+                    }
+                    _ if key_code == KEY_ESCAPE => {
+                        self.cg_mode = CgMode::Normal;
+                        Some((true, None))
+                    }
+                    _ => Some((false, None)),
+                }
+            }
+            CgMode::TextEdit { title, mut buf, purpose } => {
+                match key_code {
+                    k if k == KEY_ENTER => {
+                        self.cg_mode = CgMode::Normal;
+                        let action = match purpose {
+                            CgEdit::WorldName => NewGameAction::SetWorldName(buf),
+                            CgEdit::Advanced(row) => {
+                                NewGameAction::AdvancedSetText { row, text: buf }
+                            }
+                            CgEdit::CharName => NewGameAction::SetName(buf),
+                            CgEdit::TemplateName => NewGameAction::SaveTemplate(buf),
+                            CgEdit::Age => match buf.trim().parse::<i32>() {
+                                Ok(v) => NewGameAction::SetAge(v),
+                                Err(_) => return Some((true, None)),
+                            },
+                            CgEdit::Height => match buf.trim().parse::<i32>() {
+                                Ok(v) => NewGameAction::SetHeight(v),
+                                Err(_) => return Some((true, None)),
+                            },
+                        };
+                        Some((true, Some(action)))
+                    }
+                    k if k == KEY_ESCAPE => {
+                        self.cg_mode = CgMode::Normal;
+                        Some((true, None))
+                    }
+                    k if k == KEY_BACKSPACE => {
+                        buf.pop();
+                        self.cg_mode = CgMode::TextEdit { title, buf, purpose };
+                        Some((true, None))
+                    }
+                    k if (32..127).contains(&k) => {
+                        if let Some(ch) = char::from_u32(k as u32) {
+                            buf.push(ch);
+                        }
+                        self.cg_mode = CgMode::TextEdit { title, buf, purpose };
+                        Some((true, None))
+                    }
+                    _ => Some((false, None)),
+                }
+            }
+            CgMode::LocationSelect { cursor } => {
+                let len = view.chargen.locations.len() + 1;
+                match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.cg_mode = CgMode::Normal;
+                        Some((true, None))
+                    }
+                    k if k == KEY_UP => {
+                        let next = (cursor + len - 1) % len;
+                        self.cg_mode = CgMode::LocationSelect { cursor: next };
+                        Some((true, None))
+                    }
+                    k if k == KEY_DOWN => {
+                        let next = (cursor + 1) % len;
+                        self.cg_mode = CgMode::LocationSelect { cursor: next };
+                        Some((true, None))
+                    }
+                    k if k == KEY_ENTER => {
+                        self.cg_mode = CgMode::Normal;
+                        let loc = if cursor == 0 {
+                            None
+                        } else {
+                            view.chargen
+                                .locations
+                                .get(cursor - 1)
+                                .map(|(id, _)| id.clone())
+                        };
+                        Some((true, Some(NewGameAction::SetLocation(loc))))
+                    }
+                    _ => match char::from_u32(key_code as u32) {
+                        Some('j') => {
+                            let next = (cursor + 1) % len;
+                            self.cg_mode = CgMode::LocationSelect { cursor: next };
+                            Some((true, None))
+                        }
+                        Some('k') => {
+                            let next = (cursor + len - 1) % len;
+                            self.cg_mode = CgMode::LocationSelect { cursor: next };
+                            Some((true, None))
+                        }
+                        Some('q') => {
+                            self.cg_mode = CgMode::Normal;
+                            Some((true, None))
+                        }
+                        _ => Some((false, None)),
+                    },
+                }
+            }
+            CgMode::DateEdit { game, mut date } => {
+                let mut changed = true;
+                match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.cg_mode = CgMode::Normal;
+                        return Some((true, None));
+                    }
+                    k if k == KEY_ENTER => {
+                        self.cg_mode = CgMode::Normal;
+                        return Some((
+                            true,
+                            Some(NewGameAction::SetDate { game, date }),
+                        ));
+                    }
+                    k if k == KEY_LEFT => date.add_days(-1),
+                    k if k == KEY_RIGHT => date.add_days(1),
+                    k if k == KEY_UP => date.hour = (date.hour + 1).rem_euclid(24),
+                    k if k == KEY_DOWN => date.hour = (date.hour + 23).rem_euclid(24),
+                    k if k == KEY_PAGE_UP => date.add_days(-7),
+                    k if k == KEY_PAGE_DOWN => date.add_days(7),
+                    _ => match char::from_u32(key_code as u32) {
+                        Some('h') => date.add_days(-1),
+                        Some('l') => date.add_days(1),
+                        Some('k') => date.hour = (date.hour + 1).rem_euclid(24),
+                        Some('j') => date.hour = (date.hour + 23).rem_euclid(24),
+                        Some('~') => {
+                            date = if game {
+                                crate::chargen::CalDate::default_game()
+                            } else {
+                                crate::chargen::CalDate::default_cataclysm()
+                            }
+                        }
+                        _ => changed = false,
+                    },
+                }
+                if changed {
+                    self.cg_mode = CgMode::DateEdit { game, date };
+                }
+                Some((changed, None))
+            }
+            CgMode::TemplateChoice { name } => {
+                match char::from_u32(key_code as u32) {
+                    Some('l' | 'L') => {
+                        self.cg_mode = CgMode::Normal;
+                        Some((true, Some(NewGameAction::LoadTemplate(name))))
+                    }
+                    Some('d' | 'D') => {
+                        self.cg_mode = CgMode::Confirm {
+                            prompt: format!("Delete template {name}?"),
+                            action: NewGameAction::DeleteTemplate(name),
+                            then: Vec::new(),
+                        };
+                        Some((true, None))
+                    }
+                    Some('c' | 'C' | 'q') => {
+                        self.cg_mode = CgMode::Normal;
+                        Some((true, None))
+                    }
+                    _ if key_code == KEY_ESCAPE => {
+                        self.cg_mode = CgMode::Normal;
+                        Some((true, None))
+                    }
+                    _ => Some((false, None)),
+                }
+            }
+        }
+    }
+
+    /// Slice 10 key dispatch. Returns (changed, action);
+    /// the action also parks in cg_pending so bare-Ui /
+    /// click / right-click paths execute it too.
+    pub fn apply_new_game_key(
+        &mut self,
+        key_code: i32,
+        modifiers: u32,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        let (changed, action) = self.apply_new_game_key_inner(key_code, modifiers, view);
+        if let Some(action) = &action {
+            self.cg_pending = Some(action.clone());
+        }
+        (changed, action)
+    }
+
+    fn apply_new_game_key_inner(
+        &mut self,
+        key_code: i32,
+        modifiers: u32,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        if let Some(result) = self.cg_modal_key(key_code, view) {
+            return result;
+        }
+        match self.state {
+            UiState::WorldGen => self.apply_worldgen_key(key_code, view),
+            UiState::WorldGenOptions => self.apply_worldgen_options_key(key_code, view),
+            UiState::WorldGenMods => self.apply_worldgen_mods_key(key_code, view),
+            UiState::CharGen => self.apply_chargen_key(key_code, modifiers, view),
+            UiState::TemplateSelect => self.apply_templates_key(key_code, view),
+            UiState::WorldManage => self.apply_world_manage_key(key_code, view),
+            _ => (false, None),
+        }
+    }
+
+    fn apply_worldgen_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        let ch = char::from_u32(key_code as u32);
+        match key_code {
+            k if k == KEY_UP => {
+                self.wg_cursor = (self.wg_cursor + 6) % 7;
+                return (true, None);
+            }
+            k if k == KEY_DOWN => {
+                self.wg_cursor = (self.wg_cursor + 1) % 7;
+                return (true, None);
+            }
+            k if k == KEY_LEFT || k == KEY_RIGHT => {
+                let dir = if k == KEY_LEFT { -1 } else { 1 };
+                return self.wg_adjust(dir);
+            }
+            k if k == KEY_ENTER => return self.wg_activate(view),
+            k if k == KEY_ESCAPE => {
+                return self.cg_confirm(
+                    "Do you want to abort World Generation?",
+                    NewGameAction::AbortWorld,
+                );
+            }
+            k if k == KEY_KEYPAD_MULTIPLY => {
+                return (true, Some(NewGameAction::RandomWorldName));
+            }
+            _ => {}
+        }
+        match ch {
+            Some('j') => {
+                self.wg_cursor = (self.wg_cursor + 1) % 7;
+                (true, None)
+            }
+            Some('k') => {
+                self.wg_cursor = (self.wg_cursor + 6) % 7;
+                (true, None)
+            }
+            Some('h') => self.wg_adjust(-1),
+            Some('l') => self.wg_adjust(1),
+            Some('m' | 'M') => {
+                self.open(UiState::WorldGenMods, None);
+                (true, None)
+            }
+            Some('s' | 'S') => {
+                self.open(UiState::WorldGenOptions, None);
+                (true, None)
+            }
+            Some('f' | 'F') => self.wg_finish(view),
+            Some('a' | 'A') => (true, Some(NewGameAction::RandomizeSliders)),
+            Some('r' | 'R') => self.cg_confirm(
+                "Are you sure you want to reset this world?",
+                NewGameAction::ResetWorld,
+            ),
+            Some('*') => (true, Some(NewGameAction::RandomWorldName)),
+            Some('q' | 'Q' | ' ') => self.cg_confirm(
+                "Do you want to abort World Generation?",
+                NewGameAction::AbortWorld,
+            ),
+            _ => (false, None),
+        }
+    }
+
+    fn wg_adjust(
+        &mut self,
+        dir: i32,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        match self.wg_cursor {
+            1..=3 => (
+                true,
+                Some(NewGameAction::SliderAdjust {
+                    slider: self.wg_cursor - 1,
+                    dir,
+                }),
+            ),
+            4..=6 => {
+                // Button row: Left/Right walk the buttons.
+                let next = (self.wg_cursor as i32 - 4 + dir).rem_euclid(3) as usize + 4;
+                let changed = next != self.wg_cursor;
+                self.wg_cursor = next;
+                (changed, None)
+            }
+            _ => (false, None),
+        }
+    }
+
+    fn wg_finish(
+        &mut self,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        let name_empty = view
+            .chargen
+            .session
+            .as_ref()
+            .is_some_and(|s| s.world.name.trim().is_empty());
+        let prompt = if name_empty {
+            "Are you SURE you're finished? World name will be randomly generated."
+        } else {
+            "Are you SURE you're finished?"
+        };
+        self.cg_confirm(prompt, NewGameAction::FinishWorld)
+    }
+
+    fn wg_activate(
+        &mut self,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        match self.wg_cursor {
+            0 => {
+                let buf = view
+                    .chargen
+                    .session
+                    .as_ref()
+                    .map(|s| s.world.name.clone())
+                    .unwrap_or_default();
+                self.cg_mode = CgMode::TextEdit {
+                    title: "World name:".to_string(),
+                    buf,
+                    purpose: CgEdit::WorldName,
+                };
+                (true, None)
+            }
+            4 => self.wg_finish(view),
+            5 => self.cg_confirm(
+                "Are you sure you want to reset this world?",
+                NewGameAction::ResetWorld,
+            ),
+            6 => (true, Some(NewGameAction::RandomizeSliders)),
+            _ => (false, None),
+        }
+    }
+
+    fn apply_worldgen_options_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        let len = crate::chargen::ADVANCED_ROWS;
+        match key_code {
+            k if k == KEY_UP => {
+                self.adv_cursor = (self.adv_cursor + len - 1) % len;
+                return (true, None);
+            }
+            k if k == KEY_DOWN => {
+                self.adv_cursor = (self.adv_cursor + 1) % len;
+                return (true, None);
+            }
+            k if k == KEY_LEFT => {
+                return (
+                    true,
+                    Some(NewGameAction::AdvancedAdjust {
+                        row: self.adv_cursor,
+                        dir: -1,
+                    }),
+                );
+            }
+            k if k == KEY_RIGHT => {
+                return (
+                    true,
+                    Some(NewGameAction::AdvancedAdjust {
+                        row: self.adv_cursor,
+                        dir: 1,
+                    }),
+                );
+            }
+            k if k == KEY_ENTER => return self.adv_activate(view),
+            k if k == KEY_ESCAPE => {
+                return (true, Some(NewGameAction::BackToWorldGen));
+            }
+            k if k == KEY_PAGE_UP => {
+                self.adv_cursor = self.adv_cursor.saturating_sub(10);
+                return (true, None);
+            }
+            k if k == KEY_PAGE_DOWN => {
+                self.adv_cursor = (self.adv_cursor + 10).min(len - 1);
+                return (true, None);
+            }
+            k if k == KEY_HOME => {
+                self.adv_cursor = 0;
+                return (true, None);
+            }
+            k if k == KEY_END => {
+                self.adv_cursor = len - 1;
+                return (true, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('j') => {
+                self.adv_cursor = (self.adv_cursor + 1) % len;
+                (true, None)
+            }
+            Some('k') => {
+                self.adv_cursor = (self.adv_cursor + len - 1) % len;
+                (true, None)
+            }
+            Some('h') => (
+                true,
+                Some(NewGameAction::AdvancedAdjust {
+                    row: self.adv_cursor,
+                    dir: -1,
+                }),
+            ),
+            Some('l') => (
+                true,
+                Some(NewGameAction::AdvancedAdjust {
+                    row: self.adv_cursor,
+                    dir: 1,
+                }),
+            ),
+            Some('q' | 'Q' | ' ') => (true, Some(NewGameAction::BackToWorldGen)),
+            _ => (false, None),
+        }
+    }
+
+    fn adv_activate(
+        &mut self,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        let row = self.adv_cursor;
+        if crate::chargen::WorldOptions::advanced_is_numeric(row) {
+            let buf = view
+                .chargen
+                .session
+                .as_ref()
+                .map(|s| {
+                    s.world
+                        .advanced_rows()
+                        .get(row)
+                        .map(|(_, v)| v.trim_end_matches('%').to_string())
+                        .unwrap_or_default()
+                })
+                .unwrap_or_default();
+            let title = view
+                .chargen
+                .session
+                .as_ref()
+                .and_then(|s| s.world.advanced_rows().get(row).map(|(l, _)| l.clone()))
+                .unwrap_or_default();
+            self.cg_mode = CgMode::TextEdit {
+                title: format!("{title}:"),
+                buf,
+                purpose: CgEdit::Advanced(row),
+            };
+            (true, None)
+        } else {
+            (
+                true,
+                Some(NewGameAction::AdvancedAdjust { row, dir: 1 }),
+            )
+        }
+    }
+
+    fn apply_worldgen_mods_key(
+        &mut self,
+        key_code: i32,
+        _view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        match key_code {
+            k if k == KEY_ENTER => return (true, Some(NewGameAction::ToggleMod)),
+            k if k == KEY_ESCAPE => {
+                return (true, Some(NewGameAction::BackToWorldGen));
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some(' ') => (true, Some(NewGameAction::ToggleMod)),
+            Some('s') => (true, Some(NewGameAction::SaveDefaultMods)),
+            Some('v') => {
+                self.cg_notice =
+                    "Dark Days Ahead: Core content for Cataclysm-DDA".to_string();
+                (true, None)
+            }
+            Some('>' | '.' | '<' | ',') => {
+                self.cg_notice =
+                    "Only the core mod category is in the sim's def corpus.".to_string();
+                (true, None)
+            }
+            Some('=' | '+' | '-') => {
+                self.cg_notice =
+                    "The core mod cannot be moved or disabled.".to_string();
+                (true, None)
+            }
+            Some('q' | 'Q') => (true, Some(NewGameAction::BackToWorldGen)),
+            _ => (false, None),
+        }
+    }
+
+    fn apply_templates_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        let len = view.chargen.templates.len() + 1;
+        match key_code {
+            k if k == KEY_UP => {
+                self.tmpl_cursor = (self.tmpl_cursor + len - 1) % len;
+                return (true, None);
+            }
+            k if k == KEY_DOWN => {
+                self.tmpl_cursor = (self.tmpl_cursor + 1) % len;
+                return (true, None);
+            }
+            k if k == KEY_ENTER => return self.tmpl_activate(view),
+            k if k == KEY_ESCAPE => {
+                self.open_main_menu(TAB_NEW_GAME, 1);
+                return (true, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('j') => {
+                self.tmpl_cursor = (self.tmpl_cursor + 1) % len;
+                (true, None)
+            }
+            Some('k') => {
+                self.tmpl_cursor = (self.tmpl_cursor + len - 1) % len;
+                (true, None)
+            }
+            Some('q') => {
+                self.open_main_menu(TAB_NEW_GAME, 1);
+                (true, None)
+            }
+            _ => (false, None),
+        }
+    }
+
+    fn tmpl_activate(
+        &mut self,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        let templates = &view.chargen.templates;
+        if self.tmpl_cursor >= templates.len() {
+            self.open_main_menu(TAB_NEW_GAME, 1);
+            return (true, None);
+        }
+        self.cg_mode = CgMode::TemplateChoice {
+            name: templates[self.tmpl_cursor].clone(),
+        };
+        (true, None)
+    }
+
+    fn apply_world_manage_key(
+        &mut self,
+        key_code: i32,
+        _view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        match key_code {
+            k if k == KEY_UP => {
+                self.manage_cursor = (self.manage_cursor + 5) % 6;
+                return (true, None);
+            }
+            k if k == KEY_DOWN => {
+                self.manage_cursor = (self.manage_cursor + 1) % 6;
+                return (true, None);
+            }
+            k if k == KEY_ENTER => return self.manage_activate(self.manage_cursor),
+            k if k == KEY_ESCAPE => {
+                self.open_main_menu(TAB_WORLD, 1);
+                return (true, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('j') => {
+                self.manage_cursor = (self.manage_cursor + 1) % 6;
+                (true, None)
+            }
+            Some('k') => {
+                self.manage_cursor = (self.manage_cursor + 5) % 6;
+                (true, None)
+            }
+            // world_tab hotkeys (main_menu.cpp).
+            Some('m') => self.manage_activate(0),
+            Some('s') => self.manage_activate(1),
+            Some('t') => self.manage_activate(2),
+            Some('c') => self.manage_activate(3),
+            Some('d') => self.manage_activate(4),
+            Some('r') => self.manage_activate(5),
+            Some('q') => {
+                self.open_main_menu(TAB_WORLD, 1);
+                (true, None)
+            }
+            _ => (false, None),
+        }
+    }
+
+    fn manage_activate(
+        &mut self,
+        idx: usize,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        self.manage_cursor = idx;
+        match idx {
+            4 => self.cg_confirm(
+                "Are you sure you want to delete this world?",
+                NewGameAction::ManageWorld(4),
+            ),
+            5 => self.cg_confirm(
+                "Are you sure you want to reset this world?",
+                NewGameAction::ManageWorld(5),
+            ),
+            _ => (true, Some(NewGameAction::ManageWorld(idx))),
+        }
+    }
+
+    fn apply_chargen_key(
+        &mut self,
+        key_code: i32,
+        modifiers: u32,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        // Filter entry captures printable keys (CDDA
+        // filter status); Enter commits, Esc clears.
+        if let Some(slot) = Self::cg_filter_slot(self.cg_tab) {
+            if self.cg_filters[slot].editing() {
+                let changed = self.cg_filters[slot].apply_edit_key(key_code);
+                if changed {
+                    self.cg_cursors[self.cg_tab] = 0;
+                }
+                return (changed, None);
+            }
+        }
+        let ch = char::from_u32(key_code as u32);
+        // Tab navigation (NEXT_TAB / PREV_TAB).
+        if key_code == KEY_TAB {
+            if modifiers & 1 != 0 {
+                let prev = (self.cg_tab + 7) % 8;
+                return (self.cg_goto_tab(view, prev), None);
+            }
+            if self.cg_tab == 7 {
+                return (self.cg_finish_attempt(view), None);
+            }
+            let next = self.cg_tab + 1;
+            return (self.cg_goto_tab(view, next), None);
+        }
+        if key_code == KEY_ESCAPE {
+            return self.cg_confirm("Return to main menu?", NewGameAction::QuitChar);
+        }
+        // Gender/outfit on the tabs CDDA registers them
+        // (scenario, professions incl. background,
+        // description).
+        if matches!(self.cg_tab, 1 | 2 | 3 | 7) {
+            match ch {
+                Some('@') => return (true, Some(NewGameAction::ToggleGender)),
+                Some('$') => return (true, Some(NewGameAction::ToggleOutfit)),
+                _ => {}
+            }
+        }
+        // Calendar keys on SCENARIO + DESCRIPTION.
+        if matches!(self.cg_tab, 1 | 7) {
+            match ch {
+                Some('#') => {
+                    let date = view
+                        .chargen
+                        .session
+                        .as_ref()
+                        .map(|s| s.build.start_cataclysm)
+                        .unwrap_or_else(crate::chargen::CalDate::default_cataclysm);
+                    self.cg_mode = CgMode::DateEdit { game: false, date };
+                    return (true, None);
+                }
+                Some('&') => {
+                    let date = view
+                        .chargen
+                        .session
+                        .as_ref()
+                        .map(|s| s.build.start_game)
+                        .unwrap_or_else(crate::chargen::CalDate::default_game);
+                    self.cg_mode = CgMode::DateEdit { game: true, date };
+                    return (true, None);
+                }
+                Some('~') => return (true, Some(NewGameAction::ResetCalendar)),
+                _ => {}
+            }
+        }
+        // List-tab filter/sort/randomize.
+        if let Some(slot) = Self::cg_filter_slot(self.cg_tab) {
+            match ch {
+                Some('f' | '/') => {
+                    self.cg_filters[slot].open_edit();
+                    return (true, None);
+                }
+                Some('r') => {
+                    let changed = self.cg_filters[slot].reset();
+                    if changed {
+                        self.cg_cursors[self.cg_tab] = 0;
+                    }
+                    return (changed, None);
+                }
+                Some('s') => {
+                    self.cg_sort_name[slot] = !self.cg_sort_name[slot];
+                    self.cg_cursors[self.cg_tab] = 0;
+                    return (true, None);
+                }
+                Some('*') => {
+                    let action = match self.cg_tab {
+                        1 => NewGameAction::RandomizeScenario,
+                        2 => NewGameAction::RandomizeProfession,
+                        3 => NewGameAction::RandomizeHobby,
+                        _ => NewGameAction::RandomizeTraits,
+                    };
+                    return (true, Some(action));
+                }
+                _ => {}
+            }
+            if key_code == KEY_KEYPAD_MULTIPLY {
+                let action = match self.cg_tab {
+                    1 => NewGameAction::RandomizeScenario,
+                    2 => NewGameAction::RandomizeProfession,
+                    3 => NewGameAction::RandomizeHobby,
+                    _ => NewGameAction::RandomizeTraits,
+                };
+                return (true, Some(action));
+            }
+            if key_code == KEY_KEYPAD_DIVIDE {
+                self.cg_filters[slot].open_edit();
+                return (true, None);
+            }
+        }
+        // Navigation (navigate-ui-list).
+        let page = self.cg_page() as i32;
+        match key_code {
+            k if k == KEY_UP => return (self.cg_move(view, -1), None),
+            k if k == KEY_DOWN => return (self.cg_move(view, 1), None),
+            k if k == KEY_PAGE_UP => return (self.cg_move(view, -page), None),
+            k if k == KEY_PAGE_DOWN => return (self.cg_move(view, page), None),
+            k if k == KEY_HOME => {
+                let changed = self.cg_cursors[self.cg_tab] != 0;
+                self.cg_cursors[self.cg_tab] = 0;
+                return (changed, None);
+            }
+            k if k == KEY_END => {
+                let len = self.cg_list_len(view);
+                let last = len.saturating_sub(1);
+                let changed = self.cg_cursors[self.cg_tab] != last;
+                self.cg_cursors[self.cg_tab] = last;
+                return (changed, None);
+            }
+            k if k == KEY_LEFT => return self.cg_left_right(view, -1),
+            k if k == KEY_RIGHT => return self.cg_left_right(view, 1),
+            k if k == KEY_ENTER => return self.cg_activate(view),
+            _ => {}
+        }
+        match ch {
+            Some('j') => (self.cg_move(view, 1), None),
+            Some('k') => (self.cg_move(view, -1), None),
+            Some('h') => self.cg_left_right(view, -1),
+            Some('l') => self.cg_left_right(view, 1),
+            _ => {
+                if self.cg_tab == 7 {
+                    self.cg_description_key(ch, view)
+                } else {
+                    (false, None)
+                }
+            }
+        }
+    }
+
+    fn cg_left_right(
+        &mut self,
+        view: &UiView,
+        dir: i32,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        match self.cg_tab {
+            4 => (
+                true,
+                Some(NewGameAction::StatAdjust {
+                    index: self.cg_cursor(view),
+                    dir,
+                }),
+            ),
+            6 => {
+                let cursor = self.cg_cursor(view);
+                match view.chargen.skills.get(cursor) {
+                    Some(skill) => (
+                        true,
+                        Some(NewGameAction::SkillAdjust {
+                            id: skill.id.clone(),
+                            dir,
+                        }),
+                    ),
+                    None => (false, None),
+                }
+            }
+            5 => {
+                // TRAITS Left/Right page (CDDA trait pages;
+                // bounded to list paging).
+                let page = self.cg_page() as i32;
+                (self.cg_move(view, dir * page), None)
+            }
+            7 => {
+                let action = match self.cg_cursor(view) {
+                    1 => Some(NewGameAction::ToggleGender),
+                    2 => Some(NewGameAction::ToggleOutfit),
+                    3 => Some(NewGameAction::HeightAdjust(dir)),
+                    4 => Some(NewGameAction::AgeAdjust(dir)),
+                    5 => Some(NewGameAction::BloodCycle(dir)),
+                    _ => None,
+                };
+                match action {
+                    Some(action) => (true, Some(action)),
+                    None => (false, None),
+                }
+            }
+            _ => (false, None),
+        }
+    }
+
+    fn cg_activate(
+        &mut self,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        let cursor = self.cg_cursor(view);
+        match self.cg_tab {
+            0 => {
+                let offered = view
+                    .chargen
+                    .session
+                    .as_ref()
+                    .map(|s| s.world.offered_pools())
+                    .unwrap_or_default();
+                match offered.get(cursor) {
+                    Some(pool) => (true, Some(NewGameAction::SetPool(*pool))),
+                    None => (false, None),
+                }
+            }
+            1 | 2 | 3 | 5 => {
+                let display = self.cg_display(view, self.cg_tab);
+                let Some(&idx) = display.get(cursor) else {
+                    return (false, None);
+                };
+                let action = match self.cg_tab {
+                    1 => view
+                        .chargen
+                        .scenarios
+                        .get(idx)
+                        .map(|r| NewGameAction::SetScenario(r.id.clone())),
+                    2 => view
+                        .chargen
+                        .professions
+                        .get(idx)
+                        .map(|r| NewGameAction::SetProfession(r.id.clone())),
+                    3 => view
+                        .chargen
+                        .hobbies
+                        .get(idx)
+                        .map(|r| NewGameAction::ToggleHobby(r.id.clone())),
+                    _ => view
+                        .chargen
+                        .traits
+                        .get(idx)
+                        .map(|r| NewGameAction::ToggleTrait(r.id.clone())),
+                };
+                match action {
+                    Some(action) => (true, Some(action)),
+                    None => (false, None),
+                }
+            }
+            7 => self.cg_description_activate(view),
+            _ => (false, None),
+        }
+    }
+
+    fn cg_description_activate(
+        &mut self,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        let build = view.chargen.session.as_ref().map(|s| &s.build);
+        match self.cg_cursor(view) {
+            0 => {
+                self.cg_mode = CgMode::TextEdit {
+                    title: "Name:".to_string(),
+                    buf: build.map(|b| b.name.clone()).unwrap_or_default(),
+                    purpose: CgEdit::CharName,
+                };
+                (true, None)
+            }
+            1 => (true, Some(NewGameAction::ToggleGender)),
+            2 => (true, Some(NewGameAction::ToggleOutfit)),
+            3 => {
+                self.cg_mode = CgMode::TextEdit {
+                    title: "Height (cm):".to_string(),
+                    buf: build.map(|b| b.height_cm.to_string()).unwrap_or_default(),
+                    purpose: CgEdit::Height,
+                };
+                (true, None)
+            }
+            4 => {
+                self.cg_mode = CgMode::TextEdit {
+                    title: "Age:".to_string(),
+                    buf: build.map(|b| b.age.to_string()).unwrap_or_default(),
+                    purpose: CgEdit::Age,
+                };
+                (true, None)
+            }
+            5 => (true, Some(NewGameAction::BloodCycle(1))),
+            6 => {
+                self.cg_mode = CgMode::LocationSelect { cursor: 0 };
+                (true, None)
+            }
+            _ => (false, None),
+        }
+    }
+
+    fn cg_description_key(
+        &mut self,
+        ch: Option<char>,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        match ch {
+            Some('!') => {
+                let buf = view
+                    .chargen
+                    .session
+                    .as_ref()
+                    .map(|s| s.build.name.clone())
+                    .unwrap_or_default();
+                self.cg_mode = CgMode::TextEdit {
+                    title: "Template name:".to_string(),
+                    buf,
+                    purpose: CgEdit::TemplateName,
+                };
+                (true, None)
+            }
+            Some('n') => (true, Some(NewGameAction::RandomName)),
+            Some('*') => (true, Some(NewGameAction::RandomDescription)),
+            Some('%') => {
+                let allowed = view
+                    .chargen
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.allow_reroll);
+                if allowed {
+                    (
+                        true,
+                        Some(NewGameAction::Reroll {
+                            with_scenario: false,
+                        }),
+                    )
+                } else {
+                    (false, None)
+                }
+            }
+            Some('^') => {
+                let allowed = view
+                    .chargen
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.allow_reroll);
+                if allowed {
+                    (
+                        true,
+                        Some(NewGameAction::Reroll {
+                            with_scenario: true,
+                        }),
+                    )
+                } else {
+                    (false, None)
+                }
+            }
+            Some('/') => {
+                self.cg_mode = CgMode::LocationSelect { cursor: 0 };
+                (true, None)
+            }
+            // CHOOSE_CITY C is registered upstream only
+            // under SELECT_STARTING_CITY (default off):
+            // unbound here, as upstream.
+            _ => (false, None),
+        }
+    }
+
+    // ---- Slice 10 rendering ---------------------------------
+
+    fn cg_footer(&mut self, layout: &Layout, footer: &str) {
+        let g = &mut self.grid;
+        if !self.cg_notice.is_empty() && layout.rows >= 3 {
+            let notice = self.cg_notice.clone();
+            g.text(2, layout.rows - 3, &notice, COL_YELLOW, COL_BG);
+        }
+        if layout.rows >= 2 {
+            g.text(2, layout.rows - 2, footer, COL_DIM, COL_BG);
+        }
+    }
+
+    fn render_cg_modal(&mut self, view: &UiView, layout: &Layout) {
+        let (title, body): (String, Vec<String>) = match &self.cg_mode {
+            CgMode::Normal => return,
+            CgMode::Confirm { prompt, .. } => (
+                prompt.clone(),
+                vec!["(y)es / (n)o".to_string()],
+            ),
+            CgMode::TextEdit { title, buf, .. } => {
+                (title.clone(), vec![format!("{buf}_")])
+            }
+            CgMode::LocationSelect { cursor } => {
+                let mut lines = vec![format!(
+                    "{}Random location",
+                    if *cursor == 0 { "> " } else { "  " }
+                )];
+                for (i, (_, name)) in view.chargen.locations.iter().enumerate() {
+                    lines.push(format!(
+                        "{}{}",
+                        if *cursor == i + 1 { "> " } else { "  " },
+                        name
+                    ));
+                }
+                ("Choose starting location".to_string(), lines)
+            }
+            CgMode::DateEdit { game, date } => (
+                if *game {
+                    "Game start date".to_string()
+                } else {
+                    "Cataclysm start date".to_string()
+                },
+                vec![
+                    date.label(),
+                    "Left/Right: day  PgUp/PgDn: week  Up/Down: hour".to_string(),
+                    "Enter: confirm  Esc: cancel  ~: reset".to_string(),
+                ],
+            ),
+            CgMode::TemplateChoice { name } => (
+                name.clone(),
+                vec!["(l)oad / (d)elete / (c)ancel".to_string()],
+            ),
+        };
+        let w = body
+            .iter()
+            .map(|l| l.chars().count())
+            .chain(std::iter::once(title.chars().count()))
+            .max()
+            .unwrap_or(0)
+            + 4;
+        let w = w.min(layout.cols.saturating_sub(2)).max(10);
+        let h = body.len() + 4;
+        let x0 = layout.cols.saturating_sub(w) / 2;
+        let y0 = layout.rows.saturating_sub(h) / 2;
+        let g = &mut self.grid;
+        g.fill_bg(x0, y0, w, h, COL_BG);
+        g.border(x0, y0, w, h, COL_FG, COL_BG);
+        g.text_bold(x0 + 2, y0 + 1, &title, COL_WHITE, COL_BG);
+        for (i, line) in body.iter().enumerate() {
+            g.text(x0 + 2, y0 + 3 + i, line, COL_FG, COL_BG);
+        }
+    }
+
+    fn render_worldgen(&mut self, view: &UiView, layout: &Layout) {
+        let session = view.chargen.session.clone();
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.cols >= 4 && layout.rows >= 8 {
+            g.border(0, 0, layout.cols, layout.rows, COL_FG, COL_BG);
+        }
+        g.text_bold(2, 1, "< Create World >", COL_ACCENT, COL_BG);
+        let Some(session) = session else {
+            g.text(2, 3, "(no worldgen session)", COL_DIM, COL_BG);
+            return;
+        };
+        let world = &session.world;
+        let cursor = self.wg_cursor;
+        let row_bg = |idx: usize| {
+            if idx == cursor {
+                COL_HILITE_BG
+            } else {
+                COL_BG
+            }
+        };
+        // World name (cursor row 0).
+        g.fill_bg(1, 3, layout.cols.saturating_sub(2), 1, row_bg(0));
+        g.text(
+            2,
+            3,
+            &format!("World name: {}", world.name),
+            COL_FG,
+            row_bg(0),
+        );
+        // Sliders (cursor rows 1..=3).
+        for (i, slider) in crate::chargen::SLIDERS.iter().enumerate() {
+            let y = 5 + i * 2;
+            if y >= layout.rows.saturating_sub(4) {
+                break;
+            }
+            let bg = row_bg(i + 1);
+            g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, bg);
+            let level = world.sliders[i];
+            let mut bar = String::new();
+            for l in 0..slider.levels.len() {
+                bar.push(if l == level { '#' } else { '-' });
+            }
+            g.text(
+                2,
+                y,
+                &format!(
+                    "{}: [{}] {}",
+                    slider.name,
+                    bar,
+                    world.slider_level_name(i)
+                ),
+                COL_FG,
+                bg,
+            );
+            let desc = if world.custom {
+                "Custom (advanced options changed)"
+            } else {
+                slider.levels[level].description
+            };
+            g.text(4, y + 1, desc, COL_DIM, COL_BG);
+        }
+        // Buttons (cursor rows 4..=6).
+        let by = 12.min(layout.rows.saturating_sub(6));
+        let mut x = 2usize;
+        for (i, label) in ["[f] Finish", "[r] Reset", "[a] Randomize"]
+            .iter()
+            .enumerate()
+        {
+            let bg = row_bg(4 + i);
+            x = g.text(x, by, label, COL_FG, bg) + 3;
+        }
+        g.text(2, by + 2, "[s] - Advanced options", COL_FG, COL_BG);
+        g.text(2, by + 3, "[m] - Open mod manager", COL_FG, COL_BG);
+        g.text(
+            2,
+            by + 5,
+            &format!("Seed: {}  (advanced options)", world.seed),
+            COL_DIM,
+            COL_BG,
+        );
+        self.cg_footer(
+            layout,
+            "Up/Down select  Left/Right slider  Enter edit/activate  * random name  Esc abort  ? help",
+        );
+        self.render_cg_modal(view, layout);
+    }
+
+    fn render_worldgen_options(&mut self, view: &UiView, layout: &Layout) {
+        let session = view.chargen.session.clone();
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.cols >= 4 && layout.rows >= 8 {
+            g.border(0, 0, layout.cols, layout.rows, COL_FG, COL_BG);
+        }
+        g.text_bold(2, 1, "Advanced options", COL_ACCENT, COL_BG);
+        let Some(session) = session else {
+            return;
+        };
+        let rows = session.world.advanced_rows();
+        for (i, (label, value)) in rows.iter().enumerate() {
+            let y = 3 + i;
+            if y >= layout.rows.saturating_sub(3) {
+                break;
+            }
+            let bg = if i == self.adv_cursor {
+                COL_HILITE_BG
+            } else {
+                COL_BG
+            };
+            g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, bg);
+            g.text(2, y, &format!("{label}: {value}"), COL_FG, bg);
+        }
+        self.cg_footer(
+            layout,
+            "Up/Down select  Left/Right adjust  Enter edit/cycle  Esc back  ? help",
+        );
+        self.render_cg_modal(view, layout);
+    }
+
+    fn render_worldgen_mods(&mut self, view: &UiView, layout: &Layout) {
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.cols >= 4 && layout.rows >= 8 {
+            g.border(0, 0, layout.cols, layout.rows, COL_FG, COL_BG);
+        }
+        g.text_bold(2, 1, "Mod manager", COL_ACCENT, COL_BG);
+        g.fill_bg(1, 3, layout.cols.saturating_sub(2), 1, COL_HILITE_BG);
+        g.text(
+            2,
+            3,
+            "[x] Dark Days Ahead (dda) - core, active",
+            COL_FG,
+            COL_HILITE_BG,
+        );
+        g.text(
+            2,
+            5,
+            "Only core content is imported in the sim's def corpus;",
+            COL_DIM,
+            COL_BG,
+        );
+        g.text(
+            2,
+            6,
+            "other mods are unavailable (declared).",
+            COL_DIM,
+            COL_BG,
+        );
+        if view
+            .chargen
+            .session
+            .as_ref()
+            .is_some_and(|s| s.world.mods_default_saved)
+        {
+            g.text(2, 8, "Saved as default mods.", COL_GREEN, COL_BG);
+        }
+        self.cg_footer(
+            layout,
+            "Enter toggle  s save as default  v description  </> category  Esc back  ? help",
+        );
+        self.render_cg_modal(view, layout);
+    }
+
+    fn render_templates(&mut self, view: &UiView, layout: &Layout) {
+        let page = self.cg_page();
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.cols >= 4 && layout.rows >= 8 {
+            g.border(0, 0, layout.cols, layout.rows, COL_FG, COL_BG);
+        }
+        g.text_bold(2, 1, "Preset Character", COL_ACCENT, COL_BG);
+        let templates = &view.chargen.templates;
+        let mut y = 3usize;
+        if templates.is_empty() {
+            g.text(2, y, "No templates found!", COL_YELLOW, COL_BG);
+            y += 2;
+        }
+        let cursor = self.tmpl_cursor.min(templates.len());
+        let top = if cursor >= page { cursor + 1 - page } else { 0 };
+        for (i, name) in templates.iter().enumerate().skip(top).take(page) {
+            let bg = if i == cursor { COL_HILITE_BG } else { COL_BG };
+            g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, bg);
+            g.text(2, y, name, COL_FG, bg);
+            y += 1;
+        }
+        let bg = if cursor == templates.len() {
+            COL_HILITE_BG
+        } else {
+            COL_BG
+        };
+        g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, bg);
+        g.text(2, y, "<- Back to Main Menu", COL_FG, bg);
+        g.text(
+            2,
+            y + 2,
+            "Templates are in-memory (save system excluded).",
+            COL_DIM,
+            COL_BG,
+        );
+        self.cg_footer(layout, "Up/Down select  Enter load/delete  q back");
+        self.render_cg_modal(view, layout);
+    }
+
+    fn render_world_manage(&mut self, view: &UiView, layout: &Layout) {
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.cols >= 4 && layout.rows >= 8 {
+            g.border(0, 0, layout.cols, layout.rows, COL_FG, COL_BG);
+        }
+        let name = view
+            .chargen
+            .session
+            .as_ref()
+            .map(|s| s.world.name.clone())
+            .unwrap_or_else(|| view.scene_name.clone());
+        g.text_bold(2, 1, &format!("World: {name}"), COL_ACCENT, COL_BG);
+        let entries = [
+            "[m] Show World Mods",
+            "[s] Copy World Settings",
+            "[t] Character to Template",
+            "[c] Toggle World Compression",
+            "[d] Delete World",
+            "[r] Reset World",
+        ];
+        for (i, entry) in entries.iter().enumerate() {
+            let y = 3 + i;
+            let bg = if i == self.manage_cursor {
+                COL_HILITE_BG
+            } else {
+                COL_BG
+            };
+            g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, bg);
+            let suffix = if i == 3 {
+                let on = view
+                    .chargen
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.world.compression);
+                if on { " (on)" } else { " (off)" }
+            } else {
+                ""
+            };
+            g.text(2, y, &format!("{entry}{suffix}"), COL_FG, bg);
+        }
+        self.cg_footer(layout, "Up/Down select  Enter confirm  q back");
+        self.render_cg_modal(view, layout);
+    }
+
+    fn cg_tab_spans(&self) -> Vec<(usize, usize)> {
+        let mut spans = Vec::new();
+        let mut x = 2usize;
+        for (i, tab) in Self::CG_TABS.iter().enumerate() {
+            let label = if i == self.cg_tab {
+                format!("[{tab}]")
+            } else {
+                tab.to_string()
+            };
+            let w = label.chars().count();
+            spans.push((x, x + w));
+            x += w + 2;
+        }
+        spans
+    }
+
+    fn render_chargen(&mut self, view: &UiView, layout: &Layout) {
+        let session = view.chargen.session.clone();
+        let spans = self.cg_tab_spans();
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.cols >= 4 && layout.rows >= 8 {
+            g.border(0, 0, layout.cols, layout.rows, COL_FG, COL_BG);
+        }
+        // Tab bar.
+        for (i, (start, _)) in spans.iter().enumerate() {
+            let label = if i == self.cg_tab {
+                format!("[{}]", Self::CG_TABS[i])
+            } else {
+                Self::CG_TABS[i].to_string()
+            };
+            if i == self.cg_tab {
+                g.text_bold(*start, 1, &label, COL_ACCENT, COL_HILITE_BG);
+            } else {
+                g.text(*start, 1, &label, COL_FG, COL_BG);
+            }
+        }
+        let Some(session) = session else {
+            g.text(2, 3, "(no chargen session)", COL_DIM, COL_BG);
+            return;
+        };
+        g.text(
+            2,
+            2,
+            &format!(
+                "{}    {} / {}",
+                view.chargen.points_line,
+                session.build.name,
+                session.build.profession
+            ),
+            COL_LIGHT_GRAY,
+            COL_BG,
+        );
+        if let Some(slot) = Self::cg_filter_slot(self.cg_tab) {
+            let filter = &self.cg_filters[slot];
+            let text = filter.effective();
+            if filter.editing() || !text.is_empty() {
+                g.text(
+                    2,
+                    3,
+                    &format!("Filter: {text}{}", if filter.editing() { "_" } else { "" }),
+                    COL_YELLOW,
+                    COL_BG,
+                );
+            }
+        }
+        match self.cg_tab {
+            0 => self.render_cg_points(view, layout, &session),
+            4 => self.render_cg_stats(view, layout, &session),
+            6 => self.render_cg_skills(view, layout, &session),
+            7 => self.render_cg_description(view, layout, &session),
+            _ => self.render_cg_list(view, layout, &session),
+        }
+        let footer = match self.cg_tab {
+            0 => "Up/Down select pool  Enter confirm  Tab next  Esc quit  ? help",
+            4 => "Up/Down select stat  Left/Right adjust  Tab next  Esc quit  ? help",
+            6 => "Up/Down select skill  Left/Right allocate  Tab next  Esc quit  ? help",
+            7 => "Enter edit  @ gender  $ outfit  ! template  n name  * random  #/& dates  / location  Tab finish  Esc quit",
+            _ => "Up/Down select  Enter confirm  f filter  r reset  s sort  * random  @ gender  $ outfit  Tab next  Esc quit",
+        };
+        self.cg_footer(layout, footer);
+        self.render_cg_modal(view, layout);
+    }
+
+    fn render_cg_points(
+        &mut self,
+        view: &UiView,
+        layout: &Layout,
+        session: &crate::chargen::NewGameSession,
+    ) {
+        let offered = session.world.offered_pools();
+        let cursor = self.cg_cursor(view);
+        let mut y = Self::CG_LIST_TOP;
+        for (i, pool) in offered.iter().enumerate() {
+            let bg = if i == cursor { COL_HILITE_BG } else { COL_BG };
+            let mark = if *pool == session.pool { "*" } else { " " };
+            self.grid.fill_bg(1, y, layout.cols.saturating_sub(2), 1, bg);
+            self.grid
+                .text(2, y, &format!("{mark} {}", pool.label()), COL_FG, bg);
+            y += 1;
+            for line in Self::wrap_plain(pool.description(), layout.cols.saturating_sub(8)) {
+                self.grid.text(4, y, &line, COL_DIM, COL_BG);
+                y += 1;
+            }
+            y += 1;
+        }
+    }
+
+    fn render_cg_list(
+        &mut self,
+        view: &UiView,
+        layout: &Layout,
+        session: &crate::chargen::NewGameSession,
+    ) {
+        let tab = self.cg_tab;
+        let display = self.cg_display(view, tab);
+        let cursor = self.cg_cursor(view);
+        let page = self.cg_page();
+        let top = if cursor >= page { cursor + 1 - page } else { 0 };
+        let list_w = (layout.cols * 55 / 100).max(30);
+        let build = &session.build;
+        for (row, &idx) in display.iter().skip(top).take(page).enumerate() {
+            let y = Self::CG_LIST_TOP + row;
+            if y >= layout.rows.saturating_sub(3) {
+                break;
+            }
+            let pos = top + row;
+            let bg = if pos == cursor { COL_HILITE_BG } else { COL_BG };
+            let (label, selected) = match tab {
+                1 => {
+                    let r = &view.chargen.scenarios[idx];
+                    (
+                        format!("{} ({})", r.name, r.points),
+                        r.id == build.scenario,
+                    )
+                }
+                2 => {
+                    let r = &view.chargen.professions[idx];
+                    (
+                        format!("{} ({})", r.name, r.points),
+                        r.id == build.profession,
+                    )
+                }
+                3 => {
+                    let r = &view.chargen.hobbies[idx];
+                    (
+                        format!("{} ({})", r.name, r.points),
+                        build.hobbies.contains(&r.id),
+                    )
+                }
+                _ => {
+                    let r = &view.chargen.traits[idx];
+                    let locked = view.chargen.locked_traits.contains(&r.id);
+                    (
+                        format!(
+                            "{} ({}){}",
+                            r.name,
+                            r.points,
+                            if locked { " [locked]" } else { "" }
+                        ),
+                        build.traits.contains(&r.id) || locked,
+                    )
+                }
+            };
+            self.grid.fill_bg(1, y, list_w, 1, bg);
+            self.grid.text(
+                2,
+                y,
+                &format!("{} {}", if selected { "*" } else { " " }, label),
+                COL_FG,
+                bg,
+            );
+        }
+        if display.is_empty() {
+            self.grid
+                .text(2, Self::CG_LIST_TOP, "(no matches)", COL_DIM, COL_BG);
+        }
+        // Detail pane for the cursor row.
+        let detail_x = list_w + 3;
+        if detail_x + 10 < layout.cols {
+            if let Some(&idx) = display.get(cursor) {
+                let mut lines: Vec<String> = Vec::new();
+                match tab {
+                    1 => {
+                        let r = &view.chargen.scenarios[idx];
+                        lines.push(r.name.clone());
+                        if !r.start_name.is_empty() {
+                            lines.push(format!("Start: {}", r.start_name));
+                        }
+                        lines.extend(Self::wrap_plain(
+                            &r.description,
+                            layout.cols - detail_x - 2,
+                        ));
+                    }
+                    2 | 3 => {
+                        let r = if tab == 2 {
+                            &view.chargen.professions[idx]
+                        } else {
+                            &view.chargen.hobbies[idx]
+                        };
+                        lines.push(r.name.clone());
+                        lines.extend(Self::wrap_plain(
+                            &r.description,
+                            layout.cols - detail_x - 2,
+                        ));
+                        if !r.skills.is_empty() {
+                            lines.push(format!(
+                                "Skills: {}",
+                                r.skills
+                                    .iter()
+                                    .map(|(id, lvl)| format!("{id} {lvl}"))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ));
+                        }
+                        if !r.traits.is_empty() {
+                            lines.push(format!("Traits: {}", r.traits.join(", ")));
+                        }
+                        if !r.items.is_empty() {
+                            lines.push("Gear:".to_string());
+                            for item in r.items.iter().take(12) {
+                                lines.push(format!("  {item}"));
+                            }
+                        }
+                    }
+                    _ => {
+                        let r = &view.chargen.traits[idx];
+                        lines.push(r.name.clone());
+                        lines.extend(Self::wrap_plain(
+                            &r.description,
+                            layout.cols - detail_x - 2,
+                        ));
+                    }
+                }
+                for (i, line) in lines.iter().enumerate() {
+                    let y = Self::CG_LIST_TOP + i;
+                    if y >= layout.rows.saturating_sub(3) {
+                        break;
+                    }
+                    self.grid.text(detail_x, y, line, COL_LIGHT_GRAY, COL_BG);
+                }
+            }
+        }
+    }
+
+    fn render_cg_stats(
+        &mut self,
+        view: &UiView,
+        layout: &Layout,
+        session: &crate::chargen::NewGameSession,
+    ) {
+        let names = ["Strength", "Dexterity", "Intelligence", "Perception"];
+        let cursor = self.cg_cursor(view);
+        for (i, name) in names.iter().enumerate() {
+            let y = Self::CG_LIST_TOP + i * 2;
+            let value = session.build.stats[i];
+            let desc = match value {
+                v if v >= 20 => "inhuman",
+                v if v > 14 => "extraordinary",
+                v if v > 12 => "top 1%",
+                v if v > 10 => "top 10%",
+                v if v > 8 => "above average",
+                8 => "average human",
+                v if v > 6 => "below average",
+                v if v > 4 => "impaired",
+                _ => "incapacitated",
+            };
+            let bg = if i == cursor { COL_HILITE_BG } else { COL_BG };
+            self.grid
+                .fill_bg(1, y, layout.cols.saturating_sub(2), 1, bg);
+            self.grid.text(
+                2,
+                y,
+                &format!("{name}: {value} ({desc})"),
+                COL_FG,
+                bg,
+            );
+        }
+        let max = if session.pool == crate::chargen::PoolType::Freeform {
+            20
+        } else {
+            14
+        };
+        self.grid.text(
+            2,
+            Self::CG_LIST_TOP + 9,
+            &format!("Stats range 4..{max} in this pool."),
+            COL_DIM,
+            COL_BG,
+        );
+    }
+
+    fn render_cg_skills(
+        &mut self,
+        view: &UiView,
+        layout: &Layout,
+        session: &crate::chargen::NewGameSession,
+    ) {
+        let cursor = self.cg_cursor(view);
+        let skills = &view.chargen.skills;
+        let per_col = skills.len().div_ceil(2).max(1);
+        // Profession/hobby bonuses for the (+n) display.
+        let mut bonus: std::collections::HashMap<String, i32> = Default::default();
+        if let Some(prof) = view
+            .chargen
+            .professions
+            .iter()
+            .find(|r| r.id == session.build.profession)
+        {
+            for (id, lvl) in &prof.skills {
+                *bonus.entry(id.clone()).or_default() += lvl;
+            }
+        }
+        for hobby in &session.build.hobbies {
+            if let Some(prof) = view.chargen.hobbies.iter().find(|r| &r.id == hobby) {
+                for (id, lvl) in &prof.skills {
+                    *bonus.entry(id.clone()).or_default() += lvl;
+                }
+            }
+        }
+        for (i, skill) in skills.iter().enumerate() {
+            let col = i / per_col;
+            let row = i % per_col;
+            let x = 2 + col * 36;
+            let y = Self::CG_LIST_TOP + row;
+            if y >= layout.rows.saturating_sub(3) || x + 30 >= layout.cols {
+                continue;
+            }
+            let allocated = session.build.skills.get(&skill.id).copied().unwrap_or(0);
+            let extra = bonus.get(&skill.id).copied().unwrap_or(0);
+            let bg = if i == cursor { COL_HILITE_BG } else { COL_BG };
+            self.grid.fill_bg(x - 1, y, 35, 1, bg);
+            let label = if extra > 0 {
+                format!("{}: {} (+{})", skill.id, allocated, extra)
+            } else {
+                format!("{}: {}", skill.id, allocated)
+            };
+            self.grid.text(x, y, &label, COL_FG, bg);
+        }
+        if let Some(skill) = skills.get(cursor) {
+            let y = Self::CG_LIST_TOP + per_col + 1;
+            if y < layout.rows.saturating_sub(3) {
+                self.grid
+                    .text(2, y, &skill.name, COL_LIGHT_GRAY, COL_BG);
+                for (i, line) in Self::wrap_plain(
+                    &skill.description,
+                    layout.cols.saturating_sub(6),
+                )
+                .iter()
+                .take(3)
+                .enumerate()
+                {
+                    if y + 1 + i < layout.rows.saturating_sub(3) {
+                        self.grid.text(2, y + 1 + i, line, COL_DIM, COL_BG);
+                    }
+                }
+            }
+        }
+    }
+
+    fn render_cg_description(
+        &mut self,
+        view: &UiView,
+        layout: &Layout,
+        session: &crate::chargen::NewGameSession,
+    ) {
+        let build = &session.build;
+        let cursor = self.cg_cursor(view);
+        let location = match &build.location {
+            Some(id) => view
+                .chargen
+                .locations
+                .iter()
+                .find(|(lid, _)| lid == id)
+                .map(|(_, name)| name.clone())
+                .unwrap_or_else(|| id.clone()),
+            None => "Random location".to_string(),
+        };
+        let rows = [
+            format!("Name: {}", build.name),
+            format!("Gender: {}", if build.male { "Male" } else { "Female" }),
+            format!(
+                "Outfit: {}",
+                if build.outfit_male { "Male" } else { "Female" }
+            ),
+            format!("Height: {} cm", build.height_cm),
+            format!("Age: {}", build.age),
+            format!("Blood: {}", build.blood),
+            format!("Location: {location}"),
+        ];
+        for (i, row) in rows.iter().enumerate() {
+            let y = Self::CG_LIST_TOP + i;
+            let bg = if i == cursor { COL_HILITE_BG } else { COL_BG };
+            self.grid
+                .fill_bg(1, y, layout.cols.saturating_sub(2), 1, bg);
+            self.grid.text(2, y, row, COL_FG, bg);
+        }
+        let scenario_name = view
+            .chargen
+            .scenarios
+            .iter()
+            .find(|r| r.id == build.scenario)
+            .map(|r| r.name.clone())
+            .unwrap_or_else(|| build.scenario.clone());
+        let profession_name = view
+            .chargen
+            .professions
+            .iter()
+            .find(|r| r.id == build.profession)
+            .map(|r| r.name.clone())
+            .unwrap_or_else(|| build.profession.clone());
+        let summary = [
+            format!("Scenario: {scenario_name}"),
+            format!("Profession: {profession_name}"),
+            format!(
+                "Stats: STR {} DEX {} INT {} PER {}",
+                build.stats[0], build.stats[1], build.stats[2], build.stats[3]
+            ),
+            format!(
+                "Cataclysm: {}",
+                build.start_cataclysm.label()
+            ),
+            format!("Game start: {}", build.start_game.label()),
+            format!("World: {}", session.world.name),
+        ];
+        for (i, line) in summary.iter().enumerate() {
+            let y = Self::CG_LIST_TOP + 8 + i;
+            if y >= layout.rows.saturating_sub(3) {
+                break;
+            }
+            self.grid.text(2, y, line, COL_LIGHT_GRAY, COL_BG);
+        }
+        if session.allow_reroll {
+            let y = Self::CG_LIST_TOP + 15;
+            if y < layout.rows.saturating_sub(3) {
+                self.grid.text(
+                    2,
+                    y,
+                    "% reroll character   ^ reroll character and scenario",
+                    COL_DIM,
+                    COL_BG,
+                );
+            }
+        }
+    }
+
+    // ---- Slice 10 mouse (only addition) ----------------------
+
+    fn apply_new_game_click(&mut self, col: usize, row: usize, view: &UiView) -> bool {
+        let layout = self.layout();
+        // Modal: confirm yes/no halves; location rows.
+        match self.cg_mode.clone() {
+            CgMode::Confirm { .. } => {
+                let key = if col < layout.cols / 2 { 'y' } else { 'n' };
+                return self.apply_new_game_key(key as i32, 0, view).0;
+            }
+            CgMode::LocationSelect { .. } => {
+                let h = view.chargen.locations.len() + 5;
+                let y0 = layout.rows.saturating_sub(h) / 2;
+                if row >= y0 + 3 && row < y0 + 3 + view.chargen.locations.len() + 1 {
+                    let idx = row - (y0 + 3);
+                    self.cg_mode = CgMode::LocationSelect { cursor: idx };
+                    return self.apply_new_game_key(KEY_ENTER, 0, view).0;
+                }
+                return false;
+            }
+            CgMode::Normal => {}
+            _ => return false,
+        }
+        match self.state {
+            UiState::WorldGen => {
+                let by = 12.min(layout.rows.saturating_sub(6));
+                if row == 3 {
+                    self.wg_cursor = 0;
+                    return self.wg_activate(view).0;
+                }
+                for i in 0..3 {
+                    if row == 5 + i * 2 {
+                        if self.wg_cursor == i + 1 {
+                            let dir = if col < layout.cols / 2 { -1 } else { 1 };
+                            let (changed, action) = self.wg_adjust(dir);
+                            if let Some(action) = action {
+                                self.cg_pending = Some(action);
+                            }
+                            return changed;
+                        }
+                        self.wg_cursor = i + 1;
+                        return true;
+                    }
+                }
+                if row == by {
+                    // Button spans from the renderer.
+                    let idx = if col < 14 {
+                        4
+                    } else if col < 26 {
+                        5
+                    } else {
+                        6
+                    };
+                    self.wg_cursor = idx;
+                    let (changed, action) = self.wg_activate(view);
+                    if let Some(action) = action {
+                        self.cg_pending = Some(action);
+                    }
+                    return changed;
+                }
+                if row == by + 2 {
+                    self.open(UiState::WorldGenOptions, None);
+                    return true;
+                }
+                if row == by + 3 {
+                    self.open(UiState::WorldGenMods, None);
+                    return true;
+                }
+                false
+            }
+            UiState::WorldGenOptions => {
+                if row < 3 {
+                    return false;
+                }
+                let idx = row - 3;
+                if idx >= crate::chargen::ADVANCED_ROWS {
+                    return false;
+                }
+                if idx == self.adv_cursor {
+                    let (changed, action) = self.adv_activate(view);
+                    if let Some(action) = action {
+                        self.cg_pending = Some(action);
+                    }
+                    return changed;
+                }
+                self.adv_cursor = idx;
+                true
+            }
+            UiState::WorldGenMods => {
+                if row == 3 {
+                    self.cg_pending = Some(crate::chargen::NewGameAction::ToggleMod);
+                    return true;
+                }
+                false
+            }
+            UiState::TemplateSelect => {
+                let templates = view.chargen.templates.len();
+                let base = if templates == 0 { 5 } else { 3 };
+                if row < base {
+                    return false;
+                }
+                let idx = row - base;
+                if idx > templates {
+                    return false;
+                }
+                if idx == self.tmpl_cursor {
+                    return self.tmpl_activate(view).0;
+                }
+                self.tmpl_cursor = idx;
+                true
+            }
+            UiState::WorldManage => {
+                if !(3..9).contains(&row) {
+                    return false;
+                }
+                let idx = row - 3;
+                if idx == self.manage_cursor {
+                    let (changed, action) = self.manage_activate(idx);
+                    if let Some(action) = action {
+                        self.cg_pending = Some(action);
+                    }
+                    return changed;
+                }
+                self.manage_cursor = idx;
+                true
+            }
+            UiState::CharGen => self.apply_chargen_click(col, row, view),
+            _ => false,
+        }
+    }
+
+    fn apply_chargen_click(&mut self, col: usize, row: usize, view: &UiView) -> bool {
+        if row == 1 {
+            for (i, (start, end)) in self.cg_tab_spans().iter().enumerate() {
+                if col >= *start && col < *end {
+                    return self.cg_goto_tab(view, i);
+                }
+            }
+            return false;
+        }
+        if row < Self::CG_LIST_TOP {
+            return false;
+        }
+        let rel = row - Self::CG_LIST_TOP;
+        match self.cg_tab {
+            4 => {
+                if rel % 2 == 1 || rel / 2 >= 4 {
+                    return false;
+                }
+                let idx = rel / 2;
+                if idx == self.cg_cursor(view) {
+                    let dir = if col < 20 { -1 } else { 1 };
+                    let (changed, action) = self.cg_left_right(view, dir);
+                    if let Some(action) = action {
+                        self.cg_pending = Some(action);
+                    }
+                    return changed;
+                }
+                self.cg_cursors[4] = idx;
+                true
+            }
+            6 => {
+                let per_col = view.chargen.skills.len().div_ceil(2).max(1);
+                if rel >= per_col {
+                    return false;
+                }
+                let column = if col >= 38 { 1 } else { 0 };
+                let idx = column * per_col + rel;
+                if idx >= view.chargen.skills.len() {
+                    return false;
+                }
+                if idx == self.cg_cursor(view) {
+                    let dir = if col % 36 < 18 { -1 } else { 1 };
+                    let (changed, action) = self.cg_left_right(view, dir);
+                    if let Some(action) = action {
+                        self.cg_pending = Some(action);
+                    }
+                    return changed;
+                }
+                self.cg_cursors[6] = idx;
+                true
+            }
+            7 => {
+                if rel >= 7 {
+                    return false;
+                }
+                if rel == self.cg_cursor(view) {
+                    let (changed, action) = self.cg_activate(view);
+                    if let Some(action) = action {
+                        self.cg_pending = Some(action);
+                    }
+                    return changed;
+                }
+                self.cg_cursors[7] = rel;
+                true
+            }
+            0 => {
+                // Pool rows with wrapped descriptions:
+                // approximate by re-walking the layout.
+                let offered = view
+                    .chargen
+                    .session
+                    .as_ref()
+                    .map(|s| s.world.offered_pools())
+                    .unwrap_or_default();
+                let mut y = Self::CG_LIST_TOP;
+                for (i, pool) in offered.iter().enumerate() {
+                    if row == y {
+                        if i == self.cg_cursor(view) {
+                            let (changed, action) = self.cg_activate(view);
+                            if let Some(action) = action {
+                                self.cg_pending = Some(action);
+                            }
+                            return changed;
+                        }
+                        self.cg_cursors[0] = i;
+                        return true;
+                    }
+                    y += 2 + Self::wrap_plain(
+                        pool.description(),
+                        self.layout().cols.saturating_sub(8),
+                    )
+                    .len();
+                }
+                false
+            }
+            _ => {
+                let display = self.cg_display(view, self.cg_tab);
+                let cursor = self.cg_cursor(view);
+                let page = self.cg_page();
+                let top = if cursor >= page { cursor + 1 - page } else { 0 };
+                let idx = top + rel;
+                if idx >= display.len() {
+                    return false;
+                }
+                if idx == cursor {
+                    let (changed, action) = self.cg_activate(view);
+                    if let Some(action) = action {
+                        self.cg_pending = Some(action);
+                    }
+                    return changed;
+                }
+                self.cg_cursors[self.cg_tab] = idx;
+                true
+            }
+        }
+    }
+
+    /// Wheel over a new-game screen moves its cursor.
+    fn apply_new_game_wheel(&mut self, delta: i32, view: &UiView) -> bool {
+        if self.cg_capturing() {
+            return false;
+        }
+        let step = delta.signum();
+        match self.state {
+            UiState::WorldGen => {
+                self.wg_cursor = (self.wg_cursor as i32 + step).rem_euclid(7) as usize;
+                true
+            }
+            UiState::WorldGenOptions => {
+                let len = crate::chargen::ADVANCED_ROWS as i32;
+                self.adv_cursor =
+                    (self.adv_cursor as i32 + step).rem_euclid(len) as usize;
+                true
+            }
+            UiState::TemplateSelect => {
+                let len = (view.chargen.templates.len() + 1) as i32;
+                self.tmpl_cursor =
+                    (self.tmpl_cursor as i32 + step).rem_euclid(len) as usize;
+                true
+            }
+            UiState::WorldManage => {
+                self.manage_cursor =
+                    (self.manage_cursor as i32 + step).rem_euclid(6) as usize;
+                true
+            }
+            UiState::CharGen => self.cg_move(view, step),
+            _ => false,
+        }
+    }
+
 }
 
 #[cfg(test)]

@@ -591,6 +591,174 @@ pub struct ZoneTypeDef {
     pub hidden: bool,
 }
 
+/// One profession starting-item row (slice 10), flattened
+/// importer-side from the item-group entries: `count` is the
+/// JSON count, else charges (ammo/magazines), else 1;
+/// `auto_wield` / `no_auto_equip` are the custom-flags
+/// newcharacter.cpp `add_profession_items` reads.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ProfessionItem {
+    pub item: String,
+    #[serde(default = "one_u16")]
+    pub count: u16,
+    #[serde(default)]
+    pub auto_wield: bool,
+    #[serde(default)]
+    pub no_auto_equip: bool,
+}
+
+fn one_u16() -> u16 {
+    1
+}
+
+/// One entry of the slice-10 profession table: resolved
+/// `profession` JSON (professions.json + hobbies.json;
+/// `hobby` = subtype "hobby", the BACKGROUND tab).
+/// `items_both/male/female` are the outfit sets
+/// (profession.cpp load); distribution item groups yielded
+/// their first entry importer-side (declared bounded form).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ProfessionDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub name_male: Option<String>,
+    #[serde(default)]
+    pub name_female: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub points: Option<i32>,
+    #[serde(default)]
+    pub hobby: bool,
+    #[serde(default)]
+    pub skills: Vec<(String, i32)>,
+    /// Locked traits granted by the profession/hobby.
+    #[serde(default)]
+    pub traits: Vec<String>,
+    #[serde(default)]
+    pub proficiencies: Vec<String>,
+    #[serde(default)]
+    pub flags: Vec<String>,
+    /// Meta-progression achievement gate id, when present.
+    #[serde(default)]
+    pub requirement: Option<String>,
+    #[serde(default)]
+    pub items_both: Vec<ProfessionItem>,
+    #[serde(default)]
+    pub items_male: Vec<ProfessionItem>,
+    #[serde(default)]
+    pub items_female: Vec<ProfessionItem>,
+}
+
+impl ProfessionDef {
+    pub fn point_cost(&self) -> i32 {
+        self.points.unwrap_or(0)
+    }
+    pub fn has_flag(&self, flag: &str) -> bool {
+        self.flags.iter().any(|f| f == flag)
+    }
+    /// CDDA gender_appropriate_name.
+    pub fn display_name(&self, male: bool) -> &str {
+        if male {
+            self.name_male.as_deref().unwrap_or(&self.name)
+        } else {
+            self.name_female.as_deref().unwrap_or(&self.name)
+        }
+    }
+    /// Starting items for an outfit (both + male/female set).
+    pub fn items_for(&self, male_outfit: bool) -> Vec<&ProfessionItem> {
+        let mut out: Vec<&ProfessionItem> = self.items_both.iter().collect();
+        out.extend(if male_outfit { &self.items_male } else { &self.items_female });
+        out
+    }
+}
+
+/// One entry of the slice-10 skill table (skills.json), in
+/// sort_rank order -- the chargen SKILLS tab order.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SkillDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub display_category: Option<String>,
+    #[serde(default)]
+    pub sort_rank: Option<i32>,
+}
+
+/// A scenario calendar date (scenario.cpp start_of_*):
+/// hour/day/season/year, each optional in the JSON.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ScenarioDate {
+    #[serde(default)]
+    pub hour: Option<i32>,
+    #[serde(default)]
+    pub day: Option<i32>,
+    #[serde(default)]
+    pub season: Option<String>,
+    #[serde(default)]
+    pub year: Option<i32>,
+}
+
+/// One entry of the slice-10 scenario table
+/// (scenarios.json). `professions` restricts the permitted
+/// professions when non-empty (scenario.cpp
+/// permitted_professions); `forced_traits` are locked on.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ScenarioDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub points: Option<i32>,
+    #[serde(default)]
+    pub start_name: Option<String>,
+    #[serde(default)]
+    pub allowed_locs: Vec<String>,
+    #[serde(default)]
+    pub professions: Vec<String>,
+    #[serde(default)]
+    pub add_professions: Vec<String>,
+    #[serde(default)]
+    pub flags: Vec<String>,
+    #[serde(default)]
+    pub forced_traits: Vec<String>,
+    #[serde(default)]
+    pub traits: Vec<String>,
+    #[serde(default)]
+    pub forbidden_traits: Vec<String>,
+    #[serde(default)]
+    pub requirement: Option<String>,
+    #[serde(default)]
+    pub start_of_cataclysm: Option<ScenarioDate>,
+    #[serde(default)]
+    pub start_of_game: Option<ScenarioDate>,
+}
+
+impl ScenarioDef {
+    pub fn point_cost(&self) -> i32 {
+        self.points.unwrap_or(0)
+    }
+    pub fn has_flag(&self, flag: &str) -> bool {
+        self.flags.iter().any(|f| f == flag)
+    }
+}
+
+/// One start-location def (slice 10): the CHOOSE_LOCATION
+/// list entry name for a scenario's allowed_locs.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct StartLocationDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
 fn default_true() -> bool {
     true
 }
@@ -1028,6 +1196,15 @@ struct DefsFile {
     construction_categories: Vec<ConstructionCategoryDef>,
     #[serde(default)]
     zone_types: Vec<ZoneTypeDef>,
+    /// Slice 10 chargen tables — defaulted.
+    #[serde(default)]
+    professions: Vec<ProfessionDef>,
+    #[serde(default)]
+    skills: Vec<SkillDef>,
+    #[serde(default)]
+    scenarios: Vec<ScenarioDef>,
+    #[serde(default)]
+    start_locations: Vec<StartLocationDef>,
     #[serde(default)]
     meta: MetaInfo,
 }
@@ -1073,6 +1250,15 @@ pub struct DefRegistry {
     construction_categories: Vec<ConstructionCategoryDef>,
     zone_types: Vec<ZoneTypeDef>,
     zone_types_by_id: HashMap<String, usize>,
+    /// Slice 10 chargen tables + id indices.
+    professions: Vec<ProfessionDef>,
+    professions_by_id: HashMap<String, usize>,
+    skills: Vec<SkillDef>,
+    skills_by_id: HashMap<String, usize>,
+    scenarios: Vec<ScenarioDef>,
+    scenarios_by_id: HashMap<String, usize>,
+    start_locations: Vec<StartLocationDef>,
+    start_locations_by_id: HashMap<String, usize>,
     /// Parity P1: MOTD + tips.
     meta: MetaInfo,
 }
@@ -1166,6 +1352,30 @@ impl DefRegistry {
             .enumerate()
             .map(|(i, z)| (z.id.clone(), i))
             .collect();
+        let professions_by_id = file
+            .professions
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.id.clone(), i))
+            .collect();
+        let skills_by_id = file
+            .skills
+            .iter()
+            .enumerate()
+            .map(|(i, k)| (k.id.clone(), i))
+            .collect();
+        let scenarios_by_id = file
+            .scenarios
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.id.clone(), i))
+            .collect();
+        let start_locations_by_id = file
+            .start_locations
+            .iter()
+            .enumerate()
+            .map(|(i, l)| (l.id.clone(), i))
+            .collect();
         Ok(DefRegistry {
             materials: file.materials,
             materials_by_id,
@@ -1180,6 +1390,14 @@ impl DefRegistry {
             construction_categories: file.construction_categories,
             zone_types: file.zone_types,
             zone_types_by_id,
+            professions: file.professions,
+            professions_by_id,
+            skills: file.skills,
+            skills_by_id,
+            scenarios: file.scenarios,
+            scenarios_by_id,
+            start_locations: file.start_locations,
+            start_locations_by_id,
             defs: file.defs,
             by_string,
             by_id,
@@ -1330,6 +1548,38 @@ impl DefRegistry {
         self.mutations_by_id
             .get(id)
             .map(|&i| &self.mutations[i])
+    }
+
+    /// The slice-10 profession table, in id order
+    /// (professions + hobbies; `hobby` distinguishes).
+    pub fn professions(&self) -> &[ProfessionDef] {
+        &self.professions
+    }
+    pub fn profession(&self, id: &str) -> Option<&ProfessionDef> {
+        self.professions_by_id.get(id).map(|&i| &self.professions[i])
+    }
+    /// The slice-10 skill table, in sort_rank order.
+    pub fn skills(&self) -> &[SkillDef] {
+        &self.skills
+    }
+    pub fn skill(&self, id: &str) -> Option<&SkillDef> {
+        self.skills_by_id.get(id).map(|&i| &self.skills[i])
+    }
+    /// The slice-10 scenario table, in id order.
+    pub fn scenarios(&self) -> &[ScenarioDef] {
+        &self.scenarios
+    }
+    pub fn scenario(&self, id: &str) -> Option<&ScenarioDef> {
+        self.scenarios_by_id.get(id).map(|&i| &self.scenarios[i])
+    }
+    /// The slice-10 start-location table, in id order.
+    pub fn start_locations(&self) -> &[StartLocationDef] {
+        &self.start_locations
+    }
+    pub fn start_location(&self, id: &str) -> Option<&StartLocationDef> {
+        self.start_locations_by_id
+            .get(id)
+            .map(|&i| &self.start_locations[i])
     }
 
     /// The slice-7 construction table, in source order

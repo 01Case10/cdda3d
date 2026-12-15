@@ -850,12 +850,19 @@ impl World {
                         .ui
                         .apply_ui_key(ui_share::input::KEY_ESCAPE, &view, bounds)
                     {
+                        if let Some(action) = self.ui.take_cg_pending() {
+                            return self.execute_new_game_action(reg, action);
+                        }
                         return self.ui_flush(reg);
                     }
                     return Vec::new();
                 }
                 let view = self.ui_view(reg);
                 if self.ui.apply_click(input.mouse_x, input.mouse_y, &view) {
+                    // Slice 10 click-parked action.
+                    if let Some(action) = self.ui.take_cg_pending() {
+                        return self.execute_new_game_action(reg, action);
+                    }
                     if let Some(kind) = self.ui.mgr_open_pending() {
                         self.snapshot_manager(kind);
                     }
@@ -1465,6 +1472,7 @@ impl World {
         if key_code == ui_share::input::KEY_F1 + 3 {
             if !self.ui.modern_selectors()
                 || matches!(self.ui.state(), UiState::MainMenu | UiState::Options)
+                || self.ui.state().is_new_game()
             {
                 return Vec::new();
             }
@@ -1532,7 +1540,8 @@ impl World {
                 self.ui.state(),
                 UiState::Construction | UiState::Zones
             ) && !self.ui.slice7_capturing())
-            || (self.ui.state().is_manager() && !self.ui.mgr_capturing()))
+            || (self.ui.state().is_manager() && !self.ui.mgr_capturing())
+            || (self.ui.state().is_new_game() && !self.ui.cg_capturing()))
         {
             let prev = self.ui.state();
             self.ui.open_help(prev);
@@ -2044,6 +2053,22 @@ impl World {
                 }
                 return Vec::new();
             }
+            // Slice 10 worldgen/chargen: view keys are
+            // the Ui's, world-mutating keys dispatch
+            // centrally (modifiers for Shift+Tab).
+            if self.ui.state().is_new_game() {
+                let view = self.ui_view(reg);
+                let (changed, action) =
+                    self.ui.apply_new_game_key(key_code, modifiers, &view);
+                let _ = self.ui.take_cg_pending();
+                if let Some(action) = action {
+                    return self.execute_new_game_action(reg, action);
+                }
+                if changed {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
             // Slice 8 managers: view keys are the Ui's,
             // world-mutating keys dispatch centrally.
             if self.ui.state().is_manager() {
@@ -2061,6 +2086,11 @@ impl World {
             let view = self.ui_view(reg);
             let bounds = self.look_bounds();
             if self.ui.apply_ui_key(key_code, &view, bounds) {
+                // Slice 10: MainMenu New Game / World
+                // Enter parked its action.
+                if let Some(action) = self.ui.take_cg_pending() {
+                    return self.execute_new_game_action(reg, action);
+                }
                 // Settings > manager entry (slice 8):
                 // snapshot for the save-changes revert.
                 if let Some(kind) = self.ui.mgr_open_pending() {
@@ -4078,6 +4108,863 @@ impl World {
             }
         }
         self.ui_flush(reg)
+    }
+
+    // -----------------------------------------------------
+    // Classic-menus slice 10: character creation +
+    // worldgen options. One centralized dispatcher
+    // (`execute_new_game_action`) for every worldgen /
+    // chargen / template / world-manage key and click
+    // (chargen.rs module docs carry the CDDA citations
+    // and the honored-vs-state-only option split).
+    // Opening/navigating is never a turn; finishing
+    // chargen starts gameplay with the created character
+    // applied onto the scene map (declared stand-in for
+    // the generated world).
+    // -----------------------------------------------------
+
+    fn new_game_session(
+        &mut self,
+        origin: crate::chargen::SessionOrigin,
+    ) -> crate::chargen::NewGameSession {
+        use crate::chargen::*;
+        // Reuse the created world's options when one
+        // exists (CDDA pick_world reuses an empty world);
+        // otherwise fresh defaults named for the scene,
+        // seeded from the scene seed.
+        let world = self
+            .world_options
+            .clone()
+            .unwrap_or_else(|| WorldOptions::new(self.name.clone(), self.scene_seed));
+        let pool = world.initial_pool();
+        NewGameSession {
+            origin,
+            world,
+            build: CharBuild::default_build(),
+            pool,
+            allow_reroll: origin == SessionOrigin::Random,
+        }
+    }
+
+    fn execute_new_game_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::chargen::NewGameAction,
+    ) -> Vec<MessageT> {
+        use crate::chargen::*;
+        match action {
+            NewGameAction::MenuEnter { tab, sub } => {
+                self.new_game_menu_enter(reg, tab, sub)
+            }
+            NewGameAction::SliderAdjust { slider, dir } => {
+                if let Some(session) = &mut self.new_game {
+                    if session.world.custom {
+                        // CDDA: moving a slider while custom
+                        // asks to reset options to defaults;
+                        // bounded: first move clears custom
+                        // and re-applies slider values.
+                        session.world.custom = false;
+                        for i in 0..3 {
+                            let level = session.world.sliders[i];
+                            session.world.apply_slider(i, level);
+                        }
+                    }
+                    let levels = SLIDERS[slider].levels.len() as i32;
+                    let next = (session.world.sliders[slider] as i32 + dir)
+                        .clamp(0, levels - 1) as usize;
+                    session.world.apply_slider(slider, next);
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::SetWorldName(name) => {
+                if let Some(session) = &mut self.new_game {
+                    session.world.name = name;
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::RandomWorldName => {
+                let mut rng = crate::world::Rng::new(
+                    self.new_game.as_ref().map_or(1, |s| s.world.seed)
+                        ^ (self.game_turn + 0x5eed),
+                );
+                if let Some(session) = &mut self.new_game {
+                    session.world.name = random_world_name(&mut rng);
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::RandomizeSliders => {
+                if let Some(session) = &mut self.new_game {
+                    let mut rng = crate::world::Rng::new(session.world.seed ^ 0x51de);
+                    session.world.custom = false;
+                    for i in 0..3 {
+                        let level =
+                            rng.below(SLIDERS[i].levels.len() as u64) as usize;
+                        session.world.apply_slider(i, level);
+                    }
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::ResetWorld => {
+                if let Some(session) = &mut self.new_game {
+                    session.world.reset();
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::FinishWorld => self.finish_worldgen(reg),
+            NewGameAction::AbortWorld => {
+                let origin = self.new_game.as_ref().map(|s| s.origin);
+                self.new_game = None;
+                match origin {
+                    Some(SessionOrigin::CreateWorld) => {
+                        self.ui.open_main_menu(crate::ui::TAB_WORLD, 0)
+                    }
+                    _ => self.ui.open_main_menu(crate::ui::TAB_NEW_GAME, 0),
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::ToggleMod => {
+                self.ui.cg_set_notice(
+                    "Dark Days Ahead is the core mod and cannot be disabled."
+                        .to_string(),
+                );
+                self.ui_flush(reg)
+            }
+            NewGameAction::SaveDefaultMods => {
+                if let Some(session) = &mut self.new_game {
+                    session.world.mods_default_saved = true;
+                }
+                self.ui
+                    .cg_set_notice("Saved as default mods.".to_string());
+                self.ui_flush(reg)
+            }
+            NewGameAction::AdvancedAdjust { row, dir } => {
+                if let Some(session) = &mut self.new_game {
+                    session.world.advanced_adjust(row, dir);
+                    if row == 3 {
+                        session.pool = session.world.initial_pool();
+                    }
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::AdvancedSetText { row, text } => {
+                let ok = self
+                    .new_game
+                    .as_mut()
+                    .is_some_and(|s| s.world.advanced_set_text(row, &text));
+                if !ok {
+                    self.ui.cg_set_notice(format!("Not a number: {text}"));
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::BackToWorldGen => {
+                let origin = self.new_game.as_ref().map(|s| s.origin);
+                match origin {
+                    Some(SessionOrigin::CopySettings)
+                    | Some(SessionOrigin::ShowMods) => {
+                        // Copy-settings edits land on the
+                        // stored world (CDDA options save
+                        // on exit); back to the manage list.
+                        if let Some(session) = &self.new_game {
+                            self.world_options = Some(session.world.clone());
+                        }
+                        self.ui.open(UiState::WorldManage, None);
+                    }
+                    _ => self.ui.open(UiState::WorldGen, None),
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::SetPool(pool) => {
+                if let Some(session) = &mut self.new_game {
+                    session.pool = pool;
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::SetScenario(id) => {
+                self.set_scenario(reg, &id);
+                self.ui_flush(reg)
+            }
+            NewGameAction::SetProfession(id) => {
+                if let Some(session) = &mut self.new_game {
+                    session.build.profession = id;
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::ToggleHobby(id) => {
+                if let Some(session) = &mut self.new_game {
+                    if let Some(i) = session.build.hobbies.iter().position(|h| *h == id)
+                    {
+                        session.build.hobbies.remove(i);
+                    } else {
+                        session.build.hobbies.push(id);
+                    }
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::StatAdjust { index, dir } => {
+                if let Some(session) = &mut self.new_game {
+                    let max = if session.pool == PoolType::Freeform {
+                        20
+                    } else {
+                        14
+                    };
+                    if let Some(stat) = session.build.stats.get_mut(index) {
+                        *stat = (*stat + dir).clamp(4, max);
+                    }
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::ToggleTrait(id) => {
+                let locked = self
+                    .new_game
+                    .as_ref()
+                    .is_some_and(|s| s.build.locked_traits(reg).contains(&id));
+                if locked {
+                    self.ui.cg_set_notice(
+                        "That trait is locked by your scenario/profession."
+                            .to_string(),
+                    );
+                } else if let Some(session) = &mut self.new_game {
+                    if let Some(i) = session.build.traits.iter().position(|t| *t == id)
+                    {
+                        session.build.traits.remove(i);
+                    } else {
+                        session.build.traits.push(id);
+                    }
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::SkillAdjust { id, dir } => {
+                if let Some(session) = &mut self.new_game {
+                    let level = session.build.skills.get(&id).copied().unwrap_or(0);
+                    // Legacy pools: first point buys level 2
+                    // (cost table); freeform steps by 1.
+                    let next = if session.pool == PoolType::Freeform {
+                        (level + dir).clamp(0, 10)
+                    } else if dir > 0 {
+                        match level {
+                            0 => 2,
+                            _ => (level + 1).min(10),
+                        }
+                    } else {
+                        match level {
+                            2 => 0,
+                            _ => (level - 1).max(0),
+                        }
+                    };
+                    if next == 0 {
+                        session.build.skills.remove(&id);
+                    } else {
+                        session.build.skills.insert(id, next);
+                    }
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::SetName(name) => {
+                if let Some(session) = &mut self.new_game {
+                    session.build.name = name;
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::RandomName => {
+                if let Some(session) = &mut self.new_game {
+                    let mut rng =
+                        crate::world::Rng::new(session.world.seed ^ (self.game_turn + 0xaa11));
+                    session.build.name =
+                        random_char_name(&mut rng, session.build.male);
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::RandomDescription => {
+                if let Some(session) = &mut self.new_game {
+                    let mut rng =
+                        crate::world::Rng::new(session.world.seed ^ (self.game_turn + 0xde5c));
+                    session.build.male = rng.below(2) == 0;
+                    session.build.outfit_male = session.build.male;
+                    session.build.age = 16 + rng.below(40) as i32;
+                    session.build.height_cm = 150 + rng.below(50) as i32;
+                    session.build.name =
+                        random_char_name(&mut rng, session.build.male);
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::ToggleGender => {
+                if let Some(session) = &mut self.new_game {
+                    session.build.male = !session.build.male;
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::ToggleOutfit => {
+                if let Some(session) = &mut self.new_game {
+                    session.build.outfit_male = !session.build.outfit_male;
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::AgeAdjust(dir) => {
+                if let Some(session) = &mut self.new_game {
+                    session.build.age = (session.build.age + dir).clamp(16, 55);
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::HeightAdjust(dir) => {
+                if let Some(session) = &mut self.new_game {
+                    session.build.height_cm =
+                        (session.build.height_cm + dir).clamp(120, 220);
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::SetAge(age) => {
+                if let Some(session) = &mut self.new_game {
+                    session.build.age = age.clamp(16, 55);
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::SetHeight(height) => {
+                if let Some(session) = &mut self.new_game {
+                    session.build.height_cm = height.clamp(120, 220);
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::BloodCycle(dir) => {
+                const BLOOD: [&str; 8] =
+                    ["O-", "O+", "A-", "A+", "B-", "B+", "AB-", "AB+"];
+                if let Some(session) = &mut self.new_game {
+                    let at = BLOOD
+                        .iter()
+                        .position(|b| *b == session.build.blood)
+                        .unwrap_or(1);
+                    let next = (at as i32 + dir).rem_euclid(8) as usize;
+                    session.build.blood = BLOOD[next].to_string();
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::SetLocation(location) => {
+                if let Some(session) = &mut self.new_game {
+                    session.build.location = location;
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::SetDate { game, date } => {
+                if let Some(session) = &mut self.new_game {
+                    if game {
+                        session.build.start_game = date;
+                    } else {
+                        session.build.start_cataclysm = date;
+                    }
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::ResetCalendar => {
+                if let Some(session) = &mut self.new_game {
+                    let scen = reg.scenario(&session.build.scenario);
+                    session.build.start_cataclysm = CalDate::from_def(
+                        scen.and_then(|s| s.start_of_cataclysm.as_ref()),
+                        CalDate::default_cataclysm(),
+                    );
+                    session.build.start_game = CalDate::from_def(
+                        scen.and_then(|s| s.start_of_game.as_ref()),
+                        CalDate::default_game(),
+                    );
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::SaveTemplate(name) => {
+                let name = if name.trim().is_empty() {
+                    "Template".to_string()
+                } else {
+                    name.trim().to_string()
+                };
+                if let Some(session) = &self.new_game {
+                    let template = CharTemplate {
+                        name: name.clone(),
+                        build: session.build.clone(),
+                        pool: session.pool,
+                    };
+                    self.templates.retain(|t| t.name != name);
+                    self.templates.push(template);
+                    self.ui.cg_set_notice(format!(
+                        "Saved template {name} (in-memory; save system excluded)."
+                    ));
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::Reroll { with_scenario } => {
+                if let Some(session) = &mut self.new_game {
+                    let mut rng =
+                        crate::world::Rng::new(session.world.seed ^ (self.game_turn + 0x9e37));
+                    let fixed = if with_scenario {
+                        None
+                    } else {
+                        Some(session.build.scenario.clone())
+                    };
+                    session.build = randomize_build(
+                        reg,
+                        &mut rng,
+                        session.world.meta_progress,
+                        fixed.as_deref(),
+                        &session.build,
+                    );
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::RandomizeScenario => {
+                if let Some(session) = &self.new_game {
+                    let meta = session.world.meta_progress;
+                    let ids: Vec<String> = reg
+                        .scenarios()
+                        .iter()
+                        .filter(|s| !(meta && s.requirement.is_some()))
+                        .map(|s| s.id.clone())
+                        .collect();
+                    if !ids.is_empty() {
+                        let mut rng =
+                            crate::world::Rng::new(session.world.seed ^ (self.game_turn + 0x5ce1));
+                        let id = ids[rng.below(ids.len() as u64) as usize].clone();
+                        self.set_scenario(reg, &id);
+                    }
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::RandomizeProfession => {
+                if let Some(session) = &mut self.new_game {
+                    let profs = permitted_professions(
+                        reg,
+                        &session.build.scenario,
+                        session.world.meta_progress,
+                    );
+                    if !profs.is_empty() {
+                        let mut rng =
+                            crate::world::Rng::new(session.world.seed ^ (self.game_turn + 0x970f));
+                        session.build.profession =
+                            profs[rng.below(profs.len() as u64) as usize]
+                                .id
+                                .clone();
+                    }
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::RandomizeHobby => {
+                if let Some(session) = &mut self.new_game {
+                    let hobbies: Vec<String> = reg
+                        .professions()
+                        .iter()
+                        .filter(|p| p.hobby)
+                        .map(|p| p.id.clone())
+                        .collect();
+                    if !hobbies.is_empty() {
+                        let mut rng =
+                            crate::world::Rng::new(session.world.seed ^ (self.game_turn + 0x40bb));
+                        let id =
+                            hobbies[rng.below(hobbies.len() as u64) as usize].clone();
+                        if !session.build.hobbies.contains(&id) {
+                            session.build.hobbies.push(id);
+                        }
+                    }
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::RandomizeTraits => {
+                if let Some(session) = &mut self.new_game {
+                    let starting: Vec<String> = reg
+                        .mutations()
+                        .iter()
+                        .filter(|m| m.starting_trait && m.valid && m.player_display)
+                        .map(|m| m.id.clone())
+                        .collect();
+                    let mut rng =
+                        crate::world::Rng::new(session.world.seed ^ (self.game_turn + 0x72a1));
+                    session.build.traits.clear();
+                    for _ in 0..rng.below(4) {
+                        if starting.is_empty() {
+                            break;
+                        }
+                        let id =
+                            starting[rng.below(starting.len() as u64) as usize].clone();
+                        if !session.build.traits.contains(&id) {
+                            session.build.traits.push(id);
+                        }
+                    }
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::FinishChar => self.finish_chargen(reg),
+            NewGameAction::QuitChar => {
+                self.new_game = None;
+                self.ui.open_main_menu(crate::ui::TAB_NEW_GAME, 0);
+                self.ui_flush(reg)
+            }
+            NewGameAction::LoadTemplate(name) => {
+                let template = self
+                    .templates
+                    .iter()
+                    .find(|t| t.name == name)
+                    .cloned();
+                match template {
+                    Some(template) => {
+                        let mut session =
+                            self.new_game_session(SessionOrigin::Template);
+                        session.build = template.build;
+                        session.pool = template.pool;
+                        self.new_game = Some(session);
+                        self.ui.open(UiState::WorldGen, None);
+                    }
+                    None => {
+                        self.ui.cg_set_notice("No templates found!".to_string());
+                    }
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::DeleteTemplate(name) => {
+                self.templates.retain(|t| t.name != name);
+                self.ui_flush(reg)
+            }
+            NewGameAction::ManageWorld(idx) => self.manage_world(reg, idx),
+        }
+    }
+
+    /// MainMenu New Game / World entry (main_menu.cpp
+    /// new_character_tab / world_tab).
+    fn new_game_menu_enter(
+        &mut self,
+        reg: &DefRegistry,
+        tab: usize,
+        sub: usize,
+    ) -> Vec<MessageT> {
+        use crate::chargen::*;
+        if tab == crate::ui::TAB_NEW_GAME {
+            match sub {
+                0 => {
+                    self.new_game =
+                        Some(self.new_game_session(SessionOrigin::Custom));
+                    self.ui.open(UiState::WorldGen, None);
+                }
+                1 => {
+                    self.ui.open(UiState::TemplateSelect, None);
+                }
+                2 => {
+                    self.new_game =
+                        Some(self.new_game_session(SessionOrigin::Random));
+                    self.ui.open(UiState::WorldGen, None);
+                }
+                3 => return self.play_now(reg, true),
+                4 => return self.play_now(reg, false),
+                _ => {}
+            }
+        } else if tab == crate::ui::TAB_WORLD {
+            if sub == 0 {
+                self.new_game =
+                    Some(self.new_game_session(SessionOrigin::CreateWorld));
+                self.ui.open(UiState::WorldGen, None);
+            } else {
+                // Manage the created world (or the scene
+                // stand-in before any creation).
+                self.new_game =
+                    Some(self.new_game_session(SessionOrigin::CopySettings));
+                self.ui.open(UiState::WorldManage, None);
+            }
+        }
+        self.ui_flush(reg)
+    }
+
+    /// Play Now! / Play Now! (Default Scenario): no
+    /// worldgen/chargen screens (main_menu.cpp suppresses
+    /// the world prompt), random character applied.
+    fn play_now(&mut self, reg: &DefRegistry, default_scenario: bool) -> Vec<MessageT> {
+        use crate::chargen::*;
+        let mut session = self.new_game_session(SessionOrigin::Custom);
+        let mut rng = crate::world::Rng::new(session.world.seed ^ (self.game_turn + 0x91a7));
+        session.build = randomize_build(
+            reg,
+            &mut rng,
+            session.world.meta_progress,
+            default_scenario.then_some("evacuee"),
+            &session.build,
+        );
+        self.new_game = Some(session);
+        self.finish_chargen(reg)
+    }
+
+    fn finish_worldgen(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        use crate::chargen::*;
+        let Some(mut session) = self.new_game.take() else {
+            return self.ui_flush(reg);
+        };
+        if session.world.name.trim().is_empty() {
+            let mut rng = crate::world::Rng::new(session.world.seed ^ 0x9a11);
+            session.world.name = random_world_name(&mut rng);
+        }
+        match session.origin {
+            SessionOrigin::CreateWorld => {
+                self.world_options = Some(session.world);
+                self.ui.open_main_menu(crate::ui::TAB_WORLD, 1);
+            }
+            SessionOrigin::Random => {
+                let mut rng = crate::world::Rng::new(session.world.seed ^ 0x9a11);
+                session.build = randomize_build(
+                    reg,
+                    &mut rng,
+                    session.world.meta_progress,
+                    None,
+                    &session.build,
+                );
+                self.new_game = Some(session);
+                self.ui.open(UiState::CharGen, None);
+                self.ui.cg_set_tab(7);
+            }
+            SessionOrigin::Template => {
+                self.new_game = Some(session);
+                self.ui.open(UiState::CharGen, None);
+                self.ui.cg_set_tab(7);
+            }
+            _ => {
+                self.new_game = Some(session);
+                self.ui.open(UiState::CharGen, None);
+            }
+        }
+        self.ui_flush(reg)
+    }
+
+    /// Scenario selection side effects: calendar defaults,
+    /// profession permission, default backgrounds
+    /// (newcharacter.cpp set_scenario).
+    fn set_scenario(&mut self, reg: &DefRegistry, id: &str) {
+        use crate::chargen::*;
+        let Some(session) = &mut self.new_game else {
+            return;
+        };
+        session.build.scenario = id.to_string();
+        session.build.location = None;
+        let scen = reg.scenario(id);
+        session.build.start_cataclysm = CalDate::from_def(
+            scen.and_then(|s| s.start_of_cataclysm.as_ref()),
+            CalDate::default_cataclysm(),
+        );
+        session.build.start_game = CalDate::from_def(
+            scen.and_then(|s| s.start_of_game.as_ref()),
+            CalDate::default_game(),
+        );
+        let permitted = permitted_professions(reg, id, session.world.meta_progress);
+        if !permitted.iter().any(|p| p.id == session.build.profession) {
+            session.build.profession = permitted
+                .first()
+                .map(|p| p.id.clone())
+                .unwrap_or_else(|| "unemployed".to_string());
+        }
+        let skip_backgrounds = scen.is_some_and(|s| {
+            s.has_flag("SKIP_DEFAULT_BACKGROUND")
+        }) || reg
+            .profession(&session.build.profession)
+            .is_some_and(|p| p.has_flag("SKIP_DEFAULT_BACKGROUND"));
+        if !skip_backgrounds {
+            for bg in DEFAULT_BACKGROUNDS {
+                if !session.build.hobbies.iter().any(|h| h == bg) {
+                    session.build.hobbies.push(bg.to_string());
+                }
+            }
+        }
+    }
+
+    fn manage_world(&mut self, reg: &DefRegistry, idx: usize) -> Vec<MessageT> {
+        use crate::chargen::*;
+        match idx {
+            0 => {
+                if let Some(session) = &mut self.new_game {
+                    session.origin = SessionOrigin::ShowMods;
+                }
+                self.ui.open(UiState::WorldGenMods, None);
+            }
+            1 => {
+                if let Some(session) = &mut self.new_game {
+                    session.origin = SessionOrigin::CopySettings;
+                }
+                self.ui.open(UiState::WorldGenOptions, None);
+            }
+            2 => {
+                self.ui.cg_set_notice(
+                    "Character to Template needs a saved character (save system excluded)."
+                        .to_string(),
+                );
+            }
+            3 => {
+                if let Some(session) = &mut self.new_game {
+                    session.world.compression = !session.world.compression;
+                    let world = session.world.clone();
+                    self.world_options = Some(world);
+                }
+            }
+            4 => {
+                self.world_options = None;
+                self.new_game = None;
+                self.ui.open_main_menu(crate::ui::TAB_WORLD, 0);
+            }
+            5 => {
+                if let Some(session) = &mut self.new_game {
+                    session.world.reset();
+                    let world = session.world.clone();
+                    self.world_options = Some(world);
+                }
+                self.ui
+                    .cg_set_notice("World reset to default options.".to_string());
+            }
+            _ => {}
+        }
+        self.ui_flush(reg)
+    }
+
+    /// Finish chargen: apply the created character +
+    /// honored world options, start gameplay. Returns a
+    /// fresh Snapshot (population/gear changed) + the UI
+    /// publish.
+    fn finish_chargen(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        use crate::chargen::*;
+        let Some(session) = self.new_game.take() else {
+            return self.ui_flush(reg);
+        };
+        let world = session.world.clone();
+        let mut build = session.build.clone();
+        if build.name.trim().is_empty() {
+            let mut rng = crate::world::Rng::new(world.seed ^ 0x9a11);
+            build.name = random_char_name(&mut rng, build.male);
+        }
+        // "Last Character" template (CDDA saves it on
+        // finish; in-memory here).
+        self.templates.retain(|t| t.name != "Last Character");
+        self.templates.push(CharTemplate {
+            name: "Last Character".to_string(),
+            build: build.clone(),
+            pool: session.pool,
+        });
+        self.apply_created_character(reg, &world, &build);
+        self.world_options = Some(world);
+        self.ui.open(UiState::Gameplay, self.player_pos());
+        let mut msgs = vec![MessageT::Snapshot(Box::new(self.snapshot(reg)))];
+        msgs.extend(self.ui_flush(reg));
+        msgs
+    }
+
+    fn apply_created_character(
+        &mut self,
+        reg: &DefRegistry,
+        world: &crate::chargen::WorldOptions,
+        build: &crate::chargen::CharBuild,
+    ) {
+        // Identity + stats.
+        self.player_name = build.name.clone();
+        self.player_profession = build.profession.clone();
+        self.player_scenario = build.scenario.clone();
+        self.player_stats = crate::world::PlayerStats {
+            strength: build.stats[0],
+            dexterity: build.stats[1],
+            intelligence: build.stats[2],
+            perception: build.stats[3],
+        };
+        // Skills: allocated + profession + hobby bonuses
+        // (hobby XP catch-up approximated as level add,
+        // declared).
+        let mut skills = build.skills.clone();
+        if let Some(prof) = reg.profession(&build.profession) {
+            for (id, lvl) in &prof.skills {
+                *skills.entry(id.clone()).or_default() += lvl;
+            }
+        }
+        for hobby in &build.hobbies {
+            if let Some(prof) = reg.profession(hobby) {
+                for (id, lvl) in &prof.skills {
+                    *skills.entry(id.clone()).or_default() += lvl;
+                }
+            }
+        }
+        skills.retain(|_, lvl| *lvl > 0);
+        self.player_skills = skills;
+        // Traits: chosen + locked; proficiencies from
+        // profession/hobbies. Scene-seeded character
+        // systems are replaced, not merged.
+        self.player_traits.clear();
+        self.player_bionics.clear();
+        self.player_effects.clear();
+        self.player_proficiencies.clear();
+        let mut traits = build.traits.clone();
+        for id in build.locked_traits(reg) {
+            if !traits.contains(&id) {
+                traits.push(id);
+            }
+        }
+        for id in &traits {
+            self.add_player_trait(id);
+        }
+        if let Some(prof) = reg.profession(&build.profession) {
+            for id in &prof.proficiencies {
+                self.add_player_proficiency(id);
+            }
+        }
+        for hobby in &build.hobbies {
+            if let Some(prof) = reg.profession(hobby) {
+                for id in &prof.proficiencies {
+                    self.add_player_proficiency(id);
+                }
+            }
+        }
+        // Profession gear (add_profession_items bounded
+        // form): armor auto-worn unless no_auto_equip,
+        // auto_wield wielded, the rest carried.
+        self.clear_carried();
+        let mut missing: Vec<String> = Vec::new();
+        if let Some(prof) = reg.profession(&build.profession) {
+            for row in prof.items_for(build.outfit_male) {
+                let id = reg.id_of(crate::defs::Kind::Item, &row.item);
+                if id == 0 {
+                    missing.push(row.item.clone());
+                    continue;
+                }
+                for _ in 0..row.count.max(1) {
+                    self.carried_add(id);
+                }
+                let is_armor = reg
+                    .def_by_id(crate::defs::Kind::Item, id)
+                    .and_then(|d| d.item.as_ref())
+                    .is_some_and(|info| !info.armor.is_empty());
+                if row.auto_wield && self.wielded_item().is_none() {
+                    self.set_wielded(Some(id));
+                } else if is_armor && !row.no_auto_equip {
+                    self.set_worn(id, true);
+                }
+            }
+        }
+        // Calendar + honored world options.
+        self.game_turn = build.start_game.to_turn();
+        self.rng = crate::world::Rng::new(world.seed);
+        self.monster_speed_pct = world.monster_speed;
+        self.monster_move_credit = 0;
+        self.scale_monster_population(reg, world.spawn_density);
+        self.scale_ground_items(world.item_spawnrate);
+        self.scale_monster_hp(reg, world.monster_resilience);
+        if world.black_road {
+            self.spawn_surrounded(reg, 8);
+        }
+        // Start messages: scenario description (CDDA
+        // main_menu add_msg) + identity line.
+        if let Some(scen) = reg.scenario(&build.scenario) {
+            if let Some(desc) = &scen.description {
+                self.log(desc.clone());
+            }
+        }
+        let profession_name = reg
+            .profession(&build.profession)
+            .map(|p| p.display_name(build.male).to_string())
+            .unwrap_or_else(|| build.profession.clone());
+        let scenario_name = reg
+            .scenario(&build.scenario)
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| build.scenario.clone());
+        self.log(format!(
+            "You are {}, a {} ({}) in {}.",
+            build.name, profession_name, scenario_name, world.name
+        ));
+        if !missing.is_empty() {
+            self.log(format!(
+                "Some starting gear is not in the def corpus: {}",
+                missing.join(", ")
+            ));
+        }
     }
 
     // -----------------------------------------------------

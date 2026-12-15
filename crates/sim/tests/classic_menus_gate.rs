@@ -3639,3 +3639,477 @@ fn aim_unaimed_shot_misses_seeded() {
         world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
     );
 }
+
+// ---------------------------------------------------------------------
+// Slice 10: character creation + worldgen options.
+//
+// CDDA 0.I-1 flow (main_menu.cpp new_character_tab / world_tab,
+// worldfactory.cpp show_worldgen_basic, newcharacter.cpp
+// avatar::create): New Game > Custom Character picks/creates a
+// world (worldgen basic: name + Cities/Difficulty/Random NPCs
+// sliders, [m] mods, [s] advanced, [f] finish, [a] randomize,
+// [r] reset, [*] random name), then chargen's eight tabs
+// POINTS/SCENARIO/PROFESSION/BACKGROUND/STATS/TRAITS/SKILLS/
+// DESCRIPTION (Tab/Shift+Tab), finishing with Tab on DESCRIPTION
+// (query_yn). Load/Tutorial stay display-only (save system
+// excluded). Interim Modern: the new states render the Classic
+// grid under global Modern with no MenuView/HudView publish.
+// ---------------------------------------------------------------------
+
+const KEY_UP10: i32 = 0x1012;
+
+fn build_menu(style: MenuStyle) -> (World, DefRegistry) {
+    build_lab_ui_start(style, "main-menu")
+}
+fn tab_key(world: &mut World, reg: &DefRegistry, shift: bool) {
+    let mut input = code(KEY_TAB);
+    if shift {
+        input.modifiers = 1;
+    }
+    world.apply_input(reg, &input);
+}
+fn arrow(world: &mut World, reg: &DefRegistry, key_code: i32, n: usize) {
+    for _ in 0..n {
+        world.apply_input(reg, &code(key_code));
+    }
+}
+/// MainMenu New Game > Custom Character -> worldgen basic.
+fn enter_worldgen(world: &mut World, reg: &DefRegistry) {
+    drive(world, reg, "n");
+    world.apply_input(reg, &code(KEY_ENTER));
+    assert_eq!(state(world), "WorldGen", "Custom Character opens worldgen: {:?}", rows(world));
+}
+/// Worldgen finish (f + query_yn y) -> chargen POINTS tab.
+fn finish_worldgen(world: &mut World, reg: &DefRegistry) {
+    drive(world, reg, "f");
+    assert!(contains(world, "Are you SURE you're finished?"), "finish query: {:?}", rows(world));
+    drive(world, reg, "y");
+    assert_eq!(state(world), "CharGen", "chargen opens: {:?}", rows(world));
+}
+/// Chargen: Tab to DESCRIPTION (7 tabs from POINTS), Tab to
+/// finish, answer the query chain with y (unspent-points and/or
+/// empty-name queries may precede the final one).
+fn finish_chargen(world: &mut World, reg: &DefRegistry) {
+    for _ in 0..7 {
+        tab_key(world, reg, false);
+    }
+    assert!(contains(world, "[DESCRIPTION]"), "description tab: {:?}", rows(world));
+    tab_key(world, reg, false);
+    for _ in 0..3 {
+        if state(world) == "Gameplay" {
+            break;
+        }
+        drive(world, reg, "y");
+    }
+    assert_eq!(state(world), "Gameplay", "chargen finish starts gameplay: {:?}", rows(world));
+}
+
+#[test]
+fn new_game_worldgen_chargen_finish_applies_character() {
+    let (mut world, reg) = build_menu(MenuStyle::Classic);
+    let turn = world.game_turn;
+    enter_worldgen(&mut world, &reg);
+    // CDDA worldgen basic (worldfactory.cpp show_worldgen_basic
+    // + data/core/world_option_sliders.json defaults).
+    for token in [
+        "< Create World >",
+        "World name:",
+        "Cities",
+        "Suburbia",
+        "Difficulty",
+        "Cataclysm",
+        "Random NPCs",
+        "Lonely",
+        "Finish",
+        "Advanced options",
+        "Open mod manager",
+    ] {
+        assert!(contains(&world, token), "worldgen shows {token:?}: {:?}", rows(&world));
+    }
+    // Slider: Down to Difficulty, Right -> Hurt me
+    // (SPAWN_DENSITY 1.5 etc. via the slider table).
+    arrow(&mut world, &reg, KEY_DOWN, 2);
+    arrow(&mut world, &reg, KEY_RIGHT, 1);
+    assert!(contains(&world, "Hurt me"), "difficulty slider: {:?}", rows(&world));
+    // Mod manager (m): core only, declared; core cannot toggle off.
+    drive(&mut world, &reg, "m");
+    assert_eq!(state(&world), "WorldGenMods");
+    assert!(contains(&world, "Dark Days Ahead"), "core mod listed: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "core"), "core toggle refusal: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "WorldGen", "mods Esc returns to worldgen");
+    // Advanced settings (s): CDDA world_default options plus the
+    // declared slider-driven rows; point pools default Survivor.
+    drive(&mut world, &reg, "s");
+    assert_eq!(state(&world), "WorldGenOptions");
+    for token in ["World end handling", "Character point pools", "Survivor", "Spawn density"] {
+        assert!(contains(&world, token), "advanced shows {token:?}: {:?}", rows(&world));
+    }
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "WorldGen");
+    // Back/cancel: Esc asks to abort, n stays, y returns to menu.
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert!(contains(&world, "abort World Generation"), "abort query: {:?}", rows(&world));
+    drive(&mut world, &reg, "n");
+    assert_eq!(state(&world), "WorldGen", "n keeps worldgen open");
+    finish_worldgen(&mut world, &reg);
+    // POINTS tab: Survivor (freeform) is the 0.I-1 default pool.
+    assert!(contains(&world, "[POINTS]"), "points tab: {:?}", rows(&world));
+    assert!(contains(&world, "Survivor"), "freeform pool: {:?}", rows(&world));
+    // SCENARIO: Evacuee default selected.
+    tab_key(&mut world, &reg, false);
+    assert!(contains(&world, "[SCENARIO]"), "{:?}", rows(&world));
+    assert!(contains(&world, "Evacuee"), "scenario list: {:?}", rows(&world));
+    // PROFESSION: filter to Survivor (unemployed), select it.
+    tab_key(&mut world, &reg, false);
+    assert!(contains(&world, "[PROFESSION]"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "fSurvivor");
+    world.apply_input(&reg, &code(KEY_ENTER)); // commit filter
+    assert!(contains(&world, "Survivor"), "profession filter: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER)); // select
+    // BACKGROUND: default backgrounds preselected (CDDA
+    // add_default_background).
+    tab_key(&mut world, &reg, false);
+    assert!(contains(&world, "[BACKGROUND]"), "{:?}", rows(&world));
+    assert!(contains(&world, "Driving License"), "hobby list: {:?}", rows(&world));
+    // STATS: raise Strength 8 -> 10 with Right (freeform).
+    tab_key(&mut world, &reg, false);
+    assert!(contains(&world, "[STATS]"), "{:?}", rows(&world));
+    assert!(contains(&world, "Strength:"), "{:?}", rows(&world));
+    arrow(&mut world, &reg, KEY_RIGHT, 2);
+    assert!(contains(&world, "Strength: 10"), "stat raised: {:?}", rows(&world));
+    // TRAITS: filter Night Vision, toggle it on.
+    tab_key(&mut world, &reg, false);
+    assert!(contains(&world, "[TRAITS]"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "fNight Vision");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "Night Vision"), "trait filter: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER)); // toggle on
+    // SKILLS: raise fabrication (sort_rank order: melee
+    // first, fabrication index 16) by Right twice in
+    // freeform (allocated 2, +1 mundane-survival bonus).
+    tab_key(&mut world, &reg, false);
+    assert!(contains(&world, "[SKILLS]"), "{:?}", rows(&world));
+    assert!(contains(&world, "fabrication"), "skill list: {:?}", rows(&world));
+    arrow(&mut world, &reg, KEY_DOWN, 16);
+    arrow(&mut world, &reg, KEY_RIGHT, 2);
+    assert!(contains(&world, "fabrication: 2"), "skill allocated: {:?}", rows(&world));
+    // DESCRIPTION: name entry (Enter on Name selector), gender
+    // @ and outfit $ toggles, then finish.
+    tab_key(&mut world, &reg, false);
+    assert!(contains(&world, "[DESCRIPTION]"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER)); // edit name
+    drive(&mut world, &reg, "Ada Lovelace");
+    world.apply_input(&reg, &code(KEY_ENTER)); // commit
+    assert!(contains(&world, "Ada Lovelace"), "name shown: {:?}", rows(&world));
+    drive(&mut world, &reg, "@$");
+    tab_key(&mut world, &reg, false);
+    assert!(contains(&world, "Are you SURE you're finished?"), "finish query: {:?}", rows(&world));
+    drive(&mut world, &reg, "y");
+    assert_eq!(state(&world), "Gameplay", "gameplay starts: {:?}", rows(&world));
+    // Applied character: name/stats/traits/gear/skills.
+    assert_eq!(world.player_stats.strength, 10, "created STR applied");
+    assert!(
+        world.player_traits.iter().any(|t| t.id == "NIGHTVISION"),
+        "trait applied: {:?}",
+        world.player_traits.iter().map(|t| &t.id).collect::<Vec<_>>()
+    );
+    let carried: Vec<String> = world
+        .carried_items()
+        .iter()
+        .filter_map(|(id, _)| reg.string_of(sim::Kind::Item, *id).map(|s| s.to_string()))
+        .collect();
+    for item in ["jeans", "longshirt", "sneakers", "pockknife"] {
+        assert!(carried.iter().any(|c| c == item), "profession gear {item} carried: {carried:?}");
+    }
+    let worn: Vec<String> = world
+        .worn_items()
+        .iter()
+        .filter_map(|id| reg.string_of(sim::Kind::Item, *id).map(|s| s.to_string()))
+        .collect();
+    assert!(worn.iter().any(|c| c == "jeans"), "armor auto-worn: {worn:?}");
+    assert!(world.player_skill("driving") >= 2, "default background skill applied");
+    assert!(world.player_skill("fabrication") >= 2, "allocated skill applied");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("Ada Lovelace")),
+        "start message names the character: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    // Character screen shows the created name + stats.
+    drive(&mut world, &reg, "@");
+    assert!(contains(&world, "Ada Lovelace"), "character name: {:?}", rows(&world));
+    assert!(contains(&world, "Strength: 10"), "character stats: {:?}", rows(&world));
+    let _ = turn;
+}
+
+#[test]
+fn chargen_point_buy_cannot_overspend() {
+    let (mut world, reg) = build_menu(MenuStyle::Classic);
+    enter_worldgen(&mut world, &reg);
+    // Advanced: Character point pools -> Legacy Multipool
+    // (CDDA options.cpp CHARACTER_POINT_POOLS; row order is the
+    // advanced list's, pools is the 4th row).
+    drive(&mut world, &reg, "s");
+    arrow(&mut world, &reg, KEY_DOWN, 3);
+    assert!(contains(&world, "Character point pools"), "{:?}", rows(&world));
+    arrow(&mut world, &reg, KEY_RIGHT, 1);
+    assert!(contains(&world, "Legacy Multipool"), "pool mode set: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    finish_worldgen(&mut world, &reg);
+    assert!(contains(&world, "Points left:"), "multipool points line: {:?}", rows(&world));
+    // STATS tab (4 Tabs): raise STR and DEX to the legacy cap
+    // 14 each: cost 16+16=32 of the 32-point stat pool, leaving
+    // nothing for INT/PER at 8 (8+8) -> overspent by 16.
+    for _ in 0..4 {
+        tab_key(&mut world, &reg, false);
+    }
+    assert!(contains(&world, "[STATS]"), "{:?}", rows(&world));
+    arrow(&mut world, &reg, KEY_RIGHT, 6); // STR 8->14
+    arrow(&mut world, &reg, KEY_DOWN, 1);
+    arrow(&mut world, &reg, KEY_RIGHT, 6); // DEX 8->14
+    // DESCRIPTION finish is refused with CDDA's popup text.
+    for _ in 0..3 {
+        tab_key(&mut world, &reg, false);
+    }
+    assert!(contains(&world, "[DESCRIPTION]"), "{:?}", rows(&world));
+    tab_key(&mut world, &reg, false);
+    assert_eq!(state(&world), "CharGen", "overspend blocks finish: {:?}", rows(&world));
+    // CDDA set_description checks skill/total first:
+    // pure pools are -16/+0/+0, so the generic popup.
+    assert!(
+        contains(&world, "Too many points allocated"),
+        "CDDA overspend popup: {:?}",
+        rows(&world)
+    );
+    // Lower INT/PER to 4 (min) frees 8; still overspent by 8.
+    // Go back to STATS (Shift+Tab x3) and lower STR/DEX to 12.
+    for _ in 0..3 {
+        tab_key(&mut world, &reg, true);
+    }
+    assert!(contains(&world, "[STATS]"), "{:?}", rows(&world));
+    // Per-tab cursor persists: DEX is still the cursor row.
+    arrow(&mut world, &reg, KEY_LEFT, 2); // DEX 14->12
+    arrow(&mut world, &reg, KEY_UP10, 1); // STR row
+    arrow(&mut world, &reg, KEY_LEFT, 2); // STR 14->12
+    // Now 12+12+8+8 = 40 > 32 still: lower INT/PER to 4.
+    arrow(&mut world, &reg, KEY_DOWN, 2);
+    arrow(&mut world, &reg, KEY_LEFT, 4); // INT 8->4
+    arrow(&mut world, &reg, KEY_DOWN, 1);
+    arrow(&mut world, &reg, KEY_LEFT, 4); // PER 8->4
+    // 12+12+4+4 = 32 exactly: finish succeeds (name query y).
+    for _ in 0..3 {
+        tab_key(&mut world, &reg, false);
+    }
+    tab_key(&mut world, &reg, false);
+    for _ in 0..3 {
+        if state(&world) == "Gameplay" {
+            break;
+        }
+        drive(&mut world, &reg, "y");
+    }
+    assert_eq!(state(&world), "Gameplay", "balanced build finishes: {:?}", rows(&world));
+    assert_eq!(world.player_stats.strength, 12);
+    assert_eq!(world.player_stats.intelligence, 4);
+}
+
+#[test]
+fn worldgen_options_honored_seed_rates_and_cancel_paths() {
+    let (mut world, reg) = build_menu(MenuStyle::Classic);
+    enter_worldgen(&mut world, &reg);
+    // Difficulty to Punish me more! (slider level 5:
+    // SPAWN_DENSITY 3, ITEM_SPAWNRATE 0.5, MONSTER_SPEED 120).
+    arrow(&mut world, &reg, KEY_DOWN, 2);
+    arrow(&mut world, &reg, KEY_RIGHT, 3);
+    assert!(contains(&world, "Punish me more!"), "{:?}", rows(&world));
+    // Advanced shows the slider-driven values (declared rows).
+    drive(&mut world, &reg, "s");
+    assert!(contains(&world, "Spawn density: 3"), "slider applied: {:?}", rows(&world));
+    assert!(contains(&world, "Monster speed: 120"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    // Chargen cancel: Esc query -> y returns to MainMenu.
+    finish_worldgen(&mut world, &reg);
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert!(contains(&world, "Return to main menu?"), "quit query: {:?}", rows(&world));
+    drive(&mut world, &reg, "y");
+    assert_eq!(state(&world), "MainMenu", "chargen quit returns to menu");
+    // Re-enter and play through: spawn density scales the scene
+    // population at game start (parity_lab has 1 zombie; x3).
+    enter_worldgen(&mut world, &reg);
+    arrow(&mut world, &reg, KEY_DOWN, 2);
+    arrow(&mut world, &reg, KEY_RIGHT, 3);
+    finish_worldgen(&mut world, &reg);
+    finish_chargen(&mut world, &reg);
+    let monsters = world
+        .entities
+        .iter()
+        .filter(|e| Some(e.id) != world.player_id)
+        .count();
+    assert!(monsters >= 3, "spawn density 3 scales population: {monsters} monsters");
+    assert_eq!(world.monster_speed_pct, 120, "MONSTER_SPEED honored");
+    assert_eq!(
+        world.world_options.as_ref().map(|w| w.spawn_density),
+        Some(3.0),
+        "slider values stored on the started world"
+    );
+}
+
+#[test]
+fn play_now_and_world_tab_and_templates() {
+    let (mut world, reg) = build_menu(MenuStyle::Classic);
+    // Preset Character with no templates: declared empty list.
+    drive(&mut world, &reg, "n");
+    arrow(&mut world, &reg, KEY_DOWN, 1);
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(
+        contains(&world, "No templates found!"),
+        "empty templates declared: {:?}",
+        rows(&world)
+    );
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "MainMenu", "template list q backs out");
+    // World tab: Create World opens worldgen; finish returns to
+    // the World tab listing the created world.
+    drive(&mut world, &reg, "w");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "WorldGen", "Create World: {:?}", rows(&world));
+    drive(&mut world, &reg, "f");
+    drive(&mut world, &reg, "y");
+    assert_eq!(state(&world), "MainMenu", "world creation returns to menu: {:?}", rows(&world));
+    assert!(contains(&world, "Create World"), "world tab: {:?}", rows(&world));
+    // Play Now! (Default Scenario): no worldgen/chargen screens,
+    // straight into gameplay with a randomized character.
+    drive(&mut world, &reg, "n");
+    arrow(&mut world, &reg, KEY_DOWN, 3);
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Gameplay", "Play Now starts: {:?}", rows(&world));
+    assert!(!world.carried_items().is_empty(), "random character has gear");
+    // Load / Tutorial remain display-only (save excluded).
+    let (mut world, reg) = build_menu(MenuStyle::Classic);
+    drive(&mut world, &reg, "a");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "MainMenu", "Load display-only");
+    drive(&mut world, &reg, "u");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "MainMenu", "Tutorial display-only");
+}
+
+#[test]
+fn interim_modern_slice10_classic_grid_no_publish() {
+    let (mut world, reg) = build_menu(MenuStyle::Modern);
+    drive(&mut world, &reg, "n");
+    let msgs = world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "WorldGen", "Modern New Game enters worldgen interim");
+    assert!(contains(&world, "< Create World >"), "Classic grid: {:?}", rows(&world));
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_) | MessageT::HudView(_))),
+        "interim: no MenuView/HudView publish: {msgs:?}"
+    );
+    finish_worldgen(&mut world, &reg);
+    assert!(contains(&world, "[POINTS]"), "chargen Classic grid under Modern: {:?}", rows(&world));
+}
+
+#[test]
+fn chargen_templates_random_and_world_manage() {
+    // Save a template on DESCRIPTION (!), quit, load it
+    // through Preset Character (l), finish with its name.
+    let (mut world, reg) = build_menu(MenuStyle::Classic);
+    enter_worldgen(&mut world, &reg);
+    finish_worldgen(&mut world, &reg);
+    for _ in 0..7 {
+        tab_key(&mut world, &reg, false);
+    }
+    assert!(contains(&world, "[DESCRIPTION]"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER)); // edit name
+    drive(&mut world, &reg, "Ada");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "!"); // SAVE_TEMPLATE
+    world.apply_input(&reg, &code(KEY_ENTER)); // name prefilled
+    assert!(contains(&world, "Saved template Ada"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    drive(&mut world, &reg, "y");
+    assert_eq!(state(&world), "MainMenu");
+    drive(&mut world, &reg, "n");
+    arrow(&mut world, &reg, KEY_DOWN, 1); // Preset Character
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "TemplateSelect");
+    assert!(contains(&world, "Ada"), "template listed: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER)); // LOAD/DELETE/CANCEL
+    drive(&mut world, &reg, "l");
+    assert_eq!(state(&world), "WorldGen", "template picks a world first");
+    finish_worldgen(&mut world, &reg);
+    assert!(contains(&world, "[DESCRIPTION]"), "template lands on DESCRIPTION: {:?}", rows(&world));
+    assert!(contains(&world, "Ada"), "template name: {:?}", rows(&world));
+    tab_key(&mut world, &reg, false);
+    drive(&mut world, &reg, "y");
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.player_name, "Ada");
+
+    // Random Character: DESCRIPTION with % / ^ reroll.
+    let (mut world, reg) = build_menu(MenuStyle::Classic);
+    drive(&mut world, &reg, "n");
+    arrow(&mut world, &reg, KEY_DOWN, 2);
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "WorldGen");
+    finish_worldgen(&mut world, &reg);
+    assert!(contains(&world, "[DESCRIPTION]"), "random lands on DESCRIPTION: {:?}", rows(&world));
+    drive(&mut world, &reg, "%^");
+    assert_eq!(state(&world), "CharGen", "reroll stays in chargen");
+    tab_key(&mut world, &reg, false);
+    for _ in 0..3 {
+        if state(&world) == "Gameplay" {
+            break;
+        }
+        drive(&mut world, &reg, "y");
+    }
+    assert_eq!(state(&world), "Gameplay");
+    assert!(!world.player_name.is_empty(), "random character named");
+
+    // World tab manage list: compression toggle + mods.
+    let (mut world, reg) = build_menu(MenuStyle::Classic);
+    drive(&mut world, &reg, "w");
+    arrow(&mut world, &reg, KEY_DOWN, 1);
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "WorldManage", "{:?}", rows(&world));
+    assert!(contains(&world, "Show World Mods"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "c");
+    assert!(contains(&world, "(on)"), "compression toggled: {:?}", rows(&world));
+    drive(&mut world, &reg, "m");
+    assert_eq!(state(&world), "WorldGenMods");
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "WorldManage", "mods back to manage list");
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "MainMenu");
+}
+
+#[test]
+fn worldgen_seed_edit_applies() {
+    let (mut world, reg) = build_menu(MenuStyle::Classic);
+    enter_worldgen(&mut world, &reg);
+    drive(&mut world, &reg, "s");
+    arrow(&mut world, &reg, KEY_DOWN, 16); // World seed row
+    assert!(contains(&world, "World seed:"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER)); // numeric edit
+    for _ in 0..12 {
+        world.apply_input(&reg, &code(0x1004)); // Backspace
+    }
+    drive(&mut world, &reg, "777");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "World seed: 777"), "seed set: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    finish_worldgen(&mut world, &reg);
+    finish_chargen(&mut world, &reg);
+    assert_eq!(
+        world.world_options.as_ref().map(|w| w.seed),
+        Some(777),
+        "seed stored on the started world"
+    );
+    // Seed reseeds the world RNG (default density/speed
+    // consume no rolls at apply, so the stream is fresh).
+    assert_eq!(
+        world.rng.next_u64(),
+        sim::world::Rng::new(777).next_u64(),
+        "world seed applied to the RNG"
+    );
+    assert_eq!(world.monster_speed_pct, 100, "default monster speed");
+}

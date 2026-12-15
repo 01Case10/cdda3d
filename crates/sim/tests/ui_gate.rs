@@ -893,6 +893,11 @@ fn t2_torn_frame_race() {
                 zone_types: Vec::new(),
                 // Slice 8 managers: inert here.
                 managers: Default::default(),
+                // Slice 10 chargen: inert here.
+                chargen: Default::default(),
+                player_name: String::new(),
+                player_profession: String::new(),
+                worlds: Vec::new(),
             };
             ui.publish(&view).expect("publish");
             if n % 3 == 0 {

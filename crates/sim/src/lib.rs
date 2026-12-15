@@ -34,6 +34,7 @@
 //! the scenario runner — see `record`).
 
 pub mod aim;
+pub mod chargen;
 pub mod citygen;
 pub mod construction;
 pub mod diary;

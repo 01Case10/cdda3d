@@ -1586,10 +1586,12 @@ fn t_mnu_main_menu_modern() {
     assert_eq!(world.ui_state(), sim::ui::UiState::Options, "Settings > Options opens");
     world.apply_input(&reg, &esc_input());
     assert_eq!(world.ui_state(), sim::ui::UiState::MainMenu, "Esc back to main menu");
-    // Display-only: Enter on New Game entry does nothing.
+    // Slice 10: New Game is functional; under global
+    // Modern worldgen is interim Classic (no MenuView /
+    // HudView publish), gated in classic_menus_gate.
     world.apply_input(&reg, &key_input('n'));
     world.apply_input(&reg, &enter_input());
-    assert_eq!(world.ui_state(), sim::ui::UiState::MainMenu, "New Game stays display-only");
+    assert_eq!(world.ui_state(), sim::ui::UiState::WorldGen, "New Game opens worldgen interim");
 }
 
 /// MNU-04: the Menu style control (mockup 05, slice 1).
