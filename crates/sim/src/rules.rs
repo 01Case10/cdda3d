@@ -1501,6 +1501,19 @@ impl World {
                     _ => {}
                 }
             }
+            // Slice 2 compare openers (`I`): Crafting is
+            // CDDA COMPARE; Inventory is the task-directed
+            // extension (declared in ui.rs). Not while a
+            // filter edit is open (`I` types there) or the
+            // Modern requirements menu is modal.
+            if char::from_u32(key_code as u32) == Some('I')
+                && matches!(self.ui.state(), UiState::Inventory | UiState::Crafting)
+                && !self.ui.sel_editing()
+                && !self.ui.craft_editing()
+                && !self.ui.craft_requirements_open()
+            {
+                return self.open_compare(reg);
+            }
             let view = self.ui_view(reg);
             let bounds = self.look_bounds();
             if self.ui.apply_ui_key(key_code, &view, bounds) {
@@ -1642,7 +1655,7 @@ impl World {
         if self.controlling_vehicle.is_some()
             && key_code != ui_share::input::KEY_ENTER
             && key_code != ui_share::input::KEY_KEYPAD_0
-            && !matches!(key, 'i' | '&' | ';' | 'x' | 'P' | '@' | '?' | '0' | 'V')
+            && !matches!(key, 'i' | 'I' | '&' | ';' | 'x' | 'P' | '@' | '?' | '0' | 'V')
         {
             if let Some(dir) = arrow_dir.or_else(|| direction_for_key(key)) {
                 self.pldrive(dir);
@@ -1672,6 +1685,10 @@ impl World {
                 self.ui.open(UiState::Inventory, self.player_pos());
                 self.ui_flush(reg)
             }
+            // Compare two items (CDDA DEFAULTMODE `compare`
+            // = `I`, slice 2): pick two carried items,
+            // side-by-side def fields. Not a turn.
+            'I' => self.open_compare(reg),
             '&' => {
                 self.ui.open(UiState::Crafting, self.player_pos());
                 self.ui_flush(reg)
@@ -2320,6 +2337,13 @@ impl World {
             self.carried_add(id);
             return false;
         }
+        // DRO-06 (slice 2): dropping a worn item unwears
+        // it. The worn designation is stack-level in the
+        // sim model, so dropping one unit of a worn stack
+        // unwears the stack (declared bounded model).
+        if self.is_worn(id) {
+            self.set_worn(id, false);
+        }
         // Lane M2: dropping the last unit of a designated
         // stack clears the designation (dropping the wielded
         // item unwields it — the M2a carried-model rule).
@@ -2401,6 +2425,35 @@ impl World {
             return self.ui_flush(reg);
         }
         self.ui.open_list_items(prev, items.is_empty());
+        self.ui_flush(reg)
+    }
+
+    /// Open compare (slice 2) from Gameplay / Inventory /
+    /// Crafting — one opener, origin by current state.
+    /// Empty carried set logs CDDA's refusal
+    /// (compare_recipe_with_item / inv::compare popup:
+    /// "There are no items to compare.") and opens
+    /// nothing. Never a turn.
+    fn open_compare(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let view = self.ui_view(reg);
+        let opened = match self.ui.state() {
+            UiState::Inventory => self.ui.open_compare_from_inventory(&view),
+            UiState::Crafting => self.ui.open_compare_from_crafting(&view),
+            _ => {
+                if view.carried_rows.is_empty() {
+                    false
+                } else {
+                    self.ui.open_compare_select(
+                        crate::ui::CompareOrigin::Gameplay,
+                        None,
+                    );
+                    true
+                }
+            }
+        };
+        if !opened {
+            self.log("There are no items to compare.");
+        }
         self.ui_flush(reg)
     }
 
@@ -3015,7 +3068,9 @@ impl World {
     ///   span (1 turn = 1 second; the reading/wait
     ///   `set_turn_seconds` mechanism, so fields and
     ///   creatures tick per elapsed second). No
-    ///   interruptible activity, no batch. Times clamp to
+    ///   interruptible activity. Batch (`b`, slice 2)
+    ///   scales components/result/time linearly (no
+    ///   batch_time_factors in defs — declared). Times clamp to
     ///   a day like reading/wait (the corpus max is ~56
     ///   days; an activity system is the follow-up), and
     ///   a timeless recipe takes the 1-second minimum.
@@ -3031,14 +3086,23 @@ impl World {
     ///   Materials / Tools; Classic keeps the message only
     ///   (same capability, presentation differs). The menu
     ///   stays open either way (CDDA returns to the
-    ///   crafting screen after a craft; batch/repeat is one
-    ///   more Enter).
+    ///   crafting screen after a craft; batch mode stays
+    ///   up at the same size until `b` exits it).
     fn confirm_craft(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
         let view = self.ui_view(reg);
         let Some(recipe) = self.ui.craft_selected_recipe(&view) else {
             return Vec::new();
         };
-        let req = crate::ui::craft_requirements(&recipe, &view);
+        // Batch (slice 2, CRA-08): size from the shared
+        // state machine (`b` batch mode; 1 outside it).
+        // Components/result/time scale linearly — defs
+        // carry no batch_time_factors, so CDDA's batch
+        // time discount is not invented (declared in
+        // ui::craft_requirements_batch). Insufficient
+        // components for the FULL batch refuse below with
+        // the scaled need named; no partial batch.
+        let batch = self.ui.craft_batch_size();
+        let req = crate::ui::craft_requirements_batch(&recipe, &view, batch);
         if !req.can_craft {
             self.log(format!(
                 "You cannot craft the {}: missing {}.",
@@ -3061,7 +3125,8 @@ impl World {
             let chosen = group
                 .iter()
                 .find(|(id, _, n)| {
-                    working.get(id).copied().unwrap_or(0) as i64 >= (*n).max(1)
+                    working.get(id).copied().unwrap_or(0) as i64
+                        >= (*n).max(1) * batch as i64
                 })
                 .cloned();
             let Some((sid, _, n)) = chosen else {
@@ -3069,7 +3134,7 @@ impl World {
                 // cannot disagree (same evaluation).
                 continue;
             };
-            let need = n.max(1);
+            let need = n.max(1) * batch as i64;
             if let Some(entry) = working.get_mut(&sid) {
                 *entry = entry.saturating_sub(need as u32);
             }
@@ -3100,10 +3165,19 @@ impl World {
         self.prune_designations();
         let result_id = reg.id_of(Kind::Item, &recipe.result);
         if result_id != 0 {
-            self.carried_add(result_id);
+            for _ in 0..batch {
+                self.carried_add(result_id);
+            }
         }
-        self.log_you_item("craft", &recipe.result_name, MsgCategory::PlayerAction, false);
-        let secs = recipe.time_seconds.unwrap_or(1).clamp(1, 86_400);
+        if batch > 1 {
+            self.log(format!(
+                "You craft the {} x{batch}.",
+                recipe.result_name
+            ));
+        } else {
+            self.log_you_item("craft", &recipe.result_name, MsgCategory::PlayerAction, false);
+        }
+        let secs = (recipe.time_seconds.unwrap_or(1) * batch as i64).clamp(1, 86_400);
         self.set_turn_seconds(secs as i32);
         // The list must rebuild against the new inventory
         // (have-counts, craftable tier) on the next publish.

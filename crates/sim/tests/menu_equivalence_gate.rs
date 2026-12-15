@@ -894,30 +894,55 @@ fn t_cra_requirements_wire_verdict() {
     );
 }
 
-/// CRA-08: batch crafting. SIM-CLASSIC-MISSING (no `b` arm in
-/// the sim crafting handler); mockup 02 shows "Batch: x1 [b]".
-/// Slice 3 landed single-craft execution (Joey's call) and
-/// deliberately not batch: batch size, batch time scaling
-/// and component multiplication are a follow-up decision,
-/// so this row stays ignored and the Modern menu shows no
-/// batch control (asserted in `blitz_crafting_doc`).
+/// CRA-08: batch crafting (Classic-menus slice 2). CDDA
+/// `b` CYCLE_BATCH toggles the batch list (1x..50x of the
+/// selected recipe; crafting_gui.cpp). Classic is real:
+/// the batch list/detail show the size and execution
+/// scales components, result and time (linear — defs
+/// carry no batch_time_factors, declared). Modern leg is
+/// INTERIM by Joey's rule: `b` works through the shared
+/// crafting state machine and execution scales, but no
+/// Modern batch widget/label/payload exists yet (Modern
+/// presentation not approved).
 #[test]
-#[ignore]
 fn t_cra_batch_control() {
-    // (a) Classic documents the gap: 'b' does not change the
-    // crafting state or selection.
+    // (a) Classic: `b` opens the batch list on the
+    // selected recipe; size shows in the detail and
+    // execution scales.
     let (mut classic, reg) = build_lab(MenuStyle::Classic);
-    let before = drive(&mut classic, &reg, "&");
+    drive(&mut classic, &reg, "&/pebble");
+    classic.apply_input(&reg, &enter_input()); // commit filter
     classic.apply_input(&reg, &key_input('b'));
-    let after = classic.ui_grid().row_strings();
-    assert_eq!(before, after, "Classic 'b' is a no-op in crafting today");
-    // (b) Modern: a batch control exists.
+    let rows = classic.ui_grid().row_strings();
+    assert!(contains(&rows, "1x pebble"), "batch list: {rows:?}");
+    assert!(contains(&rows, "Batch: x1"), "detail size: {rows:?}");
+    drive(&mut classic, &reg, "jj"); // batch x3
+    let rows = classic.ui_grid().row_strings();
+    assert!(contains(&rows, "Batch: x3"), "detail x3: {rows:?}");
+    let turn0 = classic.game_turn;
+    let msgs = classic.apply_input(&reg, &enter_input()); // craft x3
+    assert_eq!(classic.game_turn, turn0 + 180, "3 x 60s linear batch time");
+    assert!(has_delta(&msgs), "batch craft advances the world");
+    // (b) Modern INTERIM: same shared handler — `b` + size
+    // keys + Enter execute a scaled batch, with no Modern
+    // batch widget or label anywhere.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    let rows = drive(&mut modern, &reg, "&");
+    drive(&mut modern, &reg, "&/pebble");
+    modern.apply_input(&reg, &enter_input());
+    let msgs = modern.apply_input(&reg, &key_input('b'));
     assert!(
-        contains(&rows, "Batch"),
-        "Modern crafting shows a Batch control: {rows:?}"
+        !format!("{msgs:?}").contains("Batch"),
+        "no Modern batch payload (interim)"
     );
+    let rows = modern.ui_grid().row_strings();
+    assert!(
+        !contains(&rows, "Batch"),
+        "no Modern batch widget/label yet (interim): {rows:?}"
+    );
+    drive(&mut modern, &reg, "jj");
+    let turn0 = modern.game_turn;
+    modern.apply_input(&reg, &enter_input());
+    assert_eq!(modern.game_turn, turn0 + 180, "Modern batch executes scaled");
 }
 
 /// CHA-01..08: Character screen, 7 tabs, body-part HP,

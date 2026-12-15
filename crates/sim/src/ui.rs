@@ -889,6 +889,25 @@ pub struct CraftRequirements {
 }
 
 pub fn craft_requirements(r: &CraftRecipe, view: &UiView) -> CraftRequirements {
+    craft_requirements_batch(r, view, 1)
+}
+
+/// Batch-scaled requirements (slice 2, CRA-08): component
+/// counts multiply by `batch`; tools/qualities/skill/light
+/// do not (CDDA availability is evaluated per batch size
+/// the same way — crafting_gui.cpp builds one availability
+/// per batch line 1..=50). Time scaling is the caller's:
+/// LINEAR, declared — CDDA's batch_time discount
+/// (recipe.cpp `batch_time`, logistic over
+/// `batch_time_factors`) cannot run because the P1 recipe
+/// record carries no batch_time_factors (defs.rs Recipe),
+/// so no discount is invented.
+pub fn craft_requirements_batch(
+    r: &CraftRecipe,
+    view: &UiView,
+    batch: usize,
+) -> CraftRequirements {
+    let batch = batch.max(1) as i64;
     let mut working = view.craft_have.clone();
     let have = |working: &HashMap<String, u32>, id: &str| {
         working.get(id).copied().unwrap_or(0) as i64
@@ -921,20 +940,22 @@ pub fn craft_requirements(r: &CraftRecipe, view: &UiView) -> CraftRequirements {
     for group in &r.components {
         let alts: Vec<String> = group
             .iter()
-            .map(|(id, name, n)| format!("{n} {name} (have {})", have(&working, id)))
+            .map(|(id, name, n)| {
+                format!("{} {name} (have {})", (*n).max(1) * batch, have(&working, id))
+            })
             .collect();
         let chosen = group
             .iter()
-            .find(|(id, _, n)| have(&working, id) >= (*n).max(1))
+            .find(|(id, _, n)| have(&working, id) >= (*n).max(1) * batch)
             .cloned();
         let ok = chosen.is_some();
         if let Some((id, _, n)) = chosen {
             let entry = working.entry(id).or_default();
-            *entry = entry.saturating_sub(n.max(1) as u32);
+            *entry = entry.saturating_sub((n.max(1) * batch) as u32);
         } else {
             let label = group
                 .iter()
-                .map(|(_, name, n)| format!("{n} {name}"))
+                .map(|(_, name, n)| format!("{} {name}", (*n).max(1) * batch))
                 .collect::<Vec<_>>()
                 .join(" or ");
             missing.push(label.clone());
@@ -942,7 +963,7 @@ pub fn craft_requirements(r: &CraftRecipe, view: &UiView) -> CraftRequirements {
             // have/need pair; label/text carry every option.
             let (have_best, need_best) = group
                 .iter()
-                .map(|(id, _, n)| (have(&working, id), (*n).max(1)))
+                .map(|(id, _, n)| (have(&working, id), (*n).max(1) * batch))
                 .max_by_key(|(h, _)| *h)
                 .unwrap_or((0, 1));
             missing_entries.push(CraftMissingEntry {
@@ -1075,14 +1096,6 @@ pub fn craft_requirements(r: &CraftRecipe, view: &UiView) -> CraftRequirements {
 /// path's acceptance test).
 fn craft_can_craft(r: &CraftRecipe, view: &UiView) -> bool {
     craft_requirements(r, view).can_craft
-}
-
-/// The head-row availability verdict for the selected
-/// recipe: CDDA's can-craft indicator, as text.
-fn craft_verdict(r: &CraftRecipe, view: &UiView) -> (String, [u8; 4]) {
-    let req = craft_requirements(r, view);
-    let col = if req.can_craft { COL_GREEN } else { COL_RED };
-    (req.verdict, col)
 }
 
 /// FNV-1a fingerprint of the view's crafting inventory
@@ -2021,6 +2034,19 @@ pub enum UiState {
     /// paths. Also the in-game Options home (see
     /// `ACTION_MENU_TOP` for the deviation note).
     ActionMenu,
+    /// Compare selector (slice 2): CDDA's
+    /// `inventory_compare_selector` / crafting compare
+    /// pick — carried stacks, Enter picks. INTERIM like
+    /// Help/ListItems: Classic grid in both styles, no
+    /// MenuView/HudView publish.
+    CompareSelect,
+    /// Compare (slice 2): CDDA `compare_item_menu`
+    /// side-by-side item info. Interim Classic, as above.
+    Compare,
+    /// Related recipes (slice 2): CDDA
+    /// `peek_related_recipe` list (COMPONENTS / RESULTS).
+    /// Interim Classic, as above.
+    RelatedRecipes,
     /// Command palette (slice 5, mockup 04): F4 in Modern
     /// style, over Gameplay or any UiInput state (F4 has
     /// no CDDA action bound in any context — Joey
@@ -2095,6 +2121,8 @@ impl UiState {
                 Some(UiState::ExtendedDesc)
             }
             "help" | "keybindings" => Some(UiState::Help),
+            "compare" => Some(UiState::CompareSelect),
+            "related-recipes" | "related_recipes" => Some(UiState::RelatedRecipes),
             "list-items" | "list_items" | "listitems" => Some(UiState::ListItems),
             "action-menu" | "action_menu" | "actions" => Some(UiState::ActionMenu),
             "pickup" => Some(UiState::Pickup),
@@ -2126,6 +2154,9 @@ impl UiState {
             UiState::Targeting => "targeting",
             UiState::WaitMenu => "wait_menu",
             UiState::Help => "help",
+            UiState::CompareSelect => "compare_select",
+            UiState::Compare => "compare",
+            UiState::RelatedRecipes => "related_recipes",
             UiState::ListItems => "list_items",
             UiState::ActionMenu => "action_menu",
             UiState::Palette => "palette",
@@ -2154,7 +2185,15 @@ impl UiState {
     /// their Modern renderers land (Joey 2026-12-15:
     /// Classic first, Modern mockups before Modern build).
     pub fn is_classic_interim(&self) -> bool {
-        matches!(self, UiState::Help | UiState::ListItems | UiState::ActionMenu)
+        matches!(
+            self,
+            UiState::Help
+                | UiState::ListItems
+                | UiState::ActionMenu
+                | UiState::CompareSelect
+                | UiState::Compare
+                | UiState::RelatedRecipes
+        )
     }
 
     pub fn is_selector_family(&self) -> bool {
@@ -2203,6 +2242,13 @@ pub struct UiItemRow {
     /// worn rows, FO4-style.
     pub worn: bool,
     pub wielded: bool,
+    /// Slice 2: the item's string id (favorite identity —
+    /// CDDA favorites are per item instance; the sim's
+    /// stacks are per kind, so the bounded identity is the
+    /// kind) and its def materials (compare screen).
+    /// Empty when the def carries none.
+    pub item_id: String,
+    pub materials: Vec<String>,
     /// The def's price in cents (P1 item summary), when it
     /// carries one — the transfer detail's Value line.
     /// None = no price in defs, shown as absent, never 0.
@@ -2396,6 +2442,7 @@ pub const PALETTE_ACTIONS: &[(&str, &str, char, &str)] = &[
     ("Control vehicle", "take or release vehicle controls", '^', "drive car"),
     ("Help", "searchable keybinding list", '?', "keybindings keys help"),
     ("List items", "items and monsters around you", 'V', "nearby ground list monsters"),
+    ("Compare items", "compare two carried items", 'I', "compare side by side stats"),
 ];
 
 
@@ -2453,7 +2500,7 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("DEFAULTMODE", "+", "Sort armor", false),
     // Inventory / item verbs.
     ("DEFAULTMODE", "i", "Open inventory", true),
-    ("DEFAULTMODE", "I", "Compare two items", false),
+    ("DEFAULTMODE", "I", "Compare two items", true),
     ("DEFAULTMODE", "=", "Swap inventory letters", false),
     ("DEFAULTMODE", "/", "Advanced Inventory Manager", false),
     ("DEFAULTMODE", "a", "Use item", true),
@@ -2512,6 +2559,10 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("INVENTORY", "Enter", "Item action menu", true),
     ("CRAFTING", "/", "Filter recipes", true),
     ("CRAFTING", "*", "Toggle favourite", true),
+    ("CRAFTING", "b", "Batch crafting", true),
+    ("CRAFTING", "L", "Related recipes", true),
+    ("CRAFTING", "I", "Compare recipe to item in inventory", true),
+    ("INVENTORY", "*", "Toggle item as favorite", true),
     ("PICKUP", "Space / Right", "Mark item", true),
     ("PICKUP", ",", "Mark all", true),
     ("TARGET", "o", "Switch ammo", true),
@@ -2671,6 +2722,89 @@ pub enum OptionsOrigin {
     Gameplay,
 }
 
+/// One side of the compare screen (slice 2): the real
+/// def fields the sim carries for an item — from a carried
+/// row (`UiItemRow`) or a recipe result (`CraftRecipe`).
+/// Fields CDDA's item info shows that defs do not carry
+/// (melee damage/to-hit, armor protection values) are
+/// absent here and named on the screen, never invented.
+#[derive(Debug, Clone, Default)]
+pub struct CompareItem {
+    pub name: String,
+    pub count: u16,
+    pub category: String,
+    pub weight_g: u64,
+    pub volume_ml: u64,
+    pub length_mm: u64,
+    pub price_cents: Option<i64>,
+    pub materials: Vec<String>,
+    pub description: String,
+    pub worn: bool,
+    pub wielded: bool,
+}
+
+impl CompareItem {
+    fn from_row(row: &UiItemRow, category_name: String) -> CompareItem {
+        CompareItem {
+            name: row.name.clone(),
+            count: row.count,
+            category: category_name,
+            weight_g: row.weight_g,
+            volume_ml: row.volume_ml,
+            length_mm: row.length_mm,
+            price_cents: row.price_cents,
+            materials: row.materials.clone(),
+            description: row.description.clone(),
+            worn: row.worn,
+            wielded: row.wielded,
+        }
+    }
+    fn from_recipe(r: &CraftRecipe) -> CompareItem {
+        CompareItem {
+            name: r.result_name.clone(),
+            count: 1,
+            category: r.item_category.clone().unwrap_or_default(),
+            weight_g: r.weight_g.unwrap_or(0),
+            volume_ml: r.volume_ml.unwrap_or(0),
+            length_mm: r.length_mm.unwrap_or(0),
+            price_cents: r.price_cents,
+            materials: r.materials.clone(),
+            description: r.description.clone(),
+            worn: false,
+            wielded: false,
+        }
+    }
+}
+
+/// Where compare returns on Esc (slice 2): the menu that
+/// opened it, with that menu's cursor restored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CompareOrigin {
+    #[default]
+    Gameplay,
+    Inventory,
+    Crafting,
+}
+
+impl CompareOrigin {
+    fn state(self) -> UiState {
+        match self {
+            CompareOrigin::Gameplay => UiState::Gameplay,
+            CompareOrigin::Inventory => UiState::Inventory,
+            CompareOrigin::Crafting => UiState::Crafting,
+        }
+    }
+}
+
+/// One related-recipes row (slice 2): a section heading
+/// (`recipe_idx` None) or a recipe in that section.
+#[derive(Debug, Clone)]
+pub struct RelatedRow {
+    pub section: &'static str,
+    pub label: String,
+    pub recipe_idx: Option<usize>,
+}
+
 /// One action-menu row (slice 1).
 #[derive(Debug, Clone)]
 pub struct ActionMenuEntry {
@@ -2718,6 +2852,7 @@ pub const ACTION_CATEGORIES: &[(&str, &[(&str, char)])] = &[
         "Inventory",
         &[
             ("Open inventory", 'i'),
+            ("Compare items", 'I'),
             ("Drop item", 'd'),
             ("Drop item to adjacent tile", 'D'),
             ("Wield", 'w'),
@@ -3596,7 +3731,7 @@ pub struct Ui {
     /// verb, which is not part of the state), effective
     /// filter, source-rows fingerprint, Modern tab,
     /// collapsed-sections fingerprint).
-    sel_cache_key: Option<(UiState, u8, String, u64, usize, u64)>,
+    sel_cache_key: Option<(UiState, u8, String, u64, usize, u64, u64)>,
     /// Match count of the current display model BEFORE
     /// collapse hides rows (filter + tab matches): the
     /// Modern search box counts matches, not visible rows,
@@ -3721,7 +3856,7 @@ pub struct Ui {
     /// recipe list plus its Modern display rows (headings +
     /// row views) and the pre-collapse match count.
     craft_cache: Option<(
-        (usize, usize, String, u64, u64, u64),
+        (usize, usize, String, u64, u64, u64, Option<usize>, usize),
         Vec<usize>,
         Vec<CraftDisplayRow>,
         usize,
@@ -3821,6 +3956,32 @@ pub struct Ui {
     action_category: Option<usize>,
     /// Options return origin (slice 1).
     options_origin: OptionsOrigin,
+    /// Batch crafting (slice 2, CDDA CYCLE_BATCH): the
+    /// corpus index of the recipe batch mode is sizing,
+    /// or None outside batch mode. While Some, the cursor
+    /// IS the batch size minus one (CDDA: `batch_size =
+    /// line + 1` over 50 copies of the recipe,
+    /// crafting_gui.cpp) and the recipe list underneath
+    /// is untouched, so `b` again restores it.
+    craft_batch_recipe: Option<usize>,
+    /// Inventory favorites (slice 2, CDDA INVENTORY
+    /// TOGGLE_FAVORITE): item string ids, session-only
+    /// like crafting favorites (no save system). Bounded
+    /// identity: per item kind (sim stacks), where CDDA
+    /// favorites are per item instance.
+    item_favorites: std::collections::HashSet<String>,
+    /// Compare (slice 2): the picked sides (first None
+    /// while DEFAULTMODE `I` still needs its first pick),
+    /// the return origin, and the origin menu's cursor to
+    /// restore on Esc.
+    compare_first: Option<CompareItem>,
+    compare_second: Option<CompareItem>,
+    compare_origin: CompareOrigin,
+    compare_saved_cursor: usize,
+    /// Related recipes (slice 2): the computed rows and
+    /// the crafting cursor to restore on Esc.
+    related_rows: Vec<RelatedRow>,
+    related_saved_cursor: usize,
 }
 
 impl std::fmt::Debug for Ui {
@@ -3932,6 +4093,14 @@ impl Ui {
             list_detail: false,
             action_category: None,
             options_origin: OptionsOrigin::MainMenu,
+            craft_batch_recipe: None,
+            item_favorites: std::collections::HashSet::new(),
+            compare_first: None,
+            compare_second: None,
+            compare_origin: CompareOrigin::Gameplay,
+            compare_saved_cursor: 0,
+            related_rows: Vec::new(),
+            related_saved_cursor: 0,
         }
     }
 
@@ -6946,6 +7115,16 @@ impl Ui {
         // (in-game entry uses `open_options`).
         self.help_filter = TextFilter::default();
         self.list_filter = TextFilter::default();
+        // Slice 2 transient state never survives a screen
+        // change (compare/related openers set state
+        // directly, not through `open`, so their origin
+        // cursor/batch survive the round trip).
+        // item_favorites deliberately survive: session
+        // state like craft_favorites.
+        self.craft_batch_recipe = None;
+        self.compare_first = None;
+        self.compare_second = None;
+        self.related_rows.clear();
         self.list_detail = false;
         self.action_category = None;
         if state == UiState::Options {
@@ -7260,6 +7439,341 @@ impl Ui {
 
     pub fn options_origin(&self) -> OptionsOrigin {
         self.options_origin
+    }
+
+    // ---- Classic-menus slice 2: compare / related ----
+
+    /// Category display name for a carried row (compare).
+    fn compare_category_name(view: &UiView, row: &UiItemRow) -> String {
+        view.item_categories
+            .iter()
+            .find(|(id, _, _)| id == &row.category)
+            .map(|c| c.1.clone())
+            .unwrap_or_else(|| row.category.clone())
+    }
+
+    /// Open the compare selector (slice 2). `first` is
+    /// pre-picked from Inventory (cursor item) / Crafting
+    /// (recipe result); None for DEFAULTMODE `I`, which
+    /// picks both (CDDA `game_menus::inv::compare`,
+    /// game_inventory.cpp: "Select two items to compare
+    /// them."). Bounded: carried stacks only — CDDA also
+    /// offers nearby ground/vehicle items, which the sim
+    /// view does not carry as rows (declared). The origin
+    /// cursor (and crafting batch mode) survive: state is
+    /// set directly, not through `open`.
+    pub fn open_compare_select(
+        &mut self,
+        origin: CompareOrigin,
+        first: Option<CompareItem>,
+    ) {
+        self.compare_saved_cursor = self.cursor;
+        self.compare_origin = origin;
+        self.compare_first = first;
+        self.compare_second = None;
+        self.state = UiState::CompareSelect;
+        self.cursor = 0;
+    }
+
+    /// Inventory `I`: compare the cursor item with a
+    /// picked carried item. DEVIATION (task-directed,
+    /// declared): CDDA 0.I-1 has no INVENTORY COMPARE
+    /// binding (keybindings.json: COMPARE is CRAFTING +
+    /// LIST_ITEMS, `compare` is DEFAULTMODE); the flow
+    /// mirrors CDDA's crafting compare with the cursor
+    /// item as the fixed side. False when nothing is
+    /// carried / no cursor row (caller logs CDDA's
+    /// "There are no items to compare.").
+    pub fn open_compare_from_inventory(&mut self, view: &UiView) -> bool {
+        self.sel_ensure(view);
+        let Some(src) = self.cursor_source() else {
+            return false;
+        };
+        let Some(row) = view.carried_rows.get(src) else {
+            return false;
+        };
+        let first = CompareItem::from_row(row, Self::compare_category_name(view, row));
+        self.open_compare_select(CompareOrigin::Inventory, Some(first));
+        true
+    }
+
+    /// Crafting `I` (CDDA COMPARE, "Compare recipe to item
+    /// in inventory"): recipe result vs a picked carried
+    /// item (crafting_gui.cpp compare_recipe_with_item).
+    pub fn open_compare_from_crafting(&mut self, view: &UiView) -> bool {
+        if view.carried_rows.is_empty() {
+            return false;
+        }
+        let Some(recipe) = self.craft_selected_recipe(view) else {
+            return false;
+        };
+        let first = CompareItem::from_recipe(&recipe);
+        self.open_compare_select(CompareOrigin::Crafting, Some(first));
+        true
+    }
+
+    /// Leave compare (selector or screen) back to the
+    /// origin menu with its cursor restored.
+    fn close_compare(&mut self) -> bool {
+        self.state = self.compare_origin.state();
+        self.cursor = self.compare_saved_cursor;
+        self.compare_first = None;
+        self.compare_second = None;
+        true
+    }
+
+    /// Pick the compare selector's cursor row (Enter or
+    /// click on the selected row): first pick arms the
+    /// second, second pick opens the compare screen.
+    fn compare_pick(&mut self, view: &UiView) -> bool {
+        let Some(row) = view.carried_rows.get(self.cursor) else {
+            return false;
+        };
+        let item = CompareItem::from_row(row, Self::compare_category_name(view, row));
+        if self.compare_first.is_none() {
+            self.compare_first = Some(item);
+            self.cursor = 0;
+        } else {
+            self.compare_second = Some(item);
+            self.state = UiState::Compare;
+            self.cursor = 0;
+        }
+        true
+    }
+
+    fn apply_compare_select_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        let len = view.carried_rows.len();
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return changed;
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => return self.close_compare(),
+            k if k == KEY_ENTER => return self.compare_pick(view),
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q') => self.close_compare(),
+            _ => false,
+        }
+    }
+
+    fn apply_compare_key(&mut self, key_code: i32) -> bool {
+        // CDDA compare_item_menu: QUIT closes (scroll keys
+        // exist upstream; the bounded screen fits one
+        // page, declared).
+        match key_code {
+            k if k == KEY_ESCAPE => self.close_compare(),
+            _ => match char::from_u32(key_code as u32) {
+                Some('q') => self.close_compare(),
+                _ => false,
+            },
+        }
+    }
+
+    /// Open related recipes (`L`, CDDA RELATED_RECIPES):
+    /// COMPONENTS = recipes producing the selected
+    /// recipe's component items, RESULTS = recipes using
+    /// its result as a component (crafting_gui.cpp
+    /// peek_related_recipe), computed from the corpus.
+    /// Bounded: all corpus recipes (CDDA lists known
+    /// recipes; the sim has no learned state, declared),
+    /// deduped by recipe, name-sorted per section.
+    /// False when nothing is related / no selection.
+    pub fn open_related(&mut self, view: &UiView) -> bool {
+        let cursor = self.cursor;
+        let Some(current_idx) = self.craft_ensure_list(view).get(cursor).copied() else {
+            return false;
+        };
+        let Some(index) = self.craft_index.clone() else {
+            return false;
+        };
+        let current = &index.recipes[current_idx];
+        let component_ids: Vec<&str> = current
+            .components
+            .iter()
+            .flat_map(|g| g.iter().map(|(id, _, _)| id.as_str()))
+            .collect();
+        let mut seen: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        seen.insert(current_idx);
+        let mut section_rows = |section: &'static str,
+                                pred: &dyn Fn(&CraftRecipe) -> bool|
+         -> Vec<RelatedRow> {
+            let mut hits: Vec<usize> = index
+                .recipes
+                .iter()
+                .enumerate()
+                .filter(|(i, r)| !seen.contains(i) && pred(r))
+                .map(|(i, _)| i)
+                .collect();
+            hits.sort_by_key(|&i| index.recipes[i].result_name.to_lowercase());
+            hits.into_iter()
+                .filter(|i| seen.insert(*i))
+                .map(|i| RelatedRow {
+                    section,
+                    label: index.recipes[i].result_name.clone(),
+                    recipe_idx: Some(i),
+                })
+                .collect()
+        };
+        let components = section_rows("COMPONENTS", &|r: &CraftRecipe| {
+            component_ids.contains(&r.result.as_str())
+        });
+        let result_id = current.result.clone();
+        let results = section_rows("RESULTS", &|r: &CraftRecipe| {
+            r.components
+                .iter()
+                .flat_map(|g| g.iter())
+                .any(|(id, _, _)| id == &result_id)
+        });
+        if components.is_empty() && results.is_empty() {
+            return false;
+        }
+        let mut rows = Vec::new();
+        if !components.is_empty() {
+            rows.push(RelatedRow {
+                section: "COMPONENTS",
+                label: "COMPONENTS".to_string(),
+                recipe_idx: None,
+            });
+            rows.extend(components);
+        }
+        if !results.is_empty() {
+            rows.push(RelatedRow {
+                section: "RESULTS",
+                label: "RESULTS".to_string(),
+                recipe_idx: None,
+            });
+            rows.extend(results);
+        }
+        self.related_rows = rows;
+        self.related_saved_cursor = self.cursor;
+        self.state = UiState::RelatedRecipes;
+        // Cursor starts on the first recipe row, not a heading.
+        self.cursor = self
+            .related_rows
+            .iter()
+            .position(|r| r.recipe_idx.is_some())
+            .unwrap_or(0);
+        true
+    }
+
+    /// Move the related cursor, skipping section headings.
+    fn related_move(&mut self, delta: i32) -> bool {
+        let len = self.related_rows.len();
+        if len == 0 {
+            return false;
+        }
+        let mut next = self.cursor as i32;
+        loop {
+            next += delta.signum();
+            if next < 0 || next >= len as i32 {
+                return false;
+            }
+            if self.related_rows[next as usize].recipe_idx.is_some() {
+                break;
+            }
+        }
+        // Page moves land delta rows away, then settle on
+        // a recipe row.
+        if delta.abs() > 1 {
+            let target = (self.cursor as i32 + delta).clamp(0, len as i32 - 1);
+            let mut t = target;
+            while t >= 0
+                && t < len as i32
+                && self.related_rows[t as usize].recipe_idx.is_none()
+            {
+                t += delta.signum();
+            }
+            if t >= 0 && t < len as i32 {
+                next = t;
+            }
+        }
+        if next as usize == self.cursor {
+            return false;
+        }
+        self.cursor = next as usize;
+        true
+    }
+
+    /// Jump to the related cursor's recipe (Enter / click
+    /// on the selected row): CDDA sets the crafting filter
+    /// to the recipe name; the sim does that and lands the
+    /// cursor on the exact recipe in the filtered list.
+    fn related_jump(&mut self, view: &UiView) -> bool {
+        let Some(row) = self.related_rows.get(self.cursor) else {
+            return false;
+        };
+        let Some(ri) = row.recipe_idx else {
+            return false;
+        };
+        let Some(name) = self
+            .craft_index
+            .as_ref()
+            .and_then(|i| i.recipes.get(ri))
+            .map(|r| r.result_name.clone())
+        else {
+            return false;
+        };
+        self.craft_filter = name;
+        self.craft_edit = None;
+        self.craft_cache = None;
+        self.state = UiState::Crafting;
+        self.craft_detail_scroll = 0;
+        self.craft_list_top = 0;
+        let pos = self.craft_ensure_list(view).iter().position(|&x| x == ri);
+        self.cursor = pos.unwrap_or(0);
+        true
+    }
+
+    fn apply_related_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        let page = self.classic_page_rows() as i32;
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Crafting;
+                self.cursor = self.related_saved_cursor;
+                return true;
+            }
+            k if k == KEY_ENTER => return self.related_jump(view),
+            k if k == KEY_UP => return self.related_move(-1),
+            k if k == KEY_DOWN => return self.related_move(1),
+            k if k == KEY_PAGE_UP => return self.related_move(-page),
+            k if k == KEY_PAGE_DOWN => return self.related_move(page),
+            k if k == KEY_HOME => {
+                let first = self
+                    .related_rows
+                    .iter()
+                    .position(|r| r.recipe_idx.is_some())
+                    .unwrap_or(0);
+                if self.cursor == first {
+                    return false;
+                }
+                self.cursor = first;
+                return true;
+            }
+            k if k == KEY_END => {
+                let last = self
+                    .related_rows
+                    .iter()
+                    .rposition(|r| r.recipe_idx.is_some())
+                    .unwrap_or(0);
+                if self.cursor == last {
+                    return false;
+                }
+                self.cursor = last;
+                return true;
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q') => {
+                self.state = UiState::Crafting;
+                self.cursor = self.related_saved_cursor;
+                true
+            }
+            Some('j') => self.related_move(1),
+            Some('k') => self.related_move(-1),
+            _ => false,
+        }
     }
 
     /// Shared list navigation for the slice-1 states:
@@ -7628,6 +8142,45 @@ impl Ui {
             .nth(self.cursor)
     }
 
+    /// Whether item kind `item_id` is a session favorite
+    /// (slice 2).
+    pub fn item_is_favorite(&self, item_id: &str) -> bool {
+        self.item_favorites.contains(item_id)
+    }
+
+    /// Toggle the cursor stack's favorite (`*`, CDDA
+    /// INVENTORY TOGGLE_FAVORITE — inventory_selector
+    /// registers it for its columns, so Drop/DropAdjacent
+    /// share it; Pickup/VerbSelect are bounded out,
+    /// declared). The cursor follows its stack to the
+    /// pinned position. No turn.
+    fn inv_toggle_favorite(&mut self, view: &UiView) -> bool {
+        if !matches!(
+            self.state,
+            UiState::Inventory | UiState::Drop | UiState::DropAdjacent
+        ) {
+            return false;
+        }
+        self.sel_ensure(view);
+        let Some(src) = self.cursor_source() else {
+            return false;
+        };
+        let Some(row) = view.carried_rows.get(src) else {
+            return false;
+        };
+        if row.item_id.is_empty() {
+            return false;
+        }
+        let id = row.item_id.clone();
+        if !self.item_favorites.remove(&id) {
+            self.item_favorites.insert(id);
+        }
+        self.inv_cursor_restore = Some(src);
+        self.sel_cache_key = None;
+        self.sel_ensure(view);
+        true
+    }
+
     /// The effective selector filter: the edit buffer while
     /// filter entry is open (the list filters live on it,
     /// crafting-style), else the committed filter.
@@ -7801,6 +8354,23 @@ impl Ui {
         } else {
             0
         };
+        // Slice 2 favorites pin (Classic selector family
+        // only; Modern presentation not approved yet —
+        // interim): fingerprint so a toggle rebuilds.
+        let pin_active = !modern_inv && !modern_sel;
+        let fav_fp: u64 = if pin_active {
+            let mut ids: Vec<&String> = self.item_favorites.iter().collect();
+            ids.sort();
+            let mut h: u64 = 0xcbf29ce484222325;
+            for id in ids {
+                for b in id.bytes().chain([0]) {
+                    h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+                }
+            }
+            h
+        } else {
+            0
+        };
         let key = (
             self.state,
             verb_disc,
@@ -7808,6 +8378,7 @@ impl Ui {
             fp,
             tab,
             collapsed_fp,
+            fav_fp,
         );
         if self.sel_cache_key.as_ref() == Some(&key) {
             return;
@@ -7835,8 +8406,22 @@ impl Ui {
                 .unwrap_or(i32::MAX)
         };
         // Stable sort by category rank: source order survives
-        // within a group.
-        idx.sort_by_key(|&i| rank_of(&src[i].category));
+        // within a group. Slice 2: favorites pin first
+        // within their category group in Classic (bounded
+        // form of CDDA inventory_column::sort_compare,
+        // which puts favorites first in the column;
+        // inventory_ui.cpp). Modern order is unchanged
+        // until its presentation is approved (interim).
+        if pin_active && !self.item_favorites.is_empty() {
+            idx.sort_by_key(|&i| {
+                (
+                    rank_of(&src[i].category),
+                    !self.item_favorites.contains(&src[i].item_id),
+                )
+            });
+        } else {
+            idx.sort_by_key(|&i| rank_of(&src[i].category));
+        }
         // Matches before collapse hides rows — the search
         // box's count, stable across collapse/expand.
         self.sel_match_count = idx.len();
@@ -8092,6 +8677,8 @@ impl Ui {
             UiState::WaitMenu => _view.wait_entries.len(),
             UiState::Crafting => self.craft_list_len(),
             UiState::Help => self.help_rows().len(),
+            UiState::CompareSelect => _view.carried_rows.len(),
+            UiState::RelatedRecipes => self.related_rows.len(),
             UiState::ListItems => self.list_display_entries(_view).len(),
             UiState::ActionMenu => self.action_menu_rows().len(),
             UiState::Palette => self.palette_entries().len(),
@@ -8244,6 +8831,17 @@ impl Ui {
         }
         if self.state == UiState::ActionMenu {
             return self.apply_actions_key(key_code);
+        }
+        // Classic-menus slice 2 states: own key sets,
+        // Classic in both styles (interim Modern rule).
+        if self.state == UiState::CompareSelect {
+            return self.apply_compare_select_key(key_code, view);
+        }
+        if self.state == UiState::Compare {
+            return self.apply_compare_key(key_code);
+        }
+        if self.state == UiState::RelatedRecipes {
+            return self.apply_related_key(key_code, view);
         }
         // Crafting has its own key set too (Parity P4: tabs,
         // subtabs, filter entry, favourites — CDDA's CRAFTING
@@ -8419,6 +9017,17 @@ impl Ui {
             }
             '-' if self.state.is_selector() => {
                 self.adjust_sel_quantity(view, -1)
+            }
+            // Slice 2: `*` toggles the cursor item's
+            // favorite (CDDA INVENTORY TOGGLE_FAVORITE).
+            // Both styles via the shared handler; the
+            // marker/pin are Classic-only (interim).
+            '*' if matches!(
+                self.state,
+                UiState::Inventory | UiState::Drop | UiState::DropAdjacent
+            ) =>
+            {
+                self.inv_toggle_favorite(view)
             }
             // Parity P3: an invlet letter selects its row
             // (CDDA's persistent item hotkeys). The movement
@@ -9353,7 +9962,11 @@ impl Ui {
             if over_detail {
                 return self.craft_scroll_detail(delta, view);
             }
-            let len = self.craft_ensure_list(view).len();
+            let len = if self.craft_in_batch() {
+                50
+            } else {
+                self.craft_ensure_list(view).len()
+            };
             if len == 0 {
                 return false;
             }
@@ -9588,6 +10201,9 @@ impl Ui {
             UiState::Targeting => self.render_look(view, &layout),
             UiState::WaitMenu => self.render_wait_menu(view, &layout),
             UiState::Help => self.render_help(view, &layout),
+            UiState::CompareSelect => self.render_compare_select(view, &layout),
+            UiState::Compare => self.render_compare(view, &layout),
+            UiState::RelatedRecipes => self.render_related(view, &layout),
             UiState::ListItems => self.render_list_items(view, &layout),
             UiState::ActionMenu => self.render_actions_menu(view, &layout),
             UiState::Palette => self.render_palette(view, &layout),
@@ -9870,6 +10486,11 @@ impl Ui {
         self.sel_fit(page);
         let src: &[UiItemRow] = match self.state {
             UiState::Pickup => &view.ground_rows,
+            // VerbSelect rows index verb_rows (the Classic
+            // draw read carried_rows here — wrong stacks
+            // under the eligibility headings; slice 2 fix
+            // found by the drop-worn gate).
+            UiState::VerbSelect => &view.verb_rows,
             _ => &view.carried_rows,
         };
         let selector = self.state.is_selector();
@@ -9908,6 +10529,8 @@ impl Ui {
             }
         }
         let item_count = self.sel_item_count();
+        let favorites = self.item_favorites.clone();
+        let drop_state = matches!(self.state, UiState::Drop | UiState::DropAdjacent);
         let g = &mut self.grid;
         if item_count == 0 {
             g.text(win.1 + 2, lt, empty_text, COL_DIM, COL_BG);
@@ -9937,9 +10560,20 @@ impl Ui {
                     if selector {
                         line.push_str(if marked { "- [x] " } else { "- [ ] " });
                     }
+                    // Slice 2: favorite marker (CDDA prints
+                    // favorites starred/white; bounded "* "
+                    // prefix) and, in the multidrop selector,
+                    // the worn marker (DRO-06: worn rows are
+                    // droppable directly — dropping unwears).
+                    if favorites.contains(&row.item_id) {
+                        line.push_str("* ");
+                    }
                     line.push_str(&row.name);
                     if row.count > 1 {
                         line.push_str(&format!(" × {}", row.count));
+                    }
+                    if drop_state && row.worn {
+                        line.push_str(" (worn)");
                     }
                     let fg = if selected { COL_ACCENT } else { COL_FG };
                     g.text(win.1 + 2, y, &line, fg, bg);
@@ -10496,7 +11130,7 @@ impl Ui {
         // Resolve everything the drawing needs into owned
         // values first (the grid borrow below is exclusive).
         let list = self.craft_ensure_list(view).to_vec();
-        let len = list.len();
+        let len = if self.craft_in_batch() { 50 } else { list.len() };
         let page = craft_content_rows(layout);
         if self.cursor < self.craft_list_top {
             self.craft_list_top = self.cursor;
@@ -10509,22 +11143,56 @@ impl Ui {
             self.craft_list_top = max_top;
         }
         let top = self.craft_list_top;
-        let selected = list.get(self.cursor).copied();
+        let selected = match self.craft_batch_recipe {
+            Some(ri) => Some(ri),
+            None => list.get(self.cursor).copied(),
+        };
         let tab_spans = self.craft_tab_spans(layout);
         let sub_spans = self.craft_sub_spans(layout);
         let detail_w = layout.cols.saturating_sub(CRAFT_DETAIL_COL + 1).max(8);
+        let batch_recipe = self.craft_batch_recipe;
         let (rows_data, detail_lines, verdict) = match (&self.craft_index, selected) {
             (Some(index), Some(_)) => {
-                let rows_data: Vec<(String, bool)> = list[top..]
-                    .iter()
-                    .take(page)
-                    .map(|&ri| {
+                // Batch mode (slice 2): CDDA's 50 lines
+                // "%2dx %s" of the sized recipe, each
+                // line's availability at its batch size.
+                let rows_data: Vec<(String, bool)> = match batch_recipe {
+                    Some(ri) => {
                         let r = &index.recipes[ri];
-                        (craft_trim_name(&r.result_name), craft_can_craft(r, view))
-                    })
-                    .collect();
+                        (top..(top + page).min(50))
+                            .map(|i| {
+                                (
+                                    format!(
+                                        "{:2}x {}",
+                                        i + 1,
+                                        craft_trim_name(&r.result_name)
+                                    ),
+                                    craft_requirements_batch(r, view, i + 1).can_craft,
+                                )
+                            })
+                            .collect()
+                    }
+                    None => list[top..]
+                        .iter()
+                        .take(page)
+                        .map(|&ri| {
+                            let r = &index.recipes[ri];
+                            (craft_trim_name(&r.result_name), craft_can_craft(r, view))
+                        })
+                        .collect(),
+                };
                 let detail = selected.map(|ri| self.craft_detail_lines(ri, view, detail_w));
-                let verdict = selected.map(|ri| craft_verdict(&index.recipes[ri], view));
+                let verdict = selected.map(|ri| {
+                    let req = craft_requirements_batch(
+                        &index.recipes[ri],
+                        view,
+                        self.craft_batch_size(),
+                    );
+                    (
+                        req.verdict.clone(),
+                        if req.can_craft { COL_GREEN } else { COL_RED },
+                    )
+                });
                 (rows_data, detail, verdict)
             }
             _ => (Vec::new(), None, None),
@@ -10652,6 +11320,8 @@ impl Ui {
         if layout.rows >= 6 {
             let keys = if editing.is_some() {
                 "Enter: apply filter    Esc: cancel"
+            } else if batch_recipe.is_some() {
+                "Enter: craft batch  b: exit batch  j/k: batch size  Esc: close"
             } else {
                 "Enter: craft  f: filter  r: reset filter  *: favourite  Tab: category  Left/Right: subcategory  j/k: select"
             };
@@ -11199,6 +11869,8 @@ impl Ui {
             self.craft_fav_fp(),
             craft_view_fp(view),
             self.craft_modern_fp(),
+            self.craft_batch_recipe,
+            self.craft_batch_size(),
         );
         let stale = self
             .craft_cache
@@ -11260,7 +11932,15 @@ impl Ui {
                     if collapsed {
                         continue;
                     }
-                    let req = craft_requirements(r, view);
+                    // Slice 2: the batch recipe's row
+                    // verdict is batch-scaled, matching
+                    // detail/execution (no Modern batch
+                    // widget — interim, declared).
+                    let req = if self.craft_batch_recipe == Some(ri) {
+                        craft_requirements_batch(r, view, self.craft_batch_size())
+                    } else {
+                        craft_requirements(r, view)
+                    };
                     rows.push(CraftDisplayRow::Recipe(CraftRowView {
                         ordinal: visible.len(),
                         recipe_id: r.id.clone(),
@@ -11288,11 +11968,16 @@ impl Ui {
                     self.cursor = pos;
                 }
             }
-            let len = list.len();
-            if len == 0 {
-                self.cursor = 0;
-            } else if self.cursor >= len {
-                self.cursor = len - 1;
+            // Batch mode: the cursor is the batch size
+            // (0..50), not a list ordinal — never clamp it
+            // against the recipe list underneath.
+            if self.craft_batch_recipe.is_none() {
+                let len = list.len();
+                if len == 0 {
+                    self.cursor = 0;
+                } else if self.cursor >= len {
+                    self.cursor = len - 1;
+                }
             }
             self.craft_cache = Some((key, list, rows, match_count));
         }
@@ -11303,11 +11988,61 @@ impl Ui {
     /// corpus), if the visible list has one. The execution
     /// path's selection read.
     pub fn craft_selected_recipe(&mut self, view: &UiView) -> Option<CraftRecipe> {
+        // Batch mode: the sized recipe, whatever the
+        // batch cursor (size) is.
+        if let Some(ri) = self.craft_batch_recipe {
+            return self
+                .craft_index
+                .as_ref()
+                .and_then(|index| index.recipes.get(ri).cloned());
+        }
         let cursor = self.cursor;
         let ri = self.craft_ensure_list(view).get(cursor).copied()?;
         self.craft_index
             .as_ref()
             .and_then(|index| index.recipes.get(ri).cloned())
+    }
+
+    /// Batch size (slice 2): cursor+1 in batch mode
+    /// (CDDA `batch_size = line + 1`, capped at the 50
+    /// batch lines), else 1. The execution path
+    /// (`confirm_craft`) reads exactly this.
+    pub fn craft_batch_size(&self) -> usize {
+        if self.craft_batch_recipe.is_some() {
+            (self.cursor + 1).min(50)
+        } else {
+            1
+        }
+    }
+
+    /// Whether batch mode is up (slice 2).
+    pub fn craft_in_batch(&self) -> bool {
+        self.craft_batch_recipe.is_some()
+    }
+
+    /// Toggle batch mode (`b`, CDDA CYCLE_BATCH): entering
+    /// sizes the cursor recipe (cursor resets to batch 1,
+    /// CDDA's recalc line=0); leaving restores the recipe
+    /// list with the cursor back on that recipe (CDDA
+    /// keepline). No turn either way.
+    fn craft_toggle_batch(&mut self, view: &UiView) -> bool {
+        if let Some(ri) = self.craft_batch_recipe.take() {
+            self.craft_cursor_restore = Some(ri);
+            self.craft_cache = None;
+            self.craft_detail_scroll = 0;
+            let _ = self.craft_ensure_list(view);
+            return true;
+        }
+        let cursor = self.cursor;
+        let Some(ri) = self.craft_ensure_list(view).get(cursor).copied() else {
+            return false;
+        };
+        self.craft_batch_recipe = Some(ri);
+        self.cursor = 0;
+        self.craft_list_top = 0;
+        self.craft_detail_scroll = 0;
+        self.craft_cache = None;
+        true
     }
 
     /// Whether filter entry is open (slice 3: Enter
@@ -11359,7 +12094,7 @@ impl Ui {
             return None;
         }
         let r = self.craft_selected_recipe(view)?;
-        let req = craft_requirements(&r, view);
+        let req = craft_requirements_batch(&r, view, self.craft_batch_size());
         Some(CraftVerdictView {
             recipe_id: r.id.clone(),
             recipe_name: r.result_name.clone(),
@@ -11386,6 +12121,9 @@ impl Ui {
     /// recipe is captured so it is followed if it stays
     /// visible.
     pub fn toggle_craft_can_craft_only(&mut self, view: &UiView) -> bool {
+        if self.craft_in_batch() {
+            return false;
+        }
         if self.state != UiState::Crafting || !self.craft_modern() {
             return false;
         }
@@ -11407,6 +12145,9 @@ impl Ui {
     /// only, inert while a search filter overrides
     /// collapse. View state, no turn.
     pub fn toggle_craft_section(&mut self, key: &str, view: &UiView) -> bool {
+        if self.craft_in_batch() {
+            return false;
+        }
         if self.state != UiState::Crafting || !self.craft_modern() {
             return false;
         }
@@ -11427,6 +12168,9 @@ impl Ui {
     /// click; the same assignment Classic's grid tab click
     /// makes). No turn.
     pub fn select_craft_tab(&mut self, tab: usize) -> bool {
+        if self.craft_in_batch() {
+            return false;
+        }
         let n = self.craft_index.as_ref().map_or(0, |i| i.tabs.len());
         if tab >= n || tab == self.craft_tab {
             return false;
@@ -11444,6 +12188,9 @@ impl Ui {
     /// subtab click; Classic's grid subtab click shape).
     /// No turn.
     pub fn select_craft_sub(&mut self, sub: usize) -> bool {
+        if self.craft_in_batch() {
+            return false;
+        }
         let n = self
             .craft_index
             .as_ref()
@@ -11463,6 +12210,9 @@ impl Ui {
     /// Select a visible-list row by ordinal (the Modern
     /// row click: mouse-first selection). No turn.
     pub fn select_craft_row(&mut self, ordinal: usize, view: &UiView) -> bool {
+        if self.craft_in_batch() {
+            return false;
+        }
         let len = self.craft_ensure_list(view).len();
         if ordinal >= len || ordinal == self.cursor {
             return false;
@@ -11486,8 +12236,9 @@ impl Ui {
             .as_ref()
             .map(|i| i.tabs.clone())
             .unwrap_or_default();
+        let batch = self.craft_batch_size();
         let selected = self.craft_selected_recipe(view).map(|r| {
-            let req = craft_requirements(&r, view);
+            let req = craft_requirements_batch(&r, view, batch);
             let dark_text = if r.flags.iter().any(|f| f == "BLIND_EASY") {
                 "Easy"
             } else if r.flags.iter().any(|f| f == "BLIND_HARD") {
@@ -11501,7 +12252,14 @@ impl Ui {
                 description: r.description.clone(),
                 skill_used: r.skill_used.clone(),
                 difficulty: r.difficulty,
-                time_text: r.time_seconds.map(fmt_craft_duration),
+                // Batch-scaled (linear, declared in
+                // craft_requirements_batch): existing
+                // Modern fields stay truthful while `b`
+                // sizes a batch; no batch label/widget is
+                // added to Modern (interim).
+                time_text: r
+                    .time_seconds
+                    .map(|t| fmt_craft_duration(t * batch as i64)),
                 dark_text,
                 nearby: view.craft_have.get(&r.result).copied().unwrap_or(0),
                 verdict: req.verdict.clone(),
@@ -11619,8 +12377,13 @@ impl Ui {
     /// Toggle the selected recipe's session favourite (`*`,
     /// CDDA's TOGGLE_FAVORITE).
     fn craft_toggle_favorite(&mut self, view: &UiView) -> bool {
-        let cursor = self.cursor;
-        let selected = self.craft_ensure_list(view).get(cursor).copied();
+        let selected = match self.craft_batch_recipe {
+            Some(ri) => Some(ri),
+            None => {
+                let cursor = self.cursor;
+                self.craft_ensure_list(view).get(cursor).copied()
+            }
+        };
         let Some(ri) = selected else { return false };
         let Some(index) = &self.craft_index else { return false };
         let id = index.recipes[ri].id.clone();
@@ -11636,8 +12399,13 @@ impl Ui {
     fn craft_scroll_detail(&mut self, delta: i32, view: &UiView) -> bool {
         let layout = self.layout();
         let page = craft_content_rows(&layout);
-        let cursor = self.cursor;
-        let selected = self.craft_ensure_list(view).get(cursor).copied();
+        let selected = match self.craft_batch_recipe {
+            Some(ri) => Some(ri),
+            None => {
+                let cursor = self.cursor;
+                self.craft_ensure_list(view).get(cursor).copied()
+            }
+        };
         let Some(ri) = selected else { return false };
         let width = layout.cols.saturating_sub(CRAFT_DETAIL_COL + 1).max(8);
         let lines = self.craft_detail_lines(ri, view, width);
@@ -11676,7 +12444,11 @@ impl Ui {
             }
             return true;
         }
-        let len = self.craft_ensure_list(view).len();
+        let len = if self.craft_in_batch() {
+            50
+        } else {
+            self.craft_ensure_list(view).len()
+        };
         if self.craft_edit.is_some() {
             match key_code {
                 k if k == KEY_ENTER => {
@@ -11715,10 +12487,20 @@ impl Ui {
         }
         match key_code {
             k if k == KEY_ESCAPE => {
+                // CDDA QUIT leaves crafting entirely, batch
+                // mode included (crafting_gui.cpp).
+                self.craft_batch_recipe = None;
                 self.state = UiState::Gameplay;
                 return true;
             }
             k if k == KEY_TAB => {
+                if self.craft_in_batch() {
+                    // Declared bounded deviation: CDDA
+                    // cycles the tab underneath the batch
+                    // list; the sim keeps batch sizing modal
+                    // (b/Esc/f leave it).
+                    return false;
+                }
                 let n = self.craft_index.as_ref().map_or(0, |i| i.tabs.len());
                 if n == 0 {
                     return false;
@@ -11731,8 +12513,12 @@ impl Ui {
                 self.craft_cache = None;
                 return true;
             }
-            k if k == KEY_LEFT => return self.craft_step_sub(-1),
-            k if k == KEY_RIGHT => return self.craft_step_sub(1),
+            k if k == KEY_LEFT => {
+                return !self.craft_in_batch() && self.craft_step_sub(-1)
+            }
+            k if k == KEY_RIGHT => {
+                return !self.craft_in_batch() && self.craft_step_sub(1)
+            }
             k if k == KEY_UP => return self.craft_move(-1, len),
             k if k == KEY_DOWN => return self.craft_move(1, len),
             k if k == KEY_PAGE_UP => {
@@ -11770,14 +12556,26 @@ impl Ui {
         };
         match ch {
             'q' => {
+                self.craft_batch_recipe = None;
                 self.state = UiState::Gameplay;
                 true
             }
-            'h' => self.craft_step_sub(-1),
-            'l' => self.craft_step_sub(1),
+            // CDDA LEFT/RIGHT in batch mode: inert
+            // (crafting_gui.cpp `if( batch ) continue`).
+            'h' if !self.craft_in_batch() => self.craft_step_sub(-1),
+            'l' if !self.craft_in_batch() => self.craft_step_sub(1),
             'k' => self.craft_move(-1, len),
             'j' => self.craft_move(1, len),
+            // CYCLE_BATCH (`b`): toggle batch sizing.
+            'b' => self.craft_toggle_batch(view),
+            // RELATED_RECIPES (`L`): inert in batch mode
+            // (bounded; b exits batch first).
+            'L' if !self.craft_in_batch() => self.open_related(view),
             'f' | '/' => {
+                // CDDA FILTER exits batch selection first.
+                if self.craft_in_batch() {
+                    self.craft_toggle_batch(view);
+                }
                 self.craft_edit = Some(self.craft_filter.clone());
                 true
             }
@@ -11846,7 +12644,11 @@ impl Ui {
             return false;
         }
         if cy >= CRAFT_LIST_TOP && cy < layout.rows.saturating_sub(3) && cx < CRAFT_DETAIL_COL {
-            let len = self.craft_ensure_list(view).len();
+            let len = if self.craft_in_batch() {
+                50
+            } else {
+                self.craft_ensure_list(view).len()
+            };
             let idx = self.craft_list_top + (cy - CRAFT_LIST_TOP);
             if idx < len && idx != self.cursor {
                 self.cursor = idx;
@@ -12052,6 +12854,28 @@ impl Ui {
             craft_wrap(out, &s, width, fg, false);
         };
         line(&mut out, "Crafter: You".to_string(), COL_FG);
+        // Batch mode (slice 2): size + linear batch time
+        // (no batch_time_factors in defs — declared in
+        // craft_requirements_batch; CDDA prints "Batch
+        // time savings" here when the recipe has factors).
+        let batch = if self.craft_batch_recipe == Some(recipe_idx) {
+            self.craft_batch_size()
+        } else {
+            1
+        };
+        if self.craft_batch_recipe == Some(recipe_idx) {
+            line(&mut out, format!("Batch: x{batch}"), COL_FG);
+            if let Some(t) = r.time_seconds {
+                line(
+                    &mut out,
+                    format!(
+                        "Batch time to complete: {}",
+                        fmt_craft_duration(t * batch as i64)
+                    ),
+                    COL_FG,
+                );
+            }
+        }
         line(
             &mut out,
             match &r.skill_used {
@@ -12093,7 +12917,7 @@ impl Ui {
         // Requirement lines from the one evaluation
         // (slice 3): same texts the Modern pane shows,
         // cumulative-allocation have-counts.
-        let req = craft_requirements(r, view);
+        let req = craft_requirements_batch(r, view, batch);
         if !req.tools.is_empty() {
             out.push(("Tools required:".to_string(), COL_FG, true));
             for t in &req.tools {
@@ -12116,7 +12940,15 @@ impl Ui {
         }
         out.push((String::new(), COL_FG, false));
         out.push(("Recipe Result".to_string(), COL_ACCENT, true));
-        line(&mut out, format!("Result: {}", r.result_name), COL_FG);
+        line(
+            &mut out,
+            if batch > 1 {
+                format!("Result: {} x{batch}", r.result_name)
+            } else {
+                format!("Result: {}", r.result_name)
+            },
+            COL_FG,
+        );
         line(&mut out, "Origin: 'Dark Days Ahead'".to_string(), COL_DIM);
         if !r.description.is_empty() {
             for para in r.description.split('\n') {
@@ -13249,6 +14081,212 @@ impl Ui {
         );
     }
 
+    /// Compare selector (slice 2): carried stacks under
+    /// CDDA's hint. Classic grid in both styles (interim).
+    fn render_compare_select(&mut self, view: &UiView, layout: &Layout) {
+        let rows: Vec<String> = view
+            .carried_rows
+            .iter()
+            .map(|r| {
+                let mut line = String::new();
+                if self.item_favorites.contains(&r.item_id) {
+                    line.push_str("* ");
+                }
+                line.push_str(&r.name);
+                if r.count > 1 {
+                    line.push_str(&format!(" x{}", r.count));
+                }
+                if r.worn {
+                    line.push_str(" (worn)");
+                }
+                if r.wielded {
+                    line.push_str(" (wielded)");
+                }
+                line
+            })
+            .collect();
+        let subtitle = match &self.compare_first {
+            Some(first) => format!(
+                "Select item to compare with.   First: {}",
+                first.name
+            ),
+            None => "Select two items to compare them.".to_string(),
+        };
+        self.render_classic_list(
+            layout,
+            "Compare",
+            &subtitle,
+            &rows,
+            "There are no items to compare.",
+            "j/k move   Enter/click: select   Esc/q: back",
+        );
+    }
+
+    /// Compare screen (slice 2): CDDA compare_item_menu's
+    /// two columns over the def fields the sim carries.
+    /// Absent fields say "(not in defs)"; the footer names
+    /// the CDDA info fields defs lack entirely.
+    fn render_compare(&mut self, _view: &UiView, layout: &Layout) {
+        let cols = layout.cols;
+        let mid = cols / 2;
+        let width = mid.saturating_sub(4).max(8);
+        let column = |item: &CompareItem| -> Vec<(String, bool)> {
+            let mut out: Vec<(String, bool)> = Vec::new();
+            let push = |out: &mut Vec<(String, bool)>, s: String| {
+                let mut wrapped: Vec<(String, [u8; 4], bool)> = Vec::new();
+                craft_wrap(&mut wrapped, &s, width, COL_FG, false);
+                out.extend(wrapped.into_iter().map(|(t, _, _)| (t, false)));
+            };
+            out.push((item.name.clone(), true));
+            push(
+                &mut out,
+                format!(
+                    "Category: {}",
+                    if item.category.is_empty() {
+                        "(not in defs)".to_string()
+                    } else {
+                        item.category.clone()
+                    }
+                ),
+            );
+            push(&mut out, format!("Count: {}", item.count));
+            push(
+                &mut out,
+                format!(
+                    "Weight: {}",
+                    if item.weight_g > 0 {
+                        fmt_craft_weight(item.weight_g)
+                    } else {
+                        "(not in defs)".to_string()
+                    }
+                ),
+            );
+            push(
+                &mut out,
+                format!(
+                    "Volume: {}",
+                    if item.volume_ml > 0 {
+                        fmt_craft_volume(item.volume_ml)
+                    } else {
+                        "(not in defs)".to_string()
+                    }
+                ),
+            );
+            push(
+                &mut out,
+                format!(
+                    "Length: {}",
+                    if item.length_mm > 0 {
+                        fmt_craft_length(item.length_mm)
+                    } else {
+                        "(not in defs)".to_string()
+                    }
+                ),
+            );
+            push(
+                &mut out,
+                match item.price_cents {
+                    Some(p) => format!("Price: ${}.{:02}", p.abs() / 100, p.abs() % 100),
+                    None => "Price: (not in defs)".to_string(),
+                },
+            );
+            push(
+                &mut out,
+                format!(
+                    "Material: {}",
+                    if item.materials.is_empty() {
+                        "(not in defs)".to_string()
+                    } else {
+                        item.materials.join(", ")
+                    }
+                ),
+            );
+            if item.worn {
+                push(&mut out, "Worn: yes".to_string());
+            }
+            if item.wielded {
+                push(&mut out, "Wielded: yes".to_string());
+            }
+            out.push((String::new(), false));
+            if item.description.is_empty() {
+                push(&mut out, "Description: (not in defs)".to_string());
+            } else {
+                for para in item.description.split('\n') {
+                    if !para.trim().is_empty() {
+                        push(&mut out, para.to_string());
+                    }
+                }
+            }
+            out
+        };
+        let left = self.compare_first.as_ref().map(column).unwrap_or_default();
+        let right = self.compare_second.as_ref().map(column).unwrap_or_default();
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.rows > 1 {
+            g.text_bold(2, 1, "Compare", COL_ACCENT, COL_BG);
+        }
+        for y in 3..layout.rows.saturating_sub(2) {
+            g.put(mid, y, '│', COL_DIM, COL_BG);
+        }
+        for (i, (text, bold)) in left.iter().enumerate() {
+            let y = 3 + i;
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            if *bold {
+                g.text_bold(2, y, text, COL_ACCENT, COL_BG);
+            } else {
+                g.text(2, y, text, COL_FG, COL_BG);
+            }
+        }
+        for (i, (text, bold)) in right.iter().enumerate() {
+            let y = 3 + i;
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            if *bold {
+                g.text_bold(mid + 2, y, text, COL_ACCENT, COL_BG);
+            } else {
+                g.text(mid + 2, y, text, COL_FG, COL_BG);
+            }
+        }
+        if layout.rows >= 2 {
+            g.text(
+                2,
+                layout.rows - 2,
+                "Melee damage / to-hit / armor protection: not in defs.",
+                COL_DIM,
+                COL_BG,
+            );
+            g.text(2, layout.rows - 1, "Esc/q: back", COL_DIM, COL_BG);
+        }
+    }
+
+    /// Related recipes (slice 2): COMPONENTS / RESULTS
+    /// sections; Enter jumps the crafting cursor.
+    fn render_related(&mut self, _view: &UiView, layout: &Layout) {
+        let rows: Vec<String> = self
+            .related_rows
+            .iter()
+            .map(|r| {
+                if r.recipe_idx.is_none() {
+                    r.label.clone()
+                } else {
+                    format!("  {}", r.label)
+                }
+            })
+            .collect();
+        self.render_classic_list(
+            layout,
+            "Related recipes:",
+            "Recipes producing its components, and recipes using its result",
+            &rows,
+            "(no related recipes)",
+            "j/k move   Enter/click: jump to recipe   Esc/q: back",
+        );
+    }
+
     /// Click for the slice-1 list states (mouse parity):
     /// Help/ListItems click selects the row (full-frame
     /// geometry, rows from grid row 3); ActionMenu click
@@ -13278,8 +14316,23 @@ impl Ui {
         }
         let page = self.classic_page_rows();
         let idx = self.classic_list_top(page) + (row - 3);
-        if idx >= len || idx == self.cursor {
+        if idx >= len {
             return false;
+        }
+        if idx == self.cursor {
+            // Slice 2 mouse parity: clicking the selected
+            // row confirms it (CDDA SELECT on the selected
+            // entry is CONFIRM) in the pick/jump lists.
+            return match self.state {
+                UiState::CompareSelect => self.compare_pick(view),
+                UiState::RelatedRecipes => self.related_jump(view),
+                _ => false,
+            };
+        }
+        if self.state == UiState::RelatedRecipes
+            && self.related_rows.get(idx).is_some_and(|r| r.recipe_idx.is_none())
+        {
+            return false; // section heading selects nothing
         }
         self.cursor = idx;
         true

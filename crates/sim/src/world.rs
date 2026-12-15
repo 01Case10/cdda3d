@@ -1579,6 +1579,9 @@ impl World {
             // are world state, not def data).
             worn: false,
             wielded: false,
+            // Slice 2: favorite identity + compare fields.
+            item_id: def.map(|d| d.string_id.clone()).unwrap_or_default(),
+            materials: info.map(|i| i.materials.clone()).unwrap_or_default(),
             price_cents: info.and_then(|i| i.price_cents),
         }
     }
@@ -2385,6 +2388,8 @@ impl World {
                             description: String::new(),
                             worn: false,
                             wielded: false,
+                            item_id: String::new(),
+                            materials: Vec::new(),
                             price_cents: None,
                         }
                     } else {
@@ -3257,12 +3262,18 @@ impl World {
         };
         let menu_modern = match self.ui.state() {
             UiState::Gameplay => false,
-            // Classic-menus slice 1 interim: Help /
-            // ListItems / ActionMenu render the Classic
+            // Classic-menus interim (slices 1-2): Help /
+            // ListItems / ActionMenu / Compare / Related
+            // render the Classic
             // grid under global Modern with NO MenuView
             // publish and NO HudView seating/suppression
             // until their Modern slices land.
-            UiState::Help | UiState::ListItems | UiState::ActionMenu => false,
+            UiState::Help
+            | UiState::ListItems
+            | UiState::ActionMenu
+            | UiState::CompareSelect
+            | UiState::Compare
+            | UiState::RelatedRecipes => false,
             UiState::Inventory => {
                 self.ui.effective_menu_style(MenuId::Inventory)
                     == MenuStyle::Modern
@@ -3336,7 +3347,10 @@ impl World {
                 UiState::Gameplay
                 | UiState::Help
                 | UiState::ListItems
-                | UiState::ActionMenu => {
+                | UiState::ActionMenu
+                | UiState::CompareSelect
+                | UiState::Compare
+                | UiState::RelatedRecipes => {
                     unreachable!("menu_modern gates these states out")
                 }
             };

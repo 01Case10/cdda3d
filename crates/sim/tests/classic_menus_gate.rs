@@ -303,3 +303,327 @@ fn interim_modern_renders_classic_grid_without_publish() {
     modern.apply_input(&reg, &key('?'));
     assert_eq!(rows(&classic), rows(&modern), "interim: identical Classic grid");
 }
+
+// ---- Classic-menus slice 2: crafting/inventory polish ----
+
+fn carried_count(world: &World, reg: &DefRegistry, sid: &str) -> u16 {
+    let id = reg.id_of(sim::defs::Kind::Item, sid);
+    world
+        .carried_items()
+        .iter()
+        .filter(|(s, _)| *s == id)
+        .map(|(_, n)| *n)
+        .sum()
+}
+
+/// Batch crafting (CRA-08, CDDA CYCLE_BATCH `b`): `b`
+/// toggles batch mode — the list becomes 1x..50x copies of
+/// the selected recipe (crafting_gui.cpp), cursor+1 is the
+/// batch size, detail components/time scale, Enter crafts
+/// the whole batch (components, result count, linear time
+/// — defs carry no batch_time_factors, declared), `b`
+/// again returns to the recipe list. Insufficient
+/// components for the full batch refuse with the scaled
+/// need named, nothing consumed, no turn. Modern leg
+/// (interim): `b` works through the shared handler and
+/// execution scales, but no Modern batch widget/label is
+/// added (grid detail values scale; payload has no Batch).
+#[test]
+fn batch_crafting_cycles_scales_and_refuses() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "&/pebble");
+    world.apply_input(&reg, &code(KEY_ENTER)); // commit filter
+    drive(&mut world, &reg, "b");
+    assert!(contains(&world, "1x pebble"), "batch list: {:?}", rows(&world));
+    assert!(contains(&world, "Batch: x1"), "batch detail: {:?}", rows(&world));
+    drive(&mut world, &reg, "jj");
+    assert!(contains(&world, "Batch: x3"), "batch x3: {:?}", rows(&world));
+    assert!(
+        contains(&world, "3 rock (have 8)"),
+        "scaled components: {:?}",
+        rows(&world)
+    );
+    assert!(contains(&world, "3 minutes"), "scaled time: {:?}", rows(&world));
+    assert_eq!(world.game_turn, turn, "batch selection is not a turn");
+    world.apply_input(&reg, &code(KEY_ENTER)); // craft x3
+    assert_eq!(world.game_turn, turn + 180, "linear batch time 3x60s");
+    assert_eq!(carried_count(&world, &reg, "rock"), 0, "3 rocks consumed");
+    assert_eq!(carried_count(&world, &reg, "pebble"), 3, "3 pebbles produced");
+    assert!(
+        world.messages.last().is_some_and(|m| m.text.contains("x3")),
+        "batch message: {:?}",
+        world.messages.last().map(|m| &m.text)
+    );
+    assert_eq!(state(&world), "Crafting", "menu stays open after batch");
+    // b exits batch mode back to the recipe list.
+    drive(&mut world, &reg, "b");
+    assert!(!contains(&world, "3x pebble"), "batch list gone: {:?}", rows(&world));
+    assert!(contains(&world, "pebble"), "recipe list back: {:?}", rows(&world));
+
+    // Refusal: batch 9 needs 9 rock, have 8 (3 carried + 5 ground).
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    let carried = world.carried_items().to_vec();
+    drive(&mut world, &reg, "&/pebble");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "bjjjjjjjj"); // batch x9
+    assert!(contains(&world, "Batch: x9"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.game_turn, turn, "batch refusal spends no time");
+    assert_eq!(world.carried_items(), carried.as_slice(), "nothing consumed");
+    assert!(
+        world.messages.last().is_some_and(|m| m.text.contains("9 rock")),
+        "refusal names scaled need: {:?}",
+        world.messages.last().map(|m| &m.text)
+    );
+    assert_eq!(state(&world), "Crafting");
+
+    // Modern interim leg: b + cursor + Enter scales the
+    // craft through the shared handler; no batch widget.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "&/pebble");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    let msgs = world.apply_input(&reg, &key('b'));
+    assert!(
+        !format!("{msgs:?}").contains("Batch"),
+        "no Modern batch widget in payload"
+    );
+    drive(&mut world, &reg, "jj");
+    assert!(!contains(&world, "Batch:"), "no Modern batch label: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.game_turn, turn + 180, "Modern batch execution scales");
+    assert_eq!(carried_count(&world, &reg, "pebble"), 3);
+}
+
+/// Compare items (INV-15/CRA-12): DEFAULTMODE `I` picks
+/// two carried items; Crafting `I` compares the recipe
+/// result to a carried item; Inventory `I` compares the
+/// cursor item to a picked item (task-directed extension —
+/// CDDA has no INVENTORY COMPARE binding; declared).
+/// Side-by-side real def fields; fields defs lack are
+/// named, not invented. Esc returns to the origin menu
+/// with its cursor intact. No turn.
+#[test]
+fn compare_items_from_gameplay_inventory_and_crafting() {
+    // DEFAULTMODE I: select two, compare, Esc to Gameplay.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "I");
+    assert_eq!(state(&world), "CompareSelect", "{:?}", rows(&world));
+    assert!(
+        contains(&world, "Select two items to compare them."),
+        "CDDA hint: {:?}",
+        rows(&world)
+    );
+    world.apply_input(&reg, &code(KEY_ENTER)); // first item
+    assert_eq!(state(&world), "CompareSelect", "second pick pending");
+    drive(&mut world, &reg, "j");
+    world.apply_input(&reg, &code(KEY_ENTER)); // second item
+    assert_eq!(state(&world), "Compare", "{:?}", rows(&world));
+    for token in ["Weight:", "Volume:", "Category:", "not in defs"] {
+        assert!(contains(&world, token), "compare shows {token}: {:?}", rows(&world));
+    }
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn, "compare is never a turn");
+
+    // Inventory I: cursor item vs picked item; Esc returns
+    // to Inventory with the cursor intact.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut world, &reg, "ijj");
+    let cursor = world.ui.cursor();
+    drive(&mut world, &reg, "I");
+    assert_eq!(state(&world), "CompareSelect", "{:?}", rows(&world));
+    assert!(
+        contains(&world, "Select item to compare with."),
+        "CDDA hint: {:?}",
+        rows(&world)
+    );
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Compare", "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Inventory");
+    assert_eq!(world.ui.cursor(), cursor, "inventory cursor intact");
+
+    // Crafting I: recipe result vs carried item.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut world, &reg, "&/pebble");
+    world.apply_input(&reg, &code(KEY_ENTER)); // commit filter
+    let cursor = world.ui.cursor();
+    drive(&mut world, &reg, "I");
+    assert_eq!(state(&world), "CompareSelect", "{:?}", rows(&world));
+    assert!(contains(&world, "pebble"), "result named: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Compare", "{:?}", rows(&world));
+    assert!(contains(&world, "pebble"), "result column: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Crafting");
+    assert_eq!(world.ui.cursor(), cursor, "crafting cursor intact");
+
+    // Interim Modern: I opens the Classic compare states,
+    // no MenuView/HudView publish.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let msgs = world.apply_input(&reg, &key('I'));
+    assert_eq!(state(&world), "CompareSelect");
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+        "no MenuView for interim compare"
+    );
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "no HudView seating for interim compare"
+    );
+}
+
+/// Inventory favorite (INV-16, CDDA INVENTORY
+/// TOGGLE_FAVORITE `*`): marker on the Classic row,
+/// favorites pin first within their category group
+/// (bounded form of CDDA's favorite-first sort), session
+/// state surviving close/reopen. Modern: `*` toggles the
+/// shared set, no Modern marker element (interim).
+#[test]
+fn inventory_favorite_marker_pin_and_persistence() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let apple = reg.id_of(sim::defs::Kind::Item, "apple");
+    world.carried_add(apple); // food group: cracker, then apple
+    drive(&mut world, &reg, "i");
+    let row_of = |world: &World, token: &str| {
+        rows(world).iter().position(|r| r.contains(token)).unwrap()
+    };
+    assert!(
+        row_of(&world, "cracker") < row_of(&world, "apple"),
+        "source order before favorite: {:?}",
+        rows(&world)
+    );
+    click_text(&mut world, &reg, "apple");
+    drive(&mut world, &reg, "*");
+    let grid = rows(&world);
+    let apple_row = grid.iter().find(|r| r.contains("apple")).unwrap();
+    assert!(apple_row.contains('*'), "favorite marker: {apple_row:?}");
+    assert!(
+        row_of(&world, "apple") < row_of(&world, "cracker"),
+        "favorite pins first in group: {grid:?}"
+    );
+    // Persists across close/reopen (session state).
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    drive(&mut world, &reg, "i");
+    let grid = rows(&world);
+    assert!(
+        grid.iter().find(|r| r.contains("apple")).unwrap().contains('*'),
+        "marker persists on reopen: {grid:?}"
+    );
+    assert!(row_of(&world, "apple") < row_of(&world, "cracker"), "pin persists");
+    // Toggle off restores order and clears the marker.
+    click_text(&mut world, &reg, "apple");
+    drive(&mut world, &reg, "*");
+    let grid = rows(&world);
+    assert!(
+        !grid.iter().find(|r| r.contains("apple")).unwrap().contains('*'),
+        "marker cleared: {grid:?}"
+    );
+    assert!(row_of(&world, "cracker") < row_of(&world, "apple"), "order restored");
+
+    // Modern: * toggles the shared set; the marker is
+    // Classic-only until a Modern presentation is approved.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let apple = reg.id_of(sim::defs::Kind::Item, "apple");
+    world.carried_add(apple);
+    drive(&mut world, &reg, "i");
+    click_text(&mut world, &reg, "apple");
+    drive(&mut world, &reg, "*");
+    assert!(
+        !contains(&world, "* apple"),
+        "no Modern favorite marker element: {:?}",
+        rows(&world)
+    );
+    world.ui.set_menu_style(MenuStyle::Classic);
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    drive(&mut world, &reg, "i");
+    let grid = rows(&world);
+    assert!(
+        grid.iter().find(|r| r.contains("apple")).unwrap().contains('*'),
+        "Modern * toggled the shared favorite set: {grid:?}"
+    );
+}
+
+/// Related recipes (CRA-10, CDDA RELATED_RECIPES `L`):
+/// recipes producing the selected recipe's components
+/// (COMPONENTS) and recipes using its result (RESULTS),
+/// CDDA's peek_related_recipe shape. Enter jumps the
+/// crafting cursor to that recipe; Esc returns with the
+/// cursor intact. No turn.
+#[test]
+fn related_recipes_list_and_jump() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "&/pebble");
+    world.apply_input(&reg, &code(KEY_ENTER)); // commit filter
+    let cursor = world.ui.cursor();
+    drive(&mut world, &reg, "L");
+    assert_eq!(state(&world), "RelatedRecipes", "{:?}", rows(&world));
+    assert!(contains(&world, "Related recipes"), "{:?}", rows(&world));
+    assert!(contains(&world, "COMPONENTS"), "{:?}", rows(&world));
+    assert!(contains(&world, "RESULTS"), "{:?}", rows(&world));
+    assert!(contains(&world, "gravel"), "pebble consumer listed: {:?}", rows(&world));
+    // Esc returns, cursor intact.
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Crafting");
+    assert_eq!(world.ui.cursor(), cursor, "cursor intact after Esc");
+    // Reopen, pick gravel, Enter jumps to its recipe.
+    drive(&mut world, &reg, "L");
+    click_text(&mut world, &reg, "gravel");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Crafting", "{:?}", rows(&world));
+    assert!(
+        contains(&world, "Result: gravel"),
+        "cursor jumped to gravel recipe: {:?}",
+        rows(&world)
+    );
+    assert_eq!(world.game_turn, turn, "related navigation is not a turn");
+}
+
+/// Drop worn directly (DRO-06): the Classic multidrop
+/// selector marks worn rows and dropping one unwears +
+/// drops it at the normal drop turn cost. Modern transfer
+/// screen is unchanged (still opens, worn marker as
+/// before).
+#[test]
+fn drop_worn_directly_from_classic_selector() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let tshirt = reg.id_of(sim::defs::Kind::Item, "tshirt");
+    drive(&mut world, &reg, "W");
+    click_text(&mut world, &reg, "t-shirt");
+    world.apply_input(&reg, &code(KEY_ENTER)); // wear
+    assert!(world.is_worn(tshirt), "t-shirt worn");
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "d");
+    assert_eq!(state(&world), "Drop");
+    let grid = rows(&world);
+    assert!(
+        grid.iter().any(|r| r.contains("t-shirt") && r.contains("(worn)")),
+        "worn row marked in multidrop: {grid:?}"
+    );
+    click_text(&mut world, &reg, "t-shirt (worn)");
+    world.apply_input(&reg, &code(KEY_ENTER)); // drop it
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn + 1, "same turn cost as a drop");
+    assert!(!world.is_worn(tshirt), "dropping unwears");
+    assert_eq!(carried_count(&world, &reg, "tshirt"), 0, "no longer carried");
+    let pos = world.player_pos().unwrap();
+    assert!(
+        world.tile_stacks(pos).iter().any(|&(id, n)| id == tshirt && n >= 1),
+        "worn item on the ground: {:?}",
+        world.tile_stacks(pos)
+    );
+
+    // Modern transfer unchanged: opens with the worn row.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let tshirt = reg.id_of(sim::defs::Kind::Item, "tshirt");
+    world.set_worn(tshirt, true);
+    drive(&mut world, &reg, "d");
+    assert_eq!(state(&world), "Drop");
+    assert!(contains(&world, "t-shirt"), "transfer lists worn: {:?}", rows(&world));
+    assert!(contains(&world, "[worn]"), "transfer worn marker: {:?}", rows(&world));
+}
