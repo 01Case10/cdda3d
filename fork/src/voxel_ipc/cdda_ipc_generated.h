@@ -678,6 +678,45 @@ inline const char *EnumNameWindowMode(WindowMode e) {
   return EnumNamesWindowMode()[index];
 }
 
+/// What a `VideoSettingsRequest` asks for (slice 4, D7=A).
+/// `Pick` is the original slice-2 meaning and the default, so
+/// requests from senders predating this field keep working.
+/// Additive only: never renumber.
+enum VideoRequestKind : uint8_t {
+  VideoRequestKind_Pick = 0,
+  /// Keep the pending exclusive mode: persist it.
+  VideoRequestKind_Keep = 1,
+  /// Revert the pending exclusive mode immediately.
+  VideoRequestKind_Revert = 2,
+  VideoRequestKind_MIN = VideoRequestKind_Pick,
+  VideoRequestKind_MAX = VideoRequestKind_Revert
+};
+
+inline const VideoRequestKind (&EnumValuesVideoRequestKind())[3] {
+  static const VideoRequestKind values[] = {
+    VideoRequestKind_Pick,
+    VideoRequestKind_Keep,
+    VideoRequestKind_Revert
+  };
+  return values;
+}
+
+inline const char * const *EnumNamesVideoRequestKind() {
+  static const char * const names[4] = {
+    "Pick",
+    "Keep",
+    "Revert",
+    nullptr
+  };
+  return names;
+}
+
+inline const char *EnumNameVideoRequestKind(VideoRequestKind e) {
+  if (::flatbuffers::IsOutRange(e, VideoRequestKind_Pick, VideoRequestKind_Revert)) return "";
+  const size_t index = static_cast<size_t>(e);
+  return EnumNamesVideoRequestKind()[index];
+}
+
 enum Message : uint8_t {
   Message_NONE = 0,
   Message_Hello = 1,
@@ -6886,6 +6925,8 @@ struct VideoStateT : public ::flatbuffers::NativeTable {
   std::unique_ptr<cdda::ipc::VideoResolutionT> resolution{};
   std::vector<std::unique_ptr<cdda::ipc::VideoResolutionT>> resolutions{};
   std::unique_ptr<cdda::ipc::VideoResolutionT> native_resolution{};
+  bool pending_confirm = false;
+  uint32_t confirm_remaining_ms = 0;
   VideoStateT() = default;
   VideoStateT(const VideoStateT &o);
   VideoStateT(VideoStateT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -6907,7 +6948,9 @@ struct VideoState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_MODE = 4,
     VT_RESOLUTION = 6,
     VT_RESOLUTIONS = 8,
-    VT_NATIVE_RESOLUTION = 10
+    VT_NATIVE_RESOLUTION = 10,
+    VT_PENDING_CONFIRM = 12,
+    VT_CONFIRM_REMAINING_MS = 14
   };
   cdda::ipc::WindowMode mode() const {
     return static_cast<cdda::ipc::WindowMode>(GetField<uint8_t>(VT_MODE, 0));
@@ -6932,6 +6975,23 @@ struct VideoState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   const cdda::ipc::VideoResolution *native_resolution() const {
     return GetPointer<const cdda::ipc::VideoResolution *>(VT_NATIVE_RESOLUTION);
   }
+  /// Keep/revert confirm (slice 4, D7=A): true while an
+  /// exclusive-fullscreen change is applied but unconfirmed.
+  /// The engine auto-reverts to the previous settings when
+  /// the countdown runs out; the pending mode is NOT written
+  /// to the settings file until the user keeps it, so a
+  /// crash/kill during the confirm reopens in the old mode.
+  /// Default false: states from senders predating this field
+  /// carry no confirm. Appended last (additive).
+  bool pending_confirm() const {
+    return GetField<uint8_t>(VT_PENDING_CONFIRM, 0) != 0;
+  }
+  /// Milliseconds left before auto-revert, at echo time
+  /// (the engine re-echoes as the whole-second count ticks
+  /// down). 0 when `pending_confirm` is false.
+  uint32_t confirm_remaining_ms() const {
+    return GetField<uint32_t>(VT_CONFIRM_REMAINING_MS, 0);
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<uint8_t>(verifier, VT_MODE, 1) &&
@@ -6942,6 +7002,8 @@ struct VideoState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            verifier.VerifyVectorOfTables(resolutions()) &&
            VerifyOffset(verifier, VT_NATIVE_RESOLUTION) &&
            verifier.VerifyTable(native_resolution()) &&
+           VerifyField<uint8_t>(verifier, VT_PENDING_CONFIRM, 1) &&
+           VerifyField<uint32_t>(verifier, VT_CONFIRM_REMAINING_MS, 4) &&
            verifier.EndTable();
   }
   VideoStateT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -6965,6 +7027,12 @@ struct VideoStateBuilder {
   void add_native_resolution(::flatbuffers::Offset<cdda::ipc::VideoResolution> native_resolution) {
     fbb_.AddOffset(VideoState::VT_NATIVE_RESOLUTION, native_resolution);
   }
+  void add_pending_confirm(bool pending_confirm) {
+    fbb_.AddElement<uint8_t>(VideoState::VT_PENDING_CONFIRM, static_cast<uint8_t>(pending_confirm), 0);
+  }
+  void add_confirm_remaining_ms(uint32_t confirm_remaining_ms) {
+    fbb_.AddElement<uint32_t>(VideoState::VT_CONFIRM_REMAINING_MS, confirm_remaining_ms, 0);
+  }
   explicit VideoStateBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -6981,11 +7049,15 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoState(
     cdda::ipc::WindowMode mode = cdda::ipc::WindowMode_Windowed,
     ::flatbuffers::Offset<cdda::ipc::VideoResolution> resolution = 0,
     ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::VideoResolution>>> resolutions = 0,
-    ::flatbuffers::Offset<cdda::ipc::VideoResolution> native_resolution = 0) {
+    ::flatbuffers::Offset<cdda::ipc::VideoResolution> native_resolution = 0,
+    bool pending_confirm = false,
+    uint32_t confirm_remaining_ms = 0) {
   VideoStateBuilder builder_(_fbb);
+  builder_.add_confirm_remaining_ms(confirm_remaining_ms);
   builder_.add_native_resolution(native_resolution);
   builder_.add_resolutions(resolutions);
   builder_.add_resolution(resolution);
+  builder_.add_pending_confirm(pending_confirm);
   builder_.add_mode(mode);
   return builder_.Finish();
 }
@@ -6995,14 +7067,18 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoStateDirect(
     cdda::ipc::WindowMode mode = cdda::ipc::WindowMode_Windowed,
     ::flatbuffers::Offset<cdda::ipc::VideoResolution> resolution = 0,
     const std::vector<::flatbuffers::Offset<cdda::ipc::VideoResolution>> *resolutions = nullptr,
-    ::flatbuffers::Offset<cdda::ipc::VideoResolution> native_resolution = 0) {
+    ::flatbuffers::Offset<cdda::ipc::VideoResolution> native_resolution = 0,
+    bool pending_confirm = false,
+    uint32_t confirm_remaining_ms = 0) {
   auto resolutions__ = resolutions ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::VideoResolution>>(*resolutions) : 0;
   return cdda::ipc::CreateVideoState(
       _fbb,
       mode,
       resolution,
       resolutions__,
-      native_resolution);
+      native_resolution,
+      pending_confirm,
+      confirm_remaining_ms);
 }
 
 ::flatbuffers::Offset<VideoState> CreateVideoState(::flatbuffers::FlatBufferBuilder &_fbb, const VideoStateT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
@@ -7011,6 +7087,7 @@ struct VideoSettingsRequestT : public ::flatbuffers::NativeTable {
   typedef VideoSettingsRequest TableType;
   cdda::ipc::WindowMode mode = cdda::ipc::WindowMode_Windowed;
   std::unique_ptr<cdda::ipc::VideoResolutionT> resolution{};
+  cdda::ipc::VideoRequestKind kind = cdda::ipc::VideoRequestKind_Pick;
   VideoSettingsRequestT() = default;
   VideoSettingsRequestT(const VideoSettingsRequestT &o);
   VideoSettingsRequestT(VideoSettingsRequestT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -7022,13 +7099,20 @@ struct VideoSettingsRequestT : public ::flatbuffers::NativeTable {
 /// current resolution, a resolution cycle the current mode).
 /// The engine validates against the real monitor, applies,
 /// persists, and echoes the corrected `VideoState`; the game
-/// updates its rows from the echo only.
+/// updates its rows from the echo only. An exclusive-fullscreen
+/// change is the exception (slice 4, D7=A): it applies at once
+/// but persists only on a later `Keep` request; `Revert` (or
+/// the 15 s countdown expiring) restores the previous settings
+/// and file. For Keep/Revert the mode/resolution fields are
+/// carried for shape but ignored — the engine's pending state
+/// is authoritative.
 struct VideoSettingsRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   typedef VideoSettingsRequestT NativeTableType;
   typedef VideoSettingsRequestBuilder Builder;
   enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
     VT_MODE = 4,
-    VT_RESOLUTION = 6
+    VT_RESOLUTION = 6,
+    VT_KIND = 8
   };
   cdda::ipc::WindowMode mode() const {
     return static_cast<cdda::ipc::WindowMode>(GetField<uint8_t>(VT_MODE, 0));
@@ -7036,11 +7120,16 @@ struct VideoSettingsRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Tab
   const cdda::ipc::VideoResolution *resolution() const {
     return GetPointer<const cdda::ipc::VideoResolution *>(VT_RESOLUTION);
   }
+  /// Appended last (additive); default Pick = slice-2 shape.
+  cdda::ipc::VideoRequestKind kind() const {
+    return static_cast<cdda::ipc::VideoRequestKind>(GetField<uint8_t>(VT_KIND, 0));
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<uint8_t>(verifier, VT_MODE, 1) &&
            VerifyOffset(verifier, VT_RESOLUTION) &&
            verifier.VerifyTable(resolution()) &&
+           VerifyField<uint8_t>(verifier, VT_KIND, 1) &&
            verifier.EndTable();
   }
   VideoSettingsRequestT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -7058,6 +7147,9 @@ struct VideoSettingsRequestBuilder {
   void add_resolution(::flatbuffers::Offset<cdda::ipc::VideoResolution> resolution) {
     fbb_.AddOffset(VideoSettingsRequest::VT_RESOLUTION, resolution);
   }
+  void add_kind(cdda::ipc::VideoRequestKind kind) {
+    fbb_.AddElement<uint8_t>(VideoSettingsRequest::VT_KIND, static_cast<uint8_t>(kind), 0);
+  }
   explicit VideoSettingsRequestBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -7072,9 +7164,11 @@ struct VideoSettingsRequestBuilder {
 inline ::flatbuffers::Offset<VideoSettingsRequest> CreateVideoSettingsRequest(
     ::flatbuffers::FlatBufferBuilder &_fbb,
     cdda::ipc::WindowMode mode = cdda::ipc::WindowMode_Windowed,
-    ::flatbuffers::Offset<cdda::ipc::VideoResolution> resolution = 0) {
+    ::flatbuffers::Offset<cdda::ipc::VideoResolution> resolution = 0,
+    cdda::ipc::VideoRequestKind kind = cdda::ipc::VideoRequestKind_Pick) {
   VideoSettingsRequestBuilder builder_(_fbb);
   builder_.add_resolution(resolution);
+  builder_.add_kind(kind);
   builder_.add_mode(mode);
   return builder_.Finish();
 }
@@ -9357,7 +9451,9 @@ inline ::flatbuffers::Offset<VideoResolution> CreateVideoResolution(::flatbuffer
 inline VideoStateT::VideoStateT(const VideoStateT &o)
       : mode(o.mode),
         resolution((o.resolution) ? new cdda::ipc::VideoResolutionT(*o.resolution) : nullptr),
-        native_resolution((o.native_resolution) ? new cdda::ipc::VideoResolutionT(*o.native_resolution) : nullptr) {
+        native_resolution((o.native_resolution) ? new cdda::ipc::VideoResolutionT(*o.native_resolution) : nullptr),
+        pending_confirm(o.pending_confirm),
+        confirm_remaining_ms(o.confirm_remaining_ms) {
   resolutions.reserve(o.resolutions.size());
   for (const auto &resolutions_ : o.resolutions) { resolutions.emplace_back((resolutions_) ? new cdda::ipc::VideoResolutionT(*resolutions_) : nullptr); }
 }
@@ -9367,6 +9463,8 @@ inline VideoStateT &VideoStateT::operator=(VideoStateT o) FLATBUFFERS_NOEXCEPT {
   std::swap(resolution, o.resolution);
   std::swap(resolutions, o.resolutions);
   std::swap(native_resolution, o.native_resolution);
+  std::swap(pending_confirm, o.pending_confirm);
+  std::swap(confirm_remaining_ms, o.confirm_remaining_ms);
   return *this;
 }
 
@@ -9383,6 +9481,8 @@ inline void VideoState::UnPackTo(VideoStateT *_o, const ::flatbuffers::resolver_
   { auto _e = resolution(); if (_e) { if(_o->resolution) { _e->UnPackTo(_o->resolution.get(), _resolver); } else { _o->resolution = std::unique_ptr<cdda::ipc::VideoResolutionT>(_e->UnPack(_resolver)); } } else if (_o->resolution) { _o->resolution.reset(); } }
   { auto _e = resolutions(); if (_e) { _o->resolutions.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->resolutions[_i]) { _e->Get(_i)->UnPackTo(_o->resolutions[_i].get(), _resolver); } else { _o->resolutions[_i] = std::unique_ptr<cdda::ipc::VideoResolutionT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->resolutions.resize(0); } }
   { auto _e = native_resolution(); if (_e) { if(_o->native_resolution) { _e->UnPackTo(_o->native_resolution.get(), _resolver); } else { _o->native_resolution = std::unique_ptr<cdda::ipc::VideoResolutionT>(_e->UnPack(_resolver)); } } else if (_o->native_resolution) { _o->native_resolution.reset(); } }
+  { auto _e = pending_confirm(); _o->pending_confirm = _e; }
+  { auto _e = confirm_remaining_ms(); _o->confirm_remaining_ms = _e; }
 }
 
 inline ::flatbuffers::Offset<VideoState> VideoState::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const VideoStateT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -9397,22 +9497,28 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoState(::flatbuffers::FlatBuf
   auto _resolution = _o->resolution ? CreateVideoResolution(_fbb, _o->resolution.get(), _rehasher) : 0;
   auto _resolutions = _o->resolutions.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::VideoResolution>> (_o->resolutions.size(), [](size_t i, _VectorArgs *__va) { return CreateVideoResolution(*__va->__fbb, __va->__o->resolutions[i].get(), __va->__rehasher); }, &_va ) : 0;
   auto _native_resolution = _o->native_resolution ? CreateVideoResolution(_fbb, _o->native_resolution.get(), _rehasher) : 0;
+  auto _pending_confirm = _o->pending_confirm;
+  auto _confirm_remaining_ms = _o->confirm_remaining_ms;
   return cdda::ipc::CreateVideoState(
       _fbb,
       _mode,
       _resolution,
       _resolutions,
-      _native_resolution);
+      _native_resolution,
+      _pending_confirm,
+      _confirm_remaining_ms);
 }
 
 inline VideoSettingsRequestT::VideoSettingsRequestT(const VideoSettingsRequestT &o)
       : mode(o.mode),
-        resolution((o.resolution) ? new cdda::ipc::VideoResolutionT(*o.resolution) : nullptr) {
+        resolution((o.resolution) ? new cdda::ipc::VideoResolutionT(*o.resolution) : nullptr),
+        kind(o.kind) {
 }
 
 inline VideoSettingsRequestT &VideoSettingsRequestT::operator=(VideoSettingsRequestT o) FLATBUFFERS_NOEXCEPT {
   std::swap(mode, o.mode);
   std::swap(resolution, o.resolution);
+  std::swap(kind, o.kind);
   return *this;
 }
 
@@ -9427,6 +9533,7 @@ inline void VideoSettingsRequest::UnPackTo(VideoSettingsRequestT *_o, const ::fl
   (void)_resolver;
   { auto _e = mode(); _o->mode = _e; }
   { auto _e = resolution(); if (_e) { if(_o->resolution) { _e->UnPackTo(_o->resolution.get(), _resolver); } else { _o->resolution = std::unique_ptr<cdda::ipc::VideoResolutionT>(_e->UnPack(_resolver)); } } else if (_o->resolution) { _o->resolution.reset(); } }
+  { auto _e = kind(); _o->kind = _e; }
 }
 
 inline ::flatbuffers::Offset<VideoSettingsRequest> VideoSettingsRequest::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const VideoSettingsRequestT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -9439,10 +9546,12 @@ inline ::flatbuffers::Offset<VideoSettingsRequest> CreateVideoSettingsRequest(::
   struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const VideoSettingsRequestT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
   auto _mode = _o->mode;
   auto _resolution = _o->resolution ? CreateVideoResolution(_fbb, _o->resolution.get(), _rehasher) : 0;
+  auto _kind = _o->kind;
   return cdda::ipc::CreateVideoSettingsRequest(
       _fbb,
       _mode,
-      _resolution);
+      _resolution,
+      _kind);
 }
 
 inline EnvelopeT *Envelope::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {

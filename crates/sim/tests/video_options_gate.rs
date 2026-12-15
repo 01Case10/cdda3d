@@ -21,7 +21,7 @@ use std::time::Duration;
 use proto::samples::sample_hello_ack;
 use proto::{
     decode_message, encode_message, FrameDecoder, FrameEncoder, InputKind, InputT, MenuViewT,
-    MessageT, ShutdownT, VideoResolutionT, VideoStateT, WindowMode,
+    MessageT, ShutdownT, VideoRequestKind, VideoResolutionT, VideoStateT, WindowMode,
 };
 use sim::{run_server, ServerConfig};
 
@@ -106,6 +106,13 @@ fn video_state(mode: WindowMode, res: (u32, u32), refresh: u32) -> VideoStateT {
     state
 }
 
+fn video_state_pending(mode: WindowMode, res: (u32, u32), refresh: u32, ms: u32) -> VideoStateT {
+    let mut state = video_state(mode, res, refresh);
+    state.pending_confirm = true;
+    state.confirm_remaining_ms = ms;
+    state
+}
+
 fn menu_view(msgs: &[MessageT]) -> &MenuViewT {
     msgs.iter()
         .find_map(|m| match m {
@@ -127,9 +134,10 @@ fn row_checked<'a>(view: &'a MenuViewT, id: &str) -> &'a str {
         .expect("checked_text")
 }
 
-fn request(msgs: &[MessageT]) -> Option<(WindowMode, (u32, u32))> {
+fn request(msgs: &[MessageT]) -> Option<(VideoRequestKind, WindowMode, (u32, u32))> {
     msgs.iter().find_map(|m| match m {
         MessageT::VideoSettingsRequest(req) => Some((
+            req.kind,
             req.mode,
             req.resolution
                 .as_ref()
@@ -222,7 +230,7 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
     let msgs = engine.key(KEY_RIGHT);
     assert_eq!(
         request(&msgs),
-        Some((WindowMode::Borderless, (1280, 720))),
+        Some((VideoRequestKind::Pick, WindowMode::Borderless, (1280, 720))),
         "pick emits VideoSettingsRequest"
     );
     assert_eq!(
@@ -246,7 +254,7 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
     let msgs = engine.key(KEY_RIGHT);
     assert_eq!(
         request(&msgs),
-        Some((WindowMode::Fullscreen, (1280, 720))),
+        Some((VideoRequestKind::Pick, WindowMode::Fullscreen, (1280, 720))),
         "fullscreen pick requests the stored resolution"
     );
     assert_eq!(row_checked(menu_view(&msgs), "video-mode"), "Borderless");
@@ -265,6 +273,73 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
         row_checked(view, "video-resolution"),
         "1600x900 @ 60 Hz",
         "clamped echo corrects the row"
+    );
+
+    // Slice 4: the exclusive change is pending
+    // confirmation — the echo carries the countdown and
+    // the publish shows Keep/Revert rows, cursor on Keep.
+    engine.send(&MessageT::VideoState(Box::new(video_state_pending(
+        WindowMode::Fullscreen,
+        (1600, 900),
+        60_000,
+        15_000,
+    ))));
+    let msgs = engine.recv_publish();
+    let view = menu_view(&msgs);
+    assert_eq!(
+        view.rows.as_ref().expect("rows").len(),
+        9,
+        "confirm rows up"
+    );
+    assert_eq!(row_checked(view, "video-keep"), "15 s");
+    assert_eq!(view.cursor, 7, "cursor focuses Keep");
+    let keep_detail = view
+        .rows
+        .as_ref()
+        .expect("rows")
+        .iter()
+        .find(|r| r.id.as_deref() == Some("video-keep"))
+        .expect("keep row")
+        .detail
+        .as_deref()
+        .expect("keep detail");
+    assert_eq!(keep_detail, "Keep this display mode? Reverts in 15 s");
+
+    // Enter answers Keep over the wire; rows hold until
+    // the resolving echo.
+    let msgs = engine.key(KEY_ENTER);
+    assert_eq!(
+        request(&msgs).map(|(kind, _, _)| kind),
+        Some(VideoRequestKind::Keep),
+        "Enter on Keep sends kind=Keep"
+    );
+    assert_eq!(menu_view(&msgs).rows.as_ref().expect("rows").len(), 9);
+    engine.send(&MessageT::VideoState(Box::new(video_state(
+        WindowMode::Fullscreen,
+        (1600, 900),
+        60_000,
+    ))));
+    let msgs = engine.recv_publish();
+    assert_eq!(
+        menu_view(&msgs).rows.as_ref().expect("rows").len(),
+        7,
+        "kept echo drops the confirm rows"
+    );
+
+    // Pending again: j to Revert, Enter sends kind=Revert.
+    engine.send(&MessageT::VideoState(Box::new(video_state_pending(
+        WindowMode::Fullscreen,
+        (1600, 900),
+        60_000,
+        15_000,
+    ))));
+    let _ = engine.recv_publish();
+    let _ = engine.key('j' as i32);
+    let msgs = engine.key(KEY_ENTER);
+    assert_eq!(
+        request(&msgs).map(|(kind, _, _)| kind),
+        Some(VideoRequestKind::Revert),
+        "Enter on Revert sends kind=Revert"
     );
 
     let mut shutdown = ShutdownT::default();

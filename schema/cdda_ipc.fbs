@@ -958,6 +958,31 @@ table VideoState {
   /// covers). Falls back to `resolution` when the engine has
   /// no monitor to ask.
   native_resolution: VideoResolution;
+  /// Keep/revert confirm (slice 4, D7=A): true while an
+  /// exclusive-fullscreen change is applied but unconfirmed.
+  /// The engine auto-reverts to the previous settings when
+  /// the countdown runs out; the pending mode is NOT written
+  /// to the settings file until the user keeps it, so a
+  /// crash/kill during the confirm reopens in the old mode.
+  /// Default false: states from senders predating this field
+  /// carry no confirm. Appended last (additive).
+  pending_confirm: bool = false;
+  /// Milliseconds left before auto-revert, at echo time
+  /// (the engine re-echoes as the whole-second count ticks
+  /// down). 0 when `pending_confirm` is false.
+  confirm_remaining_ms: uint32 = 0;
+}
+
+/// What a `VideoSettingsRequest` asks for (slice 4, D7=A).
+/// `Pick` is the original slice-2 meaning and the default, so
+/// requests from senders predating this field keep working.
+/// Additive only: never renumber.
+enum VideoRequestKind : ubyte {
+  Pick = 0,
+  /// Keep the pending exclusive mode: persist it.
+  Keep = 1,
+  /// Revert the pending exclusive mode immediately.
+  Revert = 2,
 }
 
 /// Game -> engine: the mode/resolution the user just picked in
@@ -965,10 +990,18 @@ table VideoState {
 /// current resolution, a resolution cycle the current mode).
 /// The engine validates against the real monitor, applies,
 /// persists, and echoes the corrected `VideoState`; the game
-/// updates its rows from the echo only.
+/// updates its rows from the echo only. An exclusive-fullscreen
+/// change is the exception (slice 4, D7=A): it applies at once
+/// but persists only on a later `Keep` request; `Revert` (or
+/// the 15 s countdown expiring) restores the previous settings
+/// and file. For Keep/Revert the mode/resolution fields are
+/// carried for shape but ignored — the engine's pending state
+/// is authoritative.
 table VideoSettingsRequest {
   mode: WindowMode;
   resolution: VideoResolution;
+  /// Appended last (additive); default Pick = slice-2 shape.
+  kind: VideoRequestKind = Pick;
 }
 
 // ---------------------------------------------------------------------------

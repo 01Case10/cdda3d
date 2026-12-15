@@ -8,7 +8,7 @@ use crate::{
     EffectKind, EffectsT, EntityT, EnvironmentUpdateT, Facing, FieldOnTileT, HelloAckT, HelloT,
     InputKind, InputT, LightUpdateT, LitLevel, MenuRowKind, MenuRowT, MenuViewT, MessageT,
     PickResultT, PingT, PongT, ResizeT, ShutdownT, SnapshotT, SubmapBlockT, TileChangeT, TileDefT,
-    TileDefsT, TileKind, UiFrameT, UiMode, VehiclePartStateT, VehicleT, VideoResolutionT,
+    TileDefsT, TileKind, UiFrameT, UiMode, VehiclePartStateT, VehicleT, VideoRequestKind, VideoResolutionT,
     VideoSettingsRequestT, VideoStateT, WindowMode, PROTOCOL_VERSION,
 };
 
@@ -829,10 +829,13 @@ pub fn sample_menu_view() -> MenuViewT {
     }
 }
 
-/// The canonical sample VideoState (video options slice 2):
-/// Windowed 1280x720 on a 2560x1440 monitor. The engine builds
-/// the real one from its settings + the monitor's modes; this
-/// is the round-trip fixture.
+/// The canonical sample VideoState (video options slices 2+4):
+/// exclusive fullscreen 1280x720 applied on a 2560x1440 monitor
+/// with the keep/revert confirm pending (15 s left, D7=A). The
+/// engine builds the real one from its settings + the
+/// monitor's modes; this is the round-trip fixture, and the
+/// pending fields ride it so the cross-language goldens cover
+/// them.
 pub fn sample_video_state() -> VideoStateT {
     let res = |width: u32, height: u32, refresh_millihertz: u32| VideoResolutionT {
         width,
@@ -840,7 +843,7 @@ pub fn sample_video_state() -> VideoStateT {
         refresh_millihertz,
     };
     VideoStateT {
-        mode: WindowMode::Windowed,
+        mode: WindowMode::Fullscreen,
         resolution: Some(Box::new(res(1280, 720, 144_000))),
         resolutions: Some(vec![
             res(2560, 1440, 144_000),
@@ -849,20 +852,24 @@ pub fn sample_video_state() -> VideoStateT {
             res(800, 600, 60_000),
         ]),
         native_resolution: Some(Box::new(res(2560, 1440, 144_000))),
+        pending_confirm: true,
+        confirm_remaining_ms: 15_000,
     }
 }
 
-/// The canonical sample VideoSettingsRequest: pick exclusive
-/// fullscreen at 1920x1080 (the refresh field is the engine's
-/// to decide, D3 — a request carries 0 there).
+/// The canonical sample VideoSettingsRequest: keep the pending
+/// exclusive mode (slice 4; a plain pick is `kind: Pick`, the
+/// default old senders produce, with the refresh field 0 —
+/// the engine decides refresh, D3).
 pub fn sample_video_settings_request() -> VideoSettingsRequestT {
     VideoSettingsRequestT {
         mode: WindowMode::Fullscreen,
         resolution: Some(Box::new(VideoResolutionT {
-            width: 1920,
-            height: 1080,
+            width: 1280,
+            height: 720,
             refresh_millihertz: 0,
         })),
+        kind: VideoRequestKind::Keep,
     }
 }
 

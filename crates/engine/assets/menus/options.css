@@ -133,3 +133,25 @@ footer {
 .video-desc {
   margin-left: 24px;
 }
+
+/* Keep/revert confirm (video options slice 4, D7=A): the
+   prompt carries the countdown; Keep/Revert are button
+   rows in the same selection language as the video rows. */
+.confirm-prompt {
+  color: #5ab4ff;
+  margin: 8px 0 4px 0;
+}
+
+.confirm-row {
+  padding: 3px 8px 3px 24px;
+  border-radius: 4px;
+}
+
+.confirm-row.selected {
+  background: #32465e;
+  color: #78dc8c;
+}
+
+.confirm-row:hover {
+  background: #24344a;
+}

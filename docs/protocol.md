@@ -114,7 +114,18 @@ implementation is `crates/proto`; the reference C++ peer for tests is
   true, slice 3) carries that disabled state explicitly —
   both video rows before the first echo, the resolution row
   in Borderless — so the document renders it without parsing
-  display text.
+  display text. Keep/revert confirm (slice 4, D7=A, additive):
+  an exclusive-fullscreen change applies at once but is not
+  persisted until kept — `VideoState.pending_confirm` +
+  `confirm_remaining_ms` (appended fields, defaults false/0)
+  carry the 15 s countdown in the echo (re-echoed each whole
+  second), and `VideoSettingsRequest.kind` (appended,
+  `VideoRequestKind`: `Pick` default = the slice-2 meaning,
+  `Keep`, `Revert`) answers it. Timeout, `Revert`, a
+  superseding pick, or the session going away restores the
+  previous settings and file; a reverted mode is never
+  persisted, so a crash during the confirm reopens in the
+  old mode. Windowed/Borderless changes never confirm.
 - **Heartbeat:** either side may `Ping` at any time; the peer answers
   `Pong` with the same nonce. Expected cadence is 1 s; a peer that sends
   nothing for 3 s is considered dead and the other side shuts down

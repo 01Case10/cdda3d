@@ -146,8 +146,15 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
             )
         };
         let overrides: Vec<String> = rows[2..5].iter().map(row_div).collect();
+        // Keep/Revert rows (slice 4) ride after the video
+        // rows while a confirm is pending; split them out
+        // by id so the Video section keeps its two rows.
+        let is_confirm = |row: &proto::MenuRowT| {
+            matches!(row.id.as_deref(), Some("video-keep") | Some("video-revert"))
+        };
         let video: Vec<String> = rows[5..]
             .iter()
+            .filter(|row| !is_confirm(row))
             .map(|row| {
                 // The wire label is "Window mode: Windowed";
                 // the document sets name and value apart, as
@@ -179,6 +186,38 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
                 video.join("\n")
             )
         };
+        // Confirm section (slice 4): the prompt + countdown
+        // from the Keep row's detail, then Keep/Revert as
+        // button rows. Clicks resolve through id/grid_row
+        // to the same grid click, so the sim answers on
+        // the shared rules path. No invlet letters
+        // (Modern is mouse-navigated).
+        let confirm_rows: Vec<&proto::MenuRowT> =
+            rows[5..].iter().filter(|row| is_confirm(row)).collect();
+        let confirm_section = if confirm_rows.is_empty() {
+            String::new()
+        } else {
+            let prompt = confirm_rows
+                .iter()
+                .find_map(|row| row.detail.as_deref())
+                .unwrap_or("Keep this display mode?");
+            let buttons: Vec<String> = confirm_rows
+                .iter()
+                .map(|row| {
+                    format!(
+                        r#"<div class="confirm-row{}" id="{}">{}</div>"#,
+                        sel(row),
+                        esc(row.id.as_deref().unwrap_or("")),
+                        display_label(row.label.as_deref().unwrap_or(""))
+                    )
+                })
+                .collect();
+            format!(
+                "  <section id=\"video-confirm\"><p class=\"confirm-prompt\">{}</p>\n{}\n  </section>\n",
+                esc(prompt),
+                buttons.join("\n")
+            )
+        };
         return format!(
             r#"<!DOCTYPE html>
 <html><head><style>{OPTIONS_CSS}</style></head>
@@ -194,7 +233,7 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
   <section id="overrides"><h2>Per-menu override:</h2>
 {}
   </section>
-{video_section}  <footer>{footer}</footer>
+{video_section}{confirm_section}  <footer>{footer}</footer>
 </main></body></html>"#,
             sel(&rows[0]),
             esc(rows[0].id.as_deref().unwrap_or("")),
@@ -2026,6 +2065,30 @@ pub fn open_options_video_world(
     scene_path: &std::path::Path,
     size: (u32, u32),
 ) -> Result<(World, DefRegistry), String> {
+    open_options_video_world_staged(defs_path, scene_path, size, false)
+}
+
+/// The pending-confirm staging (slice 4): like
+/// `open_options_video_world`, but the echo is an exclusive
+/// mode at the capture size with the keep/revert confirm
+/// pending (15 s left), so the capture shows the prompt +
+/// Keep/Revert rows with the cursor on Keep (the echo
+/// transition focuses it, as live). Staging data, same
+/// caveat as slice 3.
+pub fn open_options_video_confirm_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+    size: (u32, u32),
+) -> Result<(World, DefRegistry), String> {
+    open_options_video_world_staged(defs_path, scene_path, size, true)
+}
+
+fn open_options_video_world_staged(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+    size: (u32, u32),
+    pending_confirm: bool,
+) -> Result<(World, DefRegistry), String> {
     let (mut world, reg) = open_options_world(defs_path, scene_path)?;
     world.ui.set_menu_style(MenuStyle::Modern);
     let res = |width: u32, height: u32, refresh_millihertz: u32| {
@@ -2048,14 +2111,24 @@ pub fn open_options_video_world(
         .map(|&(_, _, hz)| hz)
         .unwrap_or(60_000);
     let mut state = VideoStateT::default();
-    state.mode = WindowMode::Windowed;
+    state.mode = if pending_confirm {
+        WindowMode::Fullscreen
+    } else {
+        WindowMode::Windowed
+    };
     state.resolution = Some(Box::new(res(size.0, size.1, refresh)));
     state.resolutions = Some(modes.iter().map(|&(w, h, hz)| res(w, h, hz)).collect());
     state.native_resolution = Some(Box::new(res(2560, 1440, 144_000)));
+    state.pending_confirm = pending_confirm;
+    state.confirm_remaining_ms = if pending_confirm { 15_000 } else { 0 };
     world.ui.apply_video_state(&state);
-    // Cursor to the Window mode row (row 5) by real inputs.
-    for _ in 0..5 {
-        world.apply_input(&reg, &key_input('j'));
+    if !pending_confirm {
+        // Cursor to the Window mode row (row 5) by real
+        // inputs. (Pending: the echo transition already
+        // focused Keep.)
+        for _ in 0..5 {
+            world.apply_input(&reg, &key_input('j'));
+        }
     }
     if world.ui_state() != sim::ui::UiState::Options {
         return Err("staging did not leave the Options screen open".to_string());
@@ -2209,6 +2282,12 @@ pub fn render_menu_frame(
             let (world, _reg) = open_options_video_world(&defs, &scene, size)?;
             build_options_document(&world.ui, size.0, size.1)
         }
+        // Pending-confirm staging (slice 4): exclusive echo
+        // with Keep/Revert rows up, cursor on Keep.
+        "options-video-confirm" => {
+            let (world, _reg) = open_options_video_confirm_world(&defs, &scene, size)?;
+            build_options_document(&world.ui, size.0, size.1)
+        }
         "inventory" => {
             // Slice 8: through the payload path — the
             // document is built from the MenuView alone,
@@ -2337,10 +2416,11 @@ pub fn render_menu_frame(
 // Input forwarding: document hit -> the grid menu's own sim input.
 // ---------------------------------------------------------------------
 
-/// Document selectors for the seven selectable Options rows, in cursor
+/// Document selectors for the selectable Options rows, in cursor
 /// order (0 = Modern radio, 1 = Classic radio, 2..4 = overrides,
-/// 5..6 = video rows, slice 2).
-pub const OPTIONS_ROW_SELECTORS: [&str; 7] = [
+/// 5..6 = video rows, slice 2; 7..8 = Keep/Revert, slice 4 —
+/// present in the document only while a confirm is pending).
+pub const OPTIONS_ROW_SELECTORS: [&str; 9] = [
     "#modern-radio",
     "#classic-radio",
     "#ov-inventory",
@@ -2348,13 +2428,15 @@ pub const OPTIONS_ROW_SELECTORS: [&str; 7] = [
     "#ov-character",
     "#video-mode",
     "#video-resolution",
+    "#video-keep",
+    "#video-revert",
 ];
 
-/// The grid rows those seven rows live on — must match
-/// `Ui::OPTIONS_SELECT_ROWS` ([5, 8, 14, 15, 16, 19, 20]). The
-/// forwarding layer translates a document hit into the grid click
-/// for that row.
-pub const OPTIONS_GRID_ROWS: [usize; 7] = [5, 8, 14, 15, 16, 19, 20];
+/// The grid rows those rows live on — must match
+/// `Ui::OPTIONS_SELECT_ROWS` ([5, 8, 14, 15, 16, 19, 20, 22, 23]).
+/// The forwarding layer translates a document hit into the grid
+/// click for that row.
+pub const OPTIONS_GRID_ROWS: [usize; 9] = [5, 8, 14, 15, 16, 19, 20, 22, 23];
 
 fn mouse_input(x: i32, y: i32) -> InputT {
     let mut input = InputT::default();

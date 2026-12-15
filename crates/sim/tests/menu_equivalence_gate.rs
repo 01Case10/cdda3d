@@ -39,7 +39,8 @@ use std::path::PathBuf;
 
 use proto::{
     decode_message, encode_message, CraftRequirementKind, CraftRequirementsViewT, InputKind,
-    InputT, MessageT, UiFrameT, UiMode, VideoResolutionT, VideoStateT, WindowMode,
+    InputT, MessageT, UiFrameT, UiMode, VideoRequestKind, VideoResolutionT, VideoStateT,
+    WindowMode,
 };
 use sim::ui::{MenuId, MenuStyle};
 use sim::{DefRegistry, Scene, World};
@@ -1964,6 +1965,161 @@ fn t_video_options_rows_both_styles() {
         assert!(
             contains(&rows, "Resolution: 1920x1080 @ 144 Hz"),
             "{style:?} fullscreen refresh in row: {rows:?}"
+        );
+    }
+}
+
+/// Video options slice 4 (D7=A): while the engine's echo
+/// says an exclusive change is pending confirmation, BOTH
+/// styles show the prompt with its countdown plus
+/// Keep/Revert rows from the one row model (grid labels =
+/// MenuView labels), the cursor focuses Keep, Enter
+/// answers Keep and j+Enter answers Revert — each as a
+/// VideoSettingsRequest kind, rows holding until the
+/// resolving echo. Esc leaves Options without answering;
+/// the rows are still there on return (the countdown is
+/// the engine's, not the screen's).
+#[test]
+fn t_video_confirm_rows_both_styles() {
+    fn video_state(mode: WindowMode, pending_ms: Option<u32>) -> VideoStateT {
+        let r = |w: u32, h: u32, hz: u32| {
+            let mut res = VideoResolutionT::default();
+            res.width = w;
+            res.height = h;
+            res.refresh_millihertz = hz;
+            res
+        };
+        let mut state = VideoStateT::default();
+        state.mode = mode;
+        state.resolution = Some(Box::new(r(1920, 1080, 144_000)));
+        state.resolutions = Some(vec![
+            r(2560, 1440, 144_000),
+            r(1920, 1080, 144_000),
+            r(1280, 720, 60_000),
+        ]);
+        state.native_resolution = Some(Box::new(r(2560, 1440, 144_000)));
+        state.pending_confirm = pending_ms.is_some();
+        state.confirm_remaining_ms = pending_ms.unwrap_or(0);
+        state
+    }
+    fn request_kinds(msgs: &[MessageT]) -> Vec<VideoRequestKind> {
+        msgs.iter()
+            .filter_map(|m| match m {
+                MessageT::VideoSettingsRequest(req) => Some(req.kind),
+                _ => None,
+            })
+            .collect()
+    }
+
+    for style in [MenuStyle::Classic, MenuStyle::Modern] {
+        let (mut world, reg) = build_lab_ui_start(style, "main-menu");
+        world.apply_input(&reg, &key_input('t'));
+        world.apply_input(&reg, &enter_input());
+        assert_eq!(world.ui_state(), sim::ui::UiState::Options, "{style:?}");
+        world.apply_video_state(&reg, &video_state(WindowMode::Windowed, None));
+        let rows = world.ui_grid().row_strings();
+        assert!(
+            !contains(&rows, "Keep this display mode?"),
+            "{style:?} no confirm rows before pending: {rows:?}"
+        );
+        assert_eq!(world.ui.options_menu_view().rows.expect("rows").len(), 7);
+
+        // Pending echo: prompt + countdown + Keep/Revert
+        // in grid AND MenuView, cursor focused on Keep.
+        world.apply_video_state(&reg, &video_state(WindowMode::Fullscreen, Some(15_000)));
+        let rows = world.ui_grid().row_strings();
+        assert!(
+            contains(&rows, "Keep this display mode? Reverts in 15 s"),
+            "{style:?} prompt with countdown: {rows:?}"
+        );
+        assert!(contains(&rows, "Keep"), "{style:?} Keep row: {rows:?}");
+        assert!(contains(&rows, "Revert"), "{style:?} Revert row: {rows:?}");
+        let view = world.ui.options_menu_view();
+        let view_rows = view.rows.expect("rows");
+        assert_eq!(view_rows.len(), 9, "{style:?} nine rows while pending");
+        assert_eq!(view_rows[7].id.as_deref(), Some("video-keep"));
+        assert_eq!(view_rows[8].id.as_deref(), Some("video-revert"));
+        for row in &view_rows[7..] {
+            let label = row.label.as_deref().unwrap();
+            assert!(
+                contains(&rows, label),
+                "{style:?} MenuView label {label:?} is on the grid: {rows:?}"
+            );
+        }
+        assert_eq!(
+            view_rows[7].detail.as_deref(),
+            Some("Keep this display mode? Reverts in 15 s"),
+            "{style:?} prompt rides the Keep detail"
+        );
+        assert_eq!(world.ui.cursor(), 7, "{style:?} cursor focuses Keep");
+
+        // Countdown echo ticks the prompt down.
+        world.apply_video_state(&reg, &video_state(WindowMode::Fullscreen, Some(9_000)));
+        let rows = world.ui_grid().row_strings();
+        assert!(
+            contains(&rows, "Reverts in 9 s"),
+            "{style:?} countdown ticks: {rows:?}"
+        );
+
+        // Esc leaves without answering; returning shows
+        // the confirm still pending.
+        world.apply_input(&reg, &esc_input());
+        assert_ne!(world.ui_state(), sim::ui::UiState::Options, "{style:?} Esc backs out");
+        world.apply_input(&reg, &enter_input());
+        assert_eq!(world.ui_state(), sim::ui::UiState::Options, "{style:?} back in Options");
+        let rows = world.ui_grid().row_strings();
+        assert!(
+            contains(&rows, "Keep this display mode? Reverts in 9 s"),
+            "{style:?} confirm survives navigation: {rows:?}"
+        );
+
+        // Cursor to Keep (from wherever re-entry left it)
+        // and Enter answers Keep; rows hold until echo.
+        drive(&mut world, &reg, "jjjjjjj");
+        assert_eq!(world.ui.cursor(), 7, "{style:?} cursor on Keep");
+        let msgs = world.apply_input(&reg, &enter_input());
+        assert_eq!(
+            request_kinds(&msgs),
+            vec![VideoRequestKind::Keep],
+            "{style:?} Enter on Keep queues Keep"
+        );
+        let rows = world.ui_grid().row_strings();
+        assert!(
+            contains(&rows, "Keep this display mode?"),
+            "{style:?} rows hold until the resolving echo: {rows:?}"
+        );
+
+        // Kept echo: rows gone, cursor back on Window mode.
+        world.apply_video_state(&reg, &video_state(WindowMode::Fullscreen, None));
+        let rows = world.ui_grid().row_strings();
+        assert!(
+            !contains(&rows, "Keep this display mode?"),
+            "{style:?} confirm rows gone after Keep: {rows:?}"
+        );
+        assert_eq!(world.ui.options_menu_view().rows.expect("rows").len(), 7);
+        assert_eq!(world.ui.cursor(), 5, "{style:?} cursor falls back to Window mode");
+
+        // Pending again: j to Revert, Enter answers Revert.
+        world.apply_video_state(&reg, &video_state(WindowMode::Fullscreen, Some(15_000)));
+        assert_eq!(world.ui.cursor(), 7, "{style:?} Keep focused again");
+        drive(&mut world, &reg, "j");
+        assert_eq!(world.ui.cursor(), 8, "{style:?} cursor on Revert");
+        let msgs = world.apply_input(&reg, &enter_input());
+        assert_eq!(
+            request_kinds(&msgs),
+            vec![VideoRequestKind::Revert],
+            "{style:?} Enter on Revert queues Revert"
+        );
+
+        // A video pick while pending still queues a Pick
+        // (the engine implicitly reverts first).
+        drive(&mut world, &reg, "kkk");
+        assert_eq!(world.ui.cursor(), 5, "{style:?} cursor on Window mode");
+        let msgs = world.apply_input(&reg, &key_code_input(0x1011)); // Right
+        assert_eq!(
+            request_kinds(&msgs),
+            vec![VideoRequestKind::Pick],
+            "{style:?} mode cycle while pending queues a Pick"
         );
     }
 }
