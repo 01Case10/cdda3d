@@ -949,7 +949,7 @@ fn try_render_hw_rt(
             }
         }
     };
-    let (width, height) = size;
+    let (width, height) = (frame.width, frame.height);
     let color = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("hwrt-color"),
         size: wgpu::Extent3d {
@@ -999,7 +999,15 @@ fn try_render_hw_rt(
         color,
         depth,
         max_dist: config.max_distance,
-        camera,
+        // The async ring returns the previous submitted frame;
+        // its camera (not this frame's) is the one depth was
+        // traced with.
+        camera: RtCamera {
+            eye: glam::Vec3::from_array(frame.camera.eye),
+            target: glam::Vec3::from_array(frame.camera.target),
+            fov_y_deg: frame.camera.fov_y_deg,
+            aspect: frame.camera.aspect,
+        },
         size,
         leaves: built.leaves,
         nodes: built.nodes,

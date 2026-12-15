@@ -84,8 +84,13 @@ world → grid exactly once.
   unchanged spec upload nothing; a changed spec uploads
   level 0 only and generates mips on GPU, premultiplied
   filter + alpha-coverage rescale mirroring the CPU chain).
-  A frame is a uniform write, one trace dispatch, and the
-  readback. Geometry extraction runs once at scene build,
+  A frame is a uniform write and one trace dispatch; the
+  readback runs through a two-slot async ring (submit frame
+  N, collect N-1), so neither CPU nor GPU waits on the other
+  in steady state — at one frame of latency, with
+  `frame.camera` naming the returned frame's camera for
+  depth consumers. Resize and the first frame prime the ring
+  synchronously. Geometry extraction runs once at scene build,
   mirroring the software tree build. Frame-time claims wait
   for PC numbers.
 - Wall-clock timings, not GPU timestamps.

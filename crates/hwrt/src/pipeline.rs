@@ -98,32 +98,6 @@ fn create_output_buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::
 /// Copy `src` (first `size` bytes) into a staging buffer and map
 /// it back. The caller has already submitted the trace; this
 /// submits only the copy.
-/// Map the persistent staging buffer and copy out
-/// `color_bytes + depth_bytes` (packed RGBA8, then f32 depth).
-fn map_staging(
-    device: &wgpu::Device,
-    staging: &wgpu::Buffer,
-    size: u64,
-) -> Result<Vec<u8>, HwRtError> {
-    let slice = staging.slice(..size);
-    let (tx, rx) = std::sync::mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |result| {
-        let _ = tx.send(result);
-    });
-    let _ = device.poll(wgpu::PollType::wait_indefinitely());
-    rx.recv()
-        .map_err(|_| HwRtError::Readback("map channel closed".into()))?
-        .map_err(|e| HwRtError::Readback(e.to_string()))?;
-    let bytes = {
-        let data = slice
-            .get_mapped_range()
-            .map_err(|e| HwRtError::Readback(e.to_string()))?;
-        data.to_vec()
-    };
-    staging.unmap();
-    Ok(bytes)
-}
-
 fn uniforms(
     config: &HwRtConfig,
     camera: &HwRtCamera,
@@ -763,6 +737,23 @@ impl Shared {
     }
 }
 
+struct OutputSlot {
+    size: (u32, u32),
+    color: wgpu::Buffer,
+    depth: wgpu::Buffer,
+    staging: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+}
+
+struct Pending {
+    slot: usize,
+    rx: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+    camera: HwRtCamera,
+    size: (u32, u32),
+    shadows_active: bool,
+    submitted: Instant,
+}
+
 /// Persistent hardware renderer for one scene: device, BLAS/
 /// TLAS, texture arrays, pipeline and bindings are built once
 /// at construction; a frame is a uniform write, one
@@ -787,14 +778,9 @@ pub struct HwRtRenderer {
     face_buffer: wgpu::Buffer,
     uniform_buffer: wgpu::Buffer,
     textures: std::sync::Arc<HwTextureSet>,
-    output: Option<(
-        u32,
-        u32,
-        wgpu::Buffer,
-        wgpu::Buffer,
-        wgpu::Buffer,
-        wgpu::BindGroup,
-    )>,
+    slots: [Option<OutputSlot>; 2],
+    pending: Option<Pending>,
+    next_slot: usize,
 }
 
 impl HwRtRenderer {
@@ -940,24 +926,23 @@ impl HwRtRenderer {
             face_buffer,
             uniform_buffer,
             textures,
-            output: None,
+            slots: [None, None],
+            pending: None,
+            next_slot: 0,
         })
     }
 
-    fn ensure_output(&mut self, size: (u32, u32)) {
-        if let Some((w, h, _, _, _, _)) = &self.output {
-            if (*w, *h) == size {
+    fn ensure_slot(&mut self, index: usize, size: (u32, u32)) {
+        if let Some(slot) = &self.slots[index] {
+            if slot.size == size {
                 return;
             }
         }
         let pixel_count = size.0 as u64 * size.1 as u64;
         // Packed RGBA8 color (4 B/px) + f32 depth (4 B/px);
-        // the staging buffer is persistent and combined, so a
-        // frame maps once.
-        let color_buffer =
-            create_output_buffer(&self.shared.device, "hwrt-color-out", pixel_count * 4);
-        let depth_buffer =
-            create_output_buffer(&self.shared.device, "hwrt-depth-out", pixel_count * 4);
+        // one combined staging buffer per slot.
+        let color = create_output_buffer(&self.shared.device, "hwrt-color-out", pixel_count * 4);
+        let depth = create_output_buffer(&self.shared.device, "hwrt-depth-out", pixel_count * 4);
         let staging = self.shared.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("hwrt-readback"),
             size: pixel_count * 8,
@@ -985,11 +970,11 @@ impl HwRtRenderer {
                     },
                     wgpu::BindGroupEntry {
                         binding: 3,
-                        resource: color_buffer.as_entire_binding(),
+                        resource: color.as_entire_binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 4,
-                        resource: depth_buffer.as_entire_binding(),
+                        resource: depth.as_entire_binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 5,
@@ -1021,36 +1006,30 @@ impl HwRtRenderer {
                     },
                 ],
             });
-        self.output = Some((
-            size.0,
-            size.1,
-            color_buffer,
-            depth_buffer,
+        self.slots[index] = Some(OutputSlot {
+            size,
+            color,
+            depth,
             staging,
             bind_group,
-        ));
+        });
     }
 
-    /// Trace one frame. Per-frame CPU work is the uniform write
-    /// and the readback conversion; everything else is GPU.
-    pub fn render(
+    /// Submit one trace into `slot` and start its readback map.
+    /// Returns without waiting: the GPU traces while the caller
+    /// collects the previous frame.
+    fn submit(
         &mut self,
         config: &HwRtConfig,
         camera: &HwRtCamera,
         size: (u32, u32),
-    ) -> Result<HwRtFrame, HwRtError> {
-        pollster::block_on(self.render_async(config, camera, size))
-    }
-
-    async fn render_async(
-        &mut self,
-        config: &HwRtConfig,
-        camera: &HwRtCamera,
-        size: (u32, u32),
-    ) -> Result<HwRtFrame, HwRtError> {
+        slot_index: usize,
+    ) -> Pending {
         // The shadow ray is the second nested traceRay; without
         // depth 2 the primary path still runs, unshadowed.
         let shadows_active = config.shadows && self.shared.max_recursion_depth >= 2;
+        // Queue-ordered ahead of this submit, so sharing one
+        // uniform buffer across in-flight traces is safe.
         self.shared.queue.write_buffer(
             &self.uniform_buffer,
             0,
@@ -1063,15 +1042,9 @@ impl HwRtRenderer {
                 self.textures_present,
             )),
         );
-        self.ensure_output(size);
-        let (_, _, color_buffer, depth_buffer, staging, bind_group) =
-            self.output.as_ref().expect("output ensured");
-
-        let error_scope = self
-            .shared
-            .device
-            .push_error_scope(wgpu::ErrorFilter::Validation);
-        let trace_t0 = Instant::now();
+        self.ensure_slot(slot_index, size);
+        let slot = self.slots[slot_index].as_ref().expect("slot ensured");
+        let pixel_count = size.0 as u64 * size.1 as u64;
         let mut encoder =
             self.shared
                 .device
@@ -1083,30 +1056,62 @@ impl HwRtRenderer {
                 label: Some("hwrt-ray-tracing-pass"),
             });
             pass.set_pipeline(&self.shared.pipeline);
-            pass.set_bind_group(0, bind_group, &[]);
+            pass.set_bind_group(0, &slot.bind_group, &[]);
             pass.trace_rays(size.0, size.1, 1);
         }
-        let pixel_count = size.0 as u64 * size.1 as u64;
-        encoder.copy_buffer_to_buffer(color_buffer, 0, staging, 0, pixel_count * 4);
-        encoder.copy_buffer_to_buffer(depth_buffer, 0, staging, pixel_count * 4, pixel_count * 4);
+        encoder.copy_buffer_to_buffer(&slot.color, 0, &slot.staging, 0, pixel_count * 4);
+        encoder.copy_buffer_to_buffer(
+            &slot.depth,
+            0,
+            &slot.staging,
+            pixel_count * 4,
+            pixel_count * 4,
+        );
+        let submitted = Instant::now();
         self.shared.queue.submit([encoder.finish()]);
-        let _ = self.shared.device.poll(wgpu::PollType::wait_indefinitely());
-
-        if let Some(error) = error_scope.pop().await {
-            return Err(HwRtError::Validation(error.to_string()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        slot.staging
+            .slice(..pixel_count * 8)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = tx.send(result);
+            });
+        Pending {
+            slot: slot_index,
+            rx,
+            camera: *camera,
+            size,
+            shadows_active,
+            submitted,
         }
+    }
 
-        let bytes = map_staging(&self.shared.device, staging, pixel_count * 8)?;
-        let trace_ms = trace_t0.elapsed().as_secs_f64() * 1000.0;
-        let (rgba, depth_bytes) = bytes.split_at(pixel_count as usize * 4);
-        let rgba = rgba.to_vec();
-        let depth: Vec<f32> = bytemuck::cast_slice(depth_bytes).to_vec();
-
+    /// Wait for a submitted frame and build it from the mapped
+    /// staging buffer.
+    fn collect(&mut self, pending: Pending) -> Result<HwRtFrame, HwRtError> {
+        let _ = self.shared.device.poll(wgpu::PollType::wait_indefinitely());
+        pending
+            .rx
+            .recv()
+            .map_err(|_| HwRtError::Readback("map channel closed".into()))?
+            .map_err(|e| HwRtError::Readback(e.to_string()))?;
+        let slot = self.slots[pending.slot].as_ref().expect("pending slot");
+        let pixel_count = pending.size.0 as usize * pending.size.1 as usize;
+        let bytes = {
+            let data = slot
+                .staging
+                .slice(..(pixel_count * 8) as u64)
+                .get_mapped_range()
+                .map_err(|e| HwRtError::Readback(e.to_string()))?;
+            data.to_vec()
+        };
+        slot.staging.unmap();
+        let (rgba, depth_bytes) = bytes.split_at(pixel_count * 4);
         Ok(HwRtFrame {
-            width: size.0,
-            height: size.1,
-            rgba,
-            depth,
+            width: pending.size.0,
+            height: pending.size.1,
+            rgba: rgba.to_vec(),
+            depth: bytemuck::cast_slice(depth_bytes).to_vec(),
+            camera: pending.camera,
             stats: HwRtStats {
                 cells: self.cells,
                 faces: self.faces,
@@ -1114,11 +1119,49 @@ impl HwRtRenderer {
                 adapter_name: self.shared.adapter_name.clone(),
                 backend: self.shared.backend.clone(),
                 blas_build_ms: self.blas_build_ms,
-                trace_ms,
-                shadows_active,
+                trace_ms: pending.submitted.elapsed().as_secs_f64() * 1000.0,
+                shadows_active: pending.shadows_active,
                 max_recursion_depth: self.shared.max_recursion_depth,
             },
         })
+    }
+
+    /// Trace one frame through the async ring: submit the
+    /// current frame, return the previous one (one frame of
+    /// latency; the GPU traces frame N while the caller
+    /// uploads/presents N-1, so neither side waits on the
+    /// other in steady state). The first call and any resize
+    /// prime the ring synchronously. `frame.camera` is the
+    /// returned frame's camera.
+    pub fn render(
+        &mut self,
+        config: &HwRtConfig,
+        camera: &HwRtCamera,
+        size: (u32, u32),
+    ) -> Result<HwRtFrame, HwRtError> {
+        if let Some(pending) = &self.pending {
+            if pending.size != size {
+                // Resize: drain and re-prime at the new size.
+                let pending = self.pending.take().expect("pending");
+                let _ = self.collect(pending);
+            }
+        }
+        let slot_index = self.next_slot;
+        self.next_slot = 1 - self.next_slot;
+        let current = self.submit(config, camera, size, slot_index);
+        match self.pending.replace(current) {
+            Some(previous) => self.collect(previous),
+            None => {
+                // Prime: wait for this frame, and submit a
+                // duplicate so the next call has a previous
+                // frame to collect without waiting.
+                let slot_index = self.next_slot;
+                self.next_slot = 1 - self.next_slot;
+                let duplicate = self.submit(config, camera, size, slot_index);
+                let first = self.pending.replace(duplicate).expect("primed");
+                self.collect(first)
+            }
+        }
     }
 }
 

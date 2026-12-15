@@ -164,6 +164,11 @@ pub struct HwRtFrame {
     pub height: u32,
     pub rgba: Vec<u8>,
     pub depth: Vec<f32>,
+    /// The camera this frame was traced with. The persistent
+    /// renderer's async ring returns the previous submitted
+    /// frame, so this can lag the caller's latest camera by
+    /// one frame — depth consumers must use this, not theirs.
+    pub camera: HwRtCamera,
     pub stats: HwRtStats,
 }
 

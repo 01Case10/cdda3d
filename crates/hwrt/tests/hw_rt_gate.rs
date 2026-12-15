@@ -302,3 +302,29 @@ fn gpu_mips_average_distant_checkerboard() {
         Err(other) => panic!("mip scene render failed unexpectedly: {other}"),
     }
 }
+
+#[test]
+fn async_ring_returns_previous_frame_camera() {
+    let config = HwRtConfig::default();
+    match hwrt::renderer_for_scene(&scene(), None, None, 3.0) {
+        Ok(mut renderer) => {
+            let cam_a = camera();
+            let mut cam_b = camera();
+            cam_b.eye = [7.0, -7.0, 7.0];
+            let first = renderer.render(&config, &cam_a, (64, 64)).expect("prime");
+            assert_eq!(first.camera, cam_a);
+            // Submitting B returns the primed duplicate of A.
+            let second = renderer.render(&config, &cam_b, (64, 64)).expect("ring");
+            assert_eq!(second.camera, cam_a, "ring should lag one frame");
+            assert_eq!(second.rgba, first.rgba);
+            // Next call collects B.
+            let third = renderer.render(&config, &cam_b, (64, 64)).expect("catch up");
+            assert_eq!(third.camera, cam_b);
+            assert_ne!(third.rgba, first.rgba, "moved camera, same image?");
+        }
+        Err(HwRtError::Unsupported(msg)) => {
+            eprintln!("hwrt unsupported here (expected off RT hardware): {msg}");
+        }
+        Err(other) => panic!("renderer build failed unexpectedly: {other}"),
+    }
+}
