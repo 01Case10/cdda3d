@@ -217,6 +217,26 @@ fn blitz_transfer_amount_option_popup_and_take_all() {
 }
 
 #[test]
+fn blitz_transfer_amount_capture_staging_opens_popup() {
+    // Regression (2026-12-15): the "transfer-amount"
+    // capture staging sent key inputs "a--", but 'a' as
+    // the amount key was removed 2026-12-09 as an invented
+    // binding (keyboard = CDDA only; amount is a mouse
+    // button), so the popup never opened and the capture
+    // was byte-identical to plain transfer. The staging
+    // helper must open the popup through the mouse path
+    // and lower the amount to 3 of 5.
+    let (mut world, reg) =
+        blitz_menu::open_transfer_amount_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("transfer-amount staging builds");
+    assert_eq!(world.ui_state(), UiState::Pickup);
+    let html = blitz_menu::selector_html(&mut world, &reg);
+    assert!(html.contains("id=\"tr-prompt\""), "amount popup open: {html}");
+    assert!(html.contains("Take amount: rock"), "popup title: {html}");
+    assert!(html.contains("3 / 5"), "amount lowered to 3 of 5: {html}");
+}
+
+#[test]
 fn blitz_transfer_amount_option_absent_for_single_and_drop_side() {
     // Single item selected: no amount option.
     let (mut world, reg) = open_world("hg");

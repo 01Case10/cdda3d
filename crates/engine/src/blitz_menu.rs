@@ -2986,15 +2986,9 @@ pub fn render_menu_frame(
         }
         "pickup" | "transfer" => open_pickup_world(&defs, &scene)?,
         // Amount-popup staging: transfer screen on the rock
-        // pile, explicit amount option opened (`a`), amount
-        // lowered to 3 of 5.
-        "transfer-amount" => {
-            let (mut world, reg) = open_pickup_world(&defs, &scene)?;
-            for c in "a--".chars() {
-                world.apply_input(&reg, &key_input(c));
-            }
-            (world, reg)
-        }
+        // pile, amount popup opened through the mouse path,
+        // amount lowered to 3 of 5.
+        "transfer-amount" => open_transfer_amount_world(&defs, &scene)?,
         "selector" => open_selector_world(&defs, &scene)?,
         "item-action" => open_item_action_world(&defs, &scene)?,
         "palette" => open_palette_world(&defs, &scene)?,
@@ -4054,6 +4048,36 @@ pub fn open_pickup_world(
         return Err("staging did not leave Pickup open".to_string());
     }
     Ok((world, reg))
+}
+
+/// Capture staging: transfer screen on the rock pile,
+/// amount popup opened, amount lowered to 3 of 5. The
+/// popup opens through the same call the mouse path uses
+/// (`SelectorHit::AmountOption`): keyboard = CDDA only
+/// (Joey 2026-12-09), so there is no amount key — the
+/// old staging sent "a--" and silently captured the
+/// plain transfer screen. The '-' stepper keys are the
+/// popup's own CDDA prompt keys.
+pub fn open_transfer_amount_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_pickup_world(defs_path, scene_path)?;
+    let view = world.ui_view(&reg);
+    if !world.ui.open_transfer_prompt(&view) {
+        return Err("staging did not open the transfer amount popup".to_string());
+    }
+    for c in "--".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    match world.ui.transfer_prompt() {
+        Some(prompt) if prompt.qty == 3 && prompt.count == 5 => Ok((world, reg)),
+        Some(prompt) => Err(format!(
+            "staging left amount at {} of {}, expected 3 of 5",
+            prompt.qty, prompt.count
+        )),
+        None => Err("staging closed the transfer amount popup".to_string()),
+    }
 }
 
 /// Capture staging: Modern command palette, query "eat"
