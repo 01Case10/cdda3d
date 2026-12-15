@@ -141,3 +141,52 @@ fn live_entry_produces_sane_frame_and_oracle_entry_still_works() {
     let sw_pixels = read_color(&device, &queue, &sw);
     assert!(distinct_colors(&sw_pixels) > 1, "software frame is flat");
 }
+
+/// Parity slice 4 (billboards): billboards composite in
+/// frame::render_frame over the RT frame's depth, so the HW
+/// frame already carries them — this gate pins that: fixture
+/// crowd visible under HW (differs from no-billboard HW frame)
+/// and depth-correct vs SW (frames near-identical).
+#[test]
+fn billboards_composite_over_hw_frame_like_sw() {
+    let _guard = GPU_LOCK.lock().unwrap();
+    let Some((device, queue)) = gpu() else {
+        eprintln!("no wgpu adapter; skipping billboard parity gate");
+        return;
+    };
+    let mut args = CaptureArgs::default();
+    args.size = (320, 180);
+    args.snapshot = "stub-house".into();
+    args.renderer = engine::capture::RendererKind::Rt;
+    args.camera_target = (6.0, 6.0);
+    args.yaw_deg = 45.0;
+    args.pitch_deg = 45.0;
+    args.distance = 28.0;
+    args.cutaway_z = 0;
+    let render = |args: &CaptureArgs| -> Vec<u8> {
+        let outcome = engine::frame::render_frame(&device, &queue, args).expect("render_frame");
+        let (img, _) =
+            engine::frame::readback_rgba(&device, &queue, &outcome.texture, outcome.size)
+                .expect("readback");
+        img.into_raw()
+    };
+    // SAFETY: serialized by GPU_LOCK; env restored after.
+    unsafe { std::env::set_var("CDDA_VOXEL_HW_RT", "1") };
+    let hw_plain = render(&args);
+    args.billboards = Some(engine::frame::BillboardScene::fixture_crowd());
+    let hw = render(&args);
+    unsafe { std::env::set_var("CDDA_VOXEL_HW_RT", "0") };
+    let sw = render(&args);
+    unsafe { std::env::remove_var("CDDA_VOXEL_HW_RT") };
+    let mean_diff = |a: &[u8], b: &[u8]| -> f64 {
+        a.iter()
+            .zip(b.iter())
+            .map(|(x, y)| (*x as i32 - *y as i32).unsigned_abs() as f64)
+            .sum::<f64>()
+            / a.len() as f64
+    };
+    let visible = mean_diff(&hw, &hw_plain);
+    let parity = mean_diff(&hw, &sw);
+    assert!(visible > 0.05, "billboards not visible over HW frame: {visible:.4}");
+    assert!(parity < 2.0, "HW vs SW billboard frame diverged: {parity:.4}");
+}

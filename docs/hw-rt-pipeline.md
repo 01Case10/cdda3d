@@ -103,15 +103,39 @@ image interop on the engine device, trace at
 `FsrMode::render_size` and upscale. Frame generation is out
 (D2).
 
-## Declared gaps (this slice)
+## Parity slices (2026-12-15, branch rt-parity)
 
-- Transparent and cutout faces are opaque geometry (no any-hit
-  shader yet); alpha is carried but primary hits stop. Cutout
-  texels fall back to flat color, as in the software shader.
-- No billboards or emitter blocks in the hw frame, and none of
-  the software path's sky-GI / bounce / interior-floor terms —
-  sun diffuse + shadow + lit scalar only. Vehicles ride the
-  coarse/fine worlds like everything else.
+Joey's acceptance scene: headlight-car at midnight (SW: near-black
+ambient + warm cone; HW was uniform dim, no headlights).
+
+1. **Emitters**: shared `lighting::EMITTER_WGSL` verbatim,
+   `EmitterUniforms` binding 14, per-emitter shadow ray (SW
+   semantics: 0.01 normal nudge, blocked iff hit < d - 0.05).
+   Empty set byte-identical by construction.
+2. **Sky/night**: `SkyUniforms` binding 15 (shared `SKY_WGSL`),
+   closest-hit ports SW `shade()` Option B term for term
+   (hemisphere indirect + CPU occupancy AO, sun/moon dominant
+   shadow, overcast collapse, interior floor, water sheen/spec,
+   emitters into direct, lit-band luminance cap, memorized
+   two-stage desaturation, emissive unlit). Declared deviation:
+   no `fine_light_normal` slope tilt.
+3. **Transparency**: chunk pass split + TLAS masks mirror SW
+   two-trace model (mask-1 primary/shadow, mask-2 transparent
+   overlay blended by cell alpha). Cutout alpha holes continue
+   the trace in raygen — declared deviation: wgpu31/naga WGSL
+   has no `ignoreIntersection`, so any-hit cannot reject;
+   closest-hit re-trace (bounded 8) instead. Shadow rays occlude
+   on cutout, as SW.
+4. **Billboards**: composite in `frame::render_frame` over the
+   RT depth, so HW already carried them; gate pins visibility +
+   HW/SW frame parity. No hwrt change needed.
+
+## Declared gaps (remaining)
+
+- No bounce term (SW has none either beyond hemisphere/indirect
+  floor), no fine slope-normal tilt, cutout shadow occlusion
+  (above). Vehicles ride the coarse/fine worlds like everything
+  else.
 - Separate wgpu 31 device with CPU readback + re-upload per
   frame — no zero-copy present until a shared-device path
   exists. Everything else is GPU-resident: one shared
@@ -162,9 +186,9 @@ frame); `render_built_rt` traces through it first when
 preferred/forced and uploads `rgba`/`depth` into the same
 `RtFrameOut` shape (Rgba8Unorm texture + linear depth buffer,
 `max_dist` 1000 matching the software tracer), so fx, present
-and readback downstream are unchanged. Sky sun/zenith map
-from `SkyUniforms` when seated; emitters are not consumed by
-the hw path yet.
+and readback downstream are unchanged. Grid-space
+`SkyUniforms` + `EmitterUniforms` pass through per frame
+(neutral sky / empty emitters when unseated, matching SW).
 
 Remaining for the video-options branch:
 
