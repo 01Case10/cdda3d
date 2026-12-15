@@ -119,13 +119,35 @@ pub struct FaceRecord {
 /// maps fine hits back by the same 1/32).
 pub const FINE_CELL_SIZE: f32 = 1.0 / 32.0;
 
-/// Indexed triangle geometry for one BLAS, plus the per-face side
-/// table (`faces[primitive_index / 2]`).
+/// Chunk edge in coarse tiles (`mesher::chunk::CHUNK_W/H`):
+/// geometry is grouped into 12x12-tile chunks, one BLAS each,
+/// so scene rebuilds reuse unchanged chunks' BLAS by content
+/// hash instead of rebuilding the whole scene.
+pub const CHUNK_TILES: i32 = 12;
+
+/// One chunk's contiguous ranges in the flat arrays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HwChunk {
+    pub coord: [i32; 2],
+    pub fine: bool,
+    pub face_start: usize,
+    pub face_count: usize,
+    pub vertex_start: usize,
+    pub vertex_count: usize,
+    pub index_start: usize,
+    pub index_count: usize,
+}
+
+/// Indexed triangle geometry grouped by chunk, plus the
+/// per-face side table. A hit's face is
+/// `faces[chunk.face_start + primitive_index / 2]` for the
+/// chunk instance that was hit.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HwGeometry {
     pub positions: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
     pub faces: Vec<FaceRecord>,
+    pub chunks: Vec<HwChunk>,
     /// Non-blank cells that contributed (or could have
     /// contributed) faces.
     pub cells: usize,
@@ -164,17 +186,46 @@ pub fn geometry_from_worlds(coarse: &VoxelWorld, fine: Option<&VoxelWorld>) -> H
     out
 }
 
+fn chunk_coord(pos: [i32; 3], cell_size: f32) -> [i32; 2] {
+    // Chunk in coarse tiles: coarse cell pos is tiles, fine
+    // cell pos is 1/32 tiles (divisor 12 * 32).
+    let divisor = (CHUNK_TILES as f32 / cell_size) as i32;
+    [pos[0].div_euclid(divisor), pos[1].div_euclid(divisor)]
+}
+
 fn extract_world(world: &VoxelWorld, cell_size: f32, out: &mut HwGeometry) {
     let mut cells: Vec<([i32; 3], VoxelCell)> = world
         .iter()
         .filter(|(_, cell)| cell.lit != LIT_BLANK)
         .map(|(pos, cell)| (*pos, *cell))
         .collect();
-    // Hash-map order must not leak into primitive indices.
-    cells.sort_by_key(|(pos, _)| *pos);
+    // Hash-map order must not leak into primitive indices;
+    // chunk-major order keeps each chunk's faces/vertices/
+    // indices contiguous for its BLAS.
+    cells.sort_by_key(|(pos, _)| (chunk_coord(*pos, cell_size), *pos));
 
     out.cells += cells.len();
+    let fine = cell_size != 1.0;
+    let mut current: Option<HwChunk> = None;
     for (pos, cell) in &cells {
+        let coord = chunk_coord(*pos, cell_size);
+        if current.map(|c| c.coord) != Some(coord) {
+            if let Some(chunk) = current.take() {
+                if chunk.face_count > 0 {
+                    out.chunks.push(chunk);
+                }
+            }
+            current = Some(HwChunk {
+                coord,
+                fine,
+                face_start: out.faces.len(),
+                face_count: 0,
+                vertex_start: out.positions.len(),
+                vertex_count: 0,
+                index_start: out.indices.len(),
+                index_count: 0,
+            });
+        }
         for (di, dir) in FACE_DIRS.iter().enumerate() {
             let neighbor_pos = [pos[0] + dir[0], pos[1] + dir[1], pos[2] + dir[2]];
             if !face_visible(cell, world.get(neighbor_pos)) {
@@ -204,6 +255,15 @@ fn extract_world(world: &VoxelWorld, cell_size: f32, out: &mut HwGeometry) {
                 ],
                 cell_size,
             });
+            let chunk = current.as_mut().expect("chunk open");
+            chunk.face_count += 1;
+            chunk.vertex_count += 4;
+            chunk.index_count += 6;
+        }
+    }
+    if let Some(chunk) = current.take() {
+        if chunk.face_count > 0 {
+            out.chunks.push(chunk);
         }
     }
 }
@@ -346,5 +406,52 @@ mod tests {
             geometry_from_worlds(&coarse, None),
             geometry_from_world(&coarse)
         );
+    }
+    #[test]
+    fn chunks_partition_geometry_by_twelve_tile_cells() {
+        let mut coarse = VoxelWorld::new();
+        // Three coarse chunks: (-1,0) from x=-1, (0,0), (1,0)
+        // from x=12; y=12 opens (0,1).
+        for pos in [[-1, 0, 0], [0, 0, 0], [11, 0, 0], [12, 0, 0], [0, 12, 0]] {
+            coarse.set(pos, cell(1));
+        }
+        let mut fine = VoxelWorld::new();
+        // Fine cell in coarse tile (12, 0): chunk (1,0), fine.
+        fine.set([12 * 32, 0, 32], cell(2));
+        let geo = geometry_from_worlds(&coarse, Some(&fine));
+
+        let coords: Vec<_> = geo.chunks.iter().map(|c| (c.coord, c.fine)).collect();
+        assert_eq!(
+            coords,
+            vec![
+                ([-1, 0], false),
+                ([0, 0], false),
+                ([0, 1], false),
+                ([1, 0], false),
+                ([1, 0], true),
+            ]
+        );
+        // Ranges partition the flat arrays contiguously, in
+        // order, with 4 vertices / 6 indices per face.
+        let (mut face, mut vertex, mut index) = (0, 0, 0);
+        for chunk in &geo.chunks {
+            assert_eq!(chunk.face_start, face);
+            assert_eq!(chunk.vertex_start, vertex);
+            assert_eq!(chunk.index_start, index);
+            assert_eq!(chunk.vertex_count, chunk.face_count * 4);
+            assert_eq!(chunk.index_count, chunk.face_count * 6);
+            // Every face in the chunk belongs to a cell whose
+            // chunk coord matches.
+            for f in &geo.faces[chunk.face_start..chunk.face_start + chunk.face_count] {
+                assert_eq!(chunk_coord(f.cell, f.cell_size), chunk.coord);
+                assert_eq!(f.cell_size != 1.0, chunk.fine);
+            }
+            face += chunk.face_count;
+            vertex += chunk.vertex_count;
+            index += chunk.index_count;
+        }
+        assert_eq!(face, geo.faces.len());
+        assert_eq!(vertex, geo.positions.len());
+        assert_eq!(index, geo.indices.len());
     }
 }

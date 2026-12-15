@@ -46,7 +46,12 @@ wgpu bump.
    closest-hit shader maps `primitive_index / 2` to a per-face
    record (normal, flat color, material, lit level, flags,
    cell min/size).
-2. Builds one BLAS (all faces) + a one-instance TLAS.
+2. Builds one BLAS per 12x12-tile chunk + a TLAS with one
+   instance per chunk (closest-hit face lookup via
+   `instance_offsets[instance_index] + primitive_index / 2`).
+   Chunk BLAS are cached process-wide by content hash, so a
+   scene rebuild rebuilds only changed chunks
+   (`stats.chunks_built` / `chunks_reused`).
 3. Traces primary rays (raygen), shades hits in closest-hit:
    albedo from the software tracer's `TextureSpec` via a port
    of its `tex_albedo` (top/side/bottom, axis-split sides,

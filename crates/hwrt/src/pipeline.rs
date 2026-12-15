@@ -512,6 +512,31 @@ fn upload_textures(
     })
 }
 
+/// One chunk's built BLAS plus the scene buffers it was built
+/// from (kept alive with the cache entry).
+struct ChunkBlas {
+    blas: wgpu::Blas,
+    _vertex: std::sync::Arc<wgpu::Buffer>,
+    _index: std::sync::Arc<wgpu::Buffer>,
+}
+
+fn chunk_hash(geometry: &HwGeometry, chunk: &crate::geometry::HwChunk) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let mut mix = |bytes: &[u8]| {
+        for &b in bytes {
+            hash ^= b as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+    };
+    mix(bytemuck::cast_slice(
+        &geometry.positions[chunk.vertex_start..chunk.vertex_start + chunk.vertex_count],
+    ));
+    mix(bytemuck::cast_slice(
+        &geometry.indices[chunk.index_start..chunk.index_start + chunk.index_count],
+    ));
+    hash
+}
+
 /// Process-wide GPU state shared by every renderer: one
 /// device, one pipeline, and a texture-set cache keyed by
 /// spec content hash — scene rebuilds with an unchanged spec
@@ -527,6 +552,7 @@ struct Shared {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RayTracingPipeline,
     tex_cache: std::sync::Mutex<Vec<(u64, std::sync::Arc<HwTextureSet>)>>,
+    blas_cache: std::sync::Mutex<std::collections::HashMap<u64, std::sync::Arc<ChunkBlas>>>,
 }
 
 fn spec_hash(spec: Option<&TextureSpec>) -> u64 {
@@ -707,6 +733,7 @@ impl Shared {
                 entry(9, closest, storage(true)),
                 entry(10, closest, storage(true)),
                 entry(11, closest, storage(true)),
+                entry(12, closest, storage(true)),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -761,6 +788,7 @@ impl Shared {
             layout,
             pipeline,
             tex_cache: std::sync::Mutex::new(Vec::new()),
+            blas_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
         }))
     }
 }
@@ -799,10 +827,11 @@ pub struct HwRtRenderer {
     triangles: usize,
     blas_build_ms: f64,
     // Kept alive for the bind group / TLAS.
-    _blas: wgpu::Blas,
+    _chunk_blas: Vec<std::sync::Arc<ChunkBlas>>,
     tlas: wgpu::Tlas,
-    _vertex_buffer: wgpu::Buffer,
-    _index_buffer: wgpu::Buffer,
+    offsets_buffer: wgpu::Buffer,
+    chunks_built: usize,
+    chunks_reused: usize,
     face_buffer: wgpu::Buffer,
     uniform_buffer: wgpu::Buffer,
     textures: std::sync::Arc<HwTextureSet>,
@@ -841,68 +870,121 @@ impl HwRtRenderer {
         }
         let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
 
-        // --- Geometry buffers + BLAS/TLAS build (once) --------
+        // --- Per-chunk BLAS (cached by content hash) + TLAS ---
         let build_t0 = Instant::now();
-        let vertex_buffer = create_buffer(
-            &device,
-            &queue,
+        let vertex_buffer = std::sync::Arc::new(create_buffer(
+            device,
+            queue,
             "hwrt-vertices",
             bytemuck::cast_slice(&geometry.positions),
             wgpu::BufferUsages::BLAS_INPUT,
-        );
-        let index_buffer = create_buffer(
-            &device,
-            &queue,
+        ));
+        let index_buffer = std::sync::Arc::new(create_buffer(
+            device,
+            queue,
             "hwrt-indices",
             bytemuck::cast_slice(&geometry.indices),
             wgpu::BufferUsages::BLAS_INPUT,
-        );
-        let size_desc = wgpu::BlasTriangleGeometrySizeDescriptor {
-            vertex_format: wgpu::VertexFormat::Float32x3,
-            vertex_count: geometry.positions.len() as u32,
-            index_format: Some(wgpu::IndexFormat::Uint32),
-            index_count: Some(geometry.indices.len() as u32),
-            flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE,
-        };
-        let blas = device.create_blas(
-            &wgpu::CreateBlasDescriptor {
-                label: Some("hwrt-blas"),
-                // Built once per scene and traced every frame:
-                // fast-trace wins now that the build is amortized.
-                flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
-                update_mode: wgpu::AccelerationStructureUpdateMode::Build,
-            },
-            wgpu::BlasGeometrySizeDescriptors::Triangles {
-                descriptors: vec![size_desc.clone()],
-            },
-        );
+        ));
+        let mut chunk_blas: Vec<std::sync::Arc<ChunkBlas>> = Vec::new();
+        let mut build_entries: Vec<(usize, wgpu::BlasTriangleGeometrySizeDescriptor)> = Vec::new();
+        let mut chunks_built = 0usize;
+        let mut chunks_reused = 0usize;
+        {
+            let cache = shared.blas_cache.lock().expect("blas cache lock");
+            for (i, chunk) in geometry.chunks.iter().enumerate() {
+                let hash = chunk_hash(geometry, chunk);
+                if let Some(cached) = cache.get(&hash) {
+                    chunk_blas.push(cached.clone());
+                    chunks_reused += 1;
+                } else {
+                    let size_desc = wgpu::BlasTriangleGeometrySizeDescriptor {
+                        vertex_format: wgpu::VertexFormat::Float32x3,
+                        vertex_count: geometry.positions.len() as u32,
+                        index_format: Some(wgpu::IndexFormat::Uint32),
+                        index_count: Some(chunk.index_count as u32),
+                        flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE,
+                    };
+                    let blas = device.create_blas(
+                        &wgpu::CreateBlasDescriptor {
+                            label: Some("hwrt-chunk-blas"),
+                            flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
+                            update_mode: wgpu::AccelerationStructureUpdateMode::Build,
+                        },
+                        wgpu::BlasGeometrySizeDescriptors::Triangles {
+                            descriptors: vec![size_desc.clone()],
+                        },
+                    );
+                    chunk_blas.push(std::sync::Arc::new(ChunkBlas {
+                        blas,
+                        _vertex: vertex_buffer.clone(),
+                        _index: index_buffer.clone(),
+                    }));
+                    build_entries.push((i, size_desc));
+                    chunks_built += 1;
+                }
+            }
+        }
         let mut tlas = device.create_tlas(&wgpu::CreateTlasDescriptor {
             label: Some("hwrt-tlas"),
-            max_instances: 1,
+            max_instances: geometry.chunks.len().max(1) as u32,
             flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
             update_mode: wgpu::AccelerationStructureUpdateMode::Build,
         });
-        tlas[0] = Some(wgpu::TlasInstance::from_blas_untransformed(&blas));
-        let blas_entry = wgpu::BlasBuildEntry {
-            blas: &blas,
-            geometry: wgpu::BlasGeometries::TriangleGeometries(vec![wgpu::BlasTriangleGeometry {
-                size: &size_desc,
-                vertex_buffer: &vertex_buffer,
-                first_vertex: 0,
-                vertex_stride: std::mem::size_of::<[f32; 3]>() as u64,
-                index_buffer: Some(&index_buffer),
-                first_index: Some(0),
-                transform_buffer: None,
-                transform_buffer_offset: None,
-            }]),
-        };
+        for (i, chunk) in chunk_blas.iter().enumerate() {
+            tlas[i] = Some(wgpu::TlasInstance::from_blas_untransformed(&chunk.blas));
+        }
+        let blas_entries: Vec<wgpu::BlasBuildEntry> = build_entries
+            .iter()
+            .map(|(i, size_desc)| wgpu::BlasBuildEntry {
+                blas: &chunk_blas[*i].blas,
+                geometry: wgpu::BlasGeometries::TriangleGeometries(vec![
+                    wgpu::BlasTriangleGeometry {
+                        size: size_desc,
+                        vertex_buffer: &vertex_buffer,
+                        first_vertex: 0,
+                        vertex_stride: std::mem::size_of::<[f32; 3]>() as u64,
+                        index_buffer: Some(&index_buffer),
+                        first_index: Some(geometry.chunks[*i].index_start as u32),
+                        transform_buffer: None,
+                        transform_buffer_offset: None,
+                    },
+                ]),
+            })
+            .collect();
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("hwrt-as-build"),
         });
-        encoder.build_acceleration_structures(std::iter::once(&blas_entry), std::iter::once(&tlas));
+        encoder.build_acceleration_structures(blas_entries.iter(), std::iter::once(&tlas));
         queue.submit([encoder.finish()]);
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
         let blas_build_ms = build_t0.elapsed().as_secs_f64() * 1000.0;
+        // Publish fresh chunks to the cache (bounded: clear
+        // when it grows past a few scenes' worth).
+        {
+            let mut cache = shared.blas_cache.lock().expect("blas cache lock");
+            if cache.len() > 1024 {
+                cache.clear();
+            }
+            for (i, _) in &build_entries {
+                cache.insert(
+                    chunk_hash(geometry, &geometry.chunks[*i]),
+                    chunk_blas[*i].clone(),
+                );
+            }
+        }
+        let offsets: Vec<u32> = geometry
+            .chunks
+            .iter()
+            .map(|c| c.face_start as u32)
+            .collect();
+        let offsets_buffer = create_buffer(
+            device,
+            queue,
+            "hwrt-instance-offsets",
+            bytemuck::cast_slice(&offsets),
+            wgpu::BufferUsages::STORAGE,
+        );
 
         // --- Faces, textures, pipeline (once) -----------------
         let face_gpu: Vec<FaceGpu> = geometry
@@ -947,10 +1029,11 @@ impl HwRtRenderer {
             faces: geometry.faces.len(),
             triangles,
             blas_build_ms,
-            _blas: blas,
+            _chunk_blas: chunk_blas,
             tlas,
-            _vertex_buffer: vertex_buffer,
-            _index_buffer: index_buffer,
+            offsets_buffer,
+            chunks_built,
+            chunks_reused,
             face_buffer,
             uniform_buffer,
             textures,
@@ -1031,6 +1114,10 @@ impl HwRtRenderer {
                     wgpu::BindGroupEntry {
                         binding: 11,
                         resource: self.textures.side_split_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 12,
+                        resource: self.offsets_buffer.as_entire_binding(),
                     },
                 ],
             });
@@ -1147,6 +1234,8 @@ impl HwRtRenderer {
                 adapter_name: self.shared.adapter_name.clone(),
                 backend: self.shared.backend.clone(),
                 blas_build_ms: self.blas_build_ms,
+                chunks_built: self.chunks_built,
+                chunks_reused: self.chunks_reused,
                 trace_ms: pending.submitted.elapsed().as_secs_f64() * 1000.0,
                 shadows_active: pending.shadows_active,
                 max_recursion_depth: self.shared.max_recursion_depth,

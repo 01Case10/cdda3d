@@ -373,3 +373,43 @@ fn probe_caps_lands_on_a_sane_rung() {
         Err(other) => panic!("probe_caps failed unexpectedly: {other}"),
     }
 }
+
+#[test]
+fn second_renderer_reuses_all_chunk_blas() {
+    // Distinctive scene (far from the other gates' scenes) so
+    // the first build is not already cached by a parallel test.
+    let mut world = VoxelWorld::new();
+    for x in 100..130 {
+        for y in 100..113 {
+            world.set([x, y, 0], VoxelCell::new([0.4, 0.4, 0.4], 7));
+        }
+    }
+    world.set([115, 106, 1], VoxelCell::new([0.9, 0.2, 0.2], 8));
+    let config = HwRtConfig::default();
+    let cam = HwRtCamera {
+        eye: [100.0, 90.0, 20.0],
+        target: [115.0, 106.0, 0.0],
+        fov_y_deg: 55.0,
+        aspect: 1.0,
+    };
+    match hwrt::renderer_for_scene(&world, None, None, 3.0) {
+        Ok(mut first) => {
+            let frame = first.render(&config, &cam, (64, 64)).expect("first");
+            let total = frame.stats.chunks_built + frame.stats.chunks_reused;
+            assert!(total >= 3, "scene should span chunks, got {total}");
+            // Rebuild over the unchanged scene: every chunk
+            // BLAS comes from the content-hash cache.
+            let mut second =
+                hwrt::renderer_for_scene(&world, None, None, 3.0).expect("second renderer");
+            let frame2 = second.render(&config, &cam, (64, 64)).expect("second");
+            assert_eq!(frame2.stats.chunks_built, 0, "unchanged scene rebuilt BLAS");
+            assert_eq!(frame2.stats.chunks_reused, total);
+            assert_eq!(frame.rgba, frame2.rgba, "cached BLAS changed the image");
+            assert_eq!(frame.depth, frame2.depth);
+        }
+        Err(HwRtError::Unsupported(msg)) => {
+            eprintln!("hwrt unsupported here (expected off RT hardware): {msg}");
+        }
+        Err(other) => panic!("renderer build failed unexpectedly: {other}"),
+    }
+}

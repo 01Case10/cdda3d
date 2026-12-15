@@ -100,8 +100,13 @@ fn main() {
         stats.cells, stats.faces, stats.triangles
     );
     println!(
-        "blas_build_ms={:.3} trace_ms={:.3} shadows_active={} max_recursion_depth={}",
-        stats.blas_build_ms, stats.trace_ms, stats.shadows_active, stats.max_recursion_depth
+        "blas_build_ms={:.3} chunks_built={} chunks_reused={} trace_ms={:.3} shadows_active={} max_recursion_depth={}",
+        stats.blas_build_ms,
+        stats.chunks_built,
+        stats.chunks_reused,
+        stats.trace_ms,
+        stats.shadows_active,
+        stats.max_recursion_depth
     );
     println!(
         "deterministic: rgba={} depth={}",

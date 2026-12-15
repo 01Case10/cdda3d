@@ -43,7 +43,7 @@ pub struct HwUniforms {
     pub tex_params: [f32; 4],
 }
 
-/// Per-face GPU record; `faces[primitive_index / 2]`.
+/// Per-face GPU record; indexed by chunk offset + primitive/2.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub struct FaceGpu {
@@ -98,6 +98,7 @@ struct Payload {
 @group(0) @binding(9) var<storage, read> mat_macros: array<vec4<u32>>;
 @group(0) @binding(10) var<storage, read> mat_blends: array<vec4<u32>>;
 @group(0) @binding(11) var<storage, read> mat_side_split: array<vec2<u32>>;
+@group(0) @binding(12) var<storage, read> instance_offsets: array<u32>;
 
 var<ray_payload> payload: Payload;
 var<incoming_ray_payload> incoming: Payload;
@@ -263,6 +264,7 @@ fn tex_albedo(face: Face, hitp: vec3<f32>, lod: f32) -> vec3<f32> {
 @closest_hit @incoming_payload(incoming)
 fn closest_hit(
     @builtin(primitive_index) primitive_index: u32,
+    @builtin(instance_index) instance_index: u32,
     @builtin(ray_t_current_max) hit_t: f32,
     @builtin(world_ray_origin) ray_origin: vec3<f32>,
     @builtin(world_ray_direction) ray_dir: vec3<f32>,
@@ -271,7 +273,7 @@ fn closest_hit(
         incoming.occluded = 1u;
         return;
     }
-    let face = faces[primitive_index / 2u];
+    let face = faces[instance_offsets[instance_index] + primitive_index / 2u];
     let normal = face.normal.xyz;
     let sun = normalize(u.sun_dir.xyz);
     var shadow = 0.0;

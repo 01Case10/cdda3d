@@ -52,7 +52,7 @@ use treebuild::render::RtCamera;
 use treebuild::world::VoxelWorld;
 
 pub use caps::{caps_from_inputs, fsr_dll_path, CapsInputs, FsrSupport, HwCaps};
-pub use geometry::{geometry_from_world, geometry_from_worlds, FaceRecord, HwGeometry};
+pub use geometry::{geometry_from_world, geometry_from_worlds, FaceRecord, HwChunk, HwGeometry};
 pub use pipeline::{probe_caps, HwRtRenderer};
 
 /// Caller-facing switch + shading inputs for the hardware path.
@@ -151,6 +151,10 @@ pub struct HwRtStats {
     pub adapter_name: String,
     pub backend: String,
     pub blas_build_ms: f64,
+    /// Chunk BLAS built fresh vs reused from the content-hash
+    /// cache at renderer construction.
+    pub chunks_built: usize,
+    pub chunks_reused: usize,
     pub trace_ms: f64,
     pub shadows_active: bool,
     pub max_recursion_depth: u32,
