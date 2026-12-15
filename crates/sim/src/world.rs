@@ -575,6 +575,10 @@ pub struct World {
     /// firing-mode data (named data gap), so every gun
     /// offers both modes; `s`/`F` in targeting toggles.
     pub fire_burst: bool,
+    /// Aim session state (Classic-menus slice 9,
+    /// aim.rs): recoil/dispersion, aim turns, tracked
+    /// creature, snap-to-target / shift-view toggles.
+    pub aim: crate::aim::AimState,
     /// The worn set (Lane M2b): item wire ids of carried
     /// stacks currently worn. Same designation model as
     /// `wielded` — a worn stack is still carried (its weight
@@ -1638,6 +1642,7 @@ impl World {
             wielded: None,
             selected_ammo: None,
             fire_burst: false,
+            aim: crate::aim::AimState::default(),
             worn: Vec::new(),
             worn_hidden: HashSet::new(),
             worn_side_flipped: HashSet::new(),
@@ -3545,6 +3550,27 @@ impl World {
             } else {
                 (None, Vec::new())
             };
+            // Slice 9 aim facts (Classic panel only).
+            let aim = if self.ui.target_throw().is_none() {
+                let floor = self.aim_floor();
+                let recoil = self.aim.recoil;
+                let range = (dist2 as f32).sqrt();
+                let (regular, careful, precise) = crate::aim::aim_thresholds(floor);
+                Some(crate::ui::UiAimView {
+                    recoil_word: crate::aim::recoil_word(recoil, floor).to_string(),
+                    steadiness_pct: crate::aim::steadiness_pct(recoil, floor),
+                    dispersion: recoil,
+                    hit_pct: crate::aim::hit_chance_pct(recoil, range),
+                    confidence: crate::aim::confidence_label(recoil, range).to_string(),
+                    aim_rows: vec![
+                        ("Regular".to_string(), 'a', crate::aim::aim_turns_to(recoil, floor, regular) + 1),
+                        ("Careful".to_string(), 'c', crate::aim::aim_turns_to(recoil, floor, careful) + 1),
+                        ("Precise".to_string(), 'p', crate::aim::aim_turns_to(recoil, floor, precise) + 1),
+                    ],
+                })
+            } else {
+                None
+            };
             Some(crate::ui::UiTargetView {
                 throw_item,
                 gun_name,
@@ -3554,6 +3580,10 @@ impl World {
                 distance_tenths: ((dist2 as f32).sqrt() * 10.0).round() as i32,
                 max_range: crate::rules::TARGET_MAX_RANGE,
                 in_range: dist2 <= crate::rules::TARGET_MAX_RANGE * crate::rules::TARGET_MAX_RANGE,
+                targets: self.target_list().len(),
+                snap_to_target: self.aim.snap_to_target,
+                shifting_view: self.aim.shifting_view,
+                aim,
             })
         } else {
             None

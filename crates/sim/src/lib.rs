@@ -33,6 +33,7 @@
 //! abuse half, and `--record` session logs whose replay is
 //! the scenario runner — see `record`).
 
+pub mod aim;
 pub mod citygen;
 pub mod construction;
 pub mod diary;

@@ -984,6 +984,19 @@ impl World {
                 if self.ui.mode() != UiMode::UiInput {
                     return Vec::new();
                 }
+                // Slice 9: TARGET wheel cycles targets
+                // (CDDA SCROLL_DOWN = NEXT_TARGET,
+                // SCROLL_UP = PREV_TARGET).
+                if self.ui.state() == UiState::Targeting && input.wheel_delta != 0 {
+                    return self.execute_target_action(
+                        reg,
+                        if input.wheel_delta > 0 {
+                            crate::aim::TargetAction::NextTarget
+                        } else {
+                            crate::aim::TargetAction::PrevTarget
+                        },
+                    );
+                }
                 let view = self.ui_view(reg);
                 if self.ui.apply_wheel(input.mouse_x, input.mouse_y, input.wheel_delta, &view) {
                     return self.ui_flush(reg);
@@ -1637,11 +1650,117 @@ impl World {
             {
                 return self.open_list_items(reg, UiState::LookAround);
             }
-            if self.ui.state() == UiState::Targeting && self.ui.target_throw().is_none() {
-                match char::from_u32(key_code as u32) {
-                    Some('o') => return self.switch_ammo(reg),
-                    Some('s' | 'F') => return self.switch_mode(reg),
+            // Slice 9 TARGET context (CDDA keybindings +
+            // ranged.cpp target_ui): the executing keys
+            // are the world's. Aim family / cycle /
+            // toggles / center go through the centralized
+            // execute_target_action dispatcher; SWITCH_AMMO
+            // `o`, SWITCH_MODE `s`/`F` and FIRE `f` keep
+            // their existing shared paths. `t` (turret
+            // lines, Turrets mode only) and `-` (unload
+            // RAS, RELOAD_AND_SHOOT only) are unbound in
+            // Fire/Throw targeting upstream and stay
+            // unbound here (named gaps, aim.rs).
+            if self.ui.state() == UiState::Targeting {
+                use crate::aim::TargetAction;
+                let ch = char::from_u32(key_code as u32);
+                if self.ui.target_throw().is_none() {
+                    match ch {
+                        Some('o') => return self.switch_ammo(reg),
+                        Some('s' | 'F') => return self.switch_mode(reg),
+                        _ => {}
+                    }
+                }
+                match key_code {
+                    k if k == ui_share::input::KEY_TAB => {
+                        // BackTab = Shift+Tab (modifier bit 1).
+                        return self.execute_target_action(
+                            reg,
+                            if modifiers & 1 != 0 {
+                                TargetAction::PrevTarget
+                            } else {
+                                TargetAction::NextTarget
+                            },
+                        );
+                    }
+                    k if k == ui_share::input::KEY_PAGE_DOWN => {
+                        return self.execute_target_action(reg, TargetAction::NextTarget);
+                    }
+                    k if k == ui_share::input::KEY_PAGE_UP => {
+                        return self.execute_target_action(reg, TargetAction::PrevTarget);
+                    }
+                    k if k == ui_share::input::KEY_KEYPAD_PERIOD
+                        || k == ui_share::input::KEY_KEYPAD_0 + 5 =>
+                    {
+                        return self.execute_target_action(reg, TargetAction::Aim);
+                    }
+                    k if k == ui_share::input::KEY_KEYPAD_MULTIPLY => {
+                        return self
+                            .execute_target_action(reg, TargetAction::ToggleSnapToTarget);
+                    }
+                    k if k == ui_share::input::KEY_KEYPAD_0 => {
+                        return self.execute_target_action(reg, TargetAction::Center);
+                    }
                     _ => {}
+                }
+                match ch {
+                    Some('.' | '5') => {
+                        return self.execute_target_action(reg, TargetAction::Aim);
+                    }
+                    Some(',') => {
+                        return self.execute_target_action(reg, TargetAction::StopAim);
+                    }
+                    Some('a') => {
+                        return self.execute_target_action(reg, TargetAction::AimedShot);
+                    }
+                    Some('c') => {
+                        return self.execute_target_action(reg, TargetAction::CarefulShot);
+                    }
+                    Some('p') => {
+                        return self.execute_target_action(reg, TargetAction::PreciseShot);
+                    }
+                    Some('*') => {
+                        return self
+                            .execute_target_action(reg, TargetAction::ToggleSnapToTarget);
+                    }
+                    Some('v') => {
+                        return self
+                            .execute_target_action(reg, TargetAction::ToggleShiftView);
+                    }
+                    Some('0') => {
+                        return self.execute_target_action(reg, TargetAction::Center);
+                    }
+                    // FIRE is `f` as well as Enter (both
+                    // modes: fire and throw).
+                    Some('f') => return self.confirm_targeting(reg),
+                    _ => {}
+                }
+                // Shift-view: direction keys move the
+                // stored view offset, not the cursor
+                // (CDDA shifting_view).
+                if self.aim.shifting_view {
+                    let dir = match key_code {
+                        k if k == ui_share::input::KEY_UP => Some((0, -1)),
+                        k if k == ui_share::input::KEY_DOWN => Some((0, 1)),
+                        k if k == ui_share::input::KEY_LEFT => Some((-1, 0)),
+                        k if k == ui_share::input::KEY_RIGHT => Some((1, 0)),
+                        _ => match ch {
+                            Some('h' | '4') => Some((-1, 0)),
+                            Some('l' | '6') => Some((1, 0)),
+                            Some('k' | '8') => Some((0, -1)),
+                            Some('j' | '2') => Some((0, 1)),
+                            Some('y' | '7') => Some((-1, -1)),
+                            Some('u' | '9') => Some((1, -1)),
+                            Some('b' | '1') => Some((-1, 1)),
+                            Some('n' | '3') => Some((1, 1)),
+                            _ => None,
+                        },
+                    };
+                    if let Some((dx, dy)) = dir {
+                        self.aim.view_offset[0] += dx;
+                        self.aim.view_offset[1] += dy;
+                        return self.ui_flush(reg);
+                    }
                 }
             }
             // Slice 2 compare openers (`I`): Crafting is
@@ -1946,6 +2065,15 @@ impl World {
                 // snapshot for the save-changes revert.
                 if let Some(kind) = self.ui.mgr_open_pending() {
                     self.snapshot_manager(kind);
+                }
+                // Slice 9 snap-to-target: the stored view
+                // offset tracks the cursor.
+                if self.ui.state() == UiState::Targeting && self.aim.snap_to_target {
+                    if let Some(ppos) = self.player_pos() {
+                        let cursor = self.ui.look_cursor();
+                        self.aim.view_offset =
+                            [cursor[0] - ppos[0], cursor[1] - ppos[1]];
+                    }
                 }
                 return self.ui_flush(reg);
             }
@@ -5646,7 +5774,7 @@ impl World {
     fn open_fire_targeting(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
         match self.wielded_gun_ammo(reg) {
             Ok(_) => {
-                self.ui.open_targeting(None, self.player_pos());
+                self.begin_targeting(None, self.player_pos());
                 self.ui_flush(reg)
             }
             Err(msg) => {
@@ -5774,7 +5902,7 @@ impl World {
                 }
                 return self.ui_flush(reg);
             }
-            self.ui.open_targeting(Some(mapped as usize), pos);
+            self.begin_targeting(Some(mapped as usize), pos);
             return self.ui_flush(reg);
         }
         if verb == ItemVerb::Apply && mapped >= 0 {
@@ -5852,7 +5980,7 @@ impl World {
         };
         match entry.verb {
             ItemVerb::Throw => {
-                self.ui.open_targeting(Some(src), pos);
+                self.begin_targeting(Some(src), pos);
                 self.ui_flush(reg)
             }
             ItemVerb::Drop => {
@@ -5962,7 +6090,7 @@ impl World {
 
     /// Confirm targeting with Enter (Lane M2a): execute the
     /// throw or the shot at the look cursor's tile.
-    fn confirm_targeting(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+    pub(crate) fn confirm_targeting(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
         let target = self.ui.look_cursor();
         let throw_src = self.ui.target_throw();
         let pos = self.player_pos();
@@ -5974,6 +6102,9 @@ impl World {
             },
             None => self.exec_fire(reg, target),
         };
+        // The aim session ends with the shot/throw
+        // (slice 9; exec_fire read the recoil first).
+        self.reset_aim_session();
         if executed {
             let mut msgs = self.flush_turn(reg);
             msgs.extend(self.ui_flush(reg));
@@ -6401,13 +6532,20 @@ impl World {
         true
     }
 
-    /// The fire rule (Lane M2b): re-run the gun/ammo gate
-    /// (a refusal here spends no turn and no round), then
-    /// consume ONE round of the ammo stack and apply the
-    /// throw rule's hit to a creature on the target tile.
-    /// A shot at an empty tile still spends the round and
-    /// the turn (a miss). Range is the shared
-    /// `TARGET_MAX_RANGE` cap.
+    /// The fire rule (Lane M2b + slice 9 dispersion):
+    /// re-run the gun/ammo gate (a refusal here spends
+    /// no turn and no round), consume the round(s), and
+    /// resolve each round through the bounded
+    /// dispersion model (aim.rs): a seeded uniform roll
+    /// in [0, recoil] arcmin, missed_by_tiles =
+    /// range * tan(roll); the target creature is hit
+    /// iff missed_by < 1 tile, a miss impacts
+    /// perpendicular at round(missed_by) tiles (seeded
+    /// side) and can hit a creature there instead.
+    /// Burst rounds after the first degrade recoil by
+    /// the declared flat step. No blocking model: the
+    /// round passes intervening tiles (declared, as
+    /// before). Range is the shared TARGET_MAX_RANGE cap.
     fn exec_fire(&mut self, reg: &DefRegistry, target: [i32; 3]) -> bool {
         let (wid, ammo_idx) = match self.wielded_gun_ammo(reg) {
             Ok(v) => v,
@@ -6426,9 +6564,7 @@ impl World {
         }
         let (ammo_id, ammo_count) = self.carried_items()[ammo_idx];
         // Slice 6 (TAR-07): burst mode fires up to 3
-        // rounds from the selected stack in the one turn;
-        // each round applies the hit below. Single fires
-        // one, exactly as before.
+        // rounds from the selected stack in the one turn.
         let rounds = if self.fire_burst {
             (ammo_count as usize).min(3)
         } else {
@@ -6444,27 +6580,66 @@ impl World {
             return false;
         }
         self.prune_designations();
-        // One flush: muzzle flash at the shooter + the tracer
-        // to the impact tile (D2/D3). The sim has no dispersion
-        // or blocking model, so the target tile IS the impact
-        // tile: a creature on it is hit, anything else is a
-        // miss that still draws its flight. The fork's real
-        // ballistics supply the true impact tile (slice 5).
-        // The muzzle carries the shot direction (from =
-        // shooter, to = target) so the engine seats it forward
-        // of the shooter; the impact flash is delayed by the
-        // flight time, so it appears when the bullet arrives.
+        // Slice 9: resolve every round's dispersion
+        // before effects/logging, in round order (the
+        // seeded draw order is part of the model).
+        let range = ((dx * dx + dy * dy) as f32).sqrt();
+        let target_creature = self.creature_id_at(target);
+        let mut impacts: Vec<[i32; 3]> = Vec::new();
+        // (creature id, hits) in first-hit order.
+        let mut hits: Vec<(u64, i32, [i32; 3])> = Vec::new();
+        let mut missed_creature = false;
+        for round in 0..fired {
+            let recoil = (self.aim.recoil
+                + crate::aim::BURST_RECOIL_PER_ROUND * round as i32)
+                .min(crate::aim::MAX_RECOIL);
+            let u = (self.rng.next_u64() % 1_000_000) as f32 / 1_000_000.0;
+            let missed = crate::aim::missed_by_tiles(recoil, range, u);
+            let impact = if missed < 1.0 {
+                target
+            } else {
+                // Perpendicular offset, seeded side.
+                let side = if self.rng.below(2) == 0 { 1.0 } else { -1.0 };
+                let offset = missed.round().max(1.0) * side;
+                let (px, py) = if range > 0.0 {
+                    (-(dy as f32) / range, dx as f32 / range)
+                } else {
+                    (0.0, 0.0)
+                };
+                [
+                    target[0] + (px * offset).round() as i32,
+                    target[1] + (py * offset).round() as i32,
+                    target[2],
+                ]
+            };
+            impacts.push(impact);
+            match self.creature_id_at(impact) {
+                Some(id) => {
+                    if let Some(entry) = hits.iter_mut().find(|(h, _, _)| *h == id) {
+                        entry.1 += 1;
+                    } else {
+                        hits.push((id, 1, impact));
+                    }
+                }
+                None => {
+                    if target_creature.is_some() {
+                        missed_creature = true;
+                    }
+                }
+            }
+        }
+        // Effects: muzzle flash at the shooter (carrying
+        // the shot direction so the engine seats it
+        // forward), one tracer per round to its impact
+        // tile, hit flashes delayed by the flight time.
         let flight_ms = bullet_duration_ms(flight_len(pos, target));
         if projectile_visible(pos, target, self.player_pos(), &self.visible_tiles()) {
             self.push_effect(muzzle_flash(pos, target));
-            self.push_effect(projectile_event(
-                "bullet",
-                pos,
-                target,
-                flight_ms,
-            ));
+            for impact in &impacts {
+                self.push_effect(projectile_event("bullet", pos, *impact, flight_ms));
+            }
         }
-        // Action line before the result line (above).
+        // Action line before the result lines.
         let name = Self::item_display_name(reg, wid);
         if fired > 1 {
             self.log_entry(
@@ -6481,18 +6656,22 @@ impl World {
         } else {
             self.log_you_item("fire", &name, MsgCategory::PlayerAction, true);
         }
-        if let Some(zid) = self.creature_id_at(target) {
-            let target_name = self.entity_display_name(reg, zid);
+        for (id, count, ipos) in hits {
+            let target_name = self.entity_display_name(reg, id);
             let mut killed = false;
-            for _ in 0..fired {
-                killed |= self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
+            for _ in 0..count {
+                killed |= self.damage_entity(reg, id, PLAYER_MELEE_DAMAGE);
             }
             self.log_player_hit(
                 &target_name,
-                PLAYER_MELEE_DAMAGE * fired as i32,
+                PLAYER_MELEE_DAMAGE * count,
                 killed,
             );
-            self.push_effect(hit_flash(target, flight_ms));
+            self.push_effect(hit_flash(ipos, flight_ms));
+        }
+        if missed_creature {
+            // CDDA creature.cpp: "You miss!"
+            self.log("You miss!");
         }
         true
     }

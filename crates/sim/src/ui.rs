@@ -2999,6 +2999,18 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("PICKUP", ",", "Mark all", true),
     ("TARGET", "o", "Switch ammo", true),
     ("TARGET", "s / F", "Switch fire mode", true),
+    ("TARGET", "f / Enter", "Fire weapon", true),
+    ("TARGET", ". / 5", "Aim", true),
+    ("TARGET", ",", "Stop aiming", true),
+    ("TARGET", "a", "Aimed shot", true),
+    ("TARGET", "c", "Careful shot", true),
+    ("TARGET", "p", "Precise shot", true),
+    ("TARGET", "Tab / PgDn", "Next target", true),
+    ("TARGET", "BackTab / PgUp", "Previous target", true),
+    ("TARGET", "*", "Toggle snap-to-target", true),
+    ("TARGET", "v", "Toggle shift view / move cursor", true),
+    ("TARGET", "t", "Toggle turret lines", false),
+    ("TARGET", "-", "Toggle unload RAS weapon", false),
     ("MESSAGE_LOG", "/ or f", "Filter messages", true),
     ("OPTIONS", "Esc / q", "Quit options", true),
     ("INVENTORY", "o", "Examine contents", true),
@@ -3800,9 +3812,9 @@ pub fn character_encumbrance(view: &UiView) -> [PartEncumbrance; 6] {
 /// sim knows about the current throw/shot — weapon or
 /// thrown item, compatible carried ammo stacks with the
 /// selected one marked, firing mode, cursor distance and
-/// whether it is inside the shared range cap. No hit
-/// percentage: the sim has no dispersion model, so none
-/// is invented.
+/// whether it is inside the shared range cap. Slice 9
+/// adds the aim session facts (Classic panel only; the
+/// Modern targeting document/grid does not read them).
 #[derive(Debug, Clone, Default)]
 pub struct UiTargetView {
     pub throw_item: Option<String>,
@@ -3817,6 +3829,31 @@ pub struct UiTargetView {
     pub distance_tenths: i32,
     pub max_range: i32,
     pub in_range: bool,
+    /// Visible creatures in range (CDDA panel_cursor_info
+    /// "Targets: N").
+    pub targets: usize,
+    pub snap_to_target: bool,
+    pub shifting_view: bool,
+    /// Aim facts (Fire targeting only; None for throw,
+    /// which has no aim actions upstream).
+    pub aim: Option<UiAimView>,
+}
+
+/// Aim session facts for the Classic targeting panel
+/// (slice 9; model in aim.rs): CDDA's Recoil band and
+/// Steadiness percentage, the declared dispersion and
+/// exact hit chance, and turns-to-fire per aim type
+/// (CDDA print_ranged_chance's Regular/Careful/Precise
+/// rows, in sim turns).
+#[derive(Debug, Clone, Default)]
+pub struct UiAimView {
+    pub recoil_word: String,
+    pub steadiness_pct: i32,
+    pub dispersion: i32,
+    pub hit_pct: i32,
+    pub confidence: String,
+    /// (label, key, turns to fire incl. the fire turn).
+    pub aim_rows: Vec<(String, char, u32)>,
 }
 
 /// One mission row for the Missions screen (slice 5;
@@ -12865,12 +12902,16 @@ impl Ui {
         true
     }
 
-    /// Targeting keys (Lane M2): CDDA's targeting context
-    /// reduced to the sim's model — the movement keys (vi +
-    /// arrows) move the shared look cursor one tile (no
-    /// fast-scroll toggle, no extended description), Esc/`q`
-    /// cancels back to gameplay, and Enter confirms the
-    /// throw/shot (world-intercepted, a no-op here).
+    /// Targeting cursor keys (Lane M2 + slice 9): CDDA
+    /// TARGET directions are vi + arrows + numpad +
+    /// main-row digits (keybindings LEFT/RIGHT/...;
+    /// `5` is AIM, `0` CENTER — world-intercepted), and
+    /// QUIT is Esc/`q`/`Q`/Space. `a` is AIMED_SHOT and
+    /// `w` is unbound here (the WASD aliases are gone
+    /// from Targeting; Look keeps its own set). Every
+    /// executing TARGET key (aim family, cycle, toggles,
+    /// `o`/`s`/`F`, FIRE `f`/Enter) is world-intercepted
+    /// in rules.rs before this handler.
     fn apply_target_key(&mut self, key_code: i32, look_bounds: ([i32; 3], [i32; 3])) -> bool {
         match key_code {
             k if k == KEY_ESCAPE => {
@@ -12892,22 +12933,21 @@ impl Ui {
             return false;
         };
         match ch {
-            'q' => {
+            'q' | 'Q' | ' ' => {
                 self.state = UiState::Gameplay;
                 true
             }
-            // Same movement set as Look, minus `s`: in
-            // Targeting `s` is switch-mode (world-intercepted
-            // before this handler), so south stays `j`.
-            // `d` east removed 2026-12-09 (not CDDA movement).
-            'h' | 'a' => self.move_look(-1, 0, look_bounds),
-            'l' => self.move_look(1, 0, look_bounds),
-            'k' | 'w' => self.move_look(0, -1, look_bounds),
-            'j' => self.move_look(0, 1, look_bounds),
-            'y' => self.move_look(-1, -1, look_bounds),
-            'u' => self.move_look(1, -1, look_bounds),
-            'b' => self.move_look(-1, 1, look_bounds),
-            'n' => self.move_look(1, 1, look_bounds),
+            // CDDA TARGET directions: vi keys and the
+            // numpad-layout digits (`5` AIM and `0`
+            // CENTER are world-intercepted).
+            'h' | '4' => self.move_look(-1, 0, look_bounds),
+            'l' | '6' => self.move_look(1, 0, look_bounds),
+            'k' | '8' => self.move_look(0, -1, look_bounds),
+            'j' | '2' => self.move_look(0, 1, look_bounds),
+            'y' | '7' => self.move_look(-1, -1, look_bounds),
+            'u' | '9' => self.move_look(1, -1, look_bounds),
+            'b' | '1' => self.move_look(-1, 1, look_bounds),
+            'n' | '3' => self.move_look(1, 1, look_bounds),
             _ => false,
         }
     }
@@ -23943,6 +23983,72 @@ impl Ui {
                 row += 1;
             }
         }
+        // Slice 9 Classic targeting panel: CDDA
+        // target_ui panel order — cursor range/targets,
+        // firing mode + ammo, Recoil band, then the aim
+        // rows (Steadiness, declared dispersion and hit
+        // chance, Regular/Careful/Precise turns-to-fire).
+        // Classic only: the Modern targeting grid above
+        // is unchanged (interim rule).
+        if !modern && state == UiState::Targeting {
+            if let Some(t) = &view.target {
+                let mut info: Vec<(String, [u8; 4])> = Vec::new();
+                info.push((
+                    format!(
+                        "Range: {}/{}  Targets: {}",
+                        (t.distance_tenths + 5) / 10,
+                        t.max_range,
+                        t.targets
+                    ),
+                    if t.in_range { COL_LIGHT_GRAY } else { COL_LIGHT_RED },
+                ));
+                if let Some(item) = &t.throw_item {
+                    info.push((format!("Throwing: {item}"), COL_LIGHT_GRAY));
+                } else {
+                    info.push((format!("Firing mode: {}", t.mode), COL_LIGHT_GRAY));
+                    for (name, n, sel) in &t.ammo {
+                        if *sel {
+                            info.push((format!("Ammo: {name} ({n})"), COL_LIGHT_GRAY));
+                        }
+                    }
+                    if let Some(a) = &t.aim {
+                        info.push((format!("Recoil: {}", a.recoil_word), COL_LIGHT_GRAY));
+                        info.push((
+                            format!("Steadiness: {}%", a.steadiness_pct),
+                            COL_LIGHT_GRAY,
+                        ));
+                        info.push((
+                            format!("Dispersion: {}", a.dispersion),
+                            COL_LIGHT_GRAY,
+                        ));
+                        info.push((
+                            format!("Hit chance: {}% ({})", a.hit_pct, a.confidence),
+                            COL_LIGHT_GRAY,
+                        ));
+                        for (label, key, turns) in &a.aim_rows {
+                            info.push((
+                                format!("[{key}] {label} Aim | Turns to fire: {turns}"),
+                                COL_LIGHT_GRAY,
+                            ));
+                        }
+                    }
+                }
+                info.push((
+                    format!(
+                        "Snap-to-target: {}  Shift view: {}",
+                        if t.snap_to_target { "on" } else { "off" },
+                        if t.shifting_view { "on" } else { "off" }
+                    ),
+                    COL_DIM,
+                ));
+                for (line, fg) in info {
+                    if row > last_content_row { break; }
+                    g.text(sb + 2, row, &line, fg, COL_BG);
+                    row += 1;
+                }
+                row += 1;
+            }
+        }
         'lines: for line in &view.look_lines {
             let fg = match line.kind {
                 LookLineKind::Area => COL_YELLOW,
@@ -24024,16 +24130,33 @@ impl Ui {
             }
         } else if layout.rows >= 4 {
             if state == UiState::Targeting {
-                // Lane M2: the targeting hints are its
-                // confirm/cancel keys.
-                g.text(
-                    sb + 2,
-                    layout.rows - 3,
-                    "Enter - Confirm target",
-                    COL_LIGHT_GREEN,
-                    COL_BG,
-                );
-                g.text(sb + 2, layout.rows - 2, "Esc - Cancel", COL_GREEN, COL_BG);
+                // Slice 9: CDDA draw_controls_list wording
+                // for the TARGET context.
+                if target_throw.is_none() {
+                    g.text(
+                        sb + 2,
+                        layout.rows - 3,
+                        "[Tab] Cycle targets; [f] to fire.",
+                        COL_LIGHT_GREEN,
+                        COL_BG,
+                    );
+                    g.text(
+                        sb + 2,
+                        layout.rows - 2,
+                        "[.] steady aim. [,] stop aiming.",
+                        COL_GREEN,
+                        COL_BG,
+                    );
+                } else {
+                    g.text(
+                        sb + 2,
+                        layout.rows - 3,
+                        "[Tab] Cycle targets; [f] to throw.",
+                        COL_LIGHT_GREEN,
+                        COL_BG,
+                    );
+                    g.text(sb + 2, layout.rows - 2, "Esc - Cancel", COL_GREEN, COL_BG);
+                }
             } else {
                 g.text(
                     sb + 2,

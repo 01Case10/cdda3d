@@ -1498,8 +1498,11 @@ fn t_wai_sleep_picker() {
 /// TAR-01..05 + TAR-07: targeting confirms/refusals and
 /// switch ammo/firing mode (slice 6 bounded sim support:
 /// selected-ammo state + Single/Burst mode; gun defs
-/// carry no mode data — named gap). TAR-06 aim remains
-/// SIM-CLASSIC-MISSING. Un-ignored, dual-drive.
+/// carry no mode data — named gap). TAR-06 aim landed
+/// in Classic-menus slice 9 (aim.rs bounded dispersion;
+/// aim display Classic-panel only, Modern document
+/// unchanged — gated in classic_menus_gate). Un-ignored,
+/// dual-drive.
 #[test]
 fn t_tar_fire_targeting_modern() {
     let mut results = Vec::new();
@@ -1517,6 +1520,9 @@ fn t_tar_fire_targeting_modern() {
             assert!(contains(&rows, "Weapon: Glock"), "Modern weapon line: {rows:?}");
             assert!(contains(&rows, "Mode: Single"), "Modern mode line: {rows:?}");
             assert!(contains(&rows, "[Switch ammo]"), "Modern ammo button: {rows:?}");
+            assert!(!contains(&rows, "Steadiness"), "Modern: no aim display (slice 9 interim)");
+        } else {
+            assert!(contains(&rows, "Steadiness:"), "Classic aim panel: {rows:?}");
         }
         let turn = world.game_turn;
         // Movement keys move the targeting cursor too

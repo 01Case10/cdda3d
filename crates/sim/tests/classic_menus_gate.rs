@@ -3251,3 +3251,391 @@ fn interim_modern_slice8_managers_use_classic_grid() {
         assert_eq!(state(&world), "Gameplay", "{want} Esc closes");
     }
 }
+
+// ---- Classic-menus slice 9: aim modes in targeting ----
+//
+// CDDA 0.I-1 TARGET context (data/raw/keybindings.json;
+// src/ranged.cpp target_ui): AIM `.`/`5`, STOPAIM `,`,
+// AIMED_SHOT `a`, CAREFUL_SHOT `c`, PRECISE_SHOT `p`,
+// NEXT/PREV_TARGET Tab/BackTab/PgUp/PgDn, SWITCH_AMMO
+// `o`, SWITCH_MODE `s`/`F`, TOGGLE_SNAP_TO_TARGET `*`,
+// TOGGLE_MOVE_CURSOR_VIEW `v`. TOGGLE_TURRET_LINES `t`
+// registers only in Turrets mode and
+// TOGGLE_UNLOAD_RAS_WEAPON `-` only for RELOAD_AND_SHOOT
+// weapons (ranged.cpp init_window_and_input); the sim
+// has neither a turret-targeting mode nor RAS flag data,
+// so both are named gaps and the keys stay unbound in
+// Fire/Throw targeting, as upstream.
+//
+// Bounded dispersion model (sim::aim): recoil starts at
+// CDDA MAX_RECOIL 3000 and each aim turn quarters the
+// excess over the sight floor (itype default
+// sight_dispersion 30 + PER parallax; PER 8 -> 44), so
+// Regular/Careful/Precise thresholds (CDDA
+// get_aim_types: floor + 10% / 2.5% / 0% of the gap)
+// take 2 / 3 / 6 aim turns from unaimed. A round rolls
+// uniform(0, recoil) arcmin (dispersion.cpp linear
+// source); missed_by_tiles = range * tan(roll) and the
+// target creature is hit iff missed_by < 1 tile
+// (ballistics.cpp). Interim Modern rule: aim state and
+// keys are shared, the aim display is Classic-panel
+// only; the Modern targeting document/grid is unchanged.
+
+const KEY_PAGE_UP: i32 = 0x1016;
+const KEY_PAGE_DOWN: i32 = 0x1017;
+
+fn build_yard(style: MenuStyle) -> (World, DefRegistry) {
+    let reg = DefRegistry::load(&defs_path()).expect("registry loads");
+    let scene = Scene::load_file(&scene_path("m2_yard")).expect("m2_yard loads");
+    let mut world = World::from_scene(&reg, &scene).expect("world builds");
+    world.snapshot(&reg);
+    world.ui.set_menu_style(style);
+    (world, reg)
+}
+
+fn wield_glock(world: &mut World, reg: &DefRegistry) {
+    drive(world, reg, "w/glock");
+    world.apply_input(reg, &code(KEY_ENTER));
+    assert!(world.wielded_item().is_some(), "glock wielded");
+}
+
+fn zombie(world: &World, reg: &DefRegistry) -> (u64, [i32; 3], i32) {
+    let zid = reg.id_of(sim::defs::Kind::Monster, "mon_zombie");
+    let e = world
+        .entities
+        .iter()
+        .find(|e| e.type_def == zid)
+        .expect("yard zombie");
+    let pos = world.entity_pos(e.id).expect("zombie pos");
+    let hp = world.hp.get(&e.id).copied().expect("zombie hp");
+    (e.id, pos, hp)
+}
+
+fn cursor_to(world: &mut World, reg: &DefRegistry, target: [i32; 3]) {
+    let from = world.ui.look_cursor();
+    for _ in 0..(target[0] - from[0]).max(0) {
+        drive(world, reg, "l");
+    }
+    for _ in 0..(from[0] - target[0]).max(0) {
+        drive(world, reg, "h");
+    }
+    for _ in 0..(target[1] - from[1]).max(0) {
+        drive(world, reg, "j");
+    }
+    for _ in 0..(from[1] - target[1]).max(0) {
+        drive(world, reg, "k");
+    }
+    assert_eq!(world.ui.look_cursor(), target, "cursor on target");
+}
+
+fn open_fire_on_zombie(world: &mut World, reg: &DefRegistry) {
+    wield_glock(world, reg);
+    drive(world, reg, "f");
+    assert_eq!(state(world), "Targeting", "fire targeting opens");
+    let (_, zpos, _) = zombie(world, reg);
+    cursor_to(world, reg, zpos);
+}
+
+/// AIM `.` steadies one turn at a time (world flushes,
+/// the tracked creature is reacquired as it moves),
+/// STOPAIM `,` resets with no turn, and the Classic
+/// panel shows CDDA's Recoil/Steadiness wording plus
+/// the declared dispersion/hit-chance numbers.
+#[test]
+fn aim_steady_turn_cost_panel_and_stopaim() {
+    let (mut world, reg) = build_yard(MenuStyle::Classic);
+    open_fire_on_zombie(&mut world, &reg);
+    assert!(contains(&world, "Recoil: High"), "{:?}", rows(&world));
+    assert!(contains(&world, "Steadiness: 0%"), "{:?}", rows(&world));
+    assert!(contains(&world, "Dispersion: 3000"), "{:?}", rows(&world));
+    assert!(contains(&world, "Hit chance:"), "{:?}", rows(&world));
+    assert!(contains(&world, "[a] Regular Aim"), "{:?}", rows(&world));
+    assert!(contains(&world, "[c] Careful Aim"), "{:?}", rows(&world));
+    assert!(contains(&world, "[p] Precise Aim"), "{:?}", rows(&world));
+    let turn = world.game_turn;
+    drive(&mut world, &reg, ".");
+    assert_eq!(world.game_turn, turn + 1, "aim costs a turn");
+    assert_eq!(state(&world), "Targeting", "aiming stays in targeting");
+    assert!(contains(&world, "Dispersion: 783"), "{:?}", rows(&world));
+    assert!(contains(&world, "Steadiness: 75%"), "{:?}", rows(&world));
+    let (_, zpos, _) = zombie(&world, &reg);
+    assert_eq!(
+        world.ui.look_cursor(),
+        zpos,
+        "cursor reacquires the tracked creature after the aim turn"
+    );
+    // `5` is AIM too (keybindings TARGET AIM).
+    drive(&mut world, &reg, "5");
+    assert_eq!(world.game_turn, turn + 2, "5 aims a second turn");
+    assert!(contains(&world, "Dispersion: 228"), "{:?}", rows(&world));
+    // STOPAIM resets, no turn.
+    drive(&mut world, &reg, ",");
+    assert_eq!(world.game_turn, turn + 2, "stop-aim costs no turn");
+    assert_eq!(state(&world), "Targeting");
+    assert!(contains(&world, "Dispersion: 3000"), "{:?}", rows(&world));
+    assert!(contains(&world, "Steadiness: 0%"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+    // Reopening targeting starts unaimed (session state).
+    drive(&mut world, &reg, "f");
+    assert!(contains(&world, "Dispersion: 3000"), "{:?}", rows(&world));
+}
+
+/// AIMED/CAREFUL/PRECISE_SHOT aim to their CDDA
+/// thresholds (2/3/6 aim turns from unaimed in the
+/// bounded model) and then fire through the shared
+/// fire path: total turns = aim turns + 1, one round,
+/// and at the resulting range/dispersion the hit is
+/// guaranteed by the formula (missed_by max < 1).
+#[test]
+fn aim_shot_thresholds_aim_then_fire() {
+    for (shot, want_turns) in [('a', 3), ('c', 4), ('p', 7)] {
+        let (mut world, reg) = build_yard(MenuStyle::Classic);
+        open_fire_on_zombie(&mut world, &reg);
+        let (_, _, hp0) = zombie(&world, &reg);
+        let turn = world.game_turn;
+        drive(&mut world, &reg, &shot.to_string());
+        assert_eq!(
+            world.game_turn,
+            turn + want_turns,
+            "{shot}: aim turns + fire turn"
+        );
+        assert_eq!(state(&world), "Gameplay", "{shot} resolves the shot");
+        assert_eq!(carried_count(&world, &reg, "9mm"), 11, "{shot} one round");
+        let (_, _, hp1) = zombie(&world, &reg);
+        assert_eq!(hp1, hp0 - 8, "{shot} aimed shot hits for 8");
+    }
+    // Already past the Regular threshold: `a` fires
+    // immediately (no extra aim turn).
+    let (mut world, reg) = build_yard(MenuStyle::Classic);
+    open_fire_on_zombie(&mut world, &reg);
+    drive(&mut world, &reg, "..");
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "a");
+    assert_eq!(world.game_turn, turn + 1, "threshold met: fire only");
+    assert_eq!(state(&world), "Gameplay");
+}
+
+/// Burst rounds each roll dispersion; recoil degrades
+/// per round but a Regular-aimed burst at this range
+/// still lands all three.
+#[test]
+fn aim_burst_rounds_roll_and_hit() {
+    let (mut world, reg) = build_yard(MenuStyle::Classic);
+    open_fire_on_zombie(&mut world, &reg);
+    drive(&mut world, &reg, "s");
+    let (_, _, hp0) = zombie(&world, &reg);
+    drive(&mut world, &reg, "a");
+    assert_eq!(carried_count(&world, &reg, "9mm"), 9, "burst spends 3");
+    let (_, _, hp1) = zombie(&world, &reg);
+    assert_eq!(hp1, hp0 - 24, "three aimed burst rounds hit");
+}
+
+/// Throw targeting has no aim actions upstream (AIM is
+/// registered only in Fire mode): the aim family
+/// refuses by name, no turn, and the throw still
+/// resolves deterministically as before.
+#[test]
+fn aim_refused_in_throw_targeting() {
+    let (mut world, reg) = build_yard(MenuStyle::Classic);
+    drive(&mut world, &reg, "t/rock");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Targeting", "throw targeting opens");
+    let turn = world.game_turn;
+    for k in [".", ",", "a", "c", "p"] {
+        drive(&mut world, &reg, k);
+        assert_eq!(world.game_turn, turn, "{k} in throw targeting: no turn");
+        assert_eq!(state(&world), "Targeting", "{k} does not resolve");
+    }
+    assert!(
+        world
+            .messages
+            .last()
+            .is_some_and(|m| m.text.contains("aim")),
+        "refusal names aiming: {:?}",
+        world.messages.last().map(|m| &m.text)
+    );
+    assert!(!contains(&world, "Steadiness"), "no aim panel for throw");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.game_turn, turn + 1, "throw resolves in one turn");
+    assert_eq!(carried_count(&world, &reg, "rock"), 1, "rock thrown");
+}
+
+/// NEXT/PREV_TARGET cycle visible creatures by
+/// distance; snap-to-target and shift-view are real
+/// toggles (shift-view direction keys move the stored
+/// view offset, not the cursor); turret-lines and
+/// unload-RAS keys are unbound gaps in Fire targeting.
+#[test]
+fn target_cycle_and_toggles() {
+    let (mut world, reg) = build_yard(MenuStyle::Classic);
+    wield_glock(&mut world, &reg);
+    drive(&mut world, &reg, "f");
+    let turn = world.game_turn;
+    let (_, zpos, _) = zombie(&world, &reg);
+    world.apply_input(&reg, &code(KEY_TAB));
+    assert_eq!(world.ui.look_cursor(), zpos, "Tab: next target is the zombie");
+    world.apply_input(&reg, &code(KEY_PAGE_DOWN));
+    assert_eq!(world.ui.look_cursor(), zpos, "PgDn cycles the one target");
+    world.apply_input(&reg, &code(KEY_PAGE_UP));
+    assert_eq!(world.ui.look_cursor(), zpos, "PgUp: previous target");
+    let mut backtab = code(KEY_TAB);
+    backtab.modifiers = 1; // shift
+    world.apply_input(&reg, &backtab);
+    assert_eq!(world.ui.look_cursor(), zpos, "BackTab: previous target");
+    assert_eq!(world.game_turn, turn, "cycling costs no turn");
+    // `w` is not a TARGET direction (vi/arrows/numpad
+    // only); `a` is AIMED_SHOT, not west.
+    drive(&mut world, &reg, "w");
+    assert_eq!(world.ui.look_cursor(), zpos, "w does not move the cursor");
+    // Snap-to-target toggle shows in the Classic panel.
+    assert!(contains(&world, "Snap-to-target: off"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "*");
+    assert!(contains(&world, "Snap-to-target: on"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "*");
+    assert!(contains(&world, "Snap-to-target: off"), "{:?}", rows(&world));
+    // Shift-view: direction keys move the view offset.
+    drive(&mut world, &reg, "v");
+    assert!(contains(&world, "Shift view: on"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "l");
+    assert_eq!(world.ui.look_cursor(), zpos, "shift-view keeps the cursor");
+    drive(&mut world, &reg, "v");
+    assert!(contains(&world, "Shift view: off"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "l");
+    assert_eq!(world.ui.look_cursor()[0], zpos[0] + 1, "cursor moves again");
+    // Named gaps: `t` (turret lines, Turrets mode only)
+    // and `-` (unload RAS, RELOAD_AND_SHOOT only).
+    for k in ["t", "-"] {
+        drive(&mut world, &reg, k);
+        assert_eq!(state(&world), "Targeting", "{k} is unbound in Fire");
+        assert_eq!(world.game_turn, turn, "{k} costs no turn");
+    }
+}
+
+/// Aim refuses out of range (CDDA Status::OutOfRange
+/// forbids aiming/firing) with no turn spent.
+#[test]
+fn aim_out_of_range_refused() {
+    let (mut world, reg) = build_yard(MenuStyle::Classic);
+    wield_glock(&mut world, &reg);
+    drive(&mut world, &reg, "f");
+    let ppos = world.player_pos().expect("player");
+    cursor_to(&mut world, &reg, [ppos[0] + 13, ppos[1], ppos[2]]);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, ".");
+    assert_eq!(world.game_turn, turn, "out-of-range aim spends no turn");
+    assert_eq!(state(&world), "Targeting");
+    assert!(
+        world
+            .messages
+            .last()
+            .is_some_and(|m| m.text.contains("too far")),
+        "refusal names range: {:?}",
+        world.messages.last().map(|m| &m.text)
+    );
+    drive(&mut world, &reg, "a");
+    assert_eq!(world.game_turn, turn, "out-of-range aimed shot refused");
+    assert_eq!(carried_count(&world, &reg, "9mm"), 12, "no round spent");
+}
+
+/// Interim Modern: aim keys/state are shared and work,
+/// but no aim display is added to the Modern targeting
+/// grid (the Classic panel owns it this slice).
+#[test]
+fn aim_modern_shared_state_no_display() {
+    let (mut world, reg) = build_yard(MenuStyle::Modern);
+    open_fire_on_zombie(&mut world, &reg);
+    assert!(contains(&world, "Weapon: Glock"), "{:?}", rows(&world));
+    assert!(!contains(&world, "Steadiness"), "Modern: no aim display");
+    assert!(!contains(&world, "Dispersion"), "Modern: no aim display");
+    let turn = world.game_turn;
+    drive(&mut world, &reg, ".");
+    assert_eq!(world.game_turn, turn + 1, "Modern aim costs a turn");
+    assert_eq!(state(&world), "Targeting");
+    assert!(!contains(&world, "Steadiness"), "Modern: still no aim display");
+    let (_, _, hp0) = zombie(&world, &reg);
+    drive(&mut world, &reg, "a");
+    assert_eq!(state(&world), "Gameplay", "Modern aimed shot resolves");
+    assert_eq!(carried_count(&world, &reg, "9mm"), 11, "one round");
+    let (_, _, hp1) = zombie(&world, &reg);
+    assert_eq!(hp1, hp0 - 8, "Modern aimed shot hits");
+}
+
+/// Help lists the TARGET aim family as implemented and
+/// the two mode-gated toggles as not yet in sim.
+#[test]
+fn help_lists_target_aim_keys() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut world, &reg, "?/shot");
+    assert!(contains(&world, "Aimed shot"), "{:?}", rows(&world));
+    assert!(contains(&world, "Careful shot"), "{:?}", rows(&world));
+    assert!(contains(&world, "Precise shot"), "{:?}", rows(&world));
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut world, &reg, "?/aim");
+    assert!(contains(&world, "Stop aiming"), "{:?}", rows(&world));
+}
+
+/// The declared dispersion formula, unit-level: sight
+/// floor, CDDA aim thresholds, the geometric aim step,
+/// exact hit probability, and the same seeded draw
+/// missing unaimed where it hits aimed.
+#[test]
+fn aim_dispersion_formula() {
+    use sim::aim::*;
+    assert_eq!(sight_floor(8), 44, "30 sight + 14 PER parallax");
+    assert_eq!(sight_floor(20), 30, "no parallax at PER 20");
+    assert_eq!(aim_thresholds(44), (339, 117, 44), "CDDA 10% / 2.5% / 0%");
+    let mut recoil = MAX_RECOIL;
+    let mut seq = Vec::new();
+    for _ in 0..6 {
+        recoil = recoil_after_aim(recoil, 44);
+        seq.push(recoil);
+    }
+    assert_eq!(seq, vec![783, 228, 90, 55, 46, 44], "aim step sequence");
+    assert_eq!(aim_turns_to(3000, 44, 339), 2, "Regular in 2 aim turns");
+    assert_eq!(aim_turns_to(3000, 44, 117), 3, "Careful in 3");
+    assert_eq!(aim_turns_to(3000, 44, 44), 6, "Precise in 6");
+    assert_eq!(steadiness_pct(3000, 44), 0);
+    assert_eq!(steadiness_pct(44, 44), 100);
+    assert_eq!(hit_chance_pct(3000, 3.0), 37, "unaimed at 3 tiles");
+    assert_eq!(hit_chance_pct(3000, 12.0), 10, "unaimed at max range");
+    assert_eq!(hit_chance_pct(228, 12.0), 100, "Regular aim always hits in range");
+    assert_eq!(hit_chance_pct(44, 12.0), 100, "Precise always hits");
+    // Same draw u=0.9 at range 4: unaimed roll is
+    // 2700 arcmin = 45 degrees, missed_by = 4 tiles;
+    // Regular-aimed it lands inside the target tile.
+    assert!(missed_by_tiles(3000, 4.0, 0.9) > 3.9, "unaimed draw misses wide");
+    assert!(missed_by_tiles(228, 4.0, 0.9) < 1.0, "aimed draw hits");
+    assert_eq!(confidence_label(3000, 4.0), "Miss");
+    assert_eq!(confidence_label(44, 4.0), "Great");
+    assert_eq!(recoil_word(3000, 44), "High");
+    assert_eq!(recoil_word(44, 44), "None");
+}
+
+/// Seeded in-world unaimed shot at long range: the
+/// round is spent, the zombie is unhit, and CDDA's
+/// "You miss!" logs — the deterministic counterpart of
+/// the aimed hits above.
+#[test]
+fn aim_unaimed_shot_misses_seeded() {
+    // parity_lab: zombie ~11 tiles away, unaimed hit
+    // chance ~10% — the seeded draw misses.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut world, &reg, "w");
+    drive(&mut world, &reg, "j");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(world.wielded_item().is_some(), "glock wielded");
+    drive(&mut world, &reg, "f");
+    assert_eq!(state(&world), "Targeting");
+    let (_, zpos, hp0) = zombie(&world, &reg);
+    cursor_to(&mut world, &reg, zpos);
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(carried_count(&world, &reg, "9mm"), 11, "round spent");
+    let (_, _, hp1) = zombie(&world, &reg);
+    assert_eq!(hp1, hp0, "unaimed seeded shot misses the zombie");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("You miss!")),
+        "miss logs: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+}
