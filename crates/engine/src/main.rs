@@ -484,14 +484,19 @@ fn headless_main(args: &[String]) -> ExitCode {
             && m != "pickup"
             && m != "transfer"
             && m != "transfer-amount"
+            && m != "selector"
+            && m != "item-action"
             && m != "palette"
             && m != "look"
+            && m != "extended-desc"
             && m != "targeting"
+            && m != "wait"
+            && m != "log"
             && m != "main-menu"
             && m != "context"
         {
             eprintln!(
-                "headless-capture: --blitz-menu must be options, options-video, options-video-confirm, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, hud, hud-moved, pickup, transfer, transfer-amount, palette, look, targeting, main-menu or context (got '{m}')"
+                "headless-capture: --blitz-menu must be options, options-video, options-video-confirm, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, hud, hud-moved, pickup, transfer, transfer-amount, selector, item-action, palette, look, extended-desc, targeting, wait, log, main-menu or context (got '{m}')"
             );
             return ExitCode::from(2);
         }
@@ -2107,10 +2112,18 @@ impl App {
         // forwards ALL inputs it resolves to (action_keys,
         // the Options grid click, or menu-action:<id>). A
         // click hitting no element is the menu's (modal):
-        // never a camera drag. If the Blitz build failed,
-        // fall through to the grid path (the fallback menu
-        // is what's on screen).
+        // never a camera drag. Two slice-8b exceptions,
+        // matching the in-process forwards: the context
+        // dropdown closes on a click elsewhere (Esc's
+        // path), and look/targeting clicks off the panel
+        // (and off the HUD windows) fall through to the
+        // terrain pick below, moving the cursor to the
+        // clicked tile as Classic does. If the Blitz build
+        // failed, fall through to the grid path (the
+        // fallback menu is what's on screen).
         self.sync_blitz_menu();
+        self.sync_blitz_hud();
+        let on_hud_window = self.cursor_on_hud_window();
         if let Some(blitz) = &mut self.live_blitz {
             if let Some(inputs) = engine::blitz_menu::menu_click_inputs(
                 &mut blitz.doc,
@@ -2122,8 +2135,30 @@ impl App {
                 for input in inputs {
                     let _ = tx.send(engine::client::LiveInput::Input(input));
                 }
+                return;
             }
-            return;
+            match blitz.view.menu_id.as_deref() {
+                Some("context") => {
+                    let mut input = proto::InputT::default();
+                    input.kind = proto::InputKind::Key;
+                    input.key_code = 0x1001; // KEY_ESCAPE
+                    input.pressed = true;
+                    let _ = tx.send(engine::client::LiveInput::Input(input));
+                    return;
+                }
+                Some("look") | Some("targeting") => {
+                    let on_panel = engine::blitz_menu::point_on_menu_panel(
+                        &mut blitz.doc,
+                        self.cursor.0 as f32,
+                        self.cursor.1 as f32,
+                    );
+                    if on_panel || on_hud_window {
+                        return;
+                    }
+                    // Bare world: fall through to the pick.
+                }
+                _ => return,
+            }
         }
         // HUD windows (mockup 03 movable/resizable): in
         // gameplay (MapInput, no modal menu above), a

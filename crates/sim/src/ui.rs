@@ -3101,6 +3101,37 @@ fn menu_group(title: &str, lines: Vec<MenuLineT>) -> MenuGroupT {
     group
 }
 
+/// One payload button row (slice 8b): id, label, and the
+/// key inputs a click sends (empty = mouse-only
+/// `menu-action:<id>` dispatch).
+fn menu_button(id: &str, label: &str, action_keys: &[i32]) -> MenuRowT {
+    let mut row = MenuRowT::default();
+    row.id = Some(id.to_string());
+    row.label = Some(label.to_string());
+    row.kind = MenuRowKind::Button;
+    if !action_keys.is_empty() {
+        row.action_keys = Some(action_keys.to_vec());
+    }
+    row
+}
+
+/// Strip `<...>` markup tags (the main menu's MOTD /
+/// credits text carries CDDA colour tags; the Modern
+/// document shows the plain text).
+fn strip_markup_tags(text: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for c in text.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
 pub struct Ui {
     state: UiState,
     /// Menu presentation style (menu redesign, slice 1):
@@ -5354,6 +5385,928 @@ impl Ui {
                 Vec::new()
             },
         );
+        out
+    }
+
+    // -----------------------------------------------------------------
+    // Slice 8b (live-loop publish for the remaining Modern
+    // menus): payload builders mirroring the engine's
+    // in-process documents (`transfer_html` / `selector_html`
+    // / `item_action_html` / `palette_html` / `look_html` /
+    // `extended_desc_html` / `wait_html` / `log_html` /
+    // `main_menu_html` / `context_html` in
+    // crates/engine/src/blitz_menu.rs), which now delegate
+    // through these builders, so payload and in-process
+    // documents are byte-identical. The 8a conventions hold
+    // (raw text, U+00A0 for `&nbsp;`, '\n' for `<br>`,
+    // formatted columns/strings sim-side); 8b additions:
+    // - `detail.buttons` carries every document button not
+    //   in rows/tabs (footer, prompt, controls-row and
+    //   panel buttons); the template renders each where it
+    //   belongs by id. A button with `action_keys` sends
+    //   those keys on click; without, the click is a
+    //   mouse-only `menu-action:<id>` (rules.rs dispatch).
+    // - A row's `checked_text` carries its tag/check/key
+    //   hint text verbatim (transfer [worn]/[wielded] tags,
+    //   selector [x] check, palette key hint); a text
+    //   row's `detail` carries its CSS class token
+    //   (look/description lines).
+    // - `panels` carries the transfer panels (+ the amount
+    //   prompt as a third group when open) and the
+    //   look/targeting info lines (label = class token,
+    //   value = the formatted line).
+    // No schema change: the 8a payload shape carries every
+    // 8b menu.
+    // -----------------------------------------------------------------
+
+    /// Base `MenuView` for an 8b builder: id, title, cell
+    /// metrics; the builder fills the rest.
+    fn menu_view_base(&self, menu_id: &str, title: &str) -> MenuViewT {
+        let mut out = MenuViewT::default();
+        out.menu_id = Some(menu_id.to_string());
+        out.title = Some(title.to_string());
+        out.cell_w = self.font.cell_w;
+        out.cell_h = self.font.cell_h;
+        out
+    }
+
+    /// The FO4 transfer screen as a `MenuView` (slice 8b),
+    /// mirroring `transfer_html`: both panels' flat rows
+    /// (left then right, ids carry the side), category
+    /// arrows in `tabs`, panel titles/categories/footers
+    /// in `panels`, the focused side in `flags`, the
+    /// selected stack's detail, footer + amount-option +
+    /// prompt buttons in `detail.buttons`, and the amount
+    /// popup as a third panel group when open.
+    pub fn transfer_menu_view(&self, view: &UiView) -> MenuViewT {
+        let focus = self.transfer_focus;
+        let mut rows: Vec<MenuRowT> = Vec::new();
+        let mut panels: Vec<MenuGroupT> = Vec::new();
+        for side in [TransferSide::Inventory, TransferSide::Ground] {
+            let (slug, title) = match side {
+                TransferSide::Inventory => ("left", "MY INVENTORY"),
+                TransferSide::Ground => ("right", "GROUND"),
+            };
+            let cat = INVENTORY_TABS[self.transfer_category(side)];
+            let src = self.transfer_source(view, side);
+            let cursor = self.transfer_cursor(side);
+            for (ordinal, &src_i) in self.transfer_rows(view, side).iter().enumerate() {
+                let Some(item) = src.get(src_i) else { continue };
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("tr-row-{slug}-{ordinal}"));
+                r.label = Some(item.name.clone());
+                r.kind = MenuRowKind::Row;
+                r.selected = ordinal == cursor;
+                r.count = item.count as i32;
+                r.ordinal = ordinal as i32;
+                r.checked_text = Some(
+                    match (item.worn, item.wielded) {
+                        (true, true) => "worn wielded",
+                        (true, false) => "worn",
+                        (false, true) => "wielded",
+                        (false, false) => "",
+                    }
+                    .to_string(),
+                );
+                r.columns = Some(vec![format!(
+                    "{:.2} kg",
+                    kg(item.weight_g * item.count as u64)
+                )]);
+                rows.push(r);
+            }
+            let foot = match side {
+                TransferSide::Inventory => format!(
+                    "Weight {:.1}/{:.1} lbs",
+                    lbs(view.carried_weight_g),
+                    lbs(view.weight_capacity_g)
+                ),
+                TransferSide::Ground => {
+                    format!("Sort: {}", self.transfer_sort().name())
+                }
+            };
+            panels.push(menu_group(
+                title,
+                vec![menu_line("category", cat), menu_line("foot", &foot)],
+            ));
+        }
+        if let Some(prompt) = self.transfer_prompt() {
+            panels.push(menu_group(
+                "prompt",
+                vec![
+                    menu_line("verb", prompt.verb()),
+                    menu_line("name", &prompt.name),
+                    menu_line("qty", &prompt.qty.to_string()),
+                    menu_line("count", &prompt.count.to_string()),
+                ],
+            ));
+        }
+        let selected = self.transfer_selected(view);
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let detail = match &selected {
+            Some((side, _src, item)) => {
+                let title = if item.count > 1 {
+                    format!("{} ({})", item.name, item.count)
+                } else {
+                    item.name.clone()
+                };
+                let description = if item.description.is_empty() {
+                    "(no description in defs)".to_string()
+                } else {
+                    item.description.clone()
+                };
+                let mut stats = vec![
+                    menu_line(
+                        "Weight",
+                        &format!("{:.2} kg", kg(item.weight_g)),
+                    ),
+                    menu_line(
+                        "Volume",
+                        &format!("{:.2} L", item.volume_ml as f64 / 1000.0),
+                    ),
+                ];
+                if let Some(price) = item.price_cents {
+                    stats.push(menu_line(
+                        "Value",
+                        &format!("${}.{:02}", price.abs() / 100, price.abs() % 100),
+                    ));
+                }
+                if item.count > 1 {
+                    let verb = match side {
+                        TransferSide::Ground => "Take",
+                        TransferSide::Inventory => "Drop",
+                    };
+                    let mut b = menu_button(
+                        "tr-amount-option",
+                        &format!("{verb} amount…"),
+                        &[],
+                    );
+                    b.selected = true;
+                    buttons.push(b);
+                }
+                let mut d = MenuDetailT::default();
+                d.title = Some(title);
+                d.description = Some(description);
+                d.stats = Some(stats);
+                d
+            }
+            None => {
+                let mut d = MenuDetailT::default();
+                d.title = Some("(nothing selected)".to_string());
+                d
+            }
+        };
+        buttons.push(menu_button("tr-transfer", "TRANSFER", &[KEY_ENTER]));
+        if let Some((side, _src, item)) = &selected {
+            if item.count > 1 {
+                let verb = match side {
+                    TransferSide::Ground => "TAKE",
+                    TransferSide::Inventory => "DROP",
+                };
+                buttons.push(menu_button(
+                    "tr-amount",
+                    &format!("{verb} AMOUNT…"),
+                    &[],
+                ));
+            }
+        }
+        buttons.push(menu_button("tr-take-all", "TAKE ALL", &[]));
+        buttons.push(menu_button("tr-sort", "SORT", &[]));
+        buttons.push(menu_button("tr-exit", "EXIT", &[KEY_ESCAPE]));
+        if let Some(prompt) = self.transfer_prompt() {
+            buttons.push(menu_button("tr-prompt-minus", "-", &['-' as i32]));
+            buttons.push(menu_button("tr-prompt-plus", "+", &['+' as i32]));
+            buttons.push(menu_button("tr-prompt-one", "1", &[]));
+            buttons.push(menu_button("tr-prompt-half", "Half", &[]));
+            buttons.push(menu_button("tr-prompt-all", "All", &[]));
+            buttons.push(menu_button(
+                "tr-prompt-confirm",
+                &format!("{} {}", prompt.verb(), prompt.qty),
+                &[KEY_ENTER],
+            ));
+            buttons.push(menu_button("tr-prompt-cancel", "Cancel", &[KEY_ESCAPE]));
+        }
+        let mut detail = detail;
+        detail.buttons = Some(buttons);
+        let title = match self.state {
+            UiState::Pickup => "Pick up",
+            UiState::Drop => "Drop",
+            UiState::DropAdjacent => "Drop adjacent",
+            _ => "Transfer",
+        };
+        let mut out = self.menu_view_base("transfer", title);
+        out.rows = Some(rows);
+        out.cursor = self.transfer_cursor(focus) as i32;
+        out.tabs = Some(vec![
+            menu_button("tr-cat-left-prev", "<", &[]),
+            menu_button("tr-cat-left-next", ">", &[]),
+            menu_button("tr-cat-right-prev", "<", &[]),
+            menu_button("tr-cat-right-next", ">", &[]),
+        ]);
+        out.detail = Some(Box::new(detail));
+        out.panels = Some(panels);
+        out.flags = Some(vec![
+            match focus {
+                TransferSide::Inventory => "focus-left",
+                TransferSide::Ground => "focus-right",
+            }
+            .to_string(),
+        ]);
+        out
+    }
+
+    /// The mockup-06 selector as a `MenuView` (slice 8b),
+    /// mirroring `selector_html`'s non-transfer shape
+    /// (VerbSelect in the live loop; Pickup/Drop/
+    /// DropAdjacent in Modern are the transfer screen):
+    /// search + match count, heading/item rows with check
+    /// state and quantity suffix, the capacity header
+    /// line, quantity controls (selector states), and the
+    /// cursor item's detail with confirm/mark-all.
+    pub fn selector_menu_view(&mut self, view: &UiView) -> MenuViewT {
+        self.sel_ensure(view);
+        let state = self.state;
+        let selector = state.is_selector();
+        let title = match state {
+            UiState::Pickup => "Pick up".to_string(),
+            UiState::Drop => "Drop".to_string(),
+            UiState::DropAdjacent => "Drop adjacent".to_string(),
+            _ => self.verb.title().to_string(),
+        };
+        let src: &[UiItemRow] = match state {
+            UiState::Pickup => &view.ground_rows,
+            UiState::VerbSelect => &view.verb_rows,
+            _ => &view.carried_rows,
+        };
+        let cursor = self.cursor;
+        let mut rows: Vec<MenuRowT> = Vec::new();
+        let mut ordinal = 0usize;
+        for row in self.sel_rows.clone() {
+            match row {
+                SelRow::Heading {
+                    name,
+                    category,
+                    collapsed,
+                    count,
+                } => {
+                    let mut r = MenuRowT::default();
+                    r.id = Some(format!(
+                        "sel-heading-{}",
+                        category.to_ascii_lowercase()
+                    ));
+                    r.label = Some(name);
+                    r.kind = MenuRowKind::Heading;
+                    r.collapsed = collapsed;
+                    r.count = count as i32;
+                    rows.push(r);
+                }
+                SelRow::Item(src_i) => {
+                    if let Some(item) = src.get(src_i) {
+                        let mut r = MenuRowT::default();
+                        r.id = Some(format!("sel-row-{ordinal}"));
+                        r.label = Some(item.name.clone());
+                        r.kind = MenuRowKind::Row;
+                        r.selected = ordinal == cursor;
+                        r.count = item.count as i32;
+                        r.ordinal = ordinal as i32;
+                        if selector {
+                            r.checked_text = Some(
+                                if self.is_marked(src_i) {
+                                    "[x]"
+                                } else {
+                                    "[ ]"
+                                }
+                                .to_string(),
+                            );
+                            if self.sel_quantity(src_i) > 1 {
+                                r.detail = Some(format!(
+                                    " (take {})",
+                                    self.sel_quantity(src_i)
+                                ));
+                            }
+                        }
+                        r.columns = Some(vec![
+                            format!(
+                                "{:.2} kg",
+                                kg(item.weight_g * item.count as u64)
+                            ),
+                            format!(
+                                "{:.2} L",
+                                item.volume_ml as f64 * item.count as f64 / 1000.0
+                            ),
+                        ]);
+                        rows.push(r);
+                    }
+                    ordinal += 1;
+                }
+            }
+        }
+        let vol_ml: u64 = view
+            .carried_rows
+            .iter()
+            .map(|x| x.volume_ml * x.count as u64)
+            .sum();
+        let header_line = format!(
+            "Capacity: {:.1} / {:.1} lbs\u{a0}\u{a0}\u{a0}Volume: {:.2} L",
+            lbs(view.carried_weight_g),
+            lbs(view.weight_capacity_g),
+            vol_ml as f64 / 1000.0
+        );
+        let confirm_label = match state {
+            UiState::Pickup => "Take (pick up)".to_string(),
+            UiState::Drop => "Drop".to_string(),
+            UiState::DropAdjacent => "Drop adjacent...".to_string(),
+            _ => {
+                let mut label = self.verb.menu_label().to_string();
+                if let Some(first) = label.get_mut(0..1) {
+                    first.make_ascii_uppercase();
+                }
+                label
+            }
+        };
+        let cursor_src = self.cursor_source();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        if selector {
+            buttons.push(menu_button("sel-mark-all", "Mark all", &[',' as i32]));
+            buttons.push(menu_button("sel-qty-minus", "-", &['-' as i32]));
+            buttons.push(menu_button("sel-qty-plus", "+", &['+' as i32]));
+        }
+        let detail = match cursor_src.and_then(|s| src.get(s)) {
+            Some(item) => {
+                let title = if item.count > 1 {
+                    format!("{} x{} - actions", item.name, item.count)
+                } else {
+                    format!("{} - actions", item.name)
+                };
+                let description = if item.description.is_empty() {
+                    "(no description in defs)".to_string()
+                } else {
+                    item.description.clone()
+                };
+                let mut confirm =
+                    menu_button("sel-confirm", &confirm_label, &[KEY_ENTER]);
+                confirm.selected = true;
+                buttons.push(confirm);
+                buttons.push(menu_button(
+                    "sel-mark-all-2",
+                    "Mark all",
+                    &[',' as i32],
+                ));
+                let mut d = MenuDetailT::default();
+                d.title = Some(title);
+                d.description = Some(description);
+                d.stats = Some(vec![
+                    menu_line(
+                        "Weight",
+                        &format!("{:.2} kg each", kg(item.weight_g)),
+                    ),
+                    menu_line(
+                        "Volume",
+                        &format!("{:.2} L each", item.volume_ml as f64 / 1000.0),
+                    ),
+                ]);
+                d.notes = Some(vec![format!(
+                    "{} marked. Enter confirms; quantity costs a turn per unit beyond the first stack.",
+                    self.marked_count()
+                )]);
+                d
+            }
+            None => {
+                let mut confirm =
+                    menu_button("sel-confirm", &confirm_label, &[KEY_ENTER]);
+                confirm.selected = true;
+                buttons.push(confirm);
+                let mut d = MenuDetailT::default();
+                d.title = Some("(nothing selected)".to_string());
+                d
+            }
+        };
+        let mut detail = detail;
+        detail.buttons = Some(buttons);
+        let qty_lines = if selector {
+            let (qty, count) = match cursor_src.and_then(|s| src.get(s).map(|r| (s, r))) {
+                Some((s, row)) => (self.sel_quantity(s), row.count),
+                None => (0, 0),
+            };
+            vec![
+                menu_line("qty", &qty.to_string()),
+                menu_line("count", &count.to_string()),
+            ]
+        } else {
+            Vec::new()
+        };
+        let mut out = self.menu_view_base("selector", &title);
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            if selector {
+                "Click: mark\u{a0}\u{a0}, mark all\u{a0}\u{a0}+/- quantity\u{a0}\u{a0}/ search\u{a0}\u{a0}Enter: confirm\u{a0}\u{a0}Esc: back"
+            } else {
+                "Click: select\u{a0}\u{a0}/ search\u{a0}\u{a0}Enter: confirm\u{a0}\u{a0}Esc: back"
+            }
+            .to_string(),
+        );
+        out.search_text = Some(self.sel_filter_text().to_string());
+        out.match_count = self.sel_match_count as i32;
+        out.detail = Some(Box::new(detail));
+        out.panels = Some(vec![menu_group("", qty_lines)]);
+        out.flags = Some(if selector {
+            vec!["selector".to_string()]
+        } else {
+            Vec::new()
+        });
+        out.header_line = Some(header_line);
+        out
+    }
+
+    /// The item-action menu as a `MenuView` (slice 8b),
+    /// mirroring `item_action_html`: the cursor item and
+    /// exactly its applicable verbs, each button carrying
+    /// its item-action hotkey.
+    pub fn item_action_menu_view(&self, view: &UiView) -> MenuViewT {
+        let item_name = self
+            .action_source
+            .and_then(|s| view.carried_rows.get(s))
+            .map(|r| r.name.clone())
+            .unwrap_or_default();
+        let rows: Vec<MenuRowT> = view
+            .action_entries
+            .iter()
+            .enumerate()
+            .map(|(i, entry)| {
+                let mut label = entry.verb.menu_label().to_string();
+                if let Some(first) = label.get_mut(0..1) {
+                    first.make_ascii_uppercase();
+                }
+                let mut r = menu_button(
+                    &format!(
+                        "sel-verb-{}",
+                        entry.verb.menu_label().replace(' ', "-")
+                    ),
+                    &format!("{label} ({})", entry.key),
+                    &[entry.key as i32],
+                );
+                r.selected = i == self.action_cursor;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        detail.title = Some(format!("{item_name} - actions"));
+        detail.notes = Some(vec![format!(
+            "Only verbs that apply to {item_name} are listed. Esc: back"
+        )]);
+        let mut out = self.menu_view_base("item-action", &item_name);
+        out.rows = Some(rows);
+        out.cursor = self.action_cursor as i32;
+        out.detail = Some(Box::new(detail));
+        out
+    }
+
+    /// The command palette as a `MenuView` (slice 8b),
+    /// mirroring `palette_html`: query text, the filtered
+    /// entries windowed to the document's page around the
+    /// cursor (global ordinals in the row ids), key hints
+    /// in `checked_text`. A row click is mouse-only
+    /// (select + Enter in the dispatch).
+    pub fn palette_menu_view(&self) -> MenuViewT {
+        let entries = self.palette_entries();
+        let cursor = self.palette_cursor;
+        let page = 14usize;
+        let top = if cursor >= page { cursor + 1 - page } else { 0 };
+        let rows: Vec<MenuRowT> = entries
+            .iter()
+            .enumerate()
+            .skip(top)
+            .take(page)
+            .map(|(i, entry)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("pal-row-{i}"));
+                r.label = Some(entry.label.clone());
+                r.detail = Some(entry.detail.clone());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor;
+                r.checked_text = Some(entry.key_hint.clone());
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut out = self.menu_view_base("palette", "Command palette");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "Type what you want to do. No hotkey to memorize.\nEvery palette entry runs the same action as its key. F4 or Esc: back"
+                .to_string(),
+        );
+        out.search_text = Some(self.palette_query.clone());
+        out.match_count = entries.len() as i32;
+        out
+    }
+
+    /// Look / targeting as a `MenuView` (slice 8b),
+    /// mirroring `look_html`: targeting facts as a panel
+    /// group (label = class token, value = formatted
+    /// line), the tile's info lines as text rows (detail
+    /// = class token), the action buttons, and the
+    /// direction pad in `tabs` (each pad button carries
+    /// its vi key; the template draws the fixed pad).
+    pub fn look_menu_view(&self, view: &UiView) -> MenuViewT {
+        let targeting = self.state == UiState::Targeting;
+        let throw = self.target_throw.is_some();
+        let title = if targeting && throw {
+            "Throw"
+        } else if targeting {
+            "Fire"
+        } else {
+            "Look around"
+        };
+        let mut info: Vec<MenuLineT> = Vec::new();
+        if targeting {
+            if let Some(t) = &view.target {
+                if let Some(item) = &t.throw_item {
+                    info.push(menu_line(
+                        "rem-accent",
+                        &format!("Throwing: {item}"),
+                    ));
+                }
+                if let Some(gun) = &t.gun_name {
+                    info.push(menu_line("rem-accent", &format!("Weapon: {gun}")));
+                    for (name, n, sel) in &t.ammo {
+                        info.push(menu_line(
+                            if *sel { "rem-accent" } else { "rem-dim" },
+                            &format!(
+                                "Ammo: {name} x{n}{}",
+                                if *sel { " (selected)" } else { "" }
+                            ),
+                        ));
+                    }
+                    info.push(menu_line(
+                        "rem-accent",
+                        &format!("Mode: {}", t.mode),
+                    ));
+                }
+                info.push(menu_line(
+                    if t.in_range { "rem-accent" } else { "rem-warn" },
+                    &format!(
+                        "Distance: {}.{} / {} tiles{}",
+                        t.distance_tenths / 10,
+                        (t.distance_tenths % 10).abs(),
+                        t.max_range,
+                        if t.in_range { "" } else { " (out of range)" }
+                    ),
+                ));
+            }
+        }
+        let rows: Vec<MenuRowT> = view
+            .look_lines
+            .iter()
+            .map(|line| {
+                let mut r = MenuRowT::default();
+                r.id = Some(String::new());
+                r.label = Some(line.text.clone());
+                r.detail = Some(
+                    match line.kind {
+                        LookLineKind::Area => "rem-area",
+                        LookLineKind::Name => "rem-name",
+                        LookLineKind::Body => "rem-body",
+                        LookLineKind::Warn => "rem-warn",
+                    }
+                    .to_string(),
+                );
+                r.kind = MenuRowKind::Text;
+                r
+            })
+            .collect();
+        let buttons = if targeting && throw {
+            vec![
+                menu_button("rem-confirm", "Confirm throw", &[KEY_ENTER]),
+                menu_button("rem-close", "Cancel", &[KEY_ESCAPE]),
+            ]
+        } else if targeting {
+            vec![
+                menu_button("rem-confirm", "Confirm target", &[KEY_ENTER]),
+                menu_button("rem-ammo", "Switch ammo", &['o' as i32]),
+                menu_button("rem-mode", "Switch mode", &['s' as i32]),
+                menu_button("rem-close", "Cancel", &[KEY_ESCAPE]),
+            ]
+        } else {
+            let fs = if self.look_fast_scroll { "on" } else { "off" };
+            vec![
+                menu_button(
+                    "rem-extended",
+                    "Extended description",
+                    &['e' as i32],
+                ),
+                menu_button("rem-blind", "Blind throw", &['t' as i32]),
+                menu_button(
+                    "rem-fast",
+                    &format!("Fast scroll: {fs}"),
+                    &['f' as i32],
+                ),
+                menu_button("rem-close", "Close", &[KEY_ESCAPE]),
+            ]
+        };
+        let mut detail = MenuDetailT::default();
+        detail.buttons = Some(buttons);
+        // Direction pad: the vi keys, in pad order.
+        let pad: Vec<MenuRowT> = [
+            (-1, -1, 'y'),
+            (0, -1, 'k'),
+            (1, -1, 'u'),
+            (-1, 0, 'h'),
+            (1, 0, 'l'),
+            (-1, 1, 'b'),
+            (0, 1, 'j'),
+            (1, 1, 'n'),
+        ]
+        .iter()
+        .map(|(dx, dy, key)| {
+            menu_button(
+                &format!("rem-dir-{dx}-{dy}"),
+                &format!("{dx},{dy}"),
+                &[*key as i32],
+            )
+        })
+        .collect();
+        let mut out = self.menu_view_base(
+            if targeting { "targeting" } else { "look" },
+            title,
+        );
+        out.rows = Some(rows);
+        out.footer = Some(format!(
+            "Movement keys, click a direction or a tile to move the cursor. Esc: {}",
+            if targeting { "cancel" } else { "close" }
+        ));
+        out.tabs = Some(pad);
+        out.detail = Some(Box::new(detail));
+        out.panels = Some(vec![menu_group("target", info)]);
+        out
+    }
+
+    /// The extended description as a `MenuView` (slice
+    /// 8b), mirroring `extended_desc_html`: clickable
+    /// tabs carrying their CDDA keys, the active tab's
+    /// lines as text rows, Back button.
+    pub fn extended_desc_menu_view(&self, view: &UiView) -> MenuViewT {
+        let active = self.desc_tab;
+        let tabs: Vec<MenuRowT> = DescTab::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| {
+                let mut r = menu_button(
+                    &format!("rem-desc-{}", tab.key()),
+                    tab.name(),
+                    &[tab.key() as i32],
+                );
+                r.selected = *tab == active;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let lines = active.lines(&view.look_desc);
+        let rows: Vec<MenuRowT> = if lines.is_empty() {
+            let mut r = MenuRowT::default();
+            r.id = Some(String::new());
+            r.label = Some(active.empty_text().to_string());
+            r.detail = Some("rem-dim".to_string());
+            r.kind = MenuRowKind::Text;
+            vec![r]
+        } else {
+            lines
+                .iter()
+                .map(|l| {
+                    let mut r = MenuRowT::default();
+                    r.id = Some(String::new());
+                    if l == "--" {
+                        r.label = Some("———".to_string());
+                        r.detail = Some("rem-dim".to_string());
+                    } else {
+                        r.label = Some(l.clone());
+                        r.detail = Some("rem-body".to_string());
+                    }
+                    r.kind = MenuRowKind::Text;
+                    r
+                })
+                .collect()
+        };
+        let mut detail = MenuDetailT::default();
+        detail.buttons = Some(vec![menu_button(
+            "rem-close",
+            "Back to look",
+            &[KEY_ESCAPE],
+        )]);
+        let mut out = self.menu_view_base("extended-desc", "Extended description");
+        out.rows = Some(rows);
+        out.cursor = DescTab::ALL.iter().position(|t| *t == active).unwrap_or(0) as i32;
+        out.tabs = Some(tabs);
+        out.detail = Some(Box::new(detail));
+        out
+    }
+
+    /// The wait/sleep picker as a `MenuView` (slice 8b),
+    /// mirroring `wait_html`: each duration row carries
+    /// its entry hotkey.
+    pub fn wait_menu_view(&self, view: &UiView) -> MenuViewT {
+        let title = if self.wait_sleep {
+            "Sleep for how long?"
+        } else {
+            "Wait for how long?"
+        };
+        let rows: Vec<MenuRowT> = view
+            .wait_entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let mut r = menu_button(
+                    &format!("rem-wait-{i}"),
+                    &e.label,
+                    &[e.key as i32],
+                );
+                r.kind = MenuRowKind::Row;
+                r.selected = i == self.cursor;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut out = self.menu_view_base("wait", title);
+        out.rows = Some(rows);
+        out.cursor = self.cursor as i32;
+        out.footer = Some("Click a duration. Esc: cancel".to_string());
+        out
+    }
+
+    /// The message log as a `MenuView` (slice 8b),
+    /// mirroring `log_html`: search text (+ editing flag),
+    /// match count, the page window of filtered messages
+    /// (label = line with count, detail = timestamp), and
+    /// the clear/scroll/close buttons with their keys.
+    /// The search box itself is mouse-only
+    /// (`menu-action:rem-log-search` sends `/`).
+    pub fn log_menu_view(&self, view: &UiView) -> MenuViewT {
+        let shown = self
+            .log_filter_edit
+            .as_deref()
+            .unwrap_or(&self.log_filter)
+            .to_string();
+        let editing = self.log_filter_edit.is_some();
+        let filtered = self.log_filtered_messages(view);
+        let matches = filtered.len();
+        let page = 26usize;
+        let max_up = matches.saturating_sub(page);
+        let up = self.scroll_up.min(max_up);
+        let end = matches - up;
+        let start = end.saturating_sub(page);
+        let rows: Vec<MenuRowT> = filtered[start..end]
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(String::new());
+                r.label = Some(m.with_count());
+                r.detail = Some(m.time.clone());
+                r.kind = MenuRowKind::Text;
+                r.ordinal = (start + i) as i32;
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        detail.buttons = Some(vec![
+            menu_button("rem-log-clear", "Clear search", &['r' as i32]),
+            menu_button("rem-log-up", "Scroll up", &[KEY_UP]),
+            menu_button("rem-log-down", "Scroll down", &[KEY_DOWN]),
+            menu_button("rem-close", "Close", &[KEY_ESCAPE]),
+        ]);
+        let mut out = self.menu_view_base("message-log", "Message log");
+        out.rows = Some(rows);
+        out.footer = Some(
+            "Filter syntax matches Classic, including type: prefixes (e.g. good:). Esc: close"
+                .to_string(),
+        );
+        out.search_text = Some(shown);
+        out.match_count = matches as i32;
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(if editing {
+            vec!["editing".to_string()]
+        } else {
+            Vec::new()
+        });
+        out
+    }
+
+    /// The main menu as a `MenuView` (slice 8b),
+    /// mirroring `main_menu_html`: tabs carrying their
+    /// CDDA hotkeys, sub-items as rows (mouse-only:
+    /// select, and Settings > Options opens), the MOTD /
+    /// Credits text in `detail.description` (flag
+    /// "text"), the empty/not-imported line in
+    /// `list_note`, version in `header_line`, tip in
+    /// `footer`.
+    pub fn main_menu_menu_view(&self, view: &UiView) -> MenuViewT {
+        let cursor = self.cursor;
+        let tabs: Vec<MenuRowT> = MENU_TABS
+            .iter()
+            .enumerate()
+            .map(|(i, (label, hot))| {
+                let mut r = menu_button(
+                    &format!("rem-menu-tab-{i}"),
+                    label,
+                    &[*hot as i32],
+                );
+                r.selected = i == cursor;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut rows: Vec<MenuRowT> = Vec::new();
+        let mut flags: Vec<String> = Vec::new();
+        let mut list_note = String::new();
+        let mut detail = MenuDetailT::default();
+        match cursor {
+            0 | 7 => {
+                let text = if cursor == 0 {
+                    view.motd.as_deref()
+                } else {
+                    view.credits.as_deref()
+                };
+                match text {
+                    None => {
+                        list_note =
+                            "(not imported in this defs build)".to_string()
+                    }
+                    Some(text) => {
+                        let plain = strip_markup_tags(text);
+                        let shown: Vec<&str> =
+                            plain.lines().skip(self.menu_scroll).take(24).collect();
+                        detail.description = Some(shown.join("\n"));
+                        flags.push("text".to_string());
+                    }
+                }
+            }
+            _ => {
+                let items = self.menu_sub_items(view);
+                if items.is_empty() {
+                    list_note = "(nothing here yet)".to_string();
+                }
+                rows = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| {
+                        let mut r = MenuRowT::default();
+                        r.id = Some(format!("rem-menu-item-{i}"));
+                        r.label = Some(item.clone());
+                        r.kind = MenuRowKind::Row;
+                        r.selected = i == self.sub_cursor;
+                        r.ordinal = i as i32;
+                        r
+                    })
+                    .collect();
+            }
+        }
+        let mut out =
+            self.menu_view_base("main-menu", "Cataclysm: Dark Days Ahead");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            view.tip
+                .as_ref()
+                .map(|t| format!("Tip of the day: {t}"))
+                .unwrap_or_default(),
+        );
+        out.tabs = Some(tabs);
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(flags);
+        out.header_line = Some(MENU_VERSION.to_string());
+        out.list_note = Some(list_note);
+        out
+    }
+
+    /// The contextual dropdown as a `MenuView` (slice
+    /// 8b), mirroring `context_html`: tile-name title,
+    /// one row per valid action (mouse-only dispatch
+    /// executes), the clamped anchor in `header_line`
+    /// as "{left},{top}".
+    pub fn context_menu_view(&self) -> MenuViewT {
+        let (ax, ay) = self.context_anchor;
+        let left = ax.clamp(0, 980);
+        let top = ay.clamp(0, 420);
+        let rows: Vec<MenuRowT> = self
+            .context_entries
+            .iter()
+            .enumerate()
+            .map(|(i, action)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("ctx-{i}"));
+                r.label = Some(action.label().to_string());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == self.cursor;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut out = self.menu_view_base("context", &self.context_title.clone());
+        out.rows = Some(rows);
+        out.cursor = self.cursor as i32;
+        out.footer = Some("Click an action. Esc: close".to_string());
+        out.header_line = Some(format!("{left},{top}"));
         out
     }
 

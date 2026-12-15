@@ -900,7 +900,7 @@ impl World {
         }
     }
 
-    /// Slice 8 click dispatch: a Modern document click
+    /// Slice 8/8b click dispatch: a Modern document click
     /// with no CDDA key arrives as a Text input
     /// `menu-action:<element-id>` (mouse-only actions:
     /// section toggles, tab/subtab/row/part selection,
@@ -927,7 +927,7 @@ impl World {
     ) -> Vec<MessageT> {
         use crate::ui::{
             craft_slug, CharacterTab, CraftDisplayRow, MenuId, MenuStyle,
-            INVENTORY_TABS,
+            TransferSide, INVENTORY_TABS,
         };
         let modern = |ui: &crate::ui::Ui, menu: MenuId| {
             ui.effective_menu_style(menu) == MenuStyle::Modern
@@ -1095,6 +1095,202 @@ impl World {
                     self.ui.select_character_part(part)
                 } else {
                     false
+                }
+            }
+            // Slice 8b: the remaining Modern menus follow
+            // the global style (`modern_selectors` /
+            // `modern_remaining` are both the global style).
+            // Clicks with a CDDA key (look buttons/pad,
+            // description tabs, wait rows, log buttons,
+            // main-menu tabs, item-action verbs, transfer
+            // footer/prompt steppers) never come here —
+            // their payload `action_keys` send the keys.
+            UiState::Pickup | UiState::Drop | UiState::DropAdjacent
+                if self.ui.modern_selectors() =>
+            {
+                // The amount popup is modal: while it is
+                // open only its quick choices dispatch
+                // (steppers/confirm/cancel are keys); a
+                // click behind the backdrop moves nothing.
+                if self.ui.transfer_prompt().is_some() {
+                    let prompt = self.ui.transfer_prompt().cloned();
+                    match (id, prompt) {
+                        ("tr-prompt-one", Some(_)) => {
+                            self.ui.set_transfer_prompt_qty(1)
+                        }
+                        ("tr-prompt-half", Some(prompt)) => self
+                            .ui
+                            .set_transfer_prompt_qty((prompt.count / 2).max(1)),
+                        ("tr-prompt-all", Some(prompt)) => {
+                            self.ui.set_transfer_prompt_qty(prompt.count)
+                        }
+                        _ => false,
+                    }
+                } else if let Some(rest) = id.strip_prefix("tr-row-") {
+                    // FO4: click moves the stack — select
+                    // it, then Enter (the world's transfer
+                    // path), exactly the in-process
+                    // forward's shape.
+                    let parsed = rest
+                        .strip_prefix("left-")
+                        .map(|n| (TransferSide::Inventory, n))
+                        .or_else(|| {
+                            rest.strip_prefix("right-")
+                                .map(|n| (TransferSide::Ground, n))
+                        })
+                        .and_then(|(side, n)| {
+                            n.parse::<usize>().ok().map(|o| (side, o))
+                        });
+                    match parsed {
+                        Some((side, ordinal)) => {
+                            let view = self.ui_view(reg);
+                            if ordinal >= self.ui.transfer_rows(&view, side).len()
+                            {
+                                false
+                            } else {
+                                self.ui.set_transfer_cursor(&view, side, ordinal);
+                                let mut input = InputT::default();
+                                input.kind = InputKind::Key;
+                                input.key_code =
+                                    ui_share::input::KEY_ENTER;
+                                input.pressed = true;
+                                return self.apply_input(reg, &input);
+                            }
+                        }
+                        None => false,
+                    }
+                } else if let Some((side, delta)) = match id {
+                    "tr-cat-left-prev" => Some((TransferSide::Inventory, -1)),
+                    "tr-cat-left-next" => Some((TransferSide::Inventory, 1)),
+                    "tr-cat-right-prev" => Some((TransferSide::Ground, -1)),
+                    "tr-cat-right-next" => Some((TransferSide::Ground, 1)),
+                    _ => None,
+                } {
+                    let view = self.ui_view(reg);
+                    self.ui.cycle_transfer_category(&view, side, delta)
+                } else if id == "tr-sort" {
+                    let view = self.ui_view(reg);
+                    self.ui.cycle_transfer_sort(&view)
+                } else if id == "tr-take-all" {
+                    // Mouse-only action: the world path
+                    // directly, same rules/turn cost as
+                    // the grid click.
+                    return self.transfer_take_all(reg);
+                } else if id == "tr-amount-option" || id == "tr-amount" {
+                    let view = self.ui_view(reg);
+                    self.ui.open_transfer_prompt(&view)
+                } else {
+                    false
+                }
+            }
+            UiState::VerbSelect if self.ui.modern_selectors() => {
+                if id == "sel-search" || id == "sel-match-count" {
+                    if self.ui.sel_editing() {
+                        false
+                    } else {
+                        let mut input = InputT::default();
+                        input.kind = InputKind::Key;
+                        input.key_code = '/' as i32;
+                        input.pressed = true;
+                        return self.apply_input(reg, &input);
+                    }
+                } else if let Some(category) = id
+                    .strip_prefix("sel-heading-")
+                    .or_else(|| id.strip_prefix("sel-toggle-"))
+                {
+                    self.ui.toggle_selector_section(category)
+                } else if let Some(n) = id
+                    .strip_prefix("sel-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.sel_ensure(&view);
+                    if n < self.ui.sel_item_count() && n != self.ui.cursor() {
+                        self.ui.set_cursor(n);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+            UiState::Palette if self.ui.modern_selectors() => {
+                // Row click: select the entry, then Enter
+                // — the world executes it through its
+                // key's path (the in-process forward).
+                match id
+                    .strip_prefix("pal-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    Some(n) if n < self.ui.palette_entries().len() => {
+                        self.ui.set_palette_cursor(n);
+                        let mut input = InputT::default();
+                        input.kind = InputKind::Key;
+                        input.key_code = ui_share::input::KEY_ENTER;
+                        input.pressed = true;
+                        return self.apply_input(reg, &input);
+                    }
+                    _ => false,
+                }
+            }
+            UiState::MessageLog if self.ui.modern_remaining() => {
+                if id == "rem-log-search" {
+                    // The in-process forward sends `/`
+                    // unconditionally (opens filter entry;
+                    // while editing the key handler owns
+                    // what `/` means).
+                    let mut input = InputT::default();
+                    input.kind = InputKind::Key;
+                    input.key_code = '/' as i32;
+                    input.pressed = true;
+                    return self.apply_input(reg, &input);
+                }
+                false
+            }
+            UiState::MainMenu if self.ui.modern_remaining() => {
+                match id
+                    .strip_prefix("rem-menu-item-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    Some(n) => {
+                        let view = self.ui_view(reg);
+                        if n >= self.ui.menu_sub_items(&view).len() {
+                            false
+                        } else {
+                            self.ui.set_sub_cursor(n);
+                            // Settings > Options opens on
+                            // click (Enter's path); other
+                            // entries select only.
+                            if self.ui.cursor()
+                                == crate::ui::TAB_SETTINGS
+                                && n == 0
+                            {
+                                let mut input = InputT::default();
+                                input.kind = InputKind::Key;
+                                input.key_code =
+                                    ui_share::input::KEY_ENTER;
+                                input.pressed = true;
+                                return self.apply_input(reg, &input);
+                            }
+                            true
+                        }
+                    }
+                    None => false,
+                }
+            }
+            UiState::ContextMenu if self.ui.modern_selectors() => {
+                // Entry click executes through the sim's
+                // tile-action path (the in-process
+                // forward's `execute_context_entry`).
+                match id
+                    .strip_prefix("ctx-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    Some(n) if n < self.ui.context_entries().len() => {
+                        return self.execute_context_entry(reg, n);
+                    }
+                    _ => false,
                 }
             }
             _ => false,

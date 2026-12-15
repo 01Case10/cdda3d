@@ -1014,3 +1014,769 @@ fn right_click_menu_panel_is_menu_owned_not_ground() {
     // Bare world corner: not panel-owned.
     assert!(!blitz_menu::point_on_menu_panel(&mut doc, 4.0, 4.0));
 }
+
+// ---------------------------------------------------------------------
+// Slice 8b: live-loop publish for the remaining Modern menus
+// (selectors/FO4 transfer + amount popup, palette, look +
+// extended description, targeting, wait, message log, main
+// menu, context dropdown). HUD publishes in every Modern
+// state; the interim 8a guard is gone. Each menu: publish
+// order HudView -> MenuView -> UiFrame, payload round-trip,
+// document from the payload alone byte-identical to the
+// in-process document, click routing through
+// `menu_click_inputs` applied to the sim with world effects.
+// ---------------------------------------------------------------------
+
+fn esc_input() -> InputT {
+    let mut input = InputT::default();
+    input.kind = InputKind::Key;
+    input.key_code = 0x1001;
+    input.pressed = true;
+    input
+}
+
+fn key_code_input(code: i32) -> InputT {
+    let mut input = InputT::default();
+    input.kind = InputKind::Key;
+    input.key_code = code;
+    input.pressed = true;
+    input
+}
+
+fn open_modern(keys: &str) -> (World, DefRegistry) {
+    let reg = DefRegistry::load(&defs_path()).expect("registry loads");
+    let scene = Scene::load_file(&scene_path("parity_lab")).expect("parity_lab loads");
+    let mut world = World::from_scene(&reg, &scene).expect("world builds");
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    for c in keys.chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    (world, reg)
+}
+
+/// Publish and assert the 8b pairing: HudView, MenuView,
+/// UiFrame — in that order, nothing else. Returns both
+/// payloads (MenuView round-tripped through the wire).
+fn published_pair(world: &mut World, reg: &DefRegistry) -> (proto::HudViewT, proto::MenuViewT) {
+    let msgs = world.ui_messages(reg);
+    assert_eq!(msgs.len(), 3, "Hud + Menu + Frame: {msgs:?}");
+    assert!(matches!(msgs[0], MessageT::HudView(_)), "HudView first");
+    assert!(matches!(msgs[1], MessageT::MenuView(_)), "MenuView second");
+    assert!(matches!(msgs[2], MessageT::UiFrame(_)), "UiFrame last");
+    let hud = hud_views(&msgs)[0].clone();
+    let view = menu_views(&msgs)[0].clone();
+    let decoded = decode_message(&encode_message(&MessageT::MenuView(Box::new(view.clone()))))
+        .expect("MenuView decodes");
+    assert_eq!(
+        decoded,
+        MessageT::MenuView(Box::new(view.clone())),
+        "MenuView round-trips byte-semantically"
+    );
+    (hud, view)
+}
+
+/// One live-loop click: document from the payload alone,
+/// hit-test the selector's centre, resolve inputs through
+/// `menu_click_inputs`, apply them to the sim. Returns the
+/// resolved inputs.
+fn live_click(
+    world: &mut World,
+    reg: &DefRegistry,
+    view: &proto::MenuViewT,
+    selector: &str,
+) -> Vec<InputT> {
+    let html = blitz_menu::menu_view_html(view);
+    let mut doc = blitz_menu::build_menu_document(view, W, H);
+    let (x, y) = center(&html, selector);
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, view, x, y, 0)
+        .unwrap_or_else(|| panic!("click on {selector} resolves in {}", html));
+    for input in &inputs {
+        world.apply_input(reg, input);
+    }
+    inputs
+}
+
+#[test]
+fn transfer_payload_document_and_clicks() {
+    let (mut world, reg) =
+        blitz_menu::open_pickup_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("pickup staging");
+    assert_eq!(world.ui_state(), sim::ui::UiState::Pickup);
+    let turn = world.game_turn;
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("transfer"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::selector_html(&mut world, &reg),
+        "payload document == in-process document (transfer)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "tr-panel-left",
+        "tr-panel-right",
+        "tr-detail",
+        "tr-amount-option",
+        "tr-transfer",
+        "tr-amount",
+        "tr-take-all",
+        "tr-sort",
+        "tr-exit",
+        "tr-cat-left-next",
+        "tr-cat-right-prev",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(!html.contains("id=\"tr-prompt\""), "popup not open yet");
+    // Right-click on a transfer row resolves no element
+    // (only Inventory rows are right-click actions); the
+    // panel is menu-owned so the engine backs out instead
+    // of picking the ground behind (Joey 2026-12-14).
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#tr-row-right-0");
+    assert_eq!(
+        blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 2),
+        None,
+        "transfer row right-click is not an action"
+    );
+    assert!(blitz_menu::point_on_menu_panel(&mut doc, x, y));
+    let (x, y) = center(&html, "#tr-detail");
+    assert!(blitz_menu::point_on_menu_panel(&mut doc, x, y));
+
+    // Amount option (mouse-only) opens the popup; the
+    // republish carries it and the document still matches.
+    let inputs = live_click(&mut world, &reg, &view, "#tr-amount-option");
+    assert_eq!(
+        inputs[0].text.as_deref(),
+        Some("menu-action:tr-amount-option")
+    );
+    assert_eq!(world.game_turn, turn, "popup opening costs no turn");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::selector_html(&mut world, &reg),
+        "payload document == in-process document (amount popup)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    assert!(html.contains("id=\"tr-prompt\""), "popup in document");
+    assert!(html.contains("Take amount: rock"), "popup title: {html}");
+    assert!(html.contains("5 / 5"), "whole-stack default: {html}");
+    // Quick choice Half (mouse-only), then [-] via its key.
+    live_click(&mut world, &reg, &view, "#tr-prompt-half");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert!(
+        blitz_menu::menu_view_html(&view).contains("2 / 5"),
+        "half quick choice"
+    );
+    let inputs = live_click(&mut world, &reg, &view, "#tr-prompt-minus");
+    assert_eq!(inputs[0].key_code, '-' as i32, "stepper sends its key");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert!(
+        blitz_menu::menu_view_html(&view).contains("1 / 5"),
+        "stepper lowered to 1"
+    );
+    // Confirm via Enter: exactly 1 rock moves, 1 turn.
+    let inputs = live_click(&mut world, &reg, &view, "#tr-prompt-confirm");
+    assert_eq!(inputs[0].key_code, KEY_ENTER);
+    assert_eq!(world.ui_state(), sim::ui::UiState::Pickup, "screen stays open");
+    assert_eq!(world.game_turn, turn + 1, "one unit, one turn");
+    assert_eq!(
+        world.tile_items([4, 8, 0]).map(|t| t.1),
+        Some(4),
+        "pile 5 -> 4"
+    );
+    // Category arrow + sort are mouse-only and republish.
+    let (_hud, view) = published_pair(&mut world, &reg);
+    live_click(&mut world, &reg, &view, "#tr-cat-left-next");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::selector_html(&mut world, &reg),
+        "document matches after category cycle"
+    );
+    live_click(&mut world, &reg, &view, "#tr-cat-left-prev");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    live_click(&mut world, &reg, &view, "#tr-sort");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert!(
+        blitz_menu::menu_view_html(&view).contains("Sort: Weight"),
+        "sort cycled"
+    );
+    live_click(&mut world, &reg, &view, "#tr-sort");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    live_click(&mut world, &reg, &view, "#tr-sort");
+    // TAKE ALL (mouse-only) empties the pile.
+    let (_hud, view) = published_pair(&mut world, &reg);
+    let inputs = live_click(&mut world, &reg, &view, "#tr-take-all");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:tr-take-all"));
+    assert!(
+        world.tile_stacks([4, 8, 0]).is_empty(),
+        "pile emptied by take all"
+    );
+    // Ground row click transfers the whole stack at once
+    // (fast path): drop a carried stack first via its row.
+    let (_hud, view) = published_pair(&mut world, &reg);
+    let rock_row = view
+        .rows
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|r| {
+            r.id.as_deref().is_some_and(|id| id.starts_with("tr-row-left-"))
+                && r.label.as_deref() == Some("rock")
+        })
+        .and_then(|r| r.id.clone())
+        .expect("carried rock row");
+    let carried_rocks = carried_count(&world, &reg, "rock");
+    live_click(&mut world, &reg, &view, &format!("#{rock_row}"));
+    assert_eq!(
+        carried_count(&world, &reg, "rock"),
+        0,
+        "row click dropped the whole carried rock stack"
+    );
+    assert_eq!(
+        world.tile_items([4, 8, 0]).map(|t| t.1),
+        Some(carried_rocks),
+        "stack landed on the ground tile"
+    );
+    // EXIT via Esc: back to Gameplay, HUD-only publish.
+    let (_hud, view) = published_pair(&mut world, &reg);
+    let inputs = live_click(&mut world, &reg, &view, "#tr-exit");
+    assert_eq!(inputs[0].key_code, 0x1001, "EXIT sends Esc");
+    assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay);
+    let msgs = world.ui_messages(&reg);
+    assert_eq!(msgs.len(), 2, "Hud + Frame after exit: {msgs:?}");
+    assert!(matches!(msgs[0], MessageT::HudView(_)));
+}
+
+#[test]
+fn selector_and_item_action_payload_documents_and_clicks() {
+    // VerbSelect (wield): mockup-06 selector document.
+    let (mut world, reg) = open_modern("w");
+    assert_eq!(world.ui_state(), sim::ui::UiState::VerbSelect);
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("selector"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::selector_html(&mut world, &reg),
+        "payload document == in-process document (verb selector)"
+    );
+    // Row click selects (mouse-only), heading toggles,
+    // search click opens filter entry.
+    let inputs = live_click(&mut world, &reg, &view, "#sel-row-1");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:sel-row-1"));
+    assert_eq!(world.ui.cursor(), 1, "row click selected");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    let heading_id = view
+        .rows
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|r| r.kind == MenuRowKind::Heading)
+        .and_then(|r| r.id.clone())
+        .expect("a heading row");
+    let toggle_id = heading_id.replacen("sel-heading-", "sel-toggle-", 1);
+    live_click(&mut world, &reg, &view, &format!("#{toggle_id}"));
+    let (_hud, view) = published_pair(&mut world, &reg);
+    let heading = view
+        .rows
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|r| r.id.as_deref() == Some(heading_id.as_str()))
+        .expect("heading still published");
+    assert!(heading.collapsed, "section collapsed after toggle click");
+    live_click(&mut world, &reg, &view, &format!("#{toggle_id}"));
+    let (_hud, view) = published_pair(&mut world, &reg);
+    let inputs = live_click(&mut world, &reg, &view, "#sel-search");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:sel-search"));
+    assert!(world.ui.sel_editing(), "search click opened filter entry");
+    world.apply_input(&reg, &esc_input());
+    // Confirm via Enter executes the verb (wield).
+    let (_hud, view) = published_pair(&mut world, &reg);
+    let inputs = live_click(&mut world, &reg, &view, "#sel-confirm");
+    assert_eq!(inputs[0].key_code, KEY_ENTER);
+    assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay, "wield executed");
+
+    // ItemAction: verb buttons carry their hotkeys.
+    let (mut world, reg) =
+        blitz_menu::open_inventory_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("inventory staging");
+    world.apply_input(&reg, &enter_input());
+    assert_eq!(world.ui_state(), sim::ui::UiState::ItemAction);
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("item-action"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::item_action_html(&mut world, &reg),
+        "payload document == in-process document (item-action)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    assert!(html.contains("id=\"sel-verb-drop\""), "Drop offered: {html}");
+    let rocks = carried_count(&world, &reg, "rock");
+    let inputs = live_click(&mut world, &reg, &view, "#sel-verb-drop");
+    assert_eq!(inputs.len(), 1, "verb button sends its hotkey");
+    assert_eq!(inputs[0].key_code, 'd' as i32);
+    assert_eq!(
+        carried_count(&world, &reg, "rock"),
+        rocks - 1,
+        "Drop verb executed through the payload button"
+    );
+}
+
+#[test]
+fn palette_payload_document_and_click() {
+    let (mut world, reg) =
+        blitz_menu::open_palette_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("palette staging");
+    assert_eq!(world.ui_state(), sim::ui::UiState::Palette);
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("palette"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::palette_html(&world),
+        "payload document == in-process document (palette)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    assert!(html.contains("id=\"pal-row-0\""), "entries in document");
+    // The palette panel is menu-owned for right-clicks.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#pal-panel");
+    assert!(blitz_menu::point_on_menu_panel(&mut doc, x, y));
+    // Row click selects + Enter: Eat opens the consume
+    // selector through its key's path.
+    let inputs = live_click(&mut world, &reg, &view, "#pal-row-0");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:pal-row-0"));
+    assert_eq!(
+        world.ui_state(),
+        sim::ui::UiState::VerbSelect,
+        "palette Eat executed"
+    );
+    // F4 over the selector reopens the palette; F4 inside
+    // closes it back — publish follows both ways.
+    world.apply_input(&reg, &key_code_input(0x1104));
+    assert_eq!(world.ui_state(), sim::ui::UiState::Palette);
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("palette"));
+    world.apply_input(&reg, &key_code_input(0x1104));
+    assert_eq!(world.ui_state(), sim::ui::UiState::VerbSelect);
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("selector"));
+}
+
+#[test]
+fn look_extended_targeting_payload_documents_and_clicks() {
+    let (mut world, reg) =
+        blitz_menu::open_look_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("look staging");
+    assert_eq!(world.ui_state(), sim::ui::UiState::LookAround);
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("look"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::look_html(&world, &reg),
+        "payload document == in-process document (look)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    // Panel-owned vs bare world: the engine picks a tile
+    // only off-panel (look click-through), and a
+    // right-click on the panel backs out, never picks.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#rem-extended");
+    assert!(blitz_menu::point_on_menu_panel(&mut doc, x, y));
+    assert!(!blitz_menu::point_on_menu_panel(&mut doc, 4.0, 4.0));
+    // Direction pad sends the vi key.
+    let before = world.ui.look_cursor();
+    let inputs = live_click(&mut world, &reg, &view, "#rem-dir-0-1");
+    assert_eq!(inputs[0].key_code, 'j' as i32, "pad sends j");
+    assert_eq!(world.ui.look_cursor()[1], before[1] + 1, "cursor moved south");
+    // Extended description button + tab + back.
+    let (_hud, view) = published_pair(&mut world, &reg);
+    live_click(&mut world, &reg, &view, "#rem-extended");
+    assert_eq!(world.ui_state(), sim::ui::UiState::ExtendedDesc);
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("extended-desc"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::extended_desc_html(&world, &reg),
+        "payload document == in-process document (extended desc)"
+    );
+    let inputs = live_click(&mut world, &reg, &view, "#rem-desc-t");
+    assert_eq!(inputs[0].key_code, 't' as i32, "tab sends its CDDA key");
+    assert_eq!(world.ui.desc_tab(), sim::ui::DescTab::Terrain);
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::extended_desc_html(&world, &reg),
+        "document matches on the terrain tab"
+    );
+    live_click(&mut world, &reg, &view, "#rem-close");
+    assert_eq!(world.ui_state(), sim::ui::UiState::LookAround, "back to look");
+    // Fast-scroll toggle via its key, then Esc out.
+    let (_hud, view) = published_pair(&mut world, &reg);
+    let fast = world.ui.look_fast_scroll();
+    live_click(&mut world, &reg, &view, "#rem-fast");
+    assert_eq!(world.ui.look_fast_scroll(), !fast, "fast scroll toggled");
+    world.apply_input(&reg, &esc_input());
+    assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay);
+
+    // Targeting (fire): mode switch + confirm execute.
+    let (mut world, reg) =
+        blitz_menu::open_targeting_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("targeting staging");
+    assert_eq!(world.ui_state(), sim::ui::UiState::Targeting);
+    let turn = world.game_turn;
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("targeting"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::look_html(&world, &reg),
+        "payload document == in-process document (targeting)"
+    );
+    live_click(&mut world, &reg, &view, "#rem-mode");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert!(
+        blitz_menu::menu_view_html(&view).contains("Mode: Burst (3)"),
+        "burst shown after mode click"
+    );
+    assert_eq!(world.game_turn, turn, "mode switch costs no turn");
+    let inputs = live_click(&mut world, &reg, &view, "#rem-confirm");
+    assert_eq!(inputs[0].key_code, KEY_ENTER);
+    assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay, "shot fired");
+    assert_eq!(world.game_turn, turn + 1, "firing costs one turn");
+}
+
+#[test]
+fn wait_log_main_menu_payload_documents_and_clicks() {
+    // Wait picker: row click executes through its hotkey.
+    let (mut world, reg) = open_modern("|");
+    assert_eq!(world.ui_state(), sim::ui::UiState::WaitMenu);
+    let turn = world.game_turn;
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("wait"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::wait_html(&world, &reg),
+        "payload document == in-process document (wait)"
+    );
+    live_click(&mut world, &reg, &view, "#rem-wait-1");
+    assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay);
+    assert_eq!(world.game_turn, turn + 60, "second entry = 1 minute");
+
+    // Message log: search, filter, clear, close.
+    let (mut world, reg) = open_modern("hg");
+    world.apply_input(&reg, &enter_input());
+    world.apply_input(&reg, &esc_input());
+    world.apply_input(&reg, &key_input('P'));
+    assert_eq!(world.ui_state(), sim::ui::UiState::MessageLog);
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("message-log"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::log_html(&world, &reg),
+        "payload document == in-process document (message log)"
+    );
+    let inputs = live_click(&mut world, &reg, &view, "#rem-log-search");
+    assert_eq!(
+        inputs[0].text.as_deref(),
+        Some("menu-action:rem-log-search")
+    );
+    for c in "hammer".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input());
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.match_count, 1, "one filtered message");
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::log_html(&world, &reg),
+        "document matches filtered"
+    );
+    live_click(&mut world, &reg, &view, "#rem-log-clear");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert!(
+        !blitz_menu::menu_view_html(&view).contains("Search: hammer"),
+        "filter cleared"
+    );
+    live_click(&mut world, &reg, &view, "#rem-close");
+    assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay);
+
+    // Main menu: tabs via hotkeys, Options item opens.
+    let (mut world, reg) =
+        blitz_menu::open_main_menu_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("main menu staging");
+    assert_eq!(world.ui_state(), sim::ui::UiState::MainMenu);
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("main-menu"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::main_menu_html(&world, &reg),
+        "payload document == in-process document (main menu)"
+    );
+    // MOTD text tab.
+    live_click(&mut world, &reg, &view, "#rem-menu-tab-0");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::main_menu_html(&world, &reg),
+        "document matches on the MOTD tab"
+    );
+    // Settings tab, then Options item (mouse-only).
+    live_click(&mut world, &reg, &view, "#rem-menu-tab-5");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    let inputs = live_click(&mut world, &reg, &view, "#rem-menu-item-0");
+    assert_eq!(
+        inputs[0].text.as_deref(),
+        Some("menu-action:rem-menu-item-0")
+    );
+    assert_eq!(world.ui_state(), sim::ui::UiState::Options, "Options opens");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("options"));
+    world.apply_input(&reg, &esc_input());
+    assert_eq!(world.ui_state(), sim::ui::UiState::MainMenu, "Esc back");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("main-menu"));
+}
+
+#[test]
+fn context_payload_document_and_clicks() {
+    let (mut world, reg) =
+        blitz_menu::open_context_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("context staging");
+    assert_eq!(world.ui_state(), sim::ui::UiState::ContextMenu);
+    let turn = world.game_turn;
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("context"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::context_html(&world, &reg),
+        "payload document == in-process document (context dropdown)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    // Click elsewhere resolves no element (the engine
+    // closes with Esc); the panel itself is menu-owned.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    assert_eq!(
+        blitz_menu::menu_click_inputs(&mut doc, &view, 30.0, 30.0, 0),
+        None,
+        "click elsewhere hits no entry"
+    );
+    assert!(!blitz_menu::point_on_menu_panel(&mut doc, 30.0, 30.0));
+    let pick_up = view
+        .rows
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|r| r.label.as_deref() == Some("Pick up"))
+        .and_then(|r| r.id.clone())
+        .expect("Pick up entry");
+    let (x, y) = center(&html, &format!("#{pick_up}"));
+    assert!(blitz_menu::point_on_menu_panel(&mut doc, x, y));
+    // Entry click executes (mouse-only dispatch).
+    let inputs = live_click(&mut world, &reg, &view, &format!("#{pick_up}"));
+    assert_eq!(
+        inputs[0].text.as_deref(),
+        Some(format!("menu-action:{pick_up}").as_str())
+    );
+    assert_eq!(
+        world.ui_state(),
+        sim::ui::UiState::DropAdjacent,
+        "Pick up opens the transfer screen"
+    );
+    assert_eq!(world.game_turn, turn, "opening costs no turn");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("transfer"));
+}
+
+#[test]
+fn publish_every_modern_state_and_classic_single_frame() {
+    // (drive, expected menu_id; None = HUD only)
+    let cases: &[(&str, Option<&str>)] = &[
+        ("", None),
+        ("i", Some("inventory")),
+        // Crafting publishes Hud+Menu+Verdict+Frame;
+        // covered by publish_ordering_modern_and_classic.
+        ("@", Some("character")),
+        ("hg", Some("transfer")),
+        ("d", Some("transfer")),
+        ("w", Some("selector")),
+        (";", Some("look")),
+        (";e", Some("extended-desc")),
+        ("|", Some("wait")),
+        ("P", Some("message-log")),
+    ];
+    for (keys, menu_id) in cases {
+        let (mut world, reg) = open_modern(keys);
+        let msgs = world.ui_messages(&reg);
+        match menu_id {
+            None => {
+                assert_eq!(msgs.len(), 2, "Modern {keys:?}: Hud + Frame: {msgs:?}");
+                assert!(matches!(msgs[0], MessageT::HudView(_)));
+                assert!(matches!(msgs[1], MessageT::UiFrame(_)));
+            }
+            Some(id) => {
+                let (_hud, view) = published_pair(&mut world, &reg);
+                assert_eq!(view.menu_id.as_deref(), Some(*id), "Modern {keys:?}");
+            }
+        }
+        // Classic twin: exactly one UiFrame, grid stands.
+        let reg_c = DefRegistry::load(&defs_path()).expect("registry loads");
+        let scene = Scene::load_file(&scene_path("parity_lab")).expect("parity_lab loads");
+        let mut classic = World::from_scene(&reg_c, &scene).expect("world builds");
+        classic.snapshot(&reg_c);
+        assert_eq!(classic.ui.menu_style(), MenuStyle::Classic);
+        for c in keys.chars() {
+            classic.apply_input(&reg_c, &key_input(c));
+        }
+        let msgs = classic.ui_messages(&reg_c);
+        assert_eq!(
+            msgs.len(),
+            1,
+            "Classic {keys:?} is one UiFrame: {msgs:?}"
+        );
+        assert!(matches!(msgs[0], MessageT::UiFrame(_)));
+    }
+    // States the key table cannot reach directly.
+    // ItemAction (Enter in Inventory).
+    let (mut world, reg) = open_modern("i");
+    world.apply_input(&reg, &enter_input());
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("item-action"));
+    // Palette (F4).
+    let (mut world, reg) = open_modern("");
+    world.apply_input(&reg, &key_code_input(0x1104));
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("palette"));
+    // Targeting (wield Glock, f).
+    let (mut world, reg) = open_modern("w");
+    world.apply_input(&reg, &key_input('j'));
+    world.apply_input(&reg, &enter_input());
+    world.apply_input(&reg, &key_input('f'));
+    assert_eq!(world.ui_state(), sim::ui::UiState::Targeting);
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("targeting"));
+    // MainMenu + Options under global Modern.
+    let (mut world, reg) =
+        blitz_menu::open_main_menu_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("main menu staging");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("main-menu"));
+    world.apply_input(&reg, &enter_input());
+    assert_eq!(world.ui_state(), sim::ui::UiState::Options);
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("options"));
+    // ContextMenu.
+    let (mut world, reg) =
+        blitz_menu::open_context_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("context staging");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("context"));
+    // Per-menu Classic override under global Modern: that
+    // menu is Classic — no HUD, no MenuView, the grid
+    // stands exactly as Classic (a seated HUD would
+    // suppress the Classic grid it must show).
+    let (mut world, reg) = open_modern("");
+    world
+        .ui
+        .set_menu_override(sim::ui::MenuId::Inventory, Some(MenuStyle::Classic));
+    world.apply_input(&reg, &key_input('i'));
+    assert_eq!(world.ui_state(), sim::ui::UiState::Inventory);
+    let msgs = world.ui_messages(&reg);
+    assert_eq!(
+        msgs.len(),
+        1,
+        "Classic-overridden inventory is one UiFrame: {msgs:?}"
+    );
+    assert!(matches!(msgs[0], MessageT::UiFrame(_)));
+}
+
+/// Suppression with an 8b menu + HUD seated (transfer):
+/// grid+HUD+menu == HUD+menu byte-for-byte; Classic grid
+/// alone differs. GPU gate: skips loudly with no adapter.
+#[test]
+fn modern_8b_frame_suppresses_sim_grid_pixels() {
+    let gpu = pollster::block_on(async {
+        let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        instance_desc.backends = wgpu::Backends::all();
+        let instance = wgpu::Instance::new(instance_desc);
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::default(),
+                compatible_surface: None,
+                force_fallback_adapter: false,
+                apply_limit_buckets: false,
+            })
+            .await
+            .ok()?;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("menu-view-gate-8b-device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: treebuild::render::rt_device_limits(),
+                memory_hints: Default::default(),
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                trace: wgpu::Trace::Off,
+            })
+            .await
+            .ok()?;
+        Some((instance, adapter, device, queue))
+    });
+    let Some((instance, adapter, device, queue)) = gpu else {
+        eprintln!(
+            "================================================================\n\
+             modern_8b_frame_suppresses_sim_grid_pixels: NOT RUN — no wgpu adapter.\n\
+             This run proves NOTHING about Modern suppression.\n\
+             ================================================================"
+        );
+        return;
+    };
+    let size = (640, 360);
+    let (mut world, reg) =
+        blitz_menu::open_pickup_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("pickup staging");
+    let (hud, view) = published_pair(&mut world, &reg);
+    let seat = |doc: &mut blitz_html::HtmlDocument| {
+        let mut renderer =
+            blitz_menu::BlitzMenuRenderer::new(&instance, &adapter, &device, &queue, size.0, size.1)
+                .expect("blitz renderer");
+        renderer.render(doc).expect("blitz render");
+        engine::frame::BlitzUiFrame {
+            texture: renderer.texture().clone(),
+            view: renderer.srgb_view().clone(),
+            size,
+        }
+    };
+    let hud_frame = seat(&mut blitz_menu::build_hud_document(&hud, size.0, size.1));
+    let menu_frame = seat(&mut blitz_menu::build_menu_document(&view, size.0, size.1));
+    let (store, note) = engine::frame::stub_ui_store(size.0, size.1, false).expect("stub ui");
+    let prepared = engine::frame::prepare_ui(&store, &note).expect("prepare ui");
+    let render = |args: &engine::capture::CaptureArgs| -> Vec<u8> {
+        let outcome = engine::frame::render_frame(&device, &queue, args).expect("render_frame");
+        let (img, _) =
+            engine::frame::readback_rgba(&device, &queue, &outcome.texture, outcome.size)
+                .expect("readback");
+        img.into_raw()
+    };
+    let mut base = engine::capture::CaptureArgs::default();
+    base.size = size;
+    let mut classic = base.clone();
+    classic.ui = Some(prepared.clone());
+    let classic_px = render(&classic);
+    let mut modern = base.clone();
+    modern.blitz_hud = Some(hud_frame.clone());
+    modern.blitz_ui = Some(menu_frame.clone());
+    let modern_px = render(&modern);
+    let mut modern_grid = base.clone();
+    modern_grid.ui = Some(prepared);
+    modern_grid.blitz_hud = Some(hud_frame);
+    modern_grid.blitz_ui = Some(menu_frame);
+    assert_eq!(
+        render(&modern_grid),
+        modern_px,
+        "grid+HUD+transfer == HUD+transfer: no sim grid under Modern"
+    );
+    assert_ne!(
+        classic_px, modern_px,
+        "Classic grid frame differs from the Modern transfer frame"
+    );
+}

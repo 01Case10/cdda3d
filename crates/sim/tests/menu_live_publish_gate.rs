@@ -464,3 +464,90 @@ fn classic_publish_unchanged_and_menu_action_ignored() {
     assert_eq!(kinds(&msgs), ["MenuView", "UiFrame"]);
     assert_eq!(menu(&msgs).match_count, 1);
 }
+
+/// Slice 8b: every remaining Modern menu publishes
+/// HudView + MenuView + UiFrame (interim guard gone);
+/// mouse-only dispatch executes; Classic twins publish a
+/// single UiFrame and ignore menu-actions.
+#[test]
+fn modern_8b_publish_and_dispatch_classic_unchanged() {
+    // Transfer: publish, amount popup dispatch, take-all.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    for c in "hhhhg".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    let msgs = world.ui_messages(&reg);
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("transfer"));
+    let msgs = world.apply_input(&reg, &menu_action("tr-amount-option"));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert_eq!(
+        menu(&msgs).panels.as_deref().map_or(0, |p| p.len()),
+        3,
+        "amount popup rides as third panel group"
+    );
+    // Modal: a row action behind the popup is ignored.
+    let msgs = world.apply_input(&reg, &menu_action("tr-row-right-0"));
+    assert!(msgs.is_empty(), "popup is modal: {msgs:?}");
+    let msgs = world.apply_input(&reg, &menu_action("tr-prompt-half"));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    assert!(world.ui.transfer_prompt().is_none(), "Esc cancels popup");
+    let msgs = world.apply_input(&reg, &menu_action("tr-take-all"));
+    // World-change messages ride ahead of the UI tail.
+    assert_eq!(
+        &kinds(&msgs)[kinds(&msgs).len() - 3..],
+        ["HudView", "MenuView", "UiFrame"]
+    );
+    assert!(
+        world.tile_stacks([4, 8, 0]).is_empty(),
+        "take-all emptied the pile"
+    );
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+
+    // Palette (F4), look, wait, log: publish + menu ids.
+    let msgs = world.apply_input(&reg, &key_code_input(0x1104));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("palette"));
+    let msgs = world.apply_input(&reg, &menu_action("pal-row-0"));
+    assert_eq!(world.ui_state(), sim::ui::UiState::VerbSelect);
+    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("selector"));
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    let msgs = world.apply_input(&reg, &key_input(';'));
+    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("look"));
+    let msgs = world.apply_input(&reg, &key_input('e'));
+    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("extended-desc"));
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    let msgs = world.apply_input(&reg, &key_input('|'));
+    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("wait"));
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    let msgs = world.apply_input(&reg, &key_input('P'));
+    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("message-log"));
+    let msgs = world.apply_input(&reg, &menu_action("rem-log-search"));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+
+    // Classic twins: single UiFrame; menu-action ignored;
+    // F4 does nothing (no palette in Classic).
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    for c in "hhhhg".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    let msgs = world.ui_messages(&reg);
+    assert_eq!(kinds(&msgs), ["UiFrame"], "Classic pickup grid stands");
+    let msgs = world.apply_input(&reg, &menu_action("tr-take-all"));
+    assert!(msgs.is_empty(), "Classic ignores menu-action: {msgs:?}");
+    assert_eq!(
+        world.tile_items([4, 8, 0]).map(|t| t.1),
+        Some(5),
+        "nothing moved in Classic"
+    );
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    let msgs = world.apply_input(&reg, &key_code_input(0x1104));
+    assert!(msgs.is_empty(), "Classic F4 is unbound: {msgs:?}");
+    assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay);
+    let msgs = world.apply_input(&reg, &key_input(';'));
+    assert_eq!(kinds(&msgs), ["UiFrame"], "Classic look grid stands");
+}

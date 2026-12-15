@@ -32,7 +32,7 @@ use proto::{
     MenuLineT, MenuRowKind, MenuRowT, MenuViewT, VideoResolutionT, VideoStateT, WindowMode,
 };
 use sim::ui::{
-    CharacterTab, CraftDisplayRow, ItemVerb, MenuStyle, SelRow, TransferSide, Ui, INVENTORY_TABS,
+    CharacterTab, CraftDisplayRow, ItemVerb, MenuStyle, TransferSide, Ui, INVENTORY_TABS,
 };
 use sim::{DefRegistry, World};
 use vello_gpu::{RenderOptions, RenderTarget, RenderTargetConfig, Renderer as VelloRenderer};
@@ -110,7 +110,10 @@ fn stat_line(line: &MenuLineT) -> String {
 /// only by the payload (the in-process builders now
 /// delegate here through the sim's payload builders, so
 /// the two documents are byte-identical by construction —
-/// menu_view_gate asserts it). Unknown menu ids render
+/// menu_view_gate asserts it). Slice 8b adds the remaining
+/// menus (transfer/selector/item-action/palette/look/
+/// targeting/extended-desc/wait/message-log/main-menu/
+/// context) the same way. Unknown menu ids render
 /// title + rows + footer generically (a menu the engine
 /// cannot template still shows its real rows, never a
 /// blank).
@@ -119,6 +122,17 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
         Some("inventory") => return inventory_view_html(view),
         Some("crafting") => return crafting_view_html(view),
         Some("character") => return character_view_html(view),
+        // Slice 8b: the remaining Modern menus.
+        Some("transfer") => return transfer_view_html(view),
+        Some("selector") => return selector_view_html(view),
+        Some("item-action") => return item_action_view_html(view),
+        Some("palette") => return palette_view_html(view),
+        Some("look") | Some("targeting") => return look_view_html(view),
+        Some("extended-desc") => return extended_desc_view_html(view),
+        Some("wait") => return wait_view_html(view),
+        Some("message-log") => return log_view_html(view),
+        Some("main-menu") => return main_menu_view_html(view),
+        Some("context") => return context_view_html(view),
         _ => {}
     }
     let rows = view.rows.as_deref().unwrap_or(&[]);
@@ -275,6 +289,648 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
   <footer>{footer}</footer>
 </main></body></html>"#,
         body.join("\n")
+    )
+}
+
+
+// ---------------------------------------------------------------------
+// Slice 8b templates: the remaining Modern menus from
+// their `MenuView` payload alone. Same document
+// structure, element ids, classes and CSS the in-process
+// builders produced; those builders now delegate here
+// through the sim payload builders, so payload and
+// in-process documents are byte-identical by construction
+// (menu_view_gate asserts it per menu).
+// ---------------------------------------------------------------------
+
+/// A detail button by id (footer/prompt/controls/panel
+/// buttons ride in `detail.buttons`, slice 8b).
+fn detail_button<'a>(view: &'a MenuViewT, id: &str) -> Option<&'a MenuRowT> {
+    view.detail
+        .as_deref()?
+        .buttons
+        .as_deref()?
+        .iter()
+        .find(|b| pstr(&b.id) == id)
+}
+
+fn button_label(view: &MenuViewT, id: &str) -> String {
+    detail_button(view, id)
+        .map(|b| escape_html(pstr(&b.label)))
+        .unwrap_or_default()
+}
+
+/// A panel line's value by label (transfer category/foot,
+/// prompt fields, selector quantity).
+fn panel_line<'a>(panel: &'a proto::MenuGroupT, label: &str) -> &'a str {
+    panel
+        .lines
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .find(|l| pstr(&l.label) == label)
+        .map(|l| pstr(&l.value))
+        .unwrap_or("")
+}
+
+/// The FO4 transfer document from its payload alone.
+fn transfer_view_html(view: &MenuViewT) -> String {
+    let panels = view.panels.as_deref().unwrap_or(&[]);
+    let focus_left = view
+        .flags
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .any(|f| f == "focus-left");
+    let rows = view.rows.as_deref().unwrap_or(&[]);
+    let mut panels_html = String::new();
+    for (idx, slug) in [(0usize, "left"), (1usize, "right")] {
+        let panel = panels.get(idx);
+        let title = panel.map(|p| pstr(&p.title)).unwrap_or("");
+        let cat = panel.map(|p| panel_line(p, "category")).unwrap_or("");
+        let foot = panel.map(|p| panel_line(p, "foot")).unwrap_or("");
+        let focused = if (idx == 0) == focus_left {
+            " focused"
+        } else {
+            ""
+        };
+        let prefix = format!("tr-row-{slug}-");
+        let side_rows: Vec<&MenuRowT> = rows
+            .iter()
+            .filter(|r| pstr(&r.id).starts_with(&prefix))
+            .collect();
+        let mut rows_html = String::new();
+        if side_rows.is_empty() {
+            rows_html.push_str(r#"<div class="tr-empty">(empty)</div>"#);
+        }
+        for row in side_rows {
+            let sel = if row.selected { " selected" } else { "" };
+            let count = if row.count > 1 {
+                format!(" ({})", row.count)
+            } else {
+                String::new()
+            };
+            let tags_text = pstr(&row.checked_text);
+            let tags = format!(
+                "{}{}",
+                if tags_text.split_whitespace().any(|t| t == "worn") {
+                    r#" <span class="tr-tag">[worn]</span>"#
+                } else {
+                    ""
+                },
+                if tags_text.split_whitespace().any(|t| t == "wielded") {
+                    r#" <span class="tr-tag">[wielded]</span>"#
+                } else {
+                    ""
+                },
+            );
+            let weight = row
+                .columns
+                .as_deref()
+                .and_then(|c| c.first())
+                .map(|c| c.as_str())
+                .unwrap_or("");
+            rows_html.push_str(&format!(
+                r#"<div class="tr-row{sel}" id="{}"><span class="tr-name">{}{count}{tags}</span><span class="tr-weight">{weight}</span></div>"#,
+                escape_html(pstr(&row.id)),
+                escape_html(pstr(&row.label)),
+            ));
+        }
+        panels_html.push_str(&format!(
+            r#"<section id="tr-panel-{slug}" class="panel tr-panel{focused}">
+  <div class="tr-title"><span class="tr-cat-arrow" id="tr-cat-{slug}-prev">&lt;</span> {title}: {cat} <span class="tr-cat-arrow" id="tr-cat-{slug}-next">&gt;</span></div>
+  <div class="tr-rows">{rows_html}</div>
+  <div class="tr-capacity">{}</div>
+</section>"#,
+            escape_html(foot)
+        ));
+    }
+    let detail = view.detail.as_deref();
+    let detail_html = match detail {
+        Some(d) if d.description.is_some() => {
+            let stats = d.stats.as_deref().unwrap_or(&[]);
+            let stat = |label: &str| {
+                stats
+                    .iter()
+                    .find(|l| pstr(&l.label) == label)
+                    .map(stat_line)
+                    .unwrap_or_default()
+            };
+            let amount_option = match detail_button(view, "tr-amount-option") {
+                Some(b) => format!(
+                    r#"<div class="verb-button primary" id="tr-amount-option">{}</div>"#,
+                    escape_html(pstr(&b.label))
+                ),
+                None => String::new(),
+            };
+            format!(
+                r#"<h1>{}</h1>
+<p id="tr-description">{}</p>
+<div class="detail-stats">{}
+{}{}</div>{amount_option}"#,
+                escape_html(pstr(&d.title)),
+                escape_html(pstr(&d.description)),
+                stat("Weight"),
+                stat("Volume"),
+                stat("Value"),
+            )
+        }
+        Some(d) => format!("<h1>{}</h1>", escape_html(pstr(&d.title))),
+        None => "<h1>(nothing selected)</h1>".to_string(),
+    };
+    let prompt_html = match panels.get(2) {
+        Some(prompt) => format!(
+            r#"<div id="tr-prompt-backdrop"><div id="tr-prompt"><div class="tr-prompt-title">{} amount: {}</div>
+<div class="tr-prompt-qty"><span class="qty-button" id="tr-prompt-minus">-</span><span class="tr-prompt-amount">{} / {}</span><span class="qty-button" id="tr-prompt-plus">+</span></div>
+<div class="tr-prompt-buttons"><span class="verb-button" id="tr-prompt-one">1</span><span class="verb-button" id="tr-prompt-half">Half</span><span class="verb-button" id="tr-prompt-all">All</span></div>
+<div class="tr-prompt-buttons"><span class="verb-button primary" id="tr-prompt-confirm">{}</span><span class="verb-button" id="tr-prompt-cancel">Cancel</span></div></div></div>"#,
+            escape_html(panel_line(prompt, "verb")),
+            escape_html(panel_line(prompt, "name")),
+            escape_html(panel_line(prompt, "qty")),
+            escape_html(panel_line(prompt, "count")),
+            button_label(view, "tr-prompt-confirm"),
+        ),
+        None => String::new(),
+    };
+    let amount_foot = match detail_button(view, "tr-amount") {
+        Some(b) => format!(
+            r#"<span class="tr-foot" id="tr-amount">{}</span>"#,
+            escape_html(pstr(&b.label))
+        ),
+        None => String::new(),
+    };
+    format!(
+        r#"<!DOCTYPE html>
+<html><head><style>{SELECTORS_CSS}</style></head>
+<body><main id="transfer">
+  <div id="tr-panels">{panels_html}</div>
+  <aside id="tr-detail" class="panel">{detail_html}</aside>
+  <footer id="tr-footer"><span class="tr-foot" id="tr-transfer">{}</span>{amount_foot}<span class="tr-foot" id="tr-take-all">{}</span><span class="tr-foot" id="tr-sort">{}</span><span class="tr-foot" id="tr-exit">{}</span></footer>
+  {prompt_html}
+</main></body></html>"#,
+        button_label(view, "tr-transfer"),
+        button_label(view, "tr-take-all"),
+        button_label(view, "tr-sort"),
+        button_label(view, "tr-exit"),
+    )
+}
+
+/// The mockup-06 selector document from its payload alone.
+fn selector_view_html(view: &MenuViewT) -> String {
+    let selector = view
+        .flags
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .any(|f| f == "selector");
+    let matches = view.match_count;
+    let match_word = if matches == 1 { "match" } else { "matches" };
+    let search = pstr(&view.search_text);
+    let search_inner = if search.is_empty() {
+        r#"<span class="placeholder">type to filter</span>"#.to_string()
+    } else {
+        escape_html(search)
+    };
+    let mut rows_html = String::new();
+    for row in view.rows.as_deref().unwrap_or(&[]) {
+        match row.kind {
+            MenuRowKind::Heading => {
+                let glyph = if row.collapsed { "[+]" } else { "[-]" };
+                let count_txt = if row.collapsed {
+                    format!(" ({})", row.count)
+                } else {
+                    String::new()
+                };
+                let slug = pstr(&row.id)
+                    .strip_prefix("sel-heading-")
+                    .unwrap_or("");
+                rows_html.push_str(&format!(
+                    r#"<h3 class="category-heading" id="sel-heading-{slug}"><span class="section-toggle" id="sel-toggle-{slug}">{glyph}</span> {}{count_txt}</h3>"#,
+                    escape_html(pstr(&row.label))
+                ));
+            }
+            _ => {
+                let sel = if row.selected { " selected" } else { "" };
+                let count = if row.count > 1 {
+                    format!(" x{}", row.count)
+                } else {
+                    String::new()
+                };
+                let check = if selector {
+                    format!(
+                        r#"<span class="item-check">{}</span>"#,
+                        escape_html(pstr(&row.checked_text))
+                    )
+                } else {
+                    String::new()
+                };
+                let take = pstr(&row.detail);
+                let columns = row.columns.as_deref().unwrap_or(&[]);
+                let weight = columns.first().map(|c| c.as_str()).unwrap_or("");
+                let volume = columns.get(1).map(|c| c.as_str()).unwrap_or("");
+                rows_html.push_str(&format!(
+                    r#"<div class="item-row{sel}" id="{}">{check}<span class="item-name">{}{count}{take}</span><span class="item-weight">{weight}</span><span class="item-volume">{volume}</span></div>"#,
+                    escape_html(pstr(&row.id)),
+                    escape_html(pstr(&row.label)),
+                ));
+            }
+        }
+    }
+    if matches == 0 {
+        rows_html.push_str(r#"<div class="worn-empty">(no matches)</div>"#);
+    }
+    let qty_controls = if selector {
+        let panel = view.panels.as_deref().and_then(|p| p.first());
+        let qty = panel.map(|p| panel_line(p, "qty")).unwrap_or("0");
+        let count = panel.map(|p| panel_line(p, "count")).unwrap_or("0");
+        format!(
+            r#"<div class="control-button" id="sel-mark-all">Mark all</div><span class="qty-prompt">Quantity: [ {qty} / {count} ]</span><div class="qty-button" id="sel-qty-minus">-</div><div class="qty-button" id="sel-qty-plus">+</div>"#
+        )
+    } else {
+        r#"<span class="qty-prompt">Only eligible items are listed.</span>"#.to_string()
+    };
+    let detail = view.detail.as_deref();
+    let detail_html = match detail {
+        Some(d) if d.description.is_some() => {
+            let stats = d.stats.as_deref().unwrap_or(&[]);
+            let stat = |label: &str| {
+                stats
+                    .iter()
+                    .find(|l| pstr(&l.label) == label)
+                    .map(stat_line)
+                    .unwrap_or_default()
+            };
+            format!(
+                r#"<h1>{}</h1>
+<p id="sel-description">{}</p>
+<div class="detail-stats">{}
+{}</div>
+<div class="verb-button primary" id="sel-confirm">{}</div>
+<div class="verb-button" id="sel-mark-all-2">Mark all</div>
+<p class="verb-note">{}</p>"#,
+                escape_html(pstr(&d.title)),
+                escape_html(pstr(&d.description)),
+                stat("Weight"),
+                stat("Volume"),
+                button_label(view, "sel-confirm"),
+                escape_html(
+                    d.notes
+                        .as_deref()
+                        .and_then(|n| n.first())
+                        .map(|n| n.as_str())
+                        .unwrap_or("")
+                ),
+            )
+        }
+        Some(d) => format!(
+            r#"<h1>{}</h1>
+<div class="verb-button primary" id="sel-confirm">{}</div>"#,
+            escape_html(pstr(&d.title)),
+            button_label(view, "sel-confirm"),
+        ),
+        None => String::new(),
+    };
+    format!(
+        r#"<!DOCTYPE html>
+<html><head><style>{SELECTORS_CSS}</style></head>
+<body><main id="selector">
+  <section id="sel-list-panel" class="panel">
+    <h1>{}</h1>
+    <div class="search-row"><span class="search-label">Search</span><div id="sel-search">{search_inner}<span id="sel-match-count">{matches} {match_word}</span></div></div>
+    <div class="controls-row">{qty_controls}</div>
+    <div class="capacity-line">{}</div>
+    <div id="sel-rows">{rows_html}</div>
+    <footer>{}</footer>
+  </section>
+  <aside id="sel-detail" class="panel">{detail_html}</aside>
+</main></body></html>"#,
+        escape_html(pstr(&view.title)),
+        rich_text(pstr(&view.header_line)),
+        rich_text(pstr(&view.footer)),
+    )
+}
+
+/// The item-action document from its payload alone.
+fn item_action_view_html(view: &MenuViewT) -> String {
+    let mut verbs = String::new();
+    for (i, row) in view.rows.as_deref().unwrap_or(&[]).iter().enumerate() {
+        let primary = if i == 0 { " primary" } else { "" };
+        let sel = if row.selected { " selected" } else { "" };
+        verbs.push_str(&format!(
+            r#"<div class="verb-button{primary}{sel}" id="{}">{}</div>"#,
+            escape_html(pstr(&row.id)),
+            escape_html(pstr(&row.label)),
+        ));
+    }
+    let detail = view.detail.as_deref();
+    let title = detail.map(|d| pstr(&d.title)).unwrap_or("");
+    let note = detail
+        .and_then(|d| d.notes.as_deref())
+        .and_then(|n| n.first())
+        .map(|n| n.as_str())
+        .unwrap_or("");
+    format!(
+        r#"<!DOCTYPE html>
+<html><head><style>{SELECTORS_CSS}</style></head>
+<body><main id="selector">
+  <section id="sel-detail" class="panel">
+    <h1>{}</h1>
+    <div id="sel-verbs">{verbs}</div>
+    <p class="verb-note">{}</p>
+  </section>
+</main></body></html>"#,
+        escape_html(title),
+        escape_html(note),
+    )
+}
+
+/// The command palette document from its payload alone.
+fn palette_view_html(view: &MenuViewT) -> String {
+    let query = pstr(&view.search_text);
+    let query_inner = if query.is_empty() {
+        r#"<span class="placeholder">type what you want to do</span>"#.to_string()
+    } else {
+        escape_html(query)
+    };
+    let rows = view.rows.as_deref().unwrap_or(&[]);
+    let mut rows_html = String::new();
+    if rows.is_empty() {
+        rows_html.push_str(r#"<div class="pal-empty">(no matching commands)</div>"#);
+    }
+    for row in rows {
+        let sel = if row.selected { " selected" } else { "" };
+        rows_html.push_str(&format!(
+            r#"<div class="pal-row{sel}" id="{}"><span class="pal-label">{}</span><span class="pal-detail">&nbsp;- {}</span><span class="pal-key">{}</span></div>"#,
+            escape_html(pstr(&row.id)),
+            escape_html(pstr(&row.label)),
+            escape_html(pstr(&row.detail)),
+            escape_html(pstr(&row.checked_text)),
+        ));
+    }
+    let footer = pstr(&view.footer);
+    let (accent, rest) = footer.split_once('\n').unwrap_or((footer, ""));
+    format!(
+        r#"<!DOCTYPE html>
+<html><head><style>{PALETTE_CSS}</style></head>
+<body><main id="palette">
+  <section id="pal-panel">
+    <div id="pal-query">&gt; {query_inner}</div>
+    <div id="pal-rows">{rows_html}</div>
+    <footer><span class="accent">{}</span><br>{}</footer>
+  </section>
+</main></body></html>"#,
+        escape_html(accent),
+        escape_html(rest),
+    )
+}
+
+/// The direction pad (fixed template furniture; the pad
+/// buttons' vi keys ride in the payload's `tabs` for
+/// click routing).
+
+
+/// The look / targeting side panel from its payload alone.
+fn look_view_html(view: &MenuViewT) -> String {
+    let mut info = String::new();
+    if let Some(panel) = view.panels.as_deref().and_then(|p| p.first()) {
+        for line in panel.lines.as_deref().unwrap_or(&[]) {
+            info.push_str(&format!(
+                r#"<div class="rem-line {}">{}</div>"#,
+                escape_html(pstr(&line.label)),
+                esc(pstr(&line.value))
+            ));
+        }
+    }
+    let mut lines = String::new();
+    for row in view.rows.as_deref().unwrap_or(&[]) {
+        lines.push_str(&format!(
+            r#"<div class="rem-line {}">{}</div>"#,
+            escape_html(pstr(&row.detail)),
+            esc(pstr(&row.label))
+        ));
+    }
+    let buttons = view
+        .detail
+        .as_deref()
+        .and_then(|d| d.buttons.as_deref())
+        .unwrap_or(&[]);
+    let btn = |b: &MenuRowT| {
+        let primary = if matches!(pstr(&b.id), "rem-confirm" | "rem-extended") {
+            " primary"
+        } else {
+            ""
+        };
+        format!(
+            r#"<div class="rem-btn{primary}" id="{}">{}</div>"#,
+            escape_html(pstr(&b.id)),
+            escape_html(pstr(&b.label))
+        )
+    };
+    let buttons_html = if buttons.iter().any(|b| pstr(&b.id) == "rem-extended") {
+        format!(
+            r#"<div class="rem-btns">{}{}</div><div class="rem-btns">{}{}</div>"#,
+            buttons.first().map(&btn).unwrap_or_default(),
+            buttons.get(1).map(&btn).unwrap_or_default(),
+            buttons.get(2).map(&btn).unwrap_or_default(),
+            buttons.get(3).map(&btn).unwrap_or_default(),
+        )
+    } else {
+        format!(
+            r#"<div class="rem-btns">{}</div>"#,
+            buttons.iter().map(&btn).collect::<String>()
+        )
+    };
+    let pad = rem_pad_html();
+    rem_doc(&format!(
+        r#"<main class="rem-side"><section class="rem-panel">
+<div class="rem-title">{}</div>
+{info}{lines}{buttons_html}{pad}
+<div class="rem-footer">{}</div>
+</section></main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.footer)),
+    ))
+}
+
+/// The extended-description document from its payload alone.
+fn extended_desc_view_html(view: &MenuViewT) -> String {
+    let mut tabs = String::new();
+    for tab in view.tabs.as_deref().unwrap_or(&[]) {
+        let sel = if tab.selected { " selected" } else { "" };
+        tabs.push_str(&format!(
+            r#"<div class="rem-tab{sel}" id="{}">{}</div>"#,
+            escape_html(pstr(&tab.id)),
+            esc(pstr(&tab.label))
+        ));
+    }
+    let body: String = view
+        .rows
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .map(|row| {
+            format!(
+                r#"<div class="rem-line {}">{}</div>"#,
+                escape_html(pstr(&row.detail)),
+                esc(pstr(&row.label))
+            )
+        })
+        .collect();
+    rem_doc(&format!(
+        r#"<main class="rem-centre"><section class="rem-panel rem-wide">
+<div class="rem-title">{}</div>
+<div class="rem-tabs">{tabs}</div>
+{body}
+<div class="rem-btns"><div class="rem-btn" id="rem-close">{}</div></div>
+</section></main>"#,
+        escape_html(pstr(&view.title)),
+        button_label(view, "rem-close"),
+    ))
+}
+
+/// The wait/sleep picker document from its payload alone.
+fn wait_view_html(view: &MenuViewT) -> String {
+    let mut rows = String::new();
+    for row in view.rows.as_deref().unwrap_or(&[]) {
+        let sel = if row.selected { " selected" } else { "" };
+        rows.push_str(&format!(
+            r#"<div class="rem-row{sel}" id="{}"><span class="grow">{}</span></div>"#,
+            escape_html(pstr(&row.id)),
+            esc(pstr(&row.label))
+        ));
+    }
+    rem_doc(&format!(
+        r#"<main class="rem-centre"><section class="rem-panel rem-narrow">
+<div class="rem-title">{}</div>
+{rows}
+<div class="rem-footer">{}</div>
+</section></main>"#,
+        escape_html(pstr(&view.title)),
+        escape_html(pstr(&view.footer)),
+    ))
+}
+
+/// The message-log document from its payload alone.
+fn log_view_html(view: &MenuViewT) -> String {
+    let matches = view.match_count;
+    let editing = view
+        .flags
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .any(|f| f == "editing");
+    let mut rows = String::new();
+    if matches == 0 {
+        rows.push_str(r#"<div class="rem-line rem-dim">(no messages yet)</div>"#);
+    }
+    for row in view.rows.as_deref().unwrap_or(&[]) {
+        rows.push_str(&format!(
+            r#"<div class="rem-msg"><span class="rem-time">{}</span><span>{}</span></div>"#,
+            esc(pstr(&row.detail)),
+            esc(pstr(&row.label))
+        ));
+    }
+    rem_doc(&format!(
+        r#"<main class="rem-centre"><section class="rem-panel rem-wide">
+<div class="rem-title">{}</div>
+<div class="rem-search" id="rem-log-search">Search: {}{} <span class="rem-dim">({matches} matches)</span></div>
+{rows}
+<div class="rem-btns"><div class="rem-btn" id="rem-log-clear">{}</div><div class="rem-btn" id="rem-log-up">{}</div><div class="rem-btn" id="rem-log-down">{}</div><div class="rem-btn" id="rem-close">{}</div></div>
+<div class="rem-footer">{}</div>
+</section></main>"#,
+        escape_html(pstr(&view.title)),
+        esc(pstr(&view.search_text)),
+        if editing { "▌" } else { "" },
+        button_label(view, "rem-log-clear"),
+        button_label(view, "rem-log-up"),
+        button_label(view, "rem-log-down"),
+        button_label(view, "rem-close"),
+        escape_html(pstr(&view.footer)),
+    ))
+}
+
+/// The main-menu document from its payload alone.
+fn main_menu_view_html(view: &MenuViewT) -> String {
+    let mut tabs = String::new();
+    for tab in view.tabs.as_deref().unwrap_or(&[]) {
+        let sel = if tab.selected { " selected" } else { "" };
+        tabs.push_str(&format!(
+            r#"<div class="rem-tab{sel}" id="{}">{}</div>"#,
+            escape_html(pstr(&tab.id)),
+            esc(pstr(&tab.label))
+        ));
+    }
+    let is_text = view
+        .flags
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .any(|f| f == "text");
+    let list_note = pstr(&view.list_note);
+    let content = if is_text {
+        let text = view
+            .detail
+            .as_deref()
+            .map(|d| pstr(&d.description))
+            .unwrap_or("");
+        format!(r#"<div class="rem-text">{}</div>"#, esc(text))
+    } else if !list_note.is_empty() {
+        format!(
+            r#"<div class="rem-line rem-dim">{}</div>"#,
+            esc(list_note)
+        )
+    } else {
+        let mut rows = String::new();
+        for row in view.rows.as_deref().unwrap_or(&[]) {
+            let sel = if row.selected { " selected" } else { "" };
+            rows.push_str(&format!(
+                r#"<div class="rem-row{sel}" id="{}"><span class="grow">{}</span></div>"#,
+                escape_html(pstr(&row.id)),
+                esc(pstr(&row.label))
+            ));
+        }
+        rows
+    };
+    let footer = pstr(&view.footer);
+    let tip = if footer.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<div class="rem-footer">{}</div>"#, esc(footer))
+    };
+    rem_doc(&format!(
+        r#"<main class="rem-centre"><section class="rem-panel rem-wide">
+<div class="rem-title">{}</div>
+<div class="rem-sub">{}</div>
+<div class="rem-tabs">{tabs}</div>
+{content}{tip}
+</section></main>"#,
+        escape_html(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+    ))
+}
+
+/// The contextual-dropdown document from its payload alone.
+fn context_view_html(view: &MenuViewT) -> String {
+    let (left, top) = pstr(&view.header_line)
+        .split_once(',')
+        .unwrap_or(("0", "0"));
+    let mut rows = String::new();
+    for row in view.rows.as_deref().unwrap_or(&[]) {
+        let sel = if row.selected { " selected" } else { "" };
+        rows.push_str(&format!(
+            r#"<div class="ctx-row{sel}" id="{}">{}</div>"#,
+            escape_html(pstr(&row.id)),
+            esc(pstr(&row.label))
+        ));
+    }
+    format!(
+        "<!DOCTYPE html>\n<html><head><style>{CONTEXT_CSS}</style></head>\n<body>\
+         <section class=\"ctx-panel\" style=\"left:{left}px;top:{top}px\">\
+         <div class=\"ctx-title\">{}</div>{rows}\
+         <div class=\"ctx-footer\">{}</div>\
+         </section></body></html>",
+        esc(pstr(&view.title)),
+        esc(pstr(&view.footer)),
     )
 }
 
@@ -1399,14 +2055,6 @@ fn escape_html(text: &str) -> String {
     out
 }
 
-fn kg(grams: u64) -> f64 {
-    grams as f64 / 1000.0
-}
-
-fn lbs(grams: u64) -> f64 {
-    grams as f64 / 453.59237
-}
-
 /// Slice 2 — build the Modern Inventory document's HTML from
 /// live sim state (mockup 01 look): search box with match
 /// count, category tabs, grouped rows with weight/volume
@@ -2254,11 +2902,11 @@ pub fn workspace_root() -> Option<std::path::PathBuf> {
     None
 }
 
-/// Render the named Blitz menu (`"options"`, `"inventory"`,
-/// `"inventory-collapsed"`, or `"crafting"`)
-/// from a live sim world into an offscreen texture on
-/// `device`, sized `size`. Returns the frame for
-/// `CaptureArgs::blitz_ui`.
+/// Render the named Blitz menu from a live sim world
+/// into offscreen textures on `device`, sized `size`.
+/// Returns `(menu, hud)` frames for
+/// `CaptureArgs::blitz_ui` / `blitz_hud`, built through
+/// the live publish path (slice 8b).
 pub fn render_menu_frame(
     instance: &wgpu::Instance,
     adapter: &wgpu::Adapter,
@@ -2266,58 +2914,57 @@ pub fn render_menu_frame(
     queue: &wgpu::Queue,
     name: &str,
     size: (u32, u32),
-) -> Result<crate::frame::BlitzUiFrame, String> {
+) -> Result<
+    (
+        Option<crate::frame::BlitzUiFrame>,
+        Option<crate::frame::BlitzUiFrame>,
+    ),
+    String,
+> {
     let root = workspace_root().ok_or("workspace root not found")?;
     let defs = root.join("tools/sim-defs/generated/defs.json");
     let scene = root.join("crates/sim/scenes/parity_lab.toml");
-    let mut doc = match name {
-        "options" => {
-            let (world, _reg) = open_options_world(&defs, &scene)?;
-            build_options_document(&world.ui, size.0, size.1)
-        }
+    // Stage the named state in a live sim world. Slice 8b:
+    // the capture then goes through the live publish path
+    // (`ui_messages` -> HudView + MenuView payloads ->
+    // documents from the payloads alone), seating HUD and
+    // menu exactly as the live loop does. The one
+    // exception is "options", staged Classic with the
+    // cursor on the Modern radio: no payload publishes,
+    // so its document builds from the Options payload
+    // builder directly, menu only, as before.
+    let mut hud_layout: Option<HudLayout> = None;
+    let (mut world, reg) = match name {
+        "options" => open_options_world(&defs, &scene)?,
         // Video-section sign-off staging (slice 3): Modern
         // Options with an engine echo applied, so the Video
         // rows show confirmed values at the capture size.
-        "options-video" => {
-            let (world, _reg) = open_options_video_world(&defs, &scene, size)?;
-            build_options_document(&world.ui, size.0, size.1)
-        }
-        // Pending-confirm staging (slice 4): exclusive echo
-        // with Keep/Revert rows up, cursor on Keep.
+        "options-video" => open_options_video_world(&defs, &scene, size)?,
+        // Pending-confirm staging (video slice 4): exclusive
+        // echo with Keep/Revert rows up, cursor on Keep.
         "options-video-confirm" => {
-            let (world, _reg) = open_options_video_confirm_world(&defs, &scene, size)?;
-            build_options_document(&world.ui, size.0, size.1)
+            open_options_video_confirm_world(&defs, &scene, size)?
         }
-        "inventory" => {
-            // Slice 8: through the payload path — the
-            // document is built from the MenuView alone,
-            // exactly as the live loop builds it.
+        "inventory" => open_inventory_world(&defs, &scene)?,
+        "inventory-collapsed" => {
             let (mut world, reg) = open_inventory_world(&defs, &scene)?;
-            let view = world.ui_view(&reg);
-            world.ui.sel_ensure(&view);
-            let entries = match world.ui.cursor_source() {
-                Some(src) => world.item_action_entries(&reg, src),
-                None => Vec::new(),
-            };
-            let payload = world.ui.inventory_menu_view(&view, &entries);
-            build_menu_document(&payload, size.0, size.1)
+            world.ui.toggle_inventory_section("spare_parts");
+            (world, reg)
         }
-        "hud" => {
-            // HUD redesign (mockup 03): Modern gameplay
-            // HUD from the HudView payload alone, combat
-            // log staged, default layout, over the world.
-            let (world, reg) = open_hud_combat_world(&defs, &scene)?;
-            let view = world.ui_view(&reg);
-            let payload = world.ui.hud_view(&view);
-            build_hud_document(&payload, size.0, size.1)
+        "crafting" => open_crafting_world(&defs, &scene)?,
+        "crafting-req-materials" => {
+            open_crafting_requirements_world(&defs, &scene, "materials")?
         }
+        "crafting-req-skill" => {
+            open_crafting_requirements_world(&defs, &scene, "skill")?
+        }
+        "character" => open_character_world(&defs, &scene)?,
+        "hud" => open_hud_combat_world(&defs, &scene)?,
         "hud-moved" => {
-            // Movable/resizable proof: the same HUD with
-            // both windows dragged/resized from default
-            // through the real layout drag path.
-            let (world, reg) = open_hud_combat_world(&defs, &scene)?;
-            let view = world.ui_view(&reg);
-            let payload = world.ui.hud_view(&view);
+            // Movable/resizable proof: both windows
+            // dragged/resized from default through the
+            // real layout drag path.
+            let world_reg = open_hud_combat_world(&defs, &scene)?;
             let mut layout = HudLayout::default_for(size);
             let base = layout.clone();
             let grab = (base.log.x + 200.0, base.log.y + 8.0);
@@ -2334,37 +2981,10 @@ pub fn render_menu_frame(
             let grab = (base.status.x + 40.0, base.status.y + 40.0);
             let press = hud_press(&base, grab, size);
             layout.drag_to(press, grab, (grab.0 - 330.0, grab.1 + 210.0), size);
-            build_hud_document_with_layout(&payload, &layout, size.0, size.1)
+            hud_layout = Some(layout);
+            world_reg
         }
-        // Collapsible-sections proof staging: the same
-        // world with SPARE PARTS collapsed (cursor was on
-        // the rock, so it lands on the next visible row).
-        "inventory-collapsed" => {
-            let (mut world, reg) = open_inventory_world(&defs, &scene)?;
-            world.ui.toggle_inventory_section("spare_parts");
-            build_inventory_document(&mut world, &reg, size.0, size.1)
-        }
-        "crafting" => {
-            let (mut world, reg) = open_crafting_world(&defs, &scene)?;
-            build_crafting_document(&mut world, &reg, size.0, size.1)
-        }
-        "crafting-req-materials" => {
-            let (mut world, reg) =
-                open_crafting_requirements_world(&defs, &scene, "materials")?;
-            build_crafting_document(&mut world, &reg, size.0, size.1)
-        }
-        "crafting-req-skill" => {
-            let (mut world, reg) = open_crafting_requirements_world(&defs, &scene, "skill")?;
-            build_crafting_document(&mut world, &reg, size.0, size.1)
-        }
-        "character" => {
-            let (mut world, reg) = open_character_world(&defs, &scene)?;
-            build_character_document(&mut world, &reg, size.0, size.1)
-        }
-        "pickup" | "transfer" => {
-            let (mut world, reg) = open_pickup_world(&defs, &scene)?;
-            build_selector_document(&mut world, &reg, size.0, size.1)
-        }
+        "pickup" | "transfer" => open_pickup_world(&defs, &scene)?,
         // Amount-popup staging: transfer screen on the rock
         // pile, explicit amount option opened (`a`), amount
         // lowered to 3 of 5.
@@ -2373,43 +2993,77 @@ pub fn render_menu_frame(
             for c in "a--".chars() {
                 world.apply_input(&reg, &key_input(c));
             }
-            build_selector_document(&mut world, &reg, size.0, size.1)
+            (world, reg)
         }
-        "palette" => {
-            let (world, _reg) = open_palette_world(&defs, &scene)?;
-            build_palette_document(&world, size.0, size.1)
-        }
-        "look" => {
-            let (world, reg) = open_look_world(&defs, &scene)?;
-            build_look_document(&world, &reg, size.0, size.1)
-        }
-        "targeting" => {
-            let (world, reg) = open_targeting_world(&defs, &scene)?;
-            build_look_document(&world, &reg, size.0, size.1)
-        }
-        "main-menu" => {
-            let (world, reg) = open_main_menu_world(&defs, &scene)?;
-            build_main_menu_document(&world, &reg, size.0, size.1)
-        }
-        "context" => {
-            let (world, reg) = open_context_world(&defs, &scene)?;
-            build_context_document(&world, &reg, size.0, size.1)
-        }
+        "selector" => open_selector_world(&defs, &scene)?,
+        "item-action" => open_item_action_world(&defs, &scene)?,
+        "palette" => open_palette_world(&defs, &scene)?,
+        "look" => open_look_world(&defs, &scene)?,
+        "extended-desc" => open_extended_desc_world(&defs, &scene)?,
+        "targeting" => open_targeting_world(&defs, &scene)?,
+        "wait" => open_wait_world(&defs, &scene)?,
+        "log" => open_log_world(&defs, &scene)?,
+        "main-menu" => open_main_menu_world(&defs, &scene)?,
+        "context" => open_context_world(&defs, &scene)?,
         other => {
             return Err(format!(
-                "unknown Blitz menu {other:?} (\"options\", \"inventory\", \"inventory-collapsed\", \"crafting\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"pickup\" or \"palette\")"
+                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-collapsed\", \"crafting\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\" or \"context\")"
             ))
         }
     };
-    let mut renderer = BlitzMenuRenderer::new(instance, adapter, device, queue, size.0, size.1)?;
-    renderer.render(&mut doc)?;
-    Ok(crate::frame::BlitzUiFrame {
-        texture: renderer.texture().clone(),
-        // The compositor samples the sRGB view, not the texture's
-        // own (linear) format — see BLITZ_TEXTURE_FORMAT.
-        view: renderer.srgb_view().clone(),
-        size,
-    })
+    let render_doc = |doc: &mut HtmlDocument| -> Result<crate::frame::BlitzUiFrame, String> {
+        let mut renderer =
+            BlitzMenuRenderer::new(instance, adapter, device, queue, size.0, size.1)?;
+        renderer.render(doc)?;
+        Ok(crate::frame::BlitzUiFrame {
+            texture: renderer.texture().clone(),
+            // The compositor samples the sRGB view, not the
+            // texture's own (linear) format — see
+            // BLITZ_TEXTURE_FORMAT.
+            view: renderer.srgb_view().clone(),
+            size,
+        })
+    };
+    if name == "options" {
+        let mut doc = build_options_document(&world.ui, size.0, size.1);
+        return Ok((Some(render_doc(&mut doc)?), None));
+    }
+    // The live publish path: HudView + MenuView payloads
+    // off the wire messages, documents from payloads alone.
+    let mut hud_payload: Option<HudViewT> = None;
+    let mut menu_payload: Option<MenuViewT> = None;
+    for msg in world.ui_messages(&reg) {
+        match msg {
+            proto::MessageT::HudView(v) => hud_payload = Some(*v),
+            proto::MessageT::MenuView(v) => menu_payload = Some(*v),
+            _ => {}
+        }
+    }
+    let hud_frame = match &hud_payload {
+        Some(payload) => {
+            let mut doc = match &hud_layout {
+                Some(layout) => {
+                    build_hud_document_with_layout(payload, layout, size.0, size.1)
+                }
+                None => build_hud_document(payload, size.0, size.1),
+            };
+            Some(render_doc(&mut doc)?)
+        }
+        None => None,
+    };
+    let menu_frame = match &menu_payload {
+        Some(payload) => {
+            let mut doc = build_menu_document(payload, size.0, size.1);
+            Some(render_doc(&mut doc)?)
+        }
+        None => None,
+    };
+    if hud_frame.is_none() && menu_frame.is_none() {
+        return Err(format!(
+            "Blitz menu {name:?} published neither HudView nor MenuView"
+        ));
+    }
+    Ok((menu_frame, hud_frame))
 }
 
 // ---------------------------------------------------------------------
@@ -2561,7 +3215,11 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
     }
     match id {
         "inv-search" | "inv-match-count" | "craft-search" | "craft-match-count"
-        | "craft-can-craft" | "craft-req-close" | "craft-req-backdrop" | "craft-req-menu" => {
+        | "craft-can-craft" | "craft-req-close" | "craft-req-backdrop" | "craft-req-menu"
+        // Slice 8b fixed template ids: selector search,
+        // the amount popup (modal backdrop), log search.
+        | "sel-search" | "sel-match-count" | "tr-prompt-backdrop" | "tr-prompt"
+        | "rem-log-search" => {
             return true
         }
         _ => {}
@@ -2572,6 +3230,7 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
         ("inv-toggle-", "inv-heading-"),
         ("craft-toggle-", "craft-heading-"),
         ("char-toggle-", "char-heading-"),
+        ("sel-toggle-", "sel-heading-"),
     ] {
         if let Some(slug) = id.strip_prefix(toggle) {
             let heading_id = format!("{heading}{slug}");
@@ -2642,12 +3301,25 @@ pub fn point_on_menu_panel(doc: &mut HtmlDocument, x: f32, y: f32) -> bool {
             return false;
         };
         if let Some(id) = current.attr("id".into()) {
-            if matches!(id, "options" | "craft-req-backdrop" | "craft-req-menu") {
+            if matches!(
+                id,
+                "options"
+                    | "craft-req-backdrop"
+                    | "craft-req-menu"
+                    // Slice 8b panels without a panel class:
+                    // palette sheet, amount-popup backdrop.
+                    | "pal-panel"
+                    | "tr-prompt-backdrop"
+                    | "tr-prompt"
+            ) {
                 return true;
             }
         }
         if let Some(class) = current.attr("class".into()) {
-            if class.split_whitespace().any(|c| c == "panel") {
+            if class
+                .split_whitespace()
+                .any(|c| matches!(c, "panel" | "rem-panel" | "ctx-panel"))
+            {
                 return true;
             }
         }
@@ -2709,6 +3381,7 @@ pub fn menu_click_inputs(
     let id = match id.as_str() {
         "inv-match-count" => "inv-search".to_string(),
         "craft-match-count" => "craft-search".to_string(),
+        "sel-match-count" => "sel-search".to_string(),
         _ => id,
     };
     let element = payload_elements(view)
@@ -2984,151 +3657,11 @@ pub fn forward_inventory_click(
 /// "Drop amount…" option (detail pane + footer, Joey
 /// 2026-12-09) opening the popup amount chooser.
 pub fn transfer_html(world: &mut World, reg: &DefRegistry) -> String {
+    // Slice 8b: delegate through the sim payload builder
+    // so the in-process and live-loop documents are
+    // byte-identical by construction.
     let view = world.ui_view(reg);
-    let focus = world.ui.transfer_focus();
-    let mut panels = String::new();
-    for side in [TransferSide::Inventory, TransferSide::Ground] {
-        let (slug, title) = match side {
-            TransferSide::Inventory => ("left", "MY INVENTORY"),
-            TransferSide::Ground => ("right", "GROUND"),
-        };
-        let cat = INVENTORY_TABS[world.ui.transfer_category(side)];
-        let rows = world.ui.transfer_rows(&view, side);
-        let src = world.ui.transfer_source(&view, side);
-        let cursor = world.ui.transfer_cursor(side);
-        let focused = if focus == side { " focused" } else { "" };
-        let mut rows_html = String::new();
-        if rows.is_empty() {
-            rows_html.push_str(r#"<div class="tr-empty">(empty)</div>"#);
-        }
-        for (ordinal, &src_i) in rows.iter().enumerate() {
-            let Some(item) = src.get(src_i) else { continue };
-            let sel = if ordinal == cursor { " selected" } else { "" };
-            let count = if item.count > 1 {
-                format!(" ({})", item.count)
-            } else {
-                String::new()
-            };
-            let tags = format!(
-                "{}{}",
-                if item.worn {
-                    r#" <span class="tr-tag">[worn]</span>"#
-                } else {
-                    ""
-                },
-                if item.wielded {
-                    r#" <span class="tr-tag">[wielded]</span>"#
-                } else {
-                    ""
-                },
-            );
-            rows_html.push_str(&format!(
-                r#"<div class="tr-row{sel}" id="tr-row-{slug}-{ordinal}"><span class="tr-name">{}{count}{tags}</span><span class="tr-weight">{:.2} kg</span></div>"#,
-                escape_html(&item.name),
-                kg(item.weight_g * item.count as u64),
-            ));
-        }
-        let foot = match side {
-            TransferSide::Inventory => format!(
-                r#"<div class="tr-capacity">Weight {:.1}/{:.1} lbs</div>"#,
-                lbs(view.carried_weight_g),
-                lbs(view.weight_capacity_g)
-            ),
-            TransferSide::Ground => format!(
-                r#"<div class="tr-capacity">Sort: {}</div>"#,
-                world.ui.transfer_sort().name()
-            ),
-        };
-        panels.push_str(&format!(
-            r#"<section id="tr-panel-{slug}" class="panel tr-panel{focused}">
-  <div class="tr-title"><span class="tr-cat-arrow" id="tr-cat-{slug}-prev">&lt;</span> {title}: {cat} <span class="tr-cat-arrow" id="tr-cat-{slug}-next">&gt;</span></div>
-  <div class="tr-rows">{rows_html}</div>
-  {foot}
-</section>"#
-        ));
-    }
-    let detail_html = match world.ui.transfer_selected(&view) {
-        Some((side, _src, item)) => {
-            let count = if item.count > 1 {
-                format!(" ({})", item.count)
-            } else {
-                String::new()
-            };
-            let description = if item.description.is_empty() {
-                "(no description in defs)".to_string()
-            } else {
-                escape_html(&item.description)
-            };
-            let value = match item.price_cents {
-                Some(price) => format!(
-                    r#"<div>Value <span class="stat-value">${}.{:02}</span></div>"#,
-                    price.abs() / 100,
-                    price.abs() % 100
-                ),
-                None => String::new(),
-            };
-            // Explicit amount option (Joey 2026-12-09):
-            // visible for a stack before any transfer
-            // click; opens the popup amount chooser.
-            let amount_option = if item.count > 1 {
-                let verb = match side {
-                    TransferSide::Ground => "Take",
-                    TransferSide::Inventory => "Drop",
-                };
-                format!(
-                    r#"<div class="verb-button primary" id="tr-amount-option">{verb} amount…</div>"#
-                )
-            } else {
-                String::new()
-            };
-            format!(
-                r#"<h1>{}{count}</h1>
-<p id="tr-description">{description}</p>
-<div class="detail-stats"><div>Weight <span class="stat-value">{:.2} kg</span></div>
-<div>Volume <span class="stat-value">{:.2} L</span></div>{value}</div>{amount_option}"#,
-                escape_html(&item.name),
-                kg(item.weight_g),
-                item.volume_ml as f64 / 1000.0,
-            )
-        }
-        None => "<h1>(nothing selected)</h1>".to_string(),
-    };
-    let prompt_html = match world.ui.transfer_prompt() {
-        Some(prompt) => format!(
-            r#"<div id="tr-prompt-backdrop"><div id="tr-prompt"><div class="tr-prompt-title">{} amount: {}</div>
-<div class="tr-prompt-qty"><span class="qty-button" id="tr-prompt-minus">-</span><span class="tr-prompt-amount">{} / {}</span><span class="qty-button" id="tr-prompt-plus">+</span></div>
-<div class="tr-prompt-buttons"><span class="verb-button" id="tr-prompt-one">1</span><span class="verb-button" id="tr-prompt-half">Half</span><span class="verb-button" id="tr-prompt-all">All</span></div>
-<div class="tr-prompt-buttons"><span class="verb-button primary" id="tr-prompt-confirm">{} {}</span><span class="verb-button" id="tr-prompt-cancel">Cancel</span></div></div></div>"#,
-            prompt.verb(),
-            escape_html(&prompt.name),
-            prompt.qty,
-            prompt.count,
-            prompt.verb(),
-            prompt.qty,
-        ),
-        None => String::new(),
-    };
-    // Footer amount option, stacks only (mirrors the grid).
-    let amount_foot = match world.ui.transfer_selected(&view) {
-        Some((side, _src, item)) if item.count > 1 => {
-            let verb = match side {
-                TransferSide::Ground => "TAKE",
-                TransferSide::Inventory => "DROP",
-            };
-            format!(r#"<span class="tr-foot" id="tr-amount">{verb} AMOUNT…</span>"#)
-        }
-        _ => String::new(),
-    };
-    format!(
-        r#"<!DOCTYPE html>
-<html><head><style>{SELECTORS_CSS}</style></head>
-<body><main id="transfer">
-  <div id="tr-panels">{panels}</div>
-  <aside id="tr-detail" class="panel">{detail_html}</aside>
-  <footer id="tr-footer"><span class="tr-foot" id="tr-transfer">TRANSFER</span>{amount_foot}<span class="tr-foot" id="tr-take-all">TAKE ALL</span><span class="tr-foot" id="tr-sort">SORT</span><span class="tr-foot" id="tr-exit">EXIT</span></footer>
-  {prompt_html}
-</main></body></html>"#
-    )
+    menu_view_html(&world.ui.transfer_menu_view(&view))
 }
 
 /// Modern selector document (Pickup / Drop / DropAdjacent /
@@ -3138,178 +3671,13 @@ pub fn transfer_html(world: &mut World, reg: &DefRegistry) -> String {
 /// from the same display model the grid fallback mirrors.
 pub fn selector_html(world: &mut World, reg: &DefRegistry) -> String {
     // Pickup/Drop/DropAdjacent in Modern are the FO4
-    // transfer screen; VerbSelect keeps mockup 06 below.
+    // transfer screen; VerbSelect keeps mockup 06.
+    // Slice 8b: delegate through the payload builders.
     if world.ui.is_transfer() {
         return transfer_html(world, reg);
     }
     let view = world.ui_view(reg);
-    world.ui.sel_ensure(&view);
-    let state = world.ui.state();
-    let selector = state.is_selector();
-    let title = match state {
-        sim::ui::UiState::Pickup => "Pick up".to_string(),
-        sim::ui::UiState::Drop => "Drop".to_string(),
-        sim::ui::UiState::DropAdjacent => "Drop adjacent".to_string(),
-        _ => world.ui.verb().title().to_string(),
-    };
-    let src: &[sim::ui::UiItemRow] = match state {
-        sim::ui::UiState::Pickup => &view.ground_rows,
-        sim::ui::UiState::VerbSelect => &view.verb_rows,
-        _ => &view.carried_rows,
-    };
-    let cursor = world.ui.cursor();
-    let matches = world.ui.sel_match_count();
-    let match_word = if matches == 1 { "match" } else { "matches" };
-    let search = world.ui.sel_filter_text().to_string();
-    let search_inner = if search.is_empty() {
-        r#"<span class="placeholder">type to filter</span>"#.to_string()
-    } else {
-        escape_html(&search)
-    };
-    let display: Vec<SelRow> = world.ui.sel_display_rows().to_vec();
-    let mut rows_html = String::new();
-    let mut ordinal = 0usize;
-    for row in &display {
-        match row {
-            SelRow::Heading {
-                name,
-                category,
-                collapsed,
-                count,
-            } => {
-                let glyph = if *collapsed { "[+]" } else { "[-]" };
-                let count_txt = if *collapsed {
-                    format!(" ({count})")
-                } else {
-                    String::new()
-                };
-                let slug = category.to_ascii_lowercase();
-                rows_html.push_str(&format!(
-                    r#"<h3 class="category-heading" id="sel-heading-{slug}"><span class="section-toggle" id="sel-toggle-{slug}">{glyph}</span> {}{count_txt}</h3>"#,
-                    escape_html(name)
-                ));
-            }
-            SelRow::Item(src_i) => {
-                if let Some(item) = src.get(*src_i) {
-                    let sel = if ordinal == cursor { " selected" } else { "" };
-                    let count = if item.count > 1 {
-                        format!(" x{}", item.count)
-                    } else {
-                        String::new()
-                    };
-                    let check = if selector {
-                        format!(
-                            r#"<span class="item-check">[{}]</span>"#,
-                            if world.ui.is_marked(*src_i) { "x" } else { " " }
-                        )
-                    } else {
-                        String::new()
-                    };
-                    let take = if selector && world.ui.sel_quantity(*src_i) > 1 {
-                        format!(" (take {})", world.ui.sel_quantity(*src_i))
-                    } else {
-                        String::new()
-                    };
-                    rows_html.push_str(&format!(
-                        r#"<div class="item-row{sel}" id="sel-row-{ordinal}">{check}<span class="item-name">{}{count}{take}</span><span class="item-weight">{:.2} kg</span><span class="item-volume">{:.2} L</span></div>"#,
-                        escape_html(&item.name),
-                        kg(item.weight_g * item.count as u64),
-                        item.volume_ml as f64 * item.count as f64 / 1000.0,
-                    ));
-                }
-                ordinal += 1;
-            }
-        }
-    }
-    if matches == 0 {
-        rows_html.push_str(r#"<div class="worn-empty">(no matches)</div>"#);
-    }
-    let cursor_src = world.ui.cursor_source();
-    let qty_controls = if selector {
-        let (qty, count) = match cursor_src.and_then(|s| src.get(s).map(|r| (s, r))) {
-            Some((s, row)) => (world.ui.sel_quantity(s), row.count),
-            None => (0, 0),
-        };
-        format!(
-            r#"<div class="control-button" id="sel-mark-all">Mark all</div><span class="qty-prompt">Quantity: [ {qty} / {count} ]</span><div class="qty-button" id="sel-qty-minus">-</div><div class="qty-button" id="sel-qty-plus">+</div>"#
-        )
-    } else {
-        r#"<span class="qty-prompt">Only eligible items are listed.</span>"#.to_string()
-    };
-    let vol_ml: u64 = view
-        .carried_rows
-        .iter()
-        .map(|x| x.volume_ml * x.count as u64)
-        .sum();
-    let capacity = format!(
-        "Capacity: {:.1} / {:.1} lbs&nbsp;&nbsp;&nbsp;Volume: {:.2} L",
-        lbs(view.carried_weight_g),
-        lbs(view.weight_capacity_g),
-        vol_ml as f64 / 1000.0
-    );
-    let confirm_label = match state {
-        sim::ui::UiState::Pickup => "Take (pick up)".to_string(),
-        sim::ui::UiState::Drop => "Drop".to_string(),
-        sim::ui::UiState::DropAdjacent => "Drop adjacent...".to_string(),
-        _ => {
-            let mut label = world.ui.verb().menu_label().to_string();
-            if let Some(first) = label.get_mut(0..1) {
-                first.make_ascii_uppercase();
-            }
-            label
-        }
-    };
-    let detail_html = match cursor_src.and_then(|s| src.get(s)) {
-        Some(item) => {
-            let count = if item.count > 1 {
-                format!(" x{}", item.count)
-            } else {
-                String::new()
-            };
-            let description = if item.description.is_empty() {
-                "(no description in defs)".to_string()
-            } else {
-                escape_html(&item.description)
-            };
-            format!(
-                r#"<h1>{}{count} - actions</h1>
-<p id="sel-description">{description}</p>
-<div class="detail-stats"><div>Weight <span class="stat-value">{:.2} kg each</span></div>
-<div>Volume <span class="stat-value">{:.2} L each</span></div></div>
-<div class="verb-button primary" id="sel-confirm">{confirm_label}</div>
-<div class="verb-button" id="sel-mark-all-2">Mark all</div>
-<p class="verb-note">{} marked. Enter confirms; quantity costs a turn per unit beyond the first stack.</p>"#,
-                escape_html(&item.name),
-                kg(item.weight_g),
-                item.volume_ml as f64 / 1000.0,
-                world.ui.marked_count(),
-            )
-        }
-        None => format!(
-            r#"<h1>(nothing selected)</h1>
-<div class="verb-button primary" id="sel-confirm">{confirm_label}</div>"#
-        ),
-    };
-    let footer = if selector {
-        "Click: mark&nbsp;&nbsp;, mark all&nbsp;&nbsp;+/- quantity&nbsp;&nbsp;/ search&nbsp;&nbsp;Enter: confirm&nbsp;&nbsp;Esc: back"
-    } else {
-        "Click: select&nbsp;&nbsp;/ search&nbsp;&nbsp;Enter: confirm&nbsp;&nbsp;Esc: back"
-    };
-    format!(
-        r#"<!DOCTYPE html>
-<html><head><style>{SELECTORS_CSS}</style></head>
-<body><main id="selector">
-  <section id="sel-list-panel" class="panel">
-    <h1>{title}</h1>
-    <div class="search-row"><span class="search-label">Search</span><div id="sel-search">{search_inner}<span id="sel-match-count">{matches} {match_word}</span></div></div>
-    <div class="controls-row">{qty_controls}</div>
-    <div class="capacity-line">{capacity}</div>
-    <div id="sel-rows">{rows_html}</div>
-    <footer>{footer}</footer>
-  </section>
-  <aside id="sel-detail" class="panel">{detail_html}</aside>
-</main></body></html>"#
-    )
+    menu_view_html(&world.ui.selector_menu_view(&view))
 }
 
 pub fn build_selector_document(
@@ -3337,43 +3705,7 @@ pub fn build_selector_document(
 /// the cursor item and exactly its applicable verbs.
 pub fn item_action_html(world: &mut World, reg: &DefRegistry) -> String {
     let view = world.ui_view(reg);
-    let item_name = world
-        .ui
-        .action_source()
-        .and_then(|s| view.carried_rows.get(s))
-        .map(|r| r.name.clone())
-        .unwrap_or_default();
-    let mut verbs = String::new();
-    for (i, entry) in view.action_entries.iter().enumerate() {
-        let mut label = entry.verb.menu_label().to_string();
-        if let Some(first) = label.get_mut(0..1) {
-            first.make_ascii_uppercase();
-        }
-        let slug = entry.verb.menu_label().replace(' ', "-");
-        let primary = if i == 0 { " primary" } else { "" };
-        let sel = if i == world.ui.action_cursor() {
-            " selected"
-        } else {
-            ""
-        };
-        verbs.push_str(&format!(
-            r#"<div class="verb-button{primary}{sel}" id="sel-verb-{slug}">{label} ({})</div>"#,
-            entry.key
-        ));
-    }
-    format!(
-        r#"<!DOCTYPE html>
-<html><head><style>{SELECTORS_CSS}</style></head>
-<body><main id="selector">
-  <section id="sel-detail" class="panel">
-    <h1>{} - actions</h1>
-    <div id="sel-verbs">{verbs}</div>
-    <p class="verb-note">Only verbs that apply to {} are listed. Esc: back</p>
-  </section>
-</main></body></html>"#,
-        escape_html(&item_name),
-        escape_html(&item_name),
-    )
+    menu_view_html(&world.ui.item_action_menu_view(&view))
 }
 
 pub fn build_item_action_document(
@@ -3639,42 +3971,7 @@ pub fn forward_selector_click(
 /// Command palette document (mockup 04): query line,
 /// filtered entries with key hints, over the world.
 pub fn palette_html(world: &World) -> String {
-    let query = world.ui.palette_query().to_string();
-    let query_inner = if query.is_empty() {
-        r#"<span class="placeholder">type what you want to do</span>"#.to_string()
-    } else {
-        escape_html(&query)
-    };
-    let entries = world.ui.palette_entries();
-    let cursor = world.ui.palette_cursor();
-    // Window around the cursor (the document shows a page;
-    // the sim list is the whole filtered set).
-    let page = 14usize;
-    let top = if cursor >= page { cursor + 1 - page } else { 0 };
-    let mut rows = String::new();
-    if entries.is_empty() {
-        rows.push_str(r#"<div class="pal-empty">(no matching commands)</div>"#);
-    }
-    for (i, entry) in entries.iter().enumerate().skip(top).take(page) {
-        let sel = if i == cursor { " selected" } else { "" };
-        rows.push_str(&format!(
-            r#"<div class="pal-row{sel}" id="pal-row-{i}"><span class="pal-label">{}</span><span class="pal-detail">&nbsp;- {}</span><span class="pal-key">{}</span></div>"#,
-            escape_html(&entry.label),
-            escape_html(&entry.detail),
-            escape_html(&entry.key_hint),
-        ));
-    }
-    format!(
-        r#"<!DOCTYPE html>
-<html><head><style>{PALETTE_CSS}</style></head>
-<body><main id="palette">
-  <section id="pal-panel">
-    <div id="pal-query">&gt; {query_inner}</div>
-    <div id="pal-rows">{rows}</div>
-    <footer><span class="accent">Type what you want to do. No hotkey to memorize.</span><br>Every palette entry runs the same action as its key. F4 or Esc: back</footer>
-  </section>
-</main></body></html>"#
-    )
+    menu_view_html(&world.ui.palette_menu_view())
 }
 
 pub fn build_palette_document(world: &World, width: u32, height: u32) -> HtmlDocument {
@@ -3853,90 +4150,7 @@ fn rem_pad_html() -> String {
 /// descriptions), plus targeting facts and buttons.
 pub fn look_html(world: &World, reg: &DefRegistry) -> String {
     let view = world.ui_view(reg);
-    let state = world.ui.state();
-    let targeting = state == sim::ui::UiState::Targeting;
-    let throw = world.ui.target_throw().is_some();
-    let title = if targeting && throw {
-        "Throw"
-    } else if targeting {
-        "Fire"
-    } else {
-        "Look around"
-    };
-    let mut info = String::new();
-    if targeting {
-        if let Some(t) = &view.target {
-            if let Some(item) = &t.throw_item {
-                info.push_str(&format!(
-                    r#"<div class="rem-line rem-accent">Throwing: {}</div>"#,
-                    esc(item)
-                ));
-            }
-            if let Some(gun) = &t.gun_name {
-                info.push_str(&format!(
-                    r#"<div class="rem-line rem-accent">Weapon: {}</div>"#,
-                    esc(gun)
-                ));
-                for (name, n, sel) in &t.ammo {
-                    info.push_str(&format!(
-                        r#"<div class="rem-line{}">Ammo: {} x{}{}</div>"#,
-                        if *sel { " rem-accent" } else { " rem-dim" },
-                        esc(name),
-                        n,
-                        if *sel { " (selected)" } else { "" }
-                    ));
-                }
-                info.push_str(&format!(
-                    r#"<div class="rem-line rem-accent">Mode: {}</div>"#,
-                    esc(&t.mode)
-                ));
-            }
-            info.push_str(&format!(
-                r#"<div class="rem-line {}">Distance: {}.{} / {} tiles{}</div>"#,
-                if t.in_range { "rem-accent" } else { "rem-warn" },
-                t.distance_tenths / 10,
-                (t.distance_tenths % 10).abs(),
-                t.max_range,
-                if t.in_range { "" } else { " (out of range)" }
-            ));
-        }
-    }
-    let mut lines = String::new();
-    for line in &view.look_lines {
-        let class = match line.kind {
-            sim::ui::LookLineKind::Area => "rem-area",
-            sim::ui::LookLineKind::Name => "rem-name",
-            sim::ui::LookLineKind::Body => "rem-body",
-            sim::ui::LookLineKind::Warn => "rem-warn",
-        };
-        lines.push_str(&format!(
-            r#"<div class="rem-line {class}">{}</div>"#,
-            esc(&line.text)
-        ));
-    }
-    let buttons = if targeting && throw {
-        r#"<div class="rem-btns"><div class="rem-btn primary" id="rem-confirm">Confirm throw</div><div class="rem-btn" id="rem-close">Cancel</div></div>"#.to_string()
-    } else if targeting {
-        r#"<div class="rem-btns"><div class="rem-btn primary" id="rem-confirm">Confirm target</div><div class="rem-btn" id="rem-ammo">Switch ammo</div><div class="rem-btn" id="rem-mode">Switch mode</div><div class="rem-btn" id="rem-close">Cancel</div></div>"#.to_string()
-    } else {
-        let fs = if world.ui.look_fast_scroll() {
-            "on"
-        } else {
-            "off"
-        };
-        format!(
-            r#"<div class="rem-btns"><div class="rem-btn primary" id="rem-extended">Extended description</div><div class="rem-btn" id="rem-blind">Blind throw</div></div><div class="rem-btns"><div class="rem-btn" id="rem-fast">Fast scroll: {fs}</div><div class="rem-btn" id="rem-close">Close</div></div>"#
-        )
-    };
-    let pad = rem_pad_html();
-    rem_doc(&format!(
-        r#"<main class="rem-side"><section class="rem-panel">
-<div class="rem-title">{title}</div>
-{info}{lines}{buttons}{pad}
-<div class="rem-footer">Movement keys, click a direction or a tile to move the cursor. Esc: {}</div>
-</section></main>"#,
-        if targeting { "cancel" } else { "close" }
-    ))
+    menu_view_html(&world.ui.look_menu_view(&view))
 }
 
 pub fn build_look_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
@@ -3946,42 +4160,7 @@ pub fn build_look_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> 
 /// Extended description: plain clickable tabs, tab text.
 pub fn extended_desc_html(world: &World, reg: &DefRegistry) -> String {
     let view = world.ui_view(reg);
-    let active = world.ui.desc_tab();
-    let mut tabs = String::new();
-    for tab in sim::ui::DescTab::ALL {
-        let sel = if tab == active { " selected" } else { "" };
-        tabs.push_str(&format!(
-            r#"<div class="rem-tab{sel}" id="rem-desc-{}">{}</div>"#,
-            tab.key(),
-            esc(tab.name())
-        ));
-    }
-    let lines = active.lines(&view.look_desc);
-    let body = if lines.is_empty() {
-        format!(
-            r#"<div class="rem-line rem-dim">{}</div>"#,
-            esc(active.empty_text())
-        )
-    } else {
-        lines
-            .iter()
-            .map(|l| {
-                if l == "--" {
-                    r#"<div class="rem-line rem-dim">———</div>"#.to_string()
-                } else {
-                    format!(r#"<div class="rem-line rem-body">{}</div>"#, esc(l))
-                }
-            })
-            .collect()
-    };
-    rem_doc(&format!(
-        r#"<main class="rem-centre"><section class="rem-panel rem-wide">
-<div class="rem-title">Extended description</div>
-<div class="rem-tabs">{tabs}</div>
-{body}
-<div class="rem-btns"><div class="rem-btn" id="rem-close">Back to look</div></div>
-</section></main>"#
-    ))
+    menu_view_html(&world.ui.extended_desc_menu_view(&view))
 }
 
 pub fn build_extended_desc_document(
@@ -3997,27 +4176,7 @@ pub fn build_extended_desc_document(
 /// letters; click executes through the entry's key path.
 pub fn wait_html(world: &World, reg: &DefRegistry) -> String {
     let view = world.ui_view(reg);
-    let title = if world.ui.wait_sleep() {
-        "Sleep for how long?"
-    } else {
-        "Wait for how long?"
-    };
-    let cursor = world.ui.cursor();
-    let mut rows = String::new();
-    for (i, e) in view.wait_entries.iter().enumerate() {
-        let sel = if i == cursor { " selected" } else { "" };
-        rows.push_str(&format!(
-            r#"<div class="rem-row{sel}" id="rem-wait-{i}"><span class="grow">{}</span></div>"#,
-            esc(&e.label)
-        ));
-    }
-    rem_doc(&format!(
-        r#"<main class="rem-centre"><section class="rem-panel rem-narrow">
-<div class="rem-title">{title}</div>
-{rows}
-<div class="rem-footer">Click a duration. Esc: cancel</div>
-</section></main>"#
-    ))
+    menu_view_html(&world.ui.wait_menu_view(&view))
 }
 
 pub fn build_wait_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
@@ -4028,61 +4187,14 @@ pub fn build_wait_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> 
 /// timestamped messages; scroll buttons; Esc back.
 pub fn log_html(world: &World, reg: &DefRegistry) -> String {
     let view = world.ui_view(reg);
-    let shown = world
-        .ui
-        .log_filter_edit()
-        .unwrap_or_else(|| world.ui.log_filter())
-        .to_string();
-    let editing = world.ui.log_filter_edit().is_some();
-    let filtered = world.ui.log_filtered_messages(&view);
-    let matches = filtered.len();
-    // Page: newest at the bottom, scroll_up pages back.
-    let page = 26usize;
-    let max_up = matches.saturating_sub(page);
-    let up = world.ui.log_scroll_up().min(max_up);
-    let end = matches - up;
-    let start = end.saturating_sub(page);
-    let mut rows = String::new();
-    if matches == 0 {
-        rows.push_str(r#"<div class="rem-line rem-dim">(no messages yet)</div>"#);
-    }
-    for m in &filtered[start..end] {
-        rows.push_str(&format!(
-            r#"<div class="rem-msg"><span class="rem-time">{}</span><span>{}</span></div>"#,
-            esc(&m.time),
-            esc(&m.with_count())
-        ));
-    }
-    rem_doc(&format!(
-        r#"<main class="rem-centre"><section class="rem-panel rem-wide">
-<div class="rem-title">Message log</div>
-<div class="rem-search" id="rem-log-search">Search: {}{} <span class="rem-dim">({matches} matches)</span></div>
-{rows}
-<div class="rem-btns"><div class="rem-btn" id="rem-log-clear">Clear search</div><div class="rem-btn" id="rem-log-up">Scroll up</div><div class="rem-btn" id="rem-log-down">Scroll down</div><div class="rem-btn" id="rem-close">Close</div></div>
-<div class="rem-footer">Filter syntax matches Classic, including type: prefixes (e.g. good:). Esc: close</div>
-</section></main>"#,
-        esc(&shown),
-        if editing { "▌" } else { "" }
-    ))
+    menu_view_html(&world.ui.log_menu_view(&view))
 }
 
 pub fn build_log_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
     build_remaining_document(&log_html(world, reg), w, h)
 }
 
-fn strip_tags(text: &str) -> String {
-    let mut out = String::new();
-    let mut in_tag = false;
-    for c in text.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(c),
-            _ => {}
-        }
-    }
-    out
-}
+
 
 /// Main menu: same tabs/sub-items/text as Classic,
 /// mouse-first; Settings > Options reaches Options.
@@ -4090,69 +4202,7 @@ fn strip_tags(text: &str) -> String {
 /// them (no invented New Game/Load/Quit execution).
 pub fn main_menu_html(world: &World, reg: &DefRegistry) -> String {
     let view = world.ui_view(reg);
-    let cursor = world.ui.cursor();
-    let mut tabs = String::new();
-    for (i, (label, _)) in sim::ui::MENU_TABS.iter().enumerate() {
-        let sel = if i == cursor { " selected" } else { "" };
-        tabs.push_str(&format!(
-            r#"<div class="rem-tab{sel}" id="rem-menu-tab-{i}">{}</div>"#,
-            esc(label)
-        ));
-    }
-    let content = match cursor {
-        0 | 7 => {
-            let text = if cursor == 0 {
-                view.motd.as_deref()
-            } else {
-                view.credits.as_deref()
-            };
-            match text {
-                None => r#"<div class="rem-line rem-dim">(not imported in this defs build)</div>"#
-                    .to_string(),
-                Some(text) => {
-                    let plain = strip_tags(text);
-                    let scroll = world.ui.menu_scroll();
-                    let shown: Vec<&str> = plain.lines().skip(scroll).take(24).collect();
-                    format!(r#"<div class="rem-text">{}</div>"#, esc(&shown.join("\n")))
-                }
-            }
-        }
-        _ => {
-            let items = world.ui.menu_sub_items(&view);
-            let sub = world.ui.sub_cursor();
-            let mut rows = String::new();
-            for (i, item) in items.iter().enumerate() {
-                let sel = if i == sub { " selected" } else { "" };
-                rows.push_str(&format!(
-                    r#"<div class="rem-row{sel}" id="rem-menu-item-{i}"><span class="grow">{}</span></div>"#,
-                    esc(item)
-                ));
-            }
-            if items.is_empty() {
-                rows.push_str(r#"<div class="rem-line rem-dim">(nothing here yet)</div>"#);
-            }
-            rows
-        }
-    };
-    let tip = view
-        .tip
-        .as_ref()
-        .map(|t| {
-            format!(
-                r#"<div class="rem-footer">Tip of the day: {}</div>"#,
-                esc(t)
-            )
-        })
-        .unwrap_or_default();
-    rem_doc(&format!(
-        r#"<main class="rem-centre"><section class="rem-panel rem-wide">
-<div class="rem-title">Cataclysm: Dark Days Ahead</div>
-<div class="rem-sub">{}</div>
-<div class="rem-tabs">{tabs}</div>
-{content}{tip}
-</section></main>"#,
-        esc(sim::ui::MENU_VERSION)
-    ))
+    menu_view_html(&world.ui.main_menu_menu_view(&view))
 }
 
 pub fn build_main_menu_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
@@ -4408,26 +4458,7 @@ pub fn open_main_menu_world(
 pub const CONTEXT_CSS: &str = include_str!("../assets/menus/context.css");
 
 pub fn context_html(world: &World, _reg: &DefRegistry) -> String {
-    let (ax, ay) = world.ui.context_anchor();
-    let left = ax.clamp(0, 980);
-    let top = ay.clamp(0, 420);
-    let cursor = world.ui.cursor();
-    let mut rows = String::new();
-    for (i, action) in world.ui.context_entries().iter().enumerate() {
-        let sel = if i == cursor { " selected" } else { "" };
-        rows.push_str(&format!(
-            r#"<div class="ctx-row{sel}" id="ctx-{i}">{}</div>"#,
-            esc(action.label())
-        ));
-    }
-    format!(
-        "<!DOCTYPE html>\n<html><head><style>{CONTEXT_CSS}</style></head>\n<body>\
-         <section class=\"ctx-panel\" style=\"left:{left}px;top:{top}px\">\
-         <div class=\"ctx-title\">{}</div>{rows}\
-         <div class=\"ctx-footer\">Click an action. Esc: close</div>\
-         </section></body></html>",
-        esc(world.ui.context_title())
-    )
+    menu_view_html(&world.ui.context_menu_view())
 }
 
 pub fn build_context_document(
@@ -4509,6 +4540,91 @@ pub fn open_context_world(
     world.apply_pick_result(&reg, &pick);
     if world.ui_state() != sim::ui::UiState::ContextMenu {
         return Err("staging did not leave the dropdown open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging: Modern verb selector (wield, `w`).
+pub fn open_selector_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    world.apply_input(&reg, &key_input('w'));
+    if world.ui_state() != sim::ui::UiState::VerbSelect {
+        return Err("staging did not leave VerbSelect open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging: Modern item-action menu (Inventory,
+/// Enter on the cursor item).
+pub fn open_item_action_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_inventory_world(defs_path, scene_path)?;
+    world.apply_input(&reg, &enter_input());
+    if world.ui_state() != sim::ui::UiState::ItemAction {
+        return Err("staging did not leave ItemAction open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging: Modern extended description (look
+/// panel, `e`).
+pub fn open_extended_desc_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_look_world(defs_path, scene_path)?;
+    world.apply_input(&reg, &key_input('e'));
+    if world.ui_state() != sim::ui::UiState::ExtendedDesc {
+        return Err("staging did not leave ExtendedDesc open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging: Modern wait picker (`|`).
+pub fn open_wait_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    world.apply_input(&reg, &key_input('|'));
+    if world.ui_state() != sim::ui::UiState::WaitMenu {
+        return Err("staging did not leave WaitMenu open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging: Modern message log (pick up the
+/// hammer first so the log has a real entry, then `P`).
+pub fn open_log_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    for c in "hg".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input());
+    world.apply_input(&reg, &key_code_input(0x1001)); // KEY_ESCAPE
+    world.apply_input(&reg, &key_input('P'));
+    if world.ui_state() != sim::ui::UiState::MessageLog {
+        return Err("staging did not leave MessageLog open".to_string());
     }
     Ok((world, reg))
 }

@@ -3100,26 +3100,32 @@ impl World {
     }
 
     /// The pre-UiFrame wire messages for one UI publish, in
-    /// order (slice 8): `HudView` when the global menu
-    /// style is Modern in Gameplay or an 8a menu state
-    /// (Options/Inventory/Crafting/Character — 8b states
-    /// publish no HUD yet, so their grid mirror still
-    /// draws instead of being suppressed under a HUD
-    /// with no menu document; interim, named) — the
-    /// engine draws the
-    /// HUD via Blitz; a `UiFrame` with no preceding
-    /// `HudView` means Classic and the grid sidebar
-    /// stands), then `MenuView` when the open menu is
-    /// Modern (Options under global Modern, as slice 1B;
-    /// Inventory/Crafting/Character under their effective
-    /// style, overrides included — a `UiFrame` with no
-    /// preceding `MenuView` clears the Blitz menu), then
-    /// `CraftRequirementsView` while Crafting is open
-    /// (slice 3 — requirements met or not, over the wire,
-    /// both styles). Classic global with no Modern menu
-    /// and no crafting verdict is exactly the one
-    /// `UiFrame` it always was. Every publish point goes
-    /// through here so the pairing can never split.
+    /// order (slices 8 + 8b): `HudView` when the global
+    /// menu style is Modern, in EVERY state (8b removed
+    /// the interim 8a guard — every Modern menu now
+    /// publishes, so no grid mirror needs to stand in;
+    /// Joey's rule: nothing is drawn from the sim UI
+    /// using Modern menus). The one exception: a menu
+    /// whose per-menu override is Classic is a Classic
+    /// menu — no HUD seats over it, or the seated HUD
+    /// would suppress the Classic grid that must draw.
+    /// A `UiFrame` with no preceding `HudView` means
+    /// Classic and the grid sidebar stands. Then
+    /// `MenuView` when the open menu is Modern: Options,
+    /// selectors/transfer, palette, look, extended
+    /// description, targeting, wait, message log, main
+    /// menu and the context dropdown under global Modern
+    /// (no per-menu override rows exist for them — the
+    /// slice-5/6 decision); Inventory/Crafting/Character
+    /// under their effective style, overrides included.
+    /// A `UiFrame` with no preceding `MenuView` clears
+    /// the Blitz menu. Then `CraftRequirementsView`
+    /// while Crafting is open (slice 3 — requirements
+    /// met or not, over the wire, both styles). Classic
+    /// global with no Modern menu and no crafting
+    /// verdict is exactly the one `UiFrame` it always
+    /// was. Every publish point goes through here so the
+    /// pairing can never split.
     pub fn ui_pre_frame_messages(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
         use crate::ui::{MenuId, MenuStyle};
         // The crafting payload/verdict need the crafting
@@ -3127,7 +3133,7 @@ impl World {
         // `craft_requirements_message` / `refresh_ui` do,
         // so a standalone pre-frame call (no refresh
         // first) still publishes the real display model.
-        if self.ui.state() == UiState::Crafting
+        if matches!(self.ui.state(), UiState::Crafting | UiState::Palette)
             && !self.ui.has_crafting_index()
             && reg.recipe_count() > 0
         {
@@ -3136,8 +3142,25 @@ impl World {
             ));
         }
         let global_modern = self.ui.menu_style() == MenuStyle::Modern;
+        // A per-menu Classic override makes that menu
+        // Classic even under global Modern (see above).
+        let classic_override = match self.ui.state() {
+            UiState::Inventory => {
+                self.ui.effective_menu_style(MenuId::Inventory)
+                    == MenuStyle::Classic
+            }
+            UiState::Crafting => {
+                self.ui.effective_menu_style(MenuId::Crafting)
+                    == MenuStyle::Classic
+            }
+            UiState::Character => {
+                self.ui.effective_menu_style(MenuId::Character)
+                    == MenuStyle::Classic
+            }
+            _ => false,
+        };
         let menu_modern = match self.ui.state() {
-            UiState::Options => global_modern,
+            UiState::Gameplay => false,
             UiState::Inventory => {
                 self.ui.effective_menu_style(MenuId::Inventory)
                     == MenuStyle::Modern
@@ -3150,7 +3173,12 @@ impl World {
                 self.ui.effective_menu_style(MenuId::Character)
                     == MenuStyle::Modern
             }
-            _ => false,
+            // Slice 8b: every remaining menu follows the
+            // global style (selectors/palette/context via
+            // `modern_selectors`, look/wait/log/main menu
+            // via `modern_remaining` — both are the global
+            // style; Options likewise).
+            _ => global_modern,
         };
         let crafting = self.ui.state() == UiState::Crafting;
         if !global_modern && !menu_modern && !crafting {
@@ -3161,15 +3189,7 @@ impl World {
         // `craft_requirements_message`'s, on this view).
         let view = self.ui_view(reg);
         let mut msgs = Vec::new();
-        let hud_state = matches!(
-            self.ui.state(),
-            UiState::Gameplay
-                | UiState::Options
-                | UiState::Inventory
-                | UiState::Crafting
-                | UiState::Character
-        );
-        if global_modern && hud_state {
+        if global_modern && !classic_override {
             msgs.push(MessageT::HudView(Box::new(self.ui.hud_view(&view))));
         }
         if menu_modern {
@@ -3189,7 +3209,28 @@ impl World {
                 }
                 UiState::Crafting => self.ui.crafting_menu_view(&view),
                 UiState::Character => self.ui.character_menu_view(&view),
-                _ => unreachable!("menu_modern gates the states above"),
+                // Slice 8b menus. Pickup/Drop/DropAdjacent
+                // in Modern are the FO4 transfer screen;
+                // VerbSelect keeps the mockup-06 selector.
+                UiState::Pickup | UiState::Drop | UiState::DropAdjacent => {
+                    self.ui.transfer_menu_view(&view)
+                }
+                UiState::VerbSelect => self.ui.selector_menu_view(&view),
+                UiState::ItemAction => self.ui.item_action_menu_view(&view),
+                UiState::Palette => self.ui.palette_menu_view(),
+                UiState::LookAround | UiState::Targeting => {
+                    self.ui.look_menu_view(&view)
+                }
+                UiState::ExtendedDesc => {
+                    self.ui.extended_desc_menu_view(&view)
+                }
+                UiState::WaitMenu => self.ui.wait_menu_view(&view),
+                UiState::MessageLog => self.ui.log_menu_view(&view),
+                UiState::MainMenu => self.ui.main_menu_menu_view(&view),
+                UiState::ContextMenu => self.ui.context_menu_view(),
+                UiState::Gameplay => {
+                    unreachable!("menu_modern gates Gameplay out")
+                }
             };
             msgs.push(MessageT::MenuView(Box::new(payload)));
         }

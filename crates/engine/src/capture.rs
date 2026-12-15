@@ -144,11 +144,12 @@ pub struct CaptureArgs {
     /// `None` = no HUD pass (Classic).
     pub blitz_hud: Option<crate::frame::BlitzUiFrame>,
     /// Slice 1B retry: request a Blitz menu render for this
-    /// capture (`--blitz-menu options`): `run_capture` builds the
-    /// named menu's document from a live sim world, renders it
-    /// on the capture device, and seats it as `blitz_ui` before
-    /// composing. `None` = no Blitz menu. Only `"options"` is
-    /// supported; anything else is a CLI error in `main.rs`.
+    /// capture (`--blitz-menu options`): `run_capture` stages
+    /// the named menu in a live sim world and, since slice
+    /// 8b, seats HUD + menu from the live publish payloads
+    /// (`blitz_hud` under `blitz_ui`) before composing.
+    /// `None` = no Blitz menu. Unknown names are a CLI
+    /// error in `main.rs`.
     pub blitz_menu: Option<String>,
     /// Look-cursor marker (2026-11-30): the tile the sim's
     /// look-around cursor sits on, drawn as a translucent
@@ -337,7 +338,11 @@ async fn run_capture_async(args: &CaptureArgs) -> Result<CaptureOutcome, Capture
     // frame composes — so the capture is the real composition.
     let mut args = args.clone();
     if let Some(name) = args.blitz_menu.clone() {
-        let frame = crate::blitz_menu::render_menu_frame(
+        // Slice 8b: the staging goes through the live
+        // publish path, so a Modern menu capture seats
+        // the HUD under the menu exactly as the live loop
+        // does (either suppresses the sim grid).
+        let (menu_frame, hud_frame) = crate::blitz_menu::render_menu_frame(
             &instance,
             &adapter,
             &device,
@@ -346,13 +351,11 @@ async fn run_capture_async(args: &CaptureArgs) -> Result<CaptureOutcome, Capture
             args.size,
         )
         .map_err(CaptureError::Device)?;
-        // The HUD seats as blitz_hud (under any menu, and
-        // suppressing the grid like it); menus seat as
-        // blitz_ui.
-        if name == "hud" {
-            args.blitz_hud = Some(frame);
-        } else {
-            args.blitz_ui = Some(frame);
+        if menu_frame.is_some() {
+            args.blitz_ui = menu_frame;
+        }
+        if hud_frame.is_some() {
+            args.blitz_hud = hud_frame;
         }
     }
     let args = &args;
