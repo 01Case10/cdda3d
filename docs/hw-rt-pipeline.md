@@ -71,6 +71,20 @@ Camera is grid space, mirroring `treebuild::render::RtCamera`
 (`HwRtCamera: From<RtCamera>`); the engine keeps converting
 world → grid exactly once.
 
+## FSR-ready inputs (slice 2)
+
+`HwRtConfig::fsr_mode` (`FsrMode`, default `Off` — Joey D1:
+off until toggled). When on, the renderer applies Halton(2,3)
+sub-pixel jitter (phase count `8*scale^2`) and emits per-pixel
+motion vectors in the frame (`prev_pixel - curr_pixel`,
+render-resolution pixels, camera reprojection from depth in
+raygen; sky reprojects at max depth). MVs ride the readback
+ring only when FSR is on (16 B/px vs 8); FSR off is
+byte-identical to the pre-FSR path. `FsrMode::render_size`
+gives the trace resolution per mode (Quality 1.5x, Balanced
+1.7x, Performance 2.0x, Ultra Performance 3.0x). Dispatch is
+slice 3.
+
 ## Declared gaps (this slice)
 
 - Transparent and cutout faces are opaque geometry (no any-hit

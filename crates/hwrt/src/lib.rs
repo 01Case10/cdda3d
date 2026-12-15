@@ -42,6 +42,7 @@
 //! traces for real.)
 
 pub mod caps;
+pub mod fsr;
 pub mod geometry;
 mod pipeline;
 pub mod shader;
@@ -52,6 +53,7 @@ use treebuild::render::RtCamera;
 use treebuild::world::VoxelWorld;
 
 pub use caps::{caps_from_inputs, fsr_dll_path, CapsInputs, FsrSupport, HwCaps};
+pub use fsr::FsrMode;
 pub use geometry::{geometry_from_world, geometry_from_worlds, FaceRecord, HwChunk, HwGeometry};
 pub use pipeline::{probe_caps, HwRtRenderer};
 
@@ -78,6 +80,11 @@ pub struct HwRtConfig {
     pub sun_direction: [f32; 3],
     /// Ambient floor of the diffuse term, 0..=1.
     pub ambient: f32,
+    /// FSR upscaling mode. Default `Off` (Joey D1: off until
+    /// toggled). When on, the renderer jitters the camera
+    /// (Halton) and emits per-pixel motion vectors; the caller
+    /// traces at `fsr_mode.render_size(display)` and upscales.
+    pub fsr_mode: FsrMode,
 }
 
 impl Default for HwRtConfig {
@@ -90,6 +97,7 @@ impl Default for HwRtConfig {
             sky_color: [0.45, 0.62, 0.85, 1.0],
             sun_direction: [sun.x, sun.y, sun.z],
             ambient: 0.35,
+            fsr_mode: FsrMode::Off,
         }
     }
 }
@@ -175,6 +183,16 @@ pub struct HwRtFrame {
     /// frame, so this can lag the caller's latest camera by
     /// one frame — depth consumers must use this, not theirs.
     pub camera: HwRtCamera,
+    /// Per-pixel motion vectors in render-resolution pixels,
+    /// `prev_pixel - curr_pixel` (camera reprojection from
+    /// depth; sky pixels reproject by rotation at max depth).
+    /// Empty when FSR is off — no MV buffer is read back then.
+    pub motion_vectors: Vec<[f32; 2]>,
+    /// Sub-pixel jitter applied to this frame, in
+    /// render-resolution pixels. `[0, 0]` when FSR is off.
+    pub jitter: [f32; 2],
+    /// FSR mode this frame was traced for.
+    pub fsr_mode: FsrMode,
     pub stats: HwRtStats,
 }
 

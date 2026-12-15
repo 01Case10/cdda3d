@@ -41,6 +41,17 @@ pub struct HwUniforms {
     /// x: level_blocks (side-face v span), y: textures present
     /// (0/1), z: cone-LOD bias, w: cone-LOD NdotV weight.
     pub tex_params: [f32; 4],
+    /// Previous frame camera for motion vectors: xyz eye,
+    /// w: has-previous (0/1; 0 => MVs are zero).
+    pub prev_cam_pos: [f32; 4],
+    /// xyz: previous forward, w: tan(prev fov_y / 2).
+    pub prev_cam_fwd: [f32; 4],
+    /// xyz: previous right, w: previous aspect.
+    pub prev_cam_right: [f32; 4],
+    /// xyz: previous up, w: unused.
+    pub prev_cam_up: [f32; 4],
+    /// xy: sub-pixel jitter in pixels, zw: unused.
+    pub jitter: [f32; 4],
 }
 
 /// Per-face GPU record; indexed by chunk offset + primitive/2.
@@ -69,6 +80,11 @@ struct Uniforms {
     sun_dir: vec4<f32>,
     params: vec4<u32>,
     tex_params: vec4<f32>,
+    prev_cam_pos: vec4<f32>,
+    prev_cam_fwd: vec4<f32>,
+    prev_cam_right: vec4<f32>,
+    prev_cam_up: vec4<f32>,
+    jitter: vec4<f32>,
 }
 
 struct Face {
@@ -99,6 +115,7 @@ struct Payload {
 @group(0) @binding(10) var<storage, read> mat_blends: array<vec4<u32>>;
 @group(0) @binding(11) var<storage, read> mat_side_split: array<vec2<u32>>;
 @group(0) @binding(12) var<storage, read> instance_offsets: array<u32>;
+@group(0) @binding(13) var<storage, read_write> motion_out: array<vec2<f32>>;
 
 var<ray_payload> payload: Payload;
 var<incoming_ray_payload> incoming: Payload;
@@ -116,8 +133,8 @@ fn ray_generation(
     @builtin(ray_invocation_id) id: vec3<u32>,
 ) {
     let viewport = vec2<f32>(f32(u.params.x), f32(u.params.y));
-    let px = (f32(id.x) + 0.5) / viewport.x;
-    let py = (f32(id.y) + 0.5) / viewport.y;
+    let px = (f32(id.x) + 0.5 + u.jitter.x) / viewport.x;
+    let py = (f32(id.y) + 0.5 + u.jitter.y) / viewport.y;
     let ndc = vec2<f32>(px * 2.0 - 1.0, 1.0 - py * 2.0);
     let dir = normalize(
         u.cam_fwd.xyz
@@ -130,6 +147,28 @@ fn ray_generation(
     let idx = id.y * u.params.x + id.x;
     color_out[idx] = pack4x8unorm(payload.color);
     depth_out[idx] = payload.depth;
+    // Motion vector: reproject the hit point (sky: the
+    // max-depth point, rotation-only in effect) into the
+    // previous camera; MV = prev_pixel - curr_pixel, in
+    // render-resolution pixels. Zero without a previous frame.
+    var mv = vec2<f32>(0.0);
+    if (u.prev_cam_pos.w != 0.0) {
+        let hit = u.cam_pos.xyz + dir * payload.depth;
+        let rel = hit - u.prev_cam_pos.xyz;
+        let prev_depth = dot(rel, u.prev_cam_fwd.xyz);
+        if (prev_depth > 1e-4) {
+            let ndc_x = dot(rel, u.prev_cam_right.xyz)
+                / (prev_depth * u.prev_cam_right.w * u.prev_cam_fwd.w);
+            let ndc_y = dot(rel, u.prev_cam_up.xyz)
+                / (prev_depth * u.prev_cam_fwd.w);
+            let prev_px = vec2<f32>(
+                (ndc_x * 0.5 + 0.5) * viewport.x - 0.5,
+                (0.5 - ndc_y * 0.5) * viewport.y - 0.5,
+            );
+            mv = prev_px - vec2<f32>(f32(id.x), f32(id.y));
+        }
+    }
+    motion_out[idx] = mv;
 }
 
 fn lit_factor(lit: u32) -> f32 {
@@ -327,8 +366,8 @@ mod tests {
 
     #[test]
     fn gpu_struct_layouts_match_wgsl_rows() {
-        // 8 vec4 rows of uniforms, 4 vec4 rows per face.
-        assert_eq!(std::mem::size_of::<HwUniforms>(), 8 * 16);
+        // 13 vec4 rows of uniforms, 4 vec4 rows per face.
+        assert_eq!(std::mem::size_of::<HwUniforms>(), 13 * 16);
         assert_eq!(std::mem::size_of::<FaceGpu>(), 4 * 16);
     }
 }

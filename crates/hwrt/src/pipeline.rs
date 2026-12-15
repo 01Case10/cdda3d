@@ -126,20 +126,40 @@ fn create_output_buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::
 /// Copy `src` (first `size` bytes) into a staging buffer and map
 /// it back. The caller has already submitted the trace; this
 /// submits only the copy.
-fn uniforms(
-    config: &HwRtConfig,
-    camera: &HwRtCamera,
-    size: (u32, u32),
-    shadows_active: bool,
-    level_blocks: f32,
-    textures_present: bool,
-) -> HwUniforms {
+fn camera_basis(camera: &HwRtCamera) -> (Vec3, Vec3, Vec3) {
     let eye = Vec3::from_array(camera.eye);
     let target = Vec3::from_array(camera.target);
     let fwd = (target - eye).normalize_or_zero();
     // Grid-space up is +z (same basis as treebuild::RtCamera).
     let right = fwd.cross(Vec3::Z).normalize_or_zero();
     let up = right.cross(fwd);
+    (fwd, right, up)
+}
+
+fn uniforms(
+    config: &HwRtConfig,
+    camera: &HwRtCamera,
+    prev_camera: Option<&HwRtCamera>,
+    jitter: [f32; 2],
+    size: (u32, u32),
+    shadows_active: bool,
+    level_blocks: f32,
+    textures_present: bool,
+) -> HwUniforms {
+    let eye = Vec3::from_array(camera.eye);
+    let (fwd, right, up) = camera_basis(camera);
+    let (prev_pos, prev_fwd, prev_right, prev_up) = match prev_camera {
+        Some(prev) => {
+            let (pf, pr, pu) = camera_basis(prev);
+            (
+                [prev.eye[0], prev.eye[1], prev.eye[2], 1.0],
+                [pf.x, pf.y, pf.z, (prev.fov_y_deg.to_radians() * 0.5).tan()],
+                [pr.x, pr.y, pr.z, prev.aspect],
+                [pu.x, pu.y, pu.z, 0.0],
+            )
+        }
+        None => ([0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]),
+    };
     let sun = Vec3::from_array(config.sun_direction).normalize_or_zero();
     HwUniforms {
         cam_pos: [eye.x, eye.y, eye.z, config.max_distance],
@@ -160,6 +180,11 @@ fn uniforms(
             treebuild::lod::LOD_BIAS,
             treebuild::lod::NDOTV_WEIGHT,
         ],
+        prev_cam_pos: prev_pos,
+        prev_cam_fwd: prev_fwd,
+        prev_cam_right: prev_right,
+        prev_cam_up: prev_up,
+        jitter: [jitter[0], jitter[1], 0.0, 0.0],
     }
 }
 
@@ -734,6 +759,7 @@ impl Shared {
                 entry(10, closest, storage(true)),
                 entry(11, closest, storage(true)),
                 entry(12, closest, storage(true)),
+                entry(13, wgpu::ShaderStages::RAY_GENERATION, storage(false)),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -795,8 +821,12 @@ impl Shared {
 
 struct OutputSlot {
     size: (u32, u32),
+    /// Motion-vector readback included (FSR on). Part of the
+    /// slot identity: toggling FSR recreates the slot.
+    mv_enabled: bool,
     color: wgpu::Buffer,
     depth: wgpu::Buffer,
+    motion: wgpu::Buffer,
     staging: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
 }
@@ -807,6 +837,8 @@ struct Pending {
     camera: HwRtCamera,
     size: (u32, u32),
     shadows_active: bool,
+    jitter: [f32; 2],
+    fsr_mode: crate::FsrMode,
     submitted: Instant,
 }
 
@@ -838,6 +870,10 @@ pub struct HwRtRenderer {
     slots: [Option<OutputSlot>; 2],
     pending: Option<Pending>,
     next_slot: usize,
+    /// Last submitted camera, for motion-vector reprojection.
+    prev_camera: Option<HwRtCamera>,
+    /// Submitted-frame counter driving the jitter sequence.
+    frame_index: u64,
 }
 
 impl HwRtRenderer {
@@ -1040,23 +1076,31 @@ impl HwRtRenderer {
             slots: [None, None],
             pending: None,
             next_slot: 0,
+            prev_camera: None,
+            frame_index: 0,
         })
     }
 
-    fn ensure_slot(&mut self, index: usize, size: (u32, u32)) {
+    fn ensure_slot(&mut self, index: usize, size: (u32, u32), mv_enabled: bool) {
         if let Some(slot) = &self.slots[index] {
-            if slot.size == size {
+            if slot.size == size && slot.mv_enabled == mv_enabled {
                 return;
             }
         }
         let pixel_count = size.0 as u64 * size.1 as u64;
-        // Packed RGBA8 color (4 B/px) + f32 depth (4 B/px);
-        // one combined staging buffer per slot.
+        // Packed RGBA8 color (4 B/px) + f32 depth (4 B/px),
+        // plus vec2 motion vectors (8 B/px) only when FSR is
+        // on; one combined staging buffer per slot.
         let color = create_output_buffer(&self.shared.device, "hwrt-color-out", pixel_count * 4);
         let depth = create_output_buffer(&self.shared.device, "hwrt-depth-out", pixel_count * 4);
+        let motion = create_output_buffer(
+            &self.shared.device,
+            "hwrt-motion-out",
+            if mv_enabled { pixel_count * 8 } else { 8 },
+        );
         let staging = self.shared.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("hwrt-readback"),
-            size: pixel_count * 8,
+            size: pixel_count * if mv_enabled { 16 } else { 8 },
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -1119,12 +1163,18 @@ impl HwRtRenderer {
                         binding: 12,
                         resource: self.offsets_buffer.as_entire_binding(),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 13,
+                        resource: motion.as_entire_binding(),
+                    },
                 ],
             });
         self.slots[index] = Some(OutputSlot {
             size,
+            mv_enabled,
             color,
             depth,
+            motion,
             staging,
             bind_group,
         });
@@ -1137,6 +1187,8 @@ impl HwRtRenderer {
         &mut self,
         config: &HwRtConfig,
         camera: &HwRtCamera,
+        prev_camera: Option<HwRtCamera>,
+        jitter: [f32; 2],
         size: (u32, u32),
         slot_index: usize,
     ) -> Pending {
@@ -1151,13 +1203,16 @@ impl HwRtRenderer {
             bytemuck::bytes_of(&uniforms(
                 config,
                 camera,
+                prev_camera.as_ref(),
+                jitter,
                 size,
                 shadows_active,
                 self.level_blocks,
                 self.textures_present,
             )),
         );
-        self.ensure_slot(slot_index, size);
+        let mv_enabled = config.fsr_mode.is_on();
+        self.ensure_slot(slot_index, size, mv_enabled);
         let slot = self.slots[slot_index].as_ref().expect("slot ensured");
         let pixel_count = size.0 as u64 * size.1 as u64;
         let mut encoder =
@@ -1182,11 +1237,20 @@ impl HwRtRenderer {
             pixel_count * 4,
             pixel_count * 4,
         );
+        if mv_enabled {
+            encoder.copy_buffer_to_buffer(
+                &slot.motion,
+                0,
+                &slot.staging,
+                pixel_count * 8,
+                pixel_count * 8,
+            );
+        }
         let submitted = Instant::now();
         self.shared.queue.submit([encoder.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         slot.staging
-            .slice(..pixel_count * 8)
+            .slice(..pixel_count * if mv_enabled { 16 } else { 8 })
             .map_async(wgpu::MapMode::Read, move |result| {
                 let _ = tx.send(result);
             });
@@ -1196,6 +1260,8 @@ impl HwRtRenderer {
             camera: *camera,
             size,
             shadows_active,
+            jitter,
+            fsr_mode: config.fsr_mode,
             submitted,
         }
     }
@@ -1211,22 +1277,32 @@ impl HwRtRenderer {
             .map_err(|e| HwRtError::Readback(e.to_string()))?;
         let slot = self.slots[pending.slot].as_ref().expect("pending slot");
         let pixel_count = pending.size.0 as usize * pending.size.1 as usize;
+        let mv_enabled = pending.fsr_mode.is_on();
         let bytes = {
             let data = slot
                 .staging
-                .slice(..(pixel_count * 8) as u64)
+                .slice(..(pixel_count * if mv_enabled { 16 } else { 8 }) as u64)
                 .get_mapped_range()
                 .map_err(|e| HwRtError::Readback(e.to_string()))?;
             data.to_vec()
         };
         slot.staging.unmap();
-        let (rgba, depth_bytes) = bytes.split_at(pixel_count * 4);
+        let (rgba, rest) = bytes.split_at(pixel_count * 4);
+        let (depth_bytes, motion_bytes) = rest.split_at(pixel_count * 4);
+        let motion_vectors: Vec<[f32; 2]> = if mv_enabled {
+            bytemuck::cast_slice(motion_bytes).to_vec()
+        } else {
+            Vec::new()
+        };
         Ok(HwRtFrame {
             width: pending.size.0,
             height: pending.size.1,
             rgba: rgba.to_vec(),
             depth: bytemuck::cast_slice(depth_bytes).to_vec(),
             camera: pending.camera,
+            motion_vectors,
+            jitter: pending.jitter,
+            fsr_mode: pending.fsr_mode,
             stats: HwRtStats {
                 cells: self.cells,
                 faces: self.faces,
@@ -1258,23 +1334,31 @@ impl HwRtRenderer {
     ) -> Result<HwRtFrame, HwRtError> {
         if let Some(pending) = &self.pending {
             if pending.size != size {
-                // Resize: drain and re-prime at the new size.
+                // Resize: drain and re-prime at the new size;
+                // motion history and jitter phase restart.
                 let pending = self.pending.take().expect("pending");
                 let _ = self.collect(pending);
+                self.prev_camera = None;
+                self.frame_index = 0;
             }
         }
+        let jitter = config.fsr_mode.jitter_offset(self.frame_index);
+        let prev_camera = self.prev_camera;
         let slot_index = self.next_slot;
         self.next_slot = 1 - self.next_slot;
-        let current = self.submit(config, camera, size, slot_index);
+        let current = self.submit(config, camera, prev_camera, jitter, size, slot_index);
+        self.prev_camera = Some(*camera);
+        self.frame_index += 1;
         match self.pending.replace(current) {
             Some(previous) => self.collect(previous),
             None => {
                 // Prime: wait for this frame, and submit a
-                // duplicate so the next call has a previous
-                // frame to collect without waiting.
+                // duplicate (same jitter/prev, so the ring's
+                // lag frame is identical) so the next call has
+                // a previous frame to collect without waiting.
                 let slot_index = self.next_slot;
                 self.next_slot = 1 - self.next_slot;
-                let duplicate = self.submit(config, camera, size, slot_index);
+                let duplicate = self.submit(config, camera, prev_camera, jitter, size, slot_index);
                 let first = self.pending.replace(duplicate).expect("primed");
                 self.collect(first)
             }

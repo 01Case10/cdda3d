@@ -9,7 +9,8 @@
 
 use hwrt::shader::HW_RT_WGSL;
 use hwrt::{
-    probe_caps, probe_support, render_voxel_world, FsrSupport, HwRtCamera, HwRtConfig, HwRtError,
+    probe_caps, probe_support, render_voxel_world, FsrMode, FsrSupport, HwRtCamera, HwRtConfig,
+    HwRtError,
 };
 use treebuild::world::{VoxelCell, VoxelWorld};
 
@@ -406,6 +407,83 @@ fn second_renderer_reuses_all_chunk_blas() {
             assert_eq!(frame2.stats.chunks_reused, total);
             assert_eq!(frame.rgba, frame2.rgba, "cached BLAS changed the image");
             assert_eq!(frame.depth, frame2.depth);
+        }
+        Err(HwRtError::Unsupported(msg)) => {
+            eprintln!("hwrt unsupported here (expected off RT hardware): {msg}");
+        }
+        Err(other) => panic!("renderer build failed unexpectedly: {other}"),
+    }
+}
+
+#[test]
+fn fsr_motion_vectors_static_zero_and_pan_consistent() {
+    let mut config = HwRtConfig::default();
+    match hwrt::renderer_for_scene(&scene(), None, None, 3.0) {
+        Ok(mut renderer) => {
+            // FSR off (D1 default): no MV readback, no jitter.
+            let off = renderer
+                .render(&config, &camera(), (64, 64))
+                .expect("off frame");
+            assert!(off.motion_vectors.is_empty());
+            assert_eq!(off.jitter, [0.0, 0.0]);
+            assert_eq!(off.fsr_mode, FsrMode::Off);
+
+            config.fsr_mode = FsrMode::Quality;
+            // Prime + duplicate + one static frame: the third
+            // collect has prev == curr camera.
+            let _ = renderer
+                .render(&config, &camera(), (64, 64))
+                .expect("prime");
+            let _ = renderer.render(&config, &camera(), (64, 64)).expect("dup");
+            let static_frame = renderer
+                .render(&config, &camera(), (64, 64))
+                .expect("static");
+            assert_eq!(static_frame.motion_vectors.len(), 64 * 64);
+            assert_eq!(static_frame.fsr_mode, FsrMode::Quality);
+            let max_static = static_frame
+                .motion_vectors
+                .iter()
+                .map(|mv| mv[0].abs().max(mv[1].abs()))
+                .fold(0.0f32, f32::max);
+            assert!(
+                max_static < 1.0,
+                "static camera MVs should be sub-pixel (jitter only), max {max_static}"
+            );
+
+            // Pan the camera +x by one grid unit (eye and
+            // target together): the collected pan frame's MVs
+            // (prev = unpanned) form a consistent field.
+            let mut panned = camera();
+            panned.eye[0] += 1.0;
+            panned.target[0] += 1.0;
+            let _ = renderer.render(&config, &panned, (64, 64)).expect("pan 1");
+            let pan_frame = renderer.render(&config, &panned, (64, 64)).expect("pan 2");
+            assert_eq!(pan_frame.camera, panned);
+            // Median MV over hit pixels.
+            let mut hits: Vec<[f32; 2]> = pan_frame
+                .motion_vectors
+                .iter()
+                .zip(&pan_frame.depth)
+                .filter(|(_, d)| **d < config.max_distance)
+                .map(|(mv, _)| *mv)
+                .collect();
+            assert!(hits.len() > 500, "only {} hit pixels", hits.len());
+            hits.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap());
+            let median = hits[hits.len() / 2];
+            let magnitude = (median[0] * median[0] + median[1] * median[1]).sqrt();
+            assert!(
+                magnitude > 1.0,
+                "pan median MV {median:?} too small for a 1-unit pan"
+            );
+            let consistent = hits
+                .iter()
+                .filter(|mv| mv[0] * median[0] + mv[1] * median[1] > 0.0)
+                .count();
+            assert!(
+                consistent as f32 > 0.9 * hits.len() as f32,
+                "pan MV field inconsistent: {consistent}/{} agree with median",
+                hits.len()
+            );
         }
         Err(HwRtError::Unsupported(msg)) => {
             eprintln!("hwrt unsupported here (expected off RT hardware): {msg}");
