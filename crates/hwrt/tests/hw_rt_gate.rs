@@ -7,7 +7,7 @@
 //! hardware) or fail gracefully with `Unsupported` — never panic
 //! and never silently succeed with garbage.
 
-use hwrt::shader::HW_RT_WGSL;
+use hwrt::shader::hw_rt_wgsl;
 use hwrt::{
     probe_caps, probe_support, render_voxel_world, FsrMode, FsrSupport, HwRtCamera, HwRtConfig,
     HwRtError,
@@ -39,7 +39,7 @@ fn camera() -> HwRtCamera {
 
 #[test]
 fn wgsl_parses_and_validates_with_rt_capabilities() {
-    let module = naga::front::wgsl::parse_str(HW_RT_WGSL)
+    let module = naga::front::wgsl::parse_str(&hw_rt_wgsl())
         .unwrap_or_else(|e| panic!("WGSL parse failed: {e}"));
     let mut validator = naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
@@ -490,4 +490,170 @@ fn fsr_motion_vectors_static_zero_and_pan_consistent() {
         }
         Err(other) => panic!("renderer build failed unexpectedly: {other}"),
     }
+}
+
+/// Parity slice 1 (emitters): a declared emitter lights the
+/// floor in its cone (mean frame luminance rises vs emitter-off),
+/// and the emitter-off frame is deterministic (the empty-set
+/// invariant's observable half; byte-identity vs the pre-emitter
+/// shader is by construction — count 0 skips the loop and adds 0).
+#[test]
+fn emitter_lights_floor_and_off_is_deterministic() {
+    // Midnight sky: no sun/moon, near-black hemisphere — the
+    // emitter is the only light (at neutral noon the lit-band
+    // cap already saturates and the emitter correctly adds ~0,
+    // the SW Option B lid).
+    let mut midnight = lighting::SkyUniforms::neutral();
+    midnight.sun_color = [0.0, 0.0, 0.0, 0.0];
+    midnight.moon_color = [0.0, 0.0, 0.0, 0.0];
+    midnight.zenith = [0.01, 0.015, 0.03, 1.0];
+    midnight.ground_col = [0.005, 0.005, 0.008, 0.0];
+    midnight.horizon = [0.01, 0.012, 0.02, 0.0];
+    let off = HwRtConfig {
+        sky: midnight,
+        ..Default::default()
+    };
+    let frame_off = match render_voxel_world(&off, &scene(), &camera(), (64, 64)) {
+        Ok(f) => f,
+        Err(HwRtError::Unsupported(msg)) => {
+            eprintln!("hwrt unsupported here: {msg}");
+            return;
+        }
+        Err(other) => panic!("render failed: {other}"),
+    };
+    let again = render_voxel_world(&off, &scene(), &camera(), (64, 64)).expect("second render");
+    assert_eq!(frame_off.rgba, again.rgba, "emitter-off not deterministic");
+    // Headlight-style emitter above the floor, pointing down-east.
+    let emitter = lighting::Emitter::new(
+        [-2.0, 0.0, 2.0],
+        [0.6, 0.0, -0.8],
+        40.0,
+        14.0,
+        2.2,
+        [1.0, 0.85, 0.62],
+    );
+    let on = HwRtConfig {
+        sky: midnight,
+        emitters: lighting::EmitterUniforms::from_emitters(&[emitter]),
+        ..Default::default()
+    };
+    let frame_on = render_voxel_world(&on, &scene(), &camera(), (64, 64)).expect("emitter render");
+    // Mean luminance over primary-hit pixels only (sky would
+    // dilute the cone's contribution).
+    let mean_lum = |f: &hwrt::HwRtFrame| -> f64 {
+        let mut sum = 0.0;
+        let mut n = 0usize;
+        for (px, d) in f.rgba.chunks_exact(4).zip(f.depth.iter()) {
+            if *d < 100.0 {
+                sum += 0.299 * px[0] as f64 + 0.587 * px[1] as f64 + 0.114 * px[2] as f64;
+                n += 1;
+            }
+        }
+        sum / n.max(1) as f64
+    };
+    let (lo, hi) = (mean_lum(&frame_off), mean_lum(&frame_on));
+    assert!(
+        hi > lo * 1.08,
+        "emitter cone did not light floor: off={lo:.2} on={hi:.2}"
+    );
+}
+
+/// Parity slice 2 (sky/night): midnight sky renders near-black
+/// vs neutral noon on the same scene (SW Option B: hemisphere +
+/// sun/moon direct under the lit-band cap).
+#[test]
+fn midnight_sky_is_near_black_vs_noon() {
+    let noon = match render_voxel_world(&HwRtConfig::default(), &scene(), &camera(), (64, 64)) {
+        Ok(f) => f,
+        Err(HwRtError::Unsupported(msg)) => {
+            eprintln!("hwrt unsupported here: {msg}");
+            return;
+        }
+        Err(other) => panic!("render failed: {other}"),
+    };
+    let mut midnight = lighting::SkyUniforms::neutral();
+    midnight.sun_color = [0.0, 0.0, 0.0, 0.0];
+    midnight.moon_color = [0.0, 0.0, 0.0, 0.0];
+    midnight.zenith = [0.01, 0.015, 0.03, 1.0];
+    midnight.ground_col = [0.005, 0.005, 0.008, 0.0];
+    midnight.horizon = [0.01, 0.012, 0.02, 0.0];
+    let night = render_voxel_world(
+        &HwRtConfig {
+            sky: midnight,
+            ..Default::default()
+        },
+        &scene(),
+        &camera(),
+        (64, 64),
+    )
+    .expect("midnight render");
+    let mean = |f: &hwrt::HwRtFrame| -> f64 {
+        f.rgba
+            .chunks_exact(4)
+            .map(|px| 0.299 * px[0] as f64 + 0.587 * px[1] as f64 + 0.114 * px[2] as f64)
+            .sum::<f64>()
+            / (f.width * f.height) as f64
+    };
+    let (day, dark) = (mean(&noon), mean(&night));
+    assert!(
+        dark < day * 0.25,
+        "midnight not near-black: noon={day:.2} midnight={dark:.2}"
+    );
+}
+
+/// Parity slice 3 (transparency): cutout alpha holes continue
+/// the primary trace (see-through), and a transparent cell
+/// blends as one overlay layer over what's behind (SW model).
+#[test]
+fn cutout_hole_and_transparent_overlay() {
+    use treebuild::world::{FLAG_CUTOUT, FLAG_TRANSPARENT};
+    let build = |flags: u32, alpha: f32| {
+        let mut world = VoxelWorld::new();
+        for x in -4..5 {
+            for y in -4..5 {
+                world.set([x, y, 0], VoxelCell::new([0.2, 0.2, 0.9], 1));
+            }
+        }
+        // Wall cell between camera and floor centre.
+        let mut wall = VoxelCell::new([0.9, 0.1, 0.1], 2);
+        wall.flags = flags;
+        wall.alpha = alpha;
+        world.set([-2, -2, 2], wall);
+        world
+    };
+    let center = |f: &hwrt::HwRtFrame| -> [u8; 4] {
+        let i = (32 * 64 + 32) * 4;
+        f.rgba[i..i + 4].try_into().unwrap()
+    };
+    let opaque = match render_voxel_world(&HwRtConfig::default(), &build(0, 1.0), &camera(), (64, 64)) {
+        Ok(f) => f,
+        Err(HwRtError::Unsupported(msg)) => {
+            eprintln!("hwrt unsupported here: {msg}");
+            return;
+        }
+        Err(other) => panic!("render failed: {other}"),
+    };
+    let cutout = render_voxel_world(
+        &HwRtConfig::default(),
+        &build(FLAG_CUTOUT, 0.0),
+        &camera(),
+        (64, 64),
+    )
+    .expect("cutout render");
+    let glass = render_voxel_world(
+        &HwRtConfig::default(),
+        &build(FLAG_TRANSPARENT, 0.5),
+        &camera(),
+        (64, 64),
+    )
+    .expect("glass render");
+    let (o, c, g) = (center(&opaque), center(&cutout), center(&glass));
+    // Opaque red wall dominates centre; cutout hole shows blue
+    // floor behind; glass blends between.
+    assert!(o[0] > o[2], "opaque centre should be red-dominant: {o:?}");
+    assert!(c[2] > c[0], "cutout centre should show blue floor: {c:?}");
+    assert!(
+        g[0] > c[0] && g[0] < o[0],
+        "glass centre should blend red over blue: opaque={o:?} glass={g:?} cutout={c:?}"
+    );
 }

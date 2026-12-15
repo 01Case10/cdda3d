@@ -15,7 +15,7 @@ use wgpu31 as wgpu;
 use treebuild::render::TextureSpec;
 
 use crate::geometry::HwGeometry;
-use crate::shader::{FaceGpu, HwUniforms, HW_RT_WGSL};
+use crate::shader::{hw_rt_wgsl, FaceGpu, HwUniforms};
 use crate::{HwRtCamera, HwRtConfig, HwRtError, HwRtFrame, HwRtStats, HwRtSupport};
 
 const REQUIRED_FEATURES: wgpu::Features = wgpu::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES
@@ -160,7 +160,6 @@ fn uniforms(
         }
         None => ([0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]),
     };
-    let sun = Vec3::from_array(config.sun_direction).normalize_or_zero();
     HwUniforms {
         cam_pos: [eye.x, eye.y, eye.z, config.max_distance],
         cam_fwd: [
@@ -171,8 +170,6 @@ fn uniforms(
         ],
         cam_right: [right.x, right.y, right.z, camera.aspect],
         cam_up: [up.x, up.y, up.z, 0.0],
-        sky_color: config.sky_color,
-        sun_dir: [sun.x, sun.y, sun.z, config.ambient],
         params: [size.0, size.1, u32::from(shadows_active), 0],
         tex_params: [
             level_blocks,
@@ -760,6 +757,24 @@ impl Shared {
                 entry(11, closest, storage(true)),
                 entry(12, closest, storage(true)),
                 entry(13, wgpu::ShaderStages::RAY_GENERATION, storage(false)),
+                entry(
+                    15,
+                    closest | wgpu::ShaderStages::MISS,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(
+                    14,
+                    closest,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -769,7 +784,7 @@ impl Shared {
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("hwrt-shader"),
-            source: wgpu::ShaderSource::Wgsl(HW_RT_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(hw_rt_wgsl().into()),
         });
         let compilation = module.get_compilation_info().await;
         let errors: Vec<&str> = compilation
@@ -866,6 +881,8 @@ pub struct HwRtRenderer {
     chunks_reused: usize,
     face_buffer: wgpu::Buffer,
     uniform_buffer: wgpu::Buffer,
+    emitter_buffer: wgpu::Buffer,
+    sky_buffer: wgpu::Buffer,
     textures: std::sync::Arc<HwTextureSet>,
     slots: [Option<OutputSlot>; 2],
     pending: Option<Pending>,
@@ -968,7 +985,9 @@ impl HwRtRenderer {
             update_mode: wgpu::AccelerationStructureUpdateMode::Build,
         });
         for (i, chunk) in chunk_blas.iter().enumerate() {
-            tlas[i] = Some(wgpu::TlasInstance::from_blas_untransformed(&chunk.blas));
+            let mut instance = wgpu::TlasInstance::from_blas_untransformed(&chunk.blas);
+            instance.mask = geometry.chunks[i].mask;
+            tlas[i] = Some(instance);
         }
         let blas_entries: Vec<wgpu::BlasBuildEntry> = build_entries
             .iter()
@@ -1029,7 +1048,7 @@ impl HwRtRenderer {
             .map(|face| FaceGpu {
                 normal: [face.normal[0], face.normal[1], face.normal[2], 0.0],
                 color: face.color,
-                meta: [face.material_id, face.lit as u32, face.flags, 0],
+                meta: [face.material_id, face.lit as u32, face.flags, face.ao_occ],
                 cell: [
                     face.cell_min[0],
                     face.cell_min[1],
@@ -1048,6 +1067,18 @@ impl HwRtRenderer {
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("hwrt-uniforms"),
             size: std::mem::size_of::<HwUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let emitter_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("hwrt-emitters"),
+            size: std::mem::size_of::<lighting::EmitterUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sky_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("hwrt-sky"),
+            size: std::mem::size_of::<lighting::SkyUniforms>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1072,6 +1103,8 @@ impl HwRtRenderer {
             chunks_reused,
             face_buffer,
             uniform_buffer,
+            emitter_buffer,
+            sky_buffer,
             textures,
             slots: [None, None],
             pending: None,
@@ -1167,6 +1200,14 @@ impl HwRtRenderer {
                         binding: 13,
                         resource: motion.as_entire_binding(),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 14,
+                        resource: self.emitter_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 15,
+                        resource: self.sky_buffer.as_entire_binding(),
+                    },
                 ],
             });
         self.slots[index] = Some(OutputSlot {
@@ -1210,6 +1251,16 @@ impl HwRtRenderer {
                 self.level_blocks,
                 self.textures_present,
             )),
+        );
+        self.shared.queue.write_buffer(
+            &self.emitter_buffer,
+            0,
+            bytemuck::cast_slice(&config.emitters.as_rows()),
+        );
+        self.shared.queue.write_buffer(
+            &self.sky_buffer,
+            0,
+            bytemuck::cast_slice(&config.sky.as_rows()),
         );
         let mv_enabled = config.fsr_mode.is_on();
         self.ensure_slot(slot_index, size, mv_enabled);

@@ -930,6 +930,7 @@ fn try_render_hw_rt(
     camera: RtCamera,
     size: (u32, u32),
     sky: Option<&lighting::SkyUniforms>,
+    emitters: Option<&lighting::EmitterUniforms>,
 ) -> Result<RtFrameOut, hwrt::HwRtError> {
     let mut config = hwrt::HwRtConfig {
         // Match the software tracer's miss depth (treebuild
@@ -937,10 +938,12 @@ fn try_render_hw_rt(
         max_distance: 1000.0,
         ..Default::default()
     };
+    if let Some(emitters) = emitters {
+        config.emitters = *emitters;
+    }
     if let Some(sky) = sky {
         // Sky block is grid-space by the entry contract.
-        config.sun_direction = [sky.sun_dir[0], sky.sun_dir[1], sky.sun_dir[2]];
-        config.sky_color = sky.zenith;
+        config.sky = *sky;
     }
     log_hw_caps_once();
     // FSR (slice 3): CDDA_VOXEL_FSR selects the mode (default
@@ -1090,7 +1093,7 @@ fn render_built_rt(
     // tracer below. Macro-debug height is a software-only view.
     let hw_wanted = hw_rt_env_override().unwrap_or(hw_preferred);
     if hw_wanted && !args.macro_debug_height {
-        match try_render_hw_rt(built, device, queue, camera, (width, height), sky) {
+        match try_render_hw_rt(built, device, queue, camera, (width, height), sky, emitters) {
             Ok(out) => return out,
             Err(error) => log_hw_rt_fallback_once(&error),
         }

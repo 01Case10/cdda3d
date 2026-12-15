@@ -32,10 +32,6 @@ pub struct HwUniforms {
     pub cam_right: [f32; 4],
     /// xyz: up, w: unused.
     pub cam_up: [f32; 4],
-    pub sky_color: [f32; 4],
-    /// xyz: direction *toward* the sun (grid space), w: ambient
-    /// floor for the diffuse term.
-    pub sun_dir: [f32; 4],
     /// xy: viewport size, z: shadows enabled (0/1), w: unused.
     pub params: [u32; 4],
     /// x: level_blocks (side-face v span), y: textures present
@@ -67,17 +63,24 @@ pub struct FaceGpu {
     pub cell: [f32; 4],
 }
 
-pub const HW_RT_WGSL: &str = r#"
-enable wgpu_ray_tracing_pipeline;
-enable primitive_index;
+/// Full RT WGSL: the shared emitter block (lighting::EMITTER_WGSL,
+/// verbatim — same string the SW tracer embeds) + this module's
+/// stages. Built once per pipeline creation.
+pub fn hw_rt_wgsl() -> String {
+    format!(
+        "enable wgpu_ray_tracing_pipeline;\nenable primitive_index;\n{}\n{}\n{}",
+        lighting::SKY_WGSL,
+        lighting::EMITTER_WGSL,
+        HW_RT_WGSL_BODY
+    )
+}
 
+const HW_RT_WGSL_BODY: &str = r#"
 struct Uniforms {
     cam_pos: vec4<f32>,
     cam_fwd: vec4<f32>,
     cam_right: vec4<f32>,
     cam_up: vec4<f32>,
-    sky_color: vec4<f32>,
-    sun_dir: vec4<f32>,
     params: vec4<u32>,
     tex_params: vec4<f32>,
     prev_cam_pos: vec4<f32>,
@@ -116,10 +119,13 @@ struct Payload {
 @group(0) @binding(11) var<storage, read> mat_side_split: array<vec2<u32>>;
 @group(0) @binding(12) var<storage, read> instance_offsets: array<u32>;
 @group(0) @binding(13) var<storage, read_write> motion_out: array<vec2<f32>>;
+@group(0) @binding(14) var<uniform> emitters_u: EmitterUniforms;
+@group(0) @binding(15) var<uniform> sky_u: SkyUniforms;
 
 var<ray_payload> payload: Payload;
 var<incoming_ray_payload> incoming: Payload;
 var<ray_payload> shadow_payload: Payload;
+var<ray_payload> overlay_payload: Payload;
 
 const KIND_PRIMARY: u32 = 0u;
 const KIND_SHADOW: u32 = 1u;
@@ -141,9 +147,42 @@ fn ray_generation(
         + u.cam_right.xyz * (ndc.x * u.cam_right.w * u.cam_fwd.w)
         + u.cam_up.xyz * (ndc.y * u.cam_fwd.w)
     );
+    // SW two-trace transparency: opaque/cutout primary (mask 1),
+    // transparent overlay (mask 2) blended over it by cell alpha
+    // when nearer. Cutout alpha holes continue the trace from
+    // the hole (closest-hit sets pad=1): wgpu31/naga WGSL has no
+    // ignoreIntersection, so any-hit cannot reject — declared
+    // deviation, re-trace instead (bounded continuations).
     payload = Payload(vec4<f32>(0.0), u.cam_pos.w, KIND_PRIMARY, 0u, 0u);
-    let desc = RayDesc(0u, 0xffu, 0.001, u.cam_pos.w, u.cam_pos.xyz, dir);
-    traceRay(tlas, desc, &payload);
+    var t_min = 0.001;
+    for (var cont = 0; cont < 8; cont = cont + 1) {
+        payload.pad = 0u;
+        let desc = RayDesc(0u, 0x1u, t_min, u.cam_pos.w, u.cam_pos.xyz, dir);
+        traceRay(tlas, desc, &payload);
+        if (payload.pad == 0u) {
+            break;
+        }
+        t_min = payload.depth + 0.001;
+    }
+    overlay_payload = Payload(vec4<f32>(0.0), u.cam_pos.w, KIND_PRIMARY, 0u, 0u);
+    t_min = 0.001;
+    for (var cont = 0; cont < 8; cont = cont + 1) {
+        overlay_payload.pad = 0u;
+        let desc = RayDesc(0u, 0x2u, t_min, u.cam_pos.w, u.cam_pos.xyz, dir);
+        traceRay(tlas, desc, &overlay_payload);
+        if (overlay_payload.pad == 0u) {
+            break;
+        }
+        t_min = overlay_payload.depth + 0.001;
+    }
+    if (overlay_payload.depth < payload.depth) {
+        let a = overlay_payload.color.a;
+        payload.color = vec4<f32>(
+            mix(payload.color.rgb, overlay_payload.color.rgb, a),
+            1.0,
+        );
+        payload.depth = overlay_payload.depth;
+    }
     let idx = id.y * u.params.x + id.x;
     color_out[idx] = pack4x8unorm(payload.color);
     depth_out[idx] = payload.depth;
@@ -187,6 +226,18 @@ fn lit_factor(lit: u32) -> f32 {
 }
 
 
+// SW lit_band_floor: interior probe floor per lit band.
+fn lit_band_floor(lit: u32) -> f32 {
+    switch lit {
+        case 0u: { return 0.06; }
+        case 1u: { return 0.18; }
+        case 2u: { return 0.34; }
+        case 3u: { return 0.54; }
+        case 4u: { return 0.80; }
+        default: { return 0.0; }
+    }
+}
+
 const FLAG_CUTOUT: u32 = 2u;
 const BLEND_HALF: f32 = 0.5;
 
@@ -213,8 +264,8 @@ fn cone_lod(t: f32, n_dot_v: f32, cell_size: f32) -> f32 {
 // with border height-blend, cutout alpha fallback to flat.
 // `hitp`/`voxel_min` are coarse grid space (the software
 // shader's wpos; its tree_origin is already folded in here).
-fn tex_albedo(face: Face, hitp: vec3<f32>, lod: f32) -> vec3<f32> {
-    let flat = face.color.rgb;
+fn tex_albedo(face: Face, hitp: vec3<f32>, lod: f32) -> vec4<f32> {
+    let flat = face.color;
     if u.tex_params.y == 0.0 {
         return flat;
     }
@@ -236,9 +287,9 @@ fn tex_albedo(face: Face, hitp: vec3<f32>, lod: f32) -> vec3<f32> {
         let xy = vec2<i32>(i32(texel_idx % dims.x), i32(texel_idx / dims.x));
         let texel = textureLoad(tex_array, xy, i32(layer), 0);
         if (face.data.z & FLAG_CUTOUT) != 0u && texel.a < 0.5 {
-            return flat;
+            return vec4<f32>(flat.rgb, texel.a);
         }
-        return texel.rgb;
+        return texel;
     }
     let n = face.normal.xyz;
     let voxel_min = face.cell.xyz;
@@ -277,9 +328,9 @@ fn tex_albedo(face: Face, hitp: vec3<f32>, lod: f32) -> vec3<f32> {
                     }
                 }
                 if (face.data.z & FLAG_CUTOUT) != 0u && top.a < 0.5 {
-                    return flat;
+                    return vec4<f32>(flat.rgb, top.a);
                 }
-                return top.rgb;
+                return top;
             }
         }
     } else if abs(n.x) > 0.5 {
@@ -295,9 +346,9 @@ fn tex_albedo(face: Face, hitp: vec3<f32>, lod: f32) -> vec3<f32> {
     }
     let texel = textureSampleLevel(tex_array, tex_samp, uv, i32(layer), lod);
     if (face.data.z & FLAG_CUTOUT) != 0u && texel.a < 0.5 {
-        return flat;
+        return vec4<f32>(flat.rgb, texel.a);
     }
-    return texel.rgb;
+    return texel;
 }
 
 @closest_hit @incoming_payload(incoming)
@@ -310,37 +361,128 @@ fn closest_hit(
 ) {
     if (incoming.kind == KIND_SHADOW) {
         incoming.occluded = 1u;
+        incoming.depth = hit_t;
         return;
     }
     let face = faces[instance_offsets[instance_index] + primitive_index / 2u];
     let normal = face.normal.xyz;
-    let sun = normalize(u.sun_dir.xyz);
-    var shadow = 0.0;
-    if (u.params.z != 0u) {
-        let shadow_origin = ray_origin + ray_dir * hit_t;
-        shadow_payload = Payload(vec4<f32>(0.0), 0.0, KIND_SHADOW, 0u, 0u);
-        let desc = RayDesc(
-            FLAG_TERMINATE_ON_FIRST_HIT,
-            0xffu,
-            0.001,
-            u.cam_pos.w,
-            shadow_origin + normal * 0.002,
-            sun,
-        );
-        traceRay(tlas, desc, &shadow_payload);
-        shadow = f32(shadow_payload.occluded);
-    }
-    let diffuse = u.sun_dir.w
-        + (1.0 - u.sun_dir.w) * max(dot(normal, sun), 0.0) * (1.0 - 0.85 * shadow);
     let hit_point = ray_origin + ray_dir * hit_t;
     let lod = cone_lod(hit_t, dot(normal, -ray_dir), face.cell.w);
-    let albedo = tex_albedo(face, hit_point, lod);
-    var rgb = albedo * lit_factor(face.data.y) * diffuse;
-    if ((face.data.z & FLAG_MEMORIZED) != 0u) {
-        let grey = dot(rgb, vec3<f32>(0.299, 0.587, 0.114));
-        rgb = mix(rgb, vec3<f32>(grey), 0.75);
+    let albedo4 = tex_albedo(face, hit_point, lod);
+    if ((face.data.z & FLAG_CUTOUT) != 0u && albedo4.a < 0.5) {
+        // Cutout hole: raygen continues past this hit.
+        incoming.pad = 1u;
+        incoming.depth = hit_t;
+        return;
     }
-    incoming.color = vec4<f32>(rgb, face.color.a);
+    var albedo = albedo4.rgb;
+    // SW shade() Option B composition, ported term for term
+    // (treebuild render shade): memorized pre-desaturation,
+    // emissive unlit, hemisphere indirect (AO-scoped), sun+moon
+    // direct with one dominant-source shadow ray, overcast
+    // collapse, interior floor, water sheen/spec, emitters into
+    // direct, lit-band luminance cap on the sum, memorized
+    // second-stage desaturation. Declared deviation: no
+    // fine_light_normal slope tilt (axis normal shades fine
+    // faces; texture selection already used it in SW too).
+    if ((face.data.z & FLAG_MEMORIZED) != 0u) {
+        let lum = dot(albedo, vec3<f32>(0.299, 0.587, 0.114));
+        albedo = mix(albedo, vec3<f32>(lum), 0.6);
+    }
+    if ((face.data.z & 4u) != 0u) {
+        incoming.color = vec4<f32>(albedo * 1.6, face.color.a);
+        incoming.depth = hit_t;
+        return;
+    }
+    let sky_factor = select(0.0, 1.0, (face.data.z & 32u) != 0u);
+    let face_sky = select(sky_factor, 1.0, normal.z > 0.5 && (face.data.z & 64u) != 0u);
+    let hemi = mix(sky_u.ground_col.xyz, sky_u.zenith.xyz, normal.z * 0.5 + 0.5);
+    let cap = lit_factor(face.data.y);
+    let ao = 1.0 - 0.10 * f32(face.data.w);
+    var indirect = hemi * sky_u.zenith.w;
+    var direct = vec3<f32>(0.0);
+    let sun_c = sky_u.sun_color.xyz;
+    let moon_c = sky_u.moon_color.xyz;
+    let sun_i = dot(sun_c, vec3<f32>(0.299, 0.587, 0.114));
+    let moon_i = dot(moon_c, vec3<f32>(0.299, 0.587, 0.114));
+    let dom_i = max(sun_i, moon_i);
+    if (dom_i < 0.18) {
+        indirect = indirect + hemi * dom_i;
+    } else {
+        let moon_dom = moon_i > sun_i;
+        var dom_vis = 1.0;
+        if (u.params.z != 0u) {
+            let dom_dir = select(sky_u.sun_dir.xyz, sky_u.moon_dir.xyz, moon_dom);
+            shadow_payload = Payload(vec4<f32>(0.0), 0.0, KIND_SHADOW, 0u, 0u);
+            let desc = RayDesc(
+                FLAG_TERMINATE_ON_FIRST_HIT,
+                0x1u,
+                0.001,
+                u.cam_pos.w,
+                hit_point + normal * 0.01,
+                dom_dir,
+            );
+            traceRay(tlas, desc, &shadow_payload);
+            dom_vis = select(1.0, 0.0, shadow_payload.occluded != 0u);
+        }
+        let sun_vis = select(dom_vis, 1.0, moon_dom);
+        let moon_vis = select(1.0, dom_vis, moon_dom);
+        direct = direct + (sun_c * max(dot(normal, sky_u.sun_dir.xyz), 0.0) * sun_vis
+            + moon_c * max(dot(normal, sky_u.moon_dir.xyz), 0.0) * moon_vis) * face_sky;
+    }
+    indirect = indirect * ao;
+    if (sky_factor == 0.0) {
+        let fl = lit_band_floor(face.data.y);
+        if (fl > 0.0) {
+            let hemi_lum = dot(hemi, vec3<f32>(0.299, 0.587, 0.114));
+            let tint = clamp(hemi / max(hemi_lum, 1e-4), vec3<f32>(0.0), vec3<f32>(2.0));
+            indirect = max(indirect, tint * fl);
+        }
+    }
+    var spec_add = 0.0;
+    if ((face.data.z & 16u) != 0u && normal.z > 0.5) {
+        let v = -ray_dir;
+        let fres = pow(1.0 - max(dot(normal, v), 0.0), 3.0);
+        albedo = mix(albedo, vec3<f32>(0.55, 0.65, 0.75), fres * 0.45);
+        let hv = normalize(sky_u.sun_dir.xyz + v);
+        spec_add = pow(max(dot(normal, hv), 0.0), 64.0) * 0.35;
+    }
+    // Addendum 11 emitters into direct, before the cap (SW).
+    let ecount = emitter_count(emitters_u);
+    for (var i = 0; i < ecount; i = i + 1) {
+        let epos = emitter_pos(emitters_u, i);
+        let to_e = epos - hit_point;
+        let d = length(to_e);
+        var vis = 1.0;
+        if (u.params.z != 0u && d > 1e-3) {
+            shadow_payload = Payload(vec4<f32>(0.0), 0.0, KIND_SHADOW, 0u, 0u);
+            let desc = RayDesc(
+                FLAG_TERMINATE_ON_FIRST_HIT,
+                0x1u,
+                0.001,
+                u.cam_pos.w,
+                hit_point + normal * 0.01,
+                to_e / d,
+            );
+            traceRay(tlas, desc, &shadow_payload);
+            if (shadow_payload.occluded != 0u && shadow_payload.depth < d - 0.05) {
+                vis = 0.0;
+            }
+        }
+        direct = direct + emitter_term(emitters_u, i, hit_point, vis);
+    }
+    let total = direct + indirect;
+    let total_lum = dot(total, vec3<f32>(0.299, 0.587, 0.114));
+    var capped = total;
+    if (total_lum > cap) {
+        capped = total * (cap / total_lum);
+    }
+    var rgb = albedo * capped;
+    if ((face.data.z & FLAG_MEMORIZED) != 0u) {
+        let clum = dot(rgb, vec3<f32>(0.299, 0.587, 0.114));
+        rgb = mix(vec3<f32>(clum), rgb, 0.30);
+    }
+    incoming.color = vec4<f32>(rgb + vec3<f32>(spec_add) * cap, face.color.a);
     incoming.depth = hit_t;
 }
 
@@ -352,10 +494,9 @@ fn miss(
         incoming.occluded = 0u;
         return;
     }
-    // Simple vertical sky gradient around the uniform sky color.
-    let t = clamp(ray_dir.z * 0.5 + 0.5, 0.0, 1.0);
-    let rgb = u.sky_color.rgb * (0.75 + 0.45 * t);
-    incoming.color = vec4<f32>(rgb, u.sky_color.a);
+    // Shared sky function (lighting::SKY_WGSL), grid space.
+    let rgb = sky_color(ray_dir, ray_dir.z, sky_u);
+    incoming.color = vec4<f32>(rgb, 1.0);
     incoming.depth = u.cam_pos.w;
 }
 "#;
@@ -366,8 +507,8 @@ mod tests {
 
     #[test]
     fn gpu_struct_layouts_match_wgsl_rows() {
-        // 13 vec4 rows of uniforms, 4 vec4 rows per face.
-        assert_eq!(std::mem::size_of::<HwUniforms>(), 13 * 16);
+        // 11 vec4 rows of uniforms, 4 vec4 rows per face.
+        assert_eq!(std::mem::size_of::<HwUniforms>(), 11 * 16);
         assert_eq!(std::mem::size_of::<FaceGpu>(), 4 * 16);
     }
 }
