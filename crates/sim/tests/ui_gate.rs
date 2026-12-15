@@ -866,6 +866,9 @@ fn t2_torn_frame_race() {
                 craft_skills: Default::default(),
                 // Slice 4 Character data: inert here.
                 character: Default::default(),
+                // Slice 1 ListItems rows: inert here.
+                nearby_items: Vec::new(),
+                nearby_monsters: Vec::new(),
             };
             ui.publish(&view).expect("publish");
             if n % 3 == 0 {

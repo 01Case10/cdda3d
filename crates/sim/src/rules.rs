@@ -834,6 +834,9 @@ impl World {
                         return self.execute_context_entry(reg, idx);
                     }
                     match self.ui.take_remaining_click() {
+                        Some(crate::ui::RemainingClick::ActionMenuEntry(idx)) => {
+                            return self.execute_action_menu_entry(reg, idx);
+                        }
                         Some(crate::ui::RemainingClick::BlindThrow) => {
                             return self.open_blind_throw(reg);
                         }
@@ -1363,6 +1366,29 @@ impl World {
             let idx = self.ui.cursor();
             return self.execute_context_entry(reg, idx);
         }
+        // Enter in the action menu executes the cursor
+        // entry (slice 1; category/back navigation is
+        // Ui-side, action execution is the world's
+        // centralized dispatcher).
+        if key_code == ui_share::input::KEY_ENTER
+            && self.ui.state() == UiState::ActionMenu
+        {
+            let idx = self.ui.cursor();
+            return self.execute_action_menu_entry(reg, idx);
+        }
+        // `?` (HELP_KEYBINDINGS) over Look / ListItems /
+        // ActionMenu: CDDA registers it in those contexts
+        // too; Help returns to the state it opened over.
+        if char::from_u32(key_code as u32) == Some('?')
+            && matches!(
+                self.ui.state(),
+                UiState::LookAround | UiState::ListItems | UiState::ActionMenu
+            )
+        {
+            let prev = self.ui.state();
+            self.ui.open_help(prev);
+            return self.ui_flush(reg);
+        }
         // Enter in the palette executes the selected entry
         // through its own key's path (world intercept, the
         // selector-Enter shape).
@@ -1460,6 +1486,13 @@ impl World {
                 && char::from_u32(key_code as u32) == Some('t')
             {
                 return self.open_blind_throw(reg);
+            }
+            // `V` in Look (LOOK LIST_ITEMS): list items /
+            // monsters, Esc returns to Look.
+            if self.ui.state() == UiState::LookAround
+                && char::from_u32(key_code as u32) == Some('V')
+            {
+                return self.open_list_items(reg, UiState::LookAround);
             }
             if self.ui.state() == UiState::Targeting && self.ui.target_throw().is_none() {
                 match char::from_u32(key_code as u32) {
@@ -1606,13 +1639,30 @@ impl World {
         // UI-open keys (i/&/;) stay live under control — they
         // are not turns — so they bypass this block and reach
         // their match arms below.
-        if self.controlling_vehicle.is_some() && !matches!(key, 'i' | '&' | ';' | 'x' | 'P' | '@') {
+        if self.controlling_vehicle.is_some()
+            && key_code != ui_share::input::KEY_ENTER
+            && key_code != ui_share::input::KEY_KEYPAD_0
+            && !matches!(key, 'i' | '&' | ';' | 'x' | 'P' | '@' | '?' | '0' | 'V')
+        {
             if let Some(dir) = arrow_dir.or_else(|| direction_for_key(key)) {
                 self.pldrive(dir);
             }
             // '.'/' ' wait, '>'/'<' and the action keys are
             // no-op turns under control (module docs).
             return self.flush_turn(reg);
+        }
+
+        // Action menu (CDDA `action_menu` = Enter /
+        // KEYPAD_ENTER, slice 1): not a turn. Before this
+        // Enter fell through to the no-op-turn arm.
+        if key_code == ui_share::input::KEY_ENTER {
+            self.ui.open_actions_menu();
+            return self.ui_flush(reg);
+        }
+        // Help `0` / KEYPAD_0 (DEFAULTMODE `help`).
+        if key_code == ui_share::input::KEY_KEYPAD_0 {
+            self.ui.open_help(UiState::Gameplay);
+            return self.ui_flush(reg);
         }
 
         match key {
@@ -1645,6 +1695,19 @@ impl World {
                 self.ui.open(UiState::MessageLog, self.player_pos());
                 self.ui_flush(reg)
             }
+            // Help (slice 1): `?` is CDDA's global
+            // HELP_KEYBINDINGS action (registered in
+            // DEFAULTMODE, game.cpp; input_context
+            // display_menu) and `0` is DEFAULTMODE `help`
+            // (display_help) — both real bindings, both
+            // open the searchable keybinding list. Not a
+            // turn.
+            '?' | '0' => {
+                self.ui.open_help(UiState::Gameplay);
+                self.ui_flush(reg)
+            }
+            // List items/monsters (CDDA `listitems` = `V`).
+            'V' => self.open_list_items(reg, UiState::Gameplay),
             // Examine (Lane P5, decision D3=A; "examine" =
             // 'e'): CDDA's game::examine over the valid
             // target set (examine_targets). No target: the
@@ -2275,11 +2338,22 @@ impl World {
         let Some(entry) = self.ui.palette_selected() else {
             return Vec::new();
         };
-        match entry.action {
+        self.execute_menu_action(reg, entry.action)
+    }
+
+    /// The centralized menu-action dispatcher (slice 1):
+    /// palette and action-menu entries execute here and
+    /// nowhere else — a Key entry replays exactly that
+    /// gameplay key from Gameplay (same dispatch, turn
+    /// cost, refusal), a recipe opens Crafting on it,
+    /// Options opens with a Gameplay return origin.
+    fn execute_menu_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::ui::PaletteAction,
+    ) -> Vec<MessageT> {
+        match action {
             crate::ui::PaletteAction::Key(key) => {
-                // Close to Gameplay first: the key's own
-                // dispatch is the MapInput path, exactly as
-                // if pressed on the map.
                 self.ui.open(UiState::Gameplay, self.player_pos());
                 self.apply_key(reg, key as i32, 0)
             }
@@ -2290,7 +2364,44 @@ impl World {
                 self.ui.open_crafting_recipe(&name, self.player_pos());
                 self.ui_flush(reg)
             }
+            crate::ui::PaletteAction::Options => {
+                self.ui
+                    .open_options(crate::ui::OptionsOrigin::Gameplay);
+                self.ui_flush(reg)
+            }
         }
+    }
+
+    /// Execute action-menu row `idx` (Enter or click):
+    /// category/back navigation is Ui-side; an action
+    /// row goes through `execute_menu_action`.
+    fn execute_action_menu_entry(
+        &mut self,
+        reg: &DefRegistry,
+        idx: usize,
+    ) -> Vec<MessageT> {
+        match self.ui.action_menu_activate(idx) {
+            Some(action) => self.execute_menu_action(reg, action),
+            None => self.ui_flush(reg),
+        }
+    }
+
+    /// Open ListItems (slice 1) over `prev`: CDDA logs
+    /// "You don't see any items or monsters around you!"
+    /// and opens nothing when both lists are empty;
+    /// otherwise the non-empty list is the initial tab.
+    fn open_list_items(
+        &mut self,
+        reg: &DefRegistry,
+        prev: UiState,
+    ) -> Vec<MessageT> {
+        let (items, monsters) = self.nearby_list_entries(reg);
+        if items.is_empty() && monsters.is_empty() {
+            self.log("You don't see any items or monsters around you!");
+            return self.ui_flush(reg);
+        }
+        self.ui.open_list_items(prev, items.is_empty());
+        self.ui_flush(reg)
     }
 
     /// The tile the transfer screen's ground side reads:

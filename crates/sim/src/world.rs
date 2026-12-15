@@ -2204,6 +2204,94 @@ impl World {
         format!("{h12}:{min:02}:{sec:02}{ampm}")
     }
 
+    /// ListItems data (Classic-menus slice 1): visible
+    /// ground stacks and visible creatures within
+    /// MAX_VIEW_DISTANCE (60) on the player's level —
+    /// CDDA `list_items_monsters` searches the reality
+    /// bubble and verifies visibility per entry
+    /// (game.cpp); the sim's visibility cache is that
+    /// verification. Real state only.
+    pub fn nearby_list_entries(
+        &self,
+        reg: &DefRegistry,
+    ) -> (Vec<crate::ui::UiListEntry>, Vec<crate::ui::UiListEntry>) {
+        let Some(player) = self.player_pos() else {
+            return (Vec::new(), Vec::new());
+        };
+        let direction = |pos: [i32; 3]| -> String {
+            let (dx, dy) = (pos[0] - player[0], pos[1] - player[1]);
+            let ns = if dy < 0 {
+                "N"
+            } else if dy > 0 {
+                "S"
+            } else {
+                ""
+            };
+            let ew = if dx < 0 {
+                "W"
+            } else if dx > 0 {
+                "E"
+            } else {
+                ""
+            };
+            format!("{ns}{ew}")
+        };
+        let distance = |pos: [i32; 3]| -> i32 {
+            (pos[0] - player[0])
+                .abs()
+                .max((pos[1] - player[1]).abs())
+        };
+        let mut items = Vec::new();
+        for &pos in &self.visible {
+            if pos[2] != player[2] || distance(pos) > 60 {
+                continue;
+            }
+            for (id, count) in self.tile_stacks(pos) {
+                if id == 0 || count == 0 {
+                    continue;
+                }
+                let row = Self::item_row(reg, id, count);
+                items.push(crate::ui::UiListEntry {
+                    name: row.name,
+                    count,
+                    distance: distance(pos),
+                    direction: direction(pos),
+                    pos,
+                    category: row.category,
+                    description: row.description,
+                });
+            }
+        }
+        let mut monsters = Vec::new();
+        for e in &self.entities {
+            if Some(e.id) == self.player_id {
+                continue;
+            }
+            let Some(pos) = e.pos.as_ref().map(|p| [p.x, p.y, p.z]) else {
+                continue;
+            };
+            if pos[2] != player[2]
+                || distance(pos) > 60
+                || !self.visible.contains(&pos)
+            {
+                continue;
+            }
+            let def = reg.def_by_id(Kind::Monster, e.type_def);
+            monsters.push(crate::ui::UiListEntry {
+                name: self.entity_display_name(reg, e.id),
+                count: 1,
+                distance: distance(pos),
+                direction: direction(pos),
+                pos,
+                category: String::new(),
+                description: def
+                    .and_then(|d| d.description.clone())
+                    .unwrap_or_default(),
+            });
+        }
+        (items, monsters)
+    }
+
     /// Assemble the render view from world state (plain data —
     /// `crate::ui` never touches the world).
     pub fn ui_view(&self, reg: &DefRegistry) -> UiView {
@@ -2486,6 +2574,12 @@ impl World {
         } else {
             None
         };
+        let (nearby_items, nearby_monsters) =
+            if self.ui.state() == UiState::ListItems {
+                self.nearby_list_entries(reg)
+            } else {
+                (Vec::new(), Vec::new())
+            };
         UiView {
             scene_name: self.name.clone(),
             player_pos,
@@ -2568,6 +2662,8 @@ impl World {
             craft_too_dark,
             craft_skills,
             character,
+            nearby_items,
+            nearby_monsters,
         }
     }
 
@@ -3161,6 +3257,12 @@ impl World {
         };
         let menu_modern = match self.ui.state() {
             UiState::Gameplay => false,
+            // Classic-menus slice 1 interim: Help /
+            // ListItems / ActionMenu render the Classic
+            // grid under global Modern with NO MenuView
+            // publish and NO HudView seating/suppression
+            // until their Modern slices land.
+            UiState::Help | UiState::ListItems | UiState::ActionMenu => false,
             UiState::Inventory => {
                 self.ui.effective_menu_style(MenuId::Inventory)
                     == MenuStyle::Modern
@@ -3189,7 +3291,10 @@ impl World {
         // `craft_requirements_message`'s, on this view).
         let view = self.ui_view(reg);
         let mut msgs = Vec::new();
-        if global_modern && !classic_override {
+        if global_modern
+            && !classic_override
+            && !self.ui.state().is_classic_interim()
+        {
             msgs.push(MessageT::HudView(Box::new(self.ui.hud_view(&view))));
         }
         if menu_modern {
@@ -3228,8 +3333,11 @@ impl World {
                 UiState::MessageLog => self.ui.log_menu_view(&view),
                 UiState::MainMenu => self.ui.main_menu_menu_view(&view),
                 UiState::ContextMenu => self.ui.context_menu_view(),
-                UiState::Gameplay => {
-                    unreachable!("menu_modern gates Gameplay out")
+                UiState::Gameplay
+                | UiState::Help
+                | UiState::ListItems
+                | UiState::ActionMenu => {
+                    unreachable!("menu_modern gates these states out")
                 }
             };
             msgs.push(MessageT::MenuView(Box::new(payload)));

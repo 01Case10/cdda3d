@@ -2201,27 +2201,47 @@ fn t_mis_stubs_open() {
     );
 }
 
-/// HLP-01/02: searchable Help (keybinding list) and real
-/// Options. SIM-CLASSIC-MISSING: no Help state; Options is
-/// display-only. Un-ignore in slice M3 / slice 1.
+/// HLP-01/02: searchable Help (keybinding list) and
+/// in-game Options. Un-ignored in Classic-menus slice 1:
+/// Classic Help is real (`?` = CDDA HELP_KEYBINDINGS,
+/// `0` = DEFAULTMODE help; FILTER search), and Options
+/// is reachable in-game (Enter action menu / palette)
+/// with a Gameplay return. INTERIM Modern leg, stated
+/// explicitly: Help has no Modern renderer/MenuView yet,
+/// so under global Modern it renders the Classic grid
+/// with no HudView seating — this asserts that interim
+/// behaviour, NOT Modern equivalence. The Modern Help
+/// slice must replace leg (b) with a real Modern screen.
 #[test]
-#[ignore]
 fn t_hlp_searchable_help() {
-    // (a) Classic documents the gap: '?' opens nothing.
+    // (a) Classic: '?' opens searchable Help; '/' filters.
     let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let turn = classic.game_turn;
     classic.apply_input(&reg, &key_input('?'));
-    assert_eq!(
-        classic.ui_state(),
-        sim::ui::UiState::Gameplay,
-        "Classic '?' is unbound in the sim today"
-    );
-    // (b) Modern: a Help screen listing keybindings exists.
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Help);
+    let rows = drive(&mut classic, &reg, "/inventory");
+    assert!(contains(&rows, "Open inventory"), "{rows:?}");
+    assert!(!contains(&rows, "List all items"), "filtered: {rows:?}");
+    classic.apply_input(&reg, &esc_input()); // clear filter
+    classic.apply_input(&reg, &esc_input()); // close
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
+    assert_eq!(classic.game_turn, turn, "help is not a turn");
+    // (b) Modern interim: same Classic grid, no publish.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    modern.apply_input(&reg, &key_input('?'));
+    let msgs = modern.apply_input(&reg, &key_input('?'));
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Help);
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+        "interim: no MenuView for Help yet"
+    );
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "interim: no HudView seating for Help yet"
+    );
     let rows = modern.ui_grid().row_strings();
     assert!(
         contains(&rows, "Keybindings"),
-        "Modern '?' opens Help with a keybinding list: {rows:?}"
+        "Modern interim '?' opens Classic-grid Help: {rows:?}"
     );
 }
 

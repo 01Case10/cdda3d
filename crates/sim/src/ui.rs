@@ -1996,6 +1996,31 @@ pub enum UiState {
     /// Entries are the valid-actions query's result
     /// (`World::tile_actions`), stored on the Ui at open.
     ContextMenu,
+    /// Help / keybindings (Classic-menus slice 1): CDDA's
+    /// HELP_KEYBINDINGS screen (`?`, registered in
+    /// DEFAULTMODE — game.cpp `ctxt.register_action(
+    /// "HELP_KEYBINDINGS" )`, dispatched by input_context
+    /// to `display_menu()`) merged with DEFAULTMODE
+    /// `help` (`0` / KEYPAD_0, `display_help()`): one
+    /// searchable keybinding list over the audited table.
+    /// INTERIM (assistant default, documented for Joey):
+    /// no Modern renderer / MenuView publish yet — under
+    /// global Modern this renders the Classic grid with
+    /// no HudView seating, exactly as in Classic, until
+    /// its Modern slice lands. Same for ListItems and
+    /// ActionMenu below.
+    Help,
+    /// List items/monsters (slice 1): CDDA `listitems`
+    /// (`V` in DEFAULTMODE, `V` LIST_ITEMS in LOOK) —
+    /// visible ground stacks / creatures, Tab switches,
+    /// `s` cycles sort, `e` examines, FILTER search.
+    ListItems,
+    /// Action menu (slice 1): CDDA `action_menu`
+    /// (Enter / KEYPAD_ENTER in DEFAULTMODE) — category
+    /// popup whose entries execute through their keys'
+    /// paths. Also the in-game Options home (see
+    /// `ACTION_MENU_TOP` for the deviation note).
+    ActionMenu,
     /// Command palette (slice 5, mockup 04): F4 in Modern
     /// style, over Gameplay or any UiInput state (F4 has
     /// no CDDA action bound in any context — Joey
@@ -2069,6 +2094,9 @@ impl UiState {
             "extended_desc" | "extended-desc" | "extended_description" => {
                 Some(UiState::ExtendedDesc)
             }
+            "help" | "keybindings" => Some(UiState::Help),
+            "list-items" | "list_items" | "listitems" => Some(UiState::ListItems),
+            "action-menu" | "action_menu" | "actions" => Some(UiState::ActionMenu),
             "pickup" => Some(UiState::Pickup),
             "drop" => Some(UiState::Drop),
             "drop_adjacent" | "drop-adjacent" | "dropadjacent" => Some(UiState::DropAdjacent),
@@ -2097,6 +2125,9 @@ impl UiState {
             UiState::ItemAction => "item_action",
             UiState::Targeting => "targeting",
             UiState::WaitMenu => "wait_menu",
+            UiState::Help => "help",
+            UiState::ListItems => "list_items",
+            UiState::ActionMenu => "action_menu",
             UiState::Palette => "palette",
             UiState::ContextMenu => "context_menu",
         }
@@ -2117,6 +2148,15 @@ impl UiState {
     /// a filtered row set) and the item-action menu (which
     /// keeps the inventory's display model alive beneath
     /// its popup).
+    /// Classic-menus slice 1 interim states: Classic grid
+    /// in BOTH styles, no MenuView publish and no HudView
+    /// seating/suppression under global Modern, until
+    /// their Modern renderers land (Joey 2026-12-15:
+    /// Classic first, Modern mockups before Modern build).
+    pub fn is_classic_interim(&self) -> bool {
+        matches!(self, UiState::Help | UiState::ListItems | UiState::ActionMenu)
+    }
+
     pub fn is_selector_family(&self) -> bool {
         matches!(
             self,
@@ -2303,6 +2343,11 @@ pub struct WaitEntry {
 pub enum PaletteAction {
     Key(char),
     CraftRecipe(usize),
+    /// Options (slice 1): CDDA `open_options` has NO
+    /// default keybinding, so there is no key to replay;
+    /// the palette / action-menu entry opens Options
+    /// directly with a Gameplay return origin.
+    Options,
 }
 
 /// One command-palette entry (slice 5, mockup 04): label,
@@ -2349,6 +2394,361 @@ pub const PALETTE_ACTIONS: &[(&str, &str, char, &str)] = &[
     ("Close", "close a door or container nearby", 'c', "door shut"),
     ("Smash", "smash something nearby", 's', "bash break"),
     ("Control vehicle", "take or release vehicle controls", '^', "drive car"),
+    ("Help", "searchable keybinding list", '?', "keybindings keys help"),
+    ("List items", "items and monsters around you", 'V', "nearby ground list monsters"),
+];
+
+
+/// One audited keybinding row for Help (slice 1):
+/// (context, key display, CDDA action name, implemented
+/// in the sim). Source: CDDA 0.I-1
+/// `data/raw/keybindings.json` (DEFAULTMODE + the menu
+/// contexts the sim implements), cross-checked against
+/// the sim's own dispatch (rules.rs MapInput, ui.rs menu
+/// handlers). Rows the sim does not implement yet are
+/// listed honestly with `implemented = false` and render
+/// "(not yet in sim)" — Help must not claim a key works
+/// when it does not. This is the DEFAULTMODE set plus
+/// the implemented contexts' load-bearing keys, not all
+/// 620 keybinding entries.
+pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
+    // Movement (DEFAULTMODE directions; vi-keys + arrows
+    // + numpad, the sim's S6 settlement).
+    ("DEFAULTMODE", "k / Up / KEYPAD_8", "Move north", true),
+    ("DEFAULTMODE", "j / Down / KEYPAD_2", "Move south", true),
+    ("DEFAULTMODE", "h / Left / KEYPAD_4", "Move west", true),
+    ("DEFAULTMODE", "l / Right / KEYPAD_6", "Move east", true),
+    ("DEFAULTMODE", "y / KEYPAD_7", "Move northwest", true),
+    ("DEFAULTMODE", "u / KEYPAD_9", "Move northeast", true),
+    ("DEFAULTMODE", "b / KEYPAD_1", "Move southwest", true),
+    ("DEFAULTMODE", "n / KEYPAD_3", "Move southeast", true),
+    ("DEFAULTMODE", ". / 5 / KEYPAD_5", "Pause / wait a turn", true),
+    ("DEFAULTMODE", ">", "Move down a level", true),
+    ("DEFAULTMODE", "<", "Move up a level", true),
+    // Interact.
+    ("DEFAULTMODE", "o", "Open door", true),
+    ("DEFAULTMODE", "c", "Close door", true),
+    ("DEFAULTMODE", "s", "Smash nearby terrain", true),
+    ("DEFAULTMODE", "e", "Examine nearby terrain or furniture", true),
+    ("DEFAULTMODE", "g", "Pick up items from one nearby tile", true),
+    ("DEFAULTMODE", "G", "Grab something nearby", false),
+    ("DEFAULTMODE", "\\", "Haul items along the ground", false),
+    ("DEFAULTMODE", "O", "Zone activities", false),
+    ("DEFAULTMODE", "B", "Butcher", false),
+    ("DEFAULTMODE", "C", "Chat with NPC", false),
+    // Look / info.
+    ("DEFAULTMODE", "; / x", "Look around", true),
+    ("DEFAULTMODE", "X", "Peek around corners", false),
+    ("DEFAULTMODE", "V", "List all items around the player", true),
+    ("DEFAULTMODE", "Y", "Zones manager", false),
+    ("DEFAULTMODE", "@", "View player info", true),
+    ("DEFAULTMODE", "m", "View map", false),
+    ("DEFAULTMODE", "M", "View missions", false),
+    ("DEFAULTMODE", "#", "View factions", false),
+    ("DEFAULTMODE", "P", "View message log", true),
+    ("DEFAULTMODE", ")", "Open diary / achievements / scores", false),
+    ("DEFAULTMODE", "p", "View/activate bionics", false),
+    ("DEFAULTMODE", "[", "View/activate mutations", false),
+    ("DEFAULTMODE", "N", "View medical", false),
+    ("DEFAULTMODE", "+", "Sort armor", false),
+    // Inventory / item verbs.
+    ("DEFAULTMODE", "i", "Open inventory", true),
+    ("DEFAULTMODE", "I", "Compare two items", false),
+    ("DEFAULTMODE", "=", "Swap inventory letters", false),
+    ("DEFAULTMODE", "/", "Advanced Inventory Manager", false),
+    ("DEFAULTMODE", "a", "Use item", true),
+    ("DEFAULTMODE", "A", "Use wielded item", false),
+    ("DEFAULTMODE", "W", "Wear item", true),
+    ("DEFAULTMODE", "T", "Take off worn item", true),
+    ("DEFAULTMODE", "E", "Consume item (all items)", true),
+    ("DEFAULTMODE", "R", "Read", true),
+    ("DEFAULTMODE", "w", "Wield", true),
+    ("DEFAULTMODE", "v", "Insert item", false),
+    ("DEFAULTMODE", "U", "Unload item", false),
+    ("DEFAULTMODE", "r", "Reload item", false),
+    ("DEFAULTMODE", "d", "Drop item", true),
+    ("DEFAULTMODE", "D", "Drop item to adjacent tile", true),
+    ("DEFAULTMODE", "%", "Item action menu", false),
+    // Combat.
+    ("DEFAULTMODE", "t", "Throw item", true),
+    ("DEFAULTMODE", "f", "Fire wielded item", true),
+    ("DEFAULTMODE", "F", "Toggle attack mode of wielded item", false),
+    ("DEFAULTMODE", "!", "Toggle safe mode", false),
+    ("DEFAULTMODE", "\"", "Movement mode menu", false),
+    ("DEFAULTMODE", "]", "Supernatural abilities", false),
+    // Craft / build / time.
+    ("DEFAULTMODE", "&", "Craft items", true),
+    ("DEFAULTMODE", "-", "Recraft last recipe", false),
+    ("DEFAULTMODE", "*", "Construct terrain", false),
+    ("DEFAULTMODE", "(", "Disassemble items", true),
+    ("DEFAULTMODE", "|", "Wait for several minutes", true),
+    ("DEFAULTMODE", "$", "Sleep", true),
+    ("DEFAULTMODE", "^", "Control vehicle", true),
+    // Menus / system.
+    ("DEFAULTMODE", "Enter", "Action menu", true),
+    ("DEFAULTMODE", "Esc", "Main menu", false),
+    ("DEFAULTMODE", "0 / KEYPAD_0", "View help", true),
+    ("DEFAULTMODE", "?", "Display keybindings menu", true),
+    ("DEFAULTMODE", "(unbound)", "Options", true),
+    ("DEFAULTMODE", "(unbound)", "Auto pickup manager", false),
+    ("DEFAULTMODE", "(unbound)", "Auto notes manager", false),
+    ("DEFAULTMODE", "(unbound)", "Safe mode manager", false),
+    ("DEFAULTMODE", "(unbound)", "Distractions manager", false),
+    ("DEFAULTMODE", "(unbound)", "Color manager", false),
+    ("DEFAULTMODE", "S", "Save and quit", false),
+    // Implemented menu contexts.
+    ("HELP_KEYBINDINGS", "/ or f", "Filter keybindings", true),
+    ("HELP_KEYBINDINGS", "r", "Reset filter", true),
+    ("HELP_KEYBINDINGS", "Esc", "Exit this keybinding screen", true),
+    ("LIST_ITEMS", "Tab", "Switch items / monsters", true),
+    ("LIST_ITEMS", "s", "Change sort order", true),
+    ("LIST_ITEMS", "e", "Examine", true),
+    ("LIST_ITEMS", "/ or f", "Filter list", true),
+    ("LOOK", "V", "List items and monsters", true),
+    ("LOOK", "e", "Extended description", true),
+    ("LOOK", "f", "Toggle fast scroll", true),
+    ("LOOK", "t", "Blind throw item", true),
+    ("INVENTORY", "/", "Filter inventory", true),
+    ("INVENTORY", "Enter", "Item action menu", true),
+    ("CRAFTING", "/", "Filter recipes", true),
+    ("CRAFTING", "*", "Toggle favourite", true),
+    ("PICKUP", "Space / Right", "Mark item", true),
+    ("PICKUP", ",", "Mark all", true),
+    ("TARGET", "o", "Switch ammo", true),
+    ("TARGET", "s / F", "Switch fire mode", true),
+    ("MESSAGE_LOG", "/ or f", "Filter messages", true),
+    ("OPTIONS", "Esc / q", "Quit options", true),
+];
+
+/// A text filter with CDDA's FILTER edit shape (shared
+/// by Help and ListItems; the selector/log filters
+/// predate it and keep their own fields): `/` or `f`
+/// opens entry on the committed text, typing filters
+/// live, Enter commits, Esc while editing clears and
+/// exits entry (CDDA HELP_KEYBINDINGS filter status,
+/// input_context.cpp display_menu), `r`/`R` resets a
+/// committed filter (RESET_FILTER).
+#[derive(Debug, Clone, Default)]
+pub struct TextFilter {
+    pub committed: String,
+    pub edit: Option<String>,
+}
+
+impl TextFilter {
+    /// The text the list filters on right now.
+    pub fn effective(&self) -> &str {
+        self.edit.as_deref().unwrap_or(&self.committed)
+    }
+    pub fn editing(&self) -> bool {
+        self.edit.is_some()
+    }
+    /// One key while editing. Returns true when consumed
+    /// (the caller resets its cursor on any change).
+    pub fn apply_edit_key(&mut self, key_code: i32) -> bool {
+        match key_code {
+            k if k == KEY_ENTER => {
+                self.committed = self.edit.take().unwrap_or_default();
+                true
+            }
+            k if k == KEY_ESCAPE => {
+                // CDDA: QUIT in filter status clears the
+                // filter and returns to the list.
+                self.edit = None;
+                self.committed.clear();
+                true
+            }
+            k if k == KEY_BACKSPACE => {
+                if let Some(edit) = &mut self.edit {
+                    edit.pop();
+                }
+                true
+            }
+            k if (32..127).contains(&k) => {
+                if let (Some(edit), Some(ch)) =
+                    (&mut self.edit, char::from_u32(k as u32))
+                {
+                    edit.push(ch);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+    /// Open entry (`/` / `f` / `F`, the FILTER binding).
+    pub fn open_edit(&mut self) -> bool {
+        self.edit = Some(self.committed.clone());
+        true
+    }
+    /// RESET_FILTER (`r` / `R`).
+    pub fn reset(&mut self) -> bool {
+        if self.committed.is_empty() {
+            false
+        } else {
+            self.committed.clear();
+            true
+        }
+    }
+    /// Case-insensitive substring match (every token).
+    pub fn matches(&self, haystack: &str) -> bool {
+        let text = self.effective().to_lowercase();
+        if text.is_empty() {
+            return true;
+        }
+        let hay = haystack.to_lowercase();
+        text.split_whitespace().all(|t| hay.contains(t))
+    }
+}
+
+/// One ListItems row (slice 1): a visible ground stack
+/// or creature, world-built from real state (visible
+/// tiles only, MAX_VIEW_DISTANCE — CDDA
+/// `list_items_monsters` verifies visibility per entry).
+#[derive(Debug, Clone, Default)]
+pub struct UiListEntry {
+    pub name: String,
+    pub count: u16,
+    /// Chebyshev distance (CDDA `rl_dist`).
+    pub distance: i32,
+    /// Short direction from the player ("NE", "W", ...;
+    /// "" on the player's tile).
+    pub direction: String,
+    pub pos: [i32; 3],
+    /// Item category id (items; "" for monsters).
+    pub category: String,
+    /// Examine detail: def description when the defs
+    /// carry one, else "" (never invented prose).
+    pub description: String,
+}
+
+/// ListItems sort modes (CDDA `list_item_sort_mode`
+/// cycle on `s`: DISTANCE -> NAME -> CATEGORY_DISTANCE
+/// -> CATEGORY_NAME -> DISTANCE, game.cpp list_items).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ListSort {
+    #[default]
+    Distance,
+    Name,
+    CategoryDistance,
+    CategoryName,
+}
+
+impl ListSort {
+    pub fn next(self) -> ListSort {
+        match self {
+            ListSort::Distance => ListSort::Name,
+            ListSort::Name => ListSort::CategoryDistance,
+            ListSort::CategoryDistance => ListSort::CategoryName,
+            ListSort::CategoryName => ListSort::Distance,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            ListSort::Distance => "distance",
+            ListSort::Name => "name",
+            ListSort::CategoryDistance => "category, distance",
+            ListSort::CategoryName => "category, name",
+        }
+    }
+}
+
+/// Which ListItems tab is up (CDDA `vmenu_show_items`;
+/// Tab / NEXT_TAB switches).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ListTab {
+    #[default]
+    Items,
+    Monsters,
+}
+
+/// Where Options returns on Esc/`q` (slice 1): the
+/// MainMenu Settings tab when opened from there (the
+/// pre-slice-1 behaviour), Gameplay when opened in-game
+/// (action menu / palette) — never stranded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OptionsOrigin {
+    #[default]
+    MainMenu,
+    Gameplay,
+}
+
+/// One action-menu row (slice 1).
+#[derive(Debug, Clone)]
+pub struct ActionMenuEntry {
+    pub label: String,
+    /// Key hint shown at the right ("" for categories).
+    pub key_hint: String,
+    pub kind: ActionMenuKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionMenuKind {
+    Category(usize),
+    Action(PaletteAction),
+    Back,
+}
+
+/// Action-menu categories and their entries, in CDDA
+/// `handle_action_menu` order (action.cpp: Look /
+/// Interact / Inventory / Combat / Craft / Info /
+/// Misc), restricted to actions the sim actually
+/// implements — an entry exists only if its key does
+/// (unimplemented CDDA actions are a declared gap, not
+/// listed-and-faked). Each entry executes by replaying
+/// its key through the world's dispatch, exactly as
+/// the palette does.
+pub const ACTION_CATEGORIES: &[(&str, &[(&str, char)])] = &[
+    (
+        "Look",
+        &[
+            ("Look around", ';'),
+            ("List all items around the player", 'V'),
+        ],
+    ),
+    (
+        "Interact",
+        &[
+            ("Examine nearby terrain or furniture", 'e'),
+            ("Open door", 'o'),
+            ("Close door", 'c'),
+            ("Smash nearby terrain", 's'),
+            ("Pick up items from one nearby tile", 'g'),
+        ],
+    ),
+    (
+        "Inventory",
+        &[
+            ("Open inventory", 'i'),
+            ("Drop item", 'd'),
+            ("Drop item to adjacent tile", 'D'),
+            ("Wield", 'w'),
+            ("Wear item", 'W'),
+            ("Take off worn item", 'T'),
+            ("Consume item (all items)", 'E'),
+            ("Use item", 'a'),
+            ("Read", 'R'),
+            ("Disassemble items", '('),
+        ],
+    ),
+    (
+        "Combat",
+        &[("Fire wielded item", 'f'), ("Throw item", 't')],
+    ),
+    ("Craft", &[("Craft items", '&')]),
+    (
+        "Info",
+        &[
+            ("View player info", '@'),
+            ("View message log", 'P'),
+        ],
+    ),
+    (
+        "Misc",
+        &[
+            ("Wait for several minutes", '|'),
+            ("Sleep", '$'),
+            ("Control vehicle", '^'),
+        ],
+    ),
 ];
 
 /// One line of the look-around tile panel (Lane P5), with
@@ -2818,6 +3218,11 @@ pub struct UiView {
     pub craft_skills: HashMap<String, i32>,
     /// Slice 4 Character data (see `UiCharacterView`).
     pub character: UiCharacterView,
+    /// ListItems rows (slice 1; only built while the
+    /// ListItems state is up): visible ground stacks and
+    /// visible creatures, world-built.
+    pub nearby_items: Vec<UiListEntry>,
+    pub nearby_monsters: Vec<UiListEntry>,
 }
 
 /// Layout numbers shared by the renderer and the click
@@ -2999,6 +3404,9 @@ impl TransferPrompt {
 /// rules path as the key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemainingClick {
+    /// Action-menu entry click (slice 1): execute entry
+    /// index through the same path as Enter on it.
+    ActionMenuEntry(usize),
     BlindThrow,
     ConfirmTarget,
     SwitchAmmo,
@@ -3395,6 +3803,24 @@ pub struct Ui {
     context_anchor: (i32, i32),
     context_click: Option<usize>,
     pending_context_anchor: Option<(i32, i32)>,
+    /// Classic-menus slice 1: Help filter + the state
+    /// Esc returns to (Gameplay, or Look/List/Action when
+    /// `?` opened it over one of those — CDDA registers
+    /// HELP_KEYBINDINGS in those contexts too).
+    help_filter: TextFilter,
+    help_prev: UiState,
+    /// ListItems: filter, tab, sort, return state (Look
+    /// when opened with `V` from Look, else Gameplay),
+    /// and whether the examine detail line is up.
+    list_filter: TextFilter,
+    list_tab: ListTab,
+    list_sort: ListSort,
+    list_prev: UiState,
+    list_detail: bool,
+    /// ActionMenu: the open category (None = top level).
+    action_category: Option<usize>,
+    /// Options return origin (slice 1).
+    options_origin: OptionsOrigin,
 }
 
 impl std::fmt::Debug for Ui {
@@ -3497,6 +3923,15 @@ impl Ui {
             context_anchor: (0, 0),
             context_click: None,
             pending_context_anchor: None,
+            help_filter: TextFilter::default(),
+            help_prev: UiState::Gameplay,
+            list_filter: TextFilter::default(),
+            list_tab: ListTab::Items,
+            list_sort: ListSort::Distance,
+            list_prev: UiState::Gameplay,
+            list_detail: false,
+            action_category: None,
+            options_origin: OptionsOrigin::MainMenu,
         }
     }
 
@@ -4062,6 +4497,18 @@ impl Ui {
                 action: PaletteAction::Key(*key),
             })
             .collect();
+        // Options (slice 1): no CDDA key to replay, so it
+        // is not in PALETTE_ACTIONS; the entry opens
+        // Options with a Gameplay return origin.
+        if matches("options settings menu style interface") {
+            out.push(PaletteEntry {
+                label: "Options".to_string(),
+                detail: "menu style and interface settings".to_string(),
+                key_hint: String::new(),
+                keywords: "options settings".to_string(),
+                action: PaletteAction::Options,
+            });
+        }
         if !tokens.is_empty() {
             if let Some(index) = &self.craft_index {
                 for (i, r) in index.recipes.iter().enumerate() {
@@ -4671,7 +5118,7 @@ impl Ui {
         view.title = Some("Options / Interface".to_string());
         view.rows = Some(rows);
         view.cursor = self.cursor as i32;
-        view.footer = Some("j/k move   Enter: select   t: Settings   Esc: back".to_string());
+        view.footer = Some("j/k move   Enter: select   Esc/q: back".to_string());
         view.cell_w = self.font.cell_w;
         view.cell_h = self.font.cell_h;
         view
@@ -6494,6 +6941,16 @@ impl Ui {
         self.transfer_click = None;
         self.remaining_click = None;
         self.context_click = None;
+        // Slice 1 states reset per open; Options opened
+        // through the generic path is the MainMenu entry
+        // (in-game entry uses `open_options`).
+        self.help_filter = TextFilter::default();
+        self.list_filter = TextFilter::default();
+        self.list_detail = false;
+        self.action_category = None;
+        if state == UiState::Options {
+            self.options_origin = OptionsOrigin::MainMenu;
+        }
         if state == UiState::Character {
             self.char_tab = CharacterTab::Stats;
         }
@@ -6623,6 +7080,358 @@ impl Ui {
     /// Whether the wait picker is a sleep picker.
     pub fn wait_sleep(&self) -> bool {
         self.wait_sleep
+    }
+
+    // ---- Classic-menus slice 1: Help / ListItems /
+    // ActionMenu / in-game Options ---------------------
+
+    /// Open Help over `prev` (Esc/`q` return there).
+    pub fn open_help(&mut self, prev: UiState) {
+        self.open(UiState::Help, None);
+        self.help_prev = prev;
+    }
+
+    /// Help rows under the current filter, in table order.
+    pub fn help_rows(&self) -> Vec<(&'static str, &'static str, &'static str, bool)> {
+        KEYBINDINGS
+            .iter()
+            .copied()
+            .filter(|(ctx, key, name, _)| {
+                self.help_filter
+                    .matches(&format!("{ctx} {key} {name}"))
+            })
+            .collect()
+    }
+
+    pub fn help_filter(&self) -> &TextFilter {
+        &self.help_filter
+    }
+
+    /// Open ListItems over `prev`. `show_monsters` picks
+    /// the initial tab (CDDA: if the current list is
+    /// empty, switch to the non-empty one).
+    pub fn open_list_items(&mut self, prev: UiState, show_monsters: bool) {
+        self.open(UiState::ListItems, None);
+        self.list_prev = prev;
+        self.list_tab = if show_monsters {
+            ListTab::Monsters
+        } else {
+            ListTab::Items
+        };
+        self.list_sort = ListSort::Distance;
+    }
+
+    pub fn list_tab(&self) -> ListTab {
+        self.list_tab
+    }
+    pub fn list_sort(&self) -> ListSort {
+        self.list_sort
+    }
+
+    /// ListItems rows for the current tab, filtered and
+    /// sorted (CDDA sort cycle; monsters sort by
+    /// distance/name — category modes collapse to those).
+    pub fn list_display_entries(&self, view: &UiView) -> Vec<UiListEntry> {
+        let src = match self.list_tab {
+            ListTab::Items => &view.nearby_items,
+            ListTab::Monsters => &view.nearby_monsters,
+        };
+        let mut rows: Vec<UiListEntry> = src
+            .iter()
+            .filter(|e| {
+                self.list_filter
+                    .matches(&format!("{} {}", e.name, e.category))
+            })
+            .cloned()
+            .collect();
+        let name_key = |e: &UiListEntry| e.name.to_lowercase();
+        match self.list_sort {
+            ListSort::Distance => rows.sort_by(|a, b| {
+                a.distance
+                    .cmp(&b.distance)
+                    .then_with(|| name_key(a).cmp(&name_key(b)))
+            }),
+            ListSort::Name => rows.sort_by(|a, b| {
+                name_key(a)
+                    .cmp(&name_key(b))
+                    .then_with(|| a.distance.cmp(&b.distance))
+            }),
+            ListSort::CategoryDistance => rows.sort_by(|a, b| {
+                a.category
+                    .cmp(&b.category)
+                    .then_with(|| a.distance.cmp(&b.distance))
+                    .then_with(|| name_key(a).cmp(&name_key(b)))
+            }),
+            ListSort::CategoryName => rows.sort_by(|a, b| {
+                a.category
+                    .cmp(&b.category)
+                    .then_with(|| name_key(a).cmp(&name_key(b)))
+            }),
+        }
+        rows
+    }
+
+    /// Open the action menu (Enter in Gameplay).
+    pub fn open_actions_menu(&mut self) {
+        self.open(UiState::ActionMenu, None);
+    }
+
+    /// Action-menu rows for the current level. Top level
+    /// is CDDA's shape (categories, then Help) plus
+    /// Options: DEVIATION (assistant default for Joey to
+    /// weigh) — in CDDA Options/managers live in the Esc
+    /// main-menu popup (`handle_main_menu`, action.cpp),
+    /// not the action menu; the sim's Esc on the map is
+    /// pinned to cancel/no-op (input_codes_gate) and its
+    /// MainMenu is the entry screen, so the action menu
+    /// is the in-game Options home that does not break
+    /// either. Managers are not listed (not implemented).
+    pub fn action_menu_rows(&self) -> Vec<ActionMenuEntry> {
+        match self.action_category {
+            None => {
+                let mut rows: Vec<ActionMenuEntry> = ACTION_CATEGORIES
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (name, _))| ActionMenuEntry {
+                        label: format!("{name}\u{2026}"),
+                        key_hint: String::new(),
+                        kind: ActionMenuKind::Category(i),
+                    })
+                    .collect();
+                rows.push(ActionMenuEntry {
+                    label: "Help\u{2026}".to_string(),
+                    key_hint: "0".to_string(),
+                    kind: ActionMenuKind::Action(PaletteAction::Key('0')),
+                });
+                rows.push(ActionMenuEntry {
+                    label: "Options".to_string(),
+                    key_hint: String::new(),
+                    kind: ActionMenuKind::Action(PaletteAction::Options),
+                });
+                rows
+            }
+            Some(cat) => {
+                let mut rows: Vec<ActionMenuEntry> = ACTION_CATEGORIES[cat]
+                    .1
+                    .iter()
+                    .map(|(label, key)| ActionMenuEntry {
+                        label: label.to_string(),
+                        key_hint: key.to_string(),
+                        kind: ActionMenuKind::Action(PaletteAction::Key(*key)),
+                    })
+                    .collect();
+                rows.push(ActionMenuEntry {
+                    label: "Back\u{2026}".to_string(),
+                    key_hint: String::new(),
+                    kind: ActionMenuKind::Back,
+                });
+                rows
+            }
+        }
+    }
+
+    /// Activate action-menu row `idx` (Enter or click —
+    /// one path): category/back navigation happens here;
+    /// an action row returns its action for the world to
+    /// execute through the centralized dispatcher.
+    pub fn action_menu_activate(&mut self, idx: usize) -> Option<PaletteAction> {
+        let rows = self.action_menu_rows();
+        let entry = rows.get(idx)?;
+        match entry.kind {
+            ActionMenuKind::Category(cat) => {
+                self.action_category = Some(cat);
+                self.cursor = 0;
+                None
+            }
+            ActionMenuKind::Back => {
+                self.action_category = None;
+                self.cursor = 0;
+                None
+            }
+            ActionMenuKind::Action(action) => Some(action),
+        }
+    }
+
+    /// Open Options with an explicit return origin.
+    pub fn open_options(&mut self, origin: OptionsOrigin) {
+        self.open(UiState::Options, None);
+        self.options_origin = origin;
+    }
+
+    pub fn options_origin(&self) -> OptionsOrigin {
+        self.options_origin
+    }
+
+    /// Shared list navigation for the slice-1 states:
+    /// Up/Down, j/k, PgUp/PgDn, Home/End (HELP_KEYBINDINGS
+    /// / LIST_ITEMS register PAGE_UP/PAGE_DOWN/HOME/END;
+    /// j/k are the UP/DOWN bindings). Returns Some(true)
+    /// when the key was navigation (changed or clamped).
+    fn classic_list_nav(&mut self, key_code: i32, len: usize) -> Option<bool> {
+        let page = self.classic_page_rows() as i32;
+        match key_code {
+            k if k == KEY_UP => Some(self.move_cursor(-1, len)),
+            k if k == KEY_DOWN => Some(self.move_cursor(1, len)),
+            k if k == KEY_PAGE_UP => Some(self.move_cursor(-page, len)),
+            k if k == KEY_PAGE_DOWN => Some(self.move_cursor(page, len)),
+            k if k == KEY_HOME => Some(self.move_cursor(-(len as i32), len)),
+            k if k == KEY_END => Some(self.move_cursor(len as i32, len)),
+            _ => match char::from_u32(key_code as u32) {
+                Some('j') => Some(self.move_cursor(1, len)),
+                Some('k') => Some(self.move_cursor(-1, len)),
+                _ => None,
+            },
+        }
+    }
+
+    /// Visible row count of the full-frame classic list
+    /// (title + filter + footer rows reserved).
+    fn classic_page_rows(&self) -> usize {
+        self.layout().rows.saturating_sub(6).max(1)
+    }
+
+    /// First visible row index keeping the cursor in the
+    /// page (the palette_top pattern, shared by renderer
+    /// and click hit-test).
+    fn classic_list_top(&self, page: usize) -> usize {
+        if self.cursor >= page {
+            self.cursor + 1 - page
+        } else {
+            0
+        }
+    }
+
+    /// Help keys: FILTER search (`/`/`f`), RESET_FILTER
+    /// (`r`), navigation, Esc/`q` close when not editing
+    /// (DISPLAY_HELP QUIT is Esc/q; HELP_KEYBINDINGS QUIT
+    /// is Esc-only because `q` is search text — while
+    /// editing, `q` types, which is exactly that rule).
+    fn apply_help_key(&mut self, key_code: i32) -> bool {
+        if self.help_filter.editing() {
+            let changed = self.help_filter.apply_edit_key(key_code);
+            if changed {
+                self.cursor = 0;
+            }
+            return changed;
+        }
+        let len = self.help_rows().len();
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return changed;
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = self.help_prev;
+                return true;
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q') => {
+                self.state = self.help_prev;
+                true
+            }
+            Some('/' | 'f' | 'F') => self.help_filter.open_edit(),
+            Some('r' | 'R') => {
+                let changed = self.help_filter.reset();
+                if changed {
+                    self.cursor = 0;
+                }
+                changed
+            }
+            _ => false,
+        }
+    }
+
+    /// ListItems keys (LIST_ITEMS / LIST_MONSTERS
+    /// contexts): Tab switches tab, `s`/`S` sort (items),
+    /// `e`/`E` examine detail, FILTER search, navigation,
+    /// Esc/`q` close to the return state. Declared gaps:
+    /// COMPARE (`I`/`c`), PRIORITY (`+`/`-`), TRAVEL_TO
+    /// (`T`), safemode blacklist (`a`/`r` on monsters),
+    /// look/fire from monsters — not bound, not faked.
+    fn apply_list_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        if self.list_filter.editing() {
+            let changed = self.list_filter.apply_edit_key(key_code);
+            if changed {
+                self.cursor = 0;
+            }
+            return changed;
+        }
+        let len = self.list_display_entries(view).len();
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return changed;
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = self.list_prev;
+                return true;
+            }
+            k if k == KEY_TAB => {
+                self.list_tab = match self.list_tab {
+                    ListTab::Items => ListTab::Monsters,
+                    ListTab::Monsters => ListTab::Items,
+                };
+                self.cursor = 0;
+                self.list_detail = false;
+                return true;
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q') => {
+                self.state = self.list_prev;
+                true
+            }
+            Some('s' | 'S') if self.list_tab == ListTab::Items => {
+                self.list_sort = self.list_sort.next();
+                self.cursor = 0;
+                true
+            }
+            Some('e' | 'E') => {
+                if len == 0 {
+                    false
+                } else {
+                    self.list_detail = !self.list_detail;
+                    true
+                }
+            }
+            Some('/' | 'f' | 'F') => self.list_filter.open_edit(),
+            Some('r' | 'R') => {
+                let changed = self.list_filter.reset();
+                if changed {
+                    self.cursor = 0;
+                }
+                changed
+            }
+            _ => false,
+        }
+    }
+
+    /// Action-menu keys: navigation, Esc/`q` back a level
+    /// (category -> top -> Gameplay). Enter executes —
+    /// world-intercepted, a no-op here (selector shape).
+    fn apply_actions_key(&mut self, key_code: i32) -> bool {
+        let len = self.action_menu_rows().len();
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return changed;
+        }
+        let back = |ui: &mut Ui| {
+            if ui.action_category.is_some() {
+                ui.action_category = None;
+                ui.cursor = 0;
+            } else {
+                ui.state = UiState::Gameplay;
+            }
+            true
+        };
+        match key_code {
+            k if k == KEY_ESCAPE => back(self),
+            k if k == KEY_ENTER => false,
+            _ => match char::from_u32(key_code as u32) {
+                Some('q') => back(self),
+                _ => false,
+            },
+        }
     }
 
     /// Open the extended description over the current look
@@ -7282,6 +8091,9 @@ impl Ui {
             UiState::ItemAction => _view.action_entries.len(),
             UiState::WaitMenu => _view.wait_entries.len(),
             UiState::Crafting => self.craft_list_len(),
+            UiState::Help => self.help_rows().len(),
+            UiState::ListItems => self.list_display_entries(_view).len(),
+            UiState::ActionMenu => self.action_menu_rows().len(),
             UiState::Palette => self.palette_entries().len(),
             UiState::ContextMenu => self.context_entries.len(),
             UiState::MainMenu => MENU_TABS.len(),
@@ -7421,6 +8233,17 @@ impl Ui {
         // a list cursor) — Lane M1's scrollable-text path.
         if self.state == UiState::MessageLog {
             return self.apply_log_key(key_code, view);
+        }
+        // Classic-menus slice 1 states: own key sets,
+        // Classic in both styles (interim Modern rule).
+        if self.state == UiState::Help {
+            return self.apply_help_key(key_code);
+        }
+        if self.state == UiState::ListItems {
+            return self.apply_list_key(key_code, view);
+        }
+        if self.state == UiState::ActionMenu {
+            return self.apply_actions_key(key_code);
         }
         // Crafting has its own key set too (Parity P4: tabs,
         // subtabs, filter entry, favourites — CDDA's CRAFTING
@@ -8213,6 +9036,9 @@ impl Ui {
     /// the menus have no activation semantics, so a click
     /// never confirms anything.
     pub fn apply_click(&mut self, x: i32, y: i32, view: &UiView) -> bool {
+        if self.state.is_classic_interim() {
+            return self.apply_classic_click(x, y, view);
+        }
         // Crafting (Parity P4) has tab/subtab/list geometry
         // of its own, and its tabs must answer even when the
         // current list is empty (e.g. the FAVORITE tab) — so
@@ -8761,6 +9587,9 @@ impl Ui {
             UiState::ItemAction => self.render_action_menu(view, &layout),
             UiState::Targeting => self.render_look(view, &layout),
             UiState::WaitMenu => self.render_wait_menu(view, &layout),
+            UiState::Help => self.render_help(view, &layout),
+            UiState::ListItems => self.render_list_items(view, &layout),
+            UiState::ActionMenu => self.render_actions_menu(view, &layout),
             UiState::Palette => self.render_palette(view, &layout),
             UiState::ContextMenu => self.render_context_menu(view, &layout),
         }
@@ -12224,6 +13053,238 @@ impl Ui {
         );
     }
 
+    /// Full-frame Classic list (slice 1 Help/ListItems):
+    /// title row 1, subtitle/filter row 2, rows from
+    /// row 3 with a `>` cursor marker, footer on the
+    /// last row. Geometry shared with the click
+    /// hit-test (`apply_classic_click`): rows start at
+    /// grid row 3, first visible row is
+    /// `classic_list_top(page)`.
+    fn render_classic_list(
+        &mut self,
+        layout: &Layout,
+        title: &str,
+        subtitle: &str,
+        rows: &[String],
+        empty_text: &str,
+        footer: &str,
+    ) {
+        let page = self.classic_page_rows();
+        let top = self.classic_list_top(page);
+        let cursor = self.cursor;
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.rows > 1 {
+            g.text_bold(2, 1, title, COL_ACCENT, COL_BG);
+        }
+        if layout.rows > 2 {
+            g.text(2, 2, subtitle, COL_DIM, COL_BG);
+        }
+        if rows.is_empty() {
+            g.text(2, 3, empty_text, COL_DIM, COL_BG);
+        }
+        for (i, row) in rows.iter().enumerate().skip(top).take(page) {
+            let y = 3 + (i - top);
+            if y >= layout.rows.saturating_sub(1) {
+                break;
+            }
+            let selected = i == cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, COL_HILITE_BG);
+            }
+            let fg = if selected { COL_ACCENT } else { COL_FG };
+            let marker = if selected { ">" } else { " " };
+            g.text(2, y, &format!("{marker} {row}"), fg, bg);
+        }
+        if layout.rows >= 1 {
+            g.text(2, layout.rows - 1, footer, COL_DIM, COL_BG);
+        }
+    }
+
+    /// Help (slice 1): searchable keybinding list.
+    /// Classic grid in both styles (interim rule).
+    fn render_help(&mut self, _view: &UiView, layout: &Layout) {
+        let rows: Vec<String> = self
+            .help_rows()
+            .iter()
+            .map(|(ctx, key, name, implemented)| {
+                let suffix = if *implemented {
+                    ""
+                } else {
+                    "  (not yet in sim)"
+                };
+                format!("{key:<18} {name}  [{ctx}]{suffix}")
+            })
+            .collect();
+        let filter = self.help_filter.effective().to_string();
+        let subtitle = if self.help_filter.editing() {
+            format!("Filter: {filter}_   ({} matches)", rows.len())
+        } else if filter.is_empty() {
+            format!("{} keybindings   / filter", rows.len())
+        } else {
+            format!("Filter: {filter}   ({} matches)   r reset", rows.len())
+        };
+        self.render_classic_list(
+            layout,
+            "Help - Keybindings",
+            &subtitle,
+            &rows,
+            "(no matching keybindings)",
+            "j/k move   / filter   r reset   Esc/q close",
+        );
+    }
+
+    /// ListItems (slice 1): visible items/monsters.
+    /// Classic grid in both styles (interim rule).
+    fn render_list_items(&mut self, view: &UiView, layout: &Layout) {
+        let entries = self.list_display_entries(view);
+        let rows: Vec<String> = entries
+            .iter()
+            .map(|e| {
+                let count = if e.count > 1 {
+                    format!(" x{}", e.count)
+                } else {
+                    String::new()
+                };
+                let cat = if e.category.is_empty() {
+                    String::new()
+                } else {
+                    format!("  [{}]", e.category)
+                };
+                format!(
+                    "{}{count}  {} {}{cat}",
+                    e.name, e.distance, e.direction
+                )
+            })
+            .collect();
+        let (title, empty) = match self.list_tab {
+            ListTab::Items => ("Items", "(You don't see any items around you!)"),
+            ListTab::Monsters => {
+                ("Monsters", "(You don't see any monsters around you!)")
+            }
+        };
+        let filter = self.list_filter.effective().to_string();
+        let subtitle = format!(
+            "<Tab> {}   sort: {}   {} listed{}",
+            title,
+            self.list_sort.label(),
+            rows.len(),
+            if filter.is_empty() {
+                String::new()
+            } else {
+                format!("   Filter: {filter}")
+            }
+        );
+        let detail = if self.list_detail {
+            entries.get(self.cursor).map(|e| {
+                if e.description.is_empty() {
+                    format!(
+                        "Examine: {} - {} tiles {}",
+                        e.name, e.distance, e.direction
+                    )
+                } else {
+                    format!("Examine: {} - {}", e.name, e.description)
+                }
+            })
+        } else {
+            None
+        };
+        self.render_classic_list(
+            layout,
+            title,
+            &subtitle,
+            &rows,
+            empty,
+            "Tab items/monsters   s sort   e examine   / filter   Esc/q close",
+        );
+        if let Some(detail) = detail {
+            let y = layout.rows.saturating_sub(2);
+            let text: String = detail
+                .chars()
+                .take(layout.cols.saturating_sub(4))
+                .collect();
+            self.grid.text(2, y, &text, COL_YELLOW, COL_BG);
+        }
+    }
+
+    /// Action menu (slice 1): centred popup over the
+    /// gameplay sidebar (CDDA uilist shape; palette
+    /// window geometry). Classic in both styles.
+    fn render_actions_menu(&mut self, view: &UiView, layout: &Layout) {
+        self.render_gameplay(view, layout);
+        let (t, l, b, r) = self.palette_window(layout);
+        let rows = self.action_menu_rows();
+        let page = b.saturating_sub(t + 4).max(1);
+        let top = self.classic_list_top(page);
+        let title = match self.action_category {
+            None => "Actions".to_string(),
+            Some(cat) => format!("Actions: {}", ACTION_CATEGORIES[cat].0),
+        };
+        let g = &mut self.grid;
+        g.fill_bg(l, t, r - l + 1, b - t + 1, COL_BG);
+        g.border(l, t, r - l + 1, b - t + 1, COL_FG, COL_BG);
+        g.text_bold(l + 2, t + 1, &title, COL_ACCENT, COL_BG);
+        for (i, entry) in rows.iter().enumerate().skip(top).take(page) {
+            let y = t + 3 + (i - top);
+            let selected = i == self.cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(l + 1, y, r - l - 1, 1, COL_HILITE_BG);
+            }
+            let fg = if selected { COL_ACCENT } else { COL_FG };
+            let marker = if selected { ">" } else { " " };
+            g.text(l + 2, y, &format!("{marker} {}", entry.label), fg, bg);
+            if !entry.key_hint.is_empty() {
+                let kx = r.saturating_sub(1 + entry.key_hint.chars().count());
+                g.text(kx, y, &entry.key_hint, COL_DIM, bg);
+            }
+        }
+        g.text(
+            l + 2,
+            b - 1,
+            "Enter/click: choose   Esc/q: back",
+            COL_DIM,
+            COL_BG,
+        );
+    }
+
+    /// Click for the slice-1 list states (mouse parity):
+    /// Help/ListItems click selects the row (full-frame
+    /// geometry, rows from grid row 3); ActionMenu click
+    /// executes the entry (pending request the world
+    /// drains, the context-menu shape).
+    fn apply_classic_click(&mut self, x: i32, y: i32, view: &UiView) -> bool {
+        let layout = self.layout();
+        let col = (x.max(0) as usize) / layout.cell_w.max(1) as usize;
+        let row = (y.max(0) as usize) / layout.cell_h.max(1) as usize;
+        if self.state == UiState::ActionMenu {
+            let (t, l, b, r) = self.palette_window(&layout);
+            if col < l || col > r || row < t + 3 || row >= b {
+                return false;
+            }
+            let page = b.saturating_sub(t + 4).max(1);
+            let idx = self.classic_list_top(page) + (row - (t + 3));
+            if idx >= self.action_menu_rows().len() {
+                return false;
+            }
+            self.cursor = idx;
+            self.remaining_click = Some(RemainingClick::ActionMenuEntry(idx));
+            return true;
+        }
+        let len = self.list_len(view);
+        if len == 0 || row < 3 {
+            return false;
+        }
+        let page = self.classic_page_rows();
+        let idx = self.classic_list_top(page) + (row - 3);
+        if idx >= len || idx == self.cursor {
+            return false;
+        }
+        self.cursor = idx;
+        true
+    }
+
     /// The selector renderer (Pickup / Drop / DropAdjacent;
     /// Lane M1 behaviour, Parity P3 geometry): CDDA's
     /// inventory_selector windows — Pickup at rows 10..34,
@@ -12814,9 +13875,16 @@ impl Ui {
     /// the sub-menu cursor back on the Options entry it
     /// came from (the `open` reset would land on MOTD).
     fn options_back(&mut self) -> bool {
-        self.state = UiState::MainMenu;
-        self.cursor = TAB_SETTINGS;
-        self.sub_cursor = 0;
+        match self.options_origin {
+            OptionsOrigin::Gameplay => {
+                self.state = UiState::Gameplay;
+            }
+            OptionsOrigin::MainMenu => {
+                self.state = UiState::MainMenu;
+                self.cursor = TAB_SETTINGS;
+                self.sub_cursor = 0;
+            }
+        }
         true
     }
 
