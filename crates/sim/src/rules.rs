@@ -827,6 +827,23 @@ impl World {
                 // the button explicitly (0/2); -1 only arrives
                 // from senders that leave it unset.
                 if input.button == 2 {
+                    // Slice 8: MOUSE_RIGHT is QUIT in the
+                    // manager contexts — route through the
+                    // manager key path (save prompt etc).
+                    if self.ui.state().is_manager() {
+                        let view = self.ui_view(reg);
+                        let (changed, action) = self.ui.apply_manager_key(
+                            ui_share::input::KEY_ESCAPE,
+                            &view,
+                        );
+                        if let Some(action) = action {
+                            return self.execute_manager_action(reg, action);
+                        }
+                        if changed {
+                            return self.ui_flush(reg);
+                        }
+                        return Vec::new();
+                    }
                     let view = self.ui_view(reg);
                     let bounds = self.look_bounds();
                     if self
@@ -839,6 +856,28 @@ impl World {
                 }
                 let view = self.ui_view(reg);
                 if self.ui.apply_click(input.mouse_x, input.mouse_y, &view) {
+                    if let Some(kind) = self.ui.mgr_open_pending() {
+                        self.snapshot_manager(kind);
+                    }
+                    // Slice 8: clicking the selected
+                    // manager row / a picker row confirms
+                    // through the Enter key path itself.
+                    if self.ui.state().is_manager()
+                        && self.ui.take_mgr_click_confirm()
+                    {
+                        let view = self.ui_view(reg);
+                        let (changed, action) = self.ui.apply_manager_key(
+                            ui_share::input::KEY_ENTER,
+                            &view,
+                        );
+                        if let Some(action) = action {
+                            return self.execute_manager_action(reg, action);
+                        }
+                        if changed {
+                            return self.ui_flush(reg);
+                        }
+                        return Vec::new();
+                    }
                     // Transfer grid click: the click asked the
                     // world to execute (row = Enter, footer =
                     // TAKE ALL) — same paths as the keys.
@@ -1340,7 +1379,7 @@ impl World {
                             // entries select only.
                             if self.ui.cursor()
                                 == crate::ui::TAB_SETTINGS
-                                && n == 0
+                                && matches!(n, 0 | 2 | 3 | 4)
                             {
                                 let mut input = InputT::default();
                                 input.kind = InputKind::Key;
@@ -1479,7 +1518,8 @@ impl World {
             || (matches!(
                 self.ui.state(),
                 UiState::Construction | UiState::Zones
-            ) && !self.ui.slice7_capturing()))
+            ) && !self.ui.slice7_capturing())
+            || (self.ui.state().is_manager() && !self.ui.mgr_capturing()))
         {
             let prev = self.ui.state();
             self.ui.open_help(prev);
@@ -1885,9 +1925,28 @@ impl World {
                 }
                 return Vec::new();
             }
+            // Slice 8 managers: view keys are the Ui's,
+            // world-mutating keys dispatch centrally.
+            if self.ui.state().is_manager() {
+                let view = self.ui_view(reg);
+                let (changed, action) =
+                    self.ui.apply_manager_key(key_code, &view);
+                if let Some(action) = action {
+                    return self.execute_manager_action(reg, action);
+                }
+                if changed {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
             let view = self.ui_view(reg);
             let bounds = self.look_bounds();
             if self.ui.apply_ui_key(key_code, &view, bounds) {
+                // Settings > manager entry (slice 8):
+                // snapshot for the save-changes revert.
+                if let Some(kind) = self.ui.mgr_open_pending() {
+                    self.snapshot_manager(kind);
+                }
                 return self.ui_flush(reg);
             }
             return Vec::new();
@@ -2026,7 +2085,7 @@ impl World {
         if self.controlling_vehicle.is_some()
             && key_code != ui_share::input::KEY_ENTER
             && key_code != ui_share::input::KEY_KEYPAD_0
-            && !matches!(key, 'i' | 'I' | '&' | ';' | 'x' | 'P' | '@' | '?' | '0' | 'V' | '/' | 'm' | 'M' | '#' | ')' | 'p' | '[' | 'N' | '{' | '+' | '*' | 'Y')
+            && !matches!(key, 'i' | 'I' | '&' | ';' | 'x' | 'P' | '@' | '?' | '0' | 'V' | '/' | 'm' | 'M' | '#' | ')' | 'p' | '[' | 'N' | '{' | '+' | '*' | 'Y' | '!')
         {
             if let Some(dir) = arrow_dir.or_else(|| direction_for_key(key)) {
                 self.pldrive(dir);
@@ -2291,17 +2350,39 @@ impl World {
                 self.ui.open_wait(true);
                 self.ui_flush(reg)
             }
+            // Safemode (slice 8; DEFAULTMODE `safemode`
+            // = `!`, `ignore_enemy` = `'`,
+            // `whitelist_enemy` = `~`): not turns.
+            '!' => self.toggle_safemode_key(reg),
+            '\'' => self.ignore_enemy_key(reg),
+            '~' => self.whitelist_enemy_key(reg),
             // Stairs (S8): '>' descends, '<' ascends, only
             // from a tile carrying the matching GOES_* flag.
             '>' => {
+                if self.safemode_blocks(reg) {
+                    return self.ui_flush(reg);
+                }
                 self.try_z_move(reg, -1);
                 self.flush_turn(reg)
             }
             '<' => {
+                if self.safemode_blocks(reg) {
+                    return self.ui_flush(reg);
+                }
                 self.try_z_move(reg, 1);
                 self.flush_turn(reg)
             }
             _ => {
+                // Slice 8 safemode STOP: movement and
+                // wait refuse with no turn (bounded
+                // check_safe_mode_allowed). Other no-op
+                // keys keep their turn.
+                let is_move_or_wait = arrow_dir.is_some()
+                    || direction_for_key(key).is_some()
+                    || matches!(key, '.' | ' ');
+                if is_move_or_wait && self.safemode_blocks(reg) {
+                    return self.ui_flush(reg);
+                }
                 if let Some(dir) = arrow_dir.or_else(|| direction_for_key(key)) {
                     self.try_move(reg, dir);
                 }
@@ -2361,6 +2442,7 @@ impl World {
             }
             self.set_player_pos(target);
             self.player_vehicle = Some(vid);
+            self.auto_pickup_at(reg, target);
             // Boarding steps keep the flat 1 s turn: upstream
             // charges the tile's movecost, but the tile under
             // a vehicle part is the vehicle's floor, not the
@@ -2391,6 +2473,7 @@ impl World {
             dir,
         );
         self.set_player_pos(target);
+        self.auto_pickup_at(reg, target);
         self.spend_move_points(reg, points);
     }
 
@@ -2432,6 +2515,7 @@ impl World {
             return;
         }
         self.set_player_pos(dest);
+        self.auto_pickup_at(reg, dest);
         // A stair move costs upstream's base 100 move points
         // (`game::move_vertical`: `int move_cost = 100`,
         // game.cpp:12331, deducted via `u.mod_moves(
@@ -2853,6 +2937,9 @@ impl World {
                 self.ui
                     .open_options(crate::ui::OptionsOrigin::Gameplay);
                 self.ui_flush(reg)
+            }
+            crate::ui::PaletteAction::Manager(kind) => {
+                self.open_manager(reg, kind)
             }
         }
     }
@@ -3865,6 +3952,805 @@ impl World {
         self.ui_flush(reg)
     }
 
+    // -----------------------------------------------------
+    // Classic-menus slice 8: managers. One centralized
+    // dispatcher (`execute_manager_action`) for every
+    // manager key/click; behaviour hooks below it
+    // (auto-pickup on step, safemode stop/ignore/
+    // whitelist, auto-notes discovery). Opening,
+    // navigating and editing managers is never a turn.
+    // -----------------------------------------------------
+
+    /// Open a manager (action menu / palette / `~`
+    /// whitelist fallback): snapshot the revertible state
+    /// for the save-changes prompt, Gameplay origin.
+    fn open_manager(
+        &mut self,
+        reg: &DefRegistry,
+        kind: crate::ui::ManagerKind,
+    ) -> Vec<MessageT> {
+        self.snapshot_manager(kind);
+        self.ui
+            .open_manager(kind, crate::ui::OptionsOrigin::Gameplay, 0);
+        self.ui_flush(reg)
+    }
+
+    /// Snapshot the open manager's revertible state
+    /// (CDDA's temp rules; option toggles excluded —
+    /// CDDA saves those immediately).
+    fn snapshot_manager(&mut self, kind: crate::ui::ManagerKind) {
+        use crate::ui::ManagerKind;
+        use crate::world::ManagerSnapshot;
+        self.manager_snapshot = match kind {
+            ManagerKind::AutoPickup => Some(ManagerSnapshot::AutoPickup {
+                global: self.autopickup.global.clone(),
+                character: self.autopickup.character.clone(),
+            }),
+            ManagerKind::Safemode => Some(ManagerSnapshot::Safemode {
+                global: self.safemode.global.clone(),
+                character: self.safemode.character.clone(),
+            }),
+            ManagerKind::AutoNotes => Some(ManagerSnapshot::AutoNotes {
+                character_enabled: self.autonotes.character_enabled.clone(),
+                global_disabled: self.autonotes.global_disabled.clone(),
+                character_custom: self.autonotes.character_custom.clone(),
+                global_custom: self.autonotes.global_custom.clone(),
+            }),
+            // Distraction has no save prompt; colors
+            // snapshots Ui-side.
+            ManagerKind::Distraction | ManagerKind::Colors => None,
+        };
+    }
+
+    /// Whether the open manager's revertible state
+    /// differs from its snapshot (CDDA stuff_changed).
+    fn manager_changed(&self) -> bool {
+        use crate::world::ManagerSnapshot;
+        match &self.manager_snapshot {
+            Some(ManagerSnapshot::AutoPickup { global, character }) => {
+                *global != self.autopickup.global
+                    || *character != self.autopickup.character
+            }
+            Some(ManagerSnapshot::Safemode { global, character }) => {
+                *global != self.safemode.global
+                    || *character != self.safemode.character
+            }
+            Some(ManagerSnapshot::AutoNotes {
+                character_enabled,
+                global_disabled,
+                character_custom,
+                global_custom,
+            }) => {
+                *character_enabled != self.autonotes.character_enabled
+                    || *global_disabled != self.autonotes.global_disabled
+                    || *character_custom != self.autonotes.character_custom
+                    || *global_custom != self.autonotes.global_custom
+            }
+            None => self.ui.colors_changed(),
+        }
+    }
+
+    fn manager_revert(&mut self) {
+        use crate::world::ManagerSnapshot;
+        match self.manager_snapshot.take() {
+            Some(ManagerSnapshot::AutoPickup { global, character }) => {
+                self.autopickup.global = global;
+                self.autopickup.character = character;
+            }
+            Some(ManagerSnapshot::Safemode { global, character }) => {
+                self.safemode.global = global;
+                self.safemode.character = character;
+            }
+            Some(ManagerSnapshot::AutoNotes {
+                character_enabled,
+                global_disabled,
+                character_custom,
+                global_custom,
+            }) => {
+                self.autonotes.character_enabled = character_enabled;
+                self.autonotes.global_disabled = global_disabled;
+                self.autonotes.character_custom = character_custom;
+                self.autonotes.global_custom = global_custom;
+            }
+            None => self.ui.colors_revert(),
+        }
+    }
+
+    /// Close the open manager after save/revert: the
+    /// auto-notes master-option prompt comes first when
+    /// map-extras is on but AUTO_NOTES is off
+    /// (auto_note.cpp show() exit).
+    fn manager_close(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        if self.ui.state() == UiState::AutoNotes
+            && self.autonotes.map_extras_enabled
+            && !self.autonotes.master_enabled
+        {
+            self.ui.set_mgr_mode(crate::ui::MgrMode::MasterConfirm);
+            return self.ui_flush(reg);
+        }
+        self.manager_snapshot = None;
+        self.ui.manager_back();
+        self.ui_flush(reg)
+    }
+
+    /// Execute one manager action, centrally. No action
+    /// is a turn.
+    fn execute_manager_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::ui::ManagerAction,
+    ) -> Vec<MessageT> {
+        use crate::managers::RuleScope;
+        use crate::ui::ManagerAction;
+        let state = self.ui.state();
+        match action {
+            ManagerAction::QuitRequest => {
+                if self.manager_changed() {
+                    self.ui.set_mgr_mode(crate::ui::MgrMode::SaveConfirm);
+                    return self.ui_flush(reg);
+                }
+                return self.manager_close(reg);
+            }
+            ManagerAction::QuitSave => {
+                self.manager_snapshot = None;
+                return self.manager_close(reg);
+            }
+            ManagerAction::QuitRevert => {
+                self.manager_revert();
+                return self.manager_close(reg);
+            }
+            ManagerAction::MasterPrompt { enable } => {
+                if enable {
+                    self.autonotes.master_enabled = true;
+                }
+                self.manager_snapshot = None;
+                self.ui.manager_back();
+                return self.ui_flush(reg);
+            }
+            ManagerAction::ToggleOption => match state {
+                UiState::AutoPickup => {
+                    self.autopickup.enabled = !self.autopickup.enabled;
+                }
+                UiState::Safemode => {
+                    self.set_safemode_enabled(!self.safemode.enabled);
+                }
+                UiState::AutoNotes => {
+                    self.autonotes.map_extras_enabled =
+                        !self.autonotes.map_extras_enabled;
+                }
+                _ => {}
+            },
+            ManagerAction::AddRule { pattern } => match state {
+                UiState::AutoPickup => {
+                    let scope = self.ui.mgr_scope();
+                    self.autopickup
+                        .rules_mut(scope)
+                        .push(crate::managers::AutoPickupRule::new(&pattern));
+                }
+                UiState::Safemode => {
+                    let scope = self.ui.mgr_scope();
+                    self.safemode
+                        .rules_mut(scope)
+                        .push(crate::managers::SafemodeRule::new(&pattern));
+                }
+                _ => {}
+            },
+            ManagerAction::EditRule { scope, idx, pattern } => match state {
+                UiState::AutoPickup => {
+                    if let Some(r) = self.autopickup.rules_mut(scope).get_mut(idx) {
+                        r.pattern = crate::managers::wildcard_trim_rule(&pattern);
+                    }
+                }
+                UiState::Safemode => {
+                    if let Some(r) = self.safemode.rules_mut(scope).get_mut(idx) {
+                        r.pattern = crate::managers::wildcard_trim_rule(&pattern);
+                    }
+                }
+                _ => {}
+            },
+            ManagerAction::RemoveRule { scope, idx } => match state {
+                UiState::AutoPickup => {
+                    let rules = self.autopickup.rules_mut(scope);
+                    if idx < rules.len() {
+                        rules.remove(idx);
+                    }
+                }
+                UiState::Safemode => {
+                    let rules = self.safemode.rules_mut(scope);
+                    if idx < rules.len() {
+                        rules.remove(idx);
+                    }
+                }
+                _ => {}
+            },
+            ManagerAction::CopyRule { scope, idx } => match state {
+                UiState::AutoPickup => {
+                    if let Some(r) = self.autopickup.rules(scope).get(idx).cloned() {
+                        self.autopickup.rules_mut(scope).push(r);
+                    }
+                }
+                UiState::Safemode => {
+                    if let Some(r) = self.safemode.rules(scope).get(idx).cloned() {
+                        self.safemode.rules_mut(scope).push(r);
+                    }
+                }
+                _ => {}
+            },
+            ManagerAction::SwapRule { scope, idx } => {
+                let other = match scope {
+                    RuleScope::Global => RuleScope::Character,
+                    RuleScope::Character => RuleScope::Global,
+                };
+                match state {
+                    UiState::AutoPickup => {
+                        if idx < self.autopickup.rules(scope).len() {
+                            let r = self.autopickup.rules_mut(scope).remove(idx);
+                            self.autopickup.rules_mut(other).push(r);
+                        }
+                    }
+                    UiState::Safemode => {
+                        if idx < self.safemode.rules(scope).len() {
+                            let r = self.safemode.rules_mut(scope).remove(idx);
+                            self.safemode.rules_mut(other).push(r);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            ManagerAction::SetRuleActive { scope, idx, active } => match state {
+                UiState::AutoPickup => {
+                    if let Some(r) = self.autopickup.rules_mut(scope).get_mut(idx) {
+                        r.active = active;
+                    }
+                }
+                UiState::Safemode => {
+                    if let Some(r) = self.safemode.rules_mut(scope).get_mut(idx) {
+                        r.active = active;
+                    }
+                }
+                _ => {}
+            },
+            ManagerAction::MoveRule { scope, idx, delta } => {
+                let j = idx as i32 + delta;
+                match state {
+                    UiState::AutoPickup => {
+                        let rules = self.autopickup.rules_mut(scope);
+                        if j >= 0 && (j as usize) < rules.len() && idx < rules.len() {
+                            rules.swap(idx, j as usize);
+                        }
+                    }
+                    UiState::Safemode => {
+                        let rules = self.safemode.rules_mut(scope);
+                        if j >= 0 && (j as usize) < rules.len() && idx < rules.len() {
+                            rules.swap(idx, j as usize);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            ManagerAction::ToggleExclude { scope, idx } => {
+                if let Some(r) = self.autopickup.rules_mut(scope).get_mut(idx) {
+                    r.exclude = !r.exclude;
+                }
+            }
+            ManagerAction::TestRule { scope, idx } => {
+                let (title, lines) = self.manager_test_rule(reg, scope, idx);
+                self.ui.set_mgr_mode(crate::ui::MgrMode::Test {
+                    title,
+                    lines,
+                    scroll: 0,
+                });
+            }
+            ManagerAction::AddDefaultRuleset { scope } => {
+                self.safemode.add_default_ruleset(scope);
+            }
+            ManagerAction::CycleAttitude { scope, idx } => {
+                if let Some(r) = self.safemode.rules_mut(scope).get_mut(idx) {
+                    r.attitude = r.attitude.cycled();
+                }
+            }
+            ManagerAction::SetProximity { scope, idx, value } => {
+                if let Some(r) = self.safemode.rules_mut(scope).get_mut(idx) {
+                    r.proximity = value;
+                }
+            }
+            ManagerAction::ToggleWhitelist { scope, idx } => {
+                if let Some(r) = self.safemode.rules_mut(scope).get_mut(idx) {
+                    r.whitelist = !r.whitelist;
+                }
+            }
+            ManagerAction::ToggleCategory { scope, idx } => {
+                if let Some(r) = self.safemode.rules_mut(scope).get_mut(idx) {
+                    r.category = match r.category {
+                        crate::managers::SafeCategory::Hostile => {
+                            crate::managers::SafeCategory::Sound
+                        }
+                        crate::managers::SafeCategory::Sound => {
+                            crate::managers::SafeCategory::Hostile
+                        }
+                    };
+                }
+            }
+            ManagerAction::CycleMovement { scope, idx } => {
+                if let Some(r) = self.safemode.rules_mut(scope).get_mut(idx) {
+                    r.movement = r.movement.cycled();
+                }
+            }
+            ManagerAction::AutoNoteSetEnabled { scope, cat, on } => {
+                self.autonotes.set_enabled(scope, cat, on);
+            }
+            ManagerAction::AutoNoteSetCustom { scope, cat, custom } => {
+                self.autonotes.set_custom(scope, cat, custom);
+            }
+            ManagerAction::DistractionToggle { idx } => {
+                if idx < crate::managers::DISTRACTIONS.len() {
+                    self.distractions.enabled[idx] =
+                        !self.distractions.enabled[idx];
+                } else {
+                    // Toggle all: flip its own flag and
+                    // set every row to it
+                    // (distraction_manager.cpp).
+                    self.distractions.toggle_all =
+                        !self.distractions.toggle_all;
+                    let on = self.distractions.toggle_all;
+                    self.distractions.enabled = [on; 15];
+                }
+            }
+            ManagerAction::ColorSetCustom { row, invert, target } => {
+                let colors = self.ui.colors_mut();
+                if invert {
+                    colors.invert_custom.insert(row, target);
+                } else {
+                    colors.custom.insert(row, target);
+                }
+            }
+            ManagerAction::ColorRemoveCustom { row, invert } => {
+                let colors = self.ui.colors_mut();
+                if invert {
+                    colors.invert_custom.remove(&row);
+                } else {
+                    colors.custom.remove(&row);
+                }
+            }
+            ManagerAction::ColorLoadTemplate { file } => {
+                if let Some(t) = crate::managers::COLOR_TEMPLATES
+                    .iter()
+                    .find(|t| t.file == file)
+                {
+                    self.ui.colors_mut().load_template(t);
+                }
+            }
+            ManagerAction::ColorLoadBase { file } => {
+                // CDDA copies the theme to base_colors.json
+                // (restart applies it); the sim applies it
+                // immediately to the grid remap — declared
+                // deviation, same state.
+                self.ui.colors_mut().base_theme = file;
+            }
+        }
+        self.ui_flush(reg)
+    }
+
+    /// TEST_RULE (auto_pickup.cpp / safemode_ui.cpp):
+    /// match the rule pattern against the imported item /
+    /// monster def corpus — CDDA iterates the whole
+    /// factory, and so does this (stronger than a
+    /// carried/ground-only test; declared).
+    fn manager_test_rule(
+        &self,
+        reg: &DefRegistry,
+        scope: crate::managers::RuleScope,
+        idx: usize,
+    ) -> (String, Vec<String>) {
+        match self.ui.state() {
+            UiState::AutoPickup => {
+                let Some(rule) = self.autopickup.rules(scope).get(idx) else {
+                    return (String::new(), Vec::new());
+                };
+                let mut names: Vec<String> = reg
+                    .defs()
+                    .iter()
+                    .filter(|d| d.kind == Kind::Item as i64)
+                    .filter(|d| {
+                        let mats = Self::item_material_names(reg, d);
+                        rule.matches(&d.name, &mats)
+                    })
+                    .map(|d| d.name.clone())
+                    .collect();
+                names.sort();
+                names.dedup();
+                (
+                    format!("{} items match: {}", names.len(), rule.pattern),
+                    names,
+                )
+            }
+            UiState::Safemode => {
+                let Some(rule) = self.safemode.rules(scope).get(idx) else {
+                    return (String::new(), Vec::new());
+                };
+                let mut names: Vec<String> = reg
+                    .defs()
+                    .iter()
+                    .filter(|d| d.kind == Kind::Monster as i64)
+                    .filter(|d| {
+                        crate::managers::wildcard_match(&d.name, &rule.pattern)
+                    })
+                    .map(|d| d.name.clone())
+                    .collect();
+                names.sort();
+                names.dedup();
+                let mut lines = names;
+                lines.push(String::new());
+                lines.push(
+                    "Lists monsters regardless of their attitude.".to_string(),
+                );
+                (
+                    format!("{} monsters match: {}", lines.len() - 2, rule.pattern),
+                    lines,
+                )
+            }
+            _ => (String::new(), Vec::new()),
+        }
+    }
+
+    /// Material display names of an item def (CDDA
+    /// material rules match names, auto_pickup.cpp).
+    fn item_material_names(reg: &DefRegistry, def: &crate::defs::Def) -> Vec<String> {
+        def.item
+            .as_ref()
+            .map(|info| {
+                info.materials
+                    .iter()
+                    .map(|id| {
+                        reg.material(id)
+                            .and_then(|m| m.name.clone())
+                            .unwrap_or_else(|| id.clone())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Auto-pickup behaviour (pickup.cpp `autopickup`,
+    /// bounded): on stepping onto a tile, pick up every
+    /// whitelisted stack whole, subject to the shared
+    /// weight/volume capacity refusals; a NO_AUTO_PICKUP
+    /// zone over the tile suppresses it (slice 7 seam).
+    /// CDDA's adjacent/owned/container-contents/liquid
+    /// selection and pickup-activity timing are the named
+    /// remainder — the pickup rides the movement turn.
+    fn auto_pickup_at(&mut self, reg: &DefRegistry, pos: [i32; 3]) {
+        if !self.autopickup.enabled {
+            return;
+        }
+        let Some(player) = self.player_pos() else {
+            return;
+        };
+        if self
+            .zones
+            .contains_enabled("NO_AUTO_PICKUP", player, pos)
+        {
+            return;
+        }
+        for (id, count) in self.tile_stacks(pos) {
+            let Some(def) = reg.def_by_id(Kind::Item, id) else {
+                continue;
+            };
+            let mats = Self::item_material_names(reg, def);
+            if self.autopickup.check(&def.name, &mats) != Some(true) {
+                continue;
+            }
+            // Whole stack, unit by unit against capacity
+            // (the transfer refusal shape).
+            let row = Self::item_row(reg, id, count);
+            let mut refused = false;
+            for _ in 0..count {
+                let add_g = row.weight_g
+                    + self.container_contents_weight_g(reg, id);
+                let (add_ml, add_cap) = if self.is_container(reg, id) {
+                    (
+                        self.container_contents_volume_ml(reg, id),
+                        self.container_capacity_ml(reg, id),
+                    )
+                } else {
+                    (row.volume_ml, 0)
+                };
+                if self.carried_weight_g(reg) + add_g > self.weight_capacity_g()
+                    || !self.volume_fits(reg, add_ml, add_cap)
+                {
+                    refused = true;
+                    break;
+                }
+                if !self.pickup_from_stack_at(reg, id, pos) {
+                    break;
+                }
+            }
+            if refused {
+                self.log("That is too big to carry.".to_string());
+            }
+        }
+    }
+
+    /// Safemode option set (`!` / manager `s` share this
+    /// state): toggling resets the stop and the seen
+    /// count (handle_action.cpp safemode toggle).
+    fn set_safemode_enabled(&mut self, on: bool) {
+        self.safemode.enabled = on;
+        self.safemode.stop = false;
+        self.safemode.warning_logged = false;
+        self.safemode.mostseen = 0;
+        self.safemode.ignored.clear();
+    }
+
+    /// DEFAULTMODE `safemode` (`!`): toggle + CDDA log
+    /// line. Not a turn.
+    fn toggle_safemode_key(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let on = !self.safemode.enabled;
+        self.set_safemode_enabled(on);
+        self.log(if on { "Safe mode ON!" } else { "Safe mode OFF!" }.to_string());
+        self.ui_flush(reg)
+    }
+
+    /// Blacklisted hostiles currently in view (game.cpp
+    /// mon_info, bounded): visible, not ignored, and —
+    /// with rules — check_monster; with no rules, any
+    /// hostile (the sim's monsters are all hostile; no
+    /// attitude model) within the proximity option
+    /// (0 = max view). Returns (entity id, name, dist).
+    fn safemode_seen(&self, reg: &DefRegistry) -> Vec<(u64, String, i32)> {
+        let Some(player) = self.player_pos() else {
+            return Vec::new();
+        };
+        let Some(player_id) = self.player_id else {
+            return Vec::new();
+        };
+        let driving = self.controlling_vehicle.is_some();
+        let mut out = Vec::new();
+        for e in &self.entities {
+            if e.id == player_id || self.safemode.ignored.contains(&e.id) {
+                continue;
+            }
+            let Some(p) = &e.pos else { continue };
+            let pos = [p.x, p.y, p.z];
+            if pos[2] != player[2] || !self.visible_tiles().contains(&pos) {
+                continue;
+            }
+            let dist = crate::zones::rl_dist(player, pos);
+            let name = self.entity_display_name(reg, e.id);
+            let blacklisted = if self.safemode.empty() {
+                let prox = crate::managers::SAFEMODE_PROXIMITY_DEFAULT;
+                prox == 0 || dist <= prox
+            } else {
+                self.safemode.check_monster(
+                    &name,
+                    crate::managers::Attitude::Hostile,
+                    dist,
+                    driving,
+                )
+            };
+            if blacklisted {
+                out.push((e.id, name, dist));
+            }
+        }
+        out.sort_by_key(|&(_, _, dist)| dist);
+        out
+    }
+
+    /// Safemode evaluation after each turn flush
+    /// (game.cpp mon_info): when the blacklisted-seen
+    /// count grows and the hostile-spotted distraction
+    /// is enabled, log the spotted line and enter STOP.
+    /// Ignored creatures that left view are forgotten.
+    pub(crate) fn evaluate_safemode(&mut self, reg: &DefRegistry) {
+        if !self.safemode.ignored.is_empty() {
+            let visible: Vec<u64> = self
+                .entities
+                .iter()
+                .filter(|e| {
+                    e.pos.as_ref().is_some_and(|p| {
+                        self.visible_tiles().contains(&[p.x, p.y, p.z])
+                    })
+                })
+                .map(|e| e.id)
+                .collect();
+            self.safemode.ignored.retain(|id| visible.contains(id));
+        }
+        if !self.safemode.enabled || self.safemode.stop {
+            return;
+        }
+        let seen = self.safemode_seen(reg);
+        let newseen = seen.len();
+        if newseen > self.safemode.mostseen
+            && self.distractions.enabled
+                [crate::managers::DISTRACTION_HOSTILE_SPOTTED]
+        {
+            if let Some((_, name, dist)) = seen.first() {
+                self.safemode.last_whitelist = name.clone();
+                self.log(format!("Spotted {name} {dist} tiles away."));
+            }
+            self.safemode.stop = true;
+            self.safemode.warning_logged = false;
+        }
+        self.safemode.mostseen = newseen;
+    }
+
+    /// Movement/wait refusal while STOP (game.cpp
+    /// check_safe_mode_allowed, bounded to movement +
+    /// wait + stairs): log the CDDA warning once per
+    /// stop episode, consume no turn.
+    fn safemode_blocks(&mut self, reg: &DefRegistry) -> bool {
+        if !self.safemode.enabled || !self.safemode.stop {
+            return false;
+        }
+        if !self.safemode.warning_logged {
+            self.safemode.warning_logged = true;
+            let seen = self.safemode_seen(reg);
+            let (name, dist) = seen
+                .first()
+                .map(|(_, n, d)| (n.clone(), *d))
+                .unwrap_or_else(|| (self.safemode.last_whitelist.clone(), 0));
+            let whitelist = if self.safemode.empty() {
+                ""
+            } else {
+                ", or ~ to whitelist the monster"
+            };
+            self.log(format!(
+                "Spotted {name} {dist} tiles away -- safe mode is on! \
+                 (! to turn it off, ' to ignore monster{whitelist})"
+            ));
+        }
+        true
+    }
+
+    /// DEFAULTMODE `ignore_enemy` (`'`): in STOP, ignore
+    /// the spotted creatures and resume (handle_action
+    /// .cpp). Outside STOP it does nothing (CDDA).
+    fn ignore_enemy_key(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        if self.safemode.enabled && self.safemode.stop {
+            for (id, _, _) in self.safemode_seen(reg) {
+                self.safemode.ignored.insert(id);
+            }
+            self.safemode.stop = false;
+            self.safemode.mostseen = 0;
+            self.log("Ignoring enemy!".to_string());
+        }
+        self.ui_flush(reg)
+    }
+
+    /// DEFAULTMODE `whitelist_enemy` (`~`): in STOP with
+    /// rules defined, add a character whitelist rule for
+    /// the spotted creature (attitude Any) and resume;
+    /// otherwise open the safemode manager
+    /// (handle_action.cpp).
+    fn whitelist_enemy_key(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        if self.safemode.enabled
+            && self.safemode.stop
+            && !self.safemode.empty()
+            && !self.safemode.last_whitelist.is_empty()
+        {
+            let name = self.safemode.last_whitelist.clone();
+            let mut rule = crate::managers::SafemodeRule::new(&name);
+            rule.whitelist = true;
+            rule.attitude = crate::managers::Attitude::Any;
+            rule.proximity = 0;
+            self.safemode.character.push(rule);
+            self.safemode.stop = false;
+            self.safemode.mostseen = 0;
+            self.log(format!("Creature whitelisted: {name}"));
+            return self.ui_flush(reg);
+        }
+        self.open_manager(reg, crate::ui::ManagerKind::Safemode)
+    }
+
+    /// Auto-notes evaluation after each turn flush
+    /// (overmap.cpp add_extra_note, bounded): visible
+    /// tiles are scanned for the declared detectable
+    /// categories; sighting marks the category discovered
+    /// (even with options off), and with AUTO_NOTES +
+    /// AUTO_NOTES_MAP_EXTRAS on and the category enabled
+    /// (character scope), the overmap note is written
+    /// once per category per omt cell. An existing note
+    /// on the cell is never overwritten (CDDA).
+    pub(crate) fn evaluate_autonotes(&mut self, reg: &DefRegistry) {
+        let Some(player) = self.player_pos() else {
+            return;
+        };
+        // Detect per category: first visible matching
+        // tile's omt cell (grove needs a stand of trees).
+        let mut found: Vec<(&'static crate::managers::AutoNoteCategory, [i32; 3])> =
+            Vec::new();
+        let mut tree_cells: std::collections::HashMap<[i32; 3], usize> =
+            std::collections::HashMap::new();
+        for &pos in self.visible_tiles().iter() {
+            if pos[2] != player[2] {
+                continue;
+            }
+            let omt = crate::overmap::omt_of(pos);
+            let terrain = self
+                .terrain_at(pos)
+                .and_then(|id| reg.string_of(Kind::Terrain, id))
+                .unwrap_or("");
+            let cat_id = match terrain {
+                "t_water_sh" | "t_water_dp" => Some("mx_pond"),
+                "t_shrub" => Some("mx_shrubbery"),
+                "t_clay" => Some("mx_clay_deposit"),
+                "t_sand" => Some("mx_sand_patch"),
+                "t_tree" | "t_tree_young" => {
+                    *tree_cells.entry(omt).or_insert(0) += 1;
+                    None
+                }
+                _ => None,
+            };
+            if let Some(id) = cat_id {
+                if let Some(cat) = crate::managers::AUTONOTE_CATEGORIES
+                    .iter()
+                    .find(|c| c.id == id)
+                {
+                    if !found.iter().any(|(c, o)| c.id == id && *o == omt) {
+                        found.push((cat, omt));
+                    }
+                }
+            }
+            if self.burned.contains(&pos) {
+                if let Some(cat) = crate::managers::AUTONOTE_CATEGORIES
+                    .iter()
+                    .find(|c| c.id == "mx_burned_ground")
+                {
+                    if !found.iter().any(|(c, o)| c.id == cat.id && *o == omt) {
+                        found.push((cat, omt));
+                    }
+                }
+            }
+            // Spent casings on the ground.
+            let has_casing = self.tile_stacks(pos).iter().any(|&(id, _)| {
+                reg.string_of(Kind::Item, id)
+                    .is_some_and(|sid| sid.ends_with("_casing"))
+            });
+            if has_casing {
+                if let Some(cat) = crate::managers::AUTONOTE_CATEGORIES
+                    .iter()
+                    .find(|c| c.id == "mx_casings")
+                {
+                    if !found.iter().any(|(c, o)| c.id == cat.id && *o == omt) {
+                        found.push((cat, omt));
+                    }
+                }
+            }
+        }
+        for (omt, count) in tree_cells {
+            if count >= 4 {
+                if let Some(cat) = crate::managers::AUTONOTE_CATEGORIES
+                    .iter()
+                    .find(|c| c.id == "mx_grove")
+                {
+                    found.push((cat, omt));
+                }
+            }
+        }
+        for (cat, omt) in found {
+            self.autonotes.discovered.insert(cat.id);
+            if !self.autonotes.master_enabled
+                || !self.autonotes.map_extras_enabled
+                || !self
+                    .autonotes
+                    .enabled(crate::managers::RuleScope::Character, cat.id)
+                || self.autonotes.noted.contains(&(omt, cat.id))
+                || self.overmap.notes.contains_key(&omt)
+            {
+                continue;
+            }
+            let text = self.autonotes.note_text(cat);
+            self.overmap.notes.insert(
+                omt,
+                crate::overmap::OvermapNote {
+                    text,
+                    danger_radius: None,
+                },
+            );
+            self.autonotes.noted.insert((omt, cat.id));
+        }
+    }
+
     fn execute_mission_action(
         &mut self,
         reg: &DefRegistry,
@@ -4030,11 +4916,16 @@ impl World {
                 if sel.row.item_id.is_empty() {
                     return Vec::new();
                 }
-                let on = self.toggle_auto_pickup(&sel.row.item_id);
+                let on = self.toggle_auto_pickup(&sel.row.name.clone());
                 self.log(format!(
-                    "Auto pickup for {}: {}.",
+                    "Auto pickup for {}: {}{}.",
                     sel.row.name,
-                    if on { "on" } else { "off" }
+                    if on { "on" } else { "off" },
+                    if on && !self.autopickup.enabled {
+                        " (auto pickup option is off)"
+                    } else {
+                        ""
+                    }
                 ));
                 self.ui_flush(reg)
             }

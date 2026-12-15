@@ -891,6 +891,8 @@ fn t2_torn_frame_race() {
                 construction: Default::default(),
                 zones: Vec::new(),
                 zone_types: Vec::new(),
+                // Slice 8 managers: inert here.
+                managers: Default::default(),
             };
             ui.publish(&view).expect("publish");
             if n % 3 == 0 {

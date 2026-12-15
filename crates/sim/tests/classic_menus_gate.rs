@@ -2617,3 +2617,637 @@ fn interim_modern_slice7_use_classic_grid() {
         assert_eq!(state(&world), "Gameplay", "{want} Esc closes");
     }
 }
+
+// ---- Classic-menus slice 8: managers ----
+//
+// CDDA entry research (0.I-1): open_autopickup /
+// open_safemode / open_autonotes /
+// open_distraction_manager / open_color are unbound
+// DEFAULTMODE actions (data/raw/keybindings.json) reached
+// from the Esc main-menu popup (handle_main_menu,
+// src/action.cpp) and, for autopickup/safemode/colors,
+// MainMenu Settings (src/main_menu.cpp). The sim's Esc on
+// the map is pinned to cancel/no-op and its MainMenu is
+// the entry screen, so the declared entry deviation
+// (slice 1 Options shape) is: MainMenu Settings entries
+// wired with origin-tracked return, plus action-menu
+// top-level entries beside Options and command-palette
+// entries as the in-game mouse mechanisms. No invented
+// keyboard bindings anywhere below.
+
+const KEY_LEFT: i32 = 0x1010;
+const KEY_RIGHT: i32 = 0x1011;
+const KEY_DOWN: i32 = 0x1013;
+
+/// Open a manager through the Enter action menu (mouse
+/// click on its top-level entry, beside Options).
+fn open_manager(world: &mut World, reg: &DefRegistry, label: &str) {
+    world.apply_input(reg, &code(KEY_ENTER));
+    assert_eq!(state(world), "ActionMenu", "{:?}", rows(world));
+    click_text(world, reg, label);
+}
+
+/// Manager entry paths: action menu lists all five;
+/// MainMenu Settings wires Autopickup/Safemode/Colors
+/// with origin-tracked return to the same Settings row;
+/// opening/closing is never a turn.
+#[test]
+fn manager_entry_paths_and_origin_return() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    world.apply_input(&reg, &code(KEY_ENTER));
+    for label in [
+        "Auto pickup manager",
+        "Safe mode manager",
+        "Auto notes manager",
+        "Distraction manager",
+        "Color manager",
+    ] {
+        assert!(contains(&world, label), "action menu lists {label}: {:?}", rows(&world));
+    }
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+
+    // Settings origin: t = Settings tab, Down x2 =
+    // Autopickup (CDDA uilist DOWN; j is not a MainMenu
+    // binding).
+    let (mut world, reg) = build_lab_ui_start(MenuStyle::Classic, "main-menu");
+    drive(&mut world, &reg, "t");
+    world.apply_input(&reg, &code(KEY_DOWN));
+    world.apply_input(&reg, &code(KEY_DOWN));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "AutoPickup", "{:?}", rows(&world));
+    assert!(contains(&world, "Auto pickup manager"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "MainMenu", "origin return: {:?}", rows(&world));
+    assert!(contains(&world, "Autopickup"), "{:?}", rows(&world));
+    // Cursor stayed on Autopickup: Down + Enter = Safemode.
+    world.apply_input(&reg, &code(KEY_DOWN));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Safemode", "{:?}", rows(&world));
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "MainMenu");
+    // Down + Enter = Colors.
+    world.apply_input(&reg, &code(KEY_DOWN));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Colors", "{:?}", rows(&world));
+    assert!(contains(&world, "Color manager"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "MainMenu");
+    assert_eq!(world.game_turn, turn, "managers are never a turn");
+}
+
+/// Auto-pickup manager CRUD (AUTO_PICKUP context,
+/// auto_pickup.cpp): s option toggle, a add via string
+/// entry, c copy, r remove, Tab global/character, m swap
+/// scope, d/e disable/enable, column Enter toggles
+/// Include/Exclude, -/= reorder (CDDA code swaps
+/// MOVE_RULE_DOWN with the previous row and MOVE_RULE_UP
+/// with the next — upstream naming kept verbatim), t
+/// test rule over the imported item defs, save-changes
+/// prompt commit + revert.
+#[test]
+fn autopickup_manager_crud_and_save_prompt() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    open_manager(&mut world, &reg, "Auto pickup manager");
+    assert_eq!(state(&world), "AutoPickup");
+    assert!(contains(&world, "Auto pickup enabled: False"), "{:?}", rows(&world));
+    assert!(contains(&world, "[<Global>]"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "s");
+    assert!(contains(&world, "Auto pickup enabled: True"), "{:?}", rows(&world));
+    // Add a global rule.
+    drive(&mut world, &reg, "a");
+    assert!(contains(&world, "Pickup Rule:"), "string entry: {:?}", rows(&world));
+    drive(&mut world, &reg, "hammer");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "hammer"), "{:?}", rows(&world));
+    assert!(contains(&world, "Include"), "{:?}", rows(&world));
+    // Copy then remove the copy.
+    drive(&mut world, &reg, "c");
+    assert_eq!(
+        rows(&world).iter().filter(|r| r.contains("hammer")).count(),
+        2,
+        "copy duplicates the rule: {:?}",
+        rows(&world)
+    );
+    drive(&mut world, &reg, "r");
+    assert_eq!(
+        rows(&world).iter().filter(|r| r.contains("hammer")).count(),
+        1,
+        "remove drops one: {:?}",
+        rows(&world)
+    );
+    // Character tab: add apple*, swap it to Global (m).
+    world.apply_input(&reg, &code(KEY_TAB));
+    assert!(contains(&world, "[<Character>]"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "aapple*");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "apple*"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "m");
+    assert!(contains(&world, "[<Global>]"), "swap lands on Global: {:?}", rows(&world));
+    assert!(contains(&world, "apple*"), "{:?}", rows(&world));
+    // Disable / enable the swapped rule (cursor on it).
+    drive(&mut world, &reg, "d");
+    assert!(contains(&world, "(inactive)"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "e");
+    assert!(!contains(&world, "(inactive)"), "{:?}", rows(&world));
+    // Right column + Enter toggles Include -> Exclude.
+    world.apply_input(&reg, &code(KEY_RIGHT));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "Exclude"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(!contains(&world, "Exclude"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_LEFT));
+    // Reorder: apple* is row 2; '-' (MOVE_RULE_DOWN)
+    // swaps with the previous row in CDDA's code.
+    drive(&mut world, &reg, "-");
+    let grid = rows(&world);
+    let apple_row = grid.iter().position(|r| r.contains("apple*")).unwrap();
+    let hammer_row = grid.iter().position(|r| r.contains("hammer")).unwrap();
+    assert!(apple_row < hammer_row, "moved above hammer: {grid:?}");
+    drive(&mut world, &reg, "=");
+    let grid = rows(&world);
+    let apple_row = grid.iter().position(|r| r.contains("apple*")).unwrap();
+    let hammer_row = grid.iter().position(|r| r.contains("hammer")).unwrap();
+    assert!(hammer_row < apple_row, "moved back below hammer: {grid:?}");
+    // Test rule on hammer (cursor followed the swap).
+    drive(&mut world, &reg, "k");
+    drive(&mut world, &reg, "t");
+    assert!(contains(&world, "match"), "test overlay: {:?}", rows(&world));
+    assert!(contains(&world, "hammer"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "AutoPickup", "Esc closes test overlay only");
+    // Quit with changes: save prompt; y commits.
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert!(contains(&world, "Save changes?"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "y");
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn, "manager edits are not turns");
+    // Reopen: rules persisted, no prompt on clean quit.
+    open_manager(&mut world, &reg, "Auto pickup manager");
+    assert!(contains(&world, "hammer"), "{:?}", rows(&world));
+    assert!(contains(&world, "Auto pickup enabled: True"), "{:?}", rows(&world));
+    // Edit then revert with n.
+    drive(&mut world, &reg, "r");
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert!(contains(&world, "Save changes?"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "n");
+    assert_eq!(state(&world), "Gameplay");
+    open_manager(&mut world, &reg, "Auto pickup manager");
+    assert!(contains(&world, "hammer"), "revert kept the rule: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay", "clean quit, no prompt");
+}
+
+/// Auto-pickup behaviour (pickup.cpp autopickup, bounded):
+/// option on + matching include rule picks the stack up
+/// when the player steps onto the tile; an exclude rule
+/// later in order wins; capacity refusal leaves the item
+/// with the shared refusal line; a NO_AUTO_PICKUP zone
+/// (slice 7) suppresses pickup on its tiles.
+#[test]
+fn autopickup_behavior_zone_and_capacity() {
+    // Include + step onto the hammer tile.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    open_manager(&mut world, &reg, "Auto pickup manager");
+    drive(&mut world, &reg, "sahammer");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    drive(&mut world, &reg, "y");
+    assert_eq!(state(&world), "Gameplay");
+    drive(&mut world, &reg, "h");
+    assert_eq!(carried_count(&world, &reg, "hammer"), 1, "auto-picked: {:?}", rows(&world));
+    assert!(world.tile_stacks([7, 8, 0]).is_empty(), "hammer left the tile");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("pick up the hammer")),
+        "pickup logged: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+
+    // Exclude after include wins (last matching rule).
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    open_manager(&mut world, &reg, "Auto pickup manager");
+    drive(&mut world, &reg, "sahammer");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "ahammer");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_RIGHT));
+    world.apply_input(&reg, &code(KEY_ENTER)); // Exclude
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    drive(&mut world, &reg, "y");
+    drive(&mut world, &reg, "h");
+    assert_eq!(carried_count(&world, &reg, "hammer"), 0, "exclude wins");
+    assert!(!world.tile_stacks([7, 8, 0]).is_empty(), "hammer stayed");
+
+    // Capacity refusal: three anvils carried bust both
+    // caps; the hammer stays and the refusal is logged.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    add_item(&mut world, &reg, "anvil", 3);
+    open_manager(&mut world, &reg, "Auto pickup manager");
+    drive(&mut world, &reg, "sahammer");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    drive(&mut world, &reg, "y");
+    drive(&mut world, &reg, "h");
+    assert_eq!(carried_count(&world, &reg, "hammer"), 0, "capacity refusal");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("too big to carry")),
+        "refusal logged: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+
+    // NO_AUTO_PICKUP zone over the apple tile suppresses;
+    // disabling the zone lets the next step pick up.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    open_manager(&mut world, &reg, "Auto pickup manager");
+    drive(&mut world, &reg, "saapple");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    drive(&mut world, &reg, "y");
+    // Zones: create NO_AUTO_PICKUP over (5,8) only.
+    drive(&mut world, &reg, "Ya/No Auto Pickup");
+    assert_eq!(state(&world), "Zones");
+    world.apply_input(&reg, &code(KEY_ENTER)); // commit filter
+    world.apply_input(&reg, &code(KEY_ENTER)); // pick type
+    world.apply_input(&reg, &code(KEY_ENTER)); // accept name
+    assert!(contains(&world, "Select first point."), "{:?}", rows(&world));
+    // Position cursor starts on the player (8,8): hhh to
+    // the apple tile, Enter, Enter for a 1x1 rect.
+    drive(&mut world, &reg, "hhh");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    drive(&mut world, &reg, "y");
+    assert_eq!(state(&world), "Gameplay", "{:?}", rows(&world));
+    drive(&mut world, &reg, "hhh");
+    assert_eq!(carried_count(&world, &reg, "apple"), 0, "zone suppressed pickup");
+    // Disable the zone, step off and back on: pickup.
+    drive(&mut world, &reg, "Yd");
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    drive(&mut world, &reg, "y");
+    drive(&mut world, &reg, "lh");
+    assert_eq!(carried_count(&world, &reg, "apple"), 2, "whole stack picked up");
+}
+
+/// Advinv `p` (TOGGLE_AUTO_PICKUP, advanced_inv.cpp)
+/// creates/removes the exact-name character rule — one
+/// state with the manager (closes the slice-3 deferral).
+#[test]
+fn advinv_p_toggles_character_rule() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut world, &reg, "/");
+    assert_eq!(state(&world), "AdvancedInventory");
+    drive(&mut world, &reg, "/backpack");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "p");
+    assert!(contains(&world, "(auto-pickup)"), "marker: {:?}", rows(&world));
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+    open_manager(&mut world, &reg, "Auto pickup manager");
+    world.apply_input(&reg, &code(KEY_TAB));
+    assert!(contains(&world, "backpack"), "character rule: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay", "advinv rule needs no save prompt");
+    // p again removes it.
+    drive(&mut world, &reg, "//backpack");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "p");
+    assert!(!contains(&world, "(auto-pickup)"), "marker cleared: {:?}", rows(&world));
+    drive(&mut world, &reg, "q");
+    open_manager(&mut world, &reg, "Auto pickup manager");
+    world.apply_input(&reg, &code(KEY_TAB));
+    assert!(!contains(&world, "backpack"), "rule removed: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+}
+
+/// Safemode manager (SAFEMODE context, safemode_ui.cpp):
+/// empty-state text, ~ default ruleset, column cycling
+/// (attitude/proximity/B-W/category/mode), t test rule,
+/// s option toggle, save prompt. Behaviour: default off;
+/// `!` on + hostile newly in view stops movement with
+/// the CDDA warning, `'` ignores, `~` in stop whitelists
+/// the creature type as a character rule.
+#[test]
+fn safemode_manager_and_interrupt() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    open_manager(&mut world, &reg, "Safe mode manager");
+    assert_eq!(state(&world), "Safemode");
+    assert!(contains(&world, "Safe mode enabled: False"), "default off (declared): {:?}", rows(&world));
+    assert!(contains(&world, "currently inactive"), "empty state: {:?}", rows(&world));
+    drive(&mut world, &reg, "~");
+    assert!(contains(&world, "Blacklist"), "default ruleset: {:?}", rows(&world));
+    assert!(contains(&world, "Whitelist"), "{:?}", rows(&world));
+    assert!(contains(&world, "Hostile"), "{:?}", rows(&world));
+    assert!(contains(&world, "Sound"), "{:?}", rows(&world));
+    // Test rule on the * blacklist row.
+    drive(&mut world, &reg, "t");
+    assert!(contains(&world, "monsters match: *"), "test overlay: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Safemode");
+    // Column cycle: Right to Attitude, Enter cycles.
+    world.apply_input(&reg, &code(KEY_RIGHT));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "Neutral"), "attitude cycled: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "Hostile"), "attitude cycled back: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_LEFT));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert!(contains(&world, "Save changes?"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "y");
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn, "manager edits are not turns");
+
+    // Behaviour: zombie in the room, safemode off first —
+    // movement is free (default off breaks nothing).
+    assert!(world.spawn_monster(&reg, "mon_zombie", [10, 8, 0]).is_some());
+    drive(&mut world, &reg, "l");
+    assert_eq!(world.game_turn, turn + 1, "safemode off: move went through");
+    drive(&mut world, &reg, "h");
+    // `!` turns it on; the next turn's flush spots the
+    // zombie and stops; movement then refuses, no turn.
+    drive(&mut world, &reg, "!");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("Safe mode ON")),
+        "toggle logged: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    drive(&mut world, &reg, ".");
+    let stopped_turn = world.game_turn;
+    drive(&mut world, &reg, "h");
+    assert_eq!(world.game_turn, stopped_turn, "movement interrupted, no turn");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("safe mode is on")),
+        "CDDA warning: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    // `'` ignores the spotted enemy: movement resumes.
+    drive(&mut world, &reg, "'");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("Ignoring enemy")),
+        "ignore logged: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    drive(&mut world, &reg, "h");
+    assert_eq!(world.game_turn, stopped_turn + 1, "movement resumed after ignore");
+    // A second zombie re-triggers the stop; `~`
+    // whitelists the type (character rule) and resumes.
+    assert!(world.spawn_monster(&reg, "mon_zombie", [10, 7, 0]).is_some());
+    drive(&mut world, &reg, ".");
+    let stopped_turn = world.game_turn;
+    drive(&mut world, &reg, "h");
+    assert_eq!(world.game_turn, stopped_turn, "stopped again");
+    drive(&mut world, &reg, "~");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("Creature whitelisted")),
+        "whitelist logged: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    drive(&mut world, &reg, "h");
+    assert_eq!(world.game_turn, stopped_turn + 1, "movement resumed after whitelist");
+    open_manager(&mut world, &reg, "Safe mode manager");
+    world.apply_input(&reg, &code(KEY_TAB));
+    assert!(contains(&world, "zombie"), "character whitelist rule: {:?}", rows(&world));
+    assert!(contains(&world, "Whitelist"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+    // `!` off again.
+    drive(&mut world, &reg, "!");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("Safe mode OFF")),
+        "off logged: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+}
+
+/// Auto-notes manager (AUTO_NOTES context, auto_note.cpp)
+/// over the bounded detectable map-extra categories
+/// (real mx_* ids/names/symbols/colors from
+/// data/json/overmap/map_extras.json; detection from
+/// visible tiles — the sim has no worldgen extras).
+/// Discovery populates the list; s toggles the map-extras
+/// option and closing prompts for the AUTO_NOTES master;
+/// e/d enable/disable; = custom symbol; an enabled,
+/// discovered, visible pond writes the overmap note in
+/// CDDA's symbol:color; text shape (slice 4 state).
+#[test]
+fn autonotes_manager_and_trigger() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    open_manager(&mut world, &reg, "Auto notes manager");
+    assert_eq!(state(&world), "AutoNotes");
+    assert!(contains(&world, "Auto notes enabled: False"), "{:?}", rows(&world));
+    assert!(
+        contains(&world, "Discover more special encounters"),
+        "empty list: {:?}",
+        rows(&world)
+    );
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay", "clean quit, no prompt");
+
+    // Walk east out the door toward the pond (options
+    // still off: discovery is recorded, no note yet).
+    drive(&mut world, &reg, "lllolllll"); // east, open door, out to the stick tile
+    assert!(world.overmap.notes.is_empty(), "no note while options off");
+    open_manager(&mut world, &reg, "Auto notes manager");
+    assert!(contains(&world, "Pond"), "discovered category listed: {:?}", rows(&world));
+    // Disable Pond, custom symbol P (keep its color),
+    // enable the map-extras option.
+    drive(&mut world, &reg, "d");
+    assert!(contains(&world, "no"), "disabled: {:?}", rows(&world));
+    drive(&mut world, &reg, "=P");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "color"), "color picker: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "s");
+    assert!(contains(&world, "Auto notes enabled: True"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert!(contains(&world, "Save changes?"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "y");
+    assert!(contains(&world, "Enable auto notes?"), "master prompt: {:?}", rows(&world));
+    drive(&mut world, &reg, "y");
+    assert_eq!(state(&world), "Gameplay");
+    // Disabled category: waiting writes no note.
+    drive(&mut world, &reg, ".");
+    assert!(world.overmap.notes.is_empty(), "disabled category writes no note");
+    // Enable it: the next flush writes the note.
+    open_manager(&mut world, &reg, "Auto notes manager");
+    drive(&mut world, &reg, "e");
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    drive(&mut world, &reg, "y");
+    assert_eq!(state(&world), "Gameplay");
+    drive(&mut world, &reg, ".");
+    assert!(
+        world.overmap.notes.values().any(|n| n.text.starts_with("P:blue;") && n.text.contains("Pond")),
+        "note written in CDDA shape: {:?}",
+        world.overmap.notes
+    );
+    assert!(world.game_turn > turn, "only the walking/waiting spent turns");
+}
+
+/// Distraction manager (distraction_manager.cpp): the 15
+/// CDDA rows + Toggle all, Enter/Left/Right toggle, no
+/// save prompt. Behaviour: hostile_spotted gates the
+/// safemode stop (game.cpp mon_info); the rest are real
+/// toggle state with no sim activity source — declared
+/// state-only, never faked.
+#[test]
+fn distraction_manager_toggles_and_safemode_gate() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    open_manager(&mut world, &reg, "Distraction manager");
+    assert_eq!(state(&world), "Distraction");
+    for label in ["Noise", "Pain", "Attack", "Hostile spotted", "Toggle all"] {
+        assert!(contains(&world, label), "row {label}: {:?}", rows(&world));
+    }
+    assert!(contains(&world, "Enabled"), "{:?}", rows(&world));
+    // Toggle Noise off with Enter.
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "Disabled"), "{:?}", rows(&world));
+    // Toggle all (last row) off, then back on.
+    drive(&mut world, &reg, "jjjjjjjjjjjjjjj");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(!contains(&world, "Enabled"), "all disabled: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(!contains(&world, "Disabled"), "all enabled: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay", "no save prompt");
+    assert_eq!(world.game_turn, turn, "toggles are not turns");
+
+    // Hostile-spotted distraction off: safemode does not
+    // stop even with a zombie in view.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    open_manager(&mut world, &reg, "Distraction manager");
+    drive(&mut world, &reg, "jjjj");
+    assert!(contains(&world, "Hostile spotted"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert!(world.spawn_monster(&reg, "mon_zombie", [10, 8, 0]).is_some());
+    drive(&mut world, &reg, "!");
+    drive(&mut world, &reg, ".");
+    let t = world.game_turn;
+    drive(&mut world, &reg, "h");
+    assert_eq!(world.game_turn, t + 1, "no stop without the distraction");
+}
+
+/// Colors manager (COLORS context, color.cpp): bounded
+/// c_*/i_* rows with real base-palette fg/bg
+/// (data/raw/colors.json), Enter picker sets a custom
+/// override that actually remaps the Classic grid's
+/// mapped UI colors, r removes it, t loads a template
+/// (data/raw/color_templates), c loads a base theme
+/// (data/raw/color_themes) and default restores.
+#[test]
+fn colors_manager_apply_template_and_base() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    let grid_has_fg = |world: &World, fg: [u8; 4]| {
+        world.ui_grid().cells.iter().any(|c| c.fg == fg)
+    };
+    open_manager(&mut world, &reg, "Color manager");
+    assert!(grid_has_fg(&world, [235, 235, 235, 255]), "sim white title before");
+    assert_eq!(state(&world), "Colors");
+    assert!(contains(&world, "Colorname"), "{:?}", rows(&world));
+    assert!(contains(&world, "c_black"), "{:?}", rows(&world));
+    // c_white is row 14 of the alphabetical c_* block.
+    drive(&mut world, &reg, "jjjjjjjjjjjjjj");
+    assert!(contains(&world, "c_white"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "Custom Normal color:"), "picker: {:?}", rows(&world));
+    // Picker cursor starts on the current color; walk to
+    // c_red (alphabetical index 13) from c_white (14).
+    drive(&mut world, &reg, "k");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "c_red"), "custom shown: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert!(contains(&world, "Save changes?"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "y");
+    assert_eq!(state(&world), "Gameplay");
+    // Reopen: the title (COL_WHITE) now renders c_red.
+    open_manager(&mut world, &reg, "Color manager");
+    assert!(contains(&world, "c_white -> c_red"), "custom row: {:?}", rows(&world));
+    assert!(grid_has_fg(&world, [255, 0, 0, 255]), "c_white custom c_red applied to grid");
+    assert!(
+        !grid_has_fg(&world, [235, 235, 235, 255]),
+        "sim white remapped away: {:?}",
+        world
+            .ui_grid()
+            .cells
+            .iter()
+            .filter(|c| c.fg == [235, 235, 235, 255])
+            .map(|c| c.ch)
+            .collect::<String>()
+    );
+    // Remove the custom: sim palette returns.
+    drive(&mut world, &reg, "jjjjjjjjjjjjjj");
+    drive(&mut world, &reg, "r");
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    drive(&mut world, &reg, "y");
+    open_manager(&mut world, &reg, "Color manager");
+    assert!(grid_has_fg(&world, [235, 235, 235, 255]), "custom removed, white back");
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    // Template: no_bright_background sets c_light_gray
+    // custom c_white — light-gray grid text goes white.
+    open_manager(&mut world, &reg, "Color manager");
+    drive(&mut world, &reg, "t");
+    assert!(contains(&world, "no_bright_background"), "template list: {:?}", rows(&world));
+    click_text(&mut world, &reg, "no_bright_background");
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    drive(&mut world, &reg, "y");
+    assert!(grid_has_fg(&world, [255, 255, 255, 255]), "template applied");
+    // Base theme green: c_white resolves to the theme's
+    // WHITE [80,255,80]; default restores the sim palette.
+    open_manager(&mut world, &reg, "Color manager");
+    drive(&mut world, &reg, "c");
+    assert!(contains(&world, "green"), "theme list: {:?}", rows(&world));
+    click_text(&mut world, &reg, "base_colors-green");
+    assert_eq!(state(&world), "Colors", "after theme click: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert!(contains(&world, "Save changes?"), "theme changed: {:?}", rows(&world));
+    drive(&mut world, &reg, "y");
+    assert!(grid_has_fg(&world, [80, 255, 80, 255]), "green theme applied: {} {:?}", state(&world), rows(&world));
+    open_manager(&mut world, &reg, "Color manager");
+    drive(&mut world, &reg, "c");
+    click_text(&mut world, &reg, "base_colors-default");
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    drive(&mut world, &reg, "y");
+    open_manager(&mut world, &reg, "Color manager");
+    assert!(grid_has_fg(&world, [235, 235, 235, 255]), "default base restores sim palette");
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(world.game_turn, turn, "colors are never a turn");
+}
+
+/// Interim Modern (slice 8): every manager renders the
+/// Classic grid under global Modern with no
+/// MenuView/HudView publish, opened through the command
+/// palette (mouse mechanism), Esc returns to Gameplay.
+#[test]
+fn interim_modern_slice8_managers_use_classic_grid() {
+    for (query, want, token) in [
+        ("auto pickup", "AutoPickup", "Auto pickup manager"),
+        ("safe mode", "Safemode", "Safe mode manager"),
+        ("auto notes", "AutoNotes", "Auto notes manager"),
+        ("distraction", "Distraction", "Distraction manager"),
+        ("color manager", "Colors", "Color manager"),
+    ] {
+        let (mut world, reg) = build_lab(MenuStyle::Modern);
+        world.apply_input(&reg, &code(KEY_F4));
+        drive(&mut world, &reg, query);
+        let msgs = world.apply_input(&reg, &code(KEY_ENTER));
+        assert_eq!(state(&world), want, "{query}: {:?}", rows(&world));
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+            "no MenuView for interim {want}"
+        );
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "no HudView seating for interim {want}"
+        );
+        assert!(contains(&world, token), "{want}: {:?}", rows(&world));
+        world.apply_input(&reg, &code(KEY_ESCAPE));
+        assert_eq!(state(&world), "Gameplay", "{want} Esc closes");
+    }
+}

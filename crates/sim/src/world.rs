@@ -625,14 +625,22 @@ pub struct World {
     /// volume + weight capacity and the largest pocket's
     /// `max_item_length`.
     container_contents: HashMap<u32, Vec<(u32, u16)>>,
-    /// Auto-pickup rules (slice 3): item string ids the
-    /// advinv `p` toggle (CDDA TOGGLE_AUTO_PICKUP,
-    /// advanced_inv.cpp `get_auto_pickup().add_rule`)
-    /// marked. Real bounded toggle state; the pickup
-    /// behaviour itself belongs to the managers slice
-    /// (auto-pickup manager) and is a named gap — nothing
-    /// auto-picks yet, the marker/log say the rule exists.
-    auto_pickup: std::collections::HashSet<String>,
+    /// Manager states (Classic-menus slice 8,
+    /// managers.rs): auto-pickup rules (replacing the
+    /// slice-3 toggle set — advinv `p` now creates /
+    /// removes the exact-name character rule, one state
+    /// with the manager), safemode rules + stop state,
+    /// auto-notes categories, distraction toggles.
+    /// Colors state is Ui-owned global config.
+    pub autopickup: crate::managers::AutoPickupState,
+    pub safemode: crate::managers::SafemodeState,
+    pub autonotes: crate::managers::AutoNotesState,
+    pub distractions: crate::managers::DistractionState,
+    /// Manager snapshot taken when a manager opens
+    /// (CDDA's temp rules): "no" to Save changes reverts
+    /// to it. Option toggles are outside the snapshot
+    /// (CDDA saves them immediately).
+    pub manager_snapshot: Option<ManagerSnapshot>,
     /// The most recent PickResult the engine sent (S4): a pick
     /// is a query answer, recorded for the gates — it never
     /// mutates the world.
@@ -797,6 +805,28 @@ impl Default for PlayerStats {
 /// Player vitals (slice 4): the header/sidebar facts
 /// CDDA shows. Defaults are a fresh, unhurt survivor;
 /// no metabolism/ticking simulation yet (follow-up).
+/// Manager save-changes snapshot (slice 8): the
+/// revertible part of the open manager's state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManagerSnapshot {
+    AutoPickup {
+        global: Vec<crate::managers::AutoPickupRule>,
+        character: Vec<crate::managers::AutoPickupRule>,
+    },
+    Safemode {
+        global: Vec<crate::managers::SafemodeRule>,
+        character: Vec<crate::managers::SafemodeRule>,
+    },
+    AutoNotes {
+        character_enabled: std::collections::HashSet<&'static str>,
+        global_disabled: std::collections::HashSet<&'static str>,
+        character_custom:
+            std::collections::HashMap<&'static str, (String, String)>,
+        global_custom:
+            std::collections::HashMap<&'static str, (String, String)>,
+    },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlayerVitals {
     pub focus: i64,
@@ -1614,7 +1644,11 @@ impl World {
             item_invlets: HashMap::new(),
             item_damage: HashMap::new(),
             container_contents: HashMap::new(),
-            auto_pickup: std::collections::HashSet::new(),
+            autopickup: crate::managers::AutoPickupState::default(),
+            safemode: crate::managers::SafemodeState::default(),
+            autonotes: crate::managers::AutoNotesState::default(),
+            distractions: crate::managers::DistractionState::default(),
+            manager_snapshot: None,
             last_pick: None,
             messages: Vec::new(),
             hp: entity_hp,
@@ -3053,7 +3087,7 @@ impl World {
             row.damage = self.item_damage(id);
             row.contents_units =
                 self.container_contents(id).iter().map(|&(_, c)| c).sum();
-            row.auto_pickup = self.auto_pickup_enabled(&row.item_id);
+            row.auto_pickup = self.auto_pickup_enabled(&row.name.clone());
             crate::ui::AdvRow { row, item: id, tile }
         };
         let (title, rows, used_ml, capacity_ml) = match source {
@@ -3171,7 +3205,7 @@ impl World {
                         .iter()
                         .map(|&(_, c)| c)
                         .sum();
-                    row.auto_pickup = self.auto_pickup_enabled(&row.item_id);
+                    row.auto_pickup = self.auto_pickup_enabled(&row.name.clone());
                     row
                 })
                 .collect(),
@@ -3244,7 +3278,7 @@ impl World {
                     .iter()
                     .map(|&(_, n)| n)
                     .sum();
-                row.auto_pickup = self.auto_pickup_enabled(&row.item_id);
+                row.auto_pickup = self.auto_pickup_enabled(&row.name.clone());
                 if row.damage > 0 {
                     if let Some(def) = reg.def_by_id(Kind::Item, id) {
                         row.props = reg.item_property_lines(def, row.damage);
@@ -3440,7 +3474,13 @@ impl World {
                     .collect(),
                 effects: self.player_effects.clone(),
                 proficiencies: self.player_proficiencies.clone(),
-                vitals: self.player_vitals,
+                vitals: {
+                    // Slice 8: the sidebar Safe line reads
+                    // the real safemode option state.
+                    let mut v = self.player_vitals;
+                    v.safe_mode = self.safemode.enabled;
+                    v
+                },
                 power: self.player_power,
                 moon_phase: self.moon_phase().to_string(),
             }
@@ -3690,6 +3730,18 @@ impl World {
         } else {
             (Vec::new(), Vec::new())
         };
+        // Slice 8 manager data: clones while a manager is
+        // up (small state; colors is Ui-owned).
+        let managers = if self.ui.state().is_manager() {
+            crate::ui::UiManagerView {
+                autopickup: self.autopickup.clone(),
+                safemode: self.safemode.clone(),
+                autonotes: self.autonotes.clone(),
+                distractions: self.distractions.clone(),
+            }
+        } else {
+            crate::ui::UiManagerView::default()
+        };
         UiView {
             scene_name: self.name.clone(),
             player_pos,
@@ -3794,6 +3846,7 @@ impl World {
             construction,
             zones,
             zone_types,
+            managers,
         }
     }
 
@@ -5084,7 +5137,12 @@ impl World {
             | UiState::BodyStatus
             | UiState::SortArmor
             | UiState::Construction
-            | UiState::Zones => false,
+            | UiState::Zones
+            | UiState::AutoPickup
+            | UiState::Safemode
+            | UiState::AutoNotes
+            | UiState::Distraction
+            | UiState::Colors => false,
             UiState::Inventory => {
                 self.ui.effective_menu_style(MenuId::Inventory)
                     == MenuStyle::Modern
@@ -5175,7 +5233,12 @@ impl World {
                 | UiState::BodyStatus
                 | UiState::SortArmor
                 | UiState::Construction
-                | UiState::Zones => {
+                | UiState::Zones
+                | UiState::AutoPickup
+                | UiState::Safemode
+                | UiState::AutoNotes
+                | UiState::Distraction
+                | UiState::Colors => {
                     unreachable!("menu_modern gates these states out")
                 }
             };
@@ -6141,20 +6204,23 @@ impl World {
             <= self.volume_capacity_ml(reg) + extra_capacity_ml
     }
 
-    /// Auto-pickup toggle state for item string id `sid`
-    /// (slice 3; behaviour is the managers slice's gap).
-    pub fn auto_pickup_enabled(&self, sid: &str) -> bool {
-        self.auto_pickup.contains(sid)
+    /// Advinv auto-pickup marker (slice 8): the item has
+    /// an exact-name character rule (CDDA has_rule,
+    /// advanced_inv.cpp).
+    pub fn auto_pickup_enabled(&self, item_name: &str) -> bool {
+        self.autopickup.has_exact_character_rule(item_name)
     }
 
-    /// Toggle the auto-pickup rule for `sid`; returns the
-    /// new state.
-    pub fn toggle_auto_pickup(&mut self, sid: &str) -> bool {
-        if !self.auto_pickup.remove(sid) {
-            self.auto_pickup.insert(sid.to_string());
-            true
-        } else {
+    /// Advinv `p` toggle (TOGGLE_AUTO_PICKUP): create /
+    /// remove the exact-name character rule; returns the
+    /// new state. One state with the manager.
+    pub fn toggle_auto_pickup(&mut self, item_name: &str) -> bool {
+        if self.autopickup.has_exact_character_rule(item_name) {
+            self.autopickup.remove_exact_character_rule(item_name);
             false
+        } else {
+            self.autopickup.add_exact_character_rule(item_name);
+            true
         }
     }
 
@@ -6391,6 +6457,11 @@ impl World {
             self.tick_vehicles(reg);
             self.recompute_visibility(reg);
             self.tick_creatures(reg);
+            // Slice 8: auto-notes discovery/notes over the
+            // fresh visibility, then the safemode
+            // hostile-spotted evaluation (rules.rs).
+            self.evaluate_autonotes(reg);
+            self.evaluate_safemode(reg);
         }
         // Map shift?
         if let (Some(cur), Some(last)) = (

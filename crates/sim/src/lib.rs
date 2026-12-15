@@ -37,6 +37,7 @@ pub mod citygen;
 pub mod construction;
 pub mod diary;
 pub mod factions;
+pub mod managers;
 pub mod missions;
 pub mod defs;
 pub mod environment;

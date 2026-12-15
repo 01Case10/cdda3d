@@ -2126,6 +2126,30 @@ pub enum UiState {
     /// (game.cpp zones_manager) over real zone state
     /// (zones.rs). Interim Classic.
     Zones,
+    /// Auto-pickup manager (Classic-menus slice 8):
+    /// CDDA `open_autopickup` (unbound DEFAULTMODE) /
+    /// AUTO_PICKUP context (auto_pickup.cpp) over real
+    /// rule state (managers.rs). Interim Classic.
+    AutoPickup,
+    /// Safemode manager (slice 8): CDDA `open_safemode`
+    /// / SAFEMODE context (safemode_ui.cpp). Interim
+    /// Classic.
+    Safemode,
+    /// Auto-notes manager (slice 8): CDDA
+    /// `open_autonotes` / AUTO_NOTES context
+    /// (auto_note.cpp) over bounded detectable map-extra
+    /// categories. Interim Classic.
+    AutoNotes,
+    /// Distraction manager (slice 8): CDDA
+    /// `open_distraction_manager` / DISTRACTION_MANAGER
+    /// context (distraction_manager.cpp). Interim
+    /// Classic.
+    Distraction,
+    /// Colors manager (slice 8): CDDA `open_color` /
+    /// COLORS context (color.cpp show_gui) over bounded
+    /// color state applied to the Classic grid. Interim
+    /// Classic.
+    Colors,
     /// Command palette (slice 5, mockup 04): F4 in Modern
     /// style, over Gameplay or any UiInput state (F4 has
     /// no CDDA action bound in any context — Joey
@@ -2222,6 +2246,15 @@ impl UiState {
             }
             "construction" => Some(UiState::Construction),
             "zones" => Some(UiState::Zones),
+            "autopickup" | "auto-pickup" | "auto_pickup" => {
+                Some(UiState::AutoPickup)
+            }
+            "safemode" | "safe-mode" | "safe_mode" => Some(UiState::Safemode),
+            "autonotes" | "auto-notes" | "auto_notes" => {
+                Some(UiState::AutoNotes)
+            }
+            "distraction" | "distractions" => Some(UiState::Distraction),
+            "colors" | "color" => Some(UiState::Colors),
             "list-items" | "list_items" | "listitems" => Some(UiState::ListItems),
             "action-menu" | "action_menu" | "actions" => Some(UiState::ActionMenu),
             "pickup" => Some(UiState::Pickup),
@@ -2270,6 +2303,11 @@ impl UiState {
             UiState::SortArmor => "sort_armor",
             UiState::Construction => "construction",
             UiState::Zones => "zones",
+            UiState::AutoPickup => "autopickup",
+            UiState::Safemode => "safemode",
+            UiState::AutoNotes => "autonotes",
+            UiState::Distraction => "distraction",
+            UiState::Colors => "colors",
             UiState::ListItems => "list_items",
             UiState::ActionMenu => "action_menu",
             UiState::Palette => "palette",
@@ -2320,6 +2358,23 @@ impl UiState {
                 | UiState::SortArmor
                 | UiState::Construction
                 | UiState::Zones
+                | UiState::AutoPickup
+                | UiState::Safemode
+                | UiState::AutoNotes
+                | UiState::Distraction
+                | UiState::Colors
+        )
+    }
+
+    /// Slice 8 manager states.
+    pub fn is_manager(&self) -> bool {
+        matches!(
+            self,
+            UiState::AutoPickup
+                | UiState::Safemode
+                | UiState::AutoNotes
+                | UiState::Distraction
+                | UiState::Colors
         )
     }
 
@@ -2688,6 +2743,75 @@ pub enum PaletteAction {
     /// the palette / action-menu entry opens Options
     /// directly with a Gameplay return origin.
     Options,
+    /// Managers (slice 8): the five `open_*` DEFAULTMODE
+    /// actions are unbound in CDDA (reached via the Esc
+    /// main-menu popup / MainMenu Settings), so like
+    /// Options there is no key to replay; the palette /
+    /// action-menu entry opens the manager directly with
+    /// a Gameplay return origin (declared entry
+    /// deviation, slice 1 shape).
+    Manager(ManagerKind),
+}
+
+/// The five slice-8 managers (CDDA handle_main_menu
+/// order: Autopickup, Autonotes, Safemode, Distraction
+/// manager, Color — action.cpp).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManagerKind {
+    AutoPickup,
+    AutoNotes,
+    Safemode,
+    Distraction,
+    Colors,
+}
+
+impl ManagerKind {
+    pub const ALL: [ManagerKind; 5] = [
+        ManagerKind::AutoPickup,
+        ManagerKind::AutoNotes,
+        ManagerKind::Safemode,
+        ManagerKind::Distraction,
+        ManagerKind::Colors,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            ManagerKind::AutoPickup => "Auto pickup manager",
+            ManagerKind::AutoNotes => "Auto notes manager",
+            ManagerKind::Safemode => "Safe mode manager",
+            ManagerKind::Distraction => "Distraction manager",
+            ManagerKind::Colors => "Color manager",
+        }
+    }
+    pub fn detail(self) -> &'static str {
+        match self {
+            ManagerKind::AutoPickup => "auto-pickup rules",
+            ManagerKind::AutoNotes => "auto-notes for discovered features",
+            ManagerKind::Safemode => "safe mode rules",
+            ManagerKind::Distraction => "activity distraction toggles",
+            ManagerKind::Colors => "custom UI colors",
+        }
+    }
+    pub fn keywords(self) -> &'static str {
+        match self {
+            ManagerKind::AutoPickup => "autopickup auto pickup rules loot",
+            ManagerKind::AutoNotes => "autonotes auto notes map extras",
+            ManagerKind::Safemode => "safemode safe mode hostile interrupt",
+            ManagerKind::Distraction => "distraction distractions interrupt activity",
+            ManagerKind::Colors => "color colors theme palette custom",
+        }
+    }
+    pub fn state(self) -> UiState {
+        match self {
+            ManagerKind::AutoPickup => UiState::AutoPickup,
+            ManagerKind::AutoNotes => UiState::AutoNotes,
+            ManagerKind::Safemode => UiState::Safemode,
+            ManagerKind::Distraction => UiState::Distraction,
+            ManagerKind::Colors => UiState::Colors,
+        }
+    }
+    pub fn from_state(state: UiState) -> Option<ManagerKind> {
+        ManagerKind::ALL.iter().copied().find(|k| k.state() == state)
+    }
 }
 
 /// One command-palette entry (slice 5, mockup 04): label,
@@ -2826,7 +2950,9 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("DEFAULTMODE", "t", "Throw item", true),
     ("DEFAULTMODE", "f", "Fire wielded item", true),
     ("DEFAULTMODE", "F", "Toggle attack mode of wielded item", false),
-    ("DEFAULTMODE", "!", "Toggle safe mode", false),
+    ("DEFAULTMODE", "!", "Toggle safe mode", true),
+    ("DEFAULTMODE", "'", "Ignore enemy", true),
+    ("DEFAULTMODE", "~", "Whitelist enemy", true),
     ("DEFAULTMODE", "\"", "Movement mode menu", false),
     ("DEFAULTMODE", "]", "Supernatural abilities", false),
     // Craft / build / time.
@@ -2843,11 +2969,11 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("DEFAULTMODE", "0 / KEYPAD_0", "View help", true),
     ("DEFAULTMODE", "?", "Display keybindings menu", true),
     ("DEFAULTMODE", "(unbound)", "Options", true),
-    ("DEFAULTMODE", "(unbound)", "Auto pickup manager", false),
-    ("DEFAULTMODE", "(unbound)", "Auto notes manager", false),
-    ("DEFAULTMODE", "(unbound)", "Safe mode manager", false),
-    ("DEFAULTMODE", "(unbound)", "Distractions manager", false),
-    ("DEFAULTMODE", "(unbound)", "Color manager", false),
+    ("DEFAULTMODE", "(unbound)", "Auto pickup manager", true),
+    ("DEFAULTMODE", "(unbound)", "Auto notes manager", true),
+    ("DEFAULTMODE", "(unbound)", "Safe mode manager", true),
+    ("DEFAULTMODE", "(unbound)", "Distractions manager", true),
+    ("DEFAULTMODE", "(unbound)", "Color manager", true),
     ("DEFAULTMODE", "S", "Save and quit", false),
     // Implemented menu contexts.
     ("HELP_KEYBINDINGS", "/ or f", "Filter keybindings", true),
@@ -2983,6 +3109,45 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     // debug_mode (game.cpp zones_manager); listed
     // honestly as not implemented in normal play.
     ("ZONES_MANAGER", "F", "Change shown faction (debug only)", false),
+    // Slice 8 manager contexts (keybindings.json
+    // AUTO_PICKUP / SAFEMODE / AUTO_NOTES /
+    // DISTRACTION_MANAGER / COLORS).
+    ("AUTO_PICKUP", "a", "Add rule", true),
+    ("AUTO_PICKUP", "r", "Remove rule", true),
+    ("AUTO_PICKUP", "c", "Copy rule", true),
+    ("AUTO_PICKUP", "m", "Swap rule global/character", true),
+    ("AUTO_PICKUP", "e", "Enable rule", true),
+    ("AUTO_PICKUP", "d", "Disable rule", true),
+    ("AUTO_PICKUP", "= / +", "Move rule up", true),
+    ("AUTO_PICKUP", "-", "Move rule down", true),
+    ("AUTO_PICKUP", "t", "Test rule", true),
+    ("AUTO_PICKUP", "s", "Switch auto pickup option", true),
+    ("AUTO_PICKUP", "Tab", "Switch global/character tab", true),
+    ("AUTO_PICKUP", "Enter", "Edit rule / toggle include-exclude", true),
+    ("SAFEMODE", "~ / `", "Add default ruleset", true),
+    ("SAFEMODE", "a", "Add rule", true),
+    ("SAFEMODE", "r", "Remove rule", true),
+    ("SAFEMODE", "c", "Copy rule", true),
+    ("SAFEMODE", "m", "Swap rule global/character", true),
+    ("SAFEMODE", "e", "Enable rule", true),
+    ("SAFEMODE", "d", "Disable rule", true),
+    ("SAFEMODE", "= / +", "Move rule up", true),
+    ("SAFEMODE", "-", "Move rule down", true),
+    ("SAFEMODE", "t", "Test rule", true),
+    ("SAFEMODE", "s", "Switch safe mode option", true),
+    ("SAFEMODE", "Tab", "Switch global/character tab", true),
+    ("SAFEMODE", "Enter", "Edit rule column", true),
+    ("AUTO_NOTES", "e", "Enable map extra note", true),
+    ("AUTO_NOTES", "d", "Disable map extra note", true),
+    ("AUTO_NOTES", "s", "Switch auto note option", true),
+    ("AUTO_NOTES", "=", "Change map extra character", true),
+    ("AUTO_NOTES", "Tab", "Switch character/global tab", true),
+    ("AUTO_NOTES", "Enter", "Toggle map extra note", true),
+    ("DISTRACTION_MANAGER", "Enter / Left / Right", "Toggle distraction", true),
+    ("COLORS", "r", "Remove custom color", true),
+    ("COLORS", "t", "Load template", true),
+    ("COLORS", "c", "Load base colors", true),
+    ("COLORS", "Enter", "Edit custom color", true),
 ];
 
 /// A text filter with CDDA's FILTER edit shape (shared
@@ -3900,6 +4065,21 @@ pub struct UiView {
     /// name-sorted (clzones.cpp query_type), personal
     /// flag carried for the personal picker.
     pub zone_types: Vec<UiZoneTypeRow>,
+    /// Manager data (slice 8; only built while a manager
+    /// state is up): clones of the world-owned manager
+    /// states (managers.rs). Colors state is Ui-owned
+    /// (global config, like menu style) and not here.
+    pub managers: UiManagerView,
+}
+
+/// Slice-8 manager view data: the world-owned states,
+/// cloned per publish while a manager is up (small).
+#[derive(Debug, Clone, Default)]
+pub struct UiManagerView {
+    pub autopickup: crate::managers::AutoPickupState,
+    pub safemode: crate::managers::SafemodeState,
+    pub autonotes: crate::managers::AutoNotesState,
+    pub distractions: crate::managers::DistractionState,
 }
 
 /// One Zones-manager row (slice 7): a real zone joined
@@ -4627,6 +4807,92 @@ pub enum ZoneMode {
     SaveConfirm,
 }
 
+/// Manager execution request (slice 8): every world
+/// mutation of the five managers, dispatched centrally
+/// in rules.rs `execute_manager_action` (Joey's
+/// centralized-dispatcher rule; keys and clicks land
+/// here, no duplicated handler logic).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManagerAction {
+    /// QUIT with no modal up: the world decides between
+    /// the save-changes prompt and closing (snapshot
+    /// compare, CDDA stuff_changed).
+    QuitRequest,
+    QuitSave,
+    QuitRevert,
+    /// Auto-notes close prompt (auto_note.cpp: AUTO_NOTES
+    /// master off but map-extras on).
+    MasterPrompt { enable: bool },
+    /// SWITCH_*_OPTION (`s`): immediate, outside the
+    /// save-changes revert (CDDA saves the option at once).
+    ToggleOption,
+    AddRule { pattern: String },
+    EditRule { scope: crate::managers::RuleScope, idx: usize, pattern: String },
+    RemoveRule { scope: crate::managers::RuleScope, idx: usize },
+    CopyRule { scope: crate::managers::RuleScope, idx: usize },
+    SwapRule { scope: crate::managers::RuleScope, idx: usize },
+    SetRuleActive { scope: crate::managers::RuleScope, idx: usize, active: bool },
+    /// MOVE_RULE_UP/DOWN: delta is the CDDA code's swap
+    /// direction (+1 for MOVE_RULE_UP `=`, -1 for
+    /// MOVE_RULE_DOWN `-` — upstream naming kept).
+    MoveRule { scope: crate::managers::RuleScope, idx: usize, delta: i32 },
+    ToggleExclude { scope: crate::managers::RuleScope, idx: usize },
+    TestRule { scope: crate::managers::RuleScope, idx: usize },
+    AddDefaultRuleset { scope: crate::managers::RuleScope },
+    CycleAttitude { scope: crate::managers::RuleScope, idx: usize },
+    SetProximity { scope: crate::managers::RuleScope, idx: usize, value: i32 },
+    ToggleWhitelist { scope: crate::managers::RuleScope, idx: usize },
+    ToggleCategory { scope: crate::managers::RuleScope, idx: usize },
+    CycleMovement { scope: crate::managers::RuleScope, idx: usize },
+    AutoNoteSetEnabled { scope: crate::managers::RuleScope, cat: &'static str, on: bool },
+    AutoNoteSetCustom {
+        scope: crate::managers::RuleScope,
+        cat: &'static str,
+        custom: Option<(String, String)>,
+    },
+    /// Distraction row toggle; idx 15 is Toggle all.
+    DistractionToggle { idx: usize },
+    ColorSetCustom { row: String, invert: bool, target: String },
+    ColorRemoveCustom { row: String, invert: bool },
+    ColorLoadTemplate { file: &'static str },
+    ColorLoadBase { file: &'static str },
+}
+
+/// What a manager string entry is editing (slice 8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MgrEditPurpose {
+    AutoPickupAdd,
+    AutoPickupEdit { idx: usize },
+    SafemodeAdd,
+    SafemodeEdit { idx: usize },
+    SafemodeProximity { idx: usize },
+    AutoNoteSymbol { cat: &'static str },
+}
+
+/// What a manager list picker is choosing (slice 8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MgrPickPurpose {
+    ColorCustom { row: String, invert: bool },
+    Template,
+    BaseTheme,
+    AutoNoteColor { cat: &'static str, symbol: String },
+}
+
+/// Manager modal sub-mode (slice 8): CDDA's popups over
+/// the managers — string entry, test-rule list, color /
+/// template / theme pickers, save-changes query, and the
+/// auto-notes master-option query.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum MgrMode {
+    #[default]
+    Normal,
+    Edit { title: String, buf: String, purpose: MgrEditPurpose },
+    Test { title: String, lines: Vec<String>, scroll: usize },
+    Pick { title: String, items: Vec<String>, cursor: usize, purpose: MgrPickPurpose },
+    SaveConfirm,
+    MasterConfirm,
+}
+
 /// Verb-selector return context (slice 6): EQUIP_ARMOR
 /// / EQUIP_ARMOR_HERE open the shared Wear selector and
 /// return to Sort Armor (CDDA's wear activity returns
@@ -5072,6 +5338,29 @@ pub struct Ui {
     /// con_tab, zone_show_all, zone_changed) restored
     /// when Help closes back to Construction/Zones.
     help_slice7: Option<(usize, usize, bool, bool)>,
+    /// Managers (slice 8): return origin (MainMenu
+    /// Settings row vs Gameplay, the Options shape), the
+    /// global/character tab, focused column, modal
+    /// sub-mode, notice line, a pending click-confirm
+    /// (click selected row = Enter), a pending
+    /// Settings-open the world must snapshot for, and
+    /// the Help-over-manager return context.
+    mgr_origin: OptionsOrigin,
+    mgr_settings_row: usize,
+    mgr_scope: crate::managers::RuleScope,
+    mgr_col: usize,
+    mgr_mode: MgrMode,
+    mgr_notice: String,
+    mgr_click_confirm: bool,
+    mgr_open_pending: Option<ManagerKind>,
+    help_manager: Option<(usize, crate::managers::RuleScope, usize)>,
+    /// Colors state (slice 8): Ui-owned global config
+    /// (CDDA colors are config, not save state), applied
+    /// to the Classic grid by `apply_color_remap`. The
+    /// snapshot is taken when the manager opens; "no" to
+    /// Save changes restores it.
+    colors: crate::managers::ColorState,
+    colors_snapshot: Option<crate::managers::ColorState>,
 }
 
 impl std::fmt::Debug for Ui {
@@ -5250,6 +5539,17 @@ impl Ui {
             zone_notice: String::new(),
             overmap_zone_return: None,
             help_slice7: None,
+            mgr_origin: OptionsOrigin::Gameplay,
+            mgr_settings_row: 0,
+            mgr_scope: crate::managers::RuleScope::Global,
+            mgr_col: 0,
+            mgr_mode: MgrMode::Normal,
+            mgr_notice: String::new(),
+            mgr_click_confirm: false,
+            mgr_open_pending: None,
+            help_manager: None,
+            colors: crate::managers::ColorState::default(),
+            colors_snapshot: None,
         }
     }
 
@@ -5826,6 +6126,19 @@ impl Ui {
                 keywords: "options settings".to_string(),
                 action: PaletteAction::Options,
             });
+        }
+        // Managers (slice 8): same shape — unbound
+        // DEFAULTMODE actions, opened directly.
+        for kind in ManagerKind::ALL {
+            if matches(&format!("{} {} {}", kind.label(), kind.detail(), kind.keywords())) {
+                out.push(PaletteEntry {
+                    label: kind.label().to_string(),
+                    detail: kind.detail().to_string(),
+                    key_hint: String::new(),
+                    keywords: kind.keywords().to_string(),
+                    action: PaletteAction::Manager(kind),
+                });
+            }
         }
         if !tokens.is_empty() {
             if let Some(index) = &self.craft_index {
@@ -8391,6 +8704,1262 @@ impl Ui {
         if state != UiState::Overmap {
             self.overmap_zone_return = None;
         }
+        // Slice 8: manager modal state never survives a
+        // screen change (open_manager sets origin/tab
+        // after this reset).
+        self.mgr_mode = MgrMode::Normal;
+        self.mgr_notice.clear();
+        self.mgr_col = 0;
+        self.mgr_click_confirm = false;
+    }
+
+    // ---- Slice 8 managers -----------------------------------
+    //
+    // Entry deviation (declared, slice-1 Options shape):
+    // CDDA reaches the five managers from the Esc
+    // main-menu popup (handle_main_menu, action.cpp) and
+    // MainMenu Settings (main_menu.cpp: Autopickup /
+    // Safemode / Colors). The sim's Esc on the map is
+    // pinned to cancel/no-op, so in-game entry is the
+    // action menu / command palette beside Options, and
+    // Settings entries open with origin-tracked return.
+    // Keyboard inside each manager is its CDDA context
+    // exactly (keybindings.json); mouse row/tab clicks
+    // are the only addition.
+
+    /// First manager list row / page size (shared by the
+    /// renderer and the click hit-test).
+    const MGR_LIST_TOP: usize = 5;
+    fn mgr_page_rows(&self) -> usize {
+        self.layout().rows.saturating_sub(8).max(1)
+    }
+
+    /// Open a manager with a return origin. The world
+    /// snapshots state for the save-changes revert
+    /// (rules.rs `open_manager`); Settings entry through
+    /// `apply_menu_key`/click parks `mgr_open_pending`
+    /// for the same snapshot.
+    pub fn open_manager(&mut self, kind: ManagerKind, origin: OptionsOrigin, settings_row: usize) {
+        self.open(kind.state(), None);
+        self.mgr_origin = origin;
+        self.mgr_settings_row = settings_row;
+        self.mgr_scope = match kind {
+            // auto_note.cpp opens on the Character tab.
+            ManagerKind::AutoNotes => crate::managers::RuleScope::Character,
+            _ => crate::managers::RuleScope::Global,
+        };
+        self.mgr_col = 0;
+        self.mgr_mode = MgrMode::Normal;
+        self.mgr_notice.clear();
+        if kind == ManagerKind::Colors {
+            self.colors_snapshot = Some(self.colors.clone());
+        }
+    }
+
+    pub fn mgr_open_pending(&mut self) -> Option<ManagerKind> {
+        self.mgr_open_pending.take()
+    }
+    pub fn mgr_capturing(&self) -> bool {
+        self.mgr_mode != MgrMode::Normal
+    }
+    pub fn take_mgr_click_confirm(&mut self) -> bool {
+        std::mem::take(&mut self.mgr_click_confirm)
+    }
+    pub fn mgr_scope(&self) -> crate::managers::RuleScope {
+        self.mgr_scope
+    }
+    pub fn set_mgr_mode(&mut self, mode: MgrMode) {
+        self.mgr_mode = mode;
+    }
+    pub fn set_mgr_notice(&mut self, notice: String) {
+        self.mgr_notice = notice;
+    }
+    pub fn colors_state(&self) -> &crate::managers::ColorState {
+        &self.colors
+    }
+    pub fn colors_mut(&mut self) -> &mut crate::managers::ColorState {
+        &mut self.colors
+    }
+    pub fn colors_changed(&self) -> bool {
+        self.colors_snapshot.as_ref().is_some_and(|s| *s != self.colors)
+    }
+    pub fn colors_revert(&mut self) {
+        if let Some(snap) = self.colors_snapshot.take() {
+            self.colors = snap;
+        }
+    }
+
+    /// Leave a manager for its origin (Gameplay, or the
+    /// MainMenu Settings tab on the entry's row).
+    pub fn manager_back(&mut self) {
+        match self.mgr_origin {
+            OptionsOrigin::Gameplay => {
+                self.state = UiState::Gameplay;
+            }
+            OptionsOrigin::MainMenu => {
+                self.state = UiState::MainMenu;
+                self.cursor = TAB_SETTINGS;
+                self.sub_cursor = self.mgr_settings_row;
+            }
+        }
+        self.mgr_mode = MgrMode::Normal;
+    }
+
+    /// Discovered auto-note categories in category order
+    /// (the manager lists only discovered extras,
+    /// auto_note.cpp).
+    fn autonote_rows(
+        view: &UiView,
+    ) -> Vec<&'static crate::managers::AutoNoteCategory> {
+        crate::managers::AUTONOTE_CATEGORIES
+            .iter()
+            .filter(|c| view.managers.autonotes.discovered.contains(c.id))
+            .collect()
+    }
+
+    fn mgr_len(&self, view: &UiView) -> usize {
+        match self.state {
+            UiState::AutoPickup => {
+                view.managers.autopickup.rules(self.mgr_scope).len()
+            }
+            UiState::Safemode => {
+                view.managers.safemode.rules(self.mgr_scope).len()
+            }
+            UiState::AutoNotes => Self::autonote_rows(view).len(),
+            UiState::Distraction => crate::managers::DISTRACTIONS.len() + 1,
+            UiState::Colors => crate::managers::color_row_names().len(),
+            _ => 0,
+        }
+    }
+
+    fn mgr_max_col(&self) -> usize {
+        match self.state {
+            UiState::AutoPickup => 1,
+            UiState::Safemode => 5,
+            UiState::Colors => 1,
+            _ => 0,
+        }
+    }
+
+    /// Manager keys: view keys are the Ui's, world
+    /// mutations return a `ManagerAction` for the
+    /// centralized dispatcher (the zones shape). Never a
+    /// turn.
+    pub fn apply_manager_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<ManagerAction>) {
+        use crate::managers::RuleScope;
+        let len = self.mgr_len(view);
+        if len > 0 && self.cursor >= len {
+            self.cursor = len - 1;
+        }
+        // Modal sub-modes capture keys first.
+        match self.mgr_mode.clone() {
+            MgrMode::Edit { title, mut buf, purpose } => {
+                match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.mgr_mode = MgrMode::Normal;
+                        return (true, None);
+                    }
+                    k if k == KEY_BACKSPACE => {
+                        buf.pop();
+                        self.mgr_mode = MgrMode::Edit { title, buf, purpose };
+                        return (true, None);
+                    }
+                    k if k == KEY_ENTER => {
+                        self.mgr_mode = MgrMode::Normal;
+                        return (true, self.mgr_edit_submit(purpose, buf, view));
+                    }
+                    _ => {}
+                }
+                if let Some(ch) = char::from_u32(key_code as u32) {
+                    if (32..127).contains(&key_code) {
+                        match purpose {
+                            MgrEditPurpose::AutoNoteSymbol { .. } => {
+                                if buf.is_empty() {
+                                    buf.push(ch);
+                                }
+                            }
+                            MgrEditPurpose::SafemodeProximity { .. } => {
+                                if ch.is_ascii_digit() || (ch == '-' && buf.is_empty()) {
+                                    buf.push(ch);
+                                }
+                            }
+                            _ => buf.push(ch),
+                        }
+                        self.mgr_mode = MgrMode::Edit { title, buf, purpose };
+                        return (true, None);
+                    }
+                }
+                return (false, None);
+            }
+            MgrMode::Test { title, lines, mut scroll } => {
+                let page = self.mgr_page_rows();
+                let max = lines.len().saturating_sub(page);
+                match key_code {
+                    k if k == KEY_ESCAPE || k == KEY_ENTER => {
+                        self.mgr_mode = MgrMode::Normal;
+                        return (true, None);
+                    }
+                    k if k == KEY_UP => scroll = scroll.saturating_sub(1),
+                    k if k == KEY_DOWN => scroll = (scroll + 1).min(max),
+                    k if k == KEY_PAGE_UP => scroll = scroll.saturating_sub(page),
+                    k if k == KEY_PAGE_DOWN => scroll = (scroll + page).min(max),
+                    _ => match char::from_u32(key_code as u32) {
+                        Some('q' | 'Q' | ' ') => {
+                            self.mgr_mode = MgrMode::Normal;
+                            return (true, None);
+                        }
+                        Some('k') => scroll = scroll.saturating_sub(1),
+                        Some('j') => scroll = (scroll + 1).min(max),
+                        _ => return (false, None),
+                    },
+                }
+                self.mgr_mode = MgrMode::Test { title, lines, scroll };
+                return (true, None);
+            }
+            MgrMode::Pick { title, items, mut cursor, purpose } => {
+                let n = items.len();
+                match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.mgr_mode = MgrMode::Normal;
+                        return (true, None);
+                    }
+                    k if k == KEY_ENTER => {
+                        self.mgr_mode = MgrMode::Normal;
+                        let picked = items.get(cursor).cloned().unwrap_or_default();
+                        return (true, Some(self.mgr_pick_submit(purpose, picked)));
+                    }
+                    k if k == KEY_UP => {
+                        cursor = cursor.checked_sub(1).unwrap_or(n.saturating_sub(1));
+                    }
+                    k if k == KEY_DOWN => {
+                        cursor = if n == 0 { 0 } else { (cursor + 1) % n };
+                    }
+                    _ => match char::from_u32(key_code as u32) {
+                        Some('q' | 'Q') => {
+                            self.mgr_mode = MgrMode::Normal;
+                            return (true, None);
+                        }
+                        Some('k') => {
+                            cursor = cursor.checked_sub(1).unwrap_or(n.saturating_sub(1));
+                        }
+                        Some('j') => {
+                            cursor = if n == 0 { 0 } else { (cursor + 1) % n };
+                        }
+                        _ => return (false, None),
+                    },
+                }
+                self.mgr_mode = MgrMode::Pick { title, items, cursor, purpose };
+                return (true, None);
+            }
+            MgrMode::SaveConfirm => {
+                return match char::from_u32(key_code as u32) {
+                    Some('y' | 'Y') => (true, Some(ManagerAction::QuitSave)),
+                    Some('n' | 'N') => (true, Some(ManagerAction::QuitRevert)),
+                    _ if key_code == KEY_ESCAPE => {
+                        (true, Some(ManagerAction::QuitRevert))
+                    }
+                    _ => (false, None),
+                };
+            }
+            MgrMode::MasterConfirm => {
+                return match char::from_u32(key_code as u32) {
+                    Some('y' | 'Y') => {
+                        (true, Some(ManagerAction::MasterPrompt { enable: true }))
+                    }
+                    Some('n' | 'N') => {
+                        (true, Some(ManagerAction::MasterPrompt { enable: false }))
+                    }
+                    _ if key_code == KEY_ESCAPE => {
+                        (true, Some(ManagerAction::MasterPrompt { enable: false }))
+                    }
+                    _ => (false, None),
+                };
+            }
+            MgrMode::Normal => {}
+        }
+        // QUIT (all five contexts): Esc / q / Q / Space.
+        if key_code == KEY_ESCAPE
+            || matches!(char::from_u32(key_code as u32), Some('q' | 'Q' | ' '))
+        {
+            return (true, Some(ManagerAction::QuitRequest));
+        }
+        // NEXT_TAB cycles global/character (auto-notes:
+        // character/global) where the manager has tabs.
+        if key_code == KEY_TAB
+            && matches!(
+                self.state,
+                UiState::AutoPickup | UiState::Safemode | UiState::AutoNotes
+            )
+        {
+            self.mgr_scope = match self.mgr_scope {
+                RuleScope::Global => RuleScope::Character,
+                RuleScope::Character => RuleScope::Global,
+            };
+            self.cursor = 0;
+            self.mgr_col = 0;
+            return (true, None);
+        }
+        // Column navigation (register_leftright: h/l +
+        // arrows); distraction Left/Right toggles instead
+        // (distraction_manager.cpp CONFIRM/LEFT/RIGHT).
+        let left = key_code == KEY_LEFT
+            || char::from_u32(key_code as u32) == Some('h');
+        let right = key_code == KEY_RIGHT
+            || char::from_u32(key_code as u32) == Some('l');
+        if left || right {
+            if self.state == UiState::Distraction {
+                return (true, Some(ManagerAction::DistractionToggle { idx: self.cursor }));
+            }
+            let max = self.mgr_max_col();
+            let next = if left {
+                self.mgr_col.saturating_sub(1)
+            } else {
+                (self.mgr_col + 1).min(max)
+            };
+            if next != self.mgr_col {
+                self.mgr_col = next;
+                return (true, None);
+            }
+            return (false, None);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return (changed, None);
+        }
+        let scope = self.mgr_scope;
+        let idx = self.cursor;
+        let has_row = len > 0;
+        if key_code == KEY_ENTER {
+            return (true, self.mgr_confirm(view));
+        }
+        let Some(ch) = char::from_u32(key_code as u32) else {
+            return (false, None);
+        };
+        match self.state {
+            UiState::AutoPickup => match ch {
+                'a' | 'A' => {
+                    self.mgr_mode = MgrMode::Edit {
+                        title: "Pickup Rule:".to_string(),
+                        buf: String::new(),
+                        purpose: MgrEditPurpose::AutoPickupAdd,
+                    };
+                    (true, None)
+                }
+                'r' | 'R' if has_row => {
+                    (true, Some(ManagerAction::RemoveRule { scope, idx }))
+                }
+                'c' | 'C' if has_row => {
+                    self.cursor = len;
+                    (true, Some(ManagerAction::CopyRule { scope, idx }))
+                }
+                'm' | 'M' if has_row => {
+                    let other = match scope {
+                        RuleScope::Global => {
+                            view.managers.autopickup.character.len()
+                        }
+                        RuleScope::Character => {
+                            view.managers.autopickup.global.len()
+                        }
+                    };
+                    self.mgr_scope = match scope {
+                        RuleScope::Global => RuleScope::Character,
+                        RuleScope::Character => RuleScope::Global,
+                    };
+                    self.cursor = other;
+                    (true, Some(ManagerAction::SwapRule { scope, idx }))
+                }
+                'e' | 'E' if has_row => (
+                    true,
+                    Some(ManagerAction::SetRuleActive { scope, idx, active: true }),
+                ),
+                'd' | 'D' if has_row => (
+                    true,
+                    Some(ManagerAction::SetRuleActive { scope, idx, active: false }),
+                ),
+                // MOVE_RULE_UP swaps with the NEXT row and
+                // MOVE_RULE_DOWN with the PREVIOUS in CDDA's
+                // code (auto_pickup.cpp) — upstream naming
+                // kept verbatim, cursor follows the rule.
+                '=' | '+' if has_row && idx + 1 < len => {
+                    self.cursor = idx + 1;
+                    (true, Some(ManagerAction::MoveRule { scope, idx, delta: 1 }))
+                }
+                '-' if has_row && idx > 0 => {
+                    self.cursor = idx - 1;
+                    (true, Some(ManagerAction::MoveRule { scope, idx, delta: -1 }))
+                }
+                't' | 'T' if has_row => {
+                    (true, Some(ManagerAction::TestRule { scope, idx }))
+                }
+                's' | 'S' => (true, Some(ManagerAction::ToggleOption)),
+                _ => (false, None),
+            },
+            UiState::Safemode => match ch {
+                '~' | '`' => {
+                    self.cursor = len + 1;
+                    (true, Some(ManagerAction::AddDefaultRuleset { scope }))
+                }
+                'a' | 'A' => {
+                    // CDDA appends an empty rule; Enter on
+                    // the rule column edits it.
+                    self.cursor = len;
+                    (true, Some(ManagerAction::AddRule { pattern: String::new() }))
+                }
+                'r' | 'R' if has_row => {
+                    (true, Some(ManagerAction::RemoveRule { scope, idx }))
+                }
+                'c' | 'C' if has_row => {
+                    self.cursor = len;
+                    (true, Some(ManagerAction::CopyRule { scope, idx }))
+                }
+                'm' | 'M' if has_row => {
+                    let other = match scope {
+                        RuleScope::Global => view.managers.safemode.character.len(),
+                        RuleScope::Character => view.managers.safemode.global.len(),
+                    };
+                    self.mgr_scope = match scope {
+                        RuleScope::Global => RuleScope::Character,
+                        RuleScope::Character => RuleScope::Global,
+                    };
+                    self.cursor = other;
+                    (true, Some(ManagerAction::SwapRule { scope, idx }))
+                }
+                'e' | 'E' if has_row => (
+                    true,
+                    Some(ManagerAction::SetRuleActive { scope, idx, active: true }),
+                ),
+                'd' | 'D' if has_row => (
+                    true,
+                    Some(ManagerAction::SetRuleActive { scope, idx, active: false }),
+                ),
+                '=' | '+' if has_row && idx + 1 < len => {
+                    self.cursor = idx + 1;
+                    (true, Some(ManagerAction::MoveRule { scope, idx, delta: 1 }))
+                }
+                '-' if has_row && idx > 0 => {
+                    self.cursor = idx - 1;
+                    (true, Some(ManagerAction::MoveRule { scope, idx, delta: -1 }))
+                }
+                't' | 'T' if has_row => {
+                    (true, Some(ManagerAction::TestRule { scope, idx }))
+                }
+                's' | 'S' => (true, Some(ManagerAction::ToggleOption)),
+                _ => (false, None),
+            },
+            UiState::AutoNotes => match ch {
+                'e' | 'E' if has_row => {
+                    let cat = Self::autonote_rows(view)[idx].id;
+                    (
+                        true,
+                        Some(ManagerAction::AutoNoteSetEnabled { scope, cat, on: true }),
+                    )
+                }
+                'd' | 'D' if has_row => {
+                    let cat = Self::autonote_rows(view)[idx].id;
+                    (
+                        true,
+                        Some(ManagerAction::AutoNoteSetEnabled { scope, cat, on: false }),
+                    )
+                }
+                's' | 'S' => (true, Some(ManagerAction::ToggleOption)),
+                '=' if has_row => {
+                    let cat = Self::autonote_rows(view)[idx].id;
+                    let buf = view
+                        .managers
+                        .autonotes
+                        .custom(scope, cat)
+                        .map(|(s, _)| s.clone())
+                        .unwrap_or_default();
+                    self.mgr_mode = MgrMode::Edit {
+                        title: "Custom symbol:".to_string(),
+                        buf,
+                        purpose: MgrEditPurpose::AutoNoteSymbol { cat },
+                    };
+                    (true, None)
+                }
+                _ => (false, None),
+            },
+            UiState::Distraction => (false, None),
+            UiState::Colors => match ch {
+                'r' | 'R' => {
+                    let row = crate::managers::color_row_names()[idx].clone();
+                    (
+                        true,
+                        Some(ManagerAction::ColorRemoveCustom {
+                            row,
+                            invert: self.mgr_col == 1,
+                        }),
+                    )
+                }
+                't' | 'T' => {
+                    self.mgr_mode = MgrMode::Pick {
+                        title: "Load template:".to_string(),
+                        items: crate::managers::COLOR_TEMPLATES
+                            .iter()
+                            .map(|t| t.file.to_string())
+                            .collect(),
+                        cursor: 0,
+                        purpose: MgrPickPurpose::Template,
+                    };
+                    (true, None)
+                }
+                'c' | 'C' => {
+                    let items: Vec<String> = crate::managers::BASE_THEMES
+                        .iter()
+                        .map(|t| t.file.to_string())
+                        .collect();
+                    let cursor = items
+                        .iter()
+                        .position(|f| f == self.colors.base_theme)
+                        .unwrap_or(0);
+                    self.mgr_mode = MgrMode::Pick {
+                        title: "Load a color theme:".to_string(),
+                        items,
+                        cursor,
+                        purpose: MgrPickPurpose::BaseTheme,
+                    };
+                    (true, None)
+                }
+                _ => (false, None),
+            },
+            _ => (false, None),
+        }
+    }
+
+    /// CONFIRM (Enter) per manager/column.
+    fn mgr_confirm(&mut self, view: &UiView) -> Option<ManagerAction> {
+        let scope = self.mgr_scope;
+        let idx = self.cursor;
+        match self.state {
+            UiState::AutoPickup => {
+                let rule = view.managers.autopickup.rules(scope).get(idx)?;
+                if self.mgr_col == 0 {
+                    self.mgr_mode = MgrMode::Edit {
+                        title: "Pickup Rule:".to_string(),
+                        buf: rule.pattern.clone(),
+                        purpose: MgrEditPurpose::AutoPickupEdit { idx },
+                    };
+                    None
+                } else {
+                    Some(ManagerAction::ToggleExclude { scope, idx })
+                }
+            }
+            UiState::Safemode => {
+                let rule = view.managers.safemode.rules(scope).get(idx)?.clone();
+                match self.mgr_col {
+                    0 => {
+                        self.mgr_mode = MgrMode::Edit {
+                            title: "Safe Mode Rule:".to_string(),
+                            buf: rule.pattern.clone(),
+                            purpose: MgrEditPurpose::SafemodeEdit { idx },
+                        };
+                        None
+                    }
+                    1 => Some(ManagerAction::CycleAttitude { scope, idx }),
+                    2 => {
+                        self.mgr_mode = MgrMode::Edit {
+                            title: "Proximity:".to_string(),
+                            buf: rule.proximity.to_string(),
+                            purpose: MgrEditPurpose::SafemodeProximity { idx },
+                        };
+                        None
+                    }
+                    3 => Some(ManagerAction::ToggleWhitelist { scope, idx }),
+                    4 => Some(ManagerAction::ToggleCategory { scope, idx }),
+                    _ => Some(ManagerAction::CycleMovement { scope, idx }),
+                }
+            }
+            UiState::AutoNotes => {
+                let cat = Self::autonote_rows(view).get(idx)?.id;
+                let on = !view.managers.autonotes.enabled(scope, cat);
+                Some(ManagerAction::AutoNoteSetEnabled { scope, cat, on })
+            }
+            UiState::Distraction => {
+                Some(ManagerAction::DistractionToggle { idx })
+            }
+            UiState::Colors => {
+                let names = crate::managers::color_row_names();
+                let row = names.get(idx)?.clone();
+                let invert = self.mgr_col == 1;
+                let current = if invert {
+                    self.colors.invert_custom.get(&row)
+                } else {
+                    self.colors.custom.get(&row)
+                };
+                let cursor = current
+                    .and_then(|c| names.iter().position(|n| n == c))
+                    .unwrap_or(idx);
+                self.mgr_mode = MgrMode::Pick {
+                    title: if invert {
+                        "Custom Invert color:".to_string()
+                    } else {
+                        "Custom Normal color:".to_string()
+                    },
+                    items: names,
+                    cursor,
+                    purpose: MgrPickPurpose::ColorCustom { row, invert },
+                };
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn mgr_edit_submit(
+        &mut self,
+        purpose: MgrEditPurpose,
+        buf: String,
+        view: &UiView,
+    ) -> Option<ManagerAction> {
+        let scope = self.mgr_scope;
+        match purpose {
+            MgrEditPurpose::AutoPickupAdd => {
+                // CDDA: empty pattern cancels the add.
+                if buf.trim().is_empty() {
+                    None
+                } else {
+                    self.cursor =
+                        view.managers.autopickup.rules(scope).len();
+                    Some(ManagerAction::AddRule { pattern: buf })
+                }
+            }
+            MgrEditPurpose::AutoPickupEdit { idx } => {
+                // CDDA: empty edit leaves the pattern.
+                if buf.trim().is_empty() {
+                    None
+                } else {
+                    Some(ManagerAction::EditRule { scope, idx, pattern: buf })
+                }
+            }
+            MgrEditPurpose::SafemodeAdd => {
+                Some(ManagerAction::AddRule { pattern: buf })
+            }
+            MgrEditPurpose::SafemodeEdit { idx } => {
+                Some(ManagerAction::EditRule { scope, idx, pattern: buf })
+            }
+            MgrEditPurpose::SafemodeProximity { idx } => {
+                // CDDA: empty resets to the option value.
+                let value = buf
+                    .trim()
+                    .parse::<i32>()
+                    .unwrap_or(crate::managers::SAFEMODE_PROXIMITY_DEFAULT);
+                Some(ManagerAction::SetProximity { scope, idx, value })
+            }
+            MgrEditPurpose::AutoNoteSymbol { cat } => {
+                if buf.is_empty() {
+                    // Empty unsets the custom symbol.
+                    Some(ManagerAction::AutoNoteSetCustom {
+                        scope,
+                        cat,
+                        custom: None,
+                    })
+                } else {
+                    // Then the color picker (auto_note.cpp).
+                    let items = Self::autonote_color_names();
+                    let current = view
+                        .managers
+                        .autonotes
+                        .custom(scope, cat)
+                        .map(|(_, c)| c.clone())
+                        .unwrap_or_else(|| {
+                            crate::managers::AUTONOTE_CATEGORIES
+                                .iter()
+                                .find(|c| c.id == cat)
+                                .map(|c| c.color.to_string())
+                                .unwrap_or_default()
+                        });
+                    let cursor =
+                        items.iter().position(|n| *n == current).unwrap_or(0);
+                    self.mgr_mode = MgrMode::Pick {
+                        title: "Custom symbol color:".to_string(),
+                        items,
+                        cursor,
+                        purpose: MgrPickPurpose::AutoNoteColor {
+                            cat,
+                            symbol: buf,
+                        },
+                    };
+                    None
+                }
+            }
+        }
+    }
+
+    fn autonote_color_names() -> Vec<String> {
+        [
+            "black", "white", "light_gray", "dark_gray", "red", "light_red",
+            "green", "light_green", "blue", "light_blue", "cyan",
+            "light_cyan", "magenta", "pink", "yellow", "brown",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+    }
+
+    fn mgr_pick_submit(
+        &mut self,
+        purpose: MgrPickPurpose,
+        picked: String,
+    ) -> ManagerAction {
+        match purpose {
+            MgrPickPurpose::ColorCustom { row, invert } => {
+                ManagerAction::ColorSetCustom { row, invert, target: picked }
+            }
+            MgrPickPurpose::Template => {
+                let file = crate::managers::COLOR_TEMPLATES
+                    .iter()
+                    .find(|t| t.file == picked)
+                    .map(|t| t.file)
+                    .unwrap_or("default.json");
+                ManagerAction::ColorLoadTemplate { file }
+            }
+            MgrPickPurpose::BaseTheme => {
+                let file = crate::managers::BASE_THEMES
+                    .iter()
+                    .find(|t| t.file == picked)
+                    .map(|t| t.file)
+                    .unwrap_or("base_colors-default.json");
+                ManagerAction::ColorLoadBase { file }
+            }
+            MgrPickPurpose::AutoNoteColor { cat, symbol } => {
+                ManagerAction::AutoNoteSetCustom {
+                    scope: self.mgr_scope,
+                    cat,
+                    custom: Some((symbol, picked)),
+                }
+            }
+        }
+    }
+
+    /// Manager click (mouse only): tab click switches
+    /// scope; row click selects; clicking the selected
+    /// row confirms (Enter shape, world executes); picker
+    /// row click selects + confirms.
+    fn apply_manager_click(&mut self, col: usize, row: usize, view: &UiView) -> bool {
+        let layout = self.layout();
+        // Picker overlay geometry (shared with render).
+        let page_rows = self.mgr_page_rows();
+        if let MgrMode::Pick { items, cursor, .. } = &mut self.mgr_mode {
+            let visible = items.len().min(page_rows);
+            let (x0, y0, w, h) = Self::mgr_overlay_rect(&layout, visible);
+            if col < x0 || col >= x0 + w || row < y0 + 1 || row >= y0 + h - 1 {
+                return false;
+            }
+            let page = h.saturating_sub(2).max(1);
+            let top = if *cursor >= page { *cursor + 1 - page } else { 0 };
+            let idx = top + (row - (y0 + 1));
+            if idx >= items.len() {
+                return false;
+            }
+            *cursor = idx;
+            self.mgr_click_confirm = true;
+            return true;
+        }
+        if self.mgr_mode != MgrMode::Normal {
+            return false;
+        }
+        // Tab row.
+        if row == 2
+            && matches!(
+                self.state,
+                UiState::AutoPickup | UiState::Safemode | UiState::AutoNotes
+            )
+        {
+            let labels = self.mgr_tab_labels();
+            let mut x = 2usize;
+            for (scope, label) in labels {
+                let w = label.chars().count();
+                if col >= x && col < x + w {
+                    if scope != self.mgr_scope {
+                        self.mgr_scope = scope;
+                        self.cursor = 0;
+                        self.mgr_col = 0;
+                        return true;
+                    }
+                    return false;
+                }
+                x += w + 1;
+            }
+            return false;
+        }
+        if row < Self::MGR_LIST_TOP {
+            return false;
+        }
+        let len = self.mgr_len(view);
+        let page = self.mgr_page_rows();
+        let cursor = self.cursor.min(len.saturating_sub(1));
+        let top = if cursor >= page { cursor + 1 - page } else { 0 };
+        let idx = top + (row - Self::MGR_LIST_TOP);
+        if idx >= len {
+            return false;
+        }
+        if idx == self.cursor {
+            self.mgr_click_confirm = true;
+            return true;
+        }
+        self.cursor = idx;
+        true
+    }
+
+    fn mgr_tab_labels(&self) -> Vec<(crate::managers::RuleScope, String)> {
+        use crate::managers::RuleScope;
+        let order = if self.state == UiState::AutoNotes {
+            [RuleScope::Character, RuleScope::Global]
+        } else {
+            [RuleScope::Global, RuleScope::Character]
+        };
+        order
+            .iter()
+            .map(|&scope| {
+                let name = match scope {
+                    RuleScope::Global => "Global",
+                    RuleScope::Character => "Character",
+                };
+                let label = if scope == self.mgr_scope {
+                    format!("[<{name}>]")
+                } else {
+                    format!("[{name}]")
+                };
+                (scope, label)
+            })
+            .collect()
+    }
+
+    /// Centered overlay rect for manager popups (shared
+    /// by renderer and click hit-test).
+    fn mgr_overlay_rect(layout: &Layout, content: usize) -> (usize, usize, usize, usize) {
+        let w = (layout.cols.saturating_sub(8)).clamp(30, 64);
+        let h = (content + 2).clamp(5, layout.rows.saturating_sub(4).max(5));
+        let x = layout.cols.saturating_sub(w) / 2;
+        let y = layout.rows.saturating_sub(h) / 2;
+        (x, y, w, h)
+    }
+
+    fn render_manager(&mut self, view: &UiView, layout: &Layout) {
+        let tab_labels = self.mgr_tab_labels();
+        let mgr_len = self.mgr_len(view);
+        let mgr_page = self.mgr_page_rows();
+        let mgr_notice = self.mgr_notice.clone();
+        let color_names = crate::managers::color_row_names();
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        let (title, header, colhead, footer): (String, String, String, String) =
+            match self.state {
+                UiState::AutoPickup => (
+                    "Auto pickup manager".to_string(),
+                    format!(
+                        "Auto pickup enabled: {}  (s: switch option)",
+                        if view.managers.autopickup.enabled { "True" } else { "False" }
+                    ),
+                    format!("{:<38} Inc/Exc", "Rule"),
+                    "a add  r remove  c copy  m swap tab  e/d enable/disable  =/- move  t test  Enter edit  Tab tab  Esc quit"
+                        .to_string(),
+                ),
+                UiState::Safemode => (
+                    "Safe mode manager".to_string(),
+                    format!(
+                        "Safe mode enabled: {}  (s: switch option)",
+                        if view.managers.safemode.enabled { "True" } else { "False" }
+                    ),
+                    format!(
+                        "{:<28} {:<9} {:<6} {:<10} {:<8} Mode",
+                        "Rule", "Attitude", "Dist", "B/W", "Category"
+                    ),
+                    "~ default ruleset  a add  r remove  c copy  m swap  e/d enable/disable  =/- move  t test  Enter edit column  Esc quit"
+                        .to_string(),
+                ),
+                UiState::AutoNotes => (
+                    "Auto notes manager".to_string(),
+                    format!(
+                        "Auto notes enabled: {}  (s: switch option)",
+                        if view.managers.autonotes.map_extras_enabled {
+                            "True"
+                        } else {
+                            "False"
+                        }
+                    ),
+                    format!("{:<28} {:<8} Enabled", "Map Extra", "Symbol"),
+                    "e enable  d disable  Enter toggle  = custom symbol  s switch option  Tab tab  Esc quit"
+                        .to_string(),
+                ),
+                UiState::Distraction => {
+                    let desc = if self.cursor < crate::managers::DISTRACTIONS.len() {
+                        crate::managers::DISTRACTIONS[self.cursor].1
+                    } else {
+                        "Toggle all distractions."
+                    };
+                    (
+                        "Distraction manager".to_string(),
+                        desc.to_string(),
+                        format!("{:<34} State", "Distraction"),
+                        "Enter/Left/Right toggle  Esc quit".to_string(),
+                    )
+                }
+                UiState::Colors => (
+                    "Color manager".to_string(),
+                    "r remove custom  t load template  c load a color theme  Enter edit  Some color changes may require a restart."
+                        .to_string(),
+                    format!("{:<20} {:<22} Invert", "Colorname", "Normal"),
+                    "Left/Right column  Enter edit  r remove custom  t template  c base colors  Esc quit"
+                        .to_string(),
+                ),
+                _ => return,
+            };
+        g.text_bold(2, 0, &title, COL_WHITE, COL_BG);
+        g.text(2, 1, &header, COL_LIGHT_GRAY, COL_BG);
+        if matches!(
+            self.state,
+            UiState::AutoPickup | UiState::Safemode | UiState::AutoNotes
+        ) {
+            let mut x = 2usize;
+            for (scope, label) in &tab_labels {
+                let scope = *scope;
+                let (fg, bg) = if scope == self.mgr_scope {
+                    (COL_BG, COL_ACCENT)
+                } else {
+                    (COL_FG, COL_BG)
+                };
+                x = g.text(x, 2, &label, fg, bg) + 1;
+            }
+        }
+        g.text(2, 3, &colhead, COL_DIM, COL_BG);
+        // Row lines.
+        let mut lines: Vec<(String, bool)> = Vec::new(); // (text, dim)
+        match self.state {
+            UiState::AutoPickup => {
+                for rule in view.managers.autopickup.rules(self.mgr_scope) {
+                    let inactive = if rule.active { "" } else { " (inactive)" };
+                    lines.push((
+                        format!(
+                            "{:<38} {}{}",
+                            rule.pattern,
+                            if rule.exclude { "Exclude" } else { "Include" },
+                            inactive
+                        ),
+                        !rule.active,
+                    ));
+                }
+                if lines.is_empty() {
+                    lines.push(("(no rules — a adds one)".to_string(), true));
+                }
+            }
+            UiState::Safemode => {
+                if view.managers.safemode.empty() {
+                    lines.push((
+                        "Safe mode manager is currently inactive.".to_string(),
+                        true,
+                    ));
+                    lines.push((
+                        "Default rules are used. Add a rule to activate.".to_string(),
+                        true,
+                    ));
+                    lines.push((
+                        "Press ~ to add a default ruleset to get started.".to_string(),
+                        true,
+                    ));
+                } else {
+                    for rule in view.managers.safemode.rules(self.mgr_scope) {
+                        let inactive = if rule.active { "" } else { " (inactive)" };
+                        lines.push((
+                            format!(
+                                "{:<28} {:<9} {:<6} {:<10} {:<8} {}{}",
+                                rule.pattern,
+                                rule.attitude.label(),
+                                rule.proximity,
+                                if rule.whitelist { "Whitelist" } else { "Blacklist" },
+                                rule.category.label(),
+                                rule.movement.label(),
+                                inactive
+                            ),
+                            !rule.active,
+                        ));
+                    }
+                    if lines.is_empty() {
+                        lines.push(("(no rules in this tab)".to_string(), true));
+                    }
+                }
+            }
+            UiState::AutoNotes => {
+                let rows = Self::autonote_rows(view);
+                if rows.is_empty() {
+                    lines.push((
+                        "Discover more special encounters to populate this list"
+                            .to_string(),
+                        true,
+                    ));
+                } else {
+                    for cat in rows {
+                        let (symbol, _color) = view
+                            .managers
+                            .autonotes
+                            .custom(self.mgr_scope, cat.id)
+                            .map(|(s, c)| (s.clone(), c.clone()))
+                            .unwrap_or_else(|| {
+                                (cat.symbol.to_string(), cat.color.to_string())
+                            });
+                        let on = view.managers.autonotes.enabled(self.mgr_scope, cat.id);
+                        lines.push((
+                            format!(
+                                "{:<28} {:<8} {}",
+                                cat.name,
+                                symbol,
+                                if on { "yes" } else { "no" }
+                            ),
+                            !on,
+                        ));
+                    }
+                }
+            }
+            UiState::Distraction => {
+                for (i, (name, _)) in crate::managers::DISTRACTIONS.iter().enumerate() {
+                    let on = view.managers.distractions.enabled[i];
+                    lines.push((
+                        format!(
+                            "{:<34} {}",
+                            name,
+                            if on { "Enabled" } else { "Disabled" }
+                        ),
+                        !on,
+                    ));
+                }
+                let all_on = view.managers.distractions.toggle_all;
+                lines.push((
+                    format!(
+                        "{:<34} {}",
+                        "Toggle all",
+                        if all_on { "Enabled" } else { "Disabled" }
+                    ),
+                    !all_on,
+                ));
+            }
+            UiState::Colors => {
+                for name in crate::managers::color_row_names() {
+                    let (fg, bg) = self
+                        .colors
+                        .resolved_pair(&name, false)
+                        .unwrap_or((COL_FG, COL_BG));
+                    let normal = match self.colors.custom.get(&name) {
+                        Some(c) => format!("{name} -> {c}"),
+                        None => name.clone(),
+                    };
+                    let invert = match self.colors.invert_custom.get(&name) {
+                        Some(c) => format!("invert -> {c}"),
+                        None => "invert".to_string(),
+                    };
+                    lines.push((
+                        format!("{:<20} {:<22} {}", name, normal, invert),
+                        false,
+                    ));
+                    // Sample swatch in the row's own colors
+                    // at the right edge (drawn after text).
+                    let _ = (fg, bg);
+                }
+            }
+            _ => {}
+        }
+        let len = mgr_len;
+        let cursor = if len == 0 { 0 } else { self.cursor.min(len - 1) };
+        let page = mgr_page;
+        let top = if cursor >= page { cursor + 1 - page } else { 0 };
+        for (i, (text, dim)) in lines.iter().skip(top).take(page).enumerate() {
+            let idx = top + i;
+            let y = Self::MGR_LIST_TOP + i;
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            let selected = idx == cursor && len > 0;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(0, y, layout.cols, 1, bg);
+                g.text(0, y, ">", COL_WHITE, bg);
+            }
+            let fg = if *dim { COL_DIM } else { COL_FG };
+            g.text(2, y, text, fg, bg);
+            if self.state == UiState::Colors {
+                if let Some(name) = color_names.get(idx) {
+                    if let Some((fg, bg2)) = self.colors.resolved_pair(name, false) {
+                        let x = layout.cols.saturating_sub(6);
+                        g.text(x, y, "Text", fg, bg2);
+                    }
+                }
+            }
+        }
+        if !mgr_notice.is_empty() && layout.rows >= 2 {
+            g.text(2, layout.rows - 2, &mgr_notice, COL_YELLOW, COL_BG);
+        }
+        if layout.rows >= 1 {
+            g.text(2, layout.rows - 1, &footer, COL_DIM, COL_BG);
+        }
+        self.render_mgr_overlay(layout);
+    }
+
+    fn render_mgr_overlay(&mut self, layout: &Layout) {
+        let (title, body): (String, Vec<String>) = match &self.mgr_mode {
+            MgrMode::Normal => return,
+            MgrMode::Edit { title, buf, purpose } => {
+                let mut body = vec![format!("{buf}_")];
+                match purpose {
+                    MgrEditPurpose::AutoPickupAdd
+                    | MgrEditPurpose::AutoPickupEdit { .. } => {
+                        body.push(String::new());
+                        body.push("Wildcard * matches any text.".to_string());
+                        body.push("m:material = any material matches;".to_string());
+                        body.push("M:material = all materials match.".to_string());
+                    }
+                    MgrEditPurpose::SafemodeProximity { .. } => {
+                        body.push("0 = any distance. Empty resets.".to_string());
+                    }
+                    MgrEditPurpose::AutoNoteSymbol { .. } => {
+                        body.push("One character; empty unsets.".to_string());
+                    }
+                    _ => {}
+                }
+                (title.clone(), body)
+            }
+            MgrMode::Test { title, lines, scroll } => {
+                let page = self.mgr_page_rows();
+                let mut body: Vec<String> =
+                    lines.iter().skip(*scroll).take(page).cloned().collect();
+                body.push(String::new());
+                body.push(
+                    "Content/suffix matches are not displayed. Esc closes."
+                        .to_string(),
+                );
+                (title.clone(), body)
+            }
+            MgrMode::Pick { title, items, cursor, .. } => {
+                let page = self.mgr_page_rows();
+                let top = if *cursor >= page { cursor + 1 - page } else { 0 };
+                let body = items
+                    .iter()
+                    .enumerate()
+                    .skip(top)
+                    .take(page)
+                    .map(|(i, item)| {
+                        if i == *cursor {
+                            format!("> {item}")
+                        } else {
+                            format!("  {item}")
+                        }
+                    })
+                    .collect();
+                (title.clone(), body)
+            }
+            MgrMode::SaveConfirm => (
+                "Save changes?".to_string(),
+                vec!["y: save    n/Esc: revert".to_string()],
+            ),
+            MgrMode::MasterConfirm => (
+                "Enable auto notes?".to_string(),
+                vec![
+                    "Auto notes (master option) is off.".to_string(),
+                    "y: enable    n/Esc: leave off".to_string(),
+                ],
+            ),
+        };
+        let content = match &self.mgr_mode {
+            MgrMode::Pick { items, .. } => items.len().min(self.mgr_page_rows()),
+            _ => body.len(),
+        };
+        let (x0, y0, w, h) = Self::mgr_overlay_rect(layout, content);
+        let g = &mut self.grid;
+        g.fill_bg(x0, y0, w, h, COL_BG);
+        g.border(x0, y0, w, h, COL_ACCENT, COL_BG);
+        g.text_bold(x0 + 2, y0, &format!(" {title} "), COL_WHITE, COL_BG);
+        for (i, line) in body.iter().enumerate() {
+            if y0 + 1 + i >= y0 + h - 1 {
+                break;
+            }
+            let selected = line.starts_with("> ");
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(x0 + 1, y0 + 1 + i, w - 2, 1, bg);
+            }
+            g.text(x0 + 2, y0 + 1 + i, line, COL_FG, bg);
+        }
+    }
+
+    /// Colors application (slice 8): remap the Classic
+    /// grid's mapped UI colors through the custom/theme
+    /// state. Declared mapping (sim palette constant ->
+    /// CDDA color name): WHITE->c_white,
+    /// LIGHT_GRAY/FG->c_light_gray, DIM->c_dark_gray,
+    /// RED->c_light_red, LIGHT_RED->c_light_red,
+    /// GREEN/LIGHT_GREEN->c_light_green, BLUE->c_blue,
+    /// LIGHT_BLUE/ACCENT->c_light_blue, CYAN->c_cyan,
+    /// LIGHT_CYAN->c_light_cyan, YELLOW->c_yellow,
+    /// BROWN->c_brown, PINK->c_pink, BG->c_black, and
+    /// the selection hilite bg -> c_light_gray's invert.
+    /// An entry remaps only when it has a custom override
+    /// or a non-default base theme is loaded, so the
+    /// default state renders byte-identical to before.
+    /// Unmapped CDDA colors (h_*, fg/bg combos) are the
+    /// named remainder.
+    fn apply_color_remap(&mut self) {
+        if self.colors.is_default() {
+            return;
+        }
+        let theme_default = self.colors.base_theme == "base_colors-default.json";
+        let mut map: Vec<([u8; 4], [u8; 4])> = Vec::new();
+        let entries: [([u8; 4], &str); 15] = [
+            (COL_WHITE, "c_white"),
+            (COL_LIGHT_GRAY, "c_light_gray"),
+            (COL_FG, "c_light_gray"),
+            (COL_DIM, "c_dark_gray"),
+            (COL_RED, "c_light_red"),
+            (COL_LIGHT_RED, "c_light_red"),
+            (COL_GREEN, "c_light_green"),
+            (COL_LIGHT_GREEN, "c_light_green"),
+            (COL_BLUE, "c_blue"),
+            (COL_LIGHT_BLUE, "c_light_blue"),
+            (COL_ACCENT, "c_light_blue"),
+            (COL_CYAN, "c_cyan"),
+            (COL_LIGHT_CYAN, "c_light_cyan"),
+            (COL_YELLOW, "c_yellow"),
+            (COL_BROWN, "c_brown"),
+        ];
+        for (from, name) in entries {
+            if theme_default && !self.colors.custom.contains_key(name) {
+                continue;
+            }
+            if let Some((fg, _)) = self.colors.resolved_pair(name, false) {
+                if fg != from {
+                    map.push((from, fg));
+                }
+            }
+        }
+        // Pink + background + hilite invert.
+        if !theme_default || self.colors.custom.contains_key("c_pink") {
+            if let Some((fg, _)) = self.colors.resolved_pair("c_pink", false) {
+                map.push((COL_PINK, fg));
+            }
+        }
+        if !theme_default || self.colors.custom.contains_key("c_black") {
+            if let Some((fg, _)) = self.colors.resolved_pair("c_black", false) {
+                map.push((COL_BG, fg));
+            }
+        }
+        if !theme_default || self.colors.invert_custom.contains_key("c_light_gray") {
+            if let Some((_, bg)) = self.colors.resolved_pair("c_light_gray", true) {
+                map.push((COL_HILITE_BG, bg));
+            }
+        }
+        if map.is_empty() {
+            return;
+        }
+        for cell in &mut self.grid.cells {
+            for (from, to) in &map {
+                if cell.fg == *from {
+                    cell.fg = *to;
+                }
+                if cell.bg == *from {
+                    cell.bg = *to;
+                }
+            }
+        }
     }
 
     /// Slice-6 openers with initial-tab rules: CDDA
@@ -8617,6 +10186,15 @@ impl Ui {
         } else {
             None
         };
+        // Slice 8: Help over a manager returns to the
+        // same tab/column/cursor (HELP_KEYBINDINGS is
+        // registered in all five manager contexts).
+        self.help_manager = if prev.is_manager() {
+            Some((self.cursor, self.mgr_scope, self.mgr_col))
+        } else {
+            None
+        };
+        let mgr_origin = (self.mgr_origin, self.mgr_settings_row);
         let adv = (
             self.adv_sources,
             self.adv_parents.clone(),
@@ -8626,6 +10204,8 @@ impl Ui {
         );
         self.open(UiState::Help, None);
         self.help_prev = prev;
+        self.mgr_origin = mgr_origin.0;
+        self.mgr_settings_row = mgr_origin.1;
         if prev == UiState::Overmap {
             self.overmap_cursor = om_cursor;
         }
@@ -8778,7 +10358,9 @@ impl Ui {
     /// pinned to cancel/no-op (input_codes_gate) and its
     /// MainMenu is the entry screen, so the action menu
     /// is the in-game Options home that does not break
-    /// either. Managers are not listed (not implemented).
+    /// either. Slice 8 lists the five managers beside
+    /// Options on the same declared deviation (CDDA
+    /// handle_main_menu order).
     pub fn action_menu_rows(&self) -> Vec<ActionMenuEntry> {
         match self.action_category {
             None => {
@@ -8801,6 +10383,13 @@ impl Ui {
                     key_hint: String::new(),
                     kind: ActionMenuKind::Action(PaletteAction::Options),
                 });
+                for kind in ManagerKind::ALL {
+                    rows.push(ActionMenuEntry {
+                        label: kind.label().to_string(),
+                        key_hint: String::new(),
+                        kind: ActionMenuKind::Action(PaletteAction::Manager(kind)),
+                    });
+                }
                 rows
             }
             Some(cat) => {
@@ -9776,6 +11365,11 @@ impl Ui {
     /// restoring slice-7 tab/cursor/toggles.
     fn close_help(&mut self) {
         self.state = self.help_prev;
+        if let Some((cursor, scope, col)) = self.help_manager.take() {
+            self.cursor = cursor;
+            self.mgr_scope = scope;
+            self.mgr_col = col;
+        }
         if let Some((cursor, con_tab, show_all, changed)) =
             self.help_slice7.take()
         {
@@ -10665,6 +12259,11 @@ impl Ui {
             UiState::SortArmor => self.sort_display_rows(_view).len(),
             UiState::Construction => self.construction_display_rows(_view).len(),
             UiState::Zones => self.zone_display_rows(_view).len(),
+            UiState::AutoPickup
+            | UiState::Safemode
+            | UiState::AutoNotes
+            | UiState::Distraction
+            | UiState::Colors => self.mgr_len(_view),
             UiState::Palette => self.palette_entries().len(),
             UiState::ContextMenu => self.context_entries.len(),
             UiState::MainMenu => MENU_TABS.len(),
@@ -10881,6 +12480,11 @@ impl Ui {
         // Command palette (slice 5): letters type the query,
         // arrows move, Enter executes (world-intercepted),
         // Esc returns to the state it opened over.
+        if self.state.is_manager() {
+            // World-mutating keys dispatch centrally in
+            // rules.rs; a bare Ui applies the view half.
+            return self.apply_manager_key(key_code, view).0;
+        }
         if self.state == UiState::Palette {
             return self.apply_palette_key(key_code);
         }
@@ -12269,6 +13873,11 @@ impl Ui {
             UiState::SortArmor => self.render_sort_armor(view, &layout),
             UiState::Construction => self.render_construction(view, &layout),
             UiState::Zones => self.render_zones(view, &layout),
+            UiState::AutoPickup
+            | UiState::Safemode
+            | UiState::AutoNotes
+            | UiState::Distraction
+            | UiState::Colors => self.render_manager(view, &layout),
             UiState::ListItems => self.render_list_items(view, &layout),
             UiState::ActionMenu => self.render_actions_menu(view, &layout),
             UiState::Palette => self.render_palette(view, &layout),
@@ -12279,6 +13888,10 @@ impl Ui {
         if self.contents_for.is_some() {
             self.render_contents_overlay(view, &layout);
         }
+        // Slice 8 colors: custom/theme overrides remap
+        // the Classic grid's mapped UI colors (declared
+        // mapping in apply_color_remap; default = no-op).
+        self.apply_color_remap();
     }
 
     /// The gameplay sidebar (Lane P2, parity map §2.1):
@@ -21879,6 +23492,10 @@ impl Ui {
         let layout = self.layout();
         let col = (x.max(0) as usize) / layout.cell_w.max(1) as usize;
         let row = (y.max(0) as usize) / layout.cell_h.max(1) as usize;
+        // Slice 8 manager click (mouse only).
+        if self.state.is_manager() {
+            return self.apply_manager_click(col, row, view);
+        }
         // Slice 4 overmap click (CDDA SELECT): move the
         // cursor to the clicked cell. Mouse only; no
         // invented keyboard binding.
@@ -22591,6 +24208,25 @@ impl Ui {
                     self.open(UiState::Options, None);
                     return true;
                 }
+                // Slice 8: Settings > Autopickup /
+                // Safemode / Colors open the managers
+                // (main_menu.cpp indices 2/3/4) with
+                // origin-tracked return; the world
+                // snapshots via mgr_open_pending.
+                if self.cursor == TAB_SETTINGS {
+                    let kind = match self.sub_cursor {
+                        2 => Some(ManagerKind::AutoPickup),
+                        3 => Some(ManagerKind::Safemode),
+                        4 => Some(ManagerKind::Colors),
+                        _ => None,
+                    };
+                    if let Some(kind) = kind {
+                        let row = self.sub_cursor;
+                        self.open_manager(kind, OptionsOrigin::MainMenu, row);
+                        self.mgr_open_pending = Some(kind);
+                        return true;
+                    }
+                }
                 return false;
             }
             k if k == KEY_PAGE_UP => return self.menu_scroll_or_sub(-22, view),
@@ -22639,6 +24275,19 @@ impl Ui {
                 if self.cursor == TAB_SETTINGS && idx == 0 {
                     self.open(UiState::Options, None);
                     return true;
+                }
+                if self.cursor == TAB_SETTINGS {
+                    let kind = match idx {
+                        2 => Some(ManagerKind::AutoPickup),
+                        3 => Some(ManagerKind::Safemode),
+                        4 => Some(ManagerKind::Colors),
+                        _ => None,
+                    };
+                    if let Some(kind) = kind {
+                        self.open_manager(kind, OptionsOrigin::MainMenu, idx);
+                        self.mgr_open_pending = Some(kind);
+                        return true;
+                    }
                 }
                 return changed;
             }
