@@ -235,6 +235,35 @@ Monster=4, Item=5, VehiclePart=6.
   `HealInfo`), gated by `classic_menus_gate.rs` +
   `data_gate.rs`.
 
+
+- Classic-menus slice 7 (2026-12-15, construction /
+  zones; sim-internal, never on the wire): top-level
+  `constructions` (756 `construction` entries in source
+  order -- stage/group order is CDDA load-order semantics:
+  group, category, required_skills with the legacy
+  skill+difficulty fold, time_seconds, components/tools
+  with LIST refs spliced and `using` requirement bundles
+  folded, qualities normalized to alternative groups,
+  pre_terrain/pre_flags/pre_special/post_special/
+  post_terrain/pre_note, on_display/dark_craftable/
+  strict), `construction_groups` (422),
+  `construction_categories` (15, file order ALL..FILTER)
+  and `zone_types` (64 `LOOT_ZONE` entries: name,
+  description, display_field, can_be_personal, hidden)
+  sections. Byproducts, do_turn_special and vehicle_start
+  are deliberately not imported (declared unsupported
+  sim-side rather than inventing item-group rolls).
+  Additive only -- verified against the pre-slice table
+  (four new top-level keys, no pre-existing section
+  changed); validate recomputes all four counts and
+  spot-checks constr_fence / constr_pit_shallow /
+  NO_AUTO_PICKUP / LOOT_ITEM_GROUP. Regenerated against
+  the pinned 0.I-1 tree as slice 6. The sim side is
+  `crates/sim/src/defs.rs` (`ConstructionDef`,
+  `ConstructionGroupDef`, `ConstructionCategoryDef`,
+  `ZoneTypeDef`), gated by `classic_menus_gate.rs` +
+  `data_gate.rs`.
+
 ## Documented deviations from the real adapter
 
 1. **Per-kind ids are assigned, not the game's.** The adapter

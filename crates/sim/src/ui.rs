@@ -2117,6 +2117,15 @@ pub enum UiState {
     /// context (armor_layers.cpp outfit::sort_armor)
     /// over the real worn order. Interim Classic.
     SortArmor,
+    /// Construction (Classic-menus slice 7): CDDA `*` /
+    /// CONSTRUCTION context (construction.cpp
+    /// construction_menu) over the imported construction
+    /// corpus. Interim Classic.
+    Construction,
+    /// Zones (slice 7): CDDA `Y` / ZONES_MANAGER context
+    /// (game.cpp zones_manager) over real zone state
+    /// (zones.rs). Interim Classic.
+    Zones,
     /// Command palette (slice 5, mockup 04): F4 in Modern
     /// style, over Gameplay or any UiInput state (F4 has
     /// no CDDA action bound in any context — Joey
@@ -2211,6 +2220,8 @@ impl UiState {
             "sort-armor" | "sort_armor" | "sortarmor" => {
                 Some(UiState::SortArmor)
             }
+            "construction" => Some(UiState::Construction),
+            "zones" => Some(UiState::Zones),
             "list-items" | "list_items" | "listitems" => Some(UiState::ListItems),
             "action-menu" | "action_menu" | "actions" => Some(UiState::ActionMenu),
             "pickup" => Some(UiState::Pickup),
@@ -2257,6 +2268,8 @@ impl UiState {
             UiState::Medical => "medical",
             UiState::BodyStatus => "body_status",
             UiState::SortArmor => "sort_armor",
+            UiState::Construction => "construction",
+            UiState::Zones => "zones",
             UiState::ListItems => "list_items",
             UiState::ActionMenu => "action_menu",
             UiState::Palette => "palette",
@@ -2305,6 +2318,8 @@ impl UiState {
                 | UiState::Medical
                 | UiState::BodyStatus
                 | UiState::SortArmor
+                | UiState::Construction
+                | UiState::Zones
         )
     }
 
@@ -2731,6 +2746,8 @@ pub const PALETTE_ACTIONS: &[(&str, &str, char, &str)] = &[
     ("Medical", "view medical status", 'N', "medical health effects body"),
     ("Body status", "view body status", '{', "body status armor coverage"),
     ("Sort armor", "sort worn armor layers", '+', "sort armor layers worn"),
+    ("Construction", "construct terrain/furniture", '*', "construction build terrain furniture"),
+    ("Zones manager", "manage loot/activity zones", 'Y', "zones loot manager areas"),
 ];
 
 
@@ -2775,7 +2792,7 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("DEFAULTMODE", "; / x", "Look around", true),
     ("DEFAULTMODE", "X", "Peek around corners", false),
     ("DEFAULTMODE", "V", "List all items around the player", true),
-    ("DEFAULTMODE", "Y", "Zones manager", false),
+    ("DEFAULTMODE", "Y", "Zones manager", true),
     ("DEFAULTMODE", "@", "View player info", true),
     ("DEFAULTMODE", "m", "View map", true),
     ("DEFAULTMODE", "M", "View missions", true),
@@ -2815,7 +2832,7 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     // Craft / build / time.
     ("DEFAULTMODE", "&", "Craft items", true),
     ("DEFAULTMODE", "-", "Recraft last recipe", false),
-    ("DEFAULTMODE", "*", "Construct terrain", false),
+    ("DEFAULTMODE", "*", "Construct terrain", true),
     ("DEFAULTMODE", "(", "Disassemble items", true),
     ("DEFAULTMODE", "|", "Wait for several minutes", true),
     ("DEFAULTMODE", "$", "Sleep", true),
@@ -2943,6 +2960,29 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("SORT_ARMOR", "r", "Assign inventory letters for armor", true),
     ("SORT_ARMOR", "F1", "Sort armor help", true),
     ("SORT_ARMOR", "< / >", "Scroll item info", true),
+    ("CONSTRUCTION", "Tab / h / l", "Switch construction category", true),
+    ("CONSTRUCTION", ";", "Toggle unavailable constructions", true),
+    ("CONSTRUCTION", "< / >", "Scroll stage info", true),
+    ("CONSTRUCTION", "/ or f", "Filter constructions", true),
+    ("CONSTRUCTION", "r", "Reset filter", true),
+    ("CONSTRUCTION", "Enter", "Construct (choose adjacent tile)", true),
+    ("ZONES_MANAGER", "a", "Add zone", true),
+    ("ZONES_MANAGER", "p", "Add personal zone", true),
+    ("ZONES_MANAGER", "r", "Remove zone", true),
+    ("ZONES_MANAGER", "= / +", "Move zone up", true),
+    ("ZONES_MANAGER", "-", "Move zone down", true),
+    ("ZONES_MANAGER", "m", "Show zone on map", true),
+    ("ZONES_MANAGER", "t", "Toggle zone display", true),
+    ("ZONES_MANAGER", "e", "Enable zone", true),
+    ("ZONES_MANAGER", "d", "Disable zone", true),
+    ("ZONES_MANAGER", "z", "Enable personal zones", true),
+    ("ZONES_MANAGER", "x", "Disable personal zones", true),
+    ("ZONES_MANAGER", "s", "Show all zones / hide distant zones", true),
+    ("ZONES_MANAGER", "Enter", "Edit zone", true),
+    // CHANGE_FACTION (F) is registered only in CDDA
+    // debug_mode (game.cpp zones_manager); listed
+    // honestly as not implemented in normal play.
+    ("ZONES_MANAGER", "F", "Change shown faction (debug only)", false),
 ];
 
 /// A text filter with CDDA's FILTER edit shape (shared
@@ -2953,7 +2993,7 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
 /// exits entry (CDDA HELP_KEYBINDINGS filter status,
 /// input_context.cpp display_menu), `r`/`R` resets a
 /// committed filter (RESET_FILTER).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TextFilter {
     pub committed: String,
     pub edit: Option<String>,
@@ -3253,7 +3293,10 @@ pub const ACTION_CATEGORIES: &[(&str, &[(&str, char)])] = &[
         "Combat",
         &[("Fire wielded item", 'f'), ("Throw item", 't')],
     ),
-    ("Craft", &[("Craft items", '&')]),
+    (
+        "Craft",
+        &[("Craft items", '&'), ("Construct terrain", '*')],
+    ),
     (
         "Info",
         &[
@@ -3274,6 +3317,7 @@ pub const ACTION_CATEGORIES: &[(&str, &[(&str, char)])] = &[
             ("Wait for several minutes", '|'),
             ("Sleep", '$'),
             ("Control vehicle", '^'),
+            ("Zones manager", 'Y'),
         ],
     ),
 ];
@@ -3843,6 +3887,53 @@ pub struct UiView {
     /// SortArmor): HP, worn covering, coverage,
     /// encumbrance, protection averages.
     pub part_rows: Vec<UiPartRow>,
+    /// Construction data (slice 7; only built while
+    /// Construction is up): category tabs + group/stage
+    /// rows with availability (construction.rs).
+    pub construction: crate::construction::UiConstruction,
+    /// Zone rows (slice 7; only built while Zones is
+    /// up), manager order, ALL zones (the screen applies
+    /// the shown/distant filter so SHOW_ALL_ZONES is a
+    /// view toggle).
+    pub zones: Vec<UiZoneRow>,
+    /// Zone-type picker rows (slice 7): visible types
+    /// name-sorted (clzones.cpp query_type), personal
+    /// flag carried for the personal picker.
+    pub zone_types: Vec<UiZoneTypeRow>,
+}
+
+/// One Zones-manager row (slice 7): a real zone joined
+/// with its type def, world-built.
+#[derive(Debug, Clone, Default)]
+pub struct UiZoneRow {
+    pub id: u32,
+    pub type_id: String,
+    pub type_name: String,
+    pub name: String,
+    pub enabled: bool,
+    pub personal: bool,
+    pub displayed: bool,
+    pub is_vehicle: bool,
+    /// Absolute rect (personal resolved vs the player).
+    pub start: [i32; 3],
+    pub end: [i32; 3],
+    pub center: [i32; 3],
+    /// trig_dist to center + short direction (CDDA's
+    /// manager columns).
+    pub distance: i32,
+    pub direction: String,
+    /// Options pane rows (get_descriptions shape).
+    pub options: Vec<(String, String)>,
+    pub has_options: bool,
+}
+
+/// One zone-type picker row (slice 7).
+#[derive(Debug, Clone, Default)]
+pub struct UiZoneTypeRow {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub can_be_personal: bool,
 }
 
 /// One Bionics-screen row (slice 6): installed entry
@@ -4145,6 +4236,13 @@ pub enum RemainingClick {
     /// activates it (CONFIRM shape, slice 6).
     BionicToggle(usize),
     MutationToggle(usize),
+    /// Construction: clicking the selected group confirms
+    /// it (Enter shape, slice 7) — world arms the target
+    /// prompt or refuses by name.
+    ConstructionConfirm,
+    /// Zones: clicking the selected zone opens its edit
+    /// menu (Enter shape, slice 7).
+    ZoneEdit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4418,6 +4516,115 @@ pub enum SortMode {
     ConfirmSide { id: u32 },
     ConfirmAssign,
     UsageHelp,
+}
+
+/// Construction execution request (slice 7): confirm
+/// arms the target prompt or refuses by name; build
+/// executes at the chosen adjacent tile. Dispatched
+/// centrally in rules.rs `execute_construction_action`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConstructionAction {
+    Confirm { group_id: String },
+    Build { group_id: String, dir: (i32, i32) },
+}
+
+/// Construction modal sub-mode (slice 7): the
+/// "Construct where?" direction prompt
+/// (place_construction's choose_adjacent, kept over the
+/// menu grid — declared presentation deviation).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ConstructionMode {
+    #[default]
+    Normal,
+    Target { group_id: String },
+}
+
+/// Zones execution request (slice 7): every world
+/// mutation of the zones manager, dispatched centrally
+/// in rules.rs `execute_zone_action`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ZoneAction {
+    Add {
+        name: String,
+        type_id: String,
+        personal: bool,
+        start: [i32; 3],
+        end: [i32; 3],
+        options: crate::zones::ZoneOptions,
+    },
+    Remove { id: u32 },
+    Swap { id: u32, dir: i32 },
+    SetEnabled { id: u32, enabled: bool },
+    ToggleDisplay { id: u32 },
+    SetPersonalEnabled { ids: Vec<u32>, enabled: bool },
+    EditName { id: u32, name: String },
+    EditType {
+        id: u32,
+        type_id: String,
+        options: crate::zones::ZoneOptions,
+    },
+    EditOptions {
+        id: u32,
+        options: crate::zones::ZoneOptions,
+    },
+    SetPosition { id: u32, start: [i32; 3], end: [i32; 3] },
+    ShowOnMap { id: u32 },
+    /// Save-changes prompt answers (query_ynq): yes keeps
+    /// the session's edits, no reverts to the snapshot
+    /// taken when the manager opened (CDDA's zmgr-temp).
+    QuitSave,
+    QuitRevert,
+}
+
+/// A zones create/edit flow in progress (slice 7):
+/// type -> options -> name -> position, CDDA's order.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ZoneFlow {
+    pub personal: bool,
+    /// Some(id) when editing an existing zone.
+    pub edit_id: Option<u32>,
+    pub type_id: String,
+    pub options: crate::zones::ZoneOptions,
+    pub name: String,
+}
+
+/// Zones modal sub-mode (slice 7): CDDA's popups over
+/// the manager — type picker (uilist), options/name
+/// string entry, first/second point selection
+/// (look_around select_zone), the edit uilist, move
+/// position, and the save-changes query_ynq.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ZoneMode {
+    #[default]
+    Normal,
+    TypePick {
+        flow: ZoneFlow,
+        filter: TextFilter,
+        cursor: usize,
+    },
+    OptionsEntry {
+        flow: ZoneFlow,
+        buf: String,
+    },
+    NameEntry {
+        flow: ZoneFlow,
+        buf: String,
+    },
+    Position {
+        flow: ZoneFlow,
+        first: Option<[i32; 3]>,
+        cursor_pos: [i32; 3],
+    },
+    EditMenu {
+        id: u32,
+        cursor: usize,
+    },
+    MovePosition {
+        id: u32,
+        cursor_pos: [i32; 3],
+        size: [i32; 3],
+    },
+    SaveConfirm,
 }
 
 /// Verb-selector return context (slice 6): EQUIP_ARMOR
@@ -4838,6 +5045,33 @@ pub struct Ui {
     slice6_notice: String,
     /// Verb-selector return (slice 6 sort-armor equip).
     verb_return: Option<VerbReturn>,
+    /// Construction (slice 7): category tab index,
+    /// FILTER text, hide-unavailable toggle (CDDA's
+    /// function-static — session state, survives reopen),
+    /// detail scroll, modal sub-mode, notice line, and
+    /// the last selected group (uistate memory).
+    con_tab: usize,
+    con_filter: TextFilter,
+    con_hide_unavailable: bool,
+    con_scroll: usize,
+    con_mode: ConstructionMode,
+    con_notice: String,
+    con_last_group: Option<String>,
+    /// Zones (slice 7): show-all toggle (reset per open,
+    /// CDDA local), modal sub-mode, stuff_changed (the
+    /// save-prompt gate), notice line.
+    zone_show_all: bool,
+    zone_mode: ZoneMode,
+    zone_changed: bool,
+    zone_notice: String,
+    /// Overmap return context (slice 7 SHOW_ZONE_ON_MAP):
+    /// Esc/q/m/Enter return to Zones with cursor +
+    /// show-all + changed restored.
+    overmap_zone_return: Option<(usize, bool, bool)>,
+    /// Help-over-slice-7 return context: (cursor,
+    /// con_tab, zone_show_all, zone_changed) restored
+    /// when Help closes back to Construction/Zones.
+    help_slice7: Option<(usize, usize, bool, bool)>,
 }
 
 impl std::fmt::Debug for Ui {
@@ -5003,6 +5237,19 @@ impl Ui {
             sort_scroll: 0,
             slice6_notice: String::new(),
             verb_return: None,
+            con_tab: 0,
+            con_filter: TextFilter::default(),
+            con_hide_unavailable: false,
+            con_scroll: 0,
+            con_mode: ConstructionMode::Normal,
+            con_notice: String::new(),
+            con_last_group: None,
+            zone_show_all: false,
+            zone_mode: ZoneMode::Normal,
+            zone_changed: false,
+            zone_notice: String::new(),
+            overmap_zone_return: None,
+            help_slice7: None,
         }
     }
 
@@ -8122,6 +8369,28 @@ impl Ui {
             self.sort_tab = 0;
             self.sort_scroll = 0;
         }
+        // Slice 7: modal sub-modes and notices never
+        // survive a screen change. Construction keeps its
+        // tab + hide-unavailable toggle across opens
+        // (CDDA uistate / function-static) but clears the
+        // filter (construction_menu clears it on entry);
+        // zones resets show-all + changed per open
+        // (CDDA locals).
+        self.con_mode = ConstructionMode::Normal;
+        self.con_notice.clear();
+        self.con_scroll = 0;
+        if state == UiState::Construction {
+            self.con_filter = TextFilter::default();
+        }
+        self.zone_mode = ZoneMode::Normal;
+        self.zone_notice.clear();
+        if state == UiState::Zones {
+            self.zone_show_all = false;
+            self.zone_changed = false;
+        }
+        if state != UiState::Overmap {
+            self.overmap_zone_return = None;
+        }
     }
 
     /// Slice-6 openers with initial-tab rules: CDDA
@@ -8332,6 +8601,22 @@ impl Ui {
             self.scores_tab,
             self.cursor,
         );
+        // Slice 7: Help over construction/zones returns
+        // to the same tab/cursor/toggles (CDDA registers
+        // HELP_KEYBINDINGS in both contexts).
+        self.help_slice7 = if matches!(
+            prev,
+            UiState::Construction | UiState::Zones
+        ) {
+            Some((
+                self.cursor,
+                self.con_tab,
+                self.zone_show_all,
+                self.zone_changed,
+            ))
+        } else {
+            None
+        };
         let adv = (
             self.adv_sources,
             self.adv_parents.clone(),
@@ -9487,6 +9772,20 @@ impl Ui {
     /// (DISPLAY_HELP QUIT is Esc/q; HELP_KEYBINDINGS QUIT
     /// is Esc-only because `q` is search text — while
     /// editing, `q` types, which is exactly that rule).
+    /// Close Help back to the state it opened over,
+    /// restoring slice-7 tab/cursor/toggles.
+    fn close_help(&mut self) {
+        self.state = self.help_prev;
+        if let Some((cursor, con_tab, show_all, changed)) =
+            self.help_slice7.take()
+        {
+            self.cursor = cursor;
+            self.con_tab = con_tab;
+            self.zone_show_all = show_all;
+            self.zone_changed = changed;
+        }
+    }
+
     fn apply_help_key(&mut self, key_code: i32) -> bool {
         if self.help_filter.editing() {
             let changed = self.help_filter.apply_edit_key(key_code);
@@ -9501,14 +9800,14 @@ impl Ui {
         }
         match key_code {
             k if k == KEY_ESCAPE => {
-                self.state = self.help_prev;
+                self.close_help();
                 return true;
             }
             _ => {}
         }
         match char::from_u32(key_code as u32) {
             Some('q') => {
-                self.state = self.help_prev;
+                self.close_help();
                 true
             }
             Some('/' | 'f' | 'F') => self.help_filter.open_edit(),
@@ -10364,6 +10663,8 @@ impl Ui {
             UiState::Mutations => self.mutation_display_rows(_view).len(),
             UiState::BodyStatus => _view.part_rows.len(),
             UiState::SortArmor => self.sort_display_rows(_view).len(),
+            UiState::Construction => self.construction_display_rows(_view).len(),
+            UiState::Zones => self.zone_display_rows(_view).len(),
             UiState::Palette => self.palette_entries().len(),
             UiState::ContextMenu => self.context_entries.len(),
             UiState::MainMenu => MENU_TABS.len(),
@@ -11966,6 +12267,8 @@ impl Ui {
             UiState::Medical => self.render_medical(view, &layout),
             UiState::BodyStatus => self.render_body_status(view, &layout),
             UiState::SortArmor => self.render_sort_armor(view, &layout),
+            UiState::Construction => self.render_construction(view, &layout),
+            UiState::Zones => self.render_zones(view, &layout),
             UiState::ListItems => self.render_list_items(view, &layout),
             UiState::ActionMenu => self.render_actions_menu(view, &layout),
             UiState::Palette => self.render_palette(view, &layout),
@@ -16531,8 +16834,10 @@ impl Ui {
         }
         match key_code {
             k if k == KEY_ESCAPE || k == KEY_ENTER => {
-                // QUIT (Esc) / CONFIRM (Enter) close the map.
-                self.state = UiState::Gameplay;
+                // QUIT (Esc) / CONFIRM (Enter) close the map
+                // (back to Zones when opened from there,
+                // slice 7 SHOW_ZONE_ON_MAP).
+                self.close_overmap();
                 return (true, None);
             }
             k if k == KEY_KEYPAD_0 => {
@@ -16558,7 +16863,7 @@ impl Ui {
         match c {
             // QUIT: m / q / Q / Space.
             'm' | 'q' | 'Q' | ' ' => {
-                self.state = UiState::Gameplay;
+                self.close_overmap();
                 (true, None)
             }
             // CENTER (0): on the player.
@@ -16855,6 +17160,9 @@ impl Ui {
             }
             let (glyph, fg) = if cell.is_player && toggles.overlays {
                 ('@', COL_WHITE)
+            } else if toggles.overlays && cell.zone_marker.is_some() {
+                // Slice 7 displayed-zone marker.
+                ('Z', COL_YELLOW)
             } else if toggles.overlays && toggles.map_notes && cell.note_glyph.is_some() {
                 (
                     cell.note_glyph.unwrap(),
@@ -16915,6 +17223,9 @@ impl Ui {
             }
             if let Some(r) = cell.danger_radius {
                 line(g, &format!("DANGEROUS AREA! (R={r})"), COL_LIGHT_RED);
+            }
+            if let Some(zone) = &cell.zone_marker {
+                line(g, &format!("Zone: {zone}"), COL_YELLOW);
             }
         }
         if let Some(d) = om.destination {
@@ -18226,6 +18537,1105 @@ impl Ui {
     }
 
     /// Tab bar line: `[ACTIVE]  COMPLETED  FAILED`.
+    // ---- Classic-menus slice 7: construction + zones --
+    //
+    // Keyboard is CDDA 0.I-1's contexts exactly
+    // (keybindings.json CONSTRUCTION / ZONES_MANAGER +
+    // construction.cpp construction_menu + game.cpp
+    // zones_manager). Load-bearing subtleties:
+    // - CONSTRUCTION registers navigate_ui_list (j/k),
+    //   leftright (h/l) for category tabs, NEXT_TAB /
+    //   PREV_TAB, FILTER, RESET_FILTER, CONFIRM, QUIT,
+    //   HELP_KEYBINDINGS, plus TOGGLE_UNAVAILABLE_
+    //   CONSTRUCTIONS (`;`) and SCROLL_STAGE_UP/DOWN
+    //   (`<`/`>`, also shift-`,`/shift-`.` codes).
+    //   `/` filters (FILTER wins over HELP_KEYBINDINGS'
+    //   `/`); `?` is help.
+    // - ZONES_MANAGER registers navigate_ui_list,
+    //   CONFIRM (edit), QUIT, and the ADD/REMOVE/MOVE/
+    //   SHOW/TOGGLE/ENABLE/DISABLE/SHOW_ALL actions.
+    //   CHANGE_FACTION (`F`) is debug-only registration:
+    //   in normal play `F` does nothing.
+    // - Zone type picker / edit menu are CDDA uilists:
+    //   navigate, hotkey chars, FILTER `/`, CONFIRM,
+    //   QUIT Esc (UILIST.QUIT is Esc-only).
+
+    /// Construction groups for the current tab/filter/
+    /// hide-unavailable state (construction_menu's
+    /// available list): FILTER tab matches group names by
+    /// case-insensitive substring (lcmatch — exact
+    /// substring, not the tokenized TextFilter match);
+    /// other tabs match the group's category (ALL = all);
+    /// hide-unavailable drops groups with no buildable
+    /// stage.
+    pub fn construction_display_rows(
+        &self,
+        view: &UiView,
+    ) -> Vec<crate::construction::UiConstructionGroup> {
+        let cats = &view.construction.categories;
+        let tab_id = cats
+            .get(self.con_tab.min(cats.len().saturating_sub(1)))
+            .map(|(id, _)| id.as_str())
+            .unwrap_or("ALL");
+        let filter = self.con_filter.effective().to_lowercase();
+        view.construction
+            .groups
+            .iter()
+            .filter(|g| {
+                if tab_id == "FILTER" {
+                    filter.is_empty()
+                        || g.name.to_lowercase().contains(&filter)
+                } else if tab_id == "ALL" || tab_id == "DECONSTRUCT" {
+                    // CDDA lists deconstruction groups under
+                    // ALL as well; the DECONSTRUCT tab holds
+                    // the deconstruct-category groups (none
+                    // in the 0.I-1 corpus carry that
+                    // category — the tab reads empty honestly
+                    // unless the corpus gains some).
+                    tab_id == "ALL" || g.category == "DECONSTRUCT"
+                } else {
+                    g.category == tab_id
+                }
+            })
+            .filter(|g| !self.con_hide_unavailable || g.buildable)
+            .cloned()
+            .collect()
+    }
+
+    /// Restore the construction cursor to the last
+    /// selected group (CDDA uistate last_construction),
+    /// called by the opener once the view exists.
+    pub fn restore_construction_cursor(&mut self, view: &UiView) {
+        if let Some(last) = self.con_last_group.clone() {
+            let rows = self.construction_display_rows(view);
+            if let Some(i) = rows.iter().position(|g| g.group_id == last) {
+                self.cursor = i;
+            }
+        }
+    }
+
+    pub fn set_construction_notice(&mut self, notice: String) {
+        self.con_notice = notice;
+    }
+
+    /// Arm the "Construct where?" prompt (world confirm
+    /// path; CDDA place_construction).
+    pub fn arm_construction_target(&mut self, group_id: String) {
+        self.con_mode = ConstructionMode::Target { group_id };
+        self.con_notice.clear();
+    }
+
+    /// True while a slice-7 modal captures keys (`?`
+    /// help must not open over it; filter/name entry
+    /// types `?` instead).
+    pub fn slice7_capturing(&self) -> bool {
+        self.con_filter.editing()
+            || self.con_mode != ConstructionMode::Normal
+            || self.zone_mode != ZoneMode::Normal
+    }
+
+    /// Construction keys. Returns (changed, action).
+    pub fn apply_construction_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<ConstructionAction>) {
+        // Target prompt captures first: direction keys
+        // name the adjacent tile (choose_adjacent);
+        // QUIT cancels back to the list (bounded: CDDA
+        // exits to gameplay on cancel of the whole flow;
+        // the menu staying open is the declared
+        // presentation deviation).
+        if let ConstructionMode::Target { group_id } = self.con_mode.clone() {
+            if key_code == KEY_ESCAPE {
+                self.con_mode = ConstructionMode::Normal;
+                return (true, None);
+            }
+            let dir = match key_code {
+                k if k == KEY_LEFT => Some((-1, 0)),
+                k if k == KEY_RIGHT => Some((1, 0)),
+                k if k == KEY_UP => Some((0, -1)),
+                k if k == KEY_DOWN => Some((0, 1)),
+                k => keypad_dir(k),
+            }
+            .or_else(|| match char::from_u32(key_code as u32) {
+                Some('h') => Some((-1, 0)),
+                Some('j') => Some((0, 1)),
+                Some('k') => Some((0, -1)),
+                Some('l') => Some((1, 0)),
+                Some('y') => Some((-1, -1)),
+                Some('u') => Some((1, -1)),
+                Some('b') => Some((-1, 1)),
+                Some('n') => Some((1, 1)),
+                _ => None,
+            });
+            return match dir {
+                Some(dir) => {
+                    self.con_mode = ConstructionMode::Normal;
+                    (true, Some(ConstructionAction::Build { group_id, dir }))
+                }
+                None => (false, None),
+            };
+        }
+        // Filter entry captures (string input popup):
+        // Enter commits and switches to the FILTER tab
+        // (construction_menu), Esc clears.
+        if self.con_filter.editing() {
+            let was_enter = key_code == KEY_ENTER;
+            let changed = self.con_filter.apply_edit_key(key_code);
+            if changed {
+                self.cursor = 0;
+                self.con_scroll = 0;
+                if was_enter {
+                    if let Some(i) = view
+                        .construction
+                        .categories
+                        .iter()
+                        .position(|(id, _)| id == "FILTER")
+                    {
+                        self.con_tab = i;
+                    }
+                }
+            }
+            return (changed, None);
+        }
+        let rows = self.construction_display_rows(view);
+        let len = rows.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            self.con_scroll = 0;
+            if let Some(g) = rows.get(self.cursor) {
+                self.con_last_group = Some(g.group_id.clone());
+            }
+            return (changed, None);
+        }
+        let cats_len = view.construction.categories.len().max(1);
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return (true, None);
+            }
+            k if k == KEY_TAB => {
+                self.con_tab = (self.con_tab + 1) % cats_len;
+                self.cursor = 0;
+                self.con_scroll = 0;
+                return (true, None);
+            }
+            k if k == KEY_ENTER => {
+                if let Some(g) = rows.get(self.cursor) {
+                    self.con_last_group = Some(g.group_id.clone());
+                    return (
+                        true,
+                        Some(ConstructionAction::Confirm {
+                            group_id: g.group_id.clone(),
+                        }),
+                    );
+                }
+                return (false, None);
+            }
+            k if k == KEY_LEFT => {
+                self.con_tab = (self.con_tab + cats_len - 1) % cats_len;
+                self.cursor = 0;
+                self.con_scroll = 0;
+                return (true, None);
+            }
+            k if k == KEY_RIGHT => {
+                self.con_tab = (self.con_tab + 1) % cats_len;
+                self.cursor = 0;
+                self.con_scroll = 0;
+                return (true, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => {
+                self.state = UiState::Gameplay;
+                (true, None)
+            }
+            Some('h') => {
+                self.con_tab = (self.con_tab + cats_len - 1) % cats_len;
+                self.cursor = 0;
+                self.con_scroll = 0;
+                (true, None)
+            }
+            Some('l') => {
+                self.con_tab = (self.con_tab + 1) % cats_len;
+                self.cursor = 0;
+                self.con_scroll = 0;
+                (true, None)
+            }
+            // TOGGLE_UNAVAILABLE_CONSTRUCTIONS.
+            Some(';') => {
+                self.con_hide_unavailable = !self.con_hide_unavailable;
+                self.cursor = 0;
+                self.con_scroll = 0;
+                (true, None)
+            }
+            // SCROLL_STAGE_UP / DOWN (detail scroll).
+            Some('<') => {
+                self.con_scroll = self.con_scroll.saturating_sub(1);
+                (true, None)
+            }
+            Some('>') => {
+                self.con_scroll += 1;
+                (true, None)
+            }
+            // FILTER (`f`/`F`/`/`; keypad divide handled
+            // by the caller shape — code check below).
+            Some('f' | 'F' | '/') => {
+                self.con_filter.open_edit();
+                (true, None)
+            }
+            // RESET_FILTER: only on the FILTER tab with a
+            // non-empty filter (construction_menu).
+            Some('r' | 'R') => {
+                let on_filter = view
+                    .construction
+                    .categories
+                    .get(self.con_tab)
+                    .is_some_and(|(id, _)| id == "FILTER");
+                if on_filter && self.con_filter.reset() {
+                    self.con_tab = 0;
+                    self.cursor = 0;
+                    self.con_scroll = 0;
+                    (true, None)
+                } else {
+                    (false, None)
+                }
+            }
+            _ => {
+                if key_code == KEY_KEYPAD_DIVIDE {
+                    self.con_filter.open_edit();
+                    (true, None)
+                } else {
+                    (false, None)
+                }
+            }
+        }
+    }
+
+    /// Zones shown in the manager (game.cpp get_zones):
+    /// shown faction + hidden-type filter are world-side
+    /// (rows carry every zone; hidden types never reach
+    /// the view), distant filter is view-side so
+    /// SHOW_ALL_ZONES toggles without a rebuild.
+    pub fn zone_display_rows(&self, view: &UiView) -> Vec<UiZoneRow> {
+        view.zones
+            .iter()
+            .filter(|z| {
+                self.zone_show_all
+                    || crate::zones::rl_dist(
+                        view.player_pos.unwrap_or([0, 0, 0]),
+                        z.center,
+                    ) <= crate::zones::MAX_VIEW_DISTANCE
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Zone-type picker rows for a flow (query_type:
+    /// visible types name-sorted; personal picker only
+    /// can_be_personal), filter applied.
+    fn zone_type_rows(
+        &self,
+        view: &UiView,
+        flow: &ZoneFlow,
+        filter: &TextFilter,
+    ) -> Vec<UiZoneTypeRow> {
+        view.zone_types
+            .iter()
+            .filter(|t| !flow.personal || t.can_be_personal)
+            .filter(|t| filter.matches(&t.name))
+            .cloned()
+            .collect()
+    }
+
+    pub fn set_zone_notice(&mut self, notice: String) {
+        self.zone_notice = notice;
+    }
+
+    /// Open the overmap centered on a zone
+    /// (SHOW_ZONE_ON_MAP / display_zones): Esc/q/m/Enter
+    /// return to the manager with its state restored.
+    pub fn open_overmap_from_zones(&mut self, center_omt: [i32; 3]) {
+        self.overmap_zone_return =
+            Some((self.cursor, self.zone_show_all, self.zone_changed));
+        self.state = UiState::Overmap;
+        self.overmap_cursor = center_omt;
+        self.overmap_mode = OvermapMode::Map;
+        self.overmap_notice.clear();
+    }
+
+    /// Close the overmap: back to Zones when it was
+    /// opened from there, else Gameplay.
+    fn close_overmap(&mut self) {
+        if let Some((cursor, show_all, changed)) =
+            self.overmap_zone_return.take()
+        {
+            self.state = UiState::Zones;
+            self.cursor = cursor;
+            self.zone_show_all = show_all;
+            self.zone_changed = changed;
+            self.zone_mode = ZoneMode::Normal;
+        } else {
+            self.state = UiState::Gameplay;
+        }
+    }
+
+    /// Zones keys. Returns (changed, action).
+    pub fn apply_zones_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<ZoneAction>) {
+        let ch = char::from_u32(key_code as u32);
+        // Modal sub-modes capture first.
+        match self.zone_mode.clone() {
+            ZoneMode::SaveConfirm => {
+                // query_ynq YESNOQUIT: Y/y yes, N/n no,
+                // Q/q/Esc quit (stay in the manager).
+                return match ch {
+                    Some('y' | 'Y') => {
+                        self.zone_mode = ZoneMode::Normal;
+                        self.zone_changed = false;
+                        self.state = UiState::Gameplay;
+                        (true, Some(ZoneAction::QuitSave))
+                    }
+                    Some('n' | 'N') => {
+                        self.zone_mode = ZoneMode::Normal;
+                        self.zone_changed = false;
+                        self.state = UiState::Gameplay;
+                        (true, Some(ZoneAction::QuitRevert))
+                    }
+                    Some('q' | 'Q') => {
+                        self.zone_mode = ZoneMode::Normal;
+                        (true, None)
+                    }
+                    _ if key_code == KEY_ESCAPE => {
+                        self.zone_mode = ZoneMode::Normal;
+                        (true, None)
+                    }
+                    _ => (false, None),
+                };
+            }
+            ZoneMode::TypePick { flow, mut filter, mut cursor } => {
+                if filter.editing() {
+                    let changed = filter.apply_edit_key(key_code);
+                    if changed {
+                        cursor = 0;
+                    }
+                    self.zone_mode = ZoneMode::TypePick { flow, filter, cursor };
+                    return (changed, None);
+                }
+                let rows = self.zone_type_rows(view, &flow, &filter);
+                let len = rows.len();
+                cursor = cursor.min(len.saturating_sub(1));
+                let nav = match key_code {
+                    k if k == KEY_UP => Some(-1),
+                    k if k == KEY_DOWN => Some(1),
+                    k if k == KEY_PAGE_UP => Some(-10),
+                    k if k == KEY_PAGE_DOWN => Some(10),
+                    k if k == KEY_HOME => Some(-(len as i32)),
+                    k if k == KEY_END => Some(len as i32),
+                    _ => match ch {
+                        Some('k') => Some(-1),
+                        Some('j') => Some(1),
+                        _ => None,
+                    },
+                };
+                if let Some(delta) = nav {
+                    cursor = (cursor as i32 + delta)
+                        .clamp(0, len.saturating_sub(1) as i32)
+                        as usize;
+                    self.zone_mode = ZoneMode::TypePick { flow, filter, cursor };
+                    return (true, None);
+                }
+                match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.zone_mode = ZoneMode::Normal;
+                        return (true, None);
+                    }
+                    k if k == KEY_ENTER => {
+                        let Some(row) = rows.get(cursor).cloned() else {
+                            return (false, None);
+                        };
+                        let mut flow = flow;
+                        flow.type_id = row.id.clone();
+                        flow.options = Default::default();
+                        // Options query at creation
+                        // (query_at_creation), then name
+                        // (add) or straight to the edit
+                        // action (edit type).
+                        if crate::zones::ZoneOptions::has_options(&row.id) {
+                            self.zone_mode = ZoneMode::OptionsEntry {
+                                flow,
+                                buf: String::new(),
+                            };
+                        } else if let Some(id) = flow.edit_id {
+                            self.zone_mode = ZoneMode::Normal;
+                            self.zone_changed = true;
+                            return (
+                                true,
+                                Some(ZoneAction::EditType {
+                                    id,
+                                    type_id: row.id,
+                                    options: flow.options,
+                                }),
+                            );
+                        } else {
+                            self.zone_mode = ZoneMode::NameEntry {
+                                buf: row.name.clone(),
+                                flow,
+                            };
+                        }
+                        return (true, None);
+                    }
+                    _ => {}
+                }
+                return match ch {
+                    Some('/') => {
+                        filter.open_edit();
+                        self.zone_mode =
+                            ZoneMode::TypePick { flow, filter, cursor };
+                        (true, None)
+                    }
+                    _ if key_code == KEY_KEYPAD_DIVIDE => {
+                        filter.open_edit();
+                        self.zone_mode =
+                            ZoneMode::TypePick { flow, filter, cursor };
+                        (true, None)
+                    }
+                    _ => (false, None),
+                };
+            }
+            ZoneMode::OptionsEntry { flow, mut buf } => {
+                let yes_no = crate::zones::ZoneOptions::prompt(&flow.type_id)
+                    .is_some_and(|(_, yn)| yn);
+                if yes_no {
+                    return match ch {
+                        Some('y' | 'Y' | 'n' | 'N') => {
+                            let mut flow = flow;
+                            flow.options.ignore_contents =
+                                matches!(ch, Some('y' | 'Y'));
+                            self.zone_after_options(view, flow)
+                        }
+                        _ if key_code == KEY_ESCAPE => {
+                            self.zone_mode = ZoneMode::Normal;
+                            (true, None)
+                        }
+                        _ => (false, None),
+                    };
+                }
+                return match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.zone_mode = ZoneMode::Normal;
+                        (true, None)
+                    }
+                    k if k == KEY_BACKSPACE => {
+                        buf.pop();
+                        self.zone_mode = ZoneMode::OptionsEntry { flow, buf };
+                        (true, None)
+                    }
+                    k if k == KEY_ENTER => {
+                        let mut flow = flow;
+                        flow.options.mark = buf;
+                        self.zone_after_options(view, flow)
+                    }
+                    k if (32..127).contains(&k) => {
+                        if let Some(c) = ch {
+                            buf.push(c);
+                        }
+                        self.zone_mode = ZoneMode::OptionsEntry { flow, buf };
+                        (true, None)
+                    }
+                    _ => (false, None),
+                };
+            }
+            ZoneMode::NameEntry { flow, mut buf } => {
+                return match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.zone_mode = ZoneMode::Normal;
+                        (true, None)
+                    }
+                    k if k == KEY_BACKSPACE => {
+                        buf.pop();
+                        self.zone_mode = ZoneMode::NameEntry { flow, buf };
+                        (true, None)
+                    }
+                    k if k == KEY_ENTER => {
+                        // query_name: empty becomes
+                        // "<no name>" on edit; on add the
+                        // default was prefilled.
+                        let name = if buf.is_empty() {
+                            "<no name>".to_string()
+                        } else {
+                            buf
+                        };
+                        if let Some(id) = flow.edit_id {
+                            self.zone_mode = ZoneMode::Normal;
+                            self.zone_changed = true;
+                            (true, Some(ZoneAction::EditName { id, name }))
+                        } else {
+                            let mut flow = flow;
+                            flow.name = name;
+                            self.zone_mode = ZoneMode::Position {
+                                flow,
+                                first: None,
+                                cursor_pos: view
+                                    .player_pos
+                                    .unwrap_or([0, 0, 0]),
+                            };
+                            (true, None)
+                        }
+                    }
+                    k if (32..127).contains(&k) => {
+                        if let Some(c) = ch {
+                            buf.push(c);
+                        }
+                        self.zone_mode = ZoneMode::NameEntry { flow, buf };
+                        (true, None)
+                    }
+                    _ => (false, None),
+                };
+            }
+            ZoneMode::Position { flow, first, mut cursor_pos } => {
+                if let Some(new_pos) = self.zone_cursor_move(key_code, view, cursor_pos) {
+                    cursor_pos = new_pos;
+                    self.zone_mode =
+                        ZoneMode::Position { flow, first, cursor_pos };
+                    return (true, None);
+                }
+                return match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.zone_mode = ZoneMode::Normal;
+                        (true, None)
+                    }
+                    k if k == KEY_ENTER => match first {
+                        None => {
+                            self.zone_mode = ZoneMode::Position {
+                                flow,
+                                first: Some(cursor_pos),
+                                cursor_pos,
+                            };
+                            (true, None)
+                        }
+                        Some(first_pos) => {
+                            self.zone_mode = ZoneMode::Normal;
+                            self.zone_changed = true;
+                            let (start, end) =
+                                Self::normalize_rect(first_pos, cursor_pos);
+                            if let Some(id) = flow.edit_id {
+                                (
+                                    true,
+                                    Some(ZoneAction::SetPosition {
+                                        id,
+                                        start: Self::rel_rect(
+                                            start,
+                                            flow.personal,
+                                            view,
+                                        ),
+                                        end: Self::rel_rect(end, flow.personal, view),
+                                    }),
+                                )
+                            } else {
+                                (
+                                    true,
+                                    Some(ZoneAction::Add {
+                                        name: flow.name,
+                                        type_id: flow.type_id,
+                                        personal: flow.personal,
+                                        start: Self::rel_rect(
+                                            start,
+                                            flow.personal,
+                                            view,
+                                        ),
+                                        end: Self::rel_rect(end, flow.personal, view),
+                                        options: flow.options,
+                                    }),
+                                )
+                            }
+                        }
+                    },
+                    _ => match ch {
+                        Some('q' | 'Q' | ' ') => {
+                            self.zone_mode = ZoneMode::Normal;
+                            (true, None)
+                        }
+                        _ => (false, None),
+                    },
+                };
+            }
+            ZoneMode::MovePosition { id, mut cursor_pos, size } => {
+                if let Some(new_pos) = self.zone_cursor_move(key_code, view, cursor_pos) {
+                    cursor_pos = new_pos;
+                    self.zone_mode =
+                        ZoneMode::MovePosition { id, cursor_pos, size };
+                    return (true, None);
+                }
+                return match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.zone_mode = ZoneMode::Normal;
+                        (true, None)
+                    }
+                    k if k == KEY_ENTER => {
+                        self.zone_mode = ZoneMode::Normal;
+                        let row = view.zones.iter().find(|z| z.id == id);
+                        let personal =
+                            row.is_some_and(|z| z.personal);
+                        let start = cursor_pos;
+                        let end = [
+                            cursor_pos[0] + size[0],
+                            cursor_pos[1] + size[1],
+                            cursor_pos[2] + size[2],
+                        ];
+                        // CDDA: unchanged start = no change.
+                        if row.is_some_and(|z| z.start == start) {
+                            return (true, None);
+                        }
+                        self.zone_changed = true;
+                        (
+                            true,
+                            Some(ZoneAction::SetPosition {
+                                id,
+                                start: Self::rel_rect(start, personal, view),
+                                end: Self::rel_rect(end, personal, view),
+                            }),
+                        )
+                    }
+                    _ => match ch {
+                        Some('q' | 'Q' | ' ') => {
+                            self.zone_mode = ZoneMode::Normal;
+                            (true, None)
+                        }
+                        _ => (false, None),
+                    },
+                };
+            }
+            ZoneMode::EditMenu { id, mut cursor } => {
+                let row = view.zones.iter().find(|z| z.id == id).cloned();
+                let Some(row) = row else {
+                    self.zone_mode = ZoneMode::Normal;
+                    return (true, None);
+                };
+                // uilist entries 1..5 with hotkeys;
+                // disabled entries (no options / vehicle)
+                // refuse selection.
+                let enabled = [
+                    true,
+                    true,
+                    row.has_options,
+                    !row.is_vehicle,
+                    !row.is_vehicle,
+                ];
+                let pick = match ch {
+                    Some(c @ '1'..='5') => Some(c as usize - '1' as usize),
+                    _ if key_code == KEY_ENTER => Some(cursor),
+                    _ => None,
+                };
+                if let Some(idx) = pick {
+                    if !enabled[idx] {
+                        return (false, None);
+                    }
+                    return self.zone_edit_pick(view, &row, idx);
+                }
+                let nav = match key_code {
+                    k if k == KEY_UP => Some(-1),
+                    k if k == KEY_DOWN => Some(1),
+                    _ => match ch {
+                        Some('k') => Some(-1),
+                        Some('j') => Some(1),
+                        _ => None,
+                    },
+                };
+                if let Some(delta) = nav {
+                    cursor = (cursor as i32 + delta).clamp(0, 4) as usize;
+                    self.zone_mode = ZoneMode::EditMenu { id, cursor };
+                    return (true, None);
+                }
+                return match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.zone_mode = ZoneMode::Normal;
+                        (true, None)
+                    }
+                    _ => (false, None),
+                };
+            }
+            ZoneMode::Normal => {}
+        }
+        // Manager list keys (ZONES_MANAGER context).
+        let rows = self.zone_display_rows(view);
+        let len = rows.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return (changed, None);
+        }
+        let cur = rows.get(self.cursor).cloned();
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                return (true, self.zone_quit());
+            }
+            k if k == KEY_ENTER => {
+                if let Some(row) = cur {
+                    self.zone_mode =
+                        ZoneMode::EditMenu { id: row.id, cursor: 0 };
+                    return (true, None);
+                }
+                return (false, None);
+            }
+            _ => {}
+        }
+        match ch {
+            Some('q' | 'Q' | ' ') => (true, self.zone_quit()),
+            // ADD_ZONE / ADD_PERSONAL_ZONE.
+            Some('a' | 'A') => {
+                self.zone_mode = ZoneMode::TypePick {
+                    flow: ZoneFlow::default(),
+                    filter: TextFilter::default(),
+                    cursor: 0,
+                };
+                (true, None)
+            }
+            Some('p' | 'P') => {
+                self.zone_mode = ZoneMode::TypePick {
+                    flow: ZoneFlow {
+                        personal: true,
+                        ..Default::default()
+                    },
+                    filter: TextFilter::default(),
+                    cursor: 0,
+                };
+                (true, None)
+            }
+            // SHOW_ALL_ZONES (active index resets, CDDA).
+            Some('s' | 'S') => {
+                self.zone_show_all = !self.zone_show_all;
+                self.cursor = 0;
+                (true, None)
+            }
+            // ENABLE/DISABLE_PERSONAL_ZONES over the
+            // SHOWN list (CDDA iterates `zones`).
+            Some('z' | 'Z') => {
+                let ids: Vec<u32> = rows
+                    .iter()
+                    .filter(|z| z.personal && !z.enabled)
+                    .map(|z| z.id)
+                    .collect();
+                if ids.is_empty() {
+                    (false, None)
+                } else {
+                    self.zone_changed = true;
+                    (
+                        true,
+                        Some(ZoneAction::SetPersonalEnabled {
+                            ids,
+                            enabled: true,
+                        }),
+                    )
+                }
+            }
+            Some('x' | 'X') => {
+                let ids: Vec<u32> = rows
+                    .iter()
+                    .filter(|z| z.personal && z.enabled)
+                    .map(|z| z.id)
+                    .collect();
+                if ids.is_empty() {
+                    (false, None)
+                } else {
+                    self.zone_changed = true;
+                    (
+                        true,
+                        Some(ZoneAction::SetPersonalEnabled {
+                            ids,
+                            enabled: false,
+                        }),
+                    )
+                }
+            }
+            _ => {
+                let Some(row) = cur else {
+                    return (false, None);
+                };
+                match ch {
+                    // REMOVE_ZONE (no confirmation, CDDA;
+                    // active index decrements).
+                    Some('r' | 'R') => {
+                        self.zone_changed = true;
+                        self.cursor = self.cursor.saturating_sub(1);
+                        (true, Some(ZoneAction::Remove { id: row.id }))
+                    }
+                    // MOVE_ZONE_UP (`=`/`+`) / DOWN (`-`):
+                    // cursor follows the zone.
+                    Some('=' | '+') => {
+                        if self.cursor == 0 {
+                            (false, None)
+                        } else {
+                            self.zone_changed = true;
+                            self.cursor -= 1;
+                            (
+                                true,
+                                Some(ZoneAction::Swap {
+                                    id: row.id,
+                                    dir: -1,
+                                }),
+                            )
+                        }
+                    }
+                    Some('-') => {
+                        if self.cursor + 1 >= len {
+                            (false, None)
+                        } else {
+                            self.zone_changed = true;
+                            self.cursor += 1;
+                            (
+                                true,
+                                Some(ZoneAction::Swap {
+                                    id: row.id,
+                                    dir: 1,
+                                }),
+                            )
+                        }
+                    }
+                    Some('m' | 'M') => {
+                        (true, Some(ZoneAction::ShowOnMap { id: row.id }))
+                    }
+                    Some('t' | 'T') => {
+                        self.zone_changed = true;
+                        (
+                            true,
+                            Some(ZoneAction::ToggleDisplay { id: row.id }),
+                        )
+                    }
+                    Some('e' | 'E') => {
+                        self.zone_changed = true;
+                        (
+                            true,
+                            Some(ZoneAction::SetEnabled {
+                                id: row.id,
+                                enabled: true,
+                            }),
+                        )
+                    }
+                    Some('d' | 'D') => {
+                        self.zone_changed = true;
+                        (
+                            true,
+                            Some(ZoneAction::SetEnabled {
+                                id: row.id,
+                                enabled: false,
+                            }),
+                        )
+                    }
+                    // CHANGE_FACTION is debug-only: `F`
+                    // does nothing in normal play.
+                    _ => (false, None),
+                }
+            }
+        }
+    }
+
+    /// QUIT from the manager: save prompt when changed
+    /// (query_ynq "Save changes?"), else close.
+    fn zone_quit(&mut self) -> Option<ZoneAction> {
+        if self.zone_changed {
+            self.zone_mode = ZoneMode::SaveConfirm;
+            None
+        } else {
+            self.state = UiState::Gameplay;
+            None
+        }
+    }
+
+    /// After the options query: name entry (add), edit
+    /// action (edit type / edit options).
+    fn zone_after_options(
+        &mut self,
+        view: &UiView,
+        flow: ZoneFlow,
+    ) -> (bool, Option<ZoneAction>) {
+        if let Some(id) = flow.edit_id {
+            self.zone_mode = ZoneMode::Normal;
+            self.zone_changed = true;
+            // Edit-type flow carries a new type_id that
+            // differs from the zone's current one;
+            // edit-options keeps it.
+            let current = view
+                .zones
+                .iter()
+                .find(|z| z.id == id)
+                .map(|z| z.type_id.clone());
+            if current.as_deref() != Some(flow.type_id.as_str()) {
+                (
+                    true,
+                    Some(ZoneAction::EditType {
+                        id,
+                        type_id: flow.type_id,
+                        options: flow.options,
+                    }),
+                )
+            } else {
+                (
+                    true,
+                    Some(ZoneAction::EditOptions {
+                        id,
+                        options: flow.options,
+                    }),
+                )
+            }
+        } else {
+            let suggestion = if flow.options.mark.is_empty() {
+                view.zone_types
+                    .iter()
+                    .find(|t| t.id == flow.type_id)
+                    .map(|t| t.name.clone())
+                    .unwrap_or_default()
+            } else {
+                flow.options.mark.clone()
+            };
+            self.zone_mode = ZoneMode::NameEntry { flow, buf: suggestion };
+            (true, None)
+        }
+    }
+
+    /// Edit-menu selection (game.cpp CONFIRM uilist).
+    fn zone_edit_pick(
+        &mut self,
+        view: &UiView,
+        row: &UiZoneRow,
+        idx: usize,
+    ) -> (bool, Option<ZoneAction>) {
+        let flow = ZoneFlow {
+            personal: row.personal,
+            edit_id: Some(row.id),
+            type_id: row.type_id.clone(),
+            options: Default::default(),
+            name: row.name.clone(),
+        };
+        match idx {
+            0 => {
+                self.zone_mode = ZoneMode::NameEntry {
+                    buf: row.name.clone(),
+                    flow,
+                };
+            }
+            1 => {
+                self.zone_mode = ZoneMode::TypePick {
+                    flow,
+                    filter: TextFilter::default(),
+                    cursor: 0,
+                };
+            }
+            2 => {
+                self.zone_mode = ZoneMode::OptionsEntry {
+                    flow,
+                    buf: String::new(),
+                };
+            }
+            3 => {
+                self.zone_mode = ZoneMode::Position {
+                    flow,
+                    first: None,
+                    cursor_pos: view.player_pos.unwrap_or([0, 0, 0]),
+                };
+            }
+            _ => {
+                self.zone_mode = ZoneMode::MovePosition {
+                    id: row.id,
+                    cursor_pos: row.start,
+                    size: [
+                        row.end[0] - row.start[0],
+                        row.end[1] - row.start[1],
+                        row.end[2] - row.start[2],
+                    ],
+                };
+            }
+        }
+        (true, None)
+    }
+
+    /// Position-selection cursor movement (LOOK context
+    /// directions + LEVEL_UP/DOWN + CENTER), shared by
+    /// first/second point and move-position.
+    fn zone_cursor_move(
+        &self,
+        key_code: i32,
+        view: &UiView,
+        cursor_pos: [i32; 3],
+    ) -> Option<[i32; 3]> {
+        let dir = match key_code {
+            k if k == KEY_LEFT => Some((-1, 0)),
+            k if k == KEY_RIGHT => Some((1, 0)),
+            k if k == KEY_UP => Some((0, -1)),
+            k if k == KEY_DOWN => Some((0, 1)),
+            k => keypad_dir(k),
+        }
+        .or_else(|| match char::from_u32(key_code as u32) {
+            Some('h') => Some((-1, 0)),
+            Some('j') => Some((0, 1)),
+            Some('k') => Some((0, -1)),
+            Some('l') => Some((1, 0)),
+            Some('y') => Some((-1, -1)),
+            Some('u') => Some((1, -1)),
+            Some('b') => Some((-1, 1)),
+            Some('n') => Some((1, 1)),
+            _ => None,
+        });
+        if let Some((dx, dy)) = dir {
+            return Some([
+                cursor_pos[0] + dx,
+                cursor_pos[1] + dy,
+                cursor_pos[2],
+            ]);
+        }
+        // CENTER (`0` / KEYPAD_0): cursor back to the
+        // player tile (look_around CENTER).
+        if key_code == KEY_KEYPAD_0
+            || char::from_u32(key_code as u32) == Some('0')
+        {
+            return view.player_pos;
+        }
+        let dz = match key_code {
+            k if k == KEY_PAGE_UP => Some(1),
+            k if k == KEY_PAGE_DOWN => Some(-1),
+            _ => match char::from_u32(key_code as u32) {
+                // LEVEL_UP (`<`, shift-`,` code) /
+                // LEVEL_DOWN (`>`, shift-`.` code).
+                Some('<' | ',') => Some(1),
+                Some('>' | '.') => Some(-1),
+                _ => None,
+            },
+        }?;
+        Some([cursor_pos[0], cursor_pos[1], cursor_pos[2] + dz])
+    }
+
+
+    /// Rect min/max normalization per axis
+    /// (query_position).
+    fn normalize_rect(
+        a: [i32; 3],
+        b: [i32; 3],
+    ) -> ([i32; 3], [i32; 3]) {
+        (
+            [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])],
+            [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])],
+        )
+    }
+
+    /// Personal zones store rect corners relative to
+    /// the player (query_personal_position).
+    fn rel_rect(pos: [i32; 3], personal: bool, view: &UiView) -> [i32; 3] {
+        if personal {
+            let p = view.player_pos.unwrap_or([0, 0, 0]);
+            [pos[0] - p[0], pos[1] - p[1], pos[2] - p[2]]
+        } else {
+            pos
+        }
+    }
+
     fn tab_bar(tabs: &[&str], active: usize) -> String {
         tabs.iter()
             .enumerate()
@@ -19126,6 +20536,585 @@ impl Ui {
             );
         }
     }
+
+    /// Construction screen (slice 7): category tabs,
+    /// group list, stage detail pane (construction_menu
+    /// shape, bounded to the Classic grid).
+    fn render_construction(&mut self, view: &UiView, layout: &Layout) {
+        let rows = self.construction_display_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Construction", COL_ACCENT, COL_BG);
+        // Category tabs in file order (ALL first, FILTER
+        // last), two rows so every tab name is visible.
+        let cats = &view.construction.categories;
+        let names: Vec<&str> = cats.iter().map(|(_, n)| n.as_str()).collect();
+        let split = names.len().div_ceil(2);
+        if !names.is_empty() {
+            g.text(2, 2, &Self::tab_bar(&names[..split], self.con_tab.min(split - 1)), COL_FG, COL_BG);
+            if names.len() > split {
+                let active2 = if self.con_tab >= split {
+                    self.con_tab - split
+                } else {
+                    usize::MAX
+                };
+                g.text(2, 3, &Self::tab_bar(&names[split..], active2), COL_FG, COL_BG);
+            }
+        }
+        // Filter / mode banner row.
+        match &self.con_mode {
+            ConstructionMode::Target { group_id } => {
+                let name = view
+                    .construction
+                    .groups
+                    .iter()
+                    .find(|gr| &gr.group_id == group_id)
+                    .map(|gr| gr.name.clone())
+                    .unwrap_or_else(|| group_id.clone());
+                g.text(
+                    2,
+                    4,
+                    &format!(
+                        "Construct where? {name} (direction key; Esc cancels)"
+                    ),
+                    COL_YELLOW,
+                    COL_BG,
+                );
+            }
+            ConstructionMode::Normal => {
+                if self.con_filter.editing()
+                    || !self.con_filter.effective().is_empty()
+                {
+                    g.text(
+                        2,
+                        4,
+                        &format!(
+                            "Search: {}{}",
+                            self.con_filter.effective(),
+                            if self.con_filter.editing() { "_" } else { "" }
+                        ),
+                        COL_YELLOW,
+                        COL_BG,
+                    );
+                } else if self.con_hide_unavailable {
+                    g.text(
+                        2,
+                        4,
+                        "Hiding unavailable constructions",
+                        COL_DIM,
+                        COL_BG,
+                    );
+                }
+            }
+        }
+        let list_w = (layout.cols / 2).max(30);
+        let detail_x = list_w + 4;
+        let page = layout.rows.saturating_sub(9).max(1);
+        let top = if cursor >= page { cursor + 1 - page } else { 0 };
+        if rows.is_empty() {
+            let empty = if view.construction.groups.is_empty() {
+                "You can not construct anything here."
+            } else {
+                "(no constructions match)"
+            };
+            g.text(2, 6, empty, COL_DIM, COL_BG);
+        }
+        for (i, r) in rows.iter().enumerate().skip(top).take(page) {
+            let y = 6 + (i - top);
+            if y >= layout.rows.saturating_sub(3) {
+                break;
+            }
+            let selected = i == cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+            }
+            let marker = if selected { ">" } else { " " };
+            let suffix = if r.buildable { "" } else { " (unavailable)" };
+            let label: String =
+                format!("{marker} {}{suffix}", r.name).chars().take(list_w).collect();
+            g.text(
+                2,
+                y,
+                &label,
+                if selected {
+                    COL_ACCENT
+                } else if r.buildable {
+                    COL_FG
+                } else {
+                    COL_DIM
+                },
+                bg,
+            );
+        }
+        // Detail pane: stages of the selected group
+        // (construction_menu detail buffer; `<`/`>`
+        // scroll it).
+        if let Some(group) = rows.get(cursor) {
+            let width = layout.cols.saturating_sub(detail_x + 2).max(10);
+            let mut lines: Vec<(String, [u8; 4])> = Vec::new();
+            let multi = group.stages.len() > 1;
+            for (i, stage) in group.stages.iter().enumerate() {
+                if self.con_hide_unavailable && !stage.buildable {
+                    // CDDA detail skips spot-invalid stages
+                    // when hiding; bounded: skip unbuildable.
+                    continue;
+                }
+                if multi {
+                    lines.push((
+                        format!(
+                            "Stage/Variant #{}: {}",
+                            i + 1,
+                            stage.result_name
+                        ),
+                        COL_ACCENT,
+                    ));
+                } else {
+                    lines.push((
+                        format!("Result: {}", stage.result_name),
+                        COL_ACCENT,
+                    ));
+                }
+                if !stage.result_desc.is_empty() {
+                    for line in Self::wrap_plain(&stage.result_desc, width) {
+                        lines.push((line, COL_DIM));
+                    }
+                }
+                if stage.skills.is_empty() {
+                    lines.push(("Required skills: N/A".to_string(), COL_FG));
+                } else {
+                    let text = stage
+                        .skills
+                        .iter()
+                        .map(|(s, lvl, _)| format!("{s} {lvl}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    lines.push((format!("Required skills: {text}"), COL_FG));
+                }
+                if !stage.pre_terrain_names.is_empty() {
+                    lines.push((
+                        format!(
+                            "Requires: {}",
+                            stage.pre_terrain_names.join(", ")
+                        ),
+                        COL_FG,
+                    ));
+                }
+                if let Some(note) = &stage.pre_note {
+                    lines.push((format!("Annotation: {note}"), COL_DIM));
+                }
+                lines.push((
+                    format!(
+                        "Time: {}",
+                        crate::construction::duration_label(
+                            stage.time_seconds
+                        )
+                    ),
+                    COL_FG,
+                ));
+                for (text, ok) in &stage.requirements {
+                    lines.push((
+                        format!("{} {text}", if *ok { "+" } else { "-" }),
+                        if *ok { COL_GREEN } else { COL_RED },
+                    ));
+                }
+                for reason in &stage.reasons {
+                    for line in Self::wrap_plain(reason, width) {
+                        lines.push((line, COL_RED));
+                    }
+                }
+                lines.push((String::new(), COL_FG));
+            }
+            let scroll = self.con_scroll.min(lines.len().saturating_sub(1));
+            for (i, (line, color)) in lines.iter().skip(scroll).enumerate() {
+                let y = 6 + i;
+                if y >= layout.rows.saturating_sub(3) {
+                    break;
+                }
+                let text: String = line.chars().take(width).collect();
+                g.text(detail_x, y, &text, *color, COL_BG);
+            }
+        }
+        if !self.con_notice.is_empty() {
+            let text: String =
+                self.con_notice.chars().take(layout.cols.saturating_sub(4)).collect();
+            g.text(2, layout.rows.saturating_sub(2), &text, COL_YELLOW, COL_BG);
+        }
+        if layout.rows >= 1 {
+            let toggle = if self.con_hide_unavailable {
+                "; show unavailable"
+            } else {
+                "; hide unavailable"
+            };
+            g.text(
+                2,
+                layout.rows - 1,
+                &format!(
+                    "h/l/Tab category   / filter   {toggle}   </> scroll stage   Enter construct   Esc/q close"
+                ),
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    /// Zones manager screen (slice 7): zone list +
+    /// options pane (zones_manager shape), with the
+    /// modal popups rendered over the list area.
+    fn render_zones(&mut self, view: &UiView, layout: &Layout) {
+        let rows = self.zone_display_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let pick_types = match &self.zone_mode {
+            ZoneMode::TypePick { flow, filter, .. } => {
+                self.zone_type_rows(view, flow, filter)
+            }
+            _ => Vec::new(),
+        };
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Zones manager", COL_ACCENT, COL_BG);
+        let show_label = if self.zone_show_all {
+            "Showing all zones"
+        } else {
+            "Hiding distant zones"
+        };
+        g.text(
+            2,
+            2,
+            &format!(
+                "[a] Add  [p] Personal  [r] Remove  [e] Enable  [d] Disable  [t] Toggle zone display  [z] Enable personal  [x] Disable personal"
+            ),
+            COL_DIM,
+            COL_BG,
+        );
+        g.text(
+            2,
+            3,
+            &format!(
+                "[=] Move up  [-] Move down  [Enter] Edit  [s] {show_label}  [m] Map   Shown faction: {}",
+                crate::zones::ZONES_FACTION
+            ),
+            COL_DIM,
+            COL_BG,
+        );
+        let list_w = (layout.cols / 2).max(30);
+        let detail_x = list_w + 4;
+        let page = layout.rows.saturating_sub(9).max(1);
+        match &self.zone_mode {
+            ZoneMode::TypePick { flow: _, filter, cursor: pick } => {
+                let types = &pick_types;
+                let pick = (*pick).min(types.len().saturating_sub(1));
+                g.text(2, 5, "Select zone type:", COL_YELLOW, COL_BG);
+                if filter.editing() || !filter.effective().is_empty() {
+                    g.text(
+                        24,
+                        5,
+                        &format!("Filter: {}_", filter.effective()),
+                        COL_YELLOW,
+                        COL_BG,
+                    );
+                }
+                let top = if pick >= page { pick + 1 - page } else { 0 };
+                if types.is_empty() {
+                    g.text(2, 6, "(no zone types match)", COL_DIM, COL_BG);
+                }
+                for (i, t) in types.iter().enumerate().skip(top).take(page) {
+                    let y = 6 + (i - top);
+                    if y >= layout.rows.saturating_sub(3) {
+                        break;
+                    }
+                    let selected = i == pick;
+                    let bg = if selected { COL_HILITE_BG } else { COL_BG };
+                    if selected {
+                        g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+                    }
+                    let label: String = format!(
+                        "{} {}",
+                        if selected { ">" } else { " " },
+                        t.name
+                    )
+                    .chars()
+                    .take(list_w)
+                    .collect();
+                    g.text(
+                        2,
+                        y,
+                        &label,
+                        if selected { COL_ACCENT } else { COL_FG },
+                        bg,
+                    );
+                }
+                if let Some(t) = types.get(pick) {
+                    let width =
+                        layout.cols.saturating_sub(detail_x + 2).max(10);
+                    g.text(detail_x, 6, &t.name, COL_ACCENT, COL_BG);
+                    for (i, line) in
+                        Self::wrap_plain(&t.description, width).iter().enumerate()
+                    {
+                        g.text(detail_x, 8 + i, line, COL_FG, COL_BG);
+                    }
+                }
+            }
+            ZoneMode::OptionsEntry { flow, buf } => {
+                let (title, yes_no) =
+                    crate::zones::ZoneOptions::prompt(&flow.type_id)
+                        .unwrap_or(("Options:", false));
+                if yes_no {
+                    g.text(
+                        2,
+                        6,
+                        &format!("{title} [y]es [n]o"),
+                        COL_YELLOW,
+                        COL_BG,
+                    );
+                } else {
+                    g.text(
+                        2,
+                        6,
+                        &format!("{title} {buf}_"),
+                        COL_YELLOW,
+                        COL_BG,
+                    );
+                }
+            }
+            ZoneMode::NameEntry { buf, .. } => {
+                g.text(
+                    2,
+                    6,
+                    &format!("Zone name: {buf}_"),
+                    COL_YELLOW,
+                    COL_BG,
+                );
+            }
+            ZoneMode::Position { first, cursor_pos, .. } => {
+                let title = if first.is_none() {
+                    "Select first point."
+                } else {
+                    "Select second point."
+                };
+                g.text(2, 6, title, COL_YELLOW, COL_BG);
+                g.text(
+                    2,
+                    8,
+                    &format!(
+                        "Cursor: ({}, {}, {})",
+                        cursor_pos[0], cursor_pos[1], cursor_pos[2]
+                    ),
+                    COL_FG,
+                    COL_BG,
+                );
+                if let Some(f) = first {
+                    g.text(
+                        2,
+                        9,
+                        &format!(
+                            "First point: ({}, {}, {})",
+                            f[0], f[1], f[2]
+                        ),
+                        COL_FG,
+                        COL_BG,
+                    );
+                }
+                g.text(
+                    2,
+                    11,
+                    "Direction keys move, Enter selects, Esc cancels.",
+                    COL_DIM,
+                    COL_BG,
+                );
+            }
+            ZoneMode::MovePosition { cursor_pos, size, .. } => {
+                g.text(2, 6, "Moving zone.", COL_YELLOW, COL_BG);
+                g.text(
+                    2,
+                    8,
+                    &format!(
+                        "New start: ({}, {}, {})  size ({}, {}, {})",
+                        cursor_pos[0],
+                        cursor_pos[1],
+                        cursor_pos[2],
+                        size[0] + 1,
+                        size[1] + 1,
+                        size[2] + 1
+                    ),
+                    COL_FG,
+                    COL_BG,
+                );
+                g.text(
+                    2,
+                    11,
+                    "Direction keys move, Enter selects, Esc cancels.",
+                    COL_DIM,
+                    COL_BG,
+                );
+            }
+            ZoneMode::EditMenu { id, cursor: pick } => {
+                g.text(
+                    2,
+                    5,
+                    "What do you want to change:",
+                    COL_YELLOW,
+                    COL_BG,
+                );
+                let row = view.zones.iter().find(|z| z.id == *id);
+                let options_label = if row
+                    .is_some_and(|z| z.type_id == "LOOT_CUSTOM")
+                {
+                    "Edit filter"
+                } else {
+                    "Edit options"
+                };
+                let entries = [
+                    ("Edit name", true),
+                    ("Edit type", true),
+                    (
+                        options_label,
+                        row.is_some_and(|z| z.has_options),
+                    ),
+                    (
+                        "Edit position",
+                        row.is_some_and(|z| !z.is_vehicle),
+                    ),
+                    (
+                        "Move position",
+                        row.is_some_and(|z| !z.is_vehicle),
+                    ),
+                ];
+                for (i, (label, enabled)) in entries.iter().enumerate() {
+                    let y = 6 + i;
+                    let selected = i == *pick;
+                    let bg = if selected { COL_HILITE_BG } else { COL_BG };
+                    if selected {
+                        g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+                    }
+                    g.text(
+                        2,
+                        y,
+                        &format!("{} {}", i + 1, label),
+                        if !enabled {
+                            COL_DIM
+                        } else if selected {
+                            COL_ACCENT
+                        } else {
+                            COL_FG
+                        },
+                        bg,
+                    );
+                }
+            }
+            ZoneMode::SaveConfirm => {
+                g.text(
+                    2,
+                    6,
+                    "Save changes? [y]es [n]o [q]uit",
+                    COL_YELLOW,
+                    COL_BG,
+                );
+            }
+            ZoneMode::Normal => {
+                let top = if cursor >= page {
+                    cursor + 1 - page
+                } else {
+                    0
+                };
+                if rows.is_empty() {
+                    g.text(2, 6, "No Zones defined.", COL_DIM, COL_BG);
+                }
+                for (i, r) in rows.iter().enumerate().skip(top).take(page) {
+                    let y = 6 + (i - top);
+                    if y >= layout.rows.saturating_sub(3) {
+                        break;
+                    }
+                    let selected = i == cursor;
+                    let bg = if selected { COL_HILITE_BG } else { COL_BG };
+                    if selected {
+                        g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+                    }
+                    let marker = if selected { ">>" } else { "  " };
+                    let personal = if r.personal { "P: " } else { "" };
+                    let mut label = format!(
+                        "{marker} {personal}{}  {} {}",
+                        r.name, r.distance, r.direction
+                    );
+                    if !r.enabled {
+                        label.push_str(" (disabled)");
+                    }
+                    if !r.displayed {
+                        label.push_str(" (not shown)");
+                    }
+                    if r.is_vehicle {
+                        label.push_str(" *");
+                    }
+                    let label: String =
+                        label.chars().take(list_w).collect();
+                    g.text(
+                        2,
+                        y,
+                        &label,
+                        if selected {
+                            COL_ACCENT
+                        } else if r.enabled {
+                            COL_FG
+                        } else {
+                            COL_DIM
+                        },
+                        bg,
+                    );
+                }
+                // Options pane: selected zone's type +
+                // option descriptions + rect.
+                if let Some(r) = rows.get(cursor) {
+                    g.text(detail_x, 6, &r.type_name, COL_ACCENT, COL_BG);
+                    let mut y = 7;
+                    if r.has_options {
+                        g.text(detail_x, y, "Options", COL_FG, COL_BG);
+                        y += 1;
+                        for (k, v) in &r.options {
+                            g.text(
+                                detail_x + 2,
+                                y,
+                                &format!("{k}: {v}"),
+                                COL_FG,
+                                COL_BG,
+                            );
+                            y += 1;
+                        }
+                    }
+                    g.text(
+                        detail_x,
+                        y + 1,
+                        &format!(
+                            "Rect: ({}, {}, {}) - ({}, {}, {})",
+                            r.start[0],
+                            r.start[1],
+                            r.start[2],
+                            r.end[0],
+                            r.end[1],
+                            r.end[2]
+                        ),
+                        COL_DIM,
+                        COL_BG,
+                    );
+                }
+            }
+        }
+        if !self.zone_notice.is_empty() {
+            let text: String =
+                self.zone_notice.chars().take(layout.cols.saturating_sub(4)).collect();
+            g.text(2, layout.rows.saturating_sub(2), &text, COL_YELLOW, COL_BG);
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "j/k move   Enter edit   Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
 
     fn render_missions(&mut self, view: &UiView, layout: &Layout) {
         let rows = self.mission_rows(view);
@@ -20093,6 +22082,38 @@ impl Ui {
             }
             self.medical_col = col_idx;
             self.medical_cursors[col_idx] = idx;
+            return true;
+        }
+        // Slice 7 click (mouse only): construction/zones
+        // list rows start at row 6; clicking the selected
+        // row confirms (construction Enter shape / zones
+        // edit menu). Modal modes capture clicks off.
+        if matches!(self.state, UiState::Construction | UiState::Zones) {
+            if self.slice7_capturing() {
+                return false;
+            }
+            let list_w = (layout.cols / 2).max(30);
+            if row < 6 || col > list_w + 1 {
+                return false;
+            }
+            let len = self.list_len(view);
+            let page = layout.rows.saturating_sub(9).max(1);
+            let cursor = self.cursor.min(len.saturating_sub(1));
+            let top = if cursor >= page { cursor + 1 - page } else { 0 };
+            let idx = top + (row - 6);
+            if idx >= len {
+                return false;
+            }
+            if idx == self.cursor {
+                self.remaining_click = Some(match self.state {
+                    UiState::Construction => {
+                        RemainingClick::ConstructionConfirm
+                    }
+                    _ => RemainingClick::ZoneEdit,
+                });
+                return true;
+            }
+            self.cursor = idx;
             return true;
         }
         let len = self.list_len(view);

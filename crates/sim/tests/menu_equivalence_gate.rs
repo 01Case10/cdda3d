@@ -2307,10 +2307,9 @@ fn t_adv_two_pane_move() {
 /// explicitly: no Modern renderer/MenuView yet, so under
 /// global Modern they render the Classic grid with no
 /// HudView seating — this asserts that interim behaviour,
-/// NOT Modern equivalence. The remaining MIS stubs
-/// (bionics/mutations/medical/sort-armor/construction/
-/// zones) stay in `t_mis_stubs_open` below, still ignored
-/// until slices 6-7.
+/// NOT Modern equivalence. Bionics/mutations/medical/
+/// sort-armor landed in slice 6 and construction/zones
+/// in slice 7 (`t_mis_stubs_open` below, now live).
 #[test]
 fn t_mis_missions_factions_diary_open() {
     // (a) Classic: M/#/) open their screens, no turn.
@@ -2360,10 +2359,9 @@ fn t_mis_missions_factions_diary_open() {
 /// leg, stated explicitly: no Modern renderer/MenuView
 /// yet, so under global Modern they render the Classic
 /// grid with no HudView seating — this asserts that
-/// interim behaviour, NOT Modern equivalence. The
-/// remaining MIS stubs (construction/zones) stay in
-/// `t_mis_stubs_open` below, still ignored until
-/// slice 7.
+/// interim behaviour, NOT Modern equivalence.
+/// Construction/zones landed in slice 7
+/// (`t_mis_stubs_open` below, now live).
 #[test]
 fn t_mis_bionics_mutations_medical_sort_armor_open() {
     // (a) Classic: p/[/N/{/+ open their screens, no turn.
@@ -2410,24 +2408,52 @@ fn t_mis_bionics_mutations_medical_sort_armor_open() {
     }
 }
 
-/// MIS-07/08 (remaining): construction (`*`), zones
-/// (`Y`) — SIM-CLASSIC-MISSING until Classic-menus
-/// slice 7. Bionics/mutations/medical/body/sort-armor
-/// split out live in slice 6 above; this body asserts
-/// the DESIRED end state (each key opens its screen),
-/// so it stays ignored until slice 7 lands.
+/// MIS-07/08 (landed): construction (`*`) and zones
+/// (`Y`) open real Classic screens over bounded sim
+/// state (Classic-menus slice 7: construction.cpp
+/// construction_menu over the imported corpus; game.cpp
+/// zones_manager over real zone state). INTERIM Modern
+/// leg, stated explicitly: no Modern renderer/MenuView
+/// yet, so under global Modern they render the Classic
+/// grid with no HudView seating — this asserts that
+/// interim behaviour, NOT Modern equivalence.
 #[test]
-#[ignore]
 fn t_mis_stubs_open() {
+    // (a) Classic: */Y open their screens, no turn.
     let (mut classic, reg) = build_lab(MenuStyle::Classic);
-    for (opener, want) in [('*', "Construction"), ('Y', "Zones")] {
+    let turn = classic.game_turn;
+    for (opener, want, token) in [
+        ('*', sim::ui::UiState::Construction, "Construction"),
+        ('Y', sim::ui::UiState::Zones, "Zones manager"),
+    ] {
         classic.apply_input(&reg, &key_input(opener));
-        assert_eq!(
-            format!("{:?}", classic.ui_state()),
-            want,
-            "Classic {opener} opens {want} (slice 7)"
-        );
+        assert_eq!(classic.ui_state(), want, "Classic {opener}");
+        let rows = classic.ui_grid().row_strings();
+        assert!(contains(&rows, token), "Classic {opener}: {rows:?}");
         classic.apply_input(&reg, &esc_input());
+        assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
+    }
+    assert_eq!(classic.game_turn, turn, "info screens are not turns");
+    // (b) Modern interim: same Classic grids, no publish.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    for (opener, want, token) in [
+        ('*', sim::ui::UiState::Construction, "Construction"),
+        ('Y', sim::ui::UiState::Zones, "Zones manager"),
+    ] {
+        let msgs = modern.apply_input(&reg, &key_input(opener));
+        assert_eq!(modern.ui_state(), want, "Modern interim {opener}");
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+            "interim: no MenuView for {want:?} yet"
+        );
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "interim: no HudView seating for {want:?} yet"
+        );
+        let rows = modern.ui_grid().row_strings();
+        assert!(contains(&rows, token), "Modern interim {opener}: {rows:?}");
+        modern.apply_input(&reg, &esc_input());
+        assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
     }
 }
 

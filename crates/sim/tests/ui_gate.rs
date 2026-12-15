@@ -887,6 +887,10 @@ fn t2_torn_frame_race() {
                 mutations: Vec::new(),
                 worn_rows: Vec::new(),
                 part_rows: Vec::new(),
+                // Slice 7 construction/zones: inert here.
+                construction: Default::default(),
+                zones: Vec::new(),
+                zone_types: Vec::new(),
             };
             ui.publish(&view).expect("publish");
             if n % 3 == 0 {

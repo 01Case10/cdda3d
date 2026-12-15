@@ -725,6 +725,14 @@ pub struct World {
     /// field, defaulting to `./diary_exports` when None
     /// (declared). Gates set it to a temp dir.
     pub diary_export_dir: Option<std::path::PathBuf>,
+    /// Zones (Classic-menus slice 7): real zone state
+    /// (zones.rs). Empty by default — a fresh survivor
+    /// has no zones defined.
+    pub zones: crate::zones::ZoneState,
+    /// Zones snapshot taken when the manager opens
+    /// (CDDA's zmgr-temp save): answering "no" to
+    /// "Save changes?" reverts to it.
+    pub zones_snapshot: Option<crate::zones::ZoneState>,
 }
 
 /// The avatar's max HP (S5 sim constant). CDDA tracks HP per
@@ -1696,6 +1704,8 @@ impl World {
                 diary
             },
             diary_export_dir: None,
+            zones: crate::zones::ZoneState::default(),
+            zones_snapshot: None,
         };
         world.recompute_visibility(reg);
         // Publish the initial UI frame into the store (the
@@ -3669,6 +3679,17 @@ impl World {
         } else {
             Vec::new()
         };
+        // Slice 7 rows, built only while their state is up.
+        let construction = if self.ui.state() == UiState::Construction {
+            self.construction_view(reg)
+        } else {
+            Default::default()
+        };
+        let (zones, zone_types) = if self.ui.state() == UiState::Zones {
+            (self.zone_rows(reg), self.zone_type_rows(reg))
+        } else {
+            (Vec::new(), Vec::new())
+        };
         UiView {
             scene_name: self.name.clone(),
             player_pos,
@@ -3770,6 +3791,9 @@ impl World {
             mutations,
             worn_rows,
             part_rows,
+            construction,
+            zones,
+            zone_types,
         }
     }
 
@@ -4217,6 +4241,76 @@ impl World {
     /// tile memory / visibility in the cell, flipped by a
     /// TOGGLE_EXPLORED override; unexplored cells publish
     /// as CDDA's `unexplored` whatever lies beneath.
+    /// Zones-manager rows (slice 7): every zone in
+    /// manager order joined with its type def. Hidden
+    /// types are filtered here (normal mode, game.cpp
+    /// get_zones); the distant filter is view-side.
+    pub fn zone_rows(&self, reg: &DefRegistry) -> Vec<crate::ui::UiZoneRow> {
+        let player = self.player_pos().unwrap_or([0, 0, 0]);
+        self.zones
+            .zones
+            .iter()
+            .filter(|z| {
+                !reg.zone_type(&z.type_id).is_some_and(|t| t.hidden)
+            })
+            .map(|z| {
+                let (start, end) = z.abs_rect(player);
+                let center = z.center(player);
+                let dx = (center[0] - player[0]) as f64;
+                let dy = (center[1] - player[1]) as f64;
+                crate::ui::UiZoneRow {
+                    id: z.id,
+                    type_id: z.type_id.clone(),
+                    type_name: reg
+                        .zone_type(&z.type_id)
+                        .map(|t| t.name.clone())
+                        .unwrap_or_else(|| z.type_id.clone()),
+                    name: z.name.clone(),
+                    enabled: z.enabled,
+                    personal: z.personal,
+                    displayed: z.displayed,
+                    is_vehicle: z.is_vehicle,
+                    start,
+                    end,
+                    center,
+                    distance: (dx * dx + dy * dy).sqrt().round() as i32,
+                    direction: crate::zones::direction_short(player, center)
+                        .to_string(),
+                    options: z.options.descriptions(&z.type_id),
+                    has_options: crate::zones::ZoneOptions::has_options(
+                        &z.type_id,
+                    ),
+                }
+            })
+            .collect()
+    }
+
+    /// Zone-type picker rows (slice 7): visible types
+    /// sorted by display name (clzones.cpp query_type).
+    pub fn zone_type_rows(
+        &self,
+        reg: &DefRegistry,
+    ) -> Vec<crate::ui::UiZoneTypeRow> {
+        let mut rows: Vec<crate::ui::UiZoneTypeRow> = reg
+            .zone_types()
+            .iter()
+            .filter(|t| !t.hidden)
+            .map(|t| crate::ui::UiZoneTypeRow {
+                id: t.id.clone(),
+                name: t.name.clone(),
+                description: t.description.clone().unwrap_or_default(),
+                can_be_personal: t.can_be_personal,
+            })
+            .collect();
+        rows.sort_by(|a, b| {
+            a.name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        rows
+    }
+
     pub fn overmap_view(&self, reg: &DefRegistry) -> crate::overmap::OvermapView {
         use crate::overmap::{classify, note_display, omt_of, oter_info, CellCounts, OMT_TILES};
         let player = self.player_pos().map(omt_of).unwrap_or([0, 0, 0]);
@@ -4244,6 +4338,25 @@ impl World {
             if d[2] == z { cover(d, &mut lo, &mut hi); }
         }
         for pos in self.overmap.notes.keys() {
+            if pos[2] == z { cover(*pos, &mut lo, &mut hi); }
+        }
+        // Slice 7: displayed zone centers publish a
+        // marker cell (cover them so distant zones are
+        // on the published extent).
+        let player_tile = self.player_pos().unwrap_or([0, 0, 0]);
+        let zone_markers: std::collections::HashMap<[i32; 3], String> =
+            self.zones
+                .zones
+                .iter()
+                .filter(|zn| zn.displayed)
+                .map(|zn| {
+                    (
+                        omt_of(zn.center(player_tile)),
+                        zn.name.clone(),
+                    )
+                })
+                .collect();
+        for pos in zone_markers.keys() {
             if pos[2] == z { cover(*pos, &mut lo, &mut hi); }
         }
         if lo[0] == i32::MAX { lo = [player[0], player[1]]; hi = lo; }
@@ -4323,6 +4436,7 @@ impl World {
                     is_player: pos == player,
                     is_cursor: pos == cursor,
                     is_destination: self.overmap.destination == Some(pos),
+                    zone_marker: zone_markers.get(&pos).cloned(),
                 });
                 let _ = OMT_TILES;
             }
@@ -4401,7 +4515,7 @@ impl World {
     /// P4): (item counts by string id, best quality level
     /// per quality id, player tile is BLANK-lit). See
     /// `ui_view` for the radius and ground-model notes.
-    fn craft_view_data(
+    pub(crate) fn craft_view_data(
         &self,
         reg: &DefRegistry,
     ) -> (std::collections::HashMap<String, u32>, std::collections::HashMap<String, i32>, bool)
@@ -4968,7 +5082,9 @@ impl World {
             | UiState::Mutations
             | UiState::Medical
             | UiState::BodyStatus
-            | UiState::SortArmor => false,
+            | UiState::SortArmor
+            | UiState::Construction
+            | UiState::Zones => false,
             UiState::Inventory => {
                 self.ui.effective_menu_style(MenuId::Inventory)
                     == MenuStyle::Modern
@@ -5057,7 +5173,9 @@ impl World {
                 | UiState::Mutations
                 | UiState::Medical
                 | UiState::BodyStatus
-                | UiState::SortArmor => {
+                | UiState::SortArmor
+                | UiState::Construction
+                | UiState::Zones => {
                     unreachable!("menu_modern gates these states out")
                 }
             };
@@ -5379,6 +5497,12 @@ impl World {
     pub fn furniture_at(&self, pos: [i32; 3]) -> Option<u32> {
         let (b, i) = self.tile_at(pos)?;
         Some(self.blocks[b].tiles[i].furniture)
+    }
+
+    /// Trap wire id at an absolute pos (0 = none).
+    pub fn trap_at(&self, pos: [i32; 3]) -> Option<u32> {
+        let (b, i) = self.tile_at(pos)?;
+        Some(self.blocks[b].tiles[i].trap)
     }
 
     /// Set the terrain at an absolute pos and mark its submap

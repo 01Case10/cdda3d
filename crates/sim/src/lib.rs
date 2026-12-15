@@ -34,6 +34,7 @@
 //! the scenario runner — see `record`).
 
 pub mod citygen;
+pub mod construction;
 pub mod diary;
 pub mod factions;
 pub mod missions;
@@ -51,6 +52,7 @@ pub mod tile_actions;
 pub mod ui;
 pub mod visibility;
 pub mod world;
+pub mod zones;
 
 pub use defs::{DefRegistry, Kind};
 pub use mirror::Mirror;

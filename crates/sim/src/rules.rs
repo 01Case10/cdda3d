@@ -892,6 +892,40 @@ impl World {
                                 crate::ui::MutationAction::Toggle { index },
                             );
                         }
+                        Some(
+                            crate::ui::RemainingClick::ConstructionConfirm,
+                        ) => {
+                            let view = self.ui_view(reg);
+                            let rows =
+                                self.ui.construction_display_rows(&view);
+                            if let Some(g) =
+                                rows.get(self.ui.cursor()).cloned()
+                            {
+                                return self.execute_construction_action(
+                                    reg,
+                                    crate::ui::ConstructionAction::Confirm {
+                                        group_id: g.group_id,
+                                    },
+                                );
+                            }
+                            return self.ui_flush(reg);
+                        }
+                        Some(crate::ui::RemainingClick::ZoneEdit) => {
+                            // Enter shape: open the edit menu
+                            // through the key path itself.
+                            let view = self.ui_view(reg);
+                            let (changed, action) = self.ui.apply_zones_key(
+                                ui_share::input::KEY_ENTER,
+                                &view,
+                            );
+                            if let Some(action) = action {
+                                return self.execute_zone_action(reg, action);
+                            }
+                            if changed {
+                                return self.ui_flush(reg);
+                            }
+                            return Vec::new();
+                        }
                         None => {}
                     }
                     match self.ui.take_transfer_click() {
@@ -1441,7 +1475,11 @@ impl World {
                     | UiState::Medical
                     | UiState::BodyStatus
                     | UiState::SortArmor
-            ) && !self.ui.slice6_capturing()))
+            ) && !self.ui.slice6_capturing())
+            || (matches!(
+                self.ui.state(),
+                UiState::Construction | UiState::Zones
+            ) && !self.ui.slice7_capturing()))
         {
             let prev = self.ui.state();
             self.ui.open_help(prev);
@@ -1807,6 +1845,33 @@ impl World {
                     return self.ui_flush(reg);
                 }
             }
+            // Slice 7 construction/zones: view keys are
+            // the Ui's, world-mutating keys dispatch
+            // centrally (the overmap shape).
+            if self.ui.state() == UiState::Construction {
+                let view = self.ui_view(reg);
+                let (changed, action) =
+                    self.ui.apply_construction_key(key_code, &view);
+                if let Some(action) = action {
+                    return self.execute_construction_action(reg, action);
+                }
+                if changed {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
+            if self.ui.state() == UiState::Zones {
+                let view = self.ui_view(reg);
+                let (changed, action) =
+                    self.ui.apply_zones_key(key_code, &view);
+                if let Some(action) = action {
+                    return self.execute_zone_action(reg, action);
+                }
+                if changed {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
             // Slice 4 overmap: view keys are the Ui's,
             // world-mutating keys dispatch centrally.
             if self.ui.state() == UiState::Overmap {
@@ -1961,7 +2026,7 @@ impl World {
         if self.controlling_vehicle.is_some()
             && key_code != ui_share::input::KEY_ENTER
             && key_code != ui_share::input::KEY_KEYPAD_0
-            && !matches!(key, 'i' | 'I' | '&' | ';' | 'x' | 'P' | '@' | '?' | '0' | 'V' | '/' | 'm' | 'M' | '#' | ')' | 'p' | '[' | 'N' | '{' | '+')
+            && !matches!(key, 'i' | 'I' | '&' | ';' | 'x' | 'P' | '@' | '?' | '0' | 'V' | '/' | 'm' | 'M' | '#' | ')' | 'p' | '[' | 'N' | '{' | '+' | '*' | 'Y')
         {
             if let Some(dir) = arrow_dir.or_else(|| direction_for_key(key)) {
                 self.pldrive(dir);
@@ -1988,6 +2053,11 @@ impl World {
             self.ui
                 .open(UiState::AdvancedInventory, self.player_pos());
             return self.ui_flush(reg);
+        }
+        // KEYPAD_MULTIPLY is construct's keyboard_code
+        // binding (slice 7).
+        if key_code == ui_share::input::KEY_KEYPAD_MULTIPLY {
+            return self.open_construction(reg);
         }
 
         match key {
@@ -2110,6 +2180,12 @@ impl World {
                 self.ui.open(UiState::SortArmor, self.player_pos());
                 self.ui_flush(reg)
             }
+            // Construction (CDDA DEFAULTMODE `construct`
+            // = `*`, slice 7): not a turn.
+            '*' => self.open_construction(reg),
+            // Zones manager (CDDA DEFAULTMODE `zones` =
+            // `Y`, slice 7): not a turn.
+            'Y' => self.open_zones(reg),
             // Examine (Lane P5, decision D3=A; "examine" =
             // 'e'): CDDA's game::examine over the valid
             // target set (examine_targets). No target: the
@@ -3519,6 +3595,274 @@ impl World {
         let mut msgs = self.flush_turn(reg);
         msgs.extend(self.ui_flush(reg));
         msgs
+    }
+
+    /// Open Construction (slice 7): restore the last
+    /// group cursor (CDDA uistate) once the view exists.
+    fn open_construction(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        self.ui.open(UiState::Construction, self.player_pos());
+        let view = self.ui_view(reg);
+        self.ui.restore_construction_cursor(&view);
+        self.ui_flush(reg)
+    }
+
+    /// Open the Zones manager (slice 7): snapshot the
+    /// zone state for the save-changes revert (CDDA's
+    /// zmgr-temp).
+    fn open_zones(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        self.zones_snapshot = Some(self.zones.clone());
+        self.ui.open(UiState::Zones, self.player_pos());
+        self.ui_flush(reg)
+    }
+
+    /// Execute one construction action (slice 7),
+    /// centrally: Confirm validates the group
+    /// (player_can_build over its stages + darkness) and
+    /// arms the target prompt or refuses by name with
+    /// CDDA's popup text; Build revalidates at the chosen
+    /// tile, consumes components, applies post_terrain,
+    /// and advances time. Refusals consume nothing and
+    /// cost no turn.
+    fn execute_construction_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::ui::ConstructionAction,
+    ) -> Vec<MessageT> {
+        use crate::ui::ConstructionAction;
+        match action {
+            ConstructionAction::Confirm { group_id } => {
+                let view = self.construction_view(reg);
+                let Some(group) =
+                    view.groups.iter().find(|g| g.group_id == group_id)
+                else {
+                    return self.ui_flush(reg);
+                };
+                if !group.buildable {
+                    // CDDA popup: "You can't build that!"
+                    // plus the first stage's named reasons
+                    // (bounded: CDDA shows the popup only;
+                    // reasons are the detail pane's job,
+                    // repeated here so the refusal is
+                    // named on-screen).
+                    let reasons = group
+                        .stages
+                        .first()
+                        .map(|s| s.reasons.join("; "))
+                        .unwrap_or_default();
+                    let notice = if reasons.is_empty() {
+                        "You can't build that!".to_string()
+                    } else {
+                        format!("You can't build that! {reasons}")
+                    };
+                    self.log(notice.clone());
+                    self.ui.set_construction_notice(notice);
+                    return self.ui_flush(reg);
+                }
+                // Darkness (player_can_see_to_build,
+                // bounded BLANK-tile mapping): refuse and
+                // exit, CDDA's shape.
+                let dark_ok = reg
+                    .construction_stages(&group_id)
+                    .iter()
+                    .any(|c| c.dark_craftable);
+                if view.too_dark && !dark_ok {
+                    self.log("It is too dark to construct right now.");
+                    self.ui.open(UiState::Gameplay, self.player_pos());
+                    return self.ui_flush(reg);
+                }
+                self.ui.arm_construction_target(group_id);
+                self.ui_flush(reg)
+            }
+            ConstructionAction::Build { group_id, dir } => {
+                let Some(player) = self.player_pos() else {
+                    return self.ui_flush(reg);
+                };
+                let target = [player[0] + dir.0, player[1] + dir.1, player[2]];
+                let valid = self.valid_targets(reg, &group_id);
+                let Some(stage_id) = valid.get(&target).cloned() else {
+                    // place_construction explain_failure.
+                    let deconstruct = group_id.contains("deconstruct");
+                    self.log(if deconstruct {
+                        "You cannot deconstruct this!"
+                    } else {
+                        "You cannot build there!"
+                    });
+                    self.ui.open(UiState::Gameplay, self.player_pos());
+                    return self.ui_flush(reg);
+                };
+                let Some(con) = reg.construction(&stage_id).cloned() else {
+                    self.ui.open(UiState::Gameplay, self.player_pos());
+                    return self.ui_flush(reg);
+                };
+                // Re-derive the allocation (same evaluator
+                // the menu used; valid_targets already
+                // proved it satisfiable).
+                let (have, qualities, _) = self.craft_view_data(reg);
+                let eval = self.eval_stage(reg, &con, &have, &qualities, false);
+                if !eval.reasons.is_empty() {
+                    self.log(format!(
+                        "You can't build that! {}",
+                        eval.reasons.join("; ")
+                    ));
+                    self.ui.open(UiState::Gameplay, self.player_pos());
+                    return self.ui_flush(reg);
+                }
+                // Consume components: carried first, then
+                // ground within the crafting radius (the
+                // confirm_craft rule).
+                for (sid, need) in &eval.allocation {
+                    let item_id = reg.id_of(Kind::Item, sid);
+                    let mut remaining = *need;
+                    while remaining > 0 && self.carried_remove_one(item_id) {
+                        remaining -= 1;
+                    }
+                    if remaining > 0 {
+                        for dx in -6..=6 {
+                            for dy in -6..=6 {
+                                if remaining <= 0 {
+                                    break;
+                                }
+                                let pos =
+                                    [player[0] + dx, player[1] + dy, player[2]];
+                                let taken = self.remove_tile_item(
+                                    pos,
+                                    item_id,
+                                    remaining.min(u16::MAX as i64) as u16,
+                                );
+                                remaining -= taken as i64;
+                            }
+                        }
+                    }
+                }
+                self.prune_designations();
+                // Apply post_terrain (complete_construction
+                // furn_set / ter_set).
+                if let Some(post) = &con.post_terrain {
+                    if con.post_is_furniture() {
+                        let id = reg.id_of(Kind::Furniture, post);
+                        if id != 0 {
+                            self.set_furniture(target, id);
+                        }
+                    } else {
+                        let id = reg.id_of(Kind::Terrain, post);
+                        if id != 0 {
+                            self.set_terrain(target, id);
+                        }
+                    }
+                }
+                let group_name = reg
+                    .construction_group(&group_id)
+                    .map(|g| g.name.clone())
+                    .unwrap_or_else(|| group_id.clone());
+                self.log(format!(
+                    "{} finished construction: {}.",
+                    self.name, group_name
+                ));
+                self.ui.open(UiState::Gameplay, self.player_pos());
+                let secs =
+                    con.time_seconds.unwrap_or(1).clamp(1, 86_400);
+                self.set_turn_seconds(secs as i32);
+                let mut msgs = self.flush_turn(reg);
+                msgs.extend(self.ui_flush(reg));
+                msgs
+            }
+        }
+    }
+
+    /// Execute one zones-manager action (slice 7),
+    /// centrally. No action is a turn (zones_manager is
+    /// a menu; CDDA charges no time for it).
+    fn execute_zone_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::ui::ZoneAction,
+    ) -> Vec<MessageT> {
+        use crate::ui::ZoneAction;
+        match action {
+            ZoneAction::Add {
+                name,
+                type_id,
+                personal,
+                start,
+                end,
+                options,
+            } => {
+                let id =
+                    self.zones.add(name, type_id, personal, start, end, options);
+                // CDDA: the new zone becomes active.
+                let view = self.ui_view(reg);
+                let rows = self.ui.zone_display_rows(&view);
+                if let Some(i) = rows.iter().position(|z| z.id == id) {
+                    self.ui.set_cursor(i);
+                }
+            }
+            ZoneAction::Remove { id } => {
+                self.zones.remove(id);
+            }
+            ZoneAction::Swap { id, dir } => {
+                self.zones.swap(id, dir);
+            }
+            ZoneAction::SetEnabled { id, enabled } => {
+                if let Some(z) = self.zones.get_mut(id) {
+                    z.enabled = enabled;
+                }
+            }
+            ZoneAction::ToggleDisplay { id } => {
+                if let Some(z) = self.zones.get_mut(id) {
+                    z.displayed = !z.displayed;
+                }
+            }
+            ZoneAction::SetPersonalEnabled { ids, enabled } => {
+                for id in ids {
+                    if let Some(z) = self.zones.get_mut(id) {
+                        z.enabled = enabled;
+                    }
+                }
+            }
+            ZoneAction::EditName { id, name } => {
+                if let Some(z) = self.zones.get_mut(id) {
+                    z.name = name;
+                }
+            }
+            ZoneAction::EditType {
+                id,
+                type_id,
+                options,
+            } => {
+                if let Some(z) = self.zones.get_mut(id) {
+                    z.type_id = type_id;
+                    z.options = options;
+                }
+            }
+            ZoneAction::EditOptions { id, options } => {
+                if let Some(z) = self.zones.get_mut(id) {
+                    z.options = options;
+                }
+            }
+            ZoneAction::SetPosition { id, start, end } => {
+                if let Some(z) = self.zones.get_mut(id) {
+                    z.start = start;
+                    z.end = end;
+                }
+            }
+            ZoneAction::ShowOnMap { id } => {
+                let player = self.player_pos().unwrap_or([0, 0, 0]);
+                if let Some(z) = self.zones.get(id) {
+                    let center =
+                        crate::overmap::omt_of(z.center(player));
+                    self.ui.open_overmap_from_zones(center);
+                }
+            }
+            ZoneAction::QuitSave => {
+                self.zones_snapshot = None;
+            }
+            ZoneAction::QuitRevert => {
+                if let Some(snapshot) = self.zones_snapshot.take() {
+                    self.zones = snapshot;
+                }
+            }
+        }
+        self.ui_flush(reg)
     }
 
     fn execute_mission_action(

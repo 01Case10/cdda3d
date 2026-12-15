@@ -391,3 +391,33 @@ fn slice6_bionic_mutation_heal_import() {
     assert_eq!(bandages.bleed, Some(15));
     assert_eq!(bandages.move_cost, Some(6000));
 }
+
+/// Slice 7: construction/group/category/zone-type import —
+/// counts and spot values from the 0.I-1 corpus.
+#[test]
+fn slice7_construction_zone_import() {
+    let reg = registry();
+    assert_eq!(reg.constructions().len(), 756, "construction table");
+    assert_eq!(reg.construction_groups().len(), 422, "group table");
+    assert_eq!(reg.construction_categories().len(), 15, "category table");
+    assert_eq!(reg.construction_categories()[0].id, "ALL");
+    assert_eq!(reg.construction_categories()[14].id, "FILTER");
+    assert_eq!(reg.zone_types().len(), 64, "zone type table");
+    let fence = reg.construction("constr_fence").expect("constr_fence");
+    assert_eq!(fence.group, "build_fence");
+    assert_eq!(fence.pre_terrain, vec!["t_fence_post".to_string()]);
+    assert_eq!(fence.post_terrain.as_deref(), Some("t_fence"));
+    assert_eq!(fence.time_seconds, Some(900));
+    let pit = reg.construction("constr_pit_shallow").expect("constr_pit_shallow");
+    assert_eq!(pit.required_skills, vec![("survival".to_string(), 0)]);
+    assert_eq!(pit.qualities, vec![vec![("DIG".to_string(), 1)]]);
+    let chair = reg.construction("constr_chair").expect("constr_chair");
+    assert_eq!(chair.components, vec![vec![("chair_wood".to_string(), 1)]]);
+    assert_eq!(chair.post_terrain.as_deref(), Some("f_chair"));
+    assert!(chair.post_is_furniture());
+    let nap = reg.zone_type("NO_AUTO_PICKUP").expect("NO_AUTO_PICKUP");
+    assert_eq!(nap.name, "No Auto Pickup");
+    assert!(!nap.hidden);
+    let lig = reg.zone_type("LOOT_ITEM_GROUP").expect("LOOT_ITEM_GROUP");
+    assert!(lig.hidden && !lig.can_be_personal);
+}

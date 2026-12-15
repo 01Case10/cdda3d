@@ -288,6 +288,9 @@
  },
  "parity_p1": {
   "bionics": 128,
+  "construction_categories": 15,
+  "construction_groups": 422,
+  "constructions": 756,
   "credits_chars": 15578,
   "description_kind0": 1108,
   "description_kind1": 659,
@@ -305,7 +308,8 @@
   "recipes_emitted": 5629,
   "recipes_raw": 5632,
   "tips": 138,
-  "title_lines": 18
+  "title_lines": 18,
+  "zone_types": 64
  },
  "vehicle_editing_slice0": {
   "vpart_location_empty": 2,

@@ -2323,3 +2323,297 @@ fn interim_modern_slice6_use_classic_grid() {
         assert_eq!(state(&world), "Gameplay", "{want} q closes");
     }
 }
+
+// ---- Classic-menus slice 7: construction + zones ----
+
+/// Construction (`*`, CDDA DEFAULTMODE `construct` /
+/// CONSTRUCTION context, construction.cpp
+/// construction_menu): group list over the real imported
+/// construction corpus, category tabs (Tab/h/l), FILTER
+/// search (`/`/`f`, group-name substring, `r` resets on
+/// the FILTER tab), `;` TOGGLE_UNAVAILABLE_CONSTRUCTIONS
+/// hides groups the player cannot build anywhere adjacent
+/// (skill/tools/components/spot — player_can_build), and
+/// the detail pane lists stages with skills/time/
+/// requirements and named unavailability reasons. Opening
+/// and navigating cost no turn; Esc/q close.
+#[test]
+fn construction_list_filter_tabs_and_toggle_unavailable() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "*");
+    assert_eq!(state(&world), "Construction", "{:?}", rows(&world));
+    assert!(contains(&world, "Construction"), "{:?}", rows(&world));
+    assert!(contains(&world, "All"), "category tabs: {:?}", rows(&world));
+    assert!(contains(&world, "Furniture"), "category tabs: {:?}", rows(&world));
+    // Filter to the chair group (constr_chair, FURN).
+    drive(&mut world, &reg, "/Place a wooden chair");
+    world.apply_input(&reg, &code(KEY_ENTER)); // commit filter
+    assert!(contains(&world, "Place a wooden chair"), "{:?}", rows(&world));
+    assert!(contains(&world, "Filter"), "FILTER tab: {:?}", rows(&world));
+    // Detail: result, skill, time, component named.
+    assert!(contains(&world, "Result:"), "detail: {:?}", rows(&world));
+    assert!(contains(&world, "fabrication"), "detail skill: {:?}", rows(&world));
+    assert!(contains(&world, "chair"), "detail component: {:?}", rows(&world));
+    // Unavailable (no chair_wood carried): reason named,
+    // and `;` hides the group entirely.
+    assert!(contains(&world, "missing"), "reason: {:?}", rows(&world));
+    drive(&mut world, &reg, ";");
+    assert!(
+        !contains(&world, "Place a wooden chair (unavailable)"),
+        "hide unavailable: {:?}",
+        rows(&world)
+    );
+    drive(&mut world, &reg, ";");
+    assert!(contains(&world, "Place a wooden chair"), "shown again: {:?}", rows(&world));
+    // `r` resets the filter on the FILTER tab.
+    drive(&mut world, &reg, "r");
+    assert!(contains(&world, "All"), "back to ALL: {:?}", rows(&world));
+    // Tab cycles category tabs; h/l move between them.
+    world.apply_input(&reg, &code(KEY_TAB));
+    assert_eq!(state(&world), "Construction");
+    drive(&mut world, &reg, "hl");
+    assert_eq!(state(&world), "Construction");
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn, "construction menu is not a turn");
+}
+
+/// Bounded build execution (construction.cpp
+/// place_construction / complete_construction): Enter on
+/// a buildable group prompts "Construct where?", a
+/// direction key names the adjacent tile, components are
+/// consumed, time advances by the construction's time,
+/// and post_terrain actually lands in the world — both
+/// the furniture layer (constr_chair -> f_chair) and the
+/// terrain layer (constr_wall_resin -> t_wall_resin).
+#[test]
+fn construction_build_consumes_time_and_changes_world() {
+    // Furniture post_terrain.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    add_item(&mut world, &reg, "chair_wood", 1);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "*/Place a wooden chair");
+    world.apply_input(&reg, &code(KEY_ENTER)); // commit filter
+    world.apply_input(&reg, &code(KEY_ENTER)); // construct
+    assert!(contains(&world, "Construct where?"), "target prompt: {:?}", rows(&world));
+    drive(&mut world, &reg, "l"); // east: (9,8) empty floor
+    assert_eq!(state(&world), "Gameplay", "build exits to gameplay");
+    let chair = reg.id_of(sim::defs::Kind::Furniture, "f_chair");
+    assert_eq!(world.furniture_at([9, 8, 0]), Some(chair), "f_chair placed");
+    assert_eq!(carried_count(&world, &reg, "chair_wood"), 0, "component consumed");
+    assert_eq!(world.game_turn, turn + 15, "15 s construction time");
+    // Terrain post_terrain.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    add_item(&mut world, &reg, "alien_pod_resin", 2);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "*/Extrude Resin Wall");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "Construct where?"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "l");
+    let wall = reg.id_of(sim::defs::Kind::Terrain, "t_wall_resin");
+    assert_eq!(world.terrain_at([9, 8, 0]), Some(wall), "t_wall_resin placed");
+    assert_eq!(carried_count(&world, &reg, "alien_pod_resin"), 0);
+    assert_eq!(world.game_turn, turn + 1800, "30 m construction time");
+}
+
+/// Construction refusals are named and cost nothing:
+/// missing components / unmet skill / missing tool
+/// quality refuse at Enter with CDDA's "You can't build
+/// that!" plus the reason, menu stays open; a direction
+/// naming an invalid tile refuses with "You cannot build
+/// there!" and exits (place_construction explain_failure).
+#[test]
+fn construction_refusals_are_named_and_free() {
+    // Missing component.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "*/Place a wooden chair");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Construction", "refusal stays in menu");
+    assert!(contains(&world, "You can't build that!"), "{:?}", rows(&world));
+    assert_eq!(world.game_turn, turn);
+    drive(&mut world, &reg, "q");
+    // Unmet skill: bookcase needs fabrication 1.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut world, &reg, "*/Build Bookcase");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "fabrication 1"), "skill reason: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "You can't build that!"), "{:?}", rows(&world));
+    assert_eq!(world.game_turn, turn);
+    drive(&mut world, &reg, "q");
+    // Invalid target tile: west is the hammer pile
+    // (check_empty fails — items on the tile).
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    add_item(&mut world, &reg, "chair_wood", 1);
+    drive(&mut world, &reg, "*/Place a wooden chair");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "h"); // west onto the hammer tile
+    assert_eq!(state(&world), "Gameplay", "invalid target exits");
+    assert_eq!(carried_count(&world, &reg, "chair_wood"), 1, "nothing consumed");
+    assert_eq!(world.game_turn, turn, "refused build is not a turn");
+}
+
+/// Zones manager (`Y`, CDDA DEFAULTMODE `zones` /
+/// ZONES_MANAGER context, game.cpp zones_manager): empty
+/// reads empty; `a` adds through type picker -> name ->
+/// first/second point; the zone is real state (listed
+/// with distance/direction, enable/disable `e`/`d`,
+/// display toggle `t`, remove `r`); quitting with changes
+/// asks "Save changes?" (query_ynq) and `n` reverts.
+#[test]
+fn zones_create_toggle_remove_and_save_prompt() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "Y");
+    assert_eq!(state(&world), "Zones", "{:?}", rows(&world));
+    assert!(contains(&world, "Zones manager"), "{:?}", rows(&world));
+    assert!(contains(&world, "No Zones defined."), "empty reads empty: {:?}", rows(&world));
+    // Add: type picker, filter to No Auto Pickup.
+    drive(&mut world, &reg, "a");
+    assert!(contains(&world, "Select zone type:"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "/No Auto Pickup");
+    world.apply_input(&reg, &code(KEY_ENTER)); // commit picker filter
+    world.apply_input(&reg, &code(KEY_ENTER)); // pick type
+    assert!(contains(&world, "Zone name:"), "name entry: {:?}", rows(&world));
+    assert!(contains(&world, "No Auto Pickup"), "default name: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER)); // accept name
+    assert!(contains(&world, "Select first point."), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER)); // first = player tile (8,8)
+    assert!(contains(&world, "Select second point."), "{:?}", rows(&world));
+    drive(&mut world, &reg, "llj"); // cursor to (10,9)
+    world.apply_input(&reg, &code(KEY_ENTER)); // second point
+    assert_eq!(state(&world), "Zones");
+    assert!(contains(&world, "No Auto Pickup"), "zone listed: {:?}", rows(&world));
+    assert!(!contains(&world, "No Zones defined."), "{:?}", rows(&world));
+    // Disable / enable / display toggle: no turn.
+    drive(&mut world, &reg, "d");
+    assert!(contains(&world, "disabled"), "disabled marker: {:?}", rows(&world));
+    drive(&mut world, &reg, "e");
+    assert!(!contains(&world, "disabled"), "re-enabled: {:?}", rows(&world));
+    drive(&mut world, &reg, "t");
+    assert_eq!(state(&world), "Zones");
+    // Show on map: overmap centered on the zone, Esc back.
+    drive(&mut world, &reg, "m");
+    assert_eq!(state(&world), "Overmap", "SHOW_ZONE_ON_MAP: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Zones", "Esc returns to zones manager");
+    // Remove, then quit: changes prompt, `y` saves.
+    drive(&mut world, &reg, "r");
+    assert!(contains(&world, "No Zones defined."), "removed: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert!(contains(&world, "Save changes?"), "save prompt: {:?}", rows(&world));
+    drive(&mut world, &reg, "y");
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn, "zones manager is not a turn");
+    // Revert leg: add a zone, quit answering `n`, zone gone.
+    drive(&mut world, &reg, "Ya/No Auto Pickup");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER)); // name
+    world.apply_input(&reg, &code(KEY_ENTER)); // first
+    world.apply_input(&reg, &code(KEY_ENTER)); // second (same tile)
+    assert!(contains(&world, "No Auto Pickup"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert!(contains(&world, "Save changes?"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "n");
+    assert_eq!(state(&world), "Gameplay");
+    drive(&mut world, &reg, "Y");
+    assert!(contains(&world, "No Zones defined."), "reverted: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay", "no changes: no prompt");
+}
+
+/// Zones: personal zones (`p`, loot types only, `P:`
+/// prefix, rect relative to the player), reorder
+/// (`=`/`-`), personal enable/disable (`z`/`x`), show-all
+/// toggle (`s`), and Enter's edit menu (name/type/
+/// options/position/move — game.cpp zones_manager).
+#[test]
+fn zones_personal_reorder_and_edit() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    // Personal zone: Loot: Ammo (can_be_personal).
+    drive(&mut world, &reg, "Yp/Loot: Ammo");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER)); // pick
+    world.apply_input(&reg, &code(KEY_ENTER)); // name
+    world.apply_input(&reg, &code(KEY_ENTER)); // first
+    drive(&mut world, &reg, "l");
+    world.apply_input(&reg, &code(KEY_ENTER)); // second
+    assert!(contains(&world, "P: Loot: Ammo"), "personal prefix: {:?}", rows(&world));
+    // A second, normal zone.
+    drive(&mut world, &reg, "a/No Auto Pickup");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "No Auto Pickup"), "{:?}", rows(&world));
+    // Cursor is on the new zone; `-` moves it down (no-op
+    // at the end), `=` moves it up past the personal zone.
+    drive(&mut world, &reg, "=");
+    let grid = rows(&world);
+    let nap = grid.iter().position(|r| r.contains("No Auto Pickup  0")).unwrap();
+    let ammo = grid.iter().position(|r| r.contains("P: Loot: Ammo")).unwrap();
+    assert!(nap < ammo, "moved up: {grid:?}");
+    drive(&mut world, &reg, "-");
+    let grid = rows(&world);
+    let nap = grid.iter().position(|r| r.contains("No Auto Pickup  0")).unwrap();
+    let ammo = grid.iter().position(|r| r.contains("P: Loot: Ammo")).unwrap();
+    assert!(nap > ammo, "moved down: {grid:?}");
+    // Personal enable/disable affect only personal zones.
+    drive(&mut world, &reg, "x");
+    assert!(contains(&world, "disabled"), "personal disabled: {:?}", rows(&world));
+    drive(&mut world, &reg, "z");
+    assert!(!contains(&world, "disabled"), "personal enabled: {:?}", rows(&world));
+    // Show-all toggle flips the footer label.
+    drive(&mut world, &reg, "s");
+    assert!(contains(&world, "Showing all zones"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "s");
+    assert!(contains(&world, "Hiding distant zones"), "{:?}", rows(&world));
+    // Edit menu: rename the selected zone.
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "What do you want to change:"), "{:?}", rows(&world));
+    assert!(contains(&world, "Edit name"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "1");
+    assert!(contains(&world, "Zone name:"), "rename entry: {:?}", rows(&world));
+    drive(&mut world, &reg, " stash");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "stash"), "renamed: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    drive(&mut world, &reg, "y"); // save changes
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn, "zones edits are not turns");
+}
+
+/// Interim Modern (slice 7): Construction and Zones
+/// render the Classic grid under global Modern with no
+/// MenuView/HudView publish — explicit interim behaviour,
+/// not Modern equivalence.
+#[test]
+fn interim_modern_slice7_use_classic_grid() {
+    for (opener, want, token) in [
+        ('*', "Construction", "Construction"),
+        ('Y', "Zones", "Zones manager"),
+    ] {
+        let (mut world, reg) = build_lab(MenuStyle::Modern);
+        let msgs = world.apply_input(&reg, &key(opener));
+        assert_eq!(state(&world), want, "{opener}: {:?}", rows(&world));
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+            "no MenuView for interim {want}"
+        );
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "no HudView seating for interim {want}"
+        );
+        assert!(contains(&world, token), "{want}: {:?}", rows(&world));
+        world.apply_input(&reg, &code(KEY_ESCAPE));
+        assert_eq!(state(&world), "Gameplay", "{want} Esc closes");
+    }
+}

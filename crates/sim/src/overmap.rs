@@ -165,6 +165,11 @@ pub struct OvermapCellView {
     pub is_player: bool,
     pub is_cursor: bool,
     pub is_destination: bool,
+    /// Slice 7: name of a displayed zone whose center
+    /// omt is this cell (zones manager display toggle /
+    /// SHOW_ZONE_ON_MAP marker). No sprite id is
+    /// invented for it — glyph + legend only.
+    pub zone_marker: Option<String>,
 }
 
 /// The published overmap: cells covering the world extent

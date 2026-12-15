@@ -490,6 +490,107 @@ pub struct MutationDef {
     pub activation_msg: Option<String>,
 }
 
+/// One entry of the slice-7 construction table: a resolved
+/// `construction` JSON entry (data/json/construction/*.json)
+/// in SOURCE order — stage order within a group is a
+/// load-order semantic (construction.cpp). Requirement
+/// groups carry LIST refs spliced and `using` bundles
+/// folded importer-side, exactly as recipes; qualities are
+/// alternative groups (any one alternative in a group
+/// satisfies it — requirements.cpp load_obj_list).
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConstructionDef {
+    pub id: String,
+    #[serde(default)]
+    pub group: String,
+    #[serde(default)]
+    pub category: String,
+    /// [[skill, level], ...]; the legacy skill+difficulty
+    /// form folds to one pair importer-side
+    /// (load_construction).
+    #[serde(default)]
+    pub required_skills: Vec<(String, i32)>,
+    #[serde(default)]
+    pub time_seconds: Option<i64>,
+    #[serde(default)]
+    pub components: Vec<Vec<(String, i64)>>,
+    #[serde(default)]
+    pub tools: Vec<Vec<(String, i64)>>,
+    #[serde(default)]
+    pub qualities: Vec<Vec<(String, i32)>>,
+    #[serde(default)]
+    pub pre_terrain: Vec<String>,
+    /// [[flag, force_terrain], ...] (load_construction).
+    #[serde(default)]
+    pub pre_flags: Vec<(String, bool)>,
+    #[serde(default)]
+    pub pre_special: Vec<String>,
+    #[serde(default)]
+    pub post_special: Vec<String>,
+    #[serde(default)]
+    pub post_terrain: Option<String>,
+    #[serde(default)]
+    pub pre_note: Option<String>,
+    #[serde(default = "default_true")]
+    pub on_display: bool,
+    #[serde(default)]
+    pub dark_craftable: bool,
+    #[serde(default)]
+    pub strict: bool,
+}
+
+impl ConstructionDef {
+    /// CDDA infers the layer from the `f_` prefix
+    /// (load_construction: pre_is_furniture /
+    /// post_is_furniture).
+    pub fn pre_is_furniture(&self) -> bool {
+        self.pre_terrain
+            .first()
+            .is_some_and(|t| t.starts_with("f_"))
+    }
+    pub fn post_is_furniture(&self) -> bool {
+        self.post_terrain
+            .as_deref()
+            .is_some_and(|t| t.starts_with("f_"))
+    }
+}
+
+/// One `construction_group` entry: the menu lists groups,
+/// each holding its stage constructions.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConstructionGroupDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// One `construction_category` entry, in file order
+/// (ALL first, FILTER last) — the menu's tab order.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConstructionCategoryDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// One entry of the slice-7 zone-type table: a resolved
+/// `LOOT_ZONE` JSON entry (data/json/loot_zones.json +
+/// zones.json; clzones.cpp zone_type::load).
+#[derive(Debug, Clone, Deserialize)]
+pub struct ZoneTypeDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub display_field: Option<String>,
+    #[serde(default)]
+    pub can_be_personal: bool,
+    #[serde(default)]
+    pub hidden: bool,
+}
+
 fn default_true() -> bool {
     true
 }
@@ -918,6 +1019,15 @@ struct DefsFile {
     bionics: Vec<BionicDef>,
     #[serde(default)]
     mutations: Vec<MutationDef>,
+    /// Slice 7 construction/zone tables — defaulted.
+    #[serde(default)]
+    constructions: Vec<ConstructionDef>,
+    #[serde(default)]
+    construction_groups: Vec<ConstructionGroupDef>,
+    #[serde(default)]
+    construction_categories: Vec<ConstructionCategoryDef>,
+    #[serde(default)]
+    zone_types: Vec<ZoneTypeDef>,
     #[serde(default)]
     meta: MetaInfo,
 }
@@ -954,6 +1064,15 @@ pub struct DefRegistry {
     bionics_by_id: HashMap<String, usize>,
     mutations: Vec<MutationDef>,
     mutations_by_id: HashMap<String, usize>,
+    /// Slice 7: construction tables (source order) + id
+    /// indices, and the zone-type table.
+    constructions: Vec<ConstructionDef>,
+    constructions_by_id: HashMap<String, usize>,
+    construction_groups: Vec<ConstructionGroupDef>,
+    construction_groups_by_id: HashMap<String, usize>,
+    construction_categories: Vec<ConstructionCategoryDef>,
+    zone_types: Vec<ZoneTypeDef>,
+    zone_types_by_id: HashMap<String, usize>,
     /// Parity P1: MOTD + tips.
     meta: MetaInfo,
 }
@@ -1029,6 +1148,24 @@ impl DefRegistry {
             .enumerate()
             .map(|(i, m)| (m.id.clone(), i))
             .collect();
+        let constructions_by_id = file
+            .constructions
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.id.clone(), i))
+            .collect();
+        let construction_groups_by_id = file
+            .construction_groups
+            .iter()
+            .enumerate()
+            .map(|(i, g)| (g.id.clone(), i))
+            .collect();
+        let zone_types_by_id = file
+            .zone_types
+            .iter()
+            .enumerate()
+            .map(|(i, z)| (z.id.clone(), i))
+            .collect();
         Ok(DefRegistry {
             materials: file.materials,
             materials_by_id,
@@ -1036,6 +1173,13 @@ impl DefRegistry {
             bionics_by_id,
             mutations: file.mutations,
             mutations_by_id,
+            constructions: file.constructions,
+            constructions_by_id,
+            construction_groups: file.construction_groups,
+            construction_groups_by_id,
+            construction_categories: file.construction_categories,
+            zone_types: file.zone_types,
+            zone_types_by_id,
             defs: file.defs,
             by_string,
             by_id,
@@ -1186,6 +1330,60 @@ impl DefRegistry {
         self.mutations_by_id
             .get(id)
             .map(|&i| &self.mutations[i])
+    }
+
+    /// The slice-7 construction table, in source order
+    /// (stage order within a group preserved).
+    pub fn constructions(&self) -> &[ConstructionDef] {
+        &self.constructions
+    }
+
+    /// One construction def by id, if known.
+    pub fn construction(&self, id: &str) -> Option<&ConstructionDef> {
+        self.constructions_by_id
+            .get(id)
+            .map(|&i| &self.constructions[i])
+    }
+
+    /// Every stage construction of one group, in source
+    /// (stage) order.
+    pub fn construction_stages(&self, group: &str) -> Vec<&ConstructionDef> {
+        self.constructions
+            .iter()
+            .filter(|c| c.group == group)
+            .collect()
+    }
+
+    /// The construction-group name table.
+    pub fn construction_groups(&self) -> &[ConstructionGroupDef] {
+        &self.construction_groups
+    }
+
+    /// One construction group by id, if known.
+    pub fn construction_group(
+        &self,
+        id: &str,
+    ) -> Option<&ConstructionGroupDef> {
+        self.construction_groups_by_id
+            .get(id)
+            .map(|&i| &self.construction_groups[i])
+    }
+
+    /// The construction-category table in tab order
+    /// (ALL first, FILTER last).
+    pub fn construction_categories(&self) -> &[ConstructionCategoryDef] {
+        &self.construction_categories
+    }
+
+    /// The slice-7 zone-type table, in id order (the
+    /// picker sorts by display name).
+    pub fn zone_types(&self) -> &[ZoneTypeDef] {
+        &self.zone_types
+    }
+
+    /// One zone type by id, if known.
+    pub fn zone_type(&self, id: &str) -> Option<&ZoneTypeDef> {
+        self.zone_types_by_id.get(id).map(|&i| &self.zone_types[i])
     }
 
     /// CDDA's damage level for a raw damage value
