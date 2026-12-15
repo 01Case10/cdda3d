@@ -66,6 +66,12 @@
 //!   - `[[carried]]`: `type` (Item string id), `count` — an item
 //!     stack the player starts carrying (S4; the inventory UI's
 //!     initial contents).
+//!   - `[[missions]]`: `name` (required), `description`,
+//!     `origin`, `faction` (faction id), `target`, `reward`,
+//!     `type` (missiondef id), `status`
+//!     (active/completed/failed, default active),
+//!     `deadline_turn` — a bounded mission record the player
+//!     starts with (Classic-menus slice 5; missions.rs).
 //! - Top-level `ui_start` (string, S4): the UI state the world
 //!   starts in (`gameplay`/`inventory`/`crafting`/`look`/
 //!   `main-menu`); validated at world build.
@@ -227,6 +233,10 @@ pub struct Scene {
     pub vitals: Vec<(String, i64)>,
     /// Bionic power pool `[current, max]`.
     pub power: Option<[i64; 2]>,
+    /// Seeded missions (Classic-menus slice 5):
+    /// `[[missions]]` tables, in file order. Empty = the
+    /// fresh-survivor default (no missions).
+    pub missions: Vec<crate::missions::MissionSpec>,
 }
 
 /// Parse a document that must consist of top-level key/value
@@ -931,6 +941,7 @@ impl RawDoc {
         let mut lights = Vec::new();
         let mut weather_script = Vec::new();
         let mut carried = Vec::new();
+        let mut missions = Vec::new();
         for (tname, map) in &self.tables {
             match tname.as_str() {
                 "spawn" => {
@@ -1028,9 +1039,33 @@ impl RawDoc {
                         count: opt_int(map, "count", ctx)?.unwrap_or(1) as u16,
                     });
                 }
+                "missions" => {
+                    let ctx = "[[missions]]";
+                    let status = match opt_string(map, "status", ctx)? {
+                        Some(v) => Some(
+                            crate::missions::MissionStatus::parse(&v).ok_or_else(|| {
+                                format!(
+                                    "scene: missions.status '{v}' (use active/completed/failed)"
+                                )
+                            })?,
+                        ),
+                        None => None,
+                    };
+                    missions.push(crate::missions::MissionSpec {
+                        type_id: opt_string(map, "type", ctx)?.unwrap_or_default(),
+                        name: as_string(req(map, "name", ctx)?, "missions.name")?,
+                        description: opt_string(map, "description", ctx)?.unwrap_or_default(),
+                        origin: opt_string(map, "origin", ctx)?.unwrap_or_default(),
+                        faction: opt_string(map, "faction", ctx)?.unwrap_or_default(),
+                        target: opt_string(map, "target", ctx)?.unwrap_or_default(),
+                        reward: opt_string(map, "reward", ctx)?.unwrap_or_default(),
+                        status,
+                        deadline_turn: opt_int(map, "deadline_turn", ctx)?,
+                    });
+                }
                 other => {
                     return Err(format!(
-                        "scene: unknown array table [[{other}]] (subset has spawn/field/items/graffiti/vehicle/vpart/light/weather_script/carried)"
+                        "scene: unknown array table [[{other}]] (subset has spawn/field/items/graffiti/vehicle/vpart/light/weather_script/carried/missions)"
                     ));
                 }
             }
@@ -1067,6 +1102,7 @@ impl RawDoc {
             effects,
             vitals,
             power,
+            missions,
         })
     }
 }

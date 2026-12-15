@@ -2080,6 +2080,23 @@ pub enum UiState {
     /// published sprite ids is the named remainder
     /// (overmap.rs module docs).
     Overmap,
+    /// Missions (Classic-menus slice 5): CDDA `M` /
+    /// mission_ui.cpp ACTIVE/COMPLETED/FAILED tabs over
+    /// bounded mission state (missions.rs). Interim
+    /// Classic, as Overmap.
+    Missions,
+    /// Factions (slice 5): CDDA `#` /
+    /// faction_manager::display five tabs over the real
+    /// faction seed (factions.rs). Interim Classic.
+    Factions,
+    /// Diary (slice 5): CDDA `)` / diary_ui.cpp pages +
+    /// change list + text panes over bounded diary state
+    /// (diary.rs). Interim Classic.
+    Diary,
+    /// Scores (slice 5): CDDA diary `v` VIEW_SCORES /
+    /// scores_ui.cpp achievements/conducts/scores/kills
+    /// tabs; Esc returns to Diary. Interim Classic.
+    Scores,
     /// Command palette (slice 5, mockup 04): F4 in Modern
     /// style, over Gameplay or any UiInput state (F4 has
     /// no CDDA action bound in any context — Joey
@@ -2161,6 +2178,10 @@ impl UiState {
                 Some(UiState::AdvancedInventory)
             }
             "overmap" | "map" => Some(UiState::Overmap),
+            "missions" => Some(UiState::Missions),
+            "factions" => Some(UiState::Factions),
+            "diary" => Some(UiState::Diary),
+            "scores" => Some(UiState::Scores),
             "list-items" | "list_items" | "listitems" => Some(UiState::ListItems),
             "action-menu" | "action_menu" | "actions" => Some(UiState::ActionMenu),
             "pickup" => Some(UiState::Pickup),
@@ -2198,6 +2219,10 @@ impl UiState {
             UiState::RepairSelect => "repair_select",
             UiState::AdvancedInventory => "advanced_inventory",
             UiState::Overmap => "overmap",
+            UiState::Missions => "missions",
+            UiState::Factions => "factions",
+            UiState::Diary => "diary",
+            UiState::Scores => "scores",
             UiState::ListItems => "list_items",
             UiState::ActionMenu => "action_menu",
             UiState::Palette => "palette",
@@ -2237,6 +2262,10 @@ impl UiState {
                 | UiState::RepairSelect
                 | UiState::AdvancedInventory
                 | UiState::Overmap
+                | UiState::Missions
+                | UiState::Factions
+                | UiState::Diary
+                | UiState::Scores
         )
     }
 
@@ -2655,6 +2684,9 @@ pub const PALETTE_ACTIONS: &[(&str, &str, char, &str)] = &[
     ("List items", "items and monsters around you", 'V', "nearby ground list monsters"),
     ("Compare items", "compare two carried items", 'I', "compare side by side stats"),
     ("Overmap", "view the map", 'm', "overmap map notes travel"),
+    ("Missions", "view your missions", 'M', "missions quests objectives"),
+    ("Factions", "view factions", '#', "factions opinion standing"),
+    ("Diary", "open diary / achievements / scores", ')', "diary journal scores kills"),
 ];
 
 
@@ -2702,10 +2734,10 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("DEFAULTMODE", "Y", "Zones manager", false),
     ("DEFAULTMODE", "@", "View player info", true),
     ("DEFAULTMODE", "m", "View map", true),
-    ("DEFAULTMODE", "M", "View missions", false),
-    ("DEFAULTMODE", "#", "View factions", false),
+    ("DEFAULTMODE", "M", "View missions", true),
+    ("DEFAULTMODE", "#", "View factions", true),
     ("DEFAULTMODE", "P", "View message log", true),
-    ("DEFAULTMODE", ")", "Open diary / achievements / scores", false),
+    ("DEFAULTMODE", ")", "Open diary / achievements / scores", true),
     ("DEFAULTMODE", "p", "View/activate bionics", false),
     ("DEFAULTMODE", "[", "View/activate mutations", false),
     ("DEFAULTMODE", "N", "View medical", false),
@@ -2828,9 +2860,18 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("OVERMAP", "W", "Choose destination", true),
     ("OVERMAP", "g", "Go to destination", true),
     ("OVERMAP", "c", "Center on destination", true),
-    ("OVERMAP", "M", "View missions", false),
+    ("OVERMAP", "M", "View missions", true),
     ("OVERMAP", ";", "Look around", true),
     ("OVERMAP", "m / Esc / q", "Close map", true),
+    ("MISSIONS", "Tab / h / l", "Switch mission tab", true),
+    ("MISSIONS", "Enter", "Set selected mission as current objective", true),
+    ("FACTION_MANAGER", "Tab / h / l", "Switch faction tab", true),
+    ("DIARY", "n", "Add new page", true),
+    ("DIARY", "Enter", "Edit page text", true),
+    ("DIARY", "d", "Delete page", true),
+    ("DIARY", "e", "Export diary to .txt", true),
+    ("DIARY", "v", "View achievements, scores, and kills", true),
+    ("SCORES_UI", "Tab / h / l", "Switch scores tab", true),
 ];
 
 /// A text filter with CDDA's FILTER edit shape (shared
@@ -3146,6 +3187,9 @@ pub const ACTION_CATEGORIES: &[(&str, &[(&str, char)])] = &[
         &[
             ("View player info", '@'),
             ("View message log", 'P'),
+            ("View missions", 'M'),
+            ("View factions", '#'),
+            ("Open diary / achievements / scores", ')'),
         ],
     ),
     (
@@ -3490,6 +3534,49 @@ pub struct UiTargetView {
     pub in_range: bool,
 }
 
+/// One mission row for the Missions screen (slice 5;
+/// world-built from missions.rs state).
+#[derive(Debug, Clone)]
+pub struct UiMission {
+    pub id: u32,
+    pub name: String,
+    pub description: String,
+    pub origin: String,
+    pub faction_name: String,
+    pub target: String,
+    pub reward: String,
+    pub status: crate::missions::MissionStatus,
+    pub deadline_label: Option<String>,
+    pub finished_label: Option<String>,
+}
+
+/// One diary page for the Diary screen (slice 5).
+#[derive(Debug, Clone)]
+pub struct UiDiaryPage {
+    /// CDDA head text: "Entry: i/n, <date>".
+    pub head: String,
+    pub date_label: String,
+    pub text: String,
+    pub changes: Vec<String>,
+}
+
+/// Diary + scores data (slice 5; only built while the
+/// Diary or Scores state is up).
+#[derive(Debug, Clone)]
+pub struct UiDiary {
+    pub owner: String,
+    pub pages: Vec<UiDiaryPage>,
+    /// (date label, text), oldest first.
+    pub events: Vec<(String, String)>,
+    pub kills: Vec<(String, u32)>,
+    pub total_kills: u32,
+    pub crafts: u32,
+    pub missions_completed: u32,
+    pub missions_failed: u32,
+    pub missions_active: usize,
+    pub days_survived: i64,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct UiView {
     pub scene_name: String,
@@ -3651,6 +3738,18 @@ pub struct UiView {
     /// Overmap state is up): derived cells with sprite
     /// ids + overlays (overmap.rs).
     pub overmap: Option<crate::overmap::OvermapView>,
+    /// Missions rows (slice 5; only built while the
+    /// Missions state is up), all statuses in add order;
+    /// the screen filters by tab.
+    pub missions: Vec<UiMission>,
+    /// Current objective mission id, if set.
+    pub mission_objective: Option<u32>,
+    /// OTHER FACTIONS rows (slice 5; only built while
+    /// the Factions state is up): known factions other
+    /// than your_followers, name-sorted.
+    pub factions: Vec<crate::factions::Faction>,
+    /// Diary/scores data (slice 5).
+    pub diary: Option<UiDiary>,
 }
 
 /// Layout numbers shared by the renderer and the click
@@ -3846,6 +3945,10 @@ pub enum RemainingClick {
     /// Advanced inventory: clicking the selected row
     /// moves a single item (slice 3).
     AdvMoveSingle,
+    /// Missions: clicking the selected ACTIVE row sets
+    /// it as current objective (CDDA double-click /
+    /// CONFIRM; slice-2 mouse parity shape).
+    MissionObjective(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4006,6 +4109,35 @@ pub enum OvermapMode {
     NotesList { cursor: usize },
     SearchEntry { buf: String },
     SearchResults { term: String, results: Vec<[i32; 3]>, idx: usize, prev_cursor: [i32; 3] },
+}
+
+/// Missions execution request (slice 5): CONFIRM sets
+/// the current objective — world state, dispatched
+/// centrally in rules.rs `execute_mission_action`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MissionAction {
+    SetObjective { id: u32 },
+}
+
+/// Diary execution request (slice 5): page mutations +
+/// export are the world's, dispatched centrally in
+/// rules.rs `execute_diary_action`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiaryAction {
+    NewPage,
+    SetPageText { idx: usize, text: String },
+    DeletePage { idx: usize },
+    Export,
+}
+
+/// Diary modal sub-mode (slice 5): CDDA's string editor
+/// (CONFIRM) and query_yn popups (delete/export).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiaryMode {
+    Normal,
+    Edit { idx: usize, buf: String },
+    ConfirmDelete { idx: usize },
+    ConfirmExport,
 }
 
 pub struct Ui {
@@ -4349,6 +4481,27 @@ pub struct Ui {
     overmap_zoom: usize,
     overmap_mode: OvermapMode,
     overmap_notice: String,
+    /// Missions (slice 5): tab (0 active / 1 completed /
+    /// 2 failed) and the return state (Gameplay, or
+    /// Overmap when opened with OVERMAP `M`). The list
+    /// cursor is the shared `cursor`.
+    mission_tab: usize,
+    mission_prev: UiState,
+    /// Factions (slice 5): tab 0..5 (YOUR FACTION /
+    /// YOUR FOLLOWERS / OTHER FACTIONS / LORE /
+    /// CREATURES); shared `cursor` lists the tab.
+    faction_tab: usize,
+    /// Diary (slice 5): focused pane (0 pages / 1 changes
+    /// / 2 text, CDDA window_mode), page cursor, change
+    /// cursor, text scroll, modal sub-mode.
+    diary_pane: usize,
+    diary_page: usize,
+    diary_change: usize,
+    diary_scroll: usize,
+    diary_mode: DiaryMode,
+    /// Scores (slice 5): tab 0..4 (achievements /
+    /// conducts / scores / kills).
+    scores_tab: usize,
 }
 
 impl std::fmt::Debug for Ui {
@@ -4486,6 +4639,15 @@ impl Ui {
             overmap_zoom: 0,
             overmap_mode: OvermapMode::Map,
             overmap_notice: String::new(),
+            mission_tab: 0,
+            mission_prev: UiState::Gameplay,
+            faction_tab: 0,
+            diary_pane: 0,
+            diary_page: 0,
+            diary_change: 0,
+            diary_scroll: 0,
+            diary_mode: DiaryMode::Normal,
+            scores_tab: 0,
         }
     }
 
@@ -7549,6 +7711,51 @@ impl Ui {
         if state == UiState::LookAround || state == UiState::Targeting {
             self.look_cursor = player_pos.unwrap_or([0, 0, 0]);
         }
+        // Slice 5: missions/factions/diary/scores open on
+        // their first tab/pane; modal diary state never
+        // survives a screen change. Diary page cursor is
+        // clamped at render/key time (the Ui does not own
+        // the page count).
+        if state == UiState::Missions {
+            self.mission_tab = 0;
+        }
+        if state == UiState::Factions {
+            self.faction_tab = 0;
+        }
+        if state == UiState::Diary {
+            self.diary_pane = 0;
+            self.diary_change = 0;
+            self.diary_scroll = 0;
+        }
+        if state == UiState::Scores {
+            self.scores_tab = 0;
+        }
+        self.diary_mode = DiaryMode::Normal;
+    }
+
+    /// Open Missions over `prev` (Gameplay `M`, or
+    /// Overmap `M` — Esc returns there).
+    pub fn open_missions(&mut self, prev: UiState) {
+        self.open(UiState::Missions, None);
+        self.mission_prev = prev;
+    }
+
+    pub fn mission_tab(&self) -> usize {
+        self.mission_tab
+    }
+    pub fn faction_tab(&self) -> usize {
+        self.faction_tab
+    }
+    pub fn diary_page(&self) -> usize {
+        self.diary_page
+    }
+    pub fn scores_tab(&self) -> usize {
+        self.scores_tab
+    }
+    /// True while a diary modal (edit/query) captures
+    /// keys — `?` help must not open over it.
+    pub fn diary_capturing(&self) -> bool {
+        self.diary_mode != DiaryMode::Normal
     }
 
     /// Open the verb selector (Lane M2a) for `verb`: a
@@ -7683,6 +7890,18 @@ impl Ui {
         // panes (CDDA registers HELP_KEYBINDINGS in
         // ADVANCED_INVENTORY); `open` would reset them.
         let om_cursor = self.overmap_cursor;
+        // Slice 5: Help over missions/factions/diary/
+        // scores returns to the same tab/pane/page (CDDA
+        // registers HELP_KEYBINDINGS in all four).
+        let slice5 = (
+            self.mission_tab,
+            self.mission_prev,
+            self.faction_tab,
+            self.diary_pane,
+            self.diary_page,
+            self.scores_tab,
+            self.cursor,
+        );
         let adv = (
             self.adv_sources,
             self.adv_parents.clone(),
@@ -7701,6 +7920,18 @@ impl Ui {
             self.adv_focus = adv.2;
             self.adv_cursors = adv.3;
             self.adv_sort = adv.4;
+        }
+        if matches!(
+            prev,
+            UiState::Missions | UiState::Factions | UiState::Diary | UiState::Scores
+        ) {
+            self.mission_tab = slice5.0;
+            self.mission_prev = slice5.1;
+            self.faction_tab = slice5.2;
+            self.diary_pane = slice5.3;
+            self.diary_page = slice5.4;
+            self.scores_tab = slice5.5;
+            self.cursor = slice5.6;
         }
     }
 
@@ -9657,6 +9888,14 @@ impl Ui {
             }
             UiState::ListItems => self.list_display_entries(_view).len(),
             UiState::ActionMenu => self.action_menu_rows().len(),
+            UiState::Missions => self.mission_rows(_view).len(),
+            UiState::Factions => {
+                if self.faction_tab == 2 {
+                    _view.factions.len()
+                } else {
+                    0
+                }
+            }
             UiState::Palette => self.palette_entries().len(),
             UiState::ContextMenu => self.context_entries.len(),
             UiState::MainMenu => MENU_TABS.len(),
@@ -9830,6 +10069,18 @@ impl Ui {
             // rules.rs before this; a bare Ui applies the
             // view half and drops the action.
             return self.apply_overmap_key(key_code, view).0;
+        }
+        if self.state == UiState::Missions {
+            return self.apply_missions_key(key_code, view).0;
+        }
+        if self.state == UiState::Factions {
+            return self.apply_factions_key(key_code, view);
+        }
+        if self.state == UiState::Diary {
+            return self.apply_diary_key(key_code, view).0;
+        }
+        if self.state == UiState::Scores {
+            return self.apply_scores_key(key_code, view);
         }
         // Crafting has its own key set too (Parity P4: tabs,
         // subtabs, filter entry, favourites — CDDA's CRAFTING
@@ -10989,6 +11240,13 @@ impl Ui {
             }
             return self.overmap_zoom != before;
         }
+        // Diary wheel: move within the focused pane.
+        if self.state == UiState::Diary {
+            if self.diary_capturing() {
+                return false;
+            }
+            return self.diary_move(delta, view);
+        }
         // Transfer screen: the wheel moves the focused
         // panel's cursor.
         if self.is_transfer() {
@@ -11209,6 +11467,10 @@ impl Ui {
             UiState::RepairSelect => self.render_repair(view, &layout),
             UiState::AdvancedInventory => self.render_adv(view, &layout),
             UiState::Overmap => self.render_overmap(view, &layout),
+            UiState::Missions => self.render_missions(view, &layout),
+            UiState::Factions => self.render_factions(view, &layout),
+            UiState::Diary => self.render_diary(view, &layout),
+            UiState::Scores => self.render_scores(view, &layout),
             UiState::ListItems => self.render_list_items(view, &layout),
             UiState::ActionMenu => self.render_actions_menu(view, &layout),
             UiState::Palette => self.render_palette(view, &layout),
@@ -16313,6 +16575,846 @@ impl Ui {
         }
     }
 
+    // ---- Classic-menus slice 5: missions / factions /
+    // diary / scores -----------------------------------
+    //
+    // Interim Classic in both styles (no MenuView/HudView
+    // publish), exactly as slices 1-4. Keys are CDDA's
+    // contexts (mission_ui.cpp, faction.cpp display(),
+    // diary_ui.cpp, scores_ui.cpp): navigate_ui_list
+    // (j/k/arrows/PgUp/PgDn/Home/End), leftright +
+    // NEXT_TAB for tabs/panes (PREV_TAB/BackTab is not
+    // representable in sim input — the crafting
+    // declaration), CONFIRM, QUIT (Esc/q/Q/space, the
+    // generic QUIT binding), HELP_KEYBINDINGS (`?`,
+    // world-intercepted). World-mutating keys return an
+    // action for the centralized rules.rs dispatchers.
+
+    fn mission_tab_status(tab: usize) -> crate::missions::MissionStatus {
+        use crate::missions::MissionStatus;
+        match tab {
+            1 => MissionStatus::Completed,
+            2 => MissionStatus::Failed,
+            _ => MissionStatus::Active,
+        }
+    }
+
+    /// Missions in the current tab, add order.
+    fn mission_rows<'a>(&self, view: &'a UiView) -> Vec<&'a UiMission> {
+        let status = Self::mission_tab_status(self.mission_tab);
+        view.missions.iter().filter(|m| m.status == status).collect()
+    }
+
+    /// Missions keys. Returns (changed, action).
+    pub fn apply_missions_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<MissionAction>) {
+        let len = self.mission_rows(view).len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return (changed, None);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = self.mission_prev;
+                return (true, None);
+            }
+            k if k == KEY_TAB || k == KEY_RIGHT => {
+                self.mission_tab = (self.mission_tab + 1) % 3;
+                self.cursor = 0;
+                return (true, None);
+            }
+            k if k == KEY_LEFT => {
+                self.mission_tab = (self.mission_tab + 2) % 3;
+                self.cursor = 0;
+                return (true, None);
+            }
+            k if k == KEY_ENTER => {
+                // CONFIRM: set current objective, ACTIVE
+                // tab only (mission_ui.cpp).
+                if self.mission_tab == 0 {
+                    if let Some(m) = self.mission_rows(view).get(self.cursor) {
+                        return (true, Some(MissionAction::SetObjective { id: m.id }));
+                    }
+                }
+                return (false, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => {
+                self.state = self.mission_prev;
+                (true, None)
+            }
+            Some('l') => {
+                self.mission_tab = (self.mission_tab + 1) % 3;
+                self.cursor = 0;
+                (true, None)
+            }
+            Some('h') => {
+                self.mission_tab = (self.mission_tab + 2) % 3;
+                self.cursor = 0;
+                (true, None)
+            }
+            _ => (false, None),
+        }
+    }
+
+    /// Factions keys (pure view state: CONFIRM talks to a
+    /// follower / renames a camp in CDDA — the sim has
+    /// neither, so CONFIRM is an honest no-op, declared).
+    pub fn apply_factions_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        let len = if self.faction_tab == 2 {
+            view.factions.len()
+        } else {
+            0
+        };
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return changed;
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return true;
+            }
+            k if k == KEY_TAB || k == KEY_RIGHT => {
+                self.faction_tab = (self.faction_tab + 1) % 5;
+                self.cursor = 0;
+                return true;
+            }
+            k if k == KEY_LEFT => {
+                self.faction_tab = (self.faction_tab + 4) % 5;
+                self.cursor = 0;
+                return true;
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => {
+                self.state = UiState::Gameplay;
+                true
+            }
+            Some('l') => {
+                self.faction_tab = (self.faction_tab + 1) % 5;
+                self.cursor = 0;
+                true
+            }
+            Some('h') => {
+                self.faction_tab = (self.faction_tab + 4) % 5;
+                self.cursor = 0;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Diary keys. Returns (changed, action). Modal
+    /// sub-modes (edit/query) capture first.
+    pub fn apply_diary_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<DiaryAction>) {
+        let pages = view.diary.as_ref().map_or(0, |d| d.pages.len());
+        if self.diary_page >= pages {
+            self.diary_page = pages.saturating_sub(1);
+        }
+        match std::mem::replace(&mut self.diary_mode, DiaryMode::Normal) {
+            DiaryMode::Edit { idx, mut buf } => {
+                match key_code {
+                    k if k == KEY_ENTER => {
+                        return (true, Some(DiaryAction::SetPageText { idx, text: buf }));
+                    }
+                    k if k == KEY_ESCAPE => return (true, None),
+                    k if k == KEY_BACKSPACE => {
+                        buf.pop();
+                    }
+                    k if (32..127).contains(&k) => {
+                        if let Some(c) = char::from_u32(k as u32) {
+                            buf.push(c);
+                        }
+                    }
+                    _ => {}
+                }
+                self.diary_mode = DiaryMode::Edit { idx, buf };
+                return (true, None);
+            }
+            DiaryMode::ConfirmDelete { idx } => {
+                return match char::from_u32(key_code as u32) {
+                    Some('y' | 'Y') => (true, Some(DiaryAction::DeletePage { idx })),
+                    _ => (true, None),
+                };
+            }
+            DiaryMode::ConfirmExport => {
+                return match char::from_u32(key_code as u32) {
+                    Some('y' | 'Y') => (true, Some(DiaryAction::Export)),
+                    _ => (true, None),
+                };
+            }
+            DiaryMode::Normal => {}
+        }
+        // Pane navigation (leftright / NEXT_TAB cycles
+        // PAGE -> CHANGE -> TEXT, diary_ui.cpp).
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return (true, None);
+            }
+            k if k == KEY_TAB || k == KEY_RIGHT => {
+                self.diary_pane = (self.diary_pane + 1) % 3;
+                self.diary_scroll = 0;
+                return (true, None);
+            }
+            k if k == KEY_LEFT => {
+                self.diary_pane = (self.diary_pane + 2) % 3;
+                self.diary_scroll = 0;
+                return (true, None);
+            }
+            k if k == KEY_ENTER => {
+                // CONFIRM = edit text (string editor).
+                if pages > 0 {
+                    let text = view
+                        .diary
+                        .as_ref()
+                        .and_then(|d| d.pages.get(self.diary_page))
+                        .map(|p| p.text.clone())
+                        .unwrap_or_default();
+                    self.diary_mode = DiaryMode::Edit {
+                        idx: self.diary_page,
+                        buf: text,
+                    };
+                    return (true, None);
+                }
+                return (false, None);
+            }
+            k if k == KEY_UP || k == KEY_DOWN || k == KEY_PAGE_UP || k == KEY_PAGE_DOWN
+                || k == KEY_HOME || k == KEY_END =>
+            {
+                let delta = match key_code {
+                    k if k == KEY_UP => -1,
+                    k if k == KEY_DOWN => 1,
+                    k if k == KEY_PAGE_UP => -10,
+                    k if k == KEY_PAGE_DOWN => 10,
+                    k if k == KEY_HOME => i32::MIN / 2,
+                    _ => i32::MAX / 2,
+                };
+                return (self.diary_move(delta, view), None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            // QUIT (generic binding ESC/q/Q/SPACE).
+            Some('q' | 'Q' | ' ') => {
+                self.state = UiState::Gameplay;
+                (true, None)
+            }
+            Some('l') => {
+                self.diary_pane = (self.diary_pane + 1) % 3;
+                self.diary_scroll = 0;
+                (true, None)
+            }
+            Some('h') => {
+                self.diary_pane = (self.diary_pane + 2) % 3;
+                self.diary_scroll = 0;
+                (true, None)
+            }
+            Some('j') => (self.diary_move(1, view), None),
+            Some('k') => (self.diary_move(-1, view), None),
+            // NEW_PAGE (n): world creates, cursor follows
+            // to the new last page (rules.rs sets it via
+            // `diary_goto_last_page` after execution).
+            Some('n') => (true, Some(DiaryAction::NewPage)),
+            Some('d') => {
+                if pages > 0 {
+                    self.diary_mode = DiaryMode::ConfirmDelete {
+                        idx: self.diary_page,
+                    };
+                    (true, None)
+                } else {
+                    (false, None)
+                }
+            }
+            Some('e') => {
+                self.diary_mode = DiaryMode::ConfirmExport;
+                (true, None)
+            }
+            // VIEW_SCORES (v).
+            Some('v') => {
+                self.state = UiState::Scores;
+                self.scores_tab = 0;
+                (true, None)
+            }
+            _ => (false, None),
+        }
+    }
+
+    /// navigate_ui_list within the focused diary pane.
+    fn diary_move(&mut self, delta: i32, view: &UiView) -> bool {
+        let Some(diary) = &view.diary else {
+            return false;
+        };
+        let (cur, len) = match self.diary_pane {
+            0 => (self.diary_page, diary.pages.len()),
+            1 => (
+                self.diary_change,
+                diary
+                    .pages
+                    .get(self.diary_page)
+                    .map_or(0, |p| p.changes.len()),
+            ),
+            _ => (self.diary_scroll, usize::MAX / 2),
+        };
+        if len == 0 {
+            return false;
+        }
+        let next = (cur as i64 + delta as i64).clamp(0, len as i64 - 1) as usize;
+        if next == cur {
+            return false;
+        }
+        match self.diary_pane {
+            0 => {
+                self.diary_page = next;
+                self.diary_change = 0;
+                self.diary_scroll = 0;
+            }
+            1 => self.diary_change = next,
+            _ => self.diary_scroll = next,
+        }
+        true
+    }
+
+    /// After NEW_PAGE execution: cursor to the new page,
+    /// pane back to pages (diary_ui.cpp).
+    pub fn diary_goto_last_page(&mut self, pages: usize) {
+        self.diary_page = pages.saturating_sub(1);
+        self.diary_pane = 0;
+        self.diary_change = 0;
+        self.diary_scroll = 0;
+    }
+
+    /// Scores keys (pure view state; Esc/q returns to
+    /// Diary, the window it opened from).
+    pub fn apply_scores_key(&mut self, key_code: i32, _view: &UiView) -> bool {
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Diary;
+                return true;
+            }
+            k if k == KEY_TAB || k == KEY_RIGHT => {
+                self.scores_tab = (self.scores_tab + 1) % 4;
+                return true;
+            }
+            k if k == KEY_LEFT => {
+                self.scores_tab = (self.scores_tab + 3) % 4;
+                return true;
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => {
+                self.state = UiState::Diary;
+                true
+            }
+            Some('l') => {
+                self.scores_tab = (self.scores_tab + 1) % 4;
+                true
+            }
+            Some('h') => {
+                self.scores_tab = (self.scores_tab + 3) % 4;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Tab bar line: `[ACTIVE]  COMPLETED  FAILED`.
+    fn tab_bar(tabs: &[&str], active: usize) -> String {
+        tabs.iter()
+            .enumerate()
+            .map(|(i, t)| {
+                if i == active {
+                    format!("[{t}]")
+                } else {
+                    format!(" {t} ")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Word-wrap plain text to `width` (detail panes).
+    fn wrap_plain(text: &str, width: usize) -> Vec<String> {
+        let cells: Vec<(char, [u8; 4])> = text.chars().map(|c| (c, COL_FG)).collect();
+        fold_cells(&cells, width.max(1))
+            .into_iter()
+            .map(|line| line.into_iter().map(|(c, _)| c).collect())
+            .collect()
+    }
+
+    fn render_missions(&mut self, view: &UiView, layout: &Layout) {
+        let rows = self.mission_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let objective_name = view
+            .mission_objective
+            .and_then(|id| view.missions.iter().find(|m| m.id == id))
+            .map(|m| m.name.clone());
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Your missions", COL_ACCENT, COL_BG);
+        g.text(
+            2,
+            2,
+            &Self::tab_bar(&["ACTIVE", "COMPLETED", "FAILED"], self.mission_tab),
+            COL_FG,
+            COL_BG,
+        );
+        if let Some(name) = &objective_name {
+            g.text(2, 3, &format!("Current objective: {name}"), COL_YELLOW, COL_BG);
+        }
+        let list_w = (layout.cols / 3).max(20);
+        let detail_x = list_w + 4;
+        let page = layout.rows.saturating_sub(7).max(1);
+        let top = if cursor >= page { cursor + 1 - page } else { 0 };
+        if rows.is_empty() {
+            let empty = match self.mission_tab {
+                1 => "You haven't completed any missions!",
+                2 => "You haven't failed any missions!",
+                _ => "You have no active missions!",
+            };
+            g.text(2, 5, empty, COL_DIM, COL_BG);
+        }
+        for (i, m) in rows.iter().enumerate().skip(top).take(page) {
+            let y = 5 + (i - top);
+            if y >= layout.rows.saturating_sub(1) {
+                break;
+            }
+            let selected = i == cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+            }
+            let marker = if selected { ">" } else { " " };
+            let star = if view.mission_objective == Some(m.id) {
+                " *"
+            } else {
+                ""
+            };
+            let label: String = format!("{marker} {}{star}", m.name)
+                .chars()
+                .take(list_w)
+                .collect();
+            g.text(2, y, &label, if selected { COL_ACCENT } else { COL_FG }, bg);
+        }
+        // Detail pane (mission_ui draw_selected_description
+        // shape over the bounded record).
+        if let Some(m) = rows.get(cursor) {
+            let width = layout.cols.saturating_sub(detail_x + 2).max(10);
+            let mut lines: Vec<String> = vec![format!("Mission: {}", m.name)];
+            if !m.origin.is_empty() {
+                lines.push(format!("Given by: {}", m.origin));
+            }
+            if !m.faction_name.is_empty() {
+                lines.push(format!("Faction: {}", m.faction_name));
+            }
+            lines.push(String::new());
+            lines.extend(Self::wrap_plain(&m.description, width));
+            if !m.target.is_empty() {
+                lines.push(String::new());
+                lines.push(format!("Target: {}", m.target));
+            }
+            if !m.reward.is_empty() {
+                lines.push(format!("Reward: {}", m.reward));
+            }
+            if let Some(deadline) = &m.deadline_label {
+                if self.mission_tab == 0 {
+                    lines.push(format!("Deadline: {deadline}"));
+                }
+            }
+            if let Some(finished) = &m.finished_label {
+                let verb = if self.mission_tab == 1 {
+                    "Completed"
+                } else {
+                    "Failed at"
+                };
+                lines.push(format!("{verb}: {finished}"));
+            }
+            for (i, line) in lines.iter().enumerate() {
+                let y = 5 + i;
+                if y >= layout.rows.saturating_sub(1) {
+                    break;
+                }
+                g.text(detail_x, y, line, COL_FG, COL_BG);
+            }
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "Tab/h/l tabs   j/k move   Enter set objective   Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    fn render_factions(&mut self, view: &UiView, layout: &Layout) {
+        let cursor = self.cursor.min(view.factions.len().saturating_sub(1));
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Factions", COL_ACCENT, COL_BG);
+        g.text(
+            2,
+            2,
+            &Self::tab_bar(
+                &[
+                    "YOUR FACTION",
+                    "YOUR FOLLOWERS",
+                    "OTHER FACTIONS",
+                    "LORE",
+                    "CREATURES",
+                ],
+                self.faction_tab,
+            ),
+            COL_FG,
+            COL_BG,
+        );
+        let list_w = (layout.cols / 3).max(20);
+        let detail_x = list_w + 4;
+        match self.faction_tab {
+            0 => {
+                g.text(2, 5, "You have no camps", COL_LIGHT_RED, COL_BG);
+            }
+            1 => {
+                g.text(2, 5, "You have no followers", COL_LIGHT_RED, COL_BG);
+            }
+            2 => {
+                if view.factions.is_empty() {
+                    g.text(
+                        2,
+                        5,
+                        "You don't know of any factions.",
+                        COL_LIGHT_RED,
+                        COL_BG,
+                    );
+                }
+                let page = layout.rows.saturating_sub(7).max(1);
+                let top = if cursor >= page { cursor + 1 - page } else { 0 };
+                for (i, f) in view.factions.iter().enumerate().skip(top).take(page) {
+                    let y = 5 + (i - top);
+                    if y >= layout.rows.saturating_sub(1) {
+                        break;
+                    }
+                    let selected = i == cursor;
+                    let bg = if selected { COL_HILITE_BG } else { COL_BG };
+                    if selected {
+                        g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+                    }
+                    let marker = if selected { ">" } else { " " };
+                    g.text(
+                        2,
+                        y,
+                        &format!("{marker} {}", f.name),
+                        if selected { COL_ACCENT } else { COL_FG },
+                        bg,
+                    );
+                }
+                if let Some(f) = view.factions.get(cursor) {
+                    let width = layout.cols.saturating_sub(detail_x + 2).max(10);
+                    // faction::faction_display: attitude line
+                    // + description. Opinion axes/size/power
+                    // are real state shown under it (CDDA
+                    // keeps them off this screen; the sim
+                    // shows its bounded record — declared).
+                    let mut lines = vec![
+                        format!(
+                            "Attitude to you:           {}",
+                            crate::factions::fac_ranking_text(f.likes_u)
+                        ),
+                        String::new(),
+                    ];
+                    lines.extend(Self::wrap_plain(&f.description, width));
+                    lines.push(String::new());
+                    lines.push(format!(
+                        "Likes: {}   Respects: {}   Trusts: {}",
+                        f.likes_u, f.respects_u, f.trusts_u
+                    ));
+                    lines.push(format!("Size: {}   Power: {}", f.size, f.power));
+                    for (i, line) in lines.iter().enumerate() {
+                        let y = 5 + i;
+                        if y >= layout.rows.saturating_sub(1) {
+                            break;
+                        }
+                        g.text(detail_x, y, line, COL_LIGHT_GRAY, COL_BG);
+                    }
+                }
+            }
+            3 => {
+                g.text(
+                    2,
+                    5,
+                    "You haven't learned anything about the world.",
+                    COL_LIGHT_RED,
+                    COL_BG,
+                );
+            }
+            _ => {
+                let width = layout.cols.saturating_sub(4).max(10);
+                let text = "You haven't recorded sightings of any creatures.  \
+                            Taking photos can be a good way to keep track of them.";
+                for (i, line) in Self::wrap_plain(text, width).iter().enumerate() {
+                    g.text(2, 5 + i, line, COL_LIGHT_RED, COL_BG);
+                }
+            }
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "Tab/h/l tabs   j/k move   Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    fn render_diary(&mut self, view: &UiView, layout: &Layout) {
+        let empty = UiDiary {
+            owner: String::new(),
+            pages: Vec::new(),
+            events: Vec::new(),
+            kills: Vec::new(),
+            total_kills: 0,
+            crafts: 0,
+            missions_completed: 0,
+            missions_failed: 0,
+            missions_active: 0,
+            days_survived: 0,
+        };
+        let diary = view.diary.as_ref().unwrap_or(&empty);
+        let page_idx = self.diary_page.min(diary.pages.len().saturating_sub(1));
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(
+            2,
+            1,
+            &format!("{}'s Diary", diary.owner),
+            COL_ACCENT,
+            COL_BG,
+        );
+        g.text(
+            2,
+            2,
+            "n New page, Enter Edit text, d Delete page, e Export diary, \
+             v View achievements, scores, and kills",
+            COL_DIM,
+            COL_BG,
+        );
+        // Pages pane (left).
+        let pages_w = (layout.cols / 4).max(18);
+        let pane_name = ["pages", "changes", "text"][self.diary_pane.min(2)];
+        g.text(
+            2,
+            3,
+            &format!("pages: {}   [pane: {pane_name}]", diary.pages.len()),
+            if self.diary_pane == 0 { COL_ACCENT } else { COL_DIM },
+            COL_BG,
+        );
+        let page_rows = layout.rows.saturating_sub(9).max(1);
+        let top = if page_idx >= page_rows {
+            page_idx + 1 - page_rows
+        } else {
+            0
+        };
+        for (i, p) in diary.pages.iter().enumerate().skip(top).take(page_rows) {
+            let y = 4 + (i - top);
+            let selected = i == page_idx;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, pages_w, 1, COL_HILITE_BG);
+            }
+            let marker = if selected { ">" } else { " " };
+            let label: String = format!("{marker} {}. {}", i + 1, p.date_label)
+                .chars()
+                .take(pages_w)
+                .collect();
+            g.text(2, y, &label, if selected { COL_ACCENT } else { COL_FG }, bg);
+        }
+        // Change list + page text (right), head text above.
+        let x = pages_w + 4;
+        let width = layout.cols.saturating_sub(x + 2).max(10);
+        if let Some(page) = diary.pages.get(page_idx) {
+            g.text(x, 3, &page.head, COL_YELLOW, COL_BG);
+            let mut y = 4;
+            g.text(
+                x,
+                y,
+                "Changes:",
+                if self.diary_pane == 1 { COL_ACCENT } else { COL_DIM },
+                COL_BG,
+            );
+            y += 1;
+            if page.changes.is_empty() {
+                g.text(x + 2, y, "(no changes since last page)", COL_DIM, COL_BG);
+                y += 1;
+            }
+            for (i, line) in page.changes.iter().enumerate() {
+                if y >= layout.rows.saturating_sub(6) {
+                    break;
+                }
+                let selected = self.diary_pane == 1 && i == self.diary_change;
+                let bg = if selected { COL_HILITE_BG } else { COL_BG };
+                if selected {
+                    g.fill_bg(x, y, width, 1, COL_HILITE_BG);
+                }
+                g.text(x + 2, y, line, COL_FG, bg);
+                y += 1;
+            }
+            y += 1;
+            g.text(
+                x,
+                y,
+                "Entry:",
+                if self.diary_pane == 2 { COL_ACCENT } else { COL_DIM },
+                COL_BG,
+            );
+            y += 1;
+            let text = if let DiaryMode::Edit { buf, .. } = &self.diary_mode {
+                format!("{buf}_")
+            } else {
+                page.text.clone()
+            };
+            let lines = Self::wrap_plain(&text, width);
+            for line in lines.iter().skip(self.diary_scroll) {
+                if y >= layout.rows.saturating_sub(4) {
+                    break;
+                }
+                g.text(x + 2, y, line, COL_FG, COL_BG);
+                y += 1;
+            }
+        } else {
+            g.text(x, 3, "(no pages yet — press n for a new page)", COL_DIM, COL_BG);
+        }
+        // Recent recorded events (the sim's event log
+        // under the page area; CDDA folds these into the
+        // change list — declared presentation).
+        let ey = layout.rows.saturating_sub(4);
+        g.text(2, ey, "Recent events:", COL_DIM, COL_BG);
+        for (i, (when, text)) in diary.events.iter().rev().take(2).enumerate() {
+            let line: String = format!("{when}  {text}")
+                .chars()
+                .take(layout.cols.saturating_sub(4))
+                .collect();
+            g.text(2, ey + 1 + i, &line, COL_LIGHT_GRAY, COL_BG);
+        }
+        // Modal prompts.
+        match &self.diary_mode {
+            DiaryMode::ConfirmDelete { .. } => {
+                let y = layout.rows.saturating_sub(2);
+                g.fill_bg(0, y, layout.cols, 1, COL_HILITE_BG);
+                g.text(1, y, "Really delete Page? (y/n)", COL_YELLOW, COL_HILITE_BG);
+            }
+            DiaryMode::ConfirmExport => {
+                let y = layout.rows.saturating_sub(2);
+                g.fill_bg(0, y, layout.cols, 1, COL_HILITE_BG);
+                g.text(1, y, "Export Diary as .txt? (y/n)", COL_YELLOW, COL_HILITE_BG);
+            }
+            DiaryMode::Edit { .. } => {
+                let y = layout.rows.saturating_sub(2);
+                g.fill_bg(0, y, layout.cols, 1, COL_HILITE_BG);
+                g.text(
+                    1,
+                    y,
+                    "Editing page text — Enter save, Esc cancel",
+                    COL_YELLOW,
+                    COL_HILITE_BG,
+                );
+            }
+            DiaryMode::Normal => {}
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "Tab/h/l panes   j/k move   n new   Enter edit   d delete   e export   v scores   Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    fn render_scores(&mut self, view: &UiView, layout: &Layout) {
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Your scores", COL_ACCENT, COL_BG);
+        g.text(
+            2,
+            2,
+            &Self::tab_bar(
+                &["ACHIEVEMENTS", "CONDUCTS", "SCORES", "KILLS"],
+                self.scores_tab,
+            ),
+            COL_FG,
+            COL_BG,
+        );
+        let diary = view.diary.as_ref();
+        let mut lines: Vec<String> = Vec::new();
+        match self.scores_tab {
+            0 => {
+                // No achievement state in the sim yet —
+                // empty honestly (declared).
+                lines.push("(no achievements recorded)".to_string());
+            }
+            1 => {
+                lines.push("(no conducts recorded)".to_string());
+            }
+            2 => {
+                if let Some(d) = diary {
+                    lines.push(format!("Days survived: {}", d.days_survived));
+                    lines.push(format!("Missions completed: {}", d.missions_completed));
+                    lines.push(format!("Missions failed: {}", d.missions_failed));
+                    lines.push(format!("Missions active: {}", d.missions_active));
+                    lines.push(format!("Items crafted: {}", d.crafts));
+                    lines.push(format!("Total kills: {}", d.total_kills));
+                }
+            }
+            _ => {
+                if let Some(d) = diary {
+                    if d.kills.is_empty() {
+                        lines.push("(no kills yet)".to_string());
+                    }
+                    for (name, count) in &d.kills {
+                        lines.push(format!("{name}: {count}"));
+                    }
+                    lines.push(String::new());
+                    lines.push(format!("Total kills: {}", d.total_kills));
+                }
+            }
+        }
+        for (i, line) in lines.iter().enumerate() {
+            let y = 4 + i;
+            if y >= layout.rows.saturating_sub(1) {
+                break;
+            }
+            g.text(2, y, line, COL_FG, COL_BG);
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "Tab/h/l tabs   Esc/q back to diary",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
     fn render_adv(&mut self, view: &UiView, layout: &Layout) {
         let mid = layout.cols / 2;
         let page = layout.rows.saturating_sub(7).max(1);
@@ -16687,6 +17789,59 @@ impl Ui {
             }
             self.cursor = idx;
             self.remaining_click = Some(RemainingClick::ActionMenuEntry(idx));
+            return true;
+        }
+        // Slice 5 click (mouse only): missions/factions
+        // list rows start at row 5 in the left pane;
+        // clicking the selected ACTIVE mission sets the
+        // objective (CDDA double-click/CONFIRM shape).
+        if matches!(self.state, UiState::Missions | UiState::Factions) {
+            let list_w = (layout.cols / 3).max(20);
+            if row < 5 || col > list_w + 1 {
+                return false;
+            }
+            let len = self.list_len(view);
+            let page = layout.rows.saturating_sub(7).max(1);
+            let cursor = self.cursor.min(len.saturating_sub(1));
+            let top = if cursor >= page { cursor + 1 - page } else { 0 };
+            let idx = top + (row - 5);
+            if idx >= len {
+                return false;
+            }
+            if idx == self.cursor && self.state == UiState::Missions && self.mission_tab == 0 {
+                if let Some(m) = self.mission_rows(view).get(idx) {
+                    self.remaining_click = Some(RemainingClick::MissionObjective(m.id));
+                    return true;
+                }
+                return false;
+            }
+            if idx == self.cursor {
+                return false;
+            }
+            self.cursor = idx;
+            return true;
+        }
+        // Slice 5 diary click: select a page row.
+        if self.state == UiState::Diary {
+            if self.diary_capturing() || row < 4 {
+                return false;
+            }
+            let pages = view.diary.as_ref().map_or(0, |d| d.pages.len());
+            let pages_w = (layout.cols / 4).max(18);
+            if col > pages_w + 1 {
+                return false;
+            }
+            let page_rows = layout.rows.saturating_sub(9).max(1);
+            let cur = self.diary_page.min(pages.saturating_sub(1));
+            let top = if cur >= page_rows { cur + 1 - page_rows } else { 0 };
+            let idx = top + (row - 4);
+            if idx >= pages || idx == self.diary_page {
+                return false;
+            }
+            self.diary_page = idx;
+            self.diary_pane = 0;
+            self.diary_change = 0;
+            self.diary_scroll = 0;
             return true;
         }
         let len = self.list_len(view);

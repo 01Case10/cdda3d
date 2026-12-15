@@ -2300,31 +2300,87 @@ fn t_adv_two_pane_move() {
     );
 }
 
-/// MIS-01..06, MIS-09: the M3 stub menus (missions, factions,
-/// bionics, mutations, medical, sort armor, list items).
-/// SIM-CLASSIC-MISSING: no states or key arms in the sim.
-/// Un-ignore in slice M3 (after the stubs land).
+/// MIS-01/02/09 (landed): missions (`M`), factions
+/// (`#`) and diary (`)`) open real Classic screens over
+/// bounded sim state (Classic-menus slice 5; list items
+/// landed slice 1). INTERIM Modern leg, stated
+/// explicitly: no Modern renderer/MenuView yet, so under
+/// global Modern they render the Classic grid with no
+/// HudView seating — this asserts that interim behaviour,
+/// NOT Modern equivalence. The remaining MIS stubs
+/// (bionics/mutations/medical/sort-armor/construction/
+/// zones) stay in `t_mis_stubs_open` below, still ignored
+/// until slices 6-7.
+#[test]
+fn t_mis_missions_factions_diary_open() {
+    // (a) Classic: M/#/) open their screens, no turn.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let turn = classic.game_turn;
+    for (opener, want, token) in [
+        ('M', sim::ui::UiState::Missions, "Your missions"),
+        ('#', sim::ui::UiState::Factions, "YOUR FACTION"),
+        (')', sim::ui::UiState::Diary, "pages: 0"),
+    ] {
+        classic.apply_input(&reg, &key_input(opener));
+        assert_eq!(classic.ui_state(), want, "Classic {opener}");
+        let rows = classic.ui_grid().row_strings();
+        assert!(contains(&rows, token), "Classic {opener}: {rows:?}");
+        classic.apply_input(&reg, &esc_input());
+        assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
+    }
+    assert_eq!(classic.game_turn, turn, "info screens are not turns");
+    // (b) Modern interim: same Classic grids, no publish.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    for (opener, want, token) in [
+        ('M', sim::ui::UiState::Missions, "Your missions"),
+        ('#', sim::ui::UiState::Factions, "YOUR FACTION"),
+        (')', sim::ui::UiState::Diary, "pages: 0"),
+    ] {
+        let msgs = modern.apply_input(&reg, &key_input(opener));
+        assert_eq!(modern.ui_state(), want, "Modern interim {opener}");
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+            "interim: no MenuView for {want:?} yet"
+        );
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "interim: no HudView seating for {want:?} yet"
+        );
+        let rows = modern.ui_grid().row_strings();
+        assert!(contains(&rows, token), "Modern interim {opener}: {rows:?}");
+        modern.apply_input(&reg, &esc_input());
+        assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
+    }
+}
+
+/// MIS-03..08 (remaining): bionics (`p`), mutations
+/// (`[`), medical (`N`), sort armor (`+`), construction
+/// (`*`), zones (`Y`) — SIM-CLASSIC-MISSING until
+/// Classic-menus slices 6-7. Split from the landed
+/// missions/factions/diary/list-items parts in slice 5;
+/// this body asserts the DESIRED end state (each key
+/// opens its screen), so it stays ignored until those
+/// slices land and un-ignore it.
 #[test]
 #[ignore]
 fn t_mis_stubs_open() {
-    // (a) Classic documents the gap: 'M' and 'p' open nothing.
     let (mut classic, reg) = build_lab(MenuStyle::Classic);
-    classic.apply_input(&reg, &key_input('M'));
-    assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
-    classic.apply_input(&reg, &key_input('p'));
-    assert_eq!(
-        classic.ui_state(),
-        sim::ui::UiState::Gameplay,
-        "Classic 'M'/'p' are unbound in the sim today"
-    );
-    // (b) Modern: a Missions screen exists.
-    let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    modern.apply_input(&reg, &key_input('M'));
-    let rows = modern.ui_grid().row_strings();
-    assert!(
-        contains(&rows, "Missions"),
-        "Modern 'M' opens a Missions screen: {rows:?}"
-    );
+    for (opener, want) in [
+        ('p', "Bionics"),
+        ('[', "Mutations"),
+        ('N', "Medical"),
+        ('+', "SortArmor"),
+        ('*', "Construction"),
+        ('Y', "Zones"),
+    ] {
+        classic.apply_input(&reg, &key_input(opener));
+        assert_eq!(
+            format!("{:?}", classic.ui_state()),
+            want,
+            "Classic {opener} opens {want} (slices 6-7)"
+        );
+        classic.apply_input(&reg, &esc_input());
+    }
 }
 
 /// HLP-01/02: searchable Help (keybinding list) and

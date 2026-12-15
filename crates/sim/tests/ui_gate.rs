@@ -878,6 +878,10 @@ fn t2_torn_frame_race() {
                 adv_panes: Default::default(),
                 contents: None,
                 overmap: None,
+                missions: Vec::new(),
+                mission_objective: None,
+                factions: Vec::new(),
+                diary: None,
             };
             ui.publish(&view).expect("publish");
             if n % 3 == 0 {

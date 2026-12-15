@@ -874,6 +874,12 @@ impl World {
                             return self
                                 .execute_adv_action(reg, AdvAction::MoveSingle);
                         }
+                        Some(crate::ui::RemainingClick::MissionObjective(id)) => {
+                            return self.execute_mission_action(
+                                reg,
+                                crate::ui::MissionAction::SetObjective { id },
+                            );
+                        }
                         None => {}
                     }
                     match self.ui.take_transfer_click() {
@@ -1410,7 +1416,12 @@ impl World {
                 && self.ui.adv_qty_prompt().is_none()
                 && self.ui.contents_for().is_none())
             || (self.ui.state() == UiState::Overmap
-                && !self.ui.overmap_capturing()))
+                && !self.ui.overmap_capturing())
+            || matches!(
+                self.ui.state(),
+                UiState::Missions | UiState::Factions | UiState::Scores
+            )
+            || (self.ui.state() == UiState::Diary && !self.ui.diary_capturing()))
         {
             let prev = self.ui.state();
             self.ui.open_help(prev);
@@ -1658,6 +1669,31 @@ impl World {
                     return self.examine_contents_inventory(reg);
                 }
             }
+            // Slice 5 missions/diary: view keys are the
+            // Ui's, world-mutating keys dispatch centrally
+            // (the overmap shape).
+            if self.ui.state() == UiState::Missions {
+                let view = self.ui_view(reg);
+                let (changed, action) = self.ui.apply_missions_key(key_code, &view);
+                if let Some(action) = action {
+                    return self.execute_mission_action(reg, action);
+                }
+                if changed {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
+            if self.ui.state() == UiState::Diary {
+                let view = self.ui_view(reg);
+                let (changed, action) = self.ui.apply_diary_key(key_code, &view);
+                if let Some(action) = action {
+                    return self.execute_diary_action(reg, action);
+                }
+                if changed {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
             // Slice 4 overmap: view keys are the Ui's,
             // world-mutating keys dispatch centrally.
             if self.ui.state() == UiState::Overmap {
@@ -1812,7 +1848,7 @@ impl World {
         if self.controlling_vehicle.is_some()
             && key_code != ui_share::input::KEY_ENTER
             && key_code != ui_share::input::KEY_KEYPAD_0
-            && !matches!(key, 'i' | 'I' | '&' | ';' | 'x' | 'P' | '@' | '?' | '0' | 'V' | '/' | 'm')
+            && !matches!(key, 'i' | 'I' | '&' | ';' | 'x' | 'P' | '@' | '?' | '0' | 'V' | '/' | 'm' | 'M' | '#' | ')')
         {
             if let Some(dir) = arrow_dir.or_else(|| direction_for_key(key)) {
                 self.pldrive(dir);
@@ -1900,6 +1936,26 @@ impl World {
             // not a turn.
             'm' => {
                 self.ui.open(UiState::Overmap, self.player_pos());
+                self.ui_flush(reg)
+            }
+            // Missions (CDDA DEFAULTMODE `missions` = `M`,
+            // slice 5): not a turn.
+            'M' => {
+                self.ui.open_missions(UiState::Gameplay);
+                self.ui_flush(reg)
+            }
+            // Factions (CDDA DEFAULTMODE `factions` = `#`,
+            // slice 5): not a turn.
+            '#' => {
+                self.ui.open(UiState::Factions, self.player_pos());
+                self.ui_flush(reg)
+            }
+            // Diary (CDDA DEFAULTMODE `diary` = `)`,
+            // slice 5): opens on the last page like CDDA
+            // (diary_last_page). Not a turn.
+            ')' => {
+                self.ui.open(UiState::Diary, self.player_pos());
+                self.ui.diary_goto_last_page(self.diary.pages.len());
                 self.ui_flush(reg)
             }
             // Examine (Lane P5, decision D3=A; "examine" =
@@ -2737,11 +2793,68 @@ impl World {
     // One centralized dispatcher for every overmap key
     // that mutates world state or needs a world refusal.
     // Notes/danger/destination/explored are real bounded
-    // sim state (overmap.rs); travel execution and
-    // missions are declared refusals (no worldgen travel;
-    // missions are slice 5) — never faked. Nothing here
-    // is a turn.
+    // sim state (overmap.rs); travel execution is a
+    // declared refusal (no worldgen travel) — never
+    // faked. MISSIONS opens the slice-5 missions screen.
+    // Nothing here is a turn.
     // -------------------------------------------------------------
+
+    /// Execute one missions action (slice 5): CONFIRM /
+    /// click-selected sets the current objective. Not a
+    /// turn. No abandon/complete verb exists in CDDA's
+    /// mission UI, so none is dispatched here —
+    /// transitions arrive via `complete_mission` /
+    /// `fail_mission`.
+    fn execute_mission_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::ui::MissionAction,
+    ) -> Vec<MessageT> {
+        match action {
+            crate::ui::MissionAction::SetObjective { id } => {
+                self.missions.set_objective(id);
+            }
+        }
+        self.ui_flush(reg)
+    }
+
+    /// Execute one diary action (slice 5): new page /
+    /// set text / delete page / export .txt. Not a turn.
+    /// Export failure is a log line naming the error,
+    /// never a silent no-op.
+    fn execute_diary_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::ui::DiaryAction,
+    ) -> Vec<MessageT> {
+        use crate::ui::DiaryAction;
+        match action {
+            DiaryAction::NewPage => {
+                if self.diary.new_page(self.game_turn).is_some() {
+                    self.ui.diary_goto_last_page(self.diary.pages.len());
+                } else {
+                    self.log("Your diary is full.".to_string());
+                }
+            }
+            DiaryAction::SetPageText { idx, text } => {
+                if let Some(page) = self.diary.pages.get_mut(idx) {
+                    page.text = text;
+                }
+            }
+            DiaryAction::DeletePage { idx } => {
+                self.diary.delete_page(idx);
+            }
+            DiaryAction::Export => match self.export_diary() {
+                Ok(path) => {
+                    self.log(format!("Diary exported to {}.", path.display()));
+                }
+                Err(e) => {
+                    self.log(e);
+                }
+            },
+        }
+        self.ui_flush(reg)
+    }
 
     fn execute_overmap_action(
         &mut self,
@@ -2797,11 +2910,9 @@ impl World {
                 }
             }
             OvermapAction::Missions => {
-                // Slice 5 not landed: named gap, no fake
-                // missions screen.
-                self.log(
-                    "Your missions are not simulated yet (Classic-menus slice 5).".to_string(),
-                );
+                // OVERMAP MISSIONS (slice 5): the same
+                // missions screen; Esc returns to the map.
+                self.ui.open_missions(UiState::Overmap);
             }
             OvermapAction::Look { pos } => {
                 // CDDA `look` in OVERMAP opens look_around
@@ -4028,6 +4139,9 @@ impl World {
                 self.carried_add(result_id);
             }
         }
+        // Slice 5 diary hook: crafts recorded centrally.
+        self.diary
+            .record_craft(self.game_turn, &recipe.result_name, batch);
         if batch > 1 {
             self.log(format!(
                 "You craft the {} x{batch}.",

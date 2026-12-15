@@ -698,6 +698,24 @@ pub struct World {
     /// are computed per publish (`overmap_view`), never
     /// stored — the scene tiles are the truth.
     pub overmap: crate::overmap::OvermapState,
+    /// Missions (Classic-menus slice 5): bounded mission
+    /// records + current objective (missions.rs). Empty
+    /// by default; scene `[[missions]]` seeds, the public
+    /// `add_mission` API adds at runtime.
+    pub missions: crate::missions::MissionState,
+    /// Factions (slice 5): the real 0.I-1 faction set,
+    /// seeded (factions.rs); opinion is live state.
+    pub factions: crate::factions::FactionState,
+    /// Diary + scores counters (slice 5, diary.rs):
+    /// pages, recorded events, kill/craft/mission
+    /// counters. Fed centrally (see `record_diary_event`).
+    pub diary: crate::diary::DiaryState,
+    /// Diary export directory (slice 5): CDDA writes
+    /// "<owner>s_diary.txt" into the world save dir; the
+    /// sim has no save dir, so the export target is this
+    /// field, defaulting to `./diary_exports` when None
+    /// (declared). Gates set it to a temp dir.
+    pub diary_export_dir: Option<std::path::PathBuf>,
 }
 
 /// The avatar's max HP (S5 sim constant). CDDA tracks HP per
@@ -1561,6 +1579,33 @@ impl World {
             effects: Vec::new(),
             burned: HashSet::new(),
             overmap: crate::overmap::OvermapState::default(),
+            missions: {
+                let mut state = crate::missions::MissionState::default();
+                for spec in &scene.missions {
+                    state.add(spec.clone());
+                }
+                state
+            },
+            factions: crate::factions::FactionState::seeded(),
+            diary: {
+                // Scene-seeded finished missions count in
+                // the scores counters too (the missions
+                // tabs and scores must agree).
+                let mut diary = crate::diary::DiaryState::default();
+                for spec in &scene.missions {
+                    match spec.status {
+                        Some(crate::missions::MissionStatus::Completed) => {
+                            diary.missions_completed += 1;
+                        }
+                        Some(crate::missions::MissionStatus::Failed) => {
+                            diary.missions_failed += 1;
+                        }
+                        _ => {}
+                    }
+                }
+                diary
+            },
+            diary_export_dir: None,
         };
         world.recompute_visibility(reg);
         // Publish the initial UI frame into the store (the
@@ -2668,6 +2713,11 @@ impl World {
             ],
         );
         if killed {
+            // Slice 5 diary/kill-tracker hook: CDDA counts
+            // avatar/follower kills only (kill_tracker.cpp
+            // notify); every player-damage path funnels
+            // through here, so this is the one seam.
+            self.diary.record_kill(self.game_turn, &name);
             self.log_entry(
                 MsgClass::Good,
                 MsgCategory::Kill,
@@ -3319,6 +3369,78 @@ impl World {
         } else {
             None
         };
+        // Slice 5 view data (only built while the owning
+        // state is up; diary view also feeds Scores).
+        let missions = if self.ui.state() == UiState::Missions {
+            self.missions
+                .missions
+                .iter()
+                .map(|m| crate::ui::UiMission {
+                    id: m.id,
+                    name: m.name.clone(),
+                    description: m.description.clone(),
+                    origin: m.origin.clone(),
+                    faction_name: if m.faction.is_empty() {
+                        String::new()
+                    } else {
+                        self.factions.display_name(&m.faction)
+                    },
+                    target: m.target.clone(),
+                    reward: m.reward.clone(),
+                    status: m.status,
+                    deadline_label: m.deadline_turn.map(Self::diary_time_label),
+                    finished_label: m.finished_turn.map(Self::diary_time_label),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let factions = if self.ui.state() == UiState::Factions {
+            self.factions
+                .known_others()
+                .into_iter()
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let diary = if matches!(self.ui.state(), UiState::Diary | UiState::Scores) {
+            Some(crate::ui::UiDiary {
+                owner: self.name.clone(),
+                pages: self
+                    .diary
+                    .pages
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| crate::ui::UiDiaryPage {
+                        head: format!(
+                            "Entry: {}/{}, {}",
+                            i + 1,
+                            self.diary.pages.len(),
+                            Self::diary_time_label(p.turn)
+                        ),
+                        date_label: Self::diary_time_label(p.turn),
+                        text: p.text.clone(),
+                        changes: self.diary.change_lines(i),
+                    })
+                    .collect(),
+                events: self
+                    .diary
+                    .events
+                    .iter()
+                    .map(|e| (Self::diary_time_label(e.turn), e.text.clone()))
+                    .collect(),
+                kills: self.diary.kills.iter().map(|(k, v)| (k.clone(), *v)).collect(),
+                total_kills: self.diary.total_kills(),
+                crafts: self.diary.crafts,
+                missions_completed: self.diary.missions_completed,
+                missions_failed: self.diary.missions_failed,
+                missions_active: self.missions.count(crate::missions::MissionStatus::Active),
+                days_survived: self.game_turn.div_euclid(86_400).max(0),
+            })
+        } else {
+            None
+        };
         UiView {
             scene_name: self.name.clone(),
             player_pos,
@@ -3411,9 +3533,167 @@ impl World {
             adv_panes,
             contents,
             overmap,
+            missions,
+            mission_objective: self.missions.active_objective,
+            factions,
+            diary,
         }
     }
 
+
+
+    // -----------------------------------------------------
+    // Classic-menus slice 5: missions / factions / diary
+    // public APIs. These are the seams other systems use
+    // (NPC dialogue offers missions and moves opinion;
+    // goal evaluation completes/fails missions) — the
+    // Classic screens only read this state plus the one
+    // CDDA UI verb each (set objective; new/edit/delete/
+    // export page), dispatched centrally in rules.rs.
+    // -----------------------------------------------------
+
+    /// Add a mission (dialogue offer / scene seed shape);
+    /// records the diary event. Returns the mission id.
+    pub fn add_mission(&mut self, spec: crate::missions::MissionSpec) -> u32 {
+        let name = spec.name.clone();
+        let id = self.missions.add(spec);
+        self.record_diary_event(format!("Mission accepted: {name}."));
+        id
+    }
+
+    /// Complete an active mission: status transition +
+    /// diary counter/event + log line. False when
+    /// unknown/already finished.
+    pub fn complete_mission(&mut self, id: u32) -> bool {
+        self.finish_mission(id, crate::missions::MissionStatus::Completed)
+    }
+
+    /// Fail an active mission (same shape as complete).
+    pub fn fail_mission(&mut self, id: u32) -> bool {
+        self.finish_mission(id, crate::missions::MissionStatus::Failed)
+    }
+
+    fn finish_mission(&mut self, id: u32, status: crate::missions::MissionStatus) -> bool {
+        let Some(name) = self.missions.get(id).map(|m| m.name.clone()) else {
+            return false;
+        };
+        if !self.missions.finish(id, status, self.game_turn) {
+            return false;
+        }
+        match status {
+            crate::missions::MissionStatus::Completed => {
+                self.diary.missions_completed += 1;
+                self.record_diary_event(format!("Mission completed: {name}."));
+                self.log(format!("Mission completed: {name}."));
+            }
+            crate::missions::MissionStatus::Failed => {
+                self.diary.missions_failed += 1;
+                self.record_diary_event(format!("Mission failed: {name}."));
+                self.log(format!("Mission failed: {name}."));
+            }
+            crate::missions::MissionStatus::Active => unreachable!("finish gates Active out"),
+        }
+        true
+    }
+
+    /// Adjust a faction's opinion axes (CDDA likes_u /
+    /// respects_u / trusts_u deltas). False for an
+    /// unknown faction id.
+    pub fn adjust_faction_opinion(
+        &mut self,
+        id: &str,
+        likes_delta: i32,
+        respects_delta: i32,
+        trusts_delta: i32,
+    ) -> bool {
+        let Some(f) = self.factions.get_mut(id) else {
+            return false;
+        };
+        f.likes_u += likes_delta;
+        f.respects_u += respects_delta;
+        f.trusts_u += trusts_delta;
+        true
+    }
+
+    /// Mark a faction known/unknown to the player (CDDA
+    /// known_by_u — OTHER FACTIONS lists known only).
+    pub fn set_faction_known(&mut self, id: &str, known: bool) -> bool {
+        let Some(f) = self.factions.get_mut(id) else {
+            return false;
+        };
+        f.known_by_u = known;
+        true
+    }
+
+    /// The one central diary-event recorder (diary.rs):
+    /// every hook (kill/craft/mission/day) funnels here
+    /// or through the typed DiaryState wrappers.
+    pub fn record_diary_event(&mut self, text: impl Into<String>) {
+        self.diary.record_event(self.game_turn, text);
+    }
+
+    /// Diary day-rollover hook: crossing a calendar-day
+    /// boundary records survival. Called by both clock
+    /// paths (flush_turn per second, advance_clock jump)
+    /// so neither can skip the record.
+    fn note_day_rollover(&mut self, from: i64, to: i64) {
+        let (a, b) = (from.div_euclid(86_400), to.div_euclid(86_400));
+        if b > a {
+            self.diary.record_event(
+                to,
+                format!("You have survived {} day{}.", b, if b == 1 { "" } else { "s" }),
+            );
+        }
+    }
+
+    /// "Day N  h:mm:ssAM" label for a calendar turn
+    /// (diary head text / event stamps).
+    pub fn diary_time_label(turn: i64) -> String {
+        format!(
+            "Day {}  {}",
+            turn.div_euclid(86_400) + 1,
+            Self::time_of_day(turn)
+        )
+    }
+
+    /// Export the diary as .txt (CDDA export_to_txt):
+    /// head text + change list + page text per page,
+    /// then the recorded events. Writes
+    /// "<scene>s_diary.txt" under `diary_export_dir`
+    /// (default `./diary_exports`). Returns the path.
+    pub fn export_diary(&self) -> Result<std::path::PathBuf, String> {
+        let dir = self
+            .diary_export_dir
+            .clone()
+            .unwrap_or_else(|| std::path::PathBuf::from("diary_exports"));
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("diary export: cannot create {}: {e}", dir.display()))?;
+        let path = dir.join(format!("{}s_diary.txt", self.name));
+        let mut out = String::new();
+        for (i, page) in self.diary.pages.iter().enumerate() {
+            out.push_str(&format!(
+                "Entry: {}/{}, {}\n\n",
+                i + 1,
+                self.diary.pages.len(),
+                Self::diary_time_label(page.turn)
+            ));
+            for line in self.diary.change_lines(i) {
+                out.push_str(&line);
+                out.push('\n');
+            }
+            out.push_str(&page.text);
+            out.push_str("\n\n\n");
+        }
+        if !self.diary.events.is_empty() {
+            out.push_str("Events:\n");
+            for e in &self.diary.events {
+                out.push_str(&format!("{}  {}\n", Self::diary_time_label(e.turn), e.text));
+            }
+        }
+        std::fs::write(&path, out)
+            .map_err(|e| format!("diary export: cannot write {}: {e}", path.display()))?;
+        Ok(path)
+    }
 
     /// The note at an omt cell, if any (slice 4 gate /
     /// info accessor).
@@ -4164,7 +4444,11 @@ impl World {
             | UiState::RelatedRecipes
             | UiState::RepairSelect
             | UiState::AdvancedInventory
-            | UiState::Overmap => false,
+            | UiState::Overmap
+            | UiState::Missions
+            | UiState::Factions
+            | UiState::Diary
+            | UiState::Scores => false,
             UiState::Inventory => {
                 self.ui.effective_menu_style(MenuId::Inventory)
                     == MenuStyle::Modern
@@ -4244,7 +4528,11 @@ impl World {
                 | UiState::RelatedRecipes
                 | UiState::RepairSelect
                 | UiState::AdvancedInventory
-                | UiState::Overmap => {
+                | UiState::Overmap
+                | UiState::Missions
+                | UiState::Factions
+                | UiState::Diary
+                | UiState::Scores => {
                     unreachable!("menu_modern gates these states out")
                 }
             };
@@ -5434,6 +5722,7 @@ impl World {
         let seconds = std::mem::replace(&mut self.turn_seconds, 1);
         for _ in 0..seconds {
             self.game_turn += 1;
+            self.note_day_rollover(self.game_turn - 1, self.game_turn);
             self.apply_script_due();
             // S5 turn processing (rules.rs), in the game's own
             // do_turn order of concerns: the world's fields tick
@@ -5499,6 +5788,7 @@ impl World {
         if self.last_blocks.is_empty() {
             msgs.push(MessageT::Snapshot(Box::new(self.snapshot(reg))));
         }
+        let clock_start = self.game_turn;
         let target = self.game_turn + seconds.max(0);
         loop {
             let next_script = self
@@ -5527,6 +5817,7 @@ impl World {
             }
         }
         self.game_turn = target;
+        self.note_day_rollover(clock_start, target);
         self.apply_script_due();
         self.recompute_visibility(reg);
         msgs.extend(self.compose_flush(reg, false));

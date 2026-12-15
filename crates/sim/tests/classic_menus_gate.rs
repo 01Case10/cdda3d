@@ -1406,14 +1406,12 @@ fn overmap_toggles_destination_search_and_refusals() {
         "named travel refusal: {:?}",
         world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
     );
-    // MISSIONS (M): slice 5 not landed — declared refusal,
-    // no fake screen.
+    // MISSIONS (M): slice 5 landed — opens the missions
+    // screen, Esc returns to the map.
     drive(&mut world, &reg, "M");
+    assert_eq!(state(&world), "Missions");
+    world.apply_input(&reg, &code(KEY_ESCAPE));
     assert_eq!(state(&world), "Overmap");
-    assert!(
-        world.messages.iter().any(|m| m.text.contains("missions")),
-        "named missions gap"
-    );
     assert_eq!(world.game_turn, turn);
 }
 
@@ -1473,4 +1471,356 @@ fn interim_modern_overmap_uses_classic_grid() {
     assert!(contains(&world, "Overmap"), "{:?}", rows(&world));
     drive(&mut world, &reg, "q");
     assert_eq!(state(&world), "Gameplay");
+}
+
+// ---- Classic-menus slice 5: missions / factions / diary ----
+
+fn mission_spec(name: &str) -> sim::missions::MissionSpec {
+    sim::missions::MissionSpec {
+        name: name.to_string(),
+        description: format!("Do the {name} thing."),
+        origin: "a survivor".to_string(),
+        faction: "free_merchants".to_string(),
+        target: "the old house".to_string(),
+        reward: "50 merch".to_string(),
+        ..Default::default()
+    }
+}
+
+/// Missions (`M`, CDDA DEFAULTMODE `missions` ->
+/// game::list_missions, mission_ui.cpp): ACTIVE /
+/// COMPLETED / FAILED tabs (Tab / h / l), navigate_ui_list
+/// cursor, detail pane (given by / faction / description /
+/// target / reward), CONFIRM (Enter) sets the current
+/// objective on the ACTIVE tab only — CDDA's mission UI
+/// has NO abandon/complete verb, so none is invented;
+/// completion/failure arrive through the public sim API
+/// (`complete_mission` / `fail_mission`, the NPC-dialogue
+/// slice's seam) and move the mission between tabs.
+/// Empty tabs read CDDA's empty lines honestly. No turn.
+#[test]
+fn missions_open_empty_seeded_detail_and_objective() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "M");
+    assert_eq!(state(&world), "Missions", "{:?}", rows(&world));
+    assert!(contains(&world, "Your missions"), "{:?}", rows(&world));
+    assert!(contains(&world, "ACTIVE"), "{:?}", rows(&world));
+    assert!(
+        contains(&world, "You have no active missions!"),
+        "CDDA empty line: {:?}",
+        rows(&world)
+    );
+    world.apply_input(&reg, &code(KEY_TAB));
+    assert!(
+        contains(&world, "You haven't completed any missions!"),
+        "{:?}",
+        rows(&world)
+    );
+    drive(&mut world, &reg, "l");
+    assert!(
+        contains(&world, "You haven't failed any missions!"),
+        "{:?}",
+        rows(&world)
+    );
+    drive(&mut world, &reg, "hh");
+    assert!(contains(&world, "You have no active missions!"), "tab wraps: {:?}", rows(&world));
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn, "missions is never a turn");
+
+    // Seeded through the public API (the dialogue seam).
+    let a = world.add_mission(mission_spec("Fetch the ledger"));
+    let b = world.add_mission(mission_spec("Clear the basement"));
+    drive(&mut world, &reg, "M");
+    assert!(contains(&world, "Fetch the ledger"), "{:?}", rows(&world));
+    assert!(contains(&world, "Clear the basement"), "{:?}", rows(&world));
+    assert!(contains(&world, "Given by: a survivor"), "detail: {:?}", rows(&world));
+    assert!(contains(&world, "Faction: The Free Merchants"), "detail faction name: {:?}", rows(&world));
+    assert!(contains(&world, "Do the Fetch the ledger thing."), "{:?}", rows(&world));
+    assert!(contains(&world, "Target: the old house"), "{:?}", rows(&world));
+    assert!(contains(&world, "Reward: 50 merch"), "{:?}", rows(&world));
+    // Navigate: detail follows the cursor.
+    drive(&mut world, &reg, "j");
+    assert!(contains(&world, "Do the Clear the basement thing."), "{:?}", rows(&world));
+    // CONFIRM sets the current objective (CDDA mission_ui).
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.missions.active_objective, Some(b));
+    assert!(contains(&world, "Current objective: Clear the basement"), "{:?}", rows(&world));
+    // Completion through the API moves it to COMPLETED and
+    // clears the objective; failure likewise.
+    assert!(world.complete_mission(b));
+    assert_eq!(world.missions.active_objective, None);
+    assert!(!world.complete_mission(b), "already completed: no double transition");
+    assert!(world.fail_mission(a));
+    drive(&mut world, &reg, "qM");
+    assert!(contains(&world, "You have no active missions!"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_TAB));
+    assert!(contains(&world, "Clear the basement"), "completed tab: {:?}", rows(&world));
+    assert!(contains(&world, "Completed:"), "finished stamp: {:?}", rows(&world));
+    // CONFIRM on a non-active tab sets nothing (CDDA).
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.missions.active_objective, None);
+    drive(&mut world, &reg, "l");
+    assert!(contains(&world, "Fetch the ledger"), "failed tab: {:?}", rows(&world));
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn);
+}
+
+/// Scene seeding: `[[missions]]` tables seed bounded
+/// mission state at world build (declared scene format
+/// addition, the `[[carried]]` shape).
+#[test]
+fn missions_scene_seeded() {
+    let reg = DefRegistry::load(&defs_path()).expect("registry loads");
+    let text = std::fs::read_to_string(scene_path("parity_lab")).expect("scene text")
+        + "\n[[missions]]\nname = \"Seeded errand\"\ndescription = \"From the scene.\"\norigin = \"scene\"\nfaction = \"old_guard\"\ntarget = \"somewhere\"\nreward = \"thanks\"\nstatus = \"completed\"\n";
+    let scene = Scene::parse(&text).expect("scene with missions parses");
+    let mut world = World::from_scene(&reg, &scene).expect("world builds");
+    world.snapshot(&reg);
+    assert_eq!(world.missions.missions.len(), 1);
+    drive(&mut world, &reg, "M");
+    assert!(contains(&world, "You have no active missions!"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_TAB));
+    assert!(contains(&world, "Seeded errand"), "{:?}", rows(&world));
+    assert!(contains(&world, "Faction: The Old Guard"), "{:?}", rows(&world));
+}
+
+/// OVERMAP `M` (OVERMAP MISSIONS) opens the same missions
+/// screen and Esc returns to the overmap (slice 4's named
+/// refusal is replaced).
+#[test]
+fn overmap_m_opens_missions_and_returns() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "mM");
+    assert_eq!(state(&world), "Missions", "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Overmap", "Esc returns to overmap");
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn);
+}
+
+/// Factions (`#`, CDDA DEFAULTMODE `factions` ->
+/// faction_manager::display, faction.cpp): five tabs
+/// (YOUR FACTION / YOUR FOLLOWERS / OTHER FACTIONS /
+/// LORE / CREATURES), Tab/h/l cycle, navigate_ui_list.
+/// OTHER FACTIONS lists only factions known_by_u (CDDA:
+/// `known_by_u && id != your_followers`) from the real
+/// 0.I-1 faction set (data/json/npcs/factions.json,
+/// transcribed seed — no defs-import kind exists for
+/// factions, declared); detail shows CDDA's
+/// "Attitude to you: <fac_ranking_text(likes_u)>" +
+/// description. Opinion is live state: the public API
+/// mutates it and the screen shows the new ranking.
+/// CHANGE_FACTION (`F`) is ZONES_MANAGER in CDDA, not
+/// this screen — `F` here is a no-op (research correction
+/// to the slice brief, declared). No turn.
+#[test]
+fn factions_tabs_known_only_and_live_opinion() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    assert_eq!(world.factions.factions.len(), 24, "real 0.I-1 faction set");
+    drive(&mut world, &reg, "#");
+    assert_eq!(state(&world), "Factions", "{:?}", rows(&world));
+    assert!(contains(&world, "YOUR FACTION"), "{:?}", rows(&world));
+    assert!(contains(&world, "You have no camps"), "CDDA empty line: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_TAB));
+    assert!(contains(&world, "You have no followers"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_TAB));
+    // Only prisoners is known_by_u besides your_followers
+    // in the 0.I-1 data; unknown factions do not list.
+    assert!(contains(&world, "Prisoners"), "{:?}", rows(&world));
+    assert!(!contains(&world, "The Free Merchants"), "unknown hidden: {:?}", rows(&world));
+    assert!(contains(&world, "Attitude to you:"), "{:?}", rows(&world));
+    assert!(contains(&world, "Neutral"), "prisoners likes_u 0: {:?}", rows(&world));
+    // `F` (CHANGE_FACTION) belongs to ZONES_MANAGER: no-op.
+    let before = rows(&world);
+    drive(&mut world, &reg, "F");
+    assert_eq!(rows(&world), before, "F is not a factions-screen key");
+    // Live opinion: API mutation shows on reopen; making a
+    // faction known lists it (the dialogue/worldgen seam).
+    assert!(world.set_faction_known("free_merchants", true));
+    assert!(world.adjust_faction_opinion("free_merchants", -80, 0, 0));
+    drive(&mut world, &reg, "q#");
+    world.apply_input(&reg, &code(KEY_TAB));
+    world.apply_input(&reg, &code(KEY_TAB));
+    assert!(contains(&world, "The Free Merchants"), "now known: {:?}", rows(&world));
+    drive(&mut world, &reg, "j");
+    // Sorted by name: Prisoners, then The Free Merchants.
+    assert!(
+        contains(&world, "Wanted Criminal"),
+        "likes_u 30-80=-50 ranking: {:?}",
+        rows(&world)
+    );
+    world.apply_input(&reg, &code(KEY_TAB));
+    assert!(
+        contains(&world, "You haven't learned anything about the world."),
+        "lore empty: {:?}",
+        rows(&world)
+    );
+    world.apply_input(&reg, &code(KEY_TAB));
+    assert!(
+        contains(&world, "You haven't recorded sightings of any creatures."),
+        "creatures empty: {:?}",
+        rows(&world)
+    );
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn, "factions is never a turn");
+}
+
+/// Diary (`)`, CDDA DEFAULTMODE `diary` ->
+/// diary::show_diary_ui, diary_ui.cpp; DIARY context):
+/// pages list + change list + page text panes (Tab/h/l
+/// cycle panes, navigate_ui_list within), `n` new page,
+/// Enter edits page text (string entry), `d` delete page
+/// (query_yn), `e` export (query_yn -> .txt file, CDDA
+/// export_to_txt), `v` scores. Real events the sim knows
+/// are recorded centrally: player kills (kill_tracker
+/// shape: avatar kills only), crafts, mission
+/// completion, days survived. No turn for UI keys.
+#[test]
+fn diary_pages_edit_delete_export_and_events() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, ")");
+    assert_eq!(state(&world), "Diary", "{:?}", rows(&world));
+    assert!(contains(&world, "Diary"), "{:?}", rows(&world));
+    assert!(contains(&world, "pages: 0"), "{:?}", rows(&world));
+    // n: new page, dated by the game clock.
+    drive(&mut world, &reg, "n");
+    assert_eq!(world.diary.pages.len(), 1);
+    assert!(contains(&world, "pages: 1"), "{:?}", rows(&world));
+    assert!(contains(&world, "Entry: 1/1"), "CDDA head text: {:?}", rows(&world));
+    // Enter edits the page text (string entry); Enter saves.
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "Dear diary");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.diary.pages[0].text, "Dear diary");
+    assert!(contains(&world, "Dear diary"), "{:?}", rows(&world));
+    assert_eq!(world.game_turn, turn, "diary UI is never a turn");
+    // Export: e + y writes a real .txt (temp dir via the
+    // world's declared export-dir field).
+    let dir = std::env::temp_dir().join(format!("cdda-diary-gate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    world.diary_export_dir = Some(dir.clone());
+    drive(&mut world, &reg, "e");
+    assert!(contains(&world, "Export Diary as .txt?"), "CDDA query: {:?}", rows(&world));
+    drive(&mut world, &reg, "y");
+    let exported = std::fs::read_dir(&dir)
+        .expect("export dir created")
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "txt"))
+        .expect("diary .txt exported");
+    let text = std::fs::read_to_string(&exported).expect("export readable");
+    assert!(text.contains("Dear diary"), "export carries page text: {text}");
+    assert!(text.contains("Entry: 1/1"), "export carries head text: {text}");
+    let _ = std::fs::remove_dir_all(&dir);
+    // Delete: d + n keeps, d + y deletes (CDDA query_yn).
+    drive(&mut world, &reg, "dn");
+    assert_eq!(world.diary.pages.len(), 1, "query answered no");
+    drive(&mut world, &reg, "dy");
+    assert_eq!(world.diary.pages.len(), 0);
+    assert!(contains(&world, "pages: 0"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+
+    // Real event hooks: craft + mission completion record.
+    drive(&mut world, &reg, "&/pebble");
+    world.apply_input(&reg, &code(KEY_ENTER)); // commit filter
+    world.apply_input(&reg, &code(KEY_ENTER)); // craft
+    assert_eq!(world.diary.crafts, 1, "craft recorded centrally");
+    let m = world.add_mission(mission_spec("Errand"));
+    assert!(world.complete_mission(m));
+    assert_eq!(world.diary.missions_completed, 1);
+    assert!(
+        world.diary.events.iter().any(|e| e.text.contains("Errand")),
+        "mission event: {:?}",
+        world.diary.events
+    );
+    // A new page's change list diffs the counters (CDDA
+    // diary change list shape).
+    drive(&mut world, &reg, "q)n");
+    assert!(contains(&world, "Crafted"), "change list: {:?}", rows(&world));
+    assert!(contains(&world, "Mission"), "change list: {:?}", rows(&world));
+    drive(&mut world, &reg, "q");
+}
+
+/// Kill hook + scores (`v` VIEW_SCORES -> scores_ui.cpp:
+/// achievements / conducts / scores / kills tabs). The
+/// kill is a real bump attack; only player kills count
+/// (CDDA kill_tracker avatar/follower rule). Achievements
+/// and conducts have no sim state yet — the tabs read
+/// empty honestly, never faked.
+#[test]
+fn diary_kill_hook_and_scores() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    // Stage the parity_lab zombie adjacent at 1 HP, then a
+    // real bump attack east kills it.
+    let zid = reg.id_of(sim::defs::Kind::Monster, "mon_zombie");
+    let (id, pos) = {
+        let e = world.entities.iter().find(|e| e.type_def == zid).expect("zombie");
+        (e.id, world.player_pos().expect("player"))
+    };
+    world.hp.insert(id, 1);
+    for e in world.entities.iter_mut() {
+        if e.id == id {
+            e.pos = Some(proto::Vec3iT { x: pos[0] + 1, y: pos[1], z: pos[2] });
+        }
+    }
+    drive(&mut world, &reg, "l");
+    assert_eq!(world.diary.total_kills(), 1, "player kill recorded");
+    assert!(
+        world.diary.kills.keys().any(|k| k.contains("zombie")),
+        "kill by name: {:?}",
+        world.diary.kills
+    );
+    drive(&mut world, &reg, ")v");
+    assert_eq!(state(&world), "Scores", "{:?}", rows(&world));
+    assert!(contains(&world, "Your scores"), "{:?}", rows(&world));
+    // Achievements tab: no achievement state in the sim —
+    // empty honestly.
+    assert!(contains(&world, "ACHIEVEMENTS"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_TAB)); // conducts
+    world.apply_input(&reg, &code(KEY_TAB)); // scores
+    assert!(contains(&world, "Days survived"), "scores counters: {:?}", rows(&world));
+    assert!(contains(&world, "Missions completed"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_TAB)); // kills
+    assert!(contains(&world, "zombie"), "kills tab: {:?}", rows(&world));
+    assert!(contains(&world, "Total kills: 1"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Diary", "Esc returns to diary");
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+}
+
+/// Interim Modern (slice-5 states): Classic grid under
+/// global Modern, no MenuView/HudView publish — asserted
+/// explicitly, not a Modern-equivalence claim.
+#[test]
+fn interim_modern_missions_factions_diary_use_classic_grid() {
+    for (opener, want, token) in [
+        ('M', "Missions", "Your missions"),
+        ('#', "Factions", "YOUR FACTION"),
+        (')', "Diary", "pages: 0"),
+    ] {
+        let (mut world, reg) = build_lab(MenuStyle::Modern);
+        let msgs = world.apply_input(&reg, &key(opener));
+        assert_eq!(state(&world), want, "{opener}: {:?}", rows(&world));
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+            "no MenuView for interim {want}"
+        );
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "no HudView seating for interim {want}"
+        );
+        assert!(contains(&world, token), "{want}: {:?}", rows(&world));
+        drive(&mut world, &reg, "q");
+        assert_eq!(state(&world), "Gameplay");
+    }
 }
