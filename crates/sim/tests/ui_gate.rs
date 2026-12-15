@@ -898,6 +898,12 @@ fn t2_torn_frame_race() {
                 player_name: String::new(),
                 player_profession: String::new(),
                 worlds: Vec::new(),
+                // Slice 11 chat/dialogue fields: inert.
+                chat_entries: Vec::new(),
+                chat_select: Vec::new(),
+                dialogue: None,
+                trade: None,
+                npc_menu: None,
             };
             ui.publish(&view).expect("publish");
             if n % 3 == 0 {

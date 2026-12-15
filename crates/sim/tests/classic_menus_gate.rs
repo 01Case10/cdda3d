@@ -4113,3 +4113,308 @@ fn worldgen_seed_edit_applies() {
     );
     assert_eq!(world.monster_speed_pct, 100, "default monster speed");
 }
+
+// ---- Classic-menus slice 11: NPC dialogue ----
+
+fn build_npc_lab(style: MenuStyle) -> (World, DefRegistry) {
+    build_npc_lab_extra(style, "")
+}
+
+fn build_npc_lab_extra(style: MenuStyle, extra: &str) -> (World, DefRegistry) {
+    let reg = DefRegistry::load(&defs_path()).expect("registry loads");
+    let text = std::fs::read_to_string(scene_path("npc_lab")).expect("npc_lab text") + extra;
+    let scene = Scene::parse(&text).expect("npc_lab parses");
+    let mut world = World::from_scene(&reg, &scene).expect("world builds");
+    world.snapshot(&reg);
+    world.ui.set_menu_style(style);
+    (world, reg)
+}
+
+fn entity_pos(world: &World, id: u64) -> [i32; 3] {
+    let e = world.entities.iter().find(|e| e.id == id).expect("entity exists");
+    let p = e.pos.as_ref().expect("entity pos");
+    [p.x, p.y, p.z]
+}
+
+/// NPC state (slice 11): `[[npc]]` seeds a real NPC entity
+/// (distinct from monsters — sprite billboard via the entity
+/// path, type_def 0), listed by name in ListItems, examinable
+/// (`e` -> CDDA npc_menu "What to do with %s?", Examine status
+/// shows name/faction/opinion honestly), and bounded AI: a
+/// neutral NPC neither chases nor attacks over waited turns.
+#[test]
+fn npc_seeded_examinable_and_non_hostile() {
+    let (mut world, reg) = build_npc_lab(MenuStyle::Classic);
+    let npc = world
+        .entities
+        .iter()
+        .find(|e| e.sprite_id.as_deref() == Some("player_female"))
+        .expect("NPC entity seeded");
+    assert_eq!(npc.type_def, 0, "NPC is not a monster def");
+    let npc_id = npc.id;
+    assert_eq!(entity_pos(&world, npc_id), [9, 6, 0]);
+    // ListItems names the NPC (no ground items here, so
+    // the creatures tab opens first).
+    drive(&mut world, &reg, "V");
+    assert!(contains(&world, "Mara Voss"), "NPC listed: {:?}", rows(&world));
+    drive(&mut world, &reg, "q");
+    // Examine: the only adjacent target is the NPC.
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "e");
+    assert_eq!(state(&world), "NpcMenu", "{:?}", rows(&world));
+    assert!(contains(&world, "What to do with Mara Voss?"), "{:?}", rows(&world));
+    assert!(contains(&world, "Talk"), "{:?}", rows(&world));
+    assert!(contains(&world, "Examine status"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "e");
+    assert!(contains(&world, "Mara Voss"), "{:?}", rows(&world));
+    assert!(contains(&world, "The Free Merchants"), "faction shown: {:?}", rows(&world));
+    assert!(contains(&world, "Trust: 2"), "opinion shown: {:?}", rows(&world));
+    assert!(contains(&world, "Anger: 2"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn, "examine is not a turn");
+    // Look panel names her too.
+    drive(&mut world, &reg, ";l");
+    assert!(contains(&world, "Mara Voss"), "look panel: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    // Bounded AI: waits neither move her onto the player nor hurt them.
+    let hp = world.entities.iter().find(|e| Some(e.id) == world.player_id).unwrap().hp_frac;
+    drive(&mut world, &reg, ".....");
+    assert_eq!(entity_pos(&world, npc_id), [9, 6, 0], "neutral NPC stays");
+    let hp2 = world.entities.iter().find(|e| Some(e.id) == world.player_id).unwrap().hp_frac;
+    assert_eq!(hp, hp2, "NPC does not attack");
+}
+
+/// Chat (`C`, DEFAULTMODE `chat` -> game::chat, npctalk.cpp):
+/// with no NPC in sight/hearing the uilist still opens (CDDA
+/// always offers Yell / Yell a sentence / Emote) but has no
+/// Talk entry; Yell logs CDDA's line and costs the chat turn.
+/// With one NPC: `t` "Talk to <name>" opens the dialogue
+/// window (DIALOGUE_CHOOSE_RESPONSE: a/b/c response hotkeys,
+/// j/k + Enter, L/S/A/Y/O side actions, Esc/q quit-response).
+#[test]
+fn chat_menu_no_npc_and_dialogue_open_navigate_quit() {
+    // No NPC: parity_lab's zombie is not talkable.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "C");
+    assert_eq!(state(&world), "ChatMenu", "{:?}", rows(&world));
+    assert!(contains(&world, "What do you want to do?"), "{:?}", rows(&world));
+    assert!(contains(&world, "Yell"), "{:?}", rows(&world));
+    assert!(!contains(&world, "Talk to"), "no talkable NPC: {:?}", rows(&world));
+    drive(&mut world, &reg, "a");
+    assert_eq!(state(&world), "Gameplay");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("You yell loudly.")),
+        "yell logged: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    assert_eq!(world.game_turn, turn + 1, "chat action costs a turn (mod_moves -speed)");
+
+    // One NPC: Talk to Mara Voss; greeting topic by opinion.
+    let (mut world, reg) = build_npc_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "C");
+    assert!(contains(&world, "Talk to Mara Voss"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "t");
+    assert_eq!(state(&world), "Dialogue", "{:?}", rows(&world));
+    assert!(contains(&world, "Dialogue: Mara Voss"), "{:?}", rows(&world));
+    assert!(contains(&world, "Your response:"), "{:?}", rows(&world));
+    // trust 2 / fear 0 / altruism 1 / bravery 0 -> friendly greeting.
+    assert!(contains(&world, "Hey there"), "greeting line: {:?}", rows(&world));
+    assert!(contains(&world, "Another survivor!"), "follow response: {:?}", rows(&world));
+    assert!(contains(&world, "Care to trade?"), "{:?}", rows(&world));
+    assert!(contains(&world, "Check opinion"), "O side action: {:?}", rows(&world));
+    // Navigate with j/k, confirm "What are you doing?" (2nd response).
+    drive(&mut world, &reg, "j");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "What are you doing?"), "history: {:?}", rows(&world));
+    // Back to greeting via its Okay response, then O opinion.
+    drive(&mut world, &reg, "aO");
+    assert!(contains(&world, "Trust: 2"), "opinion topic: {:?}", rows(&world));
+    assert!(contains(&world, "Value: 1"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "a");
+    // Esc picks the quit (goodbye) response; chat turn flushes.
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay", "{:?}", rows(&world));
+    assert_eq!(world.game_turn, turn + 1, "one chat turn total");
+}
+
+/// Two talkable NPCs: `t` is "Talk to…" and the
+/// creature_select_menu ("Talk to whom?", MENU_AUTOASSIGN
+/// hotkeys a/b) picks the partner.
+#[test]
+fn chat_two_npcs_select_whom() {
+    let extra = "\n[[npc]]\nname = \"Old Pete\"\npos = [7, 6, 0]\nfaction = \"no_faction\"\n";
+    let (mut world, reg) = build_npc_lab_extra(MenuStyle::Classic, extra);
+    drive(&mut world, &reg, "C");
+    assert!(contains(&world, "Talk to"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "t");
+    assert_eq!(state(&world), "ChatSelect", "{:?}", rows(&world));
+    assert!(contains(&world, "Talk to whom?"), "{:?}", rows(&world));
+    assert!(contains(&world, "Mara Voss"), "{:?}", rows(&world));
+    assert!(contains(&world, "Old Pete"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "b");
+    assert_eq!(state(&world), "Dialogue", "{:?}", rows(&world));
+    assert!(contains(&world, "Dialogue: Old Pete"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+}
+
+/// Trade ("Care to trade?" -> start_trade, npctrade.cpp):
+/// two-pane selector over real inventories, priced by def
+/// price_cents with CDDA's adjusted-price shape; the NPC
+/// accepts only a non-negative balance within max credit
+/// (opinion-derived) — taking apples for nothing is refused,
+/// offering a cracker balances it and items really transfer
+/// both ways. TRADER_AVOID/no-price rows (rock) cannot be
+/// offered. Ally exchange is free (will_exchange_items_freely).
+#[test]
+fn dialogue_trade_transfers_and_refuses_unbalanced() {
+    let (mut world, reg) = build_npc_lab(MenuStyle::Classic);
+    // Greeting responses: a follow, b what, c mission, d trade.
+    drive(&mut world, &reg, "Ctd");
+    assert_eq!(state(&world), "Trade", "{:?}", rows(&world));
+    assert!(contains(&world, "Mara Voss"), "{:?}", rows(&world));
+    assert!(contains(&world, "apple"), "NPC stock: {:?}", rows(&world));
+    assert!(contains(&world, "cracker"), "player stock: {:?}", rows(&world));
+    // CDDA trade keys (INVENTORY context, trade_selector):
+    // Tab SWITCH_LISTS, l/Right TOGGLE_ENTRY marks, Enter
+    // CONFIRM (TRADEOK -> query_yn), Esc/q QUIT (TRADECANCEL).
+    // Focus starts on the NPC pane; cursor row 0 = apple.
+    drive(&mut world, &reg, "l");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Trade", "unbalanced trade refused, stays: {:?}", rows(&world));
+    assert!(
+        contains(&world, "You'll need to offer me more than that."),
+        "CDDA refusal popup: {:?}",
+        rows(&world)
+    );
+    assert_eq!(carried_count(&world, &reg, "apple"), 0, "nothing transferred");
+    // Offer the hammer from the player pane: Tab, mark
+    // hammer (row 0), Enter, then y to the deal query.
+    // (Mara's max credit is 0 at the fixture opinion, so
+    // the apple alone is refused; the hammer balances.)
+    world.apply_input(&reg, &code(KEY_TAB));
+    drive(&mut world, &reg, "l");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "Looks like a deal!"), "deal query: {:?}", rows(&world));
+    drive(&mut world, &reg, "y");
+    assert_eq!(state(&world), "Gameplay", "trade ends dialogue: {:?}", rows(&world));
+    assert_eq!(carried_count(&world, &reg, "apple"), 1, "apple received");
+    assert_eq!(carried_count(&world, &reg, "hammer"), 0, "hammer given");
+}
+
+/// Follow: "Another survivor! We should travel together." ->
+/// TALK_SUGGEST_FOLLOW persuade trial (seeded; Mara's opinion
+/// makes "I can keep you safe." succeed deterministically at
+/// the fixture seed) -> follow effect: faction becomes
+/// your_followers, she actually follows on later turns;
+/// ally topic then offers Guard (stay) and she stops.
+#[test]
+fn dialogue_follow_then_guard_stays() {
+    let (mut world, reg) = build_npc_lab(MenuStyle::Classic);
+    let npc_id = world
+        .entities
+        .iter()
+        .find(|e| e.sprite_id.as_deref() == Some("player_female"))
+        .unwrap()
+        .id;
+    drive(&mut world, &reg, "Cta");
+    assert!(contains(&world, "Why should I travel with you?"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "a"); // I can keep you safe.
+    assert!(
+        contains(&world, "Alright, I'll travel with you."),
+        "agree topic: {:?}",
+        rows(&world)
+    );
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+    // She follows: player steps west twice, she closes distance.
+    drive(&mut world, &reg, "hh");
+    let p = world.player_pos().unwrap();
+    let n = entity_pos(&world, npc_id);
+    assert!(
+        (n[0] - p[0]).abs().max((n[1] - p[1]).abs()) <= 1,
+        "follower adjacent after moving: player {p:?} npc {n:?}"
+    );
+    // Ally greeting now; orders -> Guard this position (stay).
+    drive(&mut world, &reg, "Ct");
+    assert!(contains(&world, "What is it, friend?"), "ally topic: {:?}", rows(&world));
+    // Find the orders response by hotkey scan: responses are
+    // a rules? (bounded ally set) — drive by text search is
+    // not possible; the bounded ally responses are pinned in
+    // npc.rs: a orders, b trade, c mission, d leave, e bye.
+    drive(&mut world, &reg, "a");
+    assert!(contains(&world, "Guard this position."), "{:?}", rows(&world));
+    drive(&mut world, &reg, "a");
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+    let stayed = entity_pos(&world, npc_id);
+    drive(&mut world, &reg, "hhh");
+    assert_eq!(entity_pos(&world, npc_id), stayed, "guarding NPC stays put");
+}
+
+/// Mission offer: "Can I do anything for you?" ->
+/// TALK_MISSION_LIST -> offer -> "I'll do it!" adds via
+/// slice-5 add_mission (visible in Missions, origin = NPC,
+/// faction linked); turn-in with the item carried completes
+/// it, consumes the item, pays the reward, and moves NPC +
+/// faction opinion.
+#[test]
+fn dialogue_mission_offer_accept_and_turn_in() {
+    let (mut world, reg) = build_npc_lab(MenuStyle::Classic);
+    let likes_before = world.factions.get("free_merchants").unwrap().likes_u;
+    drive(&mut world, &reg, "Ctc");
+    assert!(contains(&world, "I have a job for you."), "{:?}", rows(&world));
+    drive(&mut world, &reg, "a"); // hear about it
+    assert!(contains(&world, "A bite to eat"), "offer: {:?}", rows(&world));
+    drive(&mut world, &reg, "a"); // I'll do it!
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.missions.missions.len(), 1, "mission added");
+    let m = &world.missions.missions[0];
+    assert_eq!(m.name, "A bite to eat");
+    assert_eq!(m.origin, "Mara Voss");
+    assert_eq!(m.faction, "free_merchants");
+    drive(&mut world, &reg, "M");
+    assert!(contains(&world, "A bite to eat"), "in Missions: {:?}", rows(&world));
+    drive(&mut world, &reg, "q");
+    // Turn in: player carries crackers x2, mission wants 1.
+    drive(&mut world, &reg, "Ct");
+    assert!(contains(&world, "About that job"), "inquire response: {:?}", rows(&world));
+    // Inquire is response b in the bounded greeting set when
+    // a mission is assigned (a follow, b inquire, ...).
+    drive(&mut world, &reg, "b");
+    assert!(contains(&world, "Yup!"), "turn-in response: {:?}", rows(&world));
+    drive(&mut world, &reg, "a");
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(
+        world.missions.missions[0].status,
+        sim::missions::MissionStatus::Completed,
+        "mission completed"
+    );
+    assert_eq!(carried_count(&world, &reg, "crackers"), 1, "mission item consumed");
+    assert_eq!(carried_count(&world, &reg, "apple"), 2, "reward paid");
+    assert!(
+        world.factions.get("free_merchants").unwrap().likes_u > likes_before,
+        "faction opinion rose"
+    );
+    assert!(world.factions.get("free_merchants").unwrap().known_by_u, "faction known");
+}
+
+/// Interim Modern: chat/dialogue/trade render the Classic
+/// grid under global Modern, no MenuView/HudView (the slice
+/// 1-10 interim rule; NPC buttons are Modern presentation
+/// later, mockup-gated).
+#[test]
+fn interim_modern_dialogue_uses_classic_grid() {
+    let (mut world, reg) = build_npc_lab(MenuStyle::Modern);
+    drive(&mut world, &reg, "Ct");
+    assert_eq!(state(&world), "Dialogue");
+    assert!(contains(&world, "Dialogue: Mara Voss"), "{:?}", rows(&world));
+    assert!(world.ui.menu_view().is_none(), "no MenuView publish (interim)");
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+}

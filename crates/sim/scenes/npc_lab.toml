@@ -1,0 +1,71 @@
+# npc_lab — Classic-menus slice 11 fixture: one seeded NPC
+# (Mara Voss, Free Merchants) adjacent east of the player on
+# open grass, with trade stock and a bounded mission offer
+# (bring 1 cracker, reward 2 apples). The player carries
+# hammer (trade goods), crackers x2 (mission item), a rock (TRADER_AVOID,
+# no price — the trade refusal row) and a hammer (priced).
+# 24x12 so follow movement has room west/east. Seed 10:
+# the first RNG draw (the follow persuade trial, chance
+# 39) rolls 10 — success, deterministically.
+name = "npc_lab"
+seed = 10
+time = "noon"
+weather = "clear"
+player = [8, 6, 0]
+environment = true
+emit_outside = true
+
+[z0]
+legend = { "," = "t_grass" }
+map = [
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+  ",,,,,,,,,,,,,,,,,,,,,,,,",
+]
+
+[[spawn]]
+type = "player"
+pos = [8, 6, 0]
+hp_frac = 255
+facing = "NONE"
+
+[[carried]]
+type = "hammer"
+count = 1
+
+[[carried]]
+type = "crackers"
+count = 2
+
+[[carried]]
+type = "rock"
+count = 1
+
+[[npc]]
+name = "Mara Voss"
+pos = [9, 6, 0]
+faction = "free_merchants"
+sprite = "player_female"
+trust = 2
+fear = 0
+value = 1
+anger = 2
+bravery = 0
+altruism = 1
+aggression = -1
+items = ["apple", "apple", "aspirin", "aspirin", "aspirin"]
+mission_name = "A bite to eat"
+mission_description = "Bring me a cracker and I will trade you apples for it."
+mission_item = "crackers"
+mission_count = 1
+mission_reward_item = "apple"
+mission_reward_count = 2

@@ -384,6 +384,13 @@ use crate::world::World;
 /// 10 bumps).
 pub const PLAYER_MELEE_DAMAGE: i32 = 8;
 
+/// CDDA format_money over cents ("$1.23").
+fn money_str(cents: i64) -> String {
+    let sign = if cents < 0 { "-" } else { "" };
+    let a = cents.abs();
+    format!("{sign}${}.{:02}", a / 100, a % 100)
+}
+
 /// The throw/fire targeting range cap, in tiles (Euclidean)
 /// — Lane M2b's named simplification: the imported gun
 /// summary carries no range field and upstream's thrown
@@ -972,6 +979,30 @@ impl World {
                             }
                             return Vec::new();
                         }
+                        Some(crate::ui::RemainingClick::ChatEntry(idx)) => {
+                            return self.execute_chat_action(
+                                reg,
+                                crate::ui::ChatAction::Choose(idx),
+                            );
+                        }
+                        Some(crate::ui::RemainingClick::ChatSelectEntry(idx)) => {
+                            return self.execute_chat_select_action(
+                                reg,
+                                crate::ui::ChatSelectAction::Choose(idx),
+                            );
+                        }
+                        Some(crate::ui::RemainingClick::DialogueResponse(idx)) => {
+                            return self.execute_dialogue_action(
+                                reg,
+                                crate::ui::DialogueAction::Choose(idx),
+                            );
+                        }
+                        Some(crate::ui::RemainingClick::NpcMenuEntry(idx)) => {
+                            return self.execute_npc_menu_action(
+                                reg,
+                                crate::ui::NpcMenuAction::Choose(idx),
+                            );
+                        }
                         None => {}
                     }
                     match self.ui.take_transfer_click() {
@@ -1541,6 +1572,14 @@ impl World {
                 UiState::Construction | UiState::Zones
             ) && !self.ui.slice7_capturing())
             || (self.ui.state().is_manager() && !self.ui.mgr_capturing())
+            || (matches!(
+                self.ui.state(),
+                UiState::ChatMenu
+                    | UiState::ChatSelect
+                    | UiState::Dialogue
+                    | UiState::Trade
+                    | UiState::NpcMenu
+            ) && !self.ui.chat_capturing())
             || (self.ui.state().is_new_game() && !self.ui.cg_capturing()))
         {
             let prev = self.ui.state();
@@ -1895,6 +1934,67 @@ impl World {
                     return self.examine_contents_inventory(reg);
                 }
             }
+            // Slice 11 chat/dialogue/trade/npc-menu: view
+            // keys are the Ui's, execution dispatches
+            // centrally (execute_chat_action et al).
+            if self.ui.state() == UiState::ChatMenu {
+                let view = self.ui_view(reg);
+                let (changed, action) = self.ui.apply_chat_key(key_code, &view);
+                if let Some(action) = action {
+                    return self.execute_chat_action(reg, action);
+                }
+                if changed {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
+            if self.ui.state() == UiState::ChatSelect {
+                let view = self.ui_view(reg);
+                let (changed, action) =
+                    self.ui.apply_chat_select_key(key_code, &view);
+                if let Some(action) = action {
+                    return self.execute_chat_select_action(reg, action);
+                }
+                if changed {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
+            if self.ui.state() == UiState::Dialogue {
+                let view = self.ui_view(reg);
+                let (changed, action) =
+                    self.ui.apply_dialogue_key(key_code, &view);
+                if let Some(action) = action {
+                    return self.execute_dialogue_action(reg, action);
+                }
+                if changed {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
+            if self.ui.state() == UiState::Trade {
+                let view = self.ui_view(reg);
+                let (changed, action) = self.ui.apply_trade_key(key_code, &view);
+                if let Some(action) = action {
+                    return self.execute_trade_action(reg, action);
+                }
+                if changed {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
+            if self.ui.state() == UiState::NpcMenu {
+                let view = self.ui_view(reg);
+                let (changed, action) =
+                    self.ui.apply_npc_menu_key(key_code, &view);
+                if let Some(action) = action {
+                    return self.execute_npc_menu_action(reg, action);
+                }
+                if changed {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
             // Slice 5 missions/diary: view keys are the
             // Ui's, world-mutating keys dispatch centrally
             // (the overmap shape).
@@ -2243,7 +2343,7 @@ impl World {
         if self.controlling_vehicle.is_some()
             && key_code != ui_share::input::KEY_ENTER
             && key_code != ui_share::input::KEY_KEYPAD_0
-            && !matches!(key, 'i' | 'I' | '&' | ';' | 'x' | 'P' | '@' | '?' | '0' | 'V' | '/' | 'm' | 'M' | '#' | ')' | 'p' | '[' | 'N' | '{' | '+' | '*' | 'Y' | '!')
+            && !matches!(key, 'i' | 'I' | '&' | ';' | 'x' | 'P' | '@' | '?' | '0' | 'V' | '/' | 'm' | 'M' | '#' | ')' | 'p' | '[' | 'N' | '{' | '+' | '*' | 'Y' | '!' | 'C')
         {
             if let Some(dir) = arrow_dir.or_else(|| direction_for_key(key)) {
                 self.pldrive(dir);
@@ -2411,6 +2511,10 @@ impl World {
             // TARGET option, on by default upstream. Several:
             // arm the direction prompt. Examining is never a
             // turn: every path is one UiFrame or nothing.
+            // Chat (DEFAULTMODE `chat` = 'C', game::chat):
+            // opens the chat menu; the chosen action costs
+            // the turn, cancelling does not.
+            'C' => self.open_chat(reg),
             'e' => {
                 let targets = self.examine_targets(reg);
                 match targets.len() {
@@ -2564,6 +2668,15 @@ impl World {
             let name = self.entity_display_name(reg, zid);
             let killed = self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
             self.log_player_hit(&name, PLAYER_MELEE_DAMAGE, killed);
+            // Slice 11: attacking an NPC turns it hostile
+            // (opinion + attitude), if it survives.
+            if !killed {
+                if let Some(n) = self.npcs.get_mut(zid) {
+                    n.opinion.anger += 5;
+                    n.opinion.trust -= 5;
+                    n.attitude = crate::npc::NpcAttitude::Hostile;
+                }
+            }
             self.push_effect(hit_flash(target, 0));
             // The scratch runs attacker -> victim (D1); the
             // victim flash above is unchanged.
@@ -2812,6 +2925,14 @@ impl World {
     /// computer UI is not modelled, declared); a trap
     /// tile's likewise names the trap. Never a turn.
     pub(crate) fn apply_examine(&mut self, reg: &DefRegistry, pos: [i32; 3]) {
+        // Slice 11: examining an NPC opens npc_menu
+        // (game::examine's NPC branch), not the monster
+        // "There is a %s." line.
+        if let Some(npc_id) = self.npc_at(pos) {
+            self.npc_menu_target = Some(npc_id);
+            self.ui.open(UiState::NpcMenu, self.player_pos());
+            return;
+        }
         if let Some(cid) = self.creature_id_at(pos) {
             if let Some(e) = self.entities.iter().find(|e| e.id == cid) {
                 let name = reg
@@ -5525,6 +5646,13 @@ impl World {
             if e.id == player_id || self.safemode.ignored.contains(&e.id) {
                 continue;
             }
+            // Slice 11: only a Hostile-attitude NPC counts
+            // as a hostile; other NPCs never trip safemode.
+            if let Some(npc) = self.npcs.get(e.id) {
+                if npc.attitude != crate::npc::NpcAttitude::Hostile {
+                    continue;
+                }
+            }
             let Some(p) = &e.pos else { continue };
             let pos = [p.x, p.y, p.z];
             if pos[2] != player[2] || !self.visible_tiles().contains(&pos) {
@@ -5763,6 +5891,1019 @@ impl World {
                 },
             );
             self.autonotes.noted.insert((omt, cat.id));
+        }
+    }
+
+    // -----------------------------------------------------
+    // Classic-menus slice 11: NPC chat / dialogue / trade /
+    // examine-NPC menu. Centralized execute_* dispatchers;
+    // topic construction is the bounded common_chat set
+    // (npc.rs module docs declare the bounds).
+    // -----------------------------------------------------
+
+    fn open_chat(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        self.ui.open(UiState::ChatMenu, self.player_pos());
+        self.ui_flush(reg)
+    }
+
+    fn execute_chat_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::ui::ChatAction,
+    ) -> Vec<MessageT> {
+        use crate::npc::{ChatKind, OrderKind};
+        match action {
+            crate::ui::ChatAction::Cancel => {
+                self.ui.open(UiState::Gameplay, self.player_pos());
+                self.ui_flush(reg)
+            }
+            crate::ui::ChatAction::Text(kind, text) => {
+                if text.is_empty() {
+                    return self.ui_flush(reg);
+                }
+                match kind {
+                    ChatKind::Emote => self.log(format!("You {text}")),
+                    _ => self.log(format!("You yell: {text}")),
+                }
+                self.ui.open(UiState::Gameplay, self.player_pos());
+                self.flush_turn(reg)
+            }
+            crate::ui::ChatAction::Choose(idx) => {
+                let entries = self.chat_entries();
+                let Some(entry) = entries.get(idx) else {
+                    return self.ui_flush(reg);
+                };
+                match entry.kind {
+                    ChatKind::Talk => {
+                        let talkable = self.talkable_npcs();
+                        if talkable.len() == 1 {
+                            self.start_dialogue(reg, talkable[0], true)
+                        } else if talkable.len() > 1 {
+                            self.chat_select = talkable;
+                            self.ui.open(UiState::ChatSelect, self.player_pos());
+                            self.ui_flush(reg)
+                        } else {
+                            self.ui_flush(reg)
+                        }
+                    }
+                    ChatKind::Yell => {
+                        self.log("You yell loudly.");
+                        self.ui.open(UiState::Gameplay, self.player_pos());
+                        self.flush_turn(reg)
+                    }
+                    kind @ (ChatKind::YellSentence | ChatKind::Emote) => {
+                        self.ui.chat_begin_text(kind);
+                        self.ui_flush(reg)
+                    }
+                    ChatKind::Order(order) => {
+                        let positions: std::collections::HashMap<u64, [i32; 3]> = self
+                            .npcs
+                            .npcs
+                            .iter()
+                            .filter_map(|n| {
+                                self.entity_pos(n.entity_id)
+                                    .map(|pos| (n.entity_id, pos))
+                            })
+                            .collect();
+                        for npc in &mut self.npcs.npcs {
+                            if !npc.is_ally() {
+                                continue;
+                            }
+                            match order {
+                                OrderKind::Guard if npc.is_following() => {
+                                    npc.attitude = crate::npc::NpcAttitude::Guard;
+                                    if let Some(pos) = positions.get(&npc.entity_id) {
+                                        npc.home_pos = *pos;
+                                    }
+                                }
+                                OrderKind::Follow
+                                    if npc.attitude
+                                        == crate::npc::NpcAttitude::Guard =>
+                                {
+                                    npc.attitude = crate::npc::NpcAttitude::Follow;
+                                }
+                                _ => {}
+                            }
+                        }
+                        self.log(match order {
+                            OrderKind::Guard => {
+                                "You tell your followers to guard this position."
+                            }
+                            _ => "You tell your guards to follow you.",
+                        });
+                        self.ui.open(UiState::Gameplay, self.player_pos());
+                        self.flush_turn(reg)
+                    }
+                }
+            }
+        }
+    }
+
+    fn execute_chat_select_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::ui::ChatSelectAction,
+    ) -> Vec<MessageT> {
+        match action {
+            crate::ui::ChatSelectAction::Cancel => {
+                self.ui.open(UiState::ChatMenu, self.player_pos());
+                self.ui_flush(reg)
+            }
+            crate::ui::ChatSelectAction::Choose(idx) => {
+                match self.chat_select.get(idx).copied() {
+                    Some(id) => self.start_dialogue(reg, id, true),
+                    None => self.ui_flush(reg),
+                }
+            }
+        }
+    }
+
+    fn start_dialogue(
+        &mut self,
+        reg: &DefRegistry,
+        npc_id: u64,
+        chat_turn: bool,
+    ) -> Vec<MessageT> {
+        let Some(npc) = self.npcs.get(npc_id) else {
+            return self.ui_flush(reg);
+        };
+        let (topic, _) = crate::npc::greeting(npc);
+        self.dialogue = Some(crate::npc::DialogueSession {
+            npc_id,
+            stack: Vec::new(),
+            line: String::new(),
+            responses: Vec::new(),
+        });
+        self.dialogue_chat_turn = chat_turn;
+        self.ui.open(UiState::Dialogue, self.player_pos());
+        self.set_dialogue_topic(reg, topic, true);
+        self.ui_flush(reg)
+    }
+
+    /// Push/replace the current topic and seed its line
+    /// into the history (dialogue_win history shape).
+    fn set_dialogue_topic(&mut self, reg: &DefRegistry, topic: &str, push: bool) {
+        let Some(session) = &self.dialogue else {
+            return;
+        };
+        let npc_id = session.npc_id;
+        let Some(npc) = self.npcs.get(npc_id).cloned() else {
+            return;
+        };
+        let topic = if topic == "TALK_GREETING" {
+            crate::npc::greeting(&npc).0.to_string()
+        } else {
+            topic.to_string()
+        };
+        let (line, responses) = self.dialogue_topic(reg, &npc, &topic);
+        if let Some(session) = &mut self.dialogue {
+            if push {
+                session.stack.push(topic);
+            } else if let Some(top) = session.stack.last_mut() {
+                *top = topic;
+            } else {
+                session.stack.push(topic);
+            }
+            session.line = line.clone();
+            session.responses = responses;
+        }
+        self.ui.dialogue_push_history(&npc.name, &line);
+    }
+
+    fn end_dialogue(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        self.dialogue = None;
+        self.trade_npc = None;
+        self.ui.open(UiState::Gameplay, self.player_pos());
+        if self.dialogue_chat_turn {
+            self.dialogue_chat_turn = false;
+            self.flush_turn(reg)
+        } else {
+            self.ui_flush(reg)
+        }
+    }
+
+    fn execute_dialogue_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::ui::DialogueAction,
+    ) -> Vec<MessageT> {
+        use crate::ui::DialogueAction as A;
+        let Some(session) = &self.dialogue else {
+            return self.ui_flush(reg);
+        };
+        let npc_id = session.npc_id;
+        match action {
+            A::Side(key) => {
+                let topic = match key {
+                    'L' => "TALK_LOOK_AT",
+                    'S' => "TALK_SIZE_UP",
+                    'A' => "TALK_ASSESS_PERSON",
+                    'Y' => {
+                        self.log("You yell.");
+                        "TALK_SHOUT"
+                    }
+                    _ => "TALK_OPINION",
+                };
+                self.set_dialogue_topic(reg, topic, true);
+                self.ui_flush(reg)
+            }
+            A::Quit => {
+                // dialogue::opt QUIT: the best quit response
+                // (single, or no-trial/no-effect TALK_DONE).
+                let responses = session.responses.clone();
+                let idx = responses.iter().position(|r| {
+                    r.next_topic == "TALK_DONE"
+                        && r.trial.is_none()
+                        && r.effect == crate::npc::DialogueEffect::None
+                });
+                match idx {
+                    Some(i) => self.choose_dialogue_response(reg, npc_id, i),
+                    // Bounded deviation from
+                    // get_best_quit_response's single-response
+                    // rule: the bounded topics' single
+                    // responses loop back to a greeting, so
+                    // QUIT ends the conversation directly
+                    // (declared, npc.rs).
+                    None => {
+                        self.ui.dialogue_push_history("You", "Bye.");
+                        self.end_dialogue(reg)
+                    }
+                }
+            }
+            A::Choose(idx) => self.choose_dialogue_response(reg, npc_id, idx),
+        }
+    }
+
+    fn choose_dialogue_response(
+        &mut self,
+        reg: &DefRegistry,
+        npc_id: u64,
+        idx: usize,
+    ) -> Vec<MessageT> {
+        let Some(response) = self
+            .dialogue
+            .as_ref()
+            .and_then(|s| s.responses.get(idx).cloned())
+        else {
+            return Vec::new();
+        };
+        self.ui.dialogue_push_history("You", &response.text);
+        // Trial roll (seeded world RNG): rng(0,99) < chance.
+        if let Some(trial) = &response.trial {
+            let chance = self
+                .npcs
+                .get(npc_id)
+                .map(|npc| {
+                    trial.chance(
+                        npc,
+                        self.player_stats.strength,
+                        self.player_stats.intelligence,
+                        self.player_stats.perception,
+                        self.player_skill("speech"),
+                    )
+                })
+                .unwrap_or(0);
+            if (self.rng.below(100) as i32) >= chance {
+                // Failure: fail opinion/effect/topic.
+                if let Some(npc) = self.npcs.get_mut(npc_id) {
+                    npc.opinion.add(trial.fail_opinion);
+                }
+                self.apply_dialogue_effect(reg, npc_id, trial.fail_effect);
+                if trial.fail_topic == "TALK_DONE" {
+                    let name = self
+                        .npcs
+                        .get(npc_id)
+                        .map(|n| n.name.clone())
+                        .unwrap_or_default();
+                    self.ui.dialogue_push_history(&name, trial.fail_line);
+                    return self.end_dialogue(reg);
+                }
+                self.set_dialogue_topic(reg, trial.fail_topic, false);
+                return self.ui_flush(reg);
+            }
+        }
+        if let Some(npc) = self.npcs.get_mut(npc_id) {
+            npc.opinion.add(response.opinion);
+        }
+        let effect = response.effect;
+        self.apply_dialogue_effect(reg, npc_id, effect);
+        match response.next_topic {
+            "TALK_DONE" => {
+                if effect == crate::npc::DialogueEffect::StartTrade {
+                    self.open_trade(reg, npc_id)
+                } else {
+                    self.end_dialogue(reg)
+                }
+            }
+            "TALK_NONE" => {
+                // Pop to the previous topic (or greeting).
+                let prev = self.dialogue.as_mut().and_then(|s| {
+                    s.stack.pop();
+                    s.stack.last().cloned()
+                });
+                match prev {
+                    Some(topic) => {
+                        self.set_dialogue_topic(reg, &topic, false);
+                        self.ui_flush(reg)
+                    }
+                    None => {
+                        self.set_dialogue_topic(reg, "TALK_GREETING", true);
+                        self.ui_flush(reg)
+                    }
+                }
+            }
+            topic => {
+                self.set_dialogue_topic(reg, topic, true);
+                self.ui_flush(reg)
+            }
+        }
+    }
+
+    /// The one dialogue-effect dispatcher (bounded
+    /// talk_effect subset).
+    fn apply_dialogue_effect(
+        &mut self,
+        reg: &DefRegistry,
+        npc_id: u64,
+        effect: crate::npc::DialogueEffect,
+    ) {
+        use crate::npc::{DialogueEffect as E, NpcAttitude};
+        let Some(npc) = self.npcs.get(npc_id).cloned() else {
+            return;
+        };
+        match effect {
+            E::None | E::StartTrade => {}
+            E::Follow => {
+                let old_faction = npc.faction.clone();
+                if let Some(n) = self.npcs.get_mut(npc_id) {
+                    n.faction = "your_followers".to_string();
+                    n.attitude = NpcAttitude::Follow;
+                }
+                self.set_faction_known(&old_faction, true);
+                self.log(format!("{} begins to follow you.", npc.name));
+            }
+            E::DenyFollow => {
+                if let Some(n) = self.npcs.get_mut(npc_id) {
+                    n.asked_to_follow_until = self.game_turn + 21_600;
+                }
+            }
+            E::AssignGuard => {
+                let pos = self.entity_pos(npc_id);
+                if let Some(n) = self.npcs.get_mut(npc_id) {
+                    n.attitude = NpcAttitude::Guard;
+                    if let Some(pos) = pos {
+                        n.home_pos = pos;
+                    }
+                }
+                self.log(format!("{} will guard this position.", npc.name));
+            }
+            E::StopGuard => {
+                if let Some(n) = self.npcs.get_mut(npc_id) {
+                    n.attitude = NpcAttitude::Follow;
+                }
+                self.log(format!("{} begins to follow you.", npc.name));
+            }
+            E::Leave => {
+                let faction = if npc.original_faction == "your_followers" {
+                    "no_faction".to_string()
+                } else {
+                    npc.original_faction.clone()
+                };
+                if let Some(n) = self.npcs.get_mut(npc_id) {
+                    n.faction = faction;
+                    n.attitude = NpcAttitude::Null;
+                }
+                self.log(format!("{} leaves your party.", npc.name));
+            }
+            E::AssignMission => {
+                if let Some(offer) = &npc.mission_offer {
+                    let item_name = Self::item_display_name(
+                        reg,
+                        reg.id_of(Kind::Item, &offer.item),
+                    );
+                    let reward = if offer.reward_item.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            "{} x {}",
+                            offer.reward_count,
+                            Self::item_display_name(
+                                reg,
+                                reg.id_of(Kind::Item, &offer.reward_item),
+                            )
+                        )
+                    };
+                    let id = self.add_mission(crate::missions::MissionSpec {
+                        type_id: "MISSION_FIND_ITEM".to_string(),
+                        name: offer.name.clone(),
+                        description: offer.description.clone(),
+                        origin: npc.name.clone(),
+                        faction: npc.faction.clone(),
+                        target: format!("Bring {} x {item_name} to {}", offer.count, npc.name),
+                        reward,
+                        status: None,
+                        deadline_turn: None,
+                    });
+                    if let Some(n) = self.npcs.get_mut(npc_id) {
+                        n.assigned_mission = Some(id);
+                    }
+                    self.set_faction_known(&npc.faction, true);
+                    self.adjust_faction_opinion(&npc.faction, 1, 0, 1);
+                }
+            }
+            E::MissionSuccess => {
+                if let (Some(offer), Some(mission_id)) =
+                    (&npc.mission_offer, npc.assigned_mission)
+                {
+                    let item_id = reg.id_of(Kind::Item, &offer.item);
+                    for _ in 0..offer.count {
+                        self.carried_remove_one(item_id);
+                    }
+                    self.complete_mission(mission_id);
+                    if !offer.reward_item.is_empty() {
+                        let reward_id = reg.id_of(Kind::Item, &offer.reward_item);
+                        for _ in 0..offer.reward_count {
+                            self.carried_add(reward_id);
+                        }
+                    }
+                    if let Some(n) = self.npcs.get_mut(npc_id) {
+                        n.assigned_mission = None;
+                        n.mission_offer = None;
+                    }
+                    self.set_faction_known(&npc.faction, true);
+                    self.adjust_faction_opinion(&npc.faction, 5, 2, 2);
+                }
+            }
+            E::Flee => {
+                if let Some(n) = self.npcs.get_mut(npc_id) {
+                    n.attitude = NpcAttitude::Flee;
+                }
+            }
+            E::Hostile => {
+                if let Some(n) = self.npcs.get_mut(npc_id) {
+                    n.attitude = NpcAttitude::Hostile;
+                    n.opinion.anger += 5;
+                }
+            }
+            E::StrangerNeutral => {
+                if let Some(n) = self.npcs.get_mut(npc_id) {
+                    n.attitude = NpcAttitude::Null;
+                }
+            }
+        }
+    }
+
+    fn open_trade(&mut self, reg: &DefRegistry, npc_id: u64) -> Vec<MessageT> {
+        self.dialogue = None;
+        self.trade_npc = Some(npc_id);
+        self.ui.open(UiState::Trade, self.player_pos());
+        self.ui_flush(reg)
+    }
+
+    fn execute_trade_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::ui::TradeAction,
+    ) -> Vec<MessageT> {
+        use crate::ui::TradeAction as A;
+        let Some(npc_id) = self.trade_npc else {
+            return self.ui_flush(reg);
+        };
+        match action {
+            A::Cancel => self.end_dialogue(reg),
+            A::Confirm => {
+                let view = self.ui_view(reg);
+                let balance = self.ui.trade_balance(&view);
+                let Some(npc) = self.npcs.get(npc_id).cloned() else {
+                    return self.end_dialogue(reg);
+                };
+                // npc_will_accept_trade: ally exchange, or
+                // balance + max_credit_extended >= 0.
+                if !npc.exchanges_freely()
+                    && balance + npc.max_credit_extended() < 0
+                {
+                    let credit = npc.max_credit_extended();
+                    let notice = if credit <= 0 {
+                        "You'll need to offer me more than that.".to_string()
+                    } else {
+                        format!(
+                            "Sorry, I'm only willing to extend you {} in credit.",
+                            money_str(credit)
+                        )
+                    };
+                    self.ui.set_trade_notice(notice);
+                    return self.ui_flush(reg);
+                }
+                if !self.ui.trade_confirming() {
+                    // query_yn "Looks like a deal! …" — the
+                    // Ui holds the prompt; y re-enters here.
+                    self.ui.set_trade_confirm(true);
+                    return self.ui_flush(reg);
+                }
+                self.ui.set_trade_confirm(false);
+                // Execute the transfer both ways.
+                let marks = self.ui.trade_marks();
+                let npc_items: Vec<(u32, u16)> = npc.items.clone();
+                let player_items: Vec<(u32, u16)> = self.carried_items().to_vec();
+                let mut given_value: i64 = 0;
+                for (i, &(id, _)) in player_items.iter().enumerate() {
+                    let n = marks[1].get(i).copied().unwrap_or(0);
+                    for _ in 0..n {
+                        if self.carried_remove_one(id) {
+                            given_value +=
+                                self.trading_price_cents(reg, &npc, id, false);
+                            if let Some(npc_mut) = self.npcs.get_mut(npc_id) {
+                                npc_mut.add_item(id, 1);
+                            }
+                        }
+                    }
+                }
+                for (i, &(id, _)) in npc_items.iter().enumerate() {
+                    let n = marks[0].get(i).copied().unwrap_or(0);
+                    let mut moved = 0;
+                    if let Some(npc_mut) = self.npcs.get_mut(npc_id) {
+                        if npc_mut.remove_item(id, n) {
+                            moved = n;
+                        }
+                    }
+                    for _ in 0..moved {
+                        self.carried_add(id);
+                    }
+                }
+                if let Some(n) = self.npcs.get_mut(npc_id) {
+                    // Owed = the balance, capped at what the
+                    // NPC is willing to owe (bounded; CDDA
+                    // queries instead — declared).
+                    n.opinion.owed =
+                        balance.min(n.max_willing_to_owe()).max(-1_000_000) as i32;
+                    n.opinion.sold += given_value as i32;
+                    if given_value > 0 || marks[0].iter().any(|&m| m > 0) {
+                        n.opinion.trust += 1;
+                        n.opinion.value += 1;
+                    }
+                }
+                self.set_faction_known(&npc.faction, true);
+                self.adjust_faction_opinion(&npc.faction, 1, 0, 1);
+                self.log(format!("You trade with {}.", npc.name));
+                self.end_dialogue(reg)
+            }
+        }
+    }
+
+    fn execute_npc_menu_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::ui::NpcMenuAction,
+    ) -> Vec<MessageT> {
+        use crate::ui::NpcMenuAction as A;
+        let Some(npc_id) = self.npc_menu_target else {
+            return self.ui_flush(reg);
+        };
+        match action {
+            A::Cancel => {
+                self.npc_menu_target = None;
+                self.ui.open(UiState::Gameplay, self.player_pos());
+                self.ui_flush(reg)
+            }
+            A::Choose(idx) => {
+                let Some(view) = self.npc_menu_view() else {
+                    return self.ui_flush(reg);
+                };
+                let Some((key, _, enabled)) = view.entries.get(idx).map(|(k, _, e)| (*k, (), *e)) else {
+                    return self.ui_flush(reg);
+                };
+                if !enabled {
+                    let name = view.name.clone();
+                    self.ui.set_npc_menu_detail(vec![format!(
+                        "{name} won't do that."
+                    )]);
+                    return self.ui_flush(reg);
+                }
+                match key {
+                    't' => {
+                        self.npc_menu_target = None;
+                        self.start_dialogue(reg, npc_id, false)
+                    }
+                    'b' => {
+                        self.npc_menu_target = None;
+                        self.dialogue_chat_turn = false;
+                        self.open_trade(reg, npc_id)
+                    }
+                    'e' | 'w' => {
+                        let lines = self.npc_detail_lines(reg, npc_id, key == 'w');
+                        self.ui.set_npc_menu_detail(lines);
+                        self.ui_flush(reg)
+                    }
+                    's' => {
+                        // Swap positions (npc_menu; moves
+                        // -200 upstream = two turns, bounded).
+                        let (Some(player), Some(npc_pos)) =
+                            (self.player_pos(), self.entity_pos(npc_id))
+                        else {
+                            return self.ui_flush(reg);
+                        };
+                        let name = self.entity_display_name(reg, npc_id);
+                        self.set_entity_pos(npc_id, player);
+                        self.set_player_pos(npc_pos);
+                        self.log(format!("You swap places with {name}."));
+                        self.npc_menu_target = None;
+                        self.ui.open(UiState::Gameplay, self.player_pos());
+                        let mut out = self.flush_turn(reg);
+                        out.extend(self.flush_turn(reg));
+                        out
+                    }
+                    'p' => {
+                        // Push away: opinion cost, step away
+                        // from the player if a tile allows.
+                        let (Some(player), Some(npc_pos)) =
+                            (self.player_pos(), self.entity_pos(npc_id))
+                        else {
+                            return self.ui_flush(reg);
+                        };
+                        if let Some(n) = self.npcs.get_mut(npc_id) {
+                            n.opinion.anger += 3;
+                            n.opinion.trust -= 3;
+                            n.opinion.value -= 1;
+                        }
+                        let dx = (npc_pos[0] - player[0]).signum();
+                        let dy = (npc_pos[1] - player[1]).signum();
+                        let dst = [npc_pos[0] + dx, npc_pos[1] + dy, npc_pos[2]];
+                        if self.passable(reg, dst)
+                            && self.creature_id_at(dst).is_none()
+                        {
+                            self.set_entity_pos(npc_id, dst);
+                        }
+                        let name = self.entity_display_name(reg, npc_id);
+                        self.log(format!("You push {name} away."));
+                        self.ui_flush(reg)
+                    }
+                    'a' => {
+                        let name = self.entity_display_name(reg, npc_id);
+                        let killed =
+                            self.damage_entity(reg, npc_id, PLAYER_MELEE_DAMAGE);
+                        self.log_player_hit(&name, PLAYER_MELEE_DAMAGE, killed);
+                        if !killed {
+                            if let Some(n) = self.npcs.get_mut(npc_id) {
+                                n.opinion.anger += 5;
+                                n.opinion.trust -= 5;
+                                n.attitude = crate::npc::NpcAttitude::Hostile;
+                            }
+                        }
+                        self.npc_menu_target = None;
+                        self.ui.open(UiState::Gameplay, self.player_pos());
+                        self.flush_turn(reg)
+                    }
+                    _ => self.ui_flush(reg),
+                }
+            }
+        }
+    }
+
+    /// Examine status / wounds detail (bounded honest
+    /// state: name, faction, attitude, opinion, HP).
+    fn npc_detail_lines(
+        &self,
+        _reg: &DefRegistry,
+        npc_id: u64,
+        wounds: bool,
+    ) -> Vec<String> {
+        let Some(npc) = self.npcs.get(npc_id) else {
+            return Vec::new();
+        };
+        let hp_frac = self
+            .entities
+            .iter()
+            .find(|e| e.id == npc_id)
+            .map_or(255, |e| e.hp_frac);
+        let mut lines = vec![
+            npc.name.clone(),
+            format!("Faction: {}", self.faction_display_name(&npc.faction)),
+            format!("Attitude: {}", npc.attitude.label()),
+        ];
+        if wounds {
+            lines.push(format!(
+                "Health: {}%",
+                (hp_frac as i32 * 100 + 127) / 255
+            ));
+        }
+        lines.extend(
+            npc.opinion
+                .opinion_text()
+                .lines()
+                .map(|l| l.to_string()),
+        );
+        lines
+    }
+
+    /// The bounded dialogue topic set: (NPC line,
+    /// responses) for a topic id, over live NPC/world
+    /// state. Lines/response texts are the common_chat
+    /// JSON's, verbatim where the bounded set keeps them.
+    fn dialogue_topic(
+        &self,
+        reg: &DefRegistry,
+        npc: &crate::npc::Npc,
+        topic: &str,
+    ) -> (String, Vec<crate::npc::DialogueResponse>) {
+        use crate::npc::{
+            DialogueEffect as E, DialogueResponse as R, NpcOpinion, Trial, TrialKind,
+        };
+        let op = |trust, fear, value, anger| NpcOpinion {
+            trust,
+            fear,
+            value,
+            anger,
+            owed: 0,
+            sold: 0,
+        };
+        let bye = || R::new("Bye.", "TALK_DONE");
+        let okay = || R::new("Okay.", "TALK_NONE");
+        let trade = || {
+            R::new("Care to trade?", "TALK_DONE").effect(E::StartTrade)
+        };
+        let mission_entry = |npc: &crate::npc::Npc| -> R {
+            if npc.assigned_mission.is_some() {
+                R::new("About that job…", "TALK_MISSION_INQUIRE")
+            } else {
+                R::new("Can I do anything for you?", "TALK_MISSION_LIST")
+            }
+        };
+        match topic {
+            "TALK_STRANGER_FRIENDLY" | "TALK_STRANGER_NEUTRAL" => {
+                let line = if topic.ends_with("FRIENDLY") {
+                    "Hey there."
+                } else {
+                    "Hello there."
+                };
+                let mut responses = vec![R::new(
+                    "Another survivor! We should travel together.",
+                    "TALK_SUGGEST_FOLLOW",
+                )];
+                if npc.assigned_mission.is_some() {
+                    responses.push(mission_entry(npc));
+                }
+                responses.push(R::new("What are you doing?", "TALK_DESCRIBE_MISSION"));
+                if npc.assigned_mission.is_none() {
+                    responses.push(mission_entry(npc));
+                }
+                responses.push(trade());
+                responses.push(bye());
+                (line.to_string(), responses)
+            }
+            "TALK_STRANGER_WARY" | "TALK_STRANGER_SCARED" => {
+                let line = if topic.ends_with("SCARED") {
+                    "Keep your distance!"
+                } else {
+                    "Okay, no sudden movements…"
+                };
+                (
+                    line.to_string(),
+                    vec![
+                        R::new(
+                            "Don't worry, I'm not going to hurt you.",
+                            "TALK_STRANGER_NEUTRAL",
+                        )
+                        .opinion(op(1, -1, 0, 0))
+                        .trial(Trial {
+                            kind: TrialKind::Persuade,
+                            difficulty: 50,
+                            mods: &[],
+                            fail_topic: "TALK_STRANGER_SCARED",
+                            fail_line: "Stay back!",
+                            fail_effect: E::Flee,
+                            fail_opinion: op(-1, 2, 0, 1),
+                        }),
+                        R::new("What are you doing?", "TALK_DESCRIBE_MISSION"),
+                        bye(),
+                    ],
+                )
+            }
+            "TALK_STRANGER_AGGRESSIVE" => (
+                "This is my territory.".to_string(),
+                vec![
+                    R::new("Back off. I'm not looking for trouble.", "TALK_STRANGER_NEUTRAL")
+                        .opinion(op(0, 1, 0, -1))
+                        .trial(Trial {
+                            kind: TrialKind::Intimidate,
+                            difficulty: 30,
+                            mods: &[],
+                            fail_topic: "TALK_DONE",
+                            fail_line: "Then you'll die here!",
+                            fail_effect: E::Hostile,
+                            fail_opinion: op(0, 0, 0, 3),
+                        }),
+                    bye(),
+                ],
+            ),
+            "TALK_FRIEND" => (
+                "What is it, friend?".to_string(),
+                vec![
+                    R::new("I have orders for you.", "TALK_ALLY_ORDERS"),
+                    R::new("Let's trade items.", "TALK_DONE").effect(E::StartTrade),
+                    mission_entry(npc),
+                    R::new("We should part ways.", "TALK_LEAVE"),
+                    bye(),
+                ],
+            ),
+            "TALK_FRIEND_GUARD" => (
+                "I'm on watch.".to_string(),
+                vec![
+                    R::new("I need you to come with me.", "TALK_FRIEND")
+                        .effect(E::StopGuard),
+                    R::new("Let's talk.", "TALK_FRIEND"),
+                    R::new("Let's trade items.", "TALK_DONE").effect(E::StartTrade),
+                    bye(),
+                ],
+            ),
+            "TALK_SUGGEST_FOLLOW" => {
+                if self.game_turn < npc.asked_to_follow_until {
+                    return (
+                        "You asked me that recently. The answer is still no."
+                            .to_string(),
+                        vec![okay()],
+                    );
+                }
+                let deny = |difficulty| Trial {
+                    kind: TrialKind::Persuade,
+                    difficulty,
+                    mods: &[],
+                    fail_topic: "TALK_DENY_FOLLOW",
+                    fail_line: "No, I don't think so.",
+                    fail_effect: E::DenyFollow,
+                    fail_opinion: op(0, 0, -1, 1),
+                };
+                let mut safe = deny(20);
+                safe.mods = &[("FEAR", 8), ("VALUE", 2), ("TRUST", 2), ("BRAVERY", -2)];
+                let mut keep = deny(0);
+                keep.mods = &[
+                    ("ALTRUISM", 6),
+                    ("POS_FEAR", -6),
+                    ("BRAVERY", 2),
+                    ("ANGER", -6),
+                    ("VALUE", 2),
+                ];
+                (
+                    "Why should I travel with you?".to_string(),
+                    vec![
+                        R::new("I can keep you safe.", "TALK_AGREE_FOLLOW")
+                            .effect(E::Follow)
+                            .opinion(op(1, 0, 1, 0))
+                            .trial(safe),
+                        R::new("You can keep me safe.", "TALK_AGREE_FOLLOW")
+                            .effect(E::Follow)
+                            .opinion(op(0, 0, -1, 0))
+                            .trial(keep),
+                        R::new("Never mind.", "TALK_NONE"),
+                    ],
+                )
+            }
+            "TALK_AGREE_FOLLOW" => (
+                "Alright, I'll travel with you.".to_string(),
+                vec![R::new("Great!", "TALK_FRIEND")],
+            ),
+            "TALK_DENY_FOLLOW" => ("No, I don't think so.".to_string(), vec![okay()]),
+            "TALK_DESCRIBE_MISSION" => {
+                let line = if npc.is_ally() {
+                    "I'm travelling with you."
+                } else if npc.mission_offer.is_some() {
+                    "I'm looking for someone to help me with a job."
+                } else {
+                    "Just trying to survive, same as you."
+                };
+                (line.to_string(), vec![okay()])
+            }
+            "TALK_MISSION_LIST" => {
+                if npc.assigned_mission.is_some() {
+                    (
+                        "You're already working on a job for me.".to_string(),
+                        vec![
+                            R::new("About that job…", "TALK_MISSION_INQUIRE"),
+                            R::new("Never mind.", "TALK_NONE"),
+                        ],
+                    )
+                } else if npc.mission_offer.is_some() {
+                    (
+                        "I have a job for you. Want to hear about it?".to_string(),
+                        vec![
+                            R::new("Sure, what is it?", "TALK_MISSION_OFFER"),
+                            R::new("Not interested.", "TALK_NONE"),
+                        ],
+                    )
+                } else {
+                    ("I don't have any jobs for you.".to_string(), vec![okay()])
+                }
+            }
+            "TALK_MISSION_OFFER" => {
+                let Some(offer) = &npc.mission_offer else {
+                    return ("I don't have any jobs for you.".to_string(), vec![okay()]);
+                };
+                (
+                    format!("{}: {}", offer.name, offer.description),
+                    vec![
+                        R::new("I'll do it!", "TALK_MISSION_ACCEPTED")
+                            .effect(E::AssignMission)
+                            .opinion(op(1, 0, 1, 0)),
+                        R::new("Not interested.", "TALK_NONE"),
+                    ],
+                )
+            }
+            "TALK_MISSION_ACCEPTED" => {
+                let line = match &npc.mission_offer {
+                    Some(offer) => format!(
+                        "Great. Bring me {} x {}.",
+                        offer.count,
+                        Self::item_display_name(reg, reg.id_of(Kind::Item, &offer.item))
+                    ),
+                    None => "Great.".to_string(),
+                };
+                (
+                    line,
+                    vec![R::new("I'll be back soon!", "TALK_GREETING")],
+                )
+            }
+            "TALK_MISSION_INQUIRE" => {
+                let done = npc.mission_offer.as_ref().is_some_and(|offer| {
+                    let id = reg.id_of(Kind::Item, &offer.item);
+                    self.carried_items()
+                        .iter()
+                        .find(|&&(i, _)| i == id)
+                        .map_or(0, |&(_, n)| n)
+                        >= offer.count
+                });
+                if done {
+                    (
+                        "Did you get it?".to_string(),
+                        vec![
+                            R::new("Yup! Here it is!", "TALK_MISSION_SUCCESS")
+                                .effect(E::MissionSuccess)
+                                .opinion(op(2, 0, 2, -1)),
+                            R::new("Not yet.", "TALK_NONE"),
+                        ],
+                    )
+                } else {
+                    (
+                        "Have you found it yet?".to_string(),
+                        vec![R::new("Not yet.", "TALK_NONE")],
+                    )
+                }
+            }
+            "TALK_MISSION_SUCCESS" => (
+                "Thanks! Here's your reward.".to_string(),
+                vec![R::new("You're welcome.", "TALK_GREETING")],
+            ),
+            "TALK_ALLY_ORDERS" => (
+                "What are your orders?".to_string(),
+                vec![
+                    R::new("Guard this position.", "TALK_FRIEND_GUARD")
+                        .effect(E::AssignGuard),
+                    R::new("Follow me.", "TALK_FRIEND").effect(E::StopGuard),
+                    R::new("Never mind.", "TALK_NONE"),
+                ],
+            ),
+            "TALK_LEAVE" => (
+                "You're really leaving?".to_string(),
+                vec![
+                    R::new("Yes, we should part ways.", "TALK_DONE")
+                        .effect(E::Leave)
+                        .opinion(op(-2, 0, 0, 1)),
+                    R::new("No, stay with me.", "TALK_NONE"),
+                ],
+            ),
+            "TALK_LOOK_AT" => (
+                format!(
+                    "{} of {}. Currently {}.",
+                    npc.name,
+                    self.faction_display_name(&npc.faction),
+                    npc.attitude.label()
+                ),
+                vec![okay()],
+            ),
+            "TALK_SIZE_UP" => (
+                format!(
+                    "Intelligence {}, perception {}, speech {}. {}",
+                    npc.intelligence,
+                    npc.perception,
+                    npc.speech,
+                    if npc.is_ally() {
+                        "A trusted ally."
+                    } else if npc.attitude == crate::npc::NpcAttitude::Hostile {
+                        "Hostile."
+                    } else {
+                        "Not obviously dangerous."
+                    }
+                ),
+                vec![okay()],
+            ),
+            "TALK_ASSESS_PERSON" => (
+                format!(
+                    "Bravery {}, altruism {}, aggression {}.",
+                    npc.bravery, npc.altruism, npc.aggression
+                ),
+                vec![okay()],
+            ),
+            "TALK_OPINION" => (npc.opinion.opinion_text(), vec![okay()]),
+            "TALK_SHOUT" => ("You yell.".to_string(), vec![okay()]),
+            _ => ("Hello there.".to_string(), vec![bye()]),
         }
     }
 
@@ -8122,6 +9263,67 @@ impl World {
                 continue;
             };
             let dist = chebyshev(pos, player_pos);
+            // Slice 11 bounded NPC AI: Follow closes to
+            // adjacency, Guard/Null stay, Flee steps away,
+            // Hostile falls through to the monster logic
+            // below (chase + melee). NPCs never
+            // chase-attack otherwise.
+            if let Some(npc) = self.npcs.get(id) {
+                use crate::npc::NpcAttitude as NA;
+                match npc.attitude {
+                    NA::Null | NA::Guard => continue,
+                    NA::Follow if dist <= 1 => continue,
+                    NA::Follow => {
+                        let mut best: Option<[i32; 3]> = None;
+                        let mut best_dist = dist;
+                        for (dx, dy) in DIRS {
+                            let dst = [pos[0] + dx, pos[1] + dy, pos[2]];
+                            let d = chebyshev(dst, player_pos);
+                            if d >= best_dist {
+                                continue;
+                            }
+                            if !self.passable(reg, dst) || by_pos.contains_key(&dst) {
+                                continue;
+                            }
+                            best = Some(dst);
+                            best_dist = d;
+                        }
+                        if let Some(dst) = best {
+                            by_pos.remove(&pos);
+                            by_pos.insert(dst, id);
+                            self.set_entity_pos_at(idx, dst);
+                        }
+                        continue;
+                    }
+                    NA::Flee => {
+                        if dist <= 6 {
+                            let mut best: Option<[i32; 3]> = None;
+                            let mut best_dist = dist;
+                            for (dx, dy) in DIRS {
+                                let dst = [pos[0] + dx, pos[1] + dy, pos[2]];
+                                let d = chebyshev(dst, player_pos);
+                                if d <= best_dist {
+                                    continue;
+                                }
+                                if !self.passable(reg, dst)
+                                    || by_pos.contains_key(&dst)
+                                {
+                                    continue;
+                                }
+                                best = Some(dst);
+                                best_dist = d;
+                            }
+                            if let Some(dst) = best {
+                                by_pos.remove(&pos);
+                                by_pos.insert(dst, id);
+                                self.set_entity_pos_at(idx, dst);
+                            }
+                        }
+                        continue;
+                    }
+                    NA::Hostile => {}
+                }
+            }
             if dist <= 1 {
                 // Attack: the def's expected melee damage,
                 // HitFlash at the player + a Sound + the
@@ -8129,12 +9331,18 @@ impl World {
                 // (D1/D6 — the victim IS the player, so the
                 // scratch always emits, even when the attacker
                 // is unseen).
-                let dmg = by_id
-                    .get(&id)
-                    .and_then(|&i| self.entities.get(i))
-                    .filter(|e| e.id == id)
-                    .and_then(|e| reg.def_by_id(Kind::Monster, e.type_def))
-                    .map_or(0, |d| d.melee_expected());
+                let dmg = if self.npcs.is_npc(id) {
+                    // Bounded unarmed NPC melee (declared;
+                    // no weapon model for NPCs).
+                    4
+                } else {
+                    by_id
+                        .get(&id)
+                        .and_then(|&i| self.entities.get(i))
+                        .filter(|e| e.id == id)
+                        .and_then(|e| reg.def_by_id(Kind::Monster, e.type_def))
+                        .map_or(0, |d| d.melee_expected())
+                };
                 self.damage_entity(reg, player_id, dmg);
                 if dmg > 0 {
                     self.log_creature_hit(reg, id, dmg);

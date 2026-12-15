@@ -2179,6 +2179,20 @@ pub enum UiState {
     /// World tab manage-world uilist (slice 10):
     /// main_menu.cpp world_tab entries. Interim.
     WorldManage,
+    /// Slice 11: the `C` chat menu (game::chat uilist,
+    /// "What do you want to do?"). Interim.
+    ChatMenu,
+    /// Slice 11: "Talk to whom?" (creature_select_menu).
+    /// Interim.
+    ChatSelect,
+    /// Slice 11: the dialogue window
+    /// (DIALOGUE_CHOOSE_RESPONSE). Interim.
+    Dialogue,
+    /// Slice 11: the NPC trade selector (trade_ui).
+    /// Interim.
+    Trade,
+    /// Slice 11: examine-NPC menu (npc_menu). Interim.
+    NpcMenu,
 }
 
 /// One contextual-dropdown entry (slice 9): an action valid
@@ -2341,6 +2355,11 @@ impl UiState {
             UiState::CharGen => "chargen",
             UiState::TemplateSelect => "template_select",
             UiState::WorldManage => "world_manage",
+            UiState::ChatMenu => "chat_menu",
+            UiState::ChatSelect => "chat_select",
+            UiState::Dialogue => "dialogue",
+            UiState::Trade => "trade",
+            UiState::NpcMenu => "npc_menu",
         }
     }
 
@@ -2398,6 +2417,11 @@ impl UiState {
                 | UiState::CharGen
                 | UiState::TemplateSelect
                 | UiState::WorldManage
+                | UiState::ChatMenu
+                | UiState::ChatSelect
+                | UiState::Dialogue
+                | UiState::Trade
+                | UiState::NpcMenu
         )
     }
 
@@ -2911,6 +2935,7 @@ pub const PALETTE_ACTIONS: &[(&str, &str, char, &str)] = &[
     ("Control vehicle", "take or release vehicle controls", '^', "drive car"),
     ("Help", "searchable keybinding list", '?', "keybindings keys help"),
     ("List items", "items and monsters around you", 'V', "nearby ground list monsters"),
+    ("Chat", "chat with a nearby NPC", 'C', "talk dialogue npc yell"),
     ("Compare items", "compare two carried items", 'I', "compare side by side stats"),
     ("Overmap", "view the map", 'm', "overmap map notes travel"),
     ("Missions", "view your missions", 'M', "missions quests objectives"),
@@ -2962,7 +2987,12 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("DEFAULTMODE", "\\", "Haul items along the ground", false),
     ("DEFAULTMODE", "O", "Zone activities", false),
     ("DEFAULTMODE", "B", "Butcher", false),
-    ("DEFAULTMODE", "C", "Chat with NPC", false),
+    ("DEFAULTMODE", "C", "Chat with NPC", true),
+    ("DIALOGUE_CHOOSE_RESPONSE", "L", "Look at", true),
+    ("DIALOGUE_CHOOSE_RESPONSE", "S", "Size up stats", true),
+    ("DIALOGUE_CHOOSE_RESPONSE", "A", "Assess personality", true),
+    ("DIALOGUE_CHOOSE_RESPONSE", "Y", "Yell", true),
+    ("DIALOGUE_CHOOSE_RESPONSE", "O", "Check opinion", true),
     // Look / info.
     ("DEFAULTMODE", "; / x", "Look around", true),
     ("DEFAULTMODE", "X", "Peek around corners", false),
@@ -3524,6 +3554,7 @@ pub const ACTION_CATEGORIES: &[(&str, &[(&str, char)])] = &[
             ("Close door", 'c'),
             ("Smash nearby terrain", 's'),
             ("Pick up items from one nearby tile", 'g'),
+            ("Chat with NPC", 'C'),
         ],
     ),
     (
@@ -4195,6 +4226,107 @@ pub struct UiView {
     /// Created world names (slice 10 World tab); empty =
     /// the scene stands in as the one world.
     pub worlds: Vec<String>,
+    /// Slice 11 chat/dialogue data (only built while a
+    /// chat/dialogue/trade/npc-menu state is up).
+    pub chat_entries: Vec<crate::npc::ChatEntry>,
+    /// "Talk to whom?" names, in selection order.
+    pub chat_select: Vec<String>,
+    pub dialogue: Option<DialogueView>,
+    pub trade: Option<TradeView>,
+    pub npc_menu: Option<NpcMenuView>,
+}
+
+/// Slice 11 dialogue window data (dialogue_win.cpp shape):
+/// the NPC, its faction + opinion summary, the current
+/// line (also the last history entry), and the response
+/// texts with their DIALOGUE_CHOOSE_RESPONSE hotkeys.
+#[derive(Debug, Clone, Default)]
+pub struct DialogueView {
+    pub name: String,
+    pub faction_name: String,
+    pub opinion_line: String,
+    pub line: String,
+    pub responses: Vec<String>,
+    pub hotkeys: Vec<char>,
+}
+
+/// One trade-selector row: a stack with its per-unit
+/// adjusted price (npctrade trading_price, cents).
+#[derive(Debug, Clone, Default)]
+pub struct TradeRow {
+    pub name: String,
+    pub count: u16,
+    pub price_cents: i64,
+    /// False when the NPC will never buy it (TRADER_AVOID /
+    /// priceless): the row cannot be marked on the player
+    /// pane (CDDA wants_to_buy).
+    pub sellable: bool,
+}
+
+/// Slice 11 trade data (trade_ui shape): trader pane left,
+/// "You" right, the Credit/Debt/Exchange header, and the
+/// live balance inputs (rules computes prices; the Ui
+/// tracks marks/cursors/focus).
+#[derive(Debug, Clone, Default)]
+pub struct TradeView {
+    pub npc_name: String,
+    pub npc_rows: Vec<TradeRow>,
+    pub player_rows: Vec<TradeRow>,
+    /// Ally free exchange ("Exchange" header).
+    pub exchange: bool,
+    /// Existing opinion.owed, cents.
+    pub owed_cents: i64,
+    pub credit_cents: i64,
+}
+
+/// Slice 11 examine-NPC menu data (npc_menu entries:
+/// hotkey, label, enabled).
+#[derive(Debug, Clone, Default)]
+pub struct NpcMenuView {
+    pub name: String,
+    pub entries: Vec<(char, String, bool)>,
+}
+
+/// What the chat menu asks the world to execute
+/// (rules::execute_chat_action).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatAction {
+    Choose(usize),
+    /// Yell-sentence / emote text entered (string_input).
+    Text(crate::npc::ChatKind, String),
+    Cancel,
+}
+
+/// "Talk to whom?" outcome (rules::execute_chat_action).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatSelectAction {
+    Choose(usize),
+    Cancel,
+}
+
+/// Dialogue outcome (rules::execute_dialogue_action).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DialogueAction {
+    Choose(usize),
+    /// DIALOGUE_CHOOSE_RESPONSE side action L/S/A/Y/O.
+    Side(char),
+    /// QUIT: pick the best quit response, if any.
+    Quit,
+}
+
+/// Trade outcome (rules::execute_trade_action); marks are
+/// read back from the Ui.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TradeAction {
+    Confirm,
+    Cancel,
+}
+
+/// Examine-NPC menu outcome (rules::execute_npc_menu_action).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NpcMenuAction {
+    Choose(usize),
+    Cancel,
 }
 
 /// Slice-8 manager view data: the world-owned states,
@@ -4548,6 +4680,12 @@ pub enum RemainingClick {
     /// Zones: clicking the selected zone opens its edit
     /// menu (Enter shape, slice 7).
     ZoneEdit,
+    /// Slice 11: chat-menu / talk-to-whom / dialogue
+    /// response / npc-menu entry clicks (Enter shape).
+    ChatEntry(usize),
+    ChatSelectEntry(usize),
+    DialogueResponse(usize),
+    NpcMenuEntry(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5317,6 +5455,19 @@ pub struct Ui {
     list_sort: ListSort,
     list_prev: UiState,
     list_detail: bool,
+    /// Slice 11 dialogue history (speaker, text) +
+    /// infobox scroll offset; trade focus/cursors/marks/
+    /// notice/deal-query; npc-menu detail lines; chat
+    /// sentence/emote text entry.
+    dialogue_history: Vec<(String, String)>,
+    dialogue_scroll: usize,
+    trade_focus_npc: bool,
+    trade_cursors: [usize; 2],
+    trade_marks: [Vec<u16>; 2],
+    trade_notice: String,
+    trade_confirm: bool,
+    npc_menu_detail: Vec<String>,
+    chat_text: Option<(crate::npc::ChatKind, String)>,
     /// ActionMenu: the open category (None = top level).
     action_category: Option<usize>,
     /// Options return origin (slice 1).
@@ -5640,6 +5791,15 @@ impl Ui {
             context_anchor: (0, 0),
             context_click: None,
             pending_context_anchor: None,
+            dialogue_history: Vec::new(),
+            dialogue_scroll: 0,
+            trade_focus_npc: true,
+            trade_cursors: [0, 0],
+            trade_marks: [Vec::new(), Vec::new()],
+            trade_notice: String::new(),
+            trade_confirm: false,
+            npc_menu_detail: Vec::new(),
+            chat_text: None,
             help_filter: TextFilter::default(),
             help_prev: UiState::Gameplay,
             list_filter: TextFilter::default(),
@@ -8827,6 +8987,27 @@ impl Ui {
         if state == UiState::Overmap {
             self.overmap_cursor =
                 crate::overmap::omt_of(player_pos.unwrap_or([0, 0, 0]));
+        }
+        // Slice 11: dialogue history starts empty (rules
+        // seeds the greeting line), trade starts focused
+        // on the trader pane with no marks, the npc menu
+        // with no detail, chat with no text entry.
+        if state == UiState::Dialogue {
+            self.dialogue_history.clear();
+            self.dialogue_scroll = 0;
+        }
+        if state == UiState::Trade {
+            self.trade_focus_npc = true;
+            self.trade_cursors = [0, 0];
+            self.trade_marks = [Vec::new(), Vec::new()];
+            self.trade_notice.clear();
+            self.trade_confirm = false;
+        }
+        if state == UiState::NpcMenu {
+            self.npc_menu_detail.clear();
+        }
+        if state == UiState::ChatMenu {
+            self.chat_text = None;
         }
         if state == UiState::LookAround || state == UiState::Targeting {
             self.look_cursor = player_pos.unwrap_or([0, 0, 0]);
@@ -12518,6 +12699,21 @@ impl Ui {
             UiState::WorldManage => 6,
             UiState::CharGen => self.cg_list_len(_view),
             UiState::ContextMenu => self.context_entries.len(),
+            UiState::ChatMenu => _view.chat_entries.len(),
+            UiState::ChatSelect => _view.chat_select.len(),
+            UiState::Dialogue => {
+                _view.dialogue.as_ref().map_or(0, |d| d.responses.len())
+            }
+            UiState::Trade => _view.trade.as_ref().map_or(0, |t| {
+                if self.trade_focus_npc {
+                    t.npc_rows.len()
+                } else {
+                    t.player_rows.len()
+                }
+            }),
+            UiState::NpcMenu => {
+                _view.npc_menu.as_ref().map_or(0, |m| m.entries.len())
+            }
             UiState::MainMenu => MENU_TABS.len(),
             _ => 0,
         }
@@ -14153,6 +14349,11 @@ impl Ui {
             UiState::CharGen => self.render_chargen(view, &layout),
             UiState::TemplateSelect => self.render_templates(view, &layout),
             UiState::WorldManage => self.render_world_manage(view, &layout),
+            UiState::ChatMenu => self.render_chat_menu(view, &layout),
+            UiState::ChatSelect => self.render_chat_select(view, &layout),
+            UiState::Dialogue => self.render_dialogue(view, &layout),
+            UiState::Trade => self.render_trade(view, &layout),
+            UiState::NpcMenu => self.render_npc_menu(view, &layout),
         }
         // Slice 3 examine-contents overlay sits over
         // Inventory / AdvancedInventory.
@@ -19357,6 +19558,418 @@ impl Ui {
     /// Factions keys (pure view state: CONFIRM talks to a
     /// follower / renames a camp in CDDA — the sim has
     /// neither, so CONFIRM is an honest no-op, declared).
+
+    // ---- Slice 11: chat / dialogue / trade / npc menu ----
+
+    /// True while the chat sentence/emote text entry is up
+    /// (rules routes Text input here).
+    pub fn chat_capturing(&self) -> bool {
+        self.state == UiState::ChatMenu && self.chat_text.is_some()
+    }
+
+    pub fn dialogue_push_history(&mut self, speaker: &str, text: &str) {
+        self.dialogue_history
+            .push((speaker.to_string(), text.to_string()));
+        self.dialogue_scroll = 0;
+        self.cursor = 0;
+    }
+
+    pub fn set_npc_menu_detail(&mut self, lines: Vec<String>) {
+        self.npc_menu_detail = lines;
+    }
+
+    pub fn trade_marks(&self) -> [Vec<u16>; 2] {
+        self.trade_marks.clone()
+    }
+
+    pub fn set_trade_notice(&mut self, notice: String) {
+        self.trade_notice = notice;
+        self.trade_confirm = false;
+    }
+
+    pub fn trade_confirming(&self) -> bool {
+        self.trade_confirm
+    }
+
+    pub fn set_trade_confirm(&mut self, confirm: bool) {
+        self.trade_confirm = confirm;
+        if confirm {
+            self.trade_notice.clear();
+        }
+    }
+
+    fn trade_ensure_marks(&mut self, view: &UiView) {
+        if let Some(t) = &view.trade {
+            for (pane, rows) in [&t.npc_rows, &t.player_rows].into_iter().enumerate() {
+                if self.trade_marks[pane].len() != rows.len() {
+                    self.trade_marks[pane].resize(rows.len(), 0);
+                }
+            }
+        }
+    }
+
+    /// trade_ui `_balance`: owed + value you give - value
+    /// you take (cents). Positive = NPC owes you.
+    pub fn trade_balance(&self, view: &UiView) -> i64 {
+        let Some(t) = &view.trade else { return 0 };
+        let mut balance = t.owed_cents;
+        for (i, row) in t.player_rows.iter().enumerate() {
+            balance += row.price_cents * self.trade_marks[1].get(i).copied().unwrap_or(0) as i64;
+        }
+        for (i, row) in t.npc_rows.iter().enumerate() {
+            balance -= row.price_cents * self.trade_marks[0].get(i).copied().unwrap_or(0) as i64;
+        }
+        balance
+    }
+
+    /// Chat menu keys (game::chat uilist): entry hotkeys,
+    /// j/k + arrows + Enter, QUIT cancels (no turn). The
+    /// sentence/emote entries open the string_input text
+    /// entry (Enter commits, Esc cancels it).
+    pub fn apply_chat_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<ChatAction>) {
+        if let Some((kind, buf)) = &mut self.chat_text {
+            let kind = *kind;
+            match key_code {
+                k if k == KEY_ESCAPE => {
+                    self.chat_text = None;
+                    return (true, None);
+                }
+                k if k == KEY_ENTER => {
+                    let text = buf.trim().to_string();
+                    self.chat_text = None;
+                    return (true, Some(ChatAction::Text(kind, text)));
+                }
+                k if k == KEY_BACKSPACE => {
+                    buf.pop();
+                    return (true, None);
+                }
+                _ => {
+                    if let Some(c) = char::from_u32(key_code as u32) {
+                        if !c.is_control() && buf.chars().count() < 120 {
+                            buf.push(c);
+                            return (true, None);
+                        }
+                    }
+                    return (false, None);
+                }
+            }
+        }
+        let len = view.chat_entries.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return (changed, None);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => return (true, Some(ChatAction::Cancel)),
+            k if k == KEY_ENTER => {
+                if self.cursor < len {
+                    return (true, Some(ChatAction::Choose(self.cursor)));
+                }
+                return (false, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => (true, Some(ChatAction::Cancel)),
+            Some(c) => match view.chat_entries.iter().position(|e| e.key == c) {
+                Some(i) => {
+                    self.cursor = i;
+                    (true, Some(ChatAction::Choose(i)))
+                }
+                None => (false, None),
+            },
+            None => (false, None),
+        }
+    }
+
+    /// Start the sentence/emote text entry (rules calls
+    /// this when the entry is chosen; the entry itself is
+    /// not executed until text commits).
+    pub fn chat_begin_text(&mut self, kind: crate::npc::ChatKind) {
+        self.chat_text = Some((kind, String::new()));
+    }
+
+    /// "Talk to whom?" keys (creature_select_menu uilist
+    /// MENU_AUTOASSIGN): a/b/c… hotkeys, nav, Enter, QUIT.
+    pub fn apply_chat_select_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<ChatSelectAction>) {
+        let len = view.chat_select.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return (changed, None);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => return (true, Some(ChatSelectAction::Cancel)),
+            k if k == KEY_ENTER => {
+                if self.cursor < len {
+                    return (true, Some(ChatSelectAction::Choose(self.cursor)));
+                }
+                return (false, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => (true, Some(ChatSelectAction::Cancel)),
+            Some(c) if c.is_ascii_lowercase() => {
+                let i = (c as usize) - ('a' as usize);
+                if i < len {
+                    self.cursor = i;
+                    (true, Some(ChatSelectAction::Choose(i)))
+                } else {
+                    (false, None)
+                }
+            }
+            _ => (false, None),
+        }
+    }
+
+    /// Dialogue keys (DIALOGUE_CHOOSE_RESPONSE +
+    /// dialogue::opt): response hotkeys (alphabets skipping
+    /// j/k/q and the side actions), j/k/arrows/Home/End/
+    /// PgUp/PgDn move, Enter CONFIRM, Esc/q/Q/space QUIT,
+    /// L/S/A/Y/O side actions, </, and >/.. scroll the
+    /// history infobox.
+    pub fn apply_dialogue_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<DialogueAction>) {
+        let Some(d) = &view.dialogue else {
+            return (false, None);
+        };
+        let len = d.responses.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return (changed, None);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => return (true, Some(DialogueAction::Quit)),
+            k if k == KEY_ENTER => {
+                if self.cursor < len {
+                    return (true, Some(DialogueAction::Choose(self.cursor)));
+                }
+                return (false, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => (true, Some(DialogueAction::Quit)),
+            Some(c @ ('L' | 'S' | 'A' | 'Y' | 'O')) => {
+                (true, Some(DialogueAction::Side(c)))
+            }
+            Some('<' | ',') => {
+                self.dialogue_scroll = self.dialogue_scroll.saturating_add(1);
+                (true, None)
+            }
+            Some('>' | '.') => {
+                self.dialogue_scroll = self.dialogue_scroll.saturating_sub(1);
+                (true, None)
+            }
+            Some(c) => match d.hotkeys.iter().position(|&h| h == c) {
+                Some(i) => {
+                    self.cursor = i;
+                    (true, Some(DialogueAction::Choose(i)))
+                }
+                None => (false, None),
+            },
+            None => (false, None),
+        }
+    }
+
+    /// Trade keys (INVENTORY context + trade_selector):
+    /// Tab SWITCH_LISTS, l/Right/6 TOGGLE_ENTRY, =/+ and -
+    /// count, j/k/arrows nav, F1 AUTO_BALANCE, F2
+    /// BANK_BALANCE, Enter CONFIRM (deal query / refusal
+    /// via rules), Esc/q/Q QUIT. Space is QUIT in this
+    /// context too (generic QUIT binding) — marking is
+    /// TOGGLE_ENTRY, never Space.
+    pub fn apply_trade_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<TradeAction>) {
+        self.trade_ensure_marks(view);
+        if self.trade_confirm {
+            return match char::from_u32(key_code as u32) {
+                Some('y' | 'Y') => {
+                    // Flag stays set: rules reads it to
+                    // distinguish the deal-query acceptance
+                    // from the first CONFIRM, then clears it.
+                    (true, Some(TradeAction::Confirm))
+                }
+                Some('n' | 'N') => {
+                    self.trade_confirm = false;
+                    (true, None)
+                }
+                _ if key_code == KEY_ESCAPE => {
+                    self.trade_confirm = false;
+                    (true, None)
+                }
+                _ => (false, None),
+            };
+        }
+        let Some(t) = &view.trade else {
+            return (false, None);
+        };
+        let pane = if self.trade_focus_npc { 0 } else { 1 };
+        let rows = if pane == 0 { &t.npc_rows } else { &t.player_rows };
+        let len = rows.len();
+        if self.trade_cursors[pane] >= len {
+            self.trade_cursors[pane] = len.saturating_sub(1);
+        }
+        self.cursor = self.trade_cursors[pane];
+        match key_code {
+            k if k == KEY_ESCAPE => return (true, Some(TradeAction::Cancel)),
+            k if k == KEY_TAB => {
+                self.trade_focus_npc = !self.trade_focus_npc;
+                self.cursor = self.trade_cursors[if self.trade_focus_npc { 0 } else { 1 }];
+                return (true, None);
+            }
+            k if k == KEY_ENTER => return (true, Some(TradeAction::Confirm)),
+            k if k == KEY_F1 => {
+                // autobalance (trade_ui.cpp): mark more of
+                // the highlighted row to close the balance.
+                let balance = self.trade_balance(view);
+                let sign: i64 = if pane == 1 { -1 } else { 1 };
+                if (sign < 0 && balance < 0) || (sign > 0 && balance > 0) {
+                    if let Some(row) = rows.get(self.trade_cursors[pane]) {
+                        let price = row.price_cents * sign;
+                        if price != 0 {
+                            let num = balance as f64 / price as f64;
+                            let extra = if sign < 0 { num.ceil() } else { num.floor() };
+                            let cur = self.trade_marks[pane][self.trade_cursors[pane]];
+                            let avail = row.count.saturating_sub(cur);
+                            let add = (extra.max(0.0) as u16).min(avail);
+                            if add > 0 && (pane == 0 || row.sellable) {
+                                self.trade_marks[pane][self.trade_cursors[pane]] =
+                                    cur + add;
+                                return (true, None);
+                            }
+                        }
+                    }
+                }
+                return (false, None);
+            }
+            k if k == KEY_F1 + 1 => {
+                // CAPITALISM option off (CDDA default): the
+                // popup line, as a notice.
+                self.trade_notice =
+                    "Your promises of digital payment mean nothing here.".to_string();
+                return (true, None);
+            }
+            k if k == KEY_RIGHT => return (self.trade_toggle(view, pane), None),
+            k if k == KEY_UP || k == KEY_DOWN || k == KEY_PAGE_UP || k == KEY_PAGE_DOWN
+                || k == KEY_HOME || k == KEY_END =>
+            {
+                let changed = self.classic_list_nav(key_code, len).unwrap_or(false);
+                self.trade_cursors[pane] = self.cursor;
+                return (changed, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => (true, Some(TradeAction::Cancel)),
+            Some('j' | 'k') => {
+                let changed = self.classic_list_nav(key_code, len).unwrap_or(false);
+                self.trade_cursors[pane] = self.cursor;
+                (changed, None)
+            }
+            Some('l' | '6') => (self.trade_toggle(view, pane), None),
+            Some('=' | '+') => (self.trade_adjust(view, pane, 1), None),
+            Some('-') => (self.trade_adjust(view, pane, -1), None),
+            _ => (false, None),
+        }
+    }
+
+    fn trade_toggle(&mut self, view: &UiView, pane: usize) -> bool {
+        let Some(t) = &view.trade else { return false };
+        let rows = if pane == 0 { &t.npc_rows } else { &t.player_rows };
+        let Some(row) = rows.get(self.trade_cursors[pane]) else {
+            return false;
+        };
+        if pane == 1 && !row.sellable {
+            self.trade_notice = format!("{} will never buy this.", t.npc_name);
+            return true;
+        }
+        let mark = &mut self.trade_marks[pane][self.trade_cursors[pane]];
+        *mark = if *mark == 0 { 1 } else { 0 };
+        self.trade_notice.clear();
+        true
+    }
+
+    fn trade_adjust(&mut self, view: &UiView, pane: usize, delta: i32) -> bool {
+        let Some(t) = &view.trade else { return false };
+        let rows = if pane == 0 { &t.npc_rows } else { &t.player_rows };
+        let Some(row) = rows.get(self.trade_cursors[pane]) else {
+            return false;
+        };
+        if pane == 1 && !row.sellable && delta > 0 {
+            self.trade_notice = format!("{} will never buy this.", t.npc_name);
+            return true;
+        }
+        let mark = &mut self.trade_marks[pane][self.trade_cursors[pane]];
+        let next = (*mark as i32 + delta).clamp(0, row.count as i32) as u16;
+        if next == *mark {
+            return false;
+        }
+        *mark = next;
+        self.trade_notice.clear();
+        true
+    }
+
+    /// Examine-NPC menu keys (npc_menu uilist): entry
+    /// hotkeys, nav, Enter, QUIT.
+    pub fn apply_npc_menu_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<NpcMenuAction>) {
+        let Some(m) = &view.npc_menu else {
+            return (false, None);
+        };
+        let len = m.entries.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return (changed, None);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => return (true, Some(NpcMenuAction::Cancel)),
+            k if k == KEY_ENTER => {
+                if self.cursor < len {
+                    return (true, Some(NpcMenuAction::Choose(self.cursor)));
+                }
+                return (false, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => (true, Some(NpcMenuAction::Cancel)),
+            Some(c) => match m.entries.iter().position(|(k, _, _)| *k == c) {
+                Some(i) => {
+                    self.cursor = i;
+                    (true, Some(NpcMenuAction::Choose(i)))
+                }
+                None => (false, None),
+            },
+            None => (false, None),
+        }
+    }
+
     pub fn apply_factions_key(&mut self, key_code: i32, view: &UiView) -> bool {
         let len = if self.faction_tab == 2 {
             view.factions.len()
@@ -23000,6 +23613,383 @@ impl Ui {
     }
 
 
+
+    fn money(cents: i64) -> String {
+        let sign = if cents < 0 { "-" } else { "" };
+        let a = cents.abs();
+        format!("{sign}${}.{:02}", a / 100, a % 100)
+    }
+
+    /// Chat menu (game::chat uilist "What do you want to
+    /// do?"): hotkey entries; the sentence/emote text
+    /// entry prompts below.
+    fn render_chat_menu(&mut self, view: &UiView, layout: &Layout) {
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "What do you want to do?", COL_ACCENT, COL_BG);
+        for (i, e) in view.chat_entries.iter().enumerate() {
+            let y = 3 + i;
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            let selected = i == self.cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, COL_HILITE_BG);
+            }
+            g.text(
+                2,
+                y,
+                &format!("{}) {}", e.key, e.label),
+                if selected { COL_ACCENT } else { COL_FG },
+                bg,
+            );
+        }
+        if let Some((kind, buf)) = &self.chat_text {
+            let prompt = match kind {
+                crate::npc::ChatKind::Emote => "Emote:",
+                _ => "Yell:",
+            };
+            let y = 4 + view.chat_entries.len();
+            if y < layout.rows.saturating_sub(1) {
+                g.text(2, y, &format!("{prompt} {buf}_"), COL_YELLOW, COL_BG);
+            }
+        }
+        g.text(
+            2,
+            layout.rows.saturating_sub(1),
+            "j/k move  Enter choose  Esc cancel",
+            COL_DIM,
+            COL_BG,
+        );
+    }
+
+    fn render_chat_select(&mut self, view: &UiView, layout: &Layout) {
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Talk to whom?", COL_ACCENT, COL_BG);
+        for (i, name) in view.chat_select.iter().enumerate() {
+            let y = 3 + i;
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            let selected = i == self.cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, COL_HILITE_BG);
+            }
+            let key = char::from_u32('a' as u32 + i as u32).unwrap_or('?');
+            g.text(
+                2,
+                y,
+                &format!("{key}) {name}"),
+                if selected { COL_ACCENT } else { COL_FG },
+                bg,
+            );
+        }
+        g.text(
+            2,
+            layout.rows.saturating_sub(1),
+            "j/k move  Enter choose  Esc cancel",
+            COL_DIM,
+            COL_BG,
+        );
+    }
+
+    /// First grid row of the dialogue responses (shared by
+    /// render + click).
+    fn dialogue_response_top(layout: &Layout, count: usize) -> usize {
+        layout.rows.saturating_sub(3 + count)
+    }
+
+    /// Dialogue window (dialogue_win.cpp): header
+    /// "Dialogue: <name>", faction + opinion summary,
+    /// history infobox, side actions right (L/S/A/Y/O),
+    /// "Your response:" + hotkeyed responses.
+    fn render_dialogue(&mut self, view: &UiView, layout: &Layout) {
+        let Some(d) = &view.dialogue else {
+            self.grid.clear(COL_BG);
+            return;
+        };
+        let (name, faction, opinion, responses, hotkeys) = (
+            d.name.clone(),
+            d.faction_name.clone(),
+            d.opinion_line.clone(),
+            d.responses.clone(),
+            d.hotkeys.clone(),
+        );
+        let history = self.dialogue_history.clone();
+        let scroll = self.dialogue_scroll;
+        let cursor = self.cursor;
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.border(0, 0, layout.cols, layout.rows, COL_DIM, COL_BG);
+        g.text_bold(2, 1, &format!("Dialogue: {name}"), COL_ACCENT, COL_BG);
+        g.text(
+            2,
+            2,
+            &format!("{faction} — {opinion}"),
+            COL_DIM,
+            COL_BG,
+        );
+        // Side actions (DIALOGUE_CHOOSE_RESPONSE).
+        let side_x = layout.cols.saturating_sub(20);
+        for (i, label) in [
+            "[L] Look at",
+            "[S] Size up stats",
+            "[A] Assess personality",
+            "[Y] Yell",
+            "[O] Check opinion",
+        ]
+        .iter()
+        .enumerate()
+        {
+            g.text(side_x, 4 + i, label, COL_LIGHT_BLUE, COL_BG);
+        }
+        // History infobox.
+        let resp_top = Self::dialogue_response_top(layout, responses.len());
+        let hist_top = 4usize;
+        let hist_bottom = resp_top.saturating_sub(2);
+        let width = side_x.saturating_sub(4).max(20);
+        let mut lines: Vec<String> = Vec::new();
+        for (speaker, text) in &history {
+            for (i, part) in Self::wrap_plain(text, width.saturating_sub(2)).into_iter().enumerate() {
+                if i == 0 {
+                    lines.push(format!("{speaker}: {part}"));
+                } else {
+                    lines.push(format!("  {part}"));
+                }
+            }
+            lines.push(String::new());
+        }
+        let page = hist_bottom.saturating_sub(hist_top);
+        let end = lines.len().saturating_sub(scroll.min(lines.len()));
+        let start = end.saturating_sub(page);
+        for (i, line) in lines[start..end].iter().enumerate() {
+            g.text(2, hist_top + i, line, COL_FG, COL_BG);
+        }
+        g.text(2, resp_top.saturating_sub(1), "Your response:", COL_ACCENT, COL_BG);
+        for (i, resp) in responses.iter().enumerate() {
+            let y = resp_top + i;
+            let selected = i == cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, COL_HILITE_BG);
+            }
+            let key = hotkeys.get(i).copied().unwrap_or('?');
+            g.text(
+                2,
+                y,
+                &format!("{key}) {resp}"),
+                if selected { COL_ACCENT } else { COL_FG },
+                bg,
+            );
+        }
+        g.text(
+            2,
+            layout.rows.saturating_sub(1),
+            "j/k move  Enter choose  L/S/A/Y/O side actions  Esc end conversation",
+            COL_DIM,
+            COL_BG,
+        );
+    }
+
+    /// Trade selector (trade_ui.cpp): trader pane left,
+    /// "You" right, Credit/Debt/Exchange header, balance +
+    /// notice/deal query at the foot.
+    fn render_trade(&mut self, view: &UiView, layout: &Layout) {
+        self.trade_ensure_marks(view);
+        let Some(t) = &view.trade else {
+            self.grid.clear(COL_BG);
+            return;
+        };
+        let balance = self.trade_balance(view);
+        let marks = self.trade_marks.clone();
+        let cursors = self.trade_cursors;
+        let focus_npc = self.trade_focus_npc;
+        let notice = self.trade_notice.clone();
+        let confirm = self.trade_confirm;
+        let (npc_name, npc_rows, player_rows, exchange, credit) = (
+            t.npc_name.clone(),
+            t.npc_rows.clone(),
+            t.player_rows.clone(),
+            t.exchange,
+            t.credit_cents,
+        );
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, &format!("Trade with {npc_name}"), COL_ACCENT, COL_BG);
+        let header = if exchange {
+            "Exchange".to_string()
+        } else if balance > 0 {
+            format!("Credit {}", Self::money(balance))
+        } else if balance < 0 {
+            format!("Debt {}", Self::money(-balance))
+        } else {
+            "Even".to_string()
+        };
+        g.text(2, 2, &header, COL_YELLOW, COL_BG);
+        if !exchange {
+            g.text(
+                30,
+                2,
+                &format!("Credit extended: {}", Self::money(credit)),
+                COL_DIM,
+                COL_BG,
+            );
+        }
+        let pane_w = (layout.cols / 2).saturating_sub(3).max(20);
+        for (pane, (title, rows)) in [(&npc_name, &npc_rows), (&"You".to_string(), &player_rows)]
+            .into_iter()
+            .enumerate()
+        {
+            let x = if pane == 0 { 2 } else { pane_w + 5 };
+            let focused = (pane == 0) == focus_npc;
+            g.text_bold(
+                x,
+                3,
+                &format!("{}{}", if focused { "> " } else { "  " }, title),
+                if focused { COL_ACCENT } else { COL_DIM },
+                COL_BG,
+            );
+            for (i, row) in rows.iter().enumerate() {
+                let y = 4 + i;
+                if y >= layout.rows.saturating_sub(4) {
+                    break;
+                }
+                let selected = focused && i == cursors[pane];
+                let bg = if selected { COL_HILITE_BG } else { COL_BG };
+                if selected {
+                    g.fill_bg(x - 1, y, pane_w, 1, COL_HILITE_BG);
+                }
+                let mark = marks[pane].get(i).copied().unwrap_or(0);
+                let mark_s = if mark > 0 {
+                    format!("[{mark}] ")
+                } else {
+                    "    ".to_string()
+                };
+                let unsellable = pane == 1 && !row.sellable;
+                let label = format!(
+                    "{mark_s}{} x{} {}",
+                    row.name,
+                    row.count,
+                    if unsellable {
+                        "will never buy".to_string()
+                    } else {
+                        Self::money(row.price_cents)
+                    }
+                );
+                let label: String = label.chars().take(pane_w).collect();
+                g.text(
+                    x,
+                    y,
+                    &label,
+                    if unsellable {
+                        COL_DIM
+                    } else if selected {
+                        COL_ACCENT
+                    } else {
+                        COL_FG
+                    },
+                    bg,
+                );
+            }
+        }
+        let foot = layout.rows.saturating_sub(3);
+        g.text(
+            2,
+            foot,
+            &format!("Balance: {}", Self::money(balance)),
+            COL_FG,
+            COL_BG,
+        );
+        if confirm {
+            g.text(
+                2,
+                foot + 1,
+                "Looks like a deal! Accept this trade? (y/n)",
+                COL_YELLOW,
+                COL_BG,
+            );
+        } else if !notice.is_empty() {
+            g.text(2, foot + 1, &notice, COL_RED, COL_BG);
+        }
+        g.text(
+            2,
+            layout.rows.saturating_sub(1),
+            "Tab switch panes  l mark  +/- count  F1 auto-balance  Enter confirm  Esc cancel",
+            COL_DIM,
+            COL_BG,
+        );
+    }
+
+    /// Examine-NPC menu (npc_menu uilist) + detail pane
+    /// (examine status / wounds).
+    fn render_npc_menu(&mut self, view: &UiView, layout: &Layout) {
+        let Some(m) = &view.npc_menu else {
+            self.grid.clear(COL_BG);
+            return;
+        };
+        let (name, entries) = (m.name.clone(), m.entries.clone());
+        let detail = self.npc_menu_detail.clone();
+        let cursor = self.cursor;
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(
+            2,
+            1,
+            &format!("What to do with {name}?"),
+            COL_ACCENT,
+            COL_BG,
+        );
+        for (i, (key, label, enabled)) in entries.iter().enumerate() {
+            let y = 3 + i;
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            let selected = i == cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, COL_HILITE_BG);
+            }
+            g.text(
+                2,
+                y,
+                &format!("{key}) {label}"),
+                if !enabled {
+                    COL_DIM
+                } else if selected {
+                    COL_ACCENT
+                } else {
+                    COL_FG
+                },
+                bg,
+            );
+        }
+        let detail_x = (layout.cols / 2).max(30);
+        for (i, line) in detail.iter().enumerate() {
+            let y = 3 + i;
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            for (j, part) in Self::wrap_plain(line, layout.cols.saturating_sub(detail_x + 2))
+                .into_iter()
+                .enumerate()
+            {
+                if y + j < layout.rows.saturating_sub(1) {
+                    g.text(detail_x, y + j, &part, COL_FG, COL_BG);
+                }
+            }
+        }
+        g.text(
+            2,
+            layout.rows.saturating_sub(1),
+            "j/k move  Enter choose  Esc cancel",
+            COL_DIM,
+            COL_BG,
+        );
+    }
+
     fn render_missions(&mut self, view: &UiView, layout: &Layout) {
         let rows = self.mission_rows(view);
         let cursor = self.cursor.min(rows.len().saturating_sub(1));
@@ -23770,6 +24760,61 @@ impl Ui {
         // Slice 8 manager click (mouse only).
         if self.state.is_manager() {
             return self.apply_manager_click(col, row, view);
+        }
+        // Slice 11 click (mouse only): chat/select/npc-menu
+        // rows from row 3; dialogue responses at the foot;
+        // trade pane rows focus/select, selected toggles.
+        if matches!(
+            self.state,
+            UiState::ChatMenu | UiState::ChatSelect | UiState::NpcMenu
+        ) {
+            if self.chat_capturing() || row < 3 {
+                return false;
+            }
+            let idx = row - 3;
+            if idx >= self.list_len(view) {
+                return false;
+            }
+            self.cursor = idx;
+            self.remaining_click = Some(match self.state {
+                UiState::ChatMenu => RemainingClick::ChatEntry(idx),
+                UiState::ChatSelect => RemainingClick::ChatSelectEntry(idx),
+                _ => RemainingClick::NpcMenuEntry(idx),
+            });
+            return true;
+        }
+        if self.state == UiState::Dialogue {
+            let count = view.dialogue.as_ref().map_or(0, |d| d.responses.len());
+            let top = Self::dialogue_response_top(&layout, count);
+            if row < top || row >= top + count {
+                return false;
+            }
+            let idx = row - top;
+            self.cursor = idx;
+            self.remaining_click = Some(RemainingClick::DialogueResponse(idx));
+            return true;
+        }
+        if self.state == UiState::Trade {
+            if self.trade_confirm || row < 4 {
+                return false;
+            }
+            self.trade_ensure_marks(view);
+            let Some(t) = &view.trade else { return false };
+            let pane_w = (layout.cols / 2).saturating_sub(3).max(20);
+            let pane = if col < pane_w + 3 { 0 } else { 1 };
+            let rows = if pane == 0 { t.npc_rows.len() } else { t.player_rows.len() };
+            let idx = row - 4;
+            if idx >= rows {
+                return false;
+            }
+            let was_focused = (pane == 0) == self.trade_focus_npc;
+            self.trade_focus_npc = pane == 0;
+            if was_focused && idx == self.trade_cursors[pane] {
+                return self.trade_toggle(view, pane);
+            }
+            self.trade_cursors[pane] = idx;
+            self.cursor = idx;
+            return true;
         }
         // Slice 4 overmap click (CDDA SELECT): move the
         // cursor to the clicked cell. Mouse only; no

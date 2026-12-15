@@ -763,6 +763,23 @@ pub struct World {
     /// (CDDA's zmgr-temp save): answering "no" to
     /// "Save changes?" reverts to it.
     pub zones_snapshot: Option<crate::zones::ZoneState>,
+    /// NPCs (Classic-menus slice 11, npc.rs): bounded NPC
+    /// records keyed by entity id. Empty by default; scene
+    /// `[[npc]]` seeds.
+    pub npcs: crate::npc::NpcState,
+    /// Live dialogue session (slice 11), while Dialogue /
+    /// Trade is up.
+    pub dialogue: Option<crate::npc::DialogueSession>,
+    /// Whether ending the dialogue/trade session costs the
+    /// chat turn (game::chat's mod_moves; examine-initiated
+    /// talk does not).
+    pub dialogue_chat_turn: bool,
+    /// "Talk to whom?" candidate entity ids, in order.
+    pub chat_select: Vec<u64>,
+    /// Examine-NPC menu target entity id.
+    pub npc_menu_target: Option<u64>,
+    /// Trade partner entity id, while Trade is up.
+    pub trade_npc: Option<u64>,
 }
 
 /// The avatar's max HP (S5 sim constant). CDDA tracks HP per
@@ -1489,6 +1506,80 @@ impl World {
             entity_hp.insert(e.id, (max_hp * s.hp_frac as i32 + 127) / 255);
             entities.push(e);
         }
+        // NPCs (slice 11): entities after the spawns, in
+        // file order — type_def 0 with a character sprite
+        // (the billboard/glyph path every creature uses);
+        // the bounded record lives in NpcState.
+        let mut npc_state = crate::npc::NpcState::default();
+        {
+            let factions = crate::factions::FactionState::seeded();
+            for spec in &scene.npcs {
+                if factions.get(&spec.faction).is_none() {
+                    return Err(format!(
+                        "scene '{}': npc '{}' faction '{}' is not a seeded faction",
+                        scene.name, spec.name, spec.faction
+                    ));
+                }
+                let mut items: Vec<(u32, u16)> = Vec::new();
+                for item in &spec.items {
+                    let id = reg.id_of(Kind::Item, item);
+                    if id == 0 {
+                        return Err(format!(
+                            "scene '{}': npc '{}' item '{item}' is not an Item def",
+                            scene.name, spec.name
+                        ));
+                    }
+                    if let Some(stack) = items.iter_mut().find(|(i, _)| *i == id) {
+                        stack.1 += 1;
+                    } else {
+                        items.push((id, 1));
+                    }
+                }
+                if let Some(offer) = &spec.mission {
+                    for item in [&offer.item, &offer.reward_item] {
+                        if !item.is_empty() && reg.id_of(Kind::Item, item) == 0 {
+                            return Err(format!(
+                                "scene '{}': npc '{}' mission item '{item}' is not an Item def",
+                                scene.name, spec.name
+                            ));
+                        }
+                    }
+                }
+                let id = entities.len() as u64 + 1;
+                let mut e = EntityT::default();
+                e.id = id;
+                e.type_def = 0;
+                e.sprite_id = Some(
+                    spec.sprite
+                        .clone()
+                        .unwrap_or_else(|| "player_male".to_string()),
+                );
+                e.pos = Some(v3(spec.pos[0], spec.pos[1], spec.pos[2]));
+                e.facing = Facing::NONE;
+                e.hp_frac = 255;
+                entity_hp.insert(id, PLAYER_MAX_HP);
+                entities.push(e);
+                npc_state.npcs.push(crate::npc::Npc {
+                    entity_id: id,
+                    name: spec.name.clone(),
+                    faction: spec.faction.clone(),
+                    original_faction: spec.faction.clone(),
+                    opinion: spec.opinion,
+                    bravery: spec.bravery,
+                    altruism: spec.altruism,
+                    aggression: spec.aggression,
+                    intelligence: spec.intelligence,
+                    perception: spec.perception,
+                    speech: spec.speech,
+                    attitude: spec.attitude,
+                    items,
+                    mission_offer: spec.mission.clone(),
+                    assigned_mission: None,
+                    asked_to_follow_until: 0,
+                    home_pos: spec.pos,
+                });
+            }
+        }
         let next_entity_id = entities.len() as u64 + 1;
 
         // Vehicles as store entries (S6). The origin comes
@@ -1772,6 +1863,12 @@ impl World {
             diary_export_dir: None,
             zones: crate::zones::ZoneState::default(),
             zones_snapshot: None,
+            npcs: npc_state,
+            dialogue: None,
+            dialogue_chat_turn: false,
+            chat_select: Vec::new(),
+            npc_menu_target: None,
+            trade_npc: None,
         };
         world.recompute_visibility(reg);
         // Publish the initial UI frame into the store (the
@@ -2921,12 +3018,26 @@ impl World {
     /// Display name of a creature entity (its monster
     /// def's name), for combat log lines.
     pub fn entity_display_name(&self, reg: &DefRegistry, id: u64) -> String {
+        // Slice 11: an NPC reads by its own name everywhere
+        // a creature name is shown.
+        if let Some(npc) = self.npcs.get(id) {
+            return npc.name.clone();
+        }
         self.entities
             .iter()
             .find(|e| e.id == id)
             .and_then(|e| reg.def_by_id(Kind::Monster, e.type_def))
             .map(|d| def_display_name(Some(d), d.id))
             .unwrap_or_else(|| "creature".to_string())
+    }
+
+    /// Faction display name by id (factions.rs seed);
+    /// unknown ids read as themselves.
+    pub fn faction_display_name(&self, id: &str) -> String {
+        self.factions
+            .get(id)
+            .map(|f| f.name.clone())
+            .unwrap_or_else(|| id.to_string())
     }
 
     /// Combat log: the player dealt `damage` to a
@@ -3082,6 +3193,20 @@ impl World {
                 continue;
             }
             let def = reg.def_by_id(Kind::Monster, e.type_def);
+            // Slice 11: NPCs list in the creatures tab with
+            // faction + opinion as the description (CDDA's
+            // list shows NPCs among the monsters).
+            let description = if let Some(npc) = self.npcs.get(e.id) {
+                format!(
+                    "{} — {}. {}",
+                    self.faction_display_name(&npc.faction),
+                    npc.attitude.label(),
+                    npc.opinion.opinion_text().replace('\n', " ")
+                )
+            } else {
+                def.and_then(|d| d.description.clone())
+                    .unwrap_or_default()
+            };
             monsters.push(crate::ui::UiListEntry {
                 name: self.entity_display_name(reg, e.id),
                 count: 1,
@@ -3089,9 +3214,7 @@ impl World {
                 direction: direction(pos),
                 pos,
                 category: String::new(),
-                description: def
-                    .and_then(|d| d.description.clone())
-                    .unwrap_or_default(),
+                description,
             });
         }
         (items, monsters)
@@ -3933,6 +4056,34 @@ impl World {
                 .as_ref()
                 .map(|w| vec![w.name.clone()])
                 .unwrap_or_default(),
+            chat_entries: if self.ui.state() == crate::ui::UiState::ChatMenu {
+                self.chat_entries()
+            } else {
+                Vec::new()
+            },
+            chat_select: if self.ui.state() == crate::ui::UiState::ChatSelect {
+                self.chat_select
+                    .iter()
+                    .filter_map(|id| self.npcs.get(*id).map(|n| n.name.clone()))
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            dialogue: if self.ui.state() == crate::ui::UiState::Dialogue {
+                self.dialogue_view()
+            } else {
+                None
+            },
+            trade: if self.ui.state() == crate::ui::UiState::Trade {
+                self.trade_view(reg)
+            } else {
+                None
+            },
+            npc_menu: if self.ui.state() == crate::ui::UiState::NpcMenu {
+                self.npc_menu_view()
+            } else {
+                None
+            },
         }
     }
 
@@ -4844,11 +4995,27 @@ impl World {
                     format!(
                         "{} {}",
                         hp_bar_5(e.hp_frac as i32, 255, true),
-                        monster_name(reg, e)
+                        self.entity_display_name(reg, cid)
                     ),
                     K::Body,
                 ));
-                lines.push(line("Hostile!".to_string(), K::Body));
+                // Slice 11: an NPC's faction + attitude +
+                // opinion, never a blanket "Hostile!".
+                if let Some(npc) = self.npcs.get(cid) {
+                    lines.push(line(
+                        format!(
+                            "{} — {}",
+                            self.faction_display_name(&npc.faction),
+                            npc.attitude.label()
+                        ),
+                        K::Body,
+                    ));
+                    for part in npc.opinion.opinion_text().lines() {
+                        lines.push(line(part.to_string(), K::Body));
+                    }
+                } else {
+                    lines.push(line("Hostile!".to_string(), K::Body));
+                }
                 if let Some(desc) = reg
                     .def_by_id(Kind::Monster, e.type_def)
                     .and_then(|d| d.description.clone())
@@ -4968,6 +5135,28 @@ impl World {
             tabs.creature = v;
         } else if let Some(cid) = self.creature_id_at(pos) {
             if let Some(e) = self.entities.iter().find(|e| e.id == cid) {
+                // Slice 11: NPC creature tab — name, faction,
+                // attitude, opinion (honest bounded state).
+                if let Some(npc) = self.npcs.get(cid) {
+                    let mut v = vec![
+                        format!(
+                            "This is {} {}.",
+                            hp_bar_5(e.hp_frac as i32, 255, true),
+                            npc.name
+                        ),
+                        "--".to_string(),
+                        format!("Faction: {}", self.faction_display_name(&npc.faction)),
+                        format!("Attitude: {}", npc.attitude.label()),
+                        "--".to_string(),
+                    ];
+                    v.extend(
+                        npc.opinion
+                            .opinion_text()
+                            .lines()
+                            .map(|l| l.to_string()),
+                    );
+                    tabs.creature = v;
+                } else {
                 let mut v = vec![
                     "Origin: 'Dark Days Ahead'".to_string(),
                     "--".to_string(),
@@ -4987,6 +5176,7 @@ impl World {
                     v.push(desc);
                 }
                 tabs.creature = v;
+                }
             }
         }
         // Furniture + terrain tabs (the shared shape).
@@ -5234,7 +5424,12 @@ impl World {
             | UiState::WorldGenOptions
             | UiState::CharGen
             | UiState::TemplateSelect
-            | UiState::WorldManage => false,
+            | UiState::WorldManage
+            | UiState::ChatMenu
+            | UiState::ChatSelect
+            | UiState::Dialogue
+            | UiState::Trade
+            | UiState::NpcMenu => false,
             UiState::Inventory => {
                 self.ui.effective_menu_style(MenuId::Inventory)
                     == MenuStyle::Modern
@@ -5336,7 +5531,12 @@ impl World {
                 | UiState::WorldGenOptions
                 | UiState::CharGen
                 | UiState::TemplateSelect
-                | UiState::WorldManage => {
+                | UiState::WorldManage
+                | UiState::ChatMenu
+                | UiState::ChatSelect
+                | UiState::Dialogue
+                | UiState::Trade
+                | UiState::NpcMenu => {
                     unreachable!("menu_modern gates these states out")
                 }
             };
@@ -5872,6 +6072,263 @@ impl World {
     /// managers-view shape). Catalogs come from the
     /// imported profession/skill/scenario tables,
     /// filtered by the session scenario + meta-progress.
+
+    // -----------------------------------------------------
+    // Classic-menus slice 11: NPC chat/dialogue/trade view
+    // data + pricing. Execution lives in rules.rs
+    // (execute_chat_action / execute_dialogue_action /
+    // execute_trade_action / execute_npc_menu_action).
+    // -----------------------------------------------------
+
+    /// NPC at a tile, if any.
+    pub fn npc_at(&self, pos: [i32; 3]) -> Option<u64> {
+        self.creature_id_at(pos)
+            .filter(|id| self.npcs.is_npc(*id))
+    }
+
+    /// Talkable NPCs (game::chat): same z, visible,
+    /// rl_dist <= SEEX*2 (24). Sorted by distance, then id
+    /// (creature_select_menu order is bubble order; the
+    /// sim's is declared deterministic).
+    pub fn talkable_npcs(&self) -> Vec<u64> {
+        let Some(player) = self.player_pos() else {
+            return Vec::new();
+        };
+        let mut out: Vec<(i32, u64)> = Vec::new();
+        for npc in &self.npcs.npcs {
+            let Some(pos) = self.entity_pos(npc.entity_id) else {
+                continue;
+            };
+            if pos[2] != player[2] || !self.visible.contains(&pos) {
+                continue;
+            }
+            let dist = (pos[0] - player[0]).abs().max((pos[1] - player[1]).abs());
+            if dist <= 24 {
+                out.push((dist, npc.entity_id));
+            }
+        }
+        out.sort();
+        out.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// The chat menu entries (game::chat bounded set):
+    /// Talk (when someone is talkable), follower guard /
+    /// follow orders, Yell, Yell a sentence, Emote.
+    /// CDDA's activity/seminar/mount/danger entries need
+    /// systems the sim lacks — named gaps, not listed.
+    pub fn chat_entries(&self) -> Vec<crate::npc::ChatEntry> {
+        use crate::npc::{ChatEntry, ChatKind, OrderKind};
+        let mut entries = Vec::new();
+        let talkable = self.talkable_npcs();
+        if talkable.len() == 1 {
+            if let Some(npc) = self.npcs.get(talkable[0]) {
+                entries.push(ChatEntry {
+                    key: 't',
+                    label: format!("Talk to {}", npc.name),
+                    kind: ChatKind::Talk,
+                });
+            }
+        } else if talkable.len() > 1 {
+            entries.push(ChatEntry {
+                key: 't',
+                label: "Talk to…".to_string(),
+                kind: ChatKind::Talk,
+            });
+        }
+        let followers: Vec<&crate::npc::Npc> = self
+            .npcs
+            .npcs
+            .iter()
+            .filter(|n| n.is_ally())
+            .collect();
+        if followers.iter().any(|n| n.is_following()) {
+            entries.push(ChatEntry {
+                key: 'g',
+                label: "Tell your followers to guard".to_string(),
+                kind: ChatKind::Order(OrderKind::Guard),
+            });
+        }
+        if followers
+            .iter()
+            .any(|n| n.attitude == crate::npc::NpcAttitude::Guard)
+        {
+            entries.push(ChatEntry {
+                key: 'f',
+                label: "Tell your guards to follow".to_string(),
+                kind: ChatKind::Order(OrderKind::Follow),
+            });
+        }
+        entries.push(ChatEntry {
+            key: 'a',
+            label: "Yell".to_string(),
+            kind: ChatKind::Yell,
+        });
+        entries.push(ChatEntry {
+            key: 'b',
+            label: "Yell a sentence".to_string(),
+            kind: ChatKind::YellSentence,
+        });
+        entries.push(ChatEntry {
+            key: 'E',
+            label: "Emote".to_string(),
+            kind: ChatKind::Emote,
+        });
+        entries
+    }
+
+    pub fn dialogue_view(&self) -> Option<crate::ui::DialogueView> {
+        let session = self.dialogue.as_ref()?;
+        let npc = self.npcs.get(session.npc_id)?;
+        let op = &npc.opinion;
+        Some(crate::ui::DialogueView {
+            name: npc.name.clone(),
+            faction_name: self.faction_display_name(&npc.faction),
+            opinion_line: format!(
+                "Trust {}, Fear {}, Value {}, Anger {}",
+                op.trust, op.fear, op.value, op.anger
+            ),
+            line: session.line.clone(),
+            responses: session
+                .responses
+                .iter()
+                .map(|r| r.text.clone())
+                .collect(),
+            hotkeys: crate::npc::response_hotkeys(session.responses.len()),
+        })
+    }
+
+    /// CDDA `npc_trading::adjusted_price` bounded: base
+    /// price_cents, net_price_adjustment over INT + speech
+    /// (price_adjustment skill curve), price *= 1 +
+    /// 0.25*adjust, ceil. Faction price rules and the
+    /// NPC's per-item `value()` are not modelled (declared).
+    pub fn trading_price_cents(
+        &self,
+        reg: &DefRegistry,
+        npc: &crate::npc::Npc,
+        item_id: u32,
+        npc_sells: bool,
+    ) -> i64 {
+        let base = reg
+            .def_by_id(Kind::Item, item_id)
+            .and_then(|d| d.item.as_ref())
+            .and_then(|i| i.price_cents)
+            .unwrap_or(0);
+        if base <= 0 {
+            return 0;
+        }
+        let (seller_int, buyer_int, seller_speech, buyer_speech) = if npc_sells {
+            (
+                npc.intelligence,
+                self.player_stats.intelligence,
+                npc.speech,
+                self.player_skill("speech") as i32,
+            )
+        } else {
+            (
+                self.player_stats.intelligence,
+                npc.intelligence,
+                self.player_skill("speech") as i32,
+                npc.speech,
+            )
+        };
+        let int_diff = seller_int - buyer_int;
+        let int_adj = 1.0 + 0.05 * int_diff.abs().min(19) as f64;
+        let barter = (seller_speech - buyer_speech).clamp(-5, 5);
+        let skill = barter.abs().min(5) as f64;
+        let val = 0.045 * skill * skill - 0.025 * skill + 1.0;
+        let soc_adj = if barter >= 0 { val } else { 1.0 / val };
+        let adjust = if int_diff >= 0 {
+            int_adj * soc_adj
+        } else {
+            soc_adj / int_adj
+        };
+        let adjust = if npc_sells { adjust } else { -1.0 / adjust };
+        (base as f64 * (1.0 + 0.25 * adjust)).ceil() as i64
+    }
+
+    /// wants_to_buy bounded: TRADER_AVOID / priceless items
+    /// are never bought.
+    pub fn npc_will_buy(&self, reg: &DefRegistry, item_id: u32) -> bool {
+        let Some(def) = reg.def_by_id(Kind::Item, item_id) else {
+            return false;
+        };
+        let price = def
+            .item
+            .as_ref()
+            .and_then(|i| i.price_cents)
+            .unwrap_or(0);
+        price > 0
+            && !def
+                .item
+                .as_ref()
+                .map(|i| i.flags.iter().any(|f| f == "TRADER_AVOID"))
+                .unwrap_or(false)
+    }
+
+    pub fn trade_view(&self, reg: &DefRegistry) -> Option<crate::ui::TradeView> {
+        let npc = self.npcs.get(self.trade_npc?)?;
+        let npc_rows = npc
+            .items
+            .iter()
+            .map(|&(id, count)| crate::ui::TradeRow {
+                name: Self::item_display_name(reg, id),
+                count,
+                price_cents: self.trading_price_cents(reg, npc, id, true),
+                sellable: true,
+            })
+            .collect();
+        let player_rows = self
+            .carried_items()
+            .iter()
+            .map(|&(id, count)| crate::ui::TradeRow {
+                name: Self::item_display_name(reg, id),
+                count,
+                price_cents: self.trading_price_cents(reg, npc, id, false),
+                sellable: self.npc_will_buy(reg, id),
+            })
+            .collect();
+        Some(crate::ui::TradeView {
+            npc_name: npc.name.clone(),
+            npc_rows,
+            player_rows,
+            exchange: npc.exchanges_freely(),
+            owed_cents: npc.opinion.owed as i64,
+            credit_cents: npc.max_credit_extended().min(1_000_000_000),
+        })
+    }
+
+    /// npc_menu entries (bounded): Talk, Swap positions,
+    /// Push away, Examine wounds, Examine status, Trade
+    /// (ally), Attack. Use-item-on / sort-armor / disarm /
+    /// steal are named gaps.
+    pub fn npc_menu_view(&self) -> Option<crate::ui::NpcMenuView> {
+        let npc = self.npcs.get(self.npc_menu_target?)?;
+        let mut entries = vec![
+            ('t', "Talk".to_string(), true),
+            (
+                's',
+                "Swap positions".to_string(),
+                npc.is_ally() || npc.opinion.trust >= 0,
+            ),
+            (
+                'p',
+                "Push away".to_string(),
+                npc.attitude != crate::npc::NpcAttitude::Hostile,
+            ),
+            ('w', "Examine wounds".to_string(), true),
+            ('e', "Examine status".to_string(), true),
+        ];
+        if npc.is_ally() {
+            entries.push(('b', "Trade".to_string(), true));
+        }
+        entries.push(('a', "Attack".to_string(), true));
+        Some(crate::ui::NpcMenuView {
+            name: npc.name.clone(),
+            entries,
+        })
+    }
+
     pub fn chargen_view(&self, reg: &DefRegistry) -> crate::chargen::ChargenView {
         use crate::chargen::*;
         if !self.ui.state().is_new_game() && self.ui.state() != UiState::MainMenu {
@@ -6615,6 +7072,8 @@ impl World {
         };
         self.entities.retain(|e| e.id != id);
         self.hp.remove(&id);
+        // Slice 11: a dead NPC's record goes with it.
+        self.npcs.npcs.retain(|n| n.entity_id != id);
         let corpse = reg.id_of(Kind::Item, "corpse");
         if corpse != 0 {
             if let Some((b, i)) = self.tile_at(pos) {

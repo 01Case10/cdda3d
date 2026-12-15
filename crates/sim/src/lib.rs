@@ -41,6 +41,7 @@ pub mod diary;
 pub mod factions;
 pub mod managers;
 pub mod missions;
+pub mod npc;
 pub mod defs;
 pub mod environment;
 pub mod measure;
