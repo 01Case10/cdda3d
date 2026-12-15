@@ -89,7 +89,7 @@ struct Payload {
 @group(0) @binding(0) var tlas: acceleration_structure;
 @group(0) @binding(1) var<uniform> u: Uniforms;
 @group(0) @binding(2) var<storage, read> faces: array<Face>;
-@group(0) @binding(3) var<storage, read_write> color_out: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> color_out: array<u32>;
 @group(0) @binding(4) var<storage, read_write> depth_out: array<f32>;
 @group(0) @binding(5) var tex_array: texture_2d_array<f32>;
 @group(0) @binding(6) var tex_samp: sampler;
@@ -127,7 +127,7 @@ fn ray_generation(
     let desc = RayDesc(0u, 0xffu, 0.001, u.cam_pos.w, u.cam_pos.xyz, dir);
     traceRay(tlas, desc, &payload);
     let idx = id.y * u.params.x + id.x;
-    color_out[idx] = payload.color;
+    color_out[idx] = pack4x8unorm(payload.color);
     depth_out[idx] = payload.depth;
 }
 

@@ -98,25 +98,14 @@ fn create_output_buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::
 /// Copy `src` (first `size` bytes) into a staging buffer and map
 /// it back. The caller has already submitted the trace; this
 /// submits only the copy.
-fn readback(
+/// Map the persistent staging buffer and copy out
+/// `color_bytes + depth_bytes` (packed RGBA8, then f32 depth).
+fn map_staging(
     device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    src: &wgpu::Buffer,
+    staging: &wgpu::Buffer,
     size: u64,
 ) -> Result<Vec<u8>, HwRtError> {
-    let staging = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("hwrt-readback"),
-        size,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("hwrt-readback-copy"),
-    });
-    encoder.copy_buffer_to_buffer(src, 0, &staging, 0, size);
-    queue.submit([encoder.finish()]);
-    let _ = device.poll(wgpu::PollType::wait_indefinitely());
-    let slice = staging.slice(..);
+    let slice = staging.slice(..size);
     let (tx, rx) = std::sync::mpsc::channel();
     slice.map_async(wgpu::MapMode::Read, move |result| {
         let _ = tx.send(result);
@@ -798,7 +787,14 @@ pub struct HwRtRenderer {
     face_buffer: wgpu::Buffer,
     uniform_buffer: wgpu::Buffer,
     textures: std::sync::Arc<HwTextureSet>,
-    output: Option<(u32, u32, wgpu::Buffer, wgpu::Buffer, wgpu::BindGroup)>,
+    output: Option<(
+        u32,
+        u32,
+        wgpu::Buffer,
+        wgpu::Buffer,
+        wgpu::Buffer,
+        wgpu::BindGroup,
+    )>,
 }
 
 impl HwRtRenderer {
@@ -949,16 +945,25 @@ impl HwRtRenderer {
     }
 
     fn ensure_output(&mut self, size: (u32, u32)) {
-        if let Some((w, h, _, _, _)) = &self.output {
+        if let Some((w, h, _, _, _, _)) = &self.output {
             if (*w, *h) == size {
                 return;
             }
         }
         let pixel_count = size.0 as u64 * size.1 as u64;
+        // Packed RGBA8 color (4 B/px) + f32 depth (4 B/px);
+        // the staging buffer is persistent and combined, so a
+        // frame maps once.
         let color_buffer =
-            create_output_buffer(&self.shared.device, "hwrt-color-out", pixel_count * 16);
+            create_output_buffer(&self.shared.device, "hwrt-color-out", pixel_count * 4);
         let depth_buffer =
             create_output_buffer(&self.shared.device, "hwrt-depth-out", pixel_count * 4);
+        let staging = self.shared.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("hwrt-readback"),
+            size: pixel_count * 8,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
         let bind_group = self
             .shared
             .device
@@ -1016,7 +1021,14 @@ impl HwRtRenderer {
                     },
                 ],
             });
-        self.output = Some((size.0, size.1, color_buffer, depth_buffer, bind_group));
+        self.output = Some((
+            size.0,
+            size.1,
+            color_buffer,
+            depth_buffer,
+            staging,
+            bind_group,
+        ));
     }
 
     /// Trace one frame. Per-frame CPU work is the uniform write
@@ -1052,7 +1064,7 @@ impl HwRtRenderer {
             )),
         );
         self.ensure_output(size);
-        let (_, _, color_buffer, depth_buffer, bind_group) =
+        let (_, _, color_buffer, depth_buffer, staging, bind_group) =
             self.output.as_ref().expect("output ensured");
 
         let error_scope = self
@@ -1074,6 +1086,9 @@ impl HwRtRenderer {
             pass.set_bind_group(0, bind_group, &[]);
             pass.trace_rays(size.0, size.1, 1);
         }
+        let pixel_count = size.0 as u64 * size.1 as u64;
+        encoder.copy_buffer_to_buffer(color_buffer, 0, staging, 0, pixel_count * 4);
+        encoder.copy_buffer_to_buffer(depth_buffer, 0, staging, pixel_count * 4, pixel_count * 4);
         self.shared.queue.submit([encoder.finish()]);
         let _ = self.shared.device.poll(wgpu::PollType::wait_indefinitely());
 
@@ -1081,29 +1096,11 @@ impl HwRtRenderer {
             return Err(HwRtError::Validation(error.to_string()));
         }
 
-        let pixel_count = size.0 as u64 * size.1 as u64;
-        let color_bytes = readback(
-            &self.shared.device,
-            &self.shared.queue,
-            color_buffer,
-            pixel_count * 16,
-        )?;
-        let depth_bytes = readback(
-            &self.shared.device,
-            &self.shared.queue,
-            depth_buffer,
-            pixel_count * 4,
-        )?;
+        let bytes = map_staging(&self.shared.device, staging, pixel_count * 8)?;
         let trace_ms = trace_t0.elapsed().as_secs_f64() * 1000.0;
-
-        let color_f32: &[[f32; 4]] = bytemuck::cast_slice(&color_bytes);
-        let mut rgba = Vec::with_capacity(pixel_count as usize * 4);
-        for pixel in color_f32 {
-            for channel in pixel {
-                rgba.push((channel.clamp(0.0, 1.0) * 255.0).round() as u8);
-            }
-        }
-        let depth: Vec<f32> = bytemuck::cast_slice(&depth_bytes).to_vec();
+        let (rgba, depth_bytes) = bytes.split_at(pixel_count as usize * 4);
+        let rgba = rgba.to_vec();
+        let depth: Vec<f32> = bytemuck::cast_slice(depth_bytes).to_vec();
 
         Ok(HwRtFrame {
             width: size.0,

@@ -56,7 +56,8 @@ wgpu bump.
    lit-level scalar (software table), sun diffuse, memorized
    desaturation, shadow ray toward the sun when the adapter's
    recursion depth allows, sky gradient on miss.
-4. Reads back RGBA8 + linear depth (`max_distance` on miss) —
+4. Reads back packed RGBA8 + linear depth (`max_distance` on
+   miss; 8 B/px through one persistent staging buffer) —
    the same frame contract the software path produces — plus
    stats (cells/faces/triangles, BLAS build ms, trace ms,
    adapter identity, shadows active).
