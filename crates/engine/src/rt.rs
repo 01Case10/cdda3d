@@ -15,9 +15,7 @@ use std::time::Instant;
 use glam::Vec3;
 use mesher::grid::VoxelSampler as _;
 use treebuild::build::{build_tree, BuildConfig, BuiltTree};
-use treebuild::render::{
-    dispatch_cap_for_adapter, RtCamera, RtRenderer, SOFTWARE_DISPATCH_CAP,
-};
+use treebuild::render::{dispatch_cap_for_adapter, RtCamera, RtRenderer, SOFTWARE_DISPATCH_CAP};
 use treebuild::world::VoxelWorld;
 
 use crate::camera::OrbitCamera;
@@ -387,7 +385,13 @@ pub fn attach_fake_textures(
     shore_assignments: &[crate::shore::ShoreAssignment],
     blend_assignments: &[crate::blend::BlendAssignment],
     veh_mats: Option<&crate::scene_prep::VehicleMaterials>,
-) -> Result<crate::textures::TextureStats, CaptureError> {
+) -> Result<
+    (
+        crate::textures::TextureStats,
+        treebuild::render::TextureSpec,
+    ),
+    CaptureError,
+> {
     attach_textures_with(
         device,
         queue,
@@ -414,7 +418,13 @@ pub fn attach_textures_with(
     shore_assignments: &[crate::shore::ShoreAssignment],
     blend_assignments: &[crate::blend::BlendAssignment],
     veh_mats: Option<&crate::scene_prep::VehicleMaterials>,
-) -> Result<crate::textures::TextureStats, CaptureError> {
+) -> Result<
+    (
+        crate::textures::TextureStats,
+        treebuild::render::TextureSpec,
+    ),
+    CaptureError,
+> {
     let table = crate::materials::MaterialTable::load_cached(dir)
         .map_err(|e| CaptureError::Device(format!("materials: {e}")))?;
     let mut id_map = base_id_map.clone();
@@ -439,7 +449,7 @@ pub fn attach_textures_with(
     scene
         .attach_textures(device, queue, &spec)
         .map_err(CaptureError::Device)?;
-    Ok(stats)
+    Ok((stats, spec))
 }
 
 /// The fake-house voxel world for a set of visible game z-levels.
@@ -810,9 +820,34 @@ pub struct RtFrameOut {
 /// while tracing a frame from one is just a dispatch. The
 /// one-shot capture path builds and drops one per call; the
 /// live windowed loop reuses one through [`RtSceneCache`].
+enum HwState {
+    NotTried,
+    Ready(hwrt::HwRtRenderer),
+    Failed,
+}
+
 pub struct BuiltRtScene {
     renderer: RtRenderer,
     scene: treebuild::render::RtScene,
+    /// The coarse voxel world the tree was built from, retained
+    /// for the hardware RT pipeline (`hwrt`), which traces
+    /// exposed-face triangles instead of the 64-tree.
+    world: VoxelWorld,
+    /// The fine (prop) world, retained for hwrt at 1/32 scale;
+    /// `None` on the coarse-only builder.
+    fine_world: Option<VoxelWorld>,
+    /// The texture spec attached to the software scene,
+    /// retained so hwrt shades with the same layers; `None`
+    /// when the scene is untextured.
+    texture_spec: Option<treebuild::render::TextureSpec>,
+    /// Side-face v span (scene scale blocks per z-level).
+    level_blocks: f32,
+    /// Persistent hardware renderer for this scene, built
+    /// lazily on the first hw frame (BLAS + texture upload
+    /// once; frames are uniform write + trace + readback).
+    /// A failed build is cached so the software fallback does
+    /// not retry GPU setup every frame.
+    hw: std::sync::Mutex<HwState>,
     leaves: usize,
     nodes: usize,
     fine_leaves: usize,
@@ -822,6 +857,201 @@ pub struct BuiltRtScene {
     /// built tree (0 on the unpruned / cached path).
     culled_chunks: usize,
     texture_stats: Option<crate::textures::TextureStats>,
+}
+
+// ---------------------------------------------------------------------
+// Hardware RT pipeline wiring (hwrt crate, wgpu 31)
+// ---------------------------------------------------------------------
+//
+// Default-on in the live frame path (Joey, 2026-12-14: exposed
+// alongside the software renderer, it is on by default), with
+// the software 64-tree tracer as the fallback on any hwrt error
+// (unsupported adapter, validation, empty scene). One-shot
+// capture/gate entries keep the software path as the oracle
+// unless forced. `CDDA_VOXEL_HW_RT` overrides both ways:
+// `1`/`on` forces hardware everywhere, `0`/`off` forces
+// software everywhere (the A/B switch until the video-options
+// toggle lands). Textures and fine props ride along (same
+// spec, same fine world); declared hwrt gaps: no
+// billboards/emitters/sky-GI in the hw frame; CPU readback +
+// re-upload per frame (separate wgpu 31 device), everything
+// else GPU-resident across frames.
+
+/// Parse the `CDDA_VOXEL_HW_RT` override: `Some(true)` force
+/// hardware, `Some(false)` force software, `None` caller default.
+fn parse_hw_rt_env(value: Option<&str>) -> Option<bool> {
+    match value {
+        Some("1") | Some("on") | Some("true") => Some(true),
+        Some("0") | Some("off") | Some("false") => Some(false),
+        _ => None,
+    }
+}
+
+fn hw_rt_env_override() -> Option<bool> {
+    parse_hw_rt_env(std::env::var("CDDA_VOXEL_HW_RT").ok().as_deref())
+}
+
+/// Log the hardware capability ladder once, at the first hw
+/// attempt: summary + one line per failed rung, so a PC run's
+/// console says exactly which of RT/shadows/FSR are live and
+/// why the rest are not.
+fn log_hw_caps_once() {
+    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    match hwrt::probe_caps() {
+        Ok(caps) => {
+            eprintln!("[hwrt] caps: {}", caps.summary());
+            for reason in &caps.reasons {
+                eprintln!("[hwrt] caps: {reason}");
+            }
+        }
+        Err(error) => eprintln!("[hwrt] caps probe failed: {error}"),
+    }
+}
+
+fn log_hw_rt_fallback_once(error: &hwrt::HwRtError) {
+    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("[hwrt] falling back to software RT tracer: {error}");
+    }
+}
+
+/// Trace `built.world` through the hardware pipeline and upload
+/// the frame into the same `RtFrameOut` shape the software
+/// tracer produces (Rgba8Unorm color texture + linear depth
+/// buffer, `max_dist` on miss), so fx/present/readback
+/// downstream are unchanged.
+fn try_render_hw_rt(
+    built: &BuiltRtScene,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    camera: RtCamera,
+    size: (u32, u32),
+    sky: Option<&lighting::SkyUniforms>,
+) -> Result<RtFrameOut, hwrt::HwRtError> {
+    let mut config = hwrt::HwRtConfig {
+        // Match the software tracer's miss depth (treebuild
+        // uniforms default) so depth consumers see one contract.
+        max_distance: 1000.0,
+        ..Default::default()
+    };
+    if let Some(sky) = sky {
+        // Sky block is grid-space by the entry contract.
+        config.sun_direction = [sky.sun_dir[0], sky.sun_dir[1], sky.sun_dir[2]];
+        config.sky_color = sky.zenith;
+    }
+    log_hw_caps_once();
+    // FSR (slice 3): CDDA_VOXEL_FSR selects the mode (default
+    // off, D1). Dispatch is a declared stub until PC
+    // verification, so an on-mode logs its fallback reason
+    // once and traces native; config.fsr_mode stays Off so no
+    // jitter/MV cost is paid for an upscale that cannot run.
+    if let Some(reason) = crate::fsr::attempt_once(hwrt::FsrMode::from_env()) {
+        static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            eprintln!(
+                "[fsr] mode={:?} unavailable: {reason}; tracing at native resolution",
+                hwrt::FsrMode::from_env()
+            );
+        }
+    }
+    let frame = {
+        let mut hw = built.hw.lock().expect("hw state lock");
+        if matches!(*hw, HwState::NotTried) {
+            *hw = match hwrt::renderer_for_scene(
+                &built.world,
+                built.fine_world.as_ref(),
+                built.texture_spec.as_ref(),
+                built.level_blocks,
+            ) {
+                Ok(renderer) => HwState::Ready(renderer),
+                Err(error) => {
+                    log_hw_rt_fallback_once(&error);
+                    HwState::Failed
+                }
+            };
+        }
+        match &mut *hw {
+            HwState::Ready(renderer) => {
+                renderer.render(&config, &hwrt::HwRtCamera::from(camera), size)?
+            }
+            _ => {
+                return Err(hwrt::HwRtError::Unsupported(
+                    "hardware renderer unavailable for this scene".into(),
+                ))
+            }
+        }
+    };
+    let (width, height) = (frame.width, frame.height);
+    let color = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("hwrt-color"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::STORAGE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &color,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &frame.rgba,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width * 4),
+            rows_per_image: Some(height),
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    let depth = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("hwrt-depth"),
+        size: (width * height * 4) as u64,
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&depth, 0, bytemuck::cast_slice(&frame.depth));
+    Ok(RtFrameOut {
+        color,
+        depth,
+        max_dist: config.max_distance,
+        // The async ring returns the previous submitted frame;
+        // its camera (not this frame's) is the one depth was
+        // traced with.
+        camera: RtCamera {
+            eye: glam::Vec3::from_array(frame.camera.eye),
+            target: glam::Vec3::from_array(frame.camera.target),
+            fov_y_deg: frame.camera.fov_y_deg,
+            aspect: frame.camera.aspect,
+        },
+        size,
+        leaves: built.leaves,
+        nodes: built.nodes,
+        fine_leaves: built.fine_leaves,
+        fine_nodes: built.fine_nodes,
+        build_ms: frame.stats.blas_build_ms,
+        culled_chunks: built.culled_chunks,
+        texture_stats: built.texture_stats.clone(),
+    })
 }
 
 /// Trace one frame from a built scene. Sky/emitters are
@@ -838,10 +1068,13 @@ fn render_built_rt(
     emitters: Option<&lighting::EmitterUniforms>,
     build_ms: f64,
     cached: bool,
+    hw_preferred: bool,
 ) -> RtFrameOut {
     match sky {
         Some(s) => built.scene.set_sky(queue, s),
-        None => built.scene.set_sky(queue, &lighting::SkyUniforms::neutral()),
+        None => built
+            .scene
+            .set_sky(queue, &lighting::SkyUniforms::neutral()),
     }
     match emitters {
         Some(e) => built.scene.set_emitters(queue, e),
@@ -852,6 +1085,16 @@ fn render_built_rt(
     let (width, height) = (args.size.0.max(1), args.size.1.max(1));
     let aspect = width as f32 / height as f32;
     let camera = capture_camera(args, aspect);
+    // Hardware pipeline first when preferred (live path) or
+    // forced; any hwrt error falls through to the software
+    // tracer below. Macro-debug height is a software-only view.
+    let hw_wanted = hw_rt_env_override().unwrap_or(hw_preferred);
+    if hw_wanted && !args.macro_debug_height {
+        match try_render_hw_rt(built, device, queue, camera, (width, height), sky) {
+            Ok(out) => return out,
+            Err(error) => log_hw_rt_fallback_once(&error),
+        }
+    }
     let trace_t0 = Instant::now();
     let frame = if args.macro_debug_height {
         built.renderer.render_macro_debug_height(
@@ -1093,9 +1336,11 @@ impl RtSceneCache {
 }
 
 /// [`render_rt_frame_sky_emitters`] for a caller that renders
-/// many frames of a scene (the live windowed loop): the built
-/// scene is cached in `cache` and rebuilt only when the
-/// scene-determining inputs change.
+/// many frames of a scene: the built scene is cached in
+/// `cache` and rebuilt only when the scene-determining inputs
+/// change. Software tracer unless `CDDA_VOXEL_HW_RT` forces
+/// hardware — this is the capture/gate oracle entry; the live
+/// loop uses [`render_rt_frame_cached_live`].
 pub fn render_rt_frame_cached(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -1104,10 +1349,47 @@ pub fn render_rt_frame_cached(
     emitters: Option<&lighting::EmitterUniforms>,
     cache: &mut Option<RtSceneCache>,
 ) -> Result<RtFrameOut, CaptureError> {
+    render_rt_frame_cached_inner(device, queue, args, sky, emitters, cache, false)
+}
+
+/// [`render_rt_frame_cached`] for the live windowed loop: the
+/// hardware RT pipeline is preferred by default (Joey,
+/// 2026-12-14), falling back to the software tracer on any
+/// hwrt error. `CDDA_VOXEL_HW_RT=0` forces software.
+pub fn render_rt_frame_cached_live(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    args: &CaptureArgs,
+    sky: Option<&lighting::SkyUniforms>,
+    emitters: Option<&lighting::EmitterUniforms>,
+    cache: &mut Option<RtSceneCache>,
+) -> Result<RtFrameOut, CaptureError> {
+    render_rt_frame_cached_inner(device, queue, args, sky, emitters, cache, true)
+}
+
+fn render_rt_frame_cached_inner(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    args: &CaptureArgs,
+    sky: Option<&lighting::SkyUniforms>,
+    emitters: Option<&lighting::EmitterUniforms>,
+    cache: &mut Option<RtSceneCache>,
+    hw_preferred: bool,
+) -> Result<RtFrameOut, CaptureError> {
     let key = RtCacheKey::from_args(args);
     if let Some(c) = cache.as_ref() {
         if c.key == key {
-            return Ok(render_built_rt(&c.built, device, queue, args, sky, emitters, 0.0, true));
+            return Ok(render_built_rt(
+                &c.built,
+                device,
+                queue,
+                args,
+                sky,
+                emitters,
+                0.0,
+                true,
+                hw_preferred,
+            ));
         }
     }
     let builds = cache.as_ref().map(|c| c.builds).unwrap_or(0) + 1;
@@ -1116,7 +1398,17 @@ pub fn render_rt_frame_cached(
         .map(|c| c.dispatch_cap)
         .unwrap_or(SOFTWARE_DISPATCH_CAP);
     let built = build_rt_scene(device, queue, args, dispatch_cap, None)?;
-    let out = render_built_rt(&built, device, queue, args, sky, emitters, built.build_ms, false);
+    let out = render_built_rt(
+        &built,
+        device,
+        queue,
+        args,
+        sky,
+        emitters,
+        built.build_ms,
+        false,
+        hw_preferred,
+    );
     *cache = Some(RtSceneCache {
         key,
         built,
@@ -1139,7 +1431,15 @@ pub fn render_rt_frame(
     args: &CaptureArgs,
     frustum: Option<&Frustum>,
 ) -> Result<RtFrameOut, CaptureError> {
-    render_rt_frame_inner(device, queue, args, None, None, SOFTWARE_DISPATCH_CAP, frustum)
+    render_rt_frame_inner(
+        device,
+        queue,
+        args,
+        None,
+        None,
+        SOFTWARE_DISPATCH_CAP,
+        frustum,
+    )
 }
 
 /// Phase 10 (10.4): [`render_rt_frame`] with the shared sky
@@ -1164,7 +1464,15 @@ pub fn render_rt_frame_sky(
     sky: &lighting::SkyUniforms,
     frustum: Option<&Frustum>,
 ) -> Result<RtFrameOut, CaptureError> {
-    render_rt_frame_inner(device, queue, args, Some(sky), None, SOFTWARE_DISPATCH_CAP, frustum)
+    render_rt_frame_inner(
+        device,
+        queue,
+        args,
+        Some(sky),
+        None,
+        SOFTWARE_DISPATCH_CAP,
+        frustum,
+    )
 }
 
 /// Addendum 11 (emitter prototype): [`render_rt_frame`] with the
@@ -1182,7 +1490,15 @@ pub fn render_rt_frame_sky_emitters(
     emitters: Option<&lighting::EmitterUniforms>,
     frustum: Option<&Frustum>,
 ) -> Result<RtFrameOut, CaptureError> {
-    render_rt_frame_inner(device, queue, args, sky, emitters, SOFTWARE_DISPATCH_CAP, frustum)
+    render_rt_frame_inner(
+        device,
+        queue,
+        args,
+        sky,
+        emitters,
+        SOFTWARE_DISPATCH_CAP,
+        frustum,
+    )
 }
 
 /// [`render_rt_frame_sky_emitters`] with an explicit per-dispatch
@@ -1220,6 +1536,7 @@ fn render_rt_frame_inner(
         sky,
         emitters,
         built.build_ms,
+        false,
         false,
     ))
 }
@@ -1491,12 +1808,9 @@ fn build_rt_scene(
             sample,
             veh_mats.as_ref(),
         ),
-        (None, None) => world_for_levels_svm(
-            &levels,
-            args.vehicles.as_ref(),
-            sample,
-            veh_mats.as_ref(),
-        ),
+        (None, None) => {
+            world_for_levels_svm(&levels, args.vehicles.as_ref(), sample, veh_mats.as_ref())
+        }
     };
     timer.mark("world");
     // Brick-face plan (2026-12-01): the wire arms of the
@@ -1567,35 +1881,40 @@ fn build_rt_scene(
     renderer.set_dispatch_cap(dispatch_cap);
     // Tiling plan P1: level-relative side v from the scene scale
     // (these capture builders all use the default scale).
-    scene.level_blocks =
-        mesher::scale::WorldScale::default().blocks_per_z_level as f32;
+    scene.level_blocks = mesher::scale::WorldScale::default().blocks_per_z_level as f32;
     timer.mark("renderer");
-    let texture_stats = match (wire, &args.textures) {
-        (None, Some(dir)) => Some(attach_fake_textures(
-            device,
-            queue,
-            &mut scene,
-            dir,
-            &assignments,
-            &shore_assignments,
-            &blend_assignments,
-            veh_mats.as_ref(),
-        )?),
-        (Some(w), Some(dir)) => match &w.material_ids {
-            Some(ids) => Some(attach_textures_with(
+    let (texture_stats, texture_spec) = match (wire, &args.textures) {
+        (None, Some(dir)) => {
+            let (stats, spec) = attach_fake_textures(
                 device,
                 queue,
                 &mut scene,
                 dir,
-                ids,
                 &assignments,
                 &shore_assignments,
                 &blend_assignments,
                 veh_mats.as_ref(),
-            )?),
-            None => None,
+            )?;
+            (Some(stats), Some(spec))
+        }
+        (Some(w), Some(dir)) => match &w.material_ids {
+            Some(ids) => {
+                let (stats, spec) = attach_textures_with(
+                    device,
+                    queue,
+                    &mut scene,
+                    dir,
+                    ids,
+                    &assignments,
+                    &shore_assignments,
+                    &blend_assignments,
+                    veh_mats.as_ref(),
+                )?;
+                (Some(stats), Some(spec))
+            }
+            None => (None, None),
         },
-        _ => None,
+        _ => (None, None),
     };
     timer.mark("textures");
     timer.log_build(
@@ -1610,6 +1929,11 @@ fn build_rt_scene(
     Ok(BuiltRtScene {
         renderer,
         scene,
+        world: voxel_world,
+        fine_world: None,
+        texture_spec,
+        level_blocks: mesher::scale::WorldScale::default().blocks_per_z_level as f32,
+        hw: std::sync::Mutex::new(HwState::NotTried),
         leaves: built.leaf_count(),
         nodes: built.node_count(),
         fine_leaves: 0,
@@ -1779,8 +2103,9 @@ fn build_rt_scene_props(
     // Stage-G: vehicle fine models join the prop scene;
     // their covered tiles' coarse stamps are suppressed.
     let veh_fine = match (&args.vehicles, &args.textures) {
-        (Some(v), Some(dir)) => crate::scene_prep::vehicle_fine_scene(v, dir)
-            .map_err(CaptureError::Device)?,
+        (Some(v), Some(dir)) => {
+            crate::scene_prep::vehicle_fine_scene(v, dir).map_err(CaptureError::Device)?
+        }
         _ => None,
     };
     let combined;
@@ -1818,20 +2143,14 @@ fn build_rt_scene_props(
     // Terrain models (trees, fences) join the scene;
     // their placements append to the (possibly
     // visibility-filtered) furniture placements.
-    let mut all_placements: Vec<crate::snapshot_world::FurniturePlacement> =
-        placements.to_vec();
+    let mut all_placements: Vec<crate::snapshot_world::FurniturePlacement> = placements.to_vec();
     let extended;
     let props = match &args.textures {
         Some(dir) => {
-            extended = crate::scene_prep::extend_prop_scene_with_terrain(
-                &mut filtered,
-                dir,
-                scale,
-                props,
-            )
-            .map_err(CaptureError::Device)?;
-            all_placements
-                .extend_from_slice(&extended.placements[props.placements.len()..]);
+            extended =
+                crate::scene_prep::extend_prop_scene_with_terrain(&mut filtered, dir, scale, props)
+                    .map_err(CaptureError::Device)?;
+            all_placements.extend_from_slice(&extended.placements[props.placements.len()..]);
             &extended
         }
         None => props,
@@ -1971,6 +2290,11 @@ fn build_rt_scene_props(
     Ok(BuiltRtScene {
         renderer,
         scene,
+        world: coarse_world,
+        fine_world: Some(fine_world),
+        texture_spec: attach_spec,
+        level_blocks: scale.blocks_per_z_level as f32,
+        hw: std::sync::Mutex::new(HwState::NotTried),
         leaves: built.leaf_count(),
         nodes: built.node_count(),
         fine_leaves: fine_built.as_ref().map(|b| b.leaf_count()).unwrap_or(0),
@@ -2046,8 +2370,9 @@ fn build_rt_scene_wire_props(
     // coarse blue-roof slabs.
     let eff_vehicles = wire.vehicles.as_ref().or(args.vehicles.as_ref());
     let veh_fine = match (&args.textures, eff_vehicles) {
-        (Some(dir), Some(v)) => crate::scene_prep::vehicle_fine_scene(v, dir)
-            .map_err(CaptureError::Device)?,
+        (Some(dir), Some(v)) => {
+            crate::scene_prep::vehicle_fine_scene(v, dir).map_err(CaptureError::Device)?
+        }
         _ => None,
     };
     let combined;
@@ -2275,6 +2600,11 @@ fn build_rt_scene_wire_props(
     Ok(BuiltRtScene {
         renderer,
         scene,
+        world: coarse_world,
+        fine_world: Some(fine_world),
+        texture_spec: attach_spec,
+        level_blocks: scale.blocks_per_z_level as f32,
+        hw: std::sync::Mutex::new(HwState::NotTried),
         leaves: built.leaf_count(),
         nodes: built.node_count(),
         fine_leaves: fine_built.as_ref().map(|b| b.leaf_count()).unwrap_or(0),
@@ -2339,8 +2669,15 @@ pub fn capture_rt_with_device_sky_emitters_capped(
     emitters: Option<&lighting::EmitterUniforms>,
     dispatch_cap: u32,
 ) -> Result<RtCapture, CaptureError> {
-    let frame =
-        render_rt_frame_sky_emitters_capped(device, queue, args, sky, emitters, dispatch_cap, None)?;
+    let frame = render_rt_frame_sky_emitters_capped(
+        device,
+        queue,
+        args,
+        sky,
+        emitters,
+        dispatch_cap,
+        None,
+    )?;
     let (width, height) = frame.size;
 
     let pixels = read_texture_rgba(device, queue, &frame.color, (width, height))?;
@@ -2384,16 +2721,14 @@ pub fn capture_rt_standalone(args: &CaptureArgs) -> Result<RtCapture, CaptureErr
             .await
             .map_err(|_| CaptureError::NoAdapter)?;
         let (device, queue) = adapter
-            .request_device(
-                &wgpu::DeviceDescriptor {
-                    label: Some("rt-capture-device"),
-                    required_features: wgpu::Features::empty(),
-                    required_limits: treebuild::render::rt_device_limits(),
-                    memory_hints: Default::default(),
-                    experimental_features: wgpu::ExperimentalFeatures::disabled(),
-                    trace: wgpu::Trace::Off,
-                },
-            )
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("rt-capture-device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: treebuild::render::rt_device_limits(),
+                memory_hints: Default::default(),
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                trace: wgpu::Trace::Off,
+            })
             .await
             .map_err(|e| CaptureError::Device(e.to_string()))?;
         // This entry owns the adapter, so it applies the
@@ -2401,14 +2736,7 @@ pub fn capture_rt_standalone(args: &CaptureArgs) -> Result<RtCapture, CaptureErr
         // single-dispatch frames, a software adapter keeps the
         // llvmpipe-safe cap.
         let dispatch_cap = dispatch_cap_for_adapter(&adapter.get_info());
-        capture_rt_with_device_sky_emitters_capped(
-            &device,
-            &queue,
-            args,
-            None,
-            None,
-            dispatch_cap,
-        )
+        capture_rt_with_device_sky_emitters_capped(&device, &queue, args, None, None, dispatch_cap)
     })
 }
 
@@ -2731,5 +3059,14 @@ mod rt_measure_tests {
         // final Instant read).
         assert!(split <= timer.elapsed_ms() + 1.0);
         assert!(timer.elapsed_ms() >= split - 1.0);
+    }
+    #[test]
+    fn hw_rt_env_override_parses_both_ways() {
+        assert_eq!(parse_hw_rt_env(Some("1")), Some(true));
+        assert_eq!(parse_hw_rt_env(Some("on")), Some(true));
+        assert_eq!(parse_hw_rt_env(Some("0")), Some(false));
+        assert_eq!(parse_hw_rt_env(Some("off")), Some(false));
+        assert_eq!(parse_hw_rt_env(None), None);
+        assert_eq!(parse_hw_rt_env(Some("banana")), None);
     }
 }

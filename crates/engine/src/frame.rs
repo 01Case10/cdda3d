@@ -1692,7 +1692,7 @@ fn render_frame_inner(
         // Without a cache slot, one-shot callers keep the exact
         // build-per-call behaviour of the two entries below.
         let frame = match rt_cache {
-            Some(cache) => crate::rt::render_rt_frame_cached(
+            Some(cache) => crate::rt::render_rt_frame_cached_live(
                 device,
                 queue,
                 args,
