@@ -74,12 +74,13 @@ pub struct HwRtConfig {
     pub shadows: bool,
     /// Far distance for primary and shadow rays (grid units).
     pub max_distance: f32,
-    /// Miss-shader sky color (RGBA, linear-ish like cell colors).
-    pub sky_color: [f32; 4],
-    /// Direction *toward* the sun, grid space.
-    pub sun_direction: [f32; 3],
-    /// Ambient floor of the diffuse term, 0..=1.
-    pub ambient: f32,
+    /// Sky/GI uniforms, grid space — the same
+    /// `lighting::SkyUniforms` block the SW tracer consumes
+    /// (`to_grid_space` form; `neutral()` default, matching the
+    /// SW no-sky path). Drives miss sky, hemisphere indirect,
+    /// sun/moon direct + shadow, overcast collapse, interior
+    /// floor (Option B composition, ported from SW shade()).
+    pub sky: lighting::SkyUniforms,
     /// FSR upscaling mode. Default `Off` (Joey D1: off until
     /// toggled). When on, the renderer jitters the camera
     /// (Halton) and emits per-pixel motion vectors; the caller
@@ -94,14 +95,11 @@ pub struct HwRtConfig {
 
 impl Default for HwRtConfig {
     fn default() -> Self {
-        let sun = treebuild::render::sun_dir_grid();
         Self {
             enabled: true,
             shadows: true,
             max_distance: 512.0,
-            sky_color: [0.45, 0.62, 0.85, 1.0],
-            sun_direction: [sun.x, sun.y, sun.z],
-            ambient: 0.35,
+            sky: lighting::SkyUniforms::neutral(),
             fsr_mode: FsrMode::Off,
             emitters: lighting::EmitterUniforms::empty(),
         }
@@ -278,20 +276,6 @@ fn validate(config: &HwRtConfig, camera: &HwRtCamera, size: (u32, u32)) -> Resul
             "max_distance out of range: {}",
             config.max_distance
         )));
-    }
-    if !finite3(config.sun_direction) || config.sun_direction.iter().all(|c| *c == 0.0) {
-        return Err(HwRtError::InvalidInput(
-            "sun_direction must be finite and non-zero".into(),
-        ));
-    }
-    if !(config.ambient.is_finite() && (0.0..=1.0).contains(&config.ambient)) {
-        return Err(HwRtError::InvalidInput(format!(
-            "ambient out of range: {}",
-            config.ambient
-        )));
-    }
-    if config.sky_color.iter().any(|c| !c.is_finite()) {
-        return Err(HwRtError::InvalidInput("sky_color not finite".into()));
     }
     Ok(())
 }

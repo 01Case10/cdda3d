@@ -499,7 +499,20 @@ fn fsr_motion_vectors_static_zero_and_pan_consistent() {
 /// shader is by construction — count 0 skips the loop and adds 0).
 #[test]
 fn emitter_lights_floor_and_off_is_deterministic() {
-    let off = HwRtConfig::default();
+    // Midnight sky: no sun/moon, near-black hemisphere — the
+    // emitter is the only light (at neutral noon the lit-band
+    // cap already saturates and the emitter correctly adds ~0,
+    // the SW Option B lid).
+    let mut midnight = lighting::SkyUniforms::neutral();
+    midnight.sun_color = [0.0, 0.0, 0.0, 0.0];
+    midnight.moon_color = [0.0, 0.0, 0.0, 0.0];
+    midnight.zenith = [0.01, 0.015, 0.03, 1.0];
+    midnight.ground_col = [0.005, 0.005, 0.008, 0.0];
+    midnight.horizon = [0.01, 0.012, 0.02, 0.0];
+    let off = HwRtConfig {
+        sky: midnight,
+        ..Default::default()
+    };
     let frame_off = match render_voxel_world(&off, &scene(), &camera(), (64, 64)) {
         Ok(f) => f,
         Err(HwRtError::Unsupported(msg)) => {
@@ -520,6 +533,7 @@ fn emitter_lights_floor_and_off_is_deterministic() {
         [1.0, 0.85, 0.62],
     );
     let on = HwRtConfig {
+        sky: midnight,
         emitters: lighting::EmitterUniforms::from_emitters(&[emitter]),
         ..Default::default()
     };
@@ -542,4 +556,44 @@ fn emitter_lights_floor_and_off_is_deterministic() {
         hi > lo * 1.08,
         "emitter cone did not light floor: off={lo:.2} on={hi:.2}"
     );
+}
+
+/// Parity slice 2 (sky/night): midnight sky renders near-black
+/// vs neutral noon on the same scene (SW Option B: hemisphere +
+/// sun/moon direct under the lit-band cap).
+#[test]
+fn midnight_sky_is_near_black_vs_noon() {
+    let noon = match render_voxel_world(&HwRtConfig::default(), &scene(), &camera(), (64, 64)) {
+        Ok(f) => f,
+        Err(HwRtError::Unsupported(msg)) => {
+            eprintln!("hwrt unsupported here: {msg}");
+            return;
+        }
+        Err(other) => panic!("render failed: {other}"),
+    };
+    let mut midnight = lighting::SkyUniforms::neutral();
+    midnight.sun_color = [0.0, 0.0, 0.0, 0.0];
+    midnight.moon_color = [0.0, 0.0, 0.0, 0.0];
+    midnight.zenith = [0.01, 0.015, 0.03, 1.0];
+    midnight.ground_col = [0.005, 0.005, 0.008, 0.0];
+    midnight.horizon = [0.01, 0.012, 0.02, 0.0];
+    let night = render_voxel_world(
+        &HwRtConfig {
+            sky: midnight,
+            ..Default::default()
+        },
+        &scene(),
+        &camera(),
+        (64, 64),
+    )
+    .expect("midnight render");
+    let mean = |f: &hwrt::HwRtFrame| -> f64 {
+        f.rgba
+            .chunks_exact(4)
+            .map(|px| 0.299 * px[0] as f64 + 0.587 * px[1] as f64 + 0.114 * px[2] as f64)
+            .sum::<f64>()
+            / (f.width * f.height) as f64
+    };
+    let (day, dark) = (mean(&noon), mean(&night));
+    assert!(dark < day * 0.25, "midnight not near-black: noon={day:.2} midnight={dark:.2}");
 }

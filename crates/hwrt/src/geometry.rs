@@ -19,7 +19,10 @@
 //! lookups) are stable across runs despite `VoxelWorld` being a
 //! hash map.
 
-use treebuild::world::{VoxelCell, VoxelWorld, FLAG_CUTOUT, FLAG_TRANSPARENT, LIT_BLANK};
+use treebuild::world::{
+    VoxelCell, VoxelWorld, FLAG_CUTOUT, FLAG_MEMORIZED, FLAG_SKY_EXPOSED, FLAG_TOP_OPEN,
+    FLAG_TRANSPARENT, LIT_BLANK, LIT_MEMORIZED,
+};
 
 /// Face directions in grid space, same order as the mesher:
 /// 0:+X 1:-X 2:+Y(south) 3:-Y(north) 4:+Z(up) 5:-Z(down).
@@ -112,6 +115,13 @@ pub struct FaceRecord {
     /// Cell edge length in coarse grid units: 1.0 for the
     /// coarse world, 1/32 for the fine (prop) world.
     pub cell_size: f32,
+    /// Occupancy-AO count 0..=4: the SW tracer's shade() probes
+    /// the four cells diagonally outside the face
+    /// (center = voxel_min + n + 0.5, +/- tangents) against the
+    /// coarse tree; computed CPU-side here against the coarse
+    /// world (non-blank, non-transparent = occluding, mirroring
+    /// point_occluded) so the shader needs no extra rays.
+    pub ao_occ: u32,
 }
 
 /// Fine-world cell scale: `mesher::fine::FINE` fine cells span
@@ -166,7 +176,7 @@ impl HwGeometry {
 /// Extract the exposed-face geometry of `world`.
 pub fn geometry_from_world(world: &VoxelWorld) -> HwGeometry {
     let mut out = HwGeometry::default();
-    extract_world(world, 1.0, &mut out);
+    extract_world(world, world, 1.0, &mut out);
     out
 }
 
@@ -179,9 +189,9 @@ pub fn geometry_from_world(world: &VoxelWorld) -> HwGeometry {
 /// image, more triangles).
 pub fn geometry_from_worlds(coarse: &VoxelWorld, fine: Option<&VoxelWorld>) -> HwGeometry {
     let mut out = HwGeometry::default();
-    extract_world(coarse, 1.0, &mut out);
+    extract_world(coarse, coarse, 1.0, &mut out);
     if let Some(fine) = fine {
-        extract_world(fine, FINE_CELL_SIZE, &mut out);
+        extract_world(fine, coarse, FINE_CELL_SIZE, &mut out);
     }
     out
 }
@@ -193,7 +203,39 @@ fn chunk_coord(pos: [i32; 3], cell_size: f32) -> [i32; 2] {
     [pos[0].div_euclid(divisor), pos[1].div_euclid(divisor)]
 }
 
-fn extract_world(world: &VoxelWorld, cell_size: f32, out: &mut HwGeometry) {
+fn ao_occ(coarse: &VoxelWorld, cell_min: [f32; 3], dir: [i32; 3]) -> u32 {
+    let n = [dir[0] as f32, dir[1] as f32, dir[2] as f32];
+    let center = [
+        cell_min[0] + n[0] + 0.5,
+        cell_min[1] + n[1] + 0.5,
+        cell_min[2] + n[2] + 0.5,
+    ];
+    let (t1, t2): ([f32; 3], [f32; 3]) = if dir[0] != 0 {
+        ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0])
+    } else if dir[1] != 0 {
+        ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0])
+    } else {
+        ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+    };
+    let mut occ = 0;
+    for t in [t1, t2] {
+        for sign in [1.0f32, -1.0] {
+            let p = [
+                (center[0] + sign * t[0]).floor() as i32,
+                (center[1] + sign * t[1]).floor() as i32,
+                (center[2] + sign * t[2]).floor() as i32,
+            ];
+            if let Some(cell) = coarse.get(p) {
+                if cell.lit != LIT_BLANK && cell.flags & FLAG_TRANSPARENT == 0 {
+                    occ += 1;
+                }
+            }
+        }
+    }
+    occ
+}
+
+fn extract_world(world: &VoxelWorld, coarse: &VoxelWorld, cell_size: f32, out: &mut HwGeometry) {
     let mut cells: Vec<([i32; 3], VoxelCell)> = world
         .iter()
         .filter(|(_, cell)| cell.lit != LIT_BLANK)
@@ -246,7 +288,19 @@ fn extract_world(world: &VoxelWorld, cell_size: f32, out: &mut HwGeometry) {
                 color: [cell.color[0], cell.color[1], cell.color[2], cell.alpha],
                 material_id: cell.material_id,
                 lit: cell.lit,
-                flags: cell.flags,
+                // Same flag assembly as treebuild's SideEntry::from_cell.
+                flags: cell.flags
+                    | if cell.lit == LIT_MEMORIZED {
+                        FLAG_MEMORIZED
+                    } else {
+                        0
+                    }
+                    | if cell.sky_exposed {
+                        FLAG_SKY_EXPOSED
+                    } else {
+                        0
+                    }
+                    | if cell.top_open { FLAG_TOP_OPEN } else { 0 },
                 cell: *pos,
                 cell_min: [
                     pos[0] as f32 * cell_size,
@@ -254,6 +308,15 @@ fn extract_world(world: &VoxelWorld, cell_size: f32, out: &mut HwGeometry) {
                     pos[2] as f32 * cell_size,
                 ],
                 cell_size,
+                ao_occ: ao_occ(
+                    coarse,
+                    [
+                        pos[0] as f32 * cell_size,
+                        pos[1] as f32 * cell_size,
+                        pos[2] as f32 * cell_size,
+                    ],
+                    *dir,
+                ),
             });
             let chunk = current.as_mut().expect("chunk open");
             chunk.face_count += 1;

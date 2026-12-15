@@ -943,8 +943,7 @@ fn try_render_hw_rt(
     }
     if let Some(sky) = sky {
         // Sky block is grid-space by the entry contract.
-        config.sun_direction = [sky.sun_dir[0], sky.sun_dir[1], sky.sun_dir[2]];
-        config.sky_color = sky.zenith;
+        config.sky = *sky;
     }
     log_hw_caps_once();
     // FSR (slice 3): CDDA_VOXEL_FSR selects the mode (default

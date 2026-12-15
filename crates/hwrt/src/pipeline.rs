@@ -160,7 +160,6 @@ fn uniforms(
         }
         None => ([0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]),
     };
-    let sun = Vec3::from_array(config.sun_direction).normalize_or_zero();
     HwUniforms {
         cam_pos: [eye.x, eye.y, eye.z, config.max_distance],
         cam_fwd: [
@@ -171,8 +170,6 @@ fn uniforms(
         ],
         cam_right: [right.x, right.y, right.z, camera.aspect],
         cam_up: [up.x, up.y, up.z, 0.0],
-        sky_color: config.sky_color,
-        sun_dir: [sun.x, sun.y, sun.z, config.ambient],
         params: [size.0, size.1, u32::from(shadows_active), 0],
         tex_params: [
             level_blocks,
@@ -761,6 +758,15 @@ impl Shared {
                 entry(12, closest, storage(true)),
                 entry(13, wgpu::ShaderStages::RAY_GENERATION, storage(false)),
                 entry(
+                    15,
+                    closest | wgpu::ShaderStages::MISS,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(
                     14,
                     closest,
                     wgpu::BindingType::Buffer {
@@ -876,6 +882,7 @@ pub struct HwRtRenderer {
     face_buffer: wgpu::Buffer,
     uniform_buffer: wgpu::Buffer,
     emitter_buffer: wgpu::Buffer,
+    sky_buffer: wgpu::Buffer,
     textures: std::sync::Arc<HwTextureSet>,
     slots: [Option<OutputSlot>; 2],
     pending: Option<Pending>,
@@ -1039,7 +1046,7 @@ impl HwRtRenderer {
             .map(|face| FaceGpu {
                 normal: [face.normal[0], face.normal[1], face.normal[2], 0.0],
                 color: face.color,
-                meta: [face.material_id, face.lit as u32, face.flags, 0],
+                meta: [face.material_id, face.lit as u32, face.flags, face.ao_occ],
                 cell: [
                     face.cell_min[0],
                     face.cell_min[1],
@@ -1067,6 +1074,12 @@ impl HwRtRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let sky_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("hwrt-sky"),
+            size: std::mem::size_of::<lighting::SkyUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let textures = shared.textures_for(spec)?;
 
         if let Some(error) = error_scope.pop().await {
@@ -1089,6 +1102,7 @@ impl HwRtRenderer {
             face_buffer,
             uniform_buffer,
             emitter_buffer,
+            sky_buffer,
             textures,
             slots: [None, None],
             pending: None,
@@ -1188,6 +1202,10 @@ impl HwRtRenderer {
                         binding: 14,
                         resource: self.emitter_buffer.as_entire_binding(),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 15,
+                        resource: self.sky_buffer.as_entire_binding(),
+                    },
                 ],
             });
         self.slots[index] = Some(OutputSlot {
@@ -1236,6 +1254,11 @@ impl HwRtRenderer {
             &self.emitter_buffer,
             0,
             bytemuck::cast_slice(&config.emitters.as_rows()),
+        );
+        self.shared.queue.write_buffer(
+            &self.sky_buffer,
+            0,
+            bytemuck::cast_slice(&config.sky.as_rows()),
         );
         let mv_enabled = config.fsr_mode.is_on();
         self.ensure_slot(slot_index, size, mv_enabled);
