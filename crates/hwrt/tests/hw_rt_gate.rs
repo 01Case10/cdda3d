@@ -1,0 +1,304 @@
+//! Gates for the hardware RT pipeline crate.
+//!
+//! These run on machines that cannot execute RT pipelines (this
+//! VM's llvmpipe included): the WGSL is validated through naga
+//! 31's frontend, the default-on / opt-out contract is checked, and the
+//! enabled path must either produce a sane frame (real RT
+//! hardware) or fail gracefully with `Unsupported` — never panic
+//! and never silently succeed with garbage.
+
+use hwrt::shader::HW_RT_WGSL;
+use hwrt::{probe_support, render_voxel_world, HwRtCamera, HwRtConfig, HwRtError};
+use treebuild::world::{VoxelCell, VoxelWorld};
+
+fn scene() -> VoxelWorld {
+    let mut world = VoxelWorld::new();
+    // Floor slab + one cube on it, so primary hits, a shadow, and
+    // sky all appear in frame.
+    for x in -4..5 {
+        for y in -4..5 {
+            world.set([x, y, 0], VoxelCell::new([0.35, 0.35, 0.38], 1));
+        }
+    }
+    world.set([0, 0, 1], VoxelCell::new([0.85, 0.25, 0.2], 2));
+    world.set([0, 0, 2], VoxelCell::new([0.85, 0.25, 0.2], 2));
+    world
+}
+
+fn camera() -> HwRtCamera {
+    HwRtCamera {
+        eye: [-7.0, -7.0, 7.0],
+        target: [0.5, 0.5, 1.0],
+        fov_y_deg: 55.0,
+        aspect: 1.0,
+    }
+}
+
+#[test]
+fn wgsl_parses_and_validates_with_rt_capabilities() {
+    let module = naga::front::wgsl::parse_str(HW_RT_WGSL)
+        .unwrap_or_else(|e| panic!("WGSL parse failed: {e}"));
+    let mut validator = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::RAY_TRACING_PIPELINE
+            | naga::valid::Capabilities::PRIMITIVE_INDEX,
+    );
+    validator
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("WGSL validation failed: {e}"));
+    let stages: Vec<_> = module
+        .entry_points
+        .iter()
+        .map(|ep| (ep.name.as_str(), ep.stage))
+        .collect();
+    assert!(stages.contains(&("ray_generation", naga::ShaderStage::RayGeneration)));
+    assert!(stages.contains(&("closest_hit", naga::ShaderStage::ClosestHit)));
+    assert!(stages.contains(&("miss", naga::ShaderStage::Miss)));
+}
+
+#[test]
+fn opted_out_config_never_touches_gpu() {
+    let config = HwRtConfig {
+        enabled: false,
+        ..Default::default()
+    };
+    let err = render_voxel_world(&config, &scene(), &camera(), (64, 64)).unwrap_err();
+    assert_eq!(err, HwRtError::Disabled);
+}
+
+#[test]
+fn default_config_is_enabled() {
+    assert!(HwRtConfig::default().enabled);
+}
+
+#[test]
+fn probe_reports_without_creating_device() {
+    match probe_support() {
+        Ok(support) => {
+            assert!(!support.adapter_name.is_empty());
+            // is_supported must agree with the two feature bits.
+            assert_eq!(
+                support.is_supported(),
+                support.ray_tracing_pipelines && support.ray_query && support.primitive_index
+            );
+        }
+        Err(HwRtError::Unsupported(_)) => {
+            // No Vulkan adapter at all is a legitimate answer.
+        }
+        Err(other) => panic!("probe failed unexpectedly: {other}"),
+    }
+}
+
+#[test]
+fn enabled_render_traces_or_fails_gracefully() {
+    let config = HwRtConfig {
+        enabled: true,
+        ..Default::default()
+    };
+    match render_voxel_world(&config, &scene(), &camera(), (64, 64)) {
+        Ok(frame) => {
+            // Real RT hardware: the frame must be sane and the
+            // trace deterministic across a second identical call.
+            assert_eq!(frame.rgba.len(), 64 * 64 * 4);
+            assert_eq!(frame.depth.len(), 64 * 64);
+            assert!(frame.stats.triangles > 0);
+            assert!(frame.stats.faces * 2 == frame.stats.triangles);
+            let hits = frame
+                .depth
+                .iter()
+                .filter(|d| **d < config.max_distance)
+                .count();
+            assert!(hits > 64 * 64 / 4, "only {hits} primary hits");
+            assert!(frame.depth.iter().all(|d| d.is_finite() && *d > 0.0));
+            let again = render_voxel_world(&config, &scene(), &camera(), (64, 64))
+                .expect("second render on supported hardware");
+            assert_eq!(frame.rgba, again.rgba, "trace not deterministic");
+            assert_eq!(frame.depth, again.depth, "depth not deterministic");
+        }
+        Err(HwRtError::Unsupported(msg)) => {
+            // Expected on llvmpipe / non-RT adapters. The message
+            // must name what is missing for the fallback log.
+            assert!(!msg.is_empty());
+            eprintln!("hwrt unsupported here (expected off RT hardware): {msg}");
+        }
+        Err(other) => panic!("enabled render failed unexpectedly: {other}"),
+    }
+}
+
+#[test]
+fn textured_scene_with_fine_model_traces_or_fails_gracefully() {
+    use treebuild::render::TextureSpec;
+
+    // Coarse floor, material 1, flat gray — its texture spec
+    // says red top / green side / blue bottom, so a red floor
+    // proves the spec (not the flat color) drove albedo.
+    let mut coarse = VoxelWorld::new();
+    for x in -3..4 {
+        for y in -3..4 {
+            coarse.set([x, y, 0], VoxelCell::new([0.4, 0.4, 0.4], 1));
+        }
+    }
+    // Fine model: a solid fine block (32^3 fine cells = one
+    // coarse cube) sitting on the floor center, material 2
+    // textured yellow on every face, flat magenta.
+    let mut fine = VoxelWorld::new();
+    for fx in 0..32 {
+        for fy in 0..32 {
+            for fz in 32..64 {
+                fine.set([fx, fy, fz], VoxelCell::new([1.0, 0.0, 1.0], 2));
+            }
+        }
+    }
+    let solid = |rgba: [u8; 4]| -> Vec<u8> { rgba.repeat(4 * 4) };
+    let spec = TextureSpec {
+        tile_size: 4,
+        layers: vec![
+            solid([255, 0, 0, 255]),
+            solid([0, 255, 0, 255]),
+            solid([0, 0, 255, 255]),
+            solid([255, 255, 0, 255]),
+        ],
+        material_layers: vec![[0, 0, 0, 0], [0, 1, 2, 1], [3, 3, 3, 1]],
+        macro_size: 0,
+        macro_layers: Vec::new(),
+        material_macros: Vec::new(),
+        material_blends: Vec::new(),
+        material_side_split: Vec::new(),
+        material_multitile: Vec::new(),
+        material_mask_splits: Vec::new(),
+    };
+    let config = HwRtConfig::default();
+    let cam = HwRtCamera {
+        eye: [0.5, -6.0, 8.0],
+        target: [0.5, 0.5, 1.0],
+        fov_y_deg: 50.0,
+        aspect: 1.0,
+    };
+    match hwrt::render_voxel_scene(
+        &config,
+        &coarse,
+        Some(&fine),
+        Some(&spec),
+        3.0,
+        &cam,
+        (64, 64),
+    ) {
+        Ok(frame) => {
+            let px = |x: usize, y: usize| -> [u8; 4] {
+                let i = (y * 64 + x) * 4;
+                frame.rgba[i..i + 4].try_into().unwrap()
+            };
+            // Center: the fine block's yellow top/side.
+            let center = px(32, 32);
+            assert!(
+                center[0] > 100 && center[1] > 100 && center[2] < 80,
+                "center pixel should be fine-model yellow, got {center:?}"
+            );
+            // Somewhere in frame: red textured floor (flat gray
+            // would have r == g == b; magenta fine-flat would
+            // have b high).
+            let red_floor = frame
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[0] > 100 && p[1] < 80 && p[2] < 80)
+                .count();
+            assert!(red_floor > 100, "only {red_floor} red floor pixels");
+        }
+        Err(HwRtError::Unsupported(msg)) => {
+            eprintln!("hwrt unsupported here (expected off RT hardware): {msg}");
+        }
+        Err(other) => panic!("textured scene render failed unexpectedly: {other}"),
+    }
+}
+
+#[test]
+fn persistent_renderer_reuses_scene_across_frames_and_resize() {
+    let config = HwRtConfig::default();
+    match hwrt::renderer_for_scene(&scene(), None, None, 3.0) {
+        Ok(mut renderer) => {
+            let first = renderer
+                .render(&config, &camera(), (64, 64))
+                .expect("first frame");
+            let again = renderer
+                .render(&config, &camera(), (64, 64))
+                .expect("second frame");
+            assert_eq!(first.rgba, again.rgba, "reuse frame not deterministic");
+            assert_eq!(first.depth, again.depth);
+            // Resize recreates only the output buffers.
+            let resized = renderer
+                .render(&config, &camera(), (32, 48))
+                .expect("resized frame");
+            assert_eq!(resized.rgba.len(), 32 * 48 * 4);
+            assert_eq!(resized.depth.len(), 32 * 48);
+            // Back to the original size still traces the scene.
+            let back = renderer
+                .render(&config, &camera(), (64, 64))
+                .expect("frame after resize");
+            assert_eq!(first.rgba, back.rgba);
+        }
+        Err(HwRtError::Unsupported(msg)) => {
+            eprintln!("hwrt unsupported here (expected off RT hardware): {msg}");
+        }
+        Err(other) => panic!("renderer build failed unexpectedly: {other}"),
+    }
+}
+
+#[test]
+fn gpu_mips_average_distant_checkerboard() {
+    use treebuild::render::TextureSpec;
+
+    let mut coarse = VoxelWorld::new();
+    for x in -20..21 {
+        for y in -20..21 {
+            coarse.set([x, y, 0], VoxelCell::new([0.4, 0.4, 0.4], 1));
+        }
+    }
+    // 64px black/white checkerboard, 1px checks: at distance
+    // the cone LOD is deep in the chain, so the floor must
+    // read mid-gray. Level 0 alone would read black or white.
+    let mut layer = Vec::with_capacity(64 * 64 * 4);
+    for y in 0..64 {
+        for x in 0..64 {
+            let v = if (x + y) % 2 == 0 { 255 } else { 0 };
+            layer.extend_from_slice(&[v, v, v, 255]);
+        }
+    }
+    let spec = TextureSpec {
+        tile_size: 64,
+        layers: vec![layer],
+        material_layers: vec![[0, 0, 0, 0], [0, 0, 0, 1]],
+        macro_size: 0,
+        macro_layers: Vec::new(),
+        material_macros: Vec::new(),
+        material_blends: Vec::new(),
+        material_side_split: Vec::new(),
+        material_multitile: Vec::new(),
+        material_mask_splits: Vec::new(),
+    };
+    let config = HwRtConfig {
+        shadows: false,
+        ..Default::default()
+    };
+    let cam = HwRtCamera {
+        eye: [0.5, 0.5, 60.0],
+        target: [0.5, 0.5, 0.0],
+        fov_y_deg: 40.0,
+        aspect: 1.0,
+    };
+    match hwrt::render_voxel_scene(&config, &coarse, None, Some(&spec), 3.0, &cam, (64, 64)) {
+        Ok(frame) => {
+            let i = (32 * 64 + 32) * 4;
+            let center = &frame.rgba[i..i + 4];
+            assert!(
+                center[0] > 70 && center[0] < 200,
+                "center pixel should be mip-averaged gray, got {center:?}"
+            );
+        }
+        Err(HwRtError::Unsupported(msg)) => {
+            eprintln!("hwrt unsupported here (expected off RT hardware): {msg}");
+        }
+        Err(other) => panic!("mip scene render failed unexpectedly: {other}"),
+    }
+}

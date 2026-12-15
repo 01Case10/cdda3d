@@ -1,0 +1,410 @@
+//! The RT pipeline WGSL: ray generation, closest hit (with a
+//! shadow ray), and miss, in one module.
+//!
+//! Payload protocol: `kind == 0` is a primary ray (raygen ->
+//! closest-hit/miss writes color + depth); `kind == 1` is the
+//! shadow ray the closest-hit shader traces toward the sun
+//! (closest-hit/miss only sets `occluded`). One payload type for
+//! both keeps the shader-binding-table story trivial — there is
+//! exactly one intersection group and one miss shader.
+//!
+//! Albedo mirrors the software tracer's `tex_albedo`: texture
+//! spec layers (top/side/bottom, axis-split sides, macro +
+//! border blend, prop palette words) sampled at the ray-cone
+//! LOD, flat cell color where the spec has no entry. Fine-prop
+//! faces arrive as ordinary faces at 1/32 scale. Remaining
+//! declared gaps: transparency (any-hit), billboards, emitter
+//! blocks, and the software path's sky-GI/bounce terms — see
+//! docs/hw-rt-pipeline.md.
+
+use bytemuck::{Pod, Zeroable};
+
+/// Uniform block shared by all three stages. Layout must match
+/// the WGSL `Uniforms` struct exactly (vec4 rows).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct HwUniforms {
+    /// xyz: eye (grid space), w: max ray distance.
+    pub cam_pos: [f32; 4],
+    /// xyz: forward, w: tan(fov_y / 2).
+    pub cam_fwd: [f32; 4],
+    /// xyz: right, w: aspect (width / height).
+    pub cam_right: [f32; 4],
+    /// xyz: up, w: unused.
+    pub cam_up: [f32; 4],
+    pub sky_color: [f32; 4],
+    /// xyz: direction *toward* the sun (grid space), w: ambient
+    /// floor for the diffuse term.
+    pub sun_dir: [f32; 4],
+    /// xy: viewport size, z: shadows enabled (0/1), w: unused.
+    pub params: [u32; 4],
+    /// x: level_blocks (side-face v span), y: textures present
+    /// (0/1), z: cone-LOD bias, w: cone-LOD NdotV weight.
+    pub tex_params: [f32; 4],
+}
+
+/// Per-face GPU record; `faces[primitive_index / 2]`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct FaceGpu {
+    /// xyz: outward normal, w: unused.
+    pub normal: [f32; 4],
+    pub color: [f32; 4],
+    /// x: material_id, y: lit_level, z: FLAG_* bits, w: unused.
+    pub meta: [u32; 4],
+    /// xyz: cell min corner (coarse grid space), w: cell size.
+    pub cell: [f32; 4],
+}
+
+pub const HW_RT_WGSL: &str = r#"
+enable wgpu_ray_tracing_pipeline;
+enable primitive_index;
+
+struct Uniforms {
+    cam_pos: vec4<f32>,
+    cam_fwd: vec4<f32>,
+    cam_right: vec4<f32>,
+    cam_up: vec4<f32>,
+    sky_color: vec4<f32>,
+    sun_dir: vec4<f32>,
+    params: vec4<u32>,
+    tex_params: vec4<f32>,
+}
+
+struct Face {
+    normal: vec4<f32>,
+    color: vec4<f32>,
+    data: vec4<u32>,
+    cell: vec4<f32>,
+}
+
+struct Payload {
+    color: vec4<f32>,
+    depth: f32,
+    kind: u32,
+    occluded: u32,
+    pad: u32,
+}
+
+@group(0) @binding(0) var tlas: acceleration_structure;
+@group(0) @binding(1) var<uniform> u: Uniforms;
+@group(0) @binding(2) var<storage, read> faces: array<Face>;
+@group(0) @binding(3) var<storage, read_write> color_out: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> depth_out: array<f32>;
+@group(0) @binding(5) var tex_array: texture_2d_array<f32>;
+@group(0) @binding(6) var tex_samp: sampler;
+@group(0) @binding(7) var<storage, read> mat_layers: array<vec4<u32>>;
+@group(0) @binding(8) var macro_array: texture_2d_array<f32>;
+@group(0) @binding(9) var<storage, read> mat_macros: array<vec4<u32>>;
+@group(0) @binding(10) var<storage, read> mat_blends: array<vec4<u32>>;
+@group(0) @binding(11) var<storage, read> mat_side_split: array<vec2<u32>>;
+
+var<ray_payload> payload: Payload;
+var<incoming_ray_payload> incoming: Payload;
+var<ray_payload> shadow_payload: Payload;
+
+const KIND_PRIMARY: u32 = 0u;
+const KIND_SHADOW: u32 = 1u;
+// RayDesc flag: terminate on first hit (shadow rays only need
+// any occluder, not the closest one).
+const FLAG_TERMINATE_ON_FIRST_HIT: u32 = 0x4u;
+const FLAG_MEMORIZED: u32 = 8u;
+
+@ray_generation
+fn ray_generation(
+    @builtin(ray_invocation_id) id: vec3<u32>,
+) {
+    let viewport = vec2<f32>(f32(u.params.x), f32(u.params.y));
+    let px = (f32(id.x) + 0.5) / viewport.x;
+    let py = (f32(id.y) + 0.5) / viewport.y;
+    let ndc = vec2<f32>(px * 2.0 - 1.0, 1.0 - py * 2.0);
+    let dir = normalize(
+        u.cam_fwd.xyz
+        + u.cam_right.xyz * (ndc.x * u.cam_right.w * u.cam_fwd.w)
+        + u.cam_up.xyz * (ndc.y * u.cam_fwd.w)
+    );
+    payload = Payload(vec4<f32>(0.0), u.cam_pos.w, KIND_PRIMARY, 0u, 0u);
+    let desc = RayDesc(0u, 0xffu, 0.001, u.cam_pos.w, u.cam_pos.xyz, dir);
+    traceRay(tlas, desc, &payload);
+    let idx = id.y * u.params.x + id.x;
+    color_out[idx] = payload.color;
+    depth_out[idx] = payload.depth;
+}
+
+fn lit_factor(lit: u32) -> f32 {
+    // Protocol LitLevel: 0 dark, 1 low, 2 bright-only, 3 lit,
+    // 4 bright, 5 memorized. Blank (6) never reaches geometry.
+    // Same table as the software tracer's lit_factor.
+    switch lit {
+        case 0u: { return 0.25; }
+        case 1u: { return 0.45; }
+        case 2u: { return 0.65; }
+        case 3u: { return 0.85; }
+        case 4u: { return 1.0; }
+        case 5u: { return 0.5; }
+        default: { return 0.85; }
+    }
+}
+
+
+const FLAG_CUTOUT: u32 = 2u;
+const BLEND_HALF: f32 = 0.5;
+
+// Ray-cone LOD, the software tracer's cone_lod_adj with the
+// per-face adjustment log2(cell_size) (fine faces: -5, the
+// FINE_LOD_ADJUST mirror).
+fn cone_lod(t: f32, n_dot_v: f32, cell_size: f32) -> f32 {
+    let dims = textureDimensions(tex_array, 0u);
+    let delta = 0.5 * log2(f32(dims.x * dims.y));
+    let spread = atan(2.0 * u.cam_fwd.w / f32(u.params.y));
+    let w_hit = max(spread * t, 1e-4);
+    let cosang = max(abs(n_dot_v), 1e-4);
+    var lod = delta + log2(w_hit) - u.tex_params.w * log2(cosang)
+        + u.tex_params.z + log2(max(cell_size, 1e-6));
+    if lod != lod {
+        lod = 0.0;
+    }
+    let max_mip = f32(textureNumLevels(tex_array) - 1u);
+    return clamp(lod, 0.0, max_mip);
+}
+
+// Port of the software tracer's tex_albedo (treebuild render):
+// palette words, top/side/bottom + axis-split sides, macro top
+// with border height-blend, cutout alpha fallback to flat.
+// `hitp`/`voxel_min` are coarse grid space (the software
+// shader's wpos; its tree_origin is already folded in here).
+fn tex_albedo(face: Face, hitp: vec3<f32>, lod: f32) -> vec3<f32> {
+    let flat = face.color.rgb;
+    if u.tex_params.y == 0.0 {
+        return flat;
+    }
+    let material_id = face.data.x;
+    if material_id >= arrayLength(&mat_layers) {
+        return flat;
+    }
+    let ml = mat_layers[material_id];
+    if ml.w == 0u {
+        return flat;
+    }
+    if (ml.x & 0xC0000000u) == 0x40000000u {
+        let first = ml.x & 0xFFFu;
+        let slot = (ml.x >> 12u) & 0x3FFFFu;
+        let dims = textureDimensions(tex_array, 0u);
+        let per = dims.x * dims.y;
+        let layer = first + slot / per;
+        let texel_idx = slot % per;
+        let xy = vec2<i32>(i32(texel_idx % dims.x), i32(texel_idx / dims.x));
+        let texel = textureLoad(tex_array, xy, i32(layer), 0);
+        if (face.data.z & FLAG_CUTOUT) != 0u && texel.a < 0.5 {
+            return flat;
+        }
+        return texel.rgb;
+    }
+    let n = face.normal.xyz;
+    let voxel_min = face.cell.xyz;
+    var uv = vec2<f32>(0.0, 0.0);
+    var layer = ml.y;
+    if abs(n.z) > 0.5 {
+        uv = vec2<f32>(hitp.x, hitp.y);
+        layer = select(ml.z, ml.x, n.z > 0.0);
+        if n.z > 0.0 && material_id < arrayLength(&mat_macros) {
+            let mm = mat_macros[material_id];
+            if mm.w != 0u {
+                let muv = vec2<f32>(hitp.x, hitp.y) / f32(mm.z);
+                let mlod = max(lod - log2(f32(mm.z)), 0.0);
+                let mt = textureSampleLevel(macro_array, tex_samp, muv, i32(mm.x), mlod);
+                var top = mt;
+                if material_id < arrayLength(&mat_blends) {
+                    let mb = mat_blends[material_id];
+                    if mb.w != 0u {
+                        let nmt = textureSampleLevel(macro_array, tex_samp, muv, i32(mb.x), mlod);
+                        let own_h = textureSampleLevel(macro_array, tex_samp, muv, i32(mm.y), mlod).r;
+                        let nbr_h = textureSampleLevel(macro_array, tex_samp, muv, i32(mb.y), mlod).r;
+                        var dist = 0.0;
+                        if mb.z == 0u {
+                            dist = (voxel_min.x + face.cell.w) - hitp.x;
+                        } else if mb.z == 1u {
+                            dist = hitp.x - voxel_min.x;
+                        } else if mb.z == 2u {
+                            dist = (voxel_min.y + face.cell.w) - hitp.y;
+                        } else {
+                            dist = hitp.y - voxel_min.y;
+                        }
+                        let wgt = clamp(0.5 - dist / (2.0 * BLEND_HALF), 0.0, 1.0);
+                        if nbr_h + wgt * 2.0 > own_h + (1.0 - wgt) * 2.0 {
+                            top = nmt;
+                        }
+                    }
+                }
+                if (face.data.z & FLAG_CUTOUT) != 0u && top.a < 0.5 {
+                    return flat;
+                }
+                return top.rgb;
+            }
+        }
+    } else if abs(n.x) > 0.5 {
+        uv = vec2<f32>(hitp.y, 1.0 - fract(hitp.z / max(u.tex_params.x, 0.001)));
+        if material_id < arrayLength(&mat_side_split) {
+            layer = mat_side_split[material_id].x;
+        }
+    } else {
+        uv = vec2<f32>(hitp.x, 1.0 - fract(hitp.z / max(u.tex_params.x, 0.001)));
+        if material_id < arrayLength(&mat_side_split) {
+            layer = mat_side_split[material_id].y;
+        }
+    }
+    let texel = textureSampleLevel(tex_array, tex_samp, uv, i32(layer), lod);
+    if (face.data.z & FLAG_CUTOUT) != 0u && texel.a < 0.5 {
+        return flat;
+    }
+    return texel.rgb;
+}
+
+@closest_hit @incoming_payload(incoming)
+fn closest_hit(
+    @builtin(primitive_index) primitive_index: u32,
+    @builtin(ray_t_current_max) hit_t: f32,
+    @builtin(world_ray_origin) ray_origin: vec3<f32>,
+    @builtin(world_ray_direction) ray_dir: vec3<f32>,
+) {
+    if (incoming.kind == KIND_SHADOW) {
+        incoming.occluded = 1u;
+        return;
+    }
+    let face = faces[primitive_index / 2u];
+    let normal = face.normal.xyz;
+    let sun = normalize(u.sun_dir.xyz);
+    var shadow = 0.0;
+    if (u.params.z != 0u) {
+        let shadow_origin = ray_origin + ray_dir * hit_t;
+        shadow_payload = Payload(vec4<f32>(0.0), 0.0, KIND_SHADOW, 0u, 0u);
+        let desc = RayDesc(
+            FLAG_TERMINATE_ON_FIRST_HIT,
+            0xffu,
+            0.001,
+            u.cam_pos.w,
+            shadow_origin + normal * 0.002,
+            sun,
+        );
+        traceRay(tlas, desc, &shadow_payload);
+        shadow = f32(shadow_payload.occluded);
+    }
+    let diffuse = u.sun_dir.w
+        + (1.0 - u.sun_dir.w) * max(dot(normal, sun), 0.0) * (1.0 - 0.85 * shadow);
+    let hit_point = ray_origin + ray_dir * hit_t;
+    let lod = cone_lod(hit_t, dot(normal, -ray_dir), face.cell.w);
+    let albedo = tex_albedo(face, hit_point, lod);
+    var rgb = albedo * lit_factor(face.data.y) * diffuse;
+    if ((face.data.z & FLAG_MEMORIZED) != 0u) {
+        let grey = dot(rgb, vec3<f32>(0.299, 0.587, 0.114));
+        rgb = mix(rgb, vec3<f32>(grey), 0.75);
+    }
+    incoming.color = vec4<f32>(rgb, face.color.a);
+    incoming.depth = hit_t;
+}
+
+@miss @incoming_payload(incoming)
+fn miss(
+    @builtin(world_ray_direction) ray_dir: vec3<f32>,
+) {
+    if (incoming.kind == KIND_SHADOW) {
+        incoming.occluded = 0u;
+        return;
+    }
+    // Simple vertical sky gradient around the uniform sky color.
+    let t = clamp(ray_dir.z * 0.5 + 0.5, 0.0, 1.0);
+    let rgb = u.sky_color.rgb * (0.75 + 0.45 * t);
+    incoming.color = vec4<f32>(rgb, u.sky_color.a);
+    incoming.depth = u.cam_pos.w;
+}
+"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gpu_struct_layouts_match_wgsl_rows() {
+        // 8 vec4 rows of uniforms, 4 vec4 rows per face.
+        assert_eq!(std::mem::size_of::<HwUniforms>(), 8 * 16);
+        assert_eq!(std::mem::size_of::<FaceGpu>(), 4 * 16);
+    }
+}
+
+/// GPU mip generation for texture arrays: the compute twin of
+/// treebuild's CPU `lod::mip_chain` (premultiplied 2x2
+/// downsample + alpha-coverage rescale to level 0's mean
+/// alpha). Modes: 0 = sum level-0 alpha per layer into
+/// `sums[layer]`; 1 = downsample src mip to dst mip, summing
+/// generated alpha into `sums[layers + layer]`; 2 = rescale
+/// alpha coverage (src = generated mip, dst = scratch array
+/// the caller copies back). Only level 0 crosses the bus.
+pub const MIP_WGSL: &str = r#"
+struct Params {
+    src_size: u32,
+    dst_size: u32,
+    layers: u32,
+    mode: u32,
+}
+
+@group(0) @binding(0) var src: texture_2d_array<f32>;
+@group(0) @binding(1) var dst: texture_storage_2d_array<rgba8unorm, write>;
+@group(0) @binding(2) var<storage, read_write> sums: array<atomic<u32>>;
+@group(0) @binding(3) var<uniform> p: Params;
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    if id.z >= p.layers {
+        return;
+    }
+    if p.mode == 0u {
+        if id.x >= p.src_size || id.y >= p.src_size {
+            return;
+        }
+        let a = textureLoad(src, vec2<i32>(id.xy), i32(id.z), 0).a;
+        atomicAdd(&sums[id.z], u32(round(a * 255.0)));
+        return;
+    }
+    if id.x >= p.dst_size || id.y >= p.dst_size {
+        return;
+    }
+    if p.mode == 1u {
+        var sum = vec4<f32>(0.0);
+        for (var dy = 0u; dy < 2u; dy++) {
+            for (var dx = 0u; dx < 2u; dx++) {
+                let sx = min(id.x * 2u + dx, p.src_size - 1u);
+                let sy = min(id.y * 2u + dy, p.src_size - 1u);
+                let px = textureLoad(src, vec2<i32>(vec2<u32>(sx, sy)), i32(id.z), 0);
+                sum += vec4<f32>(px.rgb * px.a, px.a);
+            }
+        }
+        let mean_a = sum.a / 4.0;
+        var rgb = vec3<f32>(0.0);
+        if mean_a > 0.001 {
+            rgb = (sum.rgb / 4.0) / mean_a;
+        }
+        textureStore(dst, id.xy, id.z, vec4<f32>(rgb, mean_a));
+        atomicAdd(&sums[p.layers + id.z], u32(round(mean_a * 255.0)));
+        return;
+    }
+    // Mode 2: alpha-coverage rescale. src_size carries the
+    // level-0 edge (target mean denominator), dst_size the
+    // generated level's edge.
+    let px = textureLoad(src, vec2<i32>(id.xy), i32(id.z), 0);
+    let target_mean = f32(atomicLoad(&sums[id.z])) / f32(p.src_size * p.src_size);
+    let cur_mean = f32(atomicLoad(&sums[p.layers + id.z])) / f32(p.dst_size * p.dst_size);
+    var out = px;
+    if target_mean > 0.0 && cur_mean > 0.0 && target_mean < 255.0 {
+        let factor = target_mean / cur_mean;
+        if abs(factor - 1.0) >= 1e-6 {
+            let a = clamp(round(px.a * 255.0 * factor), 0.0, 255.0) / 255.0;
+            var rgb = px.rgb;
+            if a <= 0.0 {
+                rgb = vec3<f32>(0.0);
+            }
+            out = vec4<f32>(rgb, a);
+        }
+    }
+    textureStore(dst, id.xy, id.z, out);
+}
+"#;

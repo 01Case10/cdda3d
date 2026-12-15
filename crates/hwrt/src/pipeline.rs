@@ -1,0 +1,1139 @@
+//! The wgpu 31 device work: adapter pick, BLAS/TLAS build, RT
+//! pipeline creation, trace, and readback.
+//!
+//! Everything here runs only behind `HwRtConfig::enabled`
+//! (checked in `lib.rs` before geometry extraction). The Vulkan
+//! backend is requested explicitly: wgpu's RT pipelines are
+//! Vulkan-only in practice, and on Joey's PC that is the backend
+//! the RX 9070 XT exposes them through.
+
+use std::time::Instant;
+
+use glam::Vec3;
+use wgpu31 as wgpu;
+
+use treebuild::render::TextureSpec;
+
+use crate::geometry::HwGeometry;
+use crate::shader::{FaceGpu, HwUniforms, HW_RT_WGSL};
+use crate::{HwRtCamera, HwRtConfig, HwRtError, HwRtFrame, HwRtStats, HwRtSupport};
+
+const REQUIRED_FEATURES: wgpu::Features = wgpu::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES
+    .union(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
+    // The closest-hit shader maps primitive_index / 2 to the
+    // per-face record; the WGSL extension is feature-gated.
+    .union(wgpu::Features::PRIMITIVE_INDEX);
+
+fn instance() -> wgpu::Instance {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = wgpu::Backends::VULKAN;
+    wgpu::Instance::new(desc)
+}
+
+fn device_rank(info: &wgpu::AdapterInfo) -> u32 {
+    match info.device_type {
+        wgpu::DeviceType::DiscreteGpu => 4,
+        wgpu::DeviceType::IntegratedGpu => 3,
+        wgpu::DeviceType::VirtualGpu => 2,
+        wgpu::DeviceType::Other => 1,
+        wgpu::DeviceType::Cpu => 0,
+    }
+}
+
+/// Pick the best Vulkan adapter: one with the required features
+/// beats one without; discrete beats integrated beats software.
+async fn pick_adapter() -> Result<wgpu::Adapter, HwRtError> {
+    let adapters = instance().enumerate_adapters(wgpu::Backends::VULKAN).await;
+    adapters
+        .into_iter()
+        .max_by_key(|adapter| {
+            let supported = adapter.features().contains(REQUIRED_FEATURES);
+            (supported, device_rank(&adapter.get_info()))
+        })
+        .ok_or_else(|| HwRtError::Unsupported("no Vulkan adapter found".to_string()))
+}
+
+pub fn probe_support() -> Result<HwRtSupport, HwRtError> {
+    let adapter = pollster::block_on(pick_adapter())?;
+    let info = adapter.get_info();
+    let features = adapter.features();
+    Ok(HwRtSupport {
+        adapter_name: info.name.clone(),
+        backend: format!("{:?}", info.backend),
+        device_type: format!("{:?}", info.device_type),
+        ray_tracing_pipelines: features
+            .contains(wgpu::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES),
+        ray_query: features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY),
+        primitive_index: features.contains(wgpu::Features::PRIMITIVE_INDEX),
+        max_ray_recursion_depth: adapter.limits().max_ray_recursion_depth,
+    })
+}
+
+fn create_buffer(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    bytes: &[u8],
+    usage: wgpu::BufferUsages,
+) -> wgpu::Buffer {
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: bytes.len() as u64,
+        usage: usage | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&buffer, 0, bytes);
+    buffer
+}
+
+fn create_output_buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    })
+}
+
+/// Copy `src` (first `size` bytes) into a staging buffer and map
+/// it back. The caller has already submitted the trace; this
+/// submits only the copy.
+fn readback(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    src: &wgpu::Buffer,
+    size: u64,
+) -> Result<Vec<u8>, HwRtError> {
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("hwrt-readback"),
+        size,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("hwrt-readback-copy"),
+    });
+    encoder.copy_buffer_to_buffer(src, 0, &staging, 0, size);
+    queue.submit([encoder.finish()]);
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let slice = staging.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        let _ = tx.send(result);
+    });
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    rx.recv()
+        .map_err(|_| HwRtError::Readback("map channel closed".into()))?
+        .map_err(|e| HwRtError::Readback(e.to_string()))?;
+    let bytes = {
+        let data = slice
+            .get_mapped_range()
+            .map_err(|e| HwRtError::Readback(e.to_string()))?;
+        data.to_vec()
+    };
+    staging.unmap();
+    Ok(bytes)
+}
+
+fn uniforms(
+    config: &HwRtConfig,
+    camera: &HwRtCamera,
+    size: (u32, u32),
+    shadows_active: bool,
+    level_blocks: f32,
+    textures_present: bool,
+) -> HwUniforms {
+    let eye = Vec3::from_array(camera.eye);
+    let target = Vec3::from_array(camera.target);
+    let fwd = (target - eye).normalize_or_zero();
+    // Grid-space up is +z (same basis as treebuild::RtCamera).
+    let right = fwd.cross(Vec3::Z).normalize_or_zero();
+    let up = right.cross(fwd);
+    let sun = Vec3::from_array(config.sun_direction).normalize_or_zero();
+    HwUniforms {
+        cam_pos: [eye.x, eye.y, eye.z, config.max_distance],
+        cam_fwd: [
+            fwd.x,
+            fwd.y,
+            fwd.z,
+            (camera.fov_y_deg.to_radians() * 0.5).tan(),
+        ],
+        cam_right: [right.x, right.y, right.z, camera.aspect],
+        cam_up: [up.x, up.y, up.z, 0.0],
+        sky_color: config.sky_color,
+        sun_dir: [sun.x, sun.y, sun.z, config.ambient],
+        params: [size.0, size.1, u32::from(shadows_active), 0],
+        tex_params: [
+            level_blocks,
+            if textures_present { 1.0 } else { 0.0 },
+            treebuild::lod::LOD_BIAS,
+            treebuild::lod::NDOTV_WEIGHT,
+        ],
+    }
+}
+
+/// GPU form of a `TextureSpec` (or the 1x1 dummy when the scene
+/// has none, so the bind-group layout never changes) — the
+/// wgpu-31 twin of treebuild's `TextureSet::from_spec`: CPU mip
+/// chains, trilinear sampler with Nearest magnification, Repeat
+/// addressing, lookup buffers resolved through the spec's
+/// fallback rules.
+struct HwTextureSet {
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    _macro_texture: wgpu::Texture,
+    macro_view: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    layers_buffer: wgpu::Buffer,
+    macros_buffer: wgpu::Buffer,
+    blends_buffer: wgpu::Buffer,
+    side_split_buffer: wgpu::Buffer,
+}
+
+fn upload_layer_array(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    tile_size: u32,
+    layers: &[Vec<u8>],
+) -> Result<(wgpu::Texture, wgpu::TextureView, u32), HwRtError> {
+    if tile_size == 0 || layers.is_empty() {
+        return Err(HwRtError::InvalidInput(format!(
+            "texture set {label}: tile_size {tile_size}, {} layers",
+            layers.len()
+        )));
+    }
+    let expect = (tile_size * tile_size * 4) as usize;
+    for (i, layer) in layers.iter().enumerate() {
+        if layer.len() != expect {
+            return Err(HwRtError::InvalidInput(format!(
+                "texture layer {i} has {} bytes, expected {expect}",
+                layer.len()
+            )));
+        }
+    }
+    // Only level 0 crosses the bus; the mip chain is generated
+    // on GPU (MIP_WGSL, the compute twin of the CPU chain).
+    let mip_levels = 32 - tile_size.leading_zeros();
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: tile_size,
+            height: tile_size,
+            depth_or_array_layers: layers.len() as u32,
+        },
+        mip_level_count: mip_levels,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::STORAGE_BINDING
+            | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
+    });
+    for (i, layer) in layers.iter().enumerate() {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: i as u32,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            layer,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(tile_size * 4),
+                rows_per_image: Some(tile_size),
+            },
+            wgpu::Extent3d {
+                width: tile_size,
+                height: tile_size,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    if mip_levels > 1 {
+        generate_mips(
+            device,
+            queue,
+            &texture,
+            tile_size,
+            layers.len() as u32,
+            mip_levels,
+        );
+    }
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    Ok((texture, view, mip_levels))
+}
+
+/// GPU mip chain: alpha-sum level 0, then per level a
+/// premultiplied downsample + alpha-coverage rescale (via a
+/// scratch array copied back, since one mip cannot be sampled
+/// and storage-written in the same pass).
+fn generate_mips(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    tile_size: u32,
+    layer_count: u32,
+    mip_levels: u32,
+) {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("hwrt-mip-shader"),
+        source: wgpu::ShaderSource::Wgsl(crate::shader::MIP_WGSL.into()),
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("hwrt-mip-pipeline"),
+        layout: None,
+        module: &module,
+        entry_point: Some("main"),
+        compilation_options: wgpu::PipelineCompilationOptions::default(),
+        cache: None,
+    });
+    let layout = pipeline.get_bind_group_layout(0);
+    let sums = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("hwrt-mip-sums"),
+        size: (layer_count as u64) * 2 * 4,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let params = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("hwrt-mip-params"),
+        size: 16,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mip_view = |level: u32| {
+        texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            base_mip_level: level,
+            mip_level_count: Some(1),
+            ..Default::default()
+        })
+    };
+    let dispatch = |src_view: &wgpu::TextureView,
+                    dst_view: &wgpu::TextureView,
+                    src_size: u32,
+                    dst_size: u32,
+                    mode: u32| {
+        queue.write_buffer(
+            &params,
+            0,
+            bytemuck::cast_slice(&[src_size, dst_size, layer_count, mode]),
+        );
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("hwrt-mip-bind-group"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(src_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(dst_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: sums.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: params.as_entire_binding(),
+                },
+            ],
+        });
+        let grid = if mode == 0 { src_size } else { dst_size };
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("hwrt-mip-pass"),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("hwrt-mip-compute"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.dispatch_workgroups(grid.div_ceil(8), grid.div_ceil(8), layer_count);
+        }
+        queue.submit([encoder.finish()]);
+    };
+
+    // Mode 0: level-0 alpha sums (dst binding unused; bind
+    // level 1's view to satisfy the layout).
+    queue.write_buffer(&sums, 0, &vec![0u8; (layer_count as usize) * 8]);
+    dispatch(&mip_view(0), &mip_view(1), tile_size, tile_size, 0);
+
+    let mut src_size = tile_size;
+    for level in 1..mip_levels {
+        let dst_size = (src_size / 2).max(1);
+        // Clear the generated-level sums (second half).
+        queue.write_buffer(
+            &sums,
+            (layer_count as u64) * 4,
+            &vec![0u8; (layer_count as usize) * 4],
+        );
+        dispatch(
+            &mip_view(level - 1),
+            &mip_view(level),
+            src_size,
+            dst_size,
+            1,
+        );
+        // Rescale into scratch, copy back over the level.
+        let scratch = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hwrt-mip-scratch"),
+            size: wgpu::Extent3d {
+                width: dst_size,
+                height: dst_size,
+                depth_or_array_layers: layer_count,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
+        });
+        let scratch_view = scratch.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        dispatch(&mip_view(level), &scratch_view, tile_size, dst_size, 2);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("hwrt-mip-copy-back"),
+        });
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &scratch,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: level,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width: dst_size,
+                height: dst_size,
+                depth_or_array_layers: layer_count,
+            },
+        );
+        queue.submit([encoder.finish()]);
+        src_size = dst_size;
+    }
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+}
+
+fn storage_buffer<T: bytemuck::Pod>(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    data: &[T],
+) -> wgpu::Buffer {
+    create_buffer(
+        device,
+        queue,
+        label,
+        bytemuck::cast_slice(data),
+        wgpu::BufferUsages::STORAGE,
+    )
+}
+
+fn upload_textures(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    spec: Option<&TextureSpec>,
+) -> Result<HwTextureSet, HwRtError> {
+    let dummy_layers = vec![vec![255u8, 255, 255, 255]];
+    let (tile_size, layers, material_layers) = match spec {
+        Some(spec) => (
+            spec.tile_size,
+            &spec.layers,
+            if spec.material_layers.is_empty() {
+                vec![[0, 0, 0, 0]]
+            } else {
+                spec.material_layers.clone()
+            },
+        ),
+        None => (1, &dummy_layers, vec![[0, 0, 0, 0]]),
+    };
+    let (texture, view, mip_levels) =
+        upload_layer_array(device, queue, "hwrt-texture-array", tile_size, layers)?;
+    let (macro_size, macro_layers, material_macros, material_blends) = match spec {
+        Some(spec) if spec.macro_size > 0 && !spec.macro_layers.is_empty() => (
+            spec.macro_size,
+            &spec.macro_layers,
+            if spec.material_macros.is_empty() {
+                vec![[0, 0, 0, 0]]
+            } else {
+                spec.material_macros.clone()
+            },
+            if spec.material_blends.is_empty() {
+                vec![[0, 0, 0, 0]]
+            } else {
+                spec.material_blends.clone()
+            },
+        ),
+        _ => (1, &dummy_layers, vec![[0, 0, 0, 0]], vec![[0, 0, 0, 0]]),
+    };
+    let (macro_texture, macro_view, _) =
+        upload_layer_array(device, queue, "hwrt-macro-array", macro_size, macro_layers)?;
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("hwrt-texture-sampler"),
+        mag_filter: wgpu::FilterMode::Nearest,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        lod_min_clamp: 0.0,
+        lod_max_clamp: (mip_levels - 1) as f32,
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        ..Default::default()
+    });
+    let side_split: Vec<[u32; 2]> = (0..material_layers.len())
+        .map(|i| match spec {
+            Some(spec) => spec.side_split_for(i),
+            None => [0, 0],
+        })
+        .collect();
+    Ok(HwTextureSet {
+        _texture: texture,
+        view,
+        _macro_texture: macro_texture,
+        macro_view,
+        sampler,
+        layers_buffer: storage_buffer(device, queue, "hwrt-material-layers", &material_layers),
+        macros_buffer: storage_buffer(device, queue, "hwrt-material-macros", &material_macros),
+        blends_buffer: storage_buffer(device, queue, "hwrt-material-blends", &material_blends),
+        side_split_buffer: storage_buffer(device, queue, "hwrt-material-side-split", &side_split),
+    })
+}
+
+/// Process-wide GPU state shared by every renderer: one
+/// device, one pipeline, and a texture-set cache keyed by
+/// spec content hash — scene rebuilds with an unchanged spec
+/// stream nothing (the resident arrays are reused), and only
+/// a changed spec uploads (level 0 only; mips are GPU-made).
+struct Shared {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    adapter_name: String,
+    backend: String,
+    max_recursion_depth: u32,
+    max_blas_primitive_count: u32,
+    layout: wgpu::BindGroupLayout,
+    pipeline: wgpu::RayTracingPipeline,
+    tex_cache: std::sync::Mutex<Vec<(u64, std::sync::Arc<HwTextureSet>)>>,
+}
+
+fn spec_hash(spec: Option<&TextureSpec>) -> u64 {
+    // FNV-1a over everything upload_textures consumes.
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let mut mix = |bytes: &[u8]| {
+        for &b in bytes {
+            hash ^= b as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+    };
+    match spec {
+        None => mix(&[0]),
+        Some(spec) => {
+            mix(&[1]);
+            mix(&spec.tile_size.to_le_bytes());
+            mix(&spec.macro_size.to_le_bytes());
+            for layer in spec.layers.iter().chain(spec.macro_layers.iter()) {
+                mix(&(layer.len() as u64).to_le_bytes());
+                mix(layer);
+            }
+            for table in [
+                &spec.material_layers,
+                &spec.material_macros,
+                &spec.material_blends,
+            ] {
+                for row in table.iter() {
+                    for v in row {
+                        mix(&v.to_le_bytes());
+                    }
+                }
+            }
+            for row in spec.material_side_split.iter() {
+                for v in row {
+                    mix(&v.to_le_bytes());
+                }
+            }
+        }
+    }
+    hash
+}
+
+impl Shared {
+    fn textures_for(
+        &self,
+        spec: Option<&TextureSpec>,
+    ) -> Result<std::sync::Arc<HwTextureSet>, HwRtError> {
+        let hash = spec_hash(spec);
+        {
+            let cache = self.tex_cache.lock().expect("tex cache lock");
+            if let Some((_, set)) = cache.iter().find(|(h, _)| *h == hash) {
+                return Ok(set.clone());
+            }
+        }
+        let set = std::sync::Arc::new(upload_textures(&self.device, &self.queue, spec)?);
+        let mut cache = self.tex_cache.lock().expect("tex cache lock");
+        cache.push((hash, set.clone()));
+        // Keep the two most recent sets resident (current scene
+        // + one predecessor for A/B rebuilds).
+        while cache.len() > 2 {
+            cache.remove(0);
+        }
+        Ok(set)
+    }
+}
+
+fn shared() -> Result<std::sync::Arc<Shared>, HwRtError> {
+    static SHARED: std::sync::OnceLock<Result<std::sync::Arc<Shared>, String>> =
+        std::sync::OnceLock::new();
+    match SHARED.get_or_init(|| pollster::block_on(Shared::new()).map_err(|e| e.to_string())) {
+        Ok(shared) => Ok(shared.clone()),
+        Err(message) => Err(HwRtError::Unsupported(message.clone())),
+    }
+}
+
+impl Shared {
+    async fn new() -> Result<std::sync::Arc<Self>, HwRtError> {
+        let adapter = pick_adapter().await?;
+        let info = adapter.get_info();
+        let features = adapter.features();
+        if !features.contains(REQUIRED_FEATURES) {
+            return Err(HwRtError::Unsupported(format!(
+                "adapter '{}' ({:?}) lacks EXPERIMENTAL_RAY_TRACING_PIPELINES / \
+                 EXPERIMENTAL_RAY_QUERY / PRIMITIVE_INDEX \
+                 (pipelines={}, ray_query={}, primitive_index={})",
+                info.name,
+                info.backend,
+                features.contains(wgpu::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES),
+                features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY),
+                features.contains(wgpu::Features::PRIMITIVE_INDEX),
+            )));
+        }
+        let adapter_limits = adapter.limits();
+        let max_recursion_depth = adapter_limits.max_ray_recursion_depth.min(2);
+        if max_recursion_depth == 0 {
+            return Err(HwRtError::Unsupported(format!(
+                "adapter '{}' reports max_ray_recursion_depth 0",
+                info.name
+            )));
+        }
+        let mut required_limits = wgpu::Limits::default()
+            .using_acceleration_structure_values(adapter_limits.clone())
+            .using_minimum_supported_ray_tracing_pipeline_values();
+        required_limits.max_ray_recursion_depth = max_recursion_depth;
+        required_limits.max_ray_dispatch_count = required_limits
+            .max_ray_dispatch_count
+            .min(adapter_limits.max_ray_dispatch_count);
+        required_limits.max_storage_buffer_binding_size =
+            adapter_limits.max_storage_buffer_binding_size;
+        required_limits.max_buffer_size = adapter_limits.max_buffer_size;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("hwrt-device"),
+                required_features: REQUIRED_FEATURES,
+                required_limits,
+                default_queue: wgpu::QueueDescriptor { label: None },
+                // SAFETY: opting into wgpu's experimental RT
+                // pipeline API is the entire point of this crate;
+                // validation errors are captured and surfaced as
+                // HwRtError::Validation instead of being ignored.
+                experimental_features: unsafe { wgpu::ExperimentalFeatures::enabled() },
+                memory_hints: wgpu::MemoryHints::default(),
+                trace: wgpu::Trace::Off,
+            })
+            .await
+            .map_err(|e| HwRtError::Device(e.to_string()))?;
+
+        let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let storage = |read_only: bool| wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        };
+        let texture_ty = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        };
+        let closest = wgpu::ShaderStages::CLOSEST_HIT;
+        let entry = |binding: u32, visibility: wgpu::ShaderStages, ty: wgpu::BindingType| {
+            wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility,
+                ty,
+                count: None,
+            }
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("hwrt-bind-group-layout"),
+            entries: &[
+                entry(
+                    0,
+                    wgpu::ShaderStages::RAY_GENERATION | closest,
+                    wgpu::BindingType::AccelerationStructure {
+                        vertex_return: false,
+                    },
+                ),
+                entry(
+                    1,
+                    wgpu::ShaderStages::RAY_GENERATION | closest | wgpu::ShaderStages::MISS,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(2, closest, storage(true)),
+                entry(3, wgpu::ShaderStages::RAY_GENERATION, storage(false)),
+                entry(4, wgpu::ShaderStages::RAY_GENERATION, storage(false)),
+                entry(5, closest, texture_ty),
+                entry(
+                    6,
+                    closest,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                ),
+                entry(7, closest, storage(true)),
+                entry(8, closest, texture_ty),
+                entry(9, closest, storage(true)),
+                entry(10, closest, storage(true)),
+                entry(11, closest, storage(true)),
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("hwrt-pipeline-layout"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("hwrt-shader"),
+            source: wgpu::ShaderSource::Wgsl(HW_RT_WGSL.into()),
+        });
+        let compilation = module.get_compilation_info().await;
+        let errors: Vec<&str> = compilation
+            .messages
+            .iter()
+            .filter(|m| m.message_type == wgpu::CompilationMessageType::Error)
+            .map(|m| m.message.as_str())
+            .collect();
+        if !errors.is_empty() {
+            return Err(HwRtError::Validation(format!(
+                "shader compilation: {}",
+                errors.join("; ")
+            )));
+        }
+        let stage = |entry_point: &'static str| wgpu::RayTracingStage {
+            module: &module,
+            entry_point: Some(entry_point),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        };
+        let pipeline = device.create_ray_tracing_pipeline(&wgpu::RayTracingPipelineDescriptor {
+            label: Some("hwrt-pipeline"),
+            layout: Some(&pipeline_layout),
+            ray_generation: stage("ray_generation"),
+            miss: stage("miss"),
+            intersections: &[wgpu::RayTracingIntersectionDescriptor::Triangle {
+                closest_hit: stage("closest_hit"),
+                any_hit: None,
+            }],
+            max_recursion_depth,
+            cache: None,
+        });
+        if let Some(error) = error_scope.pop().await {
+            return Err(HwRtError::Validation(error.to_string()));
+        }
+        Ok(std::sync::Arc::new(Self {
+            device,
+            queue,
+            adapter_name: info.name.clone(),
+            backend: format!("{:?}", info.backend),
+            max_recursion_depth,
+            max_blas_primitive_count: adapter_limits.max_blas_primitive_count,
+            layout,
+            pipeline,
+            tex_cache: std::sync::Mutex::new(Vec::new()),
+        }))
+    }
+}
+
+/// Persistent hardware renderer for one scene: device, BLAS/
+/// TLAS, texture arrays, pipeline and bindings are built once
+/// at construction; a frame is a uniform write, one
+/// `trace_rays` dispatch, and the readback. Output buffers are
+/// recreated only when the frame size changes. The engine
+/// holds one per built scene (its scene cache already rebuilds
+/// only when scene inputs change), so steady-state live frames
+/// do no CPU geometry, upload, or AS work.
+pub struct HwRtRenderer {
+    shared: std::sync::Arc<Shared>,
+    level_blocks: f32,
+    textures_present: bool,
+    cells: usize,
+    faces: usize,
+    triangles: usize,
+    blas_build_ms: f64,
+    // Kept alive for the bind group / TLAS.
+    _blas: wgpu::Blas,
+    tlas: wgpu::Tlas,
+    _vertex_buffer: wgpu::Buffer,
+    _index_buffer: wgpu::Buffer,
+    face_buffer: wgpu::Buffer,
+    uniform_buffer: wgpu::Buffer,
+    textures: std::sync::Arc<HwTextureSet>,
+    output: Option<(u32, u32, wgpu::Buffer, wgpu::Buffer, wgpu::BindGroup)>,
+}
+
+impl HwRtRenderer {
+    /// Build the renderer for `geometry` + `spec`. All the
+    /// expensive work (adapter/device, BLAS build, texture
+    /// upload with CPU mip chains, pipeline compile) happens
+    /// here, once.
+    pub fn new(
+        geometry: &HwGeometry,
+        spec: Option<&TextureSpec>,
+        level_blocks: f32,
+    ) -> Result<Self, HwRtError> {
+        pollster::block_on(Self::new_async(geometry, spec, level_blocks))
+    }
+
+    async fn new_async(
+        geometry: &HwGeometry,
+        spec: Option<&TextureSpec>,
+        level_blocks: f32,
+    ) -> Result<Self, HwRtError> {
+        let shared = shared()?;
+        let device = &shared.device;
+        let queue = &shared.queue;
+        let triangles = geometry.triangle_count();
+        if triangles as u64 > shared.max_blas_primitive_count as u64 {
+            return Err(HwRtError::Unsupported(format!(
+                "scene has {triangles} triangles, adapter BLAS limit is {}",
+                shared.max_blas_primitive_count
+            )));
+        }
+        let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+
+        // --- Geometry buffers + BLAS/TLAS build (once) --------
+        let build_t0 = Instant::now();
+        let vertex_buffer = create_buffer(
+            &device,
+            &queue,
+            "hwrt-vertices",
+            bytemuck::cast_slice(&geometry.positions),
+            wgpu::BufferUsages::BLAS_INPUT,
+        );
+        let index_buffer = create_buffer(
+            &device,
+            &queue,
+            "hwrt-indices",
+            bytemuck::cast_slice(&geometry.indices),
+            wgpu::BufferUsages::BLAS_INPUT,
+        );
+        let size_desc = wgpu::BlasTriangleGeometrySizeDescriptor {
+            vertex_format: wgpu::VertexFormat::Float32x3,
+            vertex_count: geometry.positions.len() as u32,
+            index_format: Some(wgpu::IndexFormat::Uint32),
+            index_count: Some(geometry.indices.len() as u32),
+            flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE,
+        };
+        let blas = device.create_blas(
+            &wgpu::CreateBlasDescriptor {
+                label: Some("hwrt-blas"),
+                // Built once per scene and traced every frame:
+                // fast-trace wins now that the build is amortized.
+                flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
+                update_mode: wgpu::AccelerationStructureUpdateMode::Build,
+            },
+            wgpu::BlasGeometrySizeDescriptors::Triangles {
+                descriptors: vec![size_desc.clone()],
+            },
+        );
+        let mut tlas = device.create_tlas(&wgpu::CreateTlasDescriptor {
+            label: Some("hwrt-tlas"),
+            max_instances: 1,
+            flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
+            update_mode: wgpu::AccelerationStructureUpdateMode::Build,
+        });
+        tlas[0] = Some(wgpu::TlasInstance::from_blas_untransformed(&blas));
+        let blas_entry = wgpu::BlasBuildEntry {
+            blas: &blas,
+            geometry: wgpu::BlasGeometries::TriangleGeometries(vec![wgpu::BlasTriangleGeometry {
+                size: &size_desc,
+                vertex_buffer: &vertex_buffer,
+                first_vertex: 0,
+                vertex_stride: std::mem::size_of::<[f32; 3]>() as u64,
+                index_buffer: Some(&index_buffer),
+                first_index: Some(0),
+                transform_buffer: None,
+                transform_buffer_offset: None,
+            }]),
+        };
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("hwrt-as-build"),
+        });
+        encoder.build_acceleration_structures(std::iter::once(&blas_entry), std::iter::once(&tlas));
+        queue.submit([encoder.finish()]);
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let blas_build_ms = build_t0.elapsed().as_secs_f64() * 1000.0;
+
+        // --- Faces, textures, pipeline (once) -----------------
+        let face_gpu: Vec<FaceGpu> = geometry
+            .faces
+            .iter()
+            .map(|face| FaceGpu {
+                normal: [face.normal[0], face.normal[1], face.normal[2], 0.0],
+                color: face.color,
+                meta: [face.material_id, face.lit as u32, face.flags, 0],
+                cell: [
+                    face.cell_min[0],
+                    face.cell_min[1],
+                    face.cell_min[2],
+                    face.cell_size,
+                ],
+            })
+            .collect();
+        let face_buffer = create_buffer(
+            &device,
+            &queue,
+            "hwrt-faces",
+            bytemuck::cast_slice(&face_gpu),
+            wgpu::BufferUsages::STORAGE,
+        );
+        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("hwrt-uniforms"),
+            size: std::mem::size_of::<HwUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let textures = shared.textures_for(spec)?;
+
+        if let Some(error) = error_scope.pop().await {
+            return Err(HwRtError::Validation(error.to_string()));
+        }
+
+        Ok(Self {
+            shared,
+            level_blocks,
+            textures_present: spec.is_some(),
+            cells: geometry.cells,
+            faces: geometry.faces.len(),
+            triangles,
+            blas_build_ms,
+            _blas: blas,
+            tlas,
+            _vertex_buffer: vertex_buffer,
+            _index_buffer: index_buffer,
+            face_buffer,
+            uniform_buffer,
+            textures,
+            output: None,
+        })
+    }
+
+    fn ensure_output(&mut self, size: (u32, u32)) {
+        if let Some((w, h, _, _, _)) = &self.output {
+            if (*w, *h) == size {
+                return;
+            }
+        }
+        let pixel_count = size.0 as u64 * size.1 as u64;
+        let color_buffer =
+            create_output_buffer(&self.shared.device, "hwrt-color-out", pixel_count * 16);
+        let depth_buffer =
+            create_output_buffer(&self.shared.device, "hwrt-depth-out", pixel_count * 4);
+        let bind_group = self
+            .shared
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("hwrt-bind-group"),
+                layout: &self.shared.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.tlas.as_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: self.uniform_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: self.face_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: color_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: depth_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(&self.textures.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: wgpu::BindingResource::Sampler(&self.textures.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: self.textures.layers_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: wgpu::BindingResource::TextureView(&self.textures.macro_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 9,
+                        resource: self.textures.macros_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 10,
+                        resource: self.textures.blends_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 11,
+                        resource: self.textures.side_split_buffer.as_entire_binding(),
+                    },
+                ],
+            });
+        self.output = Some((size.0, size.1, color_buffer, depth_buffer, bind_group));
+    }
+
+    /// Trace one frame. Per-frame CPU work is the uniform write
+    /// and the readback conversion; everything else is GPU.
+    pub fn render(
+        &mut self,
+        config: &HwRtConfig,
+        camera: &HwRtCamera,
+        size: (u32, u32),
+    ) -> Result<HwRtFrame, HwRtError> {
+        pollster::block_on(self.render_async(config, camera, size))
+    }
+
+    async fn render_async(
+        &mut self,
+        config: &HwRtConfig,
+        camera: &HwRtCamera,
+        size: (u32, u32),
+    ) -> Result<HwRtFrame, HwRtError> {
+        // The shadow ray is the second nested traceRay; without
+        // depth 2 the primary path still runs, unshadowed.
+        let shadows_active = config.shadows && self.shared.max_recursion_depth >= 2;
+        self.shared.queue.write_buffer(
+            &self.uniform_buffer,
+            0,
+            bytemuck::bytes_of(&uniforms(
+                config,
+                camera,
+                size,
+                shadows_active,
+                self.level_blocks,
+                self.textures_present,
+            )),
+        );
+        self.ensure_output(size);
+        let (_, _, color_buffer, depth_buffer, bind_group) =
+            self.output.as_ref().expect("output ensured");
+
+        let error_scope = self
+            .shared
+            .device
+            .push_error_scope(wgpu::ErrorFilter::Validation);
+        let trace_t0 = Instant::now();
+        let mut encoder =
+            self.shared
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("hwrt-trace"),
+                });
+        {
+            let mut pass = encoder.begin_ray_tracing_pass(&wgpu::RayTracingPassDescriptor {
+                label: Some("hwrt-ray-tracing-pass"),
+            });
+            pass.set_pipeline(&self.shared.pipeline);
+            pass.set_bind_group(0, bind_group, &[]);
+            pass.trace_rays(size.0, size.1, 1);
+        }
+        self.shared.queue.submit([encoder.finish()]);
+        let _ = self.shared.device.poll(wgpu::PollType::wait_indefinitely());
+
+        if let Some(error) = error_scope.pop().await {
+            return Err(HwRtError::Validation(error.to_string()));
+        }
+
+        let pixel_count = size.0 as u64 * size.1 as u64;
+        let color_bytes = readback(
+            &self.shared.device,
+            &self.shared.queue,
+            color_buffer,
+            pixel_count * 16,
+        )?;
+        let depth_bytes = readback(
+            &self.shared.device,
+            &self.shared.queue,
+            depth_buffer,
+            pixel_count * 4,
+        )?;
+        let trace_ms = trace_t0.elapsed().as_secs_f64() * 1000.0;
+
+        let color_f32: &[[f32; 4]] = bytemuck::cast_slice(&color_bytes);
+        let mut rgba = Vec::with_capacity(pixel_count as usize * 4);
+        for pixel in color_f32 {
+            for channel in pixel {
+                rgba.push((channel.clamp(0.0, 1.0) * 255.0).round() as u8);
+            }
+        }
+        let depth: Vec<f32> = bytemuck::cast_slice(&depth_bytes).to_vec();
+
+        Ok(HwRtFrame {
+            width: size.0,
+            height: size.1,
+            rgba,
+            depth,
+            stats: HwRtStats {
+                cells: self.cells,
+                faces: self.faces,
+                triangles: self.triangles,
+                adapter_name: self.shared.adapter_name.clone(),
+                backend: self.shared.backend.clone(),
+                blas_build_ms: self.blas_build_ms,
+                trace_ms,
+                shadows_active,
+                max_recursion_depth: self.shared.max_recursion_depth,
+            },
+        })
+    }
+}
+
+/// One-shot render: build a renderer, trace once, drop it.
+/// The live path holds an [`HwRtRenderer`] instead.
+pub fn render(
+    config: &HwRtConfig,
+    geometry: &HwGeometry,
+    spec: Option<&TextureSpec>,
+    level_blocks: f32,
+    camera: &HwRtCamera,
+    size: (u32, u32),
+) -> Result<HwRtFrame, HwRtError> {
+    HwRtRenderer::new(geometry, spec, level_blocks)?.render(config, camera, size)
+}

@@ -1,0 +1,397 @@
+//! Hardware ray-tracing pipeline renderer for CDDA Voxel.
+//!
+//! This crate implements the wgpu 31 ray-tracing *pipeline* path
+//! (`create_ray_tracing_pipeline` / `begin_ray_tracing_pass` /
+//! `trace_rays`): exposed voxel faces become a BLAS, one TLAS
+//! instance wraps it, and ray-generation / closest-hit / miss
+//! shaders trace primary rays plus a sun shadow ray, writing
+//! color + linear depth that this crate reads back.
+//!
+//! Why a separate crate on wgpu 31: the engine and the Blitz menu
+//! stack share one wgpu 30 device (Blitz pins wgpu 30), and the RT
+//! pipeline API only exists in wgpu 31. Rather than vendor-patch
+//! the Blitz stack or block menus on a wgpu bump, this crate
+//! carries wgpu 31 under a renamed dependency and creates its own
+//! device.
+//!
+//! Default-on contract (Joey, 2026-12-14): exposed alongside the
+//! software renderer, this path is on by default —
+//! [`HwRtConfig::default`] has `enabled: true`. The video-options
+//! toggle is the opt-out: with `enabled: false`,
+//! [`render_voxel_world`] returns [`HwRtError::Disabled`] before
+//! touching geometry or the GPU. On adapters without the RT
+//! pipeline features it returns [`HwRtError::Unsupported`] and
+//! the caller falls back to the software 64-tree tracer, so
+//! default-on never strands a machine without RT hardware.
+//! Nothing in the engine depends on this crate yet; the
+//! video-options branch adds the toggle and presents the
+//! returned frame.
+//!
+//! Textures and fine-prop models are at parity with the
+//! software tracer's inputs (same `TextureSpec`, same fine
+//! world at 1/32 scale; see docs/hw-rt-pipeline.md). Declared
+//! gaps: transparent / cutout faces are opaque geometry (no
+//! any-hit), no billboards, emitter blocks, or sky-GI/bounce
+//! terms. [`HwRtRenderer`] builds the scene on GPU once
+//! (BLAS, texture arrays, pipeline); a frame is a uniform
+//! write, one trace dispatch, and the readback — the readback
+//! itself remains until a shared-device present exists. Unsupported adapters fail with
+//! [`HwRtError::Unsupported`], never a panic, so the caller can
+//! fall back to the software tracer. (This VM's llvmpipe does
+//! expose the features in software, which is how the gate test
+//! traces for real.)
+
+pub mod geometry;
+mod pipeline;
+pub mod shader;
+
+use std::fmt;
+
+use treebuild::render::RtCamera;
+use treebuild::world::VoxelWorld;
+
+pub use geometry::{geometry_from_world, geometry_from_worlds, FaceRecord, HwGeometry};
+pub use pipeline::HwRtRenderer;
+
+/// Caller-facing switch + shading inputs for the hardware path.
+///
+/// `enabled` is the video-menu toggle's eventual target; it
+/// defaults to `true` (hardware path preferred, software
+/// fallback on unsupported adapters) and the toggle is the
+/// opt-out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HwRtConfig {
+    /// Master switch. Default `true`; the video-options
+    /// toggle turns it off.
+    pub enabled: bool,
+    /// Trace a shadow ray toward the sun from each primary hit.
+    /// Silently inactive when the adapter's max ray recursion
+    /// depth is below 2 (reported in [`HwRtStats::shadows_active`]).
+    pub shadows: bool,
+    /// Far distance for primary and shadow rays (grid units).
+    pub max_distance: f32,
+    /// Miss-shader sky color (RGBA, linear-ish like cell colors).
+    pub sky_color: [f32; 4],
+    /// Direction *toward* the sun, grid space.
+    pub sun_direction: [f32; 3],
+    /// Ambient floor of the diffuse term, 0..=1.
+    pub ambient: f32,
+}
+
+impl Default for HwRtConfig {
+    fn default() -> Self {
+        let sun = treebuild::render::sun_dir_grid();
+        Self {
+            enabled: true,
+            shadows: true,
+            max_distance: 512.0,
+            sky_color: [0.45, 0.62, 0.85, 1.0],
+            sun_direction: [sun.x, sun.y, sun.z],
+            ambient: 0.35,
+        }
+    }
+}
+
+/// Camera in grid space, mirroring `treebuild::render::RtCamera`
+/// (the engine converts world -> grid exactly once, as today).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HwRtCamera {
+    pub eye: [f32; 3],
+    pub target: [f32; 3],
+    pub fov_y_deg: f32,
+    pub aspect: f32,
+}
+
+impl From<RtCamera> for HwRtCamera {
+    fn from(camera: RtCamera) -> Self {
+        Self {
+            eye: [camera.eye.x, camera.eye.y, camera.eye.z],
+            target: [camera.target.x, camera.target.y, camera.target.z],
+            fov_y_deg: camera.fov_y_deg,
+            aspect: camera.aspect,
+        }
+    }
+}
+
+/// What the best Vulkan adapter on this machine offers the
+/// hardware path. Returned by [`probe_support`], which only
+/// enumerates adapters — it creates no device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HwRtSupport {
+    pub adapter_name: String,
+    pub backend: String,
+    pub device_type: String,
+    /// `EXPERIMENTAL_RAY_TRACING_PIPELINES` present.
+    pub ray_tracing_pipelines: bool,
+    /// `EXPERIMENTAL_RAY_QUERY` present (acceleration-structure
+    /// creation is gated on it in wgpu 31).
+    pub ray_query: bool,
+    /// `PRIMITIVE_INDEX` present (closest-hit face lookup).
+    pub primitive_index: bool,
+    pub max_ray_recursion_depth: u32,
+}
+
+impl HwRtSupport {
+    /// All features the render path requires.
+    pub fn is_supported(&self) -> bool {
+        self.ray_tracing_pipelines && self.ray_query && self.primitive_index
+    }
+}
+
+/// Per-render bookkeeping: scene size, adapter identity, and the
+/// two wall times a PC run needs (BLAS/TLAS build vs trace +
+/// readback). Wall time, not GPU timestamps.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HwRtStats {
+    pub cells: usize,
+    pub faces: usize,
+    pub triangles: usize,
+    pub adapter_name: String,
+    pub backend: String,
+    pub blas_build_ms: f64,
+    pub trace_ms: f64,
+    pub shadows_active: bool,
+    pub max_recursion_depth: u32,
+}
+
+/// One rendered frame, read back to CPU memory. `rgba` is
+/// row-major RGBA8; `depth` is linear ray distance per pixel
+/// (`max_distance` on miss), the same contract the software
+/// tracer's depth buffer carries.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HwRtFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+    pub depth: Vec<f32>,
+    pub stats: HwRtStats,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HwRtError {
+    /// `HwRtConfig::enabled` was false. Nothing was built,
+    /// probed, or traced; the caller keeps the software path.
+    Disabled,
+    /// No Vulkan adapter, or the best one lacks the required
+    /// experimental features. Caller falls back to software.
+    Unsupported(String),
+    /// The world produced no exposed faces.
+    EmptyScene,
+    /// Bad size/camera/config values, caught before any GPU work.
+    InvalidInput(String),
+    /// Adapter/device request failed.
+    Device(String),
+    /// A wgpu validation error was captured during the render.
+    Validation(String),
+    /// Output readback failed.
+    Readback(String),
+}
+
+impl fmt::Display for HwRtError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            HwRtError::Disabled => {
+                write!(
+                    f,
+                    "hardware RT pipeline is disabled (HwRtConfig::enabled = false)"
+                )
+            }
+            HwRtError::Unsupported(msg) => write!(f, "hardware RT pipeline unsupported: {msg}"),
+            HwRtError::EmptyScene => write!(f, "hardware RT pipeline: world has no exposed faces"),
+            HwRtError::InvalidInput(msg) => write!(f, "hardware RT pipeline: invalid input: {msg}"),
+            HwRtError::Device(msg) => write!(f, "hardware RT pipeline: device error: {msg}"),
+            HwRtError::Validation(msg) => {
+                write!(f, "hardware RT pipeline: validation error: {msg}")
+            }
+            HwRtError::Readback(msg) => write!(f, "hardware RT pipeline: readback failed: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for HwRtError {}
+
+fn validate(config: &HwRtConfig, camera: &HwRtCamera, size: (u32, u32)) -> Result<(), HwRtError> {
+    if size.0 == 0 || size.1 == 0 {
+        return Err(HwRtError::InvalidInput(format!(
+            "size must be non-zero, got {}x{}",
+            size.0, size.1
+        )));
+    }
+    let finite3 = |v: [f32; 3]| v.iter().all(|c| c.is_finite());
+    if !finite3(camera.eye) || !finite3(camera.target) {
+        return Err(HwRtError::InvalidInput(
+            "camera eye/target not finite".into(),
+        ));
+    }
+    if camera.eye == camera.target {
+        return Err(HwRtError::InvalidInput("camera eye equals target".into()));
+    }
+    if !(camera.fov_y_deg.is_finite() && camera.fov_y_deg > 0.0 && camera.fov_y_deg < 180.0) {
+        return Err(HwRtError::InvalidInput(format!(
+            "fov_y_deg out of range: {}",
+            camera.fov_y_deg
+        )));
+    }
+    if !(camera.aspect.is_finite() && camera.aspect > 0.0) {
+        return Err(HwRtError::InvalidInput(format!(
+            "aspect out of range: {}",
+            camera.aspect
+        )));
+    }
+    if !(config.max_distance.is_finite() && config.max_distance > 0.0) {
+        return Err(HwRtError::InvalidInput(format!(
+            "max_distance out of range: {}",
+            config.max_distance
+        )));
+    }
+    if !finite3(config.sun_direction) || config.sun_direction.iter().all(|c| *c == 0.0) {
+        return Err(HwRtError::InvalidInput(
+            "sun_direction must be finite and non-zero".into(),
+        ));
+    }
+    if !(config.ambient.is_finite() && (0.0..=1.0).contains(&config.ambient)) {
+        return Err(HwRtError::InvalidInput(format!(
+            "ambient out of range: {}",
+            config.ambient
+        )));
+    }
+    if config.sky_color.iter().any(|c| !c.is_finite()) {
+        return Err(HwRtError::InvalidInput("sky_color not finite".into()));
+    }
+    Ok(())
+}
+
+/// Enumerate Vulkan adapters and report what the best one offers.
+/// Creates no device and traces nothing; safe to call for a
+/// video-menu "supported?" check once the toggle exists.
+pub fn probe_support() -> Result<HwRtSupport, HwRtError> {
+    pipeline::probe_support()
+}
+
+/// Render `world` through the hardware RT pipeline.
+///
+/// Refuses with [`HwRtError::Disabled`] when the caller opted
+/// out (`config.enabled == false`) — that check runs before
+/// geometry extraction or any GPU contact. When enabled but
+/// the adapter cannot run RT
+/// pipelines, returns [`HwRtError::Unsupported`] for the caller
+/// to fall back to the software tracer.
+pub fn render_voxel_world(
+    config: &HwRtConfig,
+    world: &VoxelWorld,
+    camera: &HwRtCamera,
+    size: (u32, u32),
+) -> Result<HwRtFrame, HwRtError> {
+    render_voxel_scene(config, world, None, None, 3.0, camera, size)
+}
+
+/// Render a full scene through the hardware RT pipeline: the
+/// coarse world plus the fine (prop) world at 1/32 scale, with
+/// the software tracer's texture spec driving albedo
+/// (`level_blocks` is the side-face v span, the scene scale's
+/// blocks-per-z-level). This is the engine's live-path entry;
+/// [`render_voxel_world`] is the coarse-only form.
+#[allow(clippy::too_many_arguments)]
+pub fn render_voxel_scene(
+    config: &HwRtConfig,
+    coarse: &VoxelWorld,
+    fine: Option<&VoxelWorld>,
+    spec: Option<&treebuild::render::TextureSpec>,
+    level_blocks: f32,
+    camera: &HwRtCamera,
+    size: (u32, u32),
+) -> Result<HwRtFrame, HwRtError> {
+    if !config.enabled {
+        return Err(HwRtError::Disabled);
+    }
+    validate(config, camera, size)?;
+    if !(level_blocks.is_finite() && level_blocks > 0.0) {
+        return Err(HwRtError::InvalidInput(format!(
+            "level_blocks out of range: {level_blocks}"
+        )));
+    }
+    let geometry = geometry_from_worlds(coarse, fine);
+    if geometry.is_empty() {
+        return Err(HwRtError::EmptyScene);
+    }
+    pipeline::render(config, &geometry, spec, level_blocks, camera, size)
+}
+
+/// Build a persistent [`HwRtRenderer`] for a scene: geometry
+/// extraction, BLAS build, and texture upload happen here,
+/// once; frames through it are GPU work plus readback.
+pub fn renderer_for_scene(
+    coarse: &VoxelWorld,
+    fine: Option<&VoxelWorld>,
+    spec: Option<&treebuild::render::TextureSpec>,
+    level_blocks: f32,
+) -> Result<HwRtRenderer, HwRtError> {
+    if !(level_blocks.is_finite() && level_blocks > 0.0) {
+        return Err(HwRtError::InvalidInput(format!(
+            "level_blocks out of range: {level_blocks}"
+        )));
+    }
+    let geometry = geometry_from_worlds(coarse, fine);
+    if geometry.is_empty() {
+        return Err(HwRtError::EmptyScene);
+    }
+    HwRtRenderer::new(&geometry, spec, level_blocks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use treebuild::world::VoxelCell;
+
+    fn camera() -> HwRtCamera {
+        HwRtCamera {
+            eye: [-4.0, -4.0, 4.0],
+            target: [0.5, 0.5, 0.5],
+            fov_y_deg: 60.0,
+            aspect: 1.0,
+        }
+    }
+
+    fn world() -> VoxelWorld {
+        let mut world = VoxelWorld::new();
+        world.set([0, 0, 0], VoxelCell::new([1.0, 0.0, 0.0], 1));
+        world
+    }
+
+    #[test]
+    fn default_config_is_enabled() {
+        assert!(HwRtConfig::default().enabled);
+    }
+
+    #[test]
+    fn disabled_render_refuses_before_any_work() {
+        // Even with an empty world and a degenerate size, the
+        // disabled check wins: no geometry, no GPU probe.
+        let config = HwRtConfig {
+            enabled: false,
+            ..Default::default()
+        };
+        let err = render_voxel_world(&config, &VoxelWorld::new(), &camera(), (0, 0)).unwrap_err();
+        assert_eq!(err, HwRtError::Disabled);
+    }
+
+    #[test]
+    fn enabled_render_validates_input() {
+        let config = HwRtConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        let err = render_voxel_world(&config, &world(), &camera(), (0, 8)).unwrap_err();
+        assert!(matches!(err, HwRtError::InvalidInput(_)), "{err}");
+    }
+
+    #[test]
+    fn enabled_render_rejects_empty_world() {
+        let config = HwRtConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        let err = render_voxel_world(&config, &VoxelWorld::new(), &camera(), (8, 8)).unwrap_err();
+        assert_eq!(err, HwRtError::EmptyScene);
+    }
+}

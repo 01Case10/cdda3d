@@ -16,6 +16,10 @@ path = "src/main.rs"
 [dependencies]
 mesher = { path = "../mesher" }
 treebuild = { path = "../treebuild" }
+# Hardware RT pipeline (wgpu 31 in its own crate; engine/Blitz stay
+# on wgpu 30). Default-on in the live frame path with software
+# fallback; see docs/hw-rt-pipeline.md.
+hwrt = { path = "../hwrt" }
 fx = { path = "../fx" }
 proto = { path = "../proto" }
 # Slice 1B retry: the production Blitz menu module
