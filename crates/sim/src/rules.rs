@@ -717,6 +717,20 @@ pub enum PendingAction {
     TransferAdjacent,
 }
 
+/// Advanced-inventory execution actions (slice 3): the
+/// ADVANCED_INVENTORY keys that execute world rules,
+/// dispatched centrally in `execute_adv_action`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AdvAction {
+    MoveSingle,
+    MoveStack,
+    MoveAll,
+    MoveSome,
+    Unload,
+    ToggleAutoPickup,
+    ExamineContents,
+}
+
 /// Movement direction (dx, dy) for a key char, if it is one.
 /// The vi-keys are the full set. The WASD aliases are GONE
 /// (Lane M2 amendment to the S6 keymap settlement — see the
@@ -855,6 +869,10 @@ impl World {
                         }
                         Some(crate::ui::RemainingClick::RepairConfirm) => {
                             return self.confirm_repair(reg);
+                        }
+                        Some(crate::ui::RemainingClick::AdvMoveSingle) => {
+                            return self
+                                .execute_adv_action(reg, AdvAction::MoveSingle);
                         }
                         None => {}
                     }
@@ -1383,10 +1401,14 @@ impl World {
         // ActionMenu: CDDA registers it in those contexts
         // too; Help returns to the state it opened over.
         if char::from_u32(key_code as u32) == Some('?')
-            && matches!(
+            && (matches!(
                 self.ui.state(),
                 UiState::LookAround | UiState::ListItems | UiState::ActionMenu
-            )
+            ) || (self.ui.state() == UiState::AdvancedInventory
+                && !self.ui.adv_filter_editing()
+                && !self.ui.adv_detail_open()
+                && self.ui.adv_qty_prompt().is_none()
+                && self.ui.contents_for().is_none()))
         {
             let prev = self.ui.state();
             self.ui.open_help(prev);
@@ -1523,6 +1545,116 @@ impl World {
                 && !self.ui.craft_requirements_open()
             {
                 return self.open_compare(reg);
+            }
+            // Slice 3 advanced inventory execution keys
+            // (ADVANCED_INVENTORY context): Enter single /
+            // quantity confirm, M stack, , all, u unload,
+            // p auto-pickup, o examine contents. While the
+            // quantity prompt / filter / detail / contents
+            // overlay captures keys, only Enter (quantity
+            // confirm) executes; the rest are view keys.
+            if self.ui.state() == UiState::AdvancedInventory {
+                let capturing = self.ui.contents_for().is_some()
+                    || self.ui.adv_detail_open()
+                    || self.ui.adv_filter_editing();
+                let qty_open = self.ui.adv_qty_prompt().is_some();
+                if !capturing {
+                    if key_code == ui_share::input::KEY_ENTER {
+                        return self.execute_adv_action(
+                            reg,
+                            if qty_open {
+                                AdvAction::MoveSome
+                            } else {
+                                AdvAction::MoveSingle
+                            },
+                        );
+                    }
+                    if !qty_open {
+                        match char::from_u32(key_code as u32) {
+                            Some('M') => {
+                                return self.execute_adv_action(
+                                    reg,
+                                    AdvAction::MoveStack,
+                                )
+                            }
+                            Some(',') => {
+                                return self.execute_adv_action(
+                                    reg,
+                                    AdvAction::MoveAll,
+                                )
+                            }
+                            Some('u' | 'U') => {
+                                return self.execute_adv_action(
+                                    reg,
+                                    AdvAction::Unload,
+                                )
+                            }
+                            Some('p') => {
+                                return self.execute_adv_action(
+                                    reg,
+                                    AdvAction::ToggleAutoPickup,
+                                )
+                            }
+                            Some('o') => {
+                                return self.execute_adv_action(
+                                    reg,
+                                    AdvAction::ExamineContents,
+                                )
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            // Slice 3 Inventory examine-contents (`o`,
+            // INVENTORY EXAMINE_CONTENTS) + overlay keys.
+            if self.ui.state() == UiState::Inventory {
+                if self.ui.contents_for().is_some() {
+                    let view = self.ui_view(reg);
+                    match key_code {
+                        k if k == ui_share::input::KEY_ESCAPE => {
+                            self.ui.close_contents();
+                            return self.ui_flush(reg);
+                        }
+                        k if k == ui_share::input::KEY_DOWN => {
+                            if self.ui.contents_move(&view, 1) {
+                                return self.ui_flush(reg);
+                            }
+                            return Vec::new();
+                        }
+                        k if k == ui_share::input::KEY_UP => {
+                            if self.ui.contents_move(&view, -1) {
+                                return self.ui_flush(reg);
+                            }
+                            return Vec::new();
+                        }
+                        _ => {}
+                    }
+                    match char::from_u32(key_code as u32) {
+                        Some('q') => {
+                            self.ui.close_contents();
+                            return self.ui_flush(reg);
+                        }
+                        Some('j') => {
+                            if self.ui.contents_move(&view, 1) {
+                                return self.ui_flush(reg);
+                            }
+                            return Vec::new();
+                        }
+                        Some('k') => {
+                            if self.ui.contents_move(&view, -1) {
+                                return self.ui_flush(reg);
+                            }
+                            return Vec::new();
+                        }
+                        _ => return Vec::new(),
+                    }
+                }
+                if char::from_u32(key_code as u32) == Some('o')
+                    && !self.ui.sel_editing()
+                {
+                    return self.examine_contents_inventory(reg);
+                }
             }
             let view = self.ui_view(reg);
             let bounds = self.look_bounds();
@@ -1665,7 +1797,7 @@ impl World {
         if self.controlling_vehicle.is_some()
             && key_code != ui_share::input::KEY_ENTER
             && key_code != ui_share::input::KEY_KEYPAD_0
-            && !matches!(key, 'i' | 'I' | '&' | ';' | 'x' | 'P' | '@' | '?' | '0' | 'V')
+            && !matches!(key, 'i' | 'I' | '&' | ';' | 'x' | 'P' | '@' | '?' | '0' | 'V' | '/')
         {
             if let Some(dir) = arrow_dir.or_else(|| direction_for_key(key)) {
                 self.pldrive(dir);
@@ -1685,6 +1817,12 @@ impl World {
         // Help `0` / KEYPAD_0 (DEFAULTMODE `help`).
         if key_code == ui_share::input::KEY_KEYPAD_0 {
             self.ui.open_help(UiState::Gameplay);
+            return self.ui_flush(reg);
+        }
+        // KEYPAD_DIVIDE is advinv's keyboard_code binding.
+        if key_code == ui_share::input::KEY_KEYPAD_DIVIDE {
+            self.ui
+                .open(UiState::AdvancedInventory, self.player_pos());
             return self.ui_flush(reg);
         }
 
@@ -1735,6 +1873,13 @@ impl World {
             }
             // List items/monsters (CDDA `listitems` = `V`).
             'V' => self.open_list_items(reg, UiState::Gameplay),
+            // Advanced inventory (CDDA `advinv` = `/`,
+            // slice 3): two-pane Classic screen, not a turn.
+            '/' => {
+                self.ui
+                    .open(UiState::AdvancedInventory, self.player_pos());
+                self.ui_flush(reg)
+            }
             // Examine (Lane P5, decision D3=A; "examine" =
             // 'e'): CDDA's game::examine over the valid
             // target set (examine_targets). No target: the
@@ -2523,8 +2668,22 @@ impl World {
         let qty = qty.min(count as usize).max(1);
         if side == TransferSide::Ground {
             let row = Self::item_row(reg, id, count);
-            let add_g = row.weight_g * qty as u64;
+            let add_g = row.weight_g * qty as u64
+                + self.container_contents_weight_g(reg, id);
             if self.carried_weight_g(reg) + add_g > self.weight_capacity_g() {
+                self.log("That is too big to carry.".to_string());
+                return self.ui_flush(reg);
+            }
+            // Slice 3 volume refusal, same shape as weight.
+            let (add_ml, add_cap) = if self.is_container(reg, id) {
+                (
+                    self.container_contents_volume_ml(reg, id),
+                    self.container_capacity_ml(reg, id) * qty as u64,
+                )
+            } else {
+                (row.volume_ml * qty as u64, 0)
+            };
+            if !self.volume_fits(reg, add_ml, add_cap) {
                 self.log("That is too big to carry.".to_string());
                 return self.ui_flush(reg);
             }
@@ -2550,6 +2709,457 @@ impl World {
         msgs
     }
 
+    // -------------------------------------------------------------
+    // Classic-menus slice 3: advanced inventory execution.
+    //
+    // One centralized dispatcher (`execute_adv_action`)
+    // for every advinv execution key and the click path;
+    // one move engine (`execute_adv_move`) for single /
+    // stack / all / some / unload, so capacity refusals
+    // and turn costs cannot drift between them. Turn
+    // model: a turn per unit of the largest quantity moved
+    // (the pickup/drop/transfer model); open / navigate /
+    // source-select / sort / examine / toggle are no turn.
+    // -------------------------------------------------------------
+
+    /// Execute one advinv action (Enter/M/,/m-confirm/u/
+    /// p/o and the click-selected-row path).
+    fn execute_adv_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: AdvAction,
+    ) -> Vec<MessageT> {
+        use crate::ui::AdvSource;
+        let view = self.ui_view(reg);
+        let focus = self.ui.adv_focus();
+        let sources = self.ui.adv_sources();
+        let (src, dst) = (sources[focus], sources[1 - focus]);
+        match action {
+            AdvAction::ToggleAutoPickup => {
+                let Some(sel) = self.ui.adv_selected(&view) else {
+                    return Vec::new();
+                };
+                if sel.row.item_id.is_empty() {
+                    return Vec::new();
+                }
+                let on = self.toggle_auto_pickup(&sel.row.item_id);
+                self.log(format!(
+                    "Auto pickup for {}: {}.",
+                    sel.row.name,
+                    if on { "on" } else { "off" }
+                ));
+                self.ui_flush(reg)
+            }
+            AdvAction::ExamineContents => {
+                let Some(sel) = self.ui.adv_selected(&view) else {
+                    return Vec::new();
+                };
+                if sel.row.container_capacity_ml == 0 {
+                    // CDDA NO_CONTENTS_TO_EXAMINE falls back
+                    // to examining the item itself.
+                    self.ui.set_adv_notice(format!(
+                        "{}: {}",
+                        sel.row.name,
+                        sel.row
+                            .props
+                            .first()
+                            .cloned()
+                            .unwrap_or_else(|| "no contents".to_string())
+                    ));
+                    return self.ui_flush(reg);
+                }
+                self.ui.open_contents(sel.item);
+                self.ui_flush(reg)
+            }
+            AdvAction::Unload => {
+                // CDDA action_unload: unload the cursor
+                // container (or the pane's container) into
+                // the destination pane. Bounded: contents
+                // move through the same move engine.
+                let container = match src {
+                    AdvSource::Container(id) => Some(id),
+                    _ => self
+                        .ui
+                        .adv_selected(&view)
+                        .filter(|sel| sel.row.container_capacity_ml > 0)
+                        .map(|sel| sel.item),
+                };
+                let Some(container) = container else {
+                    self.ui
+                        .set_adv_notice("Nothing to unload.".to_string());
+                    return self.ui_flush(reg);
+                };
+                if self.container_contents(container).is_empty() {
+                    self.ui
+                        .set_adv_notice("Nothing to unload.".to_string());
+                    return self.ui_flush(reg);
+                }
+                let rows: Vec<(u32, Option<[i32; 3]>, u16)> = self
+                    .container_contents(container)
+                    .iter()
+                    .map(|&(id, n)| (id, None, n))
+                    .collect();
+                // Unloading into the container's own pane
+                // source (e.g. inventory pane focused on the
+                // backpack, destination also inventory via
+                // swap) targets the destination as-is; when
+                // src is not the container, the contents
+                // source is the container itself.
+                // Unloading toward the container's own
+                // pane means unload to inventory (CDDA
+                // `avatar::unload` with no dest container).
+                let dst = if dst == AdvSource::Container(container) {
+                    AdvSource::Inventory
+                } else {
+                    dst
+                };
+                self.execute_adv_move(
+                    reg,
+                    AdvSource::Container(container),
+                    dst,
+                    rows,
+                )
+            }
+            AdvAction::MoveSingle
+            | AdvAction::MoveStack
+            | AdvAction::MoveSome
+            | AdvAction::MoveAll => {
+                let rows: Vec<(u32, Option<[i32; 3]>, u16)> =
+                    if action == AdvAction::MoveAll {
+                        self.ui
+                            .adv_display_rows(&view, focus)
+                            .iter()
+                            .map(|r| (r.item, r.tile, r.row.count))
+                            .collect()
+                    } else {
+                        let Some(sel) = self.ui.adv_selected(&view) else {
+                            self.ui.set_adv_notice(
+                                "There is nothing to move.".to_string(),
+                            );
+                            return self.ui_flush(reg);
+                        };
+                        let qty = match action {
+                            AdvAction::MoveSingle => 1,
+                            AdvAction::MoveStack => sel.row.count,
+                            AdvAction::MoveSome => {
+                                let buf = self
+                                    .ui
+                                    .adv_qty_prompt()
+                                    .unwrap_or("")
+                                    .to_string();
+                                self.ui.close_adv_qty();
+                                match buf.parse::<u16>() {
+                                    Ok(n) if n > 0 => n.min(sel.row.count),
+                                    _ => {
+                                        self.ui.set_adv_notice(
+                                            "Move cancelled.".to_string(),
+                                        );
+                                        return self.ui_flush(reg);
+                                    }
+                                }
+                            }
+                            _ => unreachable!(),
+                        };
+                        vec![(sel.item, sel.tile, qty)]
+                    };
+                if rows.is_empty() {
+                    self.ui
+                        .set_adv_notice("There is nothing to move.".to_string());
+                    return self.ui_flush(reg);
+                }
+                self.execute_adv_move(reg, src, dst, rows)
+            }
+        }
+    }
+
+    /// Move `rows` (item, ground tile, qty) from `src` to
+    /// `dst`. All-or-nothing: every capacity/eligibility
+    /// refusal is checked before anything moves, named in
+    /// the notice line + log, no turn. Success flushes a
+    /// turn per unit of the largest quantity.
+    fn execute_adv_move(
+        &mut self,
+        reg: &DefRegistry,
+        src: crate::ui::AdvSource,
+        dst: crate::ui::AdvSource,
+        rows: Vec<(u32, Option<[i32; 3]>, u16)>,
+    ) -> Vec<MessageT> {
+        use crate::ui::AdvSource;
+        let refuse = |world: &mut World, msg: String| {
+            world.ui.set_adv_notice(msg.clone());
+            world.log(msg);
+            world.ui_flush(reg)
+        };
+        if src == dst {
+            return refuse(self, "Those are already there.".to_string());
+        }
+        match dst {
+            AdvSource::Around => {
+                // CDDA queries a destination square for
+                // AIM_ALL; the bounded screen refuses by
+                // name instead of inventing a prompt.
+                return refuse(self, "You can't put items there.".to_string());
+            }
+            AdvSource::DraggedVehicle => {
+                return refuse(
+                    self,
+                    "You aren't dragging a vehicle.".to_string(),
+                );
+            }
+            _ => {}
+        }
+        // Destination checks.
+        match dst {
+            AdvSource::Container(container) => {
+                let cname = Self::item_display_name(reg, container);
+                let add_ml: u64 = rows
+                    .iter()
+                    .map(|&(id, _, qty)| {
+                        reg.def_by_id(Kind::Item, id)
+                            .and_then(|d| d.item.as_ref())
+                            .and_then(|it| it.volume_ml)
+                            .unwrap_or(0)
+                            * qty as u64
+                    })
+                    .sum();
+                if self.container_contents_volume_ml(reg, container) + add_ml
+                    > self.container_pool_capacity_ml(reg, container)
+                {
+                    return refuse(
+                        self,
+                        format!("That doesn't fit in the {cname}."),
+                    );
+                }
+                let weight_cap =
+                    self.container_pool_weight_capacity_g(reg, container);
+                if weight_cap > 0 {
+                    let add_g: u64 = rows
+                        .iter()
+                        .map(|&(id, _, qty)| {
+                            reg.def_by_id(Kind::Item, id)
+                                .and_then(|d| d.item.as_ref())
+                                .and_then(|it| it.weight_g)
+                                .unwrap_or(0)
+                                * qty as u64
+                        })
+                        .sum();
+                    if self.container_contents_weight_g(reg, container) + add_g
+                        > weight_cap
+                    {
+                        return refuse(
+                            self,
+                            format!("That is too heavy for the {cname}."),
+                        );
+                    }
+                }
+                let max_len = reg
+                    .def_by_id(Kind::Item, container)
+                    .and_then(|d| d.item.as_ref())
+                    .and_then(|it| it.container_max_item_length_mm());
+                for &(id, _, _) in &rows {
+                    if self.container_subtree_contains(id, container) {
+                        return refuse(
+                            self,
+                            format!(
+                                "You can't put the {} inside itself.",
+                                Self::item_display_name(reg, id)
+                            ),
+                        );
+                    }
+                    if let Some(max_len) = max_len {
+                        let len = reg
+                            .def_by_id(Kind::Item, id)
+                            .and_then(|d| d.item.as_ref())
+                            .and_then(|it| it.length_mm)
+                            .unwrap_or(0);
+                        if len > max_len {
+                            return refuse(
+                                self,
+                                format!(
+                                    "The {} is too long for the {cname}.",
+                                    Self::item_display_name(reg, id)
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+            AdvSource::Inventory | AdvSource::Worn => {
+                // Weight + volume caps for anything entering
+                // carried from the ground (rows already
+                // carried / in a carried container add
+                // neither — their weight/volume is counted).
+                let from_ground = matches!(
+                    src,
+                    AdvSource::Tile(_, _) | AdvSource::Around
+                ) || matches!(src, AdvSource::Container(c)
+                    if !self.carried_items().iter().any(|&(id, _)| id == c));
+                if from_ground {
+                    let mut add_g = 0u64;
+                    let mut add_ml = 0u64;
+                    let mut add_cap = 0u64;
+                    for &(id, _, qty) in &rows {
+                        let info = reg
+                            .def_by_id(Kind::Item, id)
+                            .and_then(|d| d.item.as_ref());
+                        add_g += info.and_then(|it| it.weight_g).unwrap_or(0)
+                            * qty as u64;
+                        add_g += self.container_contents_weight_g(reg, id);
+                        if self.is_container(reg, id) {
+                            add_cap +=
+                                self.container_capacity_ml(reg, id) * qty as u64;
+                            add_ml +=
+                                self.container_contents_volume_ml(reg, id);
+                        } else {
+                            add_ml += info
+                                .and_then(|it| it.volume_ml)
+                                .unwrap_or(0)
+                                * qty as u64;
+                        }
+                    }
+                    if self.carried_weight_g(reg) + add_g
+                        > self.weight_capacity_g()
+                    {
+                        return refuse(
+                            self,
+                            "That is too big to carry.".to_string(),
+                        );
+                    }
+                    if !self.volume_fits(reg, add_ml, add_cap) {
+                        return refuse(
+                            self,
+                            "That is too big to carry.".to_string(),
+                        );
+                    }
+                }
+                if dst == AdvSource::Worn {
+                    for &(id, _, _) in &rows {
+                        let wearable = reg
+                            .def_by_id(Kind::Item, id)
+                            .and_then(|d| d.item.as_ref())
+                            .is_some_and(|it| !it.armor.is_empty());
+                        if !wearable {
+                            return refuse(
+                                self,
+                                format!(
+                                    "You can't wear the {}.",
+                                    Self::item_display_name(reg, id)
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        // Apply: remove from src, add to dst, per row.
+        let turns = rows.iter().map(|&(_, _, q)| q as usize).max().unwrap_or(1);
+        for &(id, tile, qty) in &rows {
+            // Removal.
+            match src {
+                AdvSource::Tile(_, _) | AdvSource::Around => {
+                    if let Some(tile) = tile {
+                        self.remove_tile_item(tile, id, qty);
+                    }
+                }
+                AdvSource::Container(container) => {
+                    self.container_remove(container, id, qty);
+                }
+                AdvSource::Inventory | AdvSource::Worn => {
+                    if !(src == AdvSource::Worn && dst == AdvSource::Inventory)
+                        && !(src == AdvSource::Inventory
+                            && dst == AdvSource::Worn)
+                    {
+                        for _ in 0..qty {
+                            self.carried_remove_one(id);
+                        }
+                        if self.is_worn(id) && dst != AdvSource::Worn {
+                            self.set_worn(id, false);
+                        }
+                    }
+                }
+                AdvSource::DraggedVehicle => {}
+            }
+            // Addition.
+            match dst {
+                AdvSource::Tile(dx, dy) => {
+                    if let Some(p) = self.player_pos() {
+                        let target = [p[0] + dx, p[1] + dy, p[2]];
+                        if !self.add_tile_item(target, id, qty) {
+                            // Outside the scene: put it back
+                            // rather than deleting it.
+                            for _ in 0..qty {
+                                self.carried_add(id);
+                            }
+                        }
+                    }
+                }
+                AdvSource::Container(container) => {
+                    self.container_add(container, id, qty);
+                }
+                AdvSource::Inventory => {
+                    if src == AdvSource::Worn {
+                        self.set_worn(id, false);
+                    } else if !matches!(src, AdvSource::Inventory) {
+                        for _ in 0..qty {
+                            self.carried_add(id);
+                        }
+                    }
+                }
+                AdvSource::Worn => {
+                    if !matches!(src, AdvSource::Inventory | AdvSource::Worn) {
+                        for _ in 0..qty {
+                            self.carried_add(id);
+                        }
+                    }
+                    self.set_worn(id, true);
+                }
+                AdvSource::Around | AdvSource::DraggedVehicle => {}
+            }
+            let name = Self::item_display_name(reg, id);
+            if qty > 1 {
+                self.log(format!("You move {name} x{qty}."));
+            } else {
+                self.log_you_item("move", &name, MsgCategory::Item, false);
+            }
+        }
+        self.prune_designations();
+        self.ui.set_adv_notice(String::new());
+        let mut msgs = Vec::new();
+        for _ in 0..turns {
+            msgs.extend(self.flush_turn(reg));
+        }
+        msgs.extend(self.ui_flush(reg));
+        msgs
+    }
+
+    /// Inventory `o` (CDDA INVENTORY EXAMINE_CONTENTS):
+    /// open the contents overlay for the cursor container;
+    /// a non-container falls back to a notice (CDDA falls
+    /// back to examining the item). No turn.
+    fn examine_contents_inventory(
+        &mut self,
+        reg: &DefRegistry,
+    ) -> Vec<MessageT> {
+        let view = self.ui_view(reg);
+        self.ui.sel_ensure(&view);
+        let Some(src) = self.ui.cursor_source() else {
+            return Vec::new();
+        };
+        let Some(&(id, _)) = self.carried_items().get(src) else {
+            return Vec::new();
+        };
+        if !self.is_container(reg, id) {
+            self.log(format!(
+                "The {} has no contents to examine.",
+                Self::item_display_name(reg, id)
+            ));
+            return self.ui_flush(reg);
+        }
+        self.ui.open_contents(id);
+        self.ui_flush(reg)
+    }
+
     /// TAKE ALL (FO4's R): everything on the ground side
     /// that fits, whole stacks first in pile order, a
     /// partial stack when only part fits. What does not fit
@@ -2570,17 +3180,38 @@ impl World {
         let mut remaining = self
             .weight_capacity_g()
             .saturating_sub(self.carried_weight_g(reg));
+        // Slice 3: volume headroom too (signed — taking a
+        // container adds capacity). Net per unit is own
+        // volume for plain items, contents-minus-capacity
+        // for containers (contents counted once per kind).
+        let mut remaining_ml = self.volume_capacity_ml(reg) as i64
+            - self.volume_used_ml(reg) as i64;
         let mut plan: Vec<(u32, usize)> = Vec::new();
         let mut left: Vec<String> = Vec::new();
         for (id, count) in &stacks {
             let row = Self::item_row(reg, *id, *count);
-            let take = if row.weight_g == 0 {
+            let by_weight = if row.weight_g == 0 {
                 *count as usize
             } else {
                 (*count as usize).min((remaining / row.weight_g) as usize)
             };
+            let net_ml = if self.is_container(reg, *id) {
+                self.container_contents_volume_ml(reg, *id) as i64
+                    - self.container_capacity_ml(reg, *id) as i64
+            } else {
+                row.volume_ml as i64
+            };
+            let by_volume = if net_ml <= 0 {
+                *count as usize
+            } else if remaining_ml <= 0 {
+                0
+            } else {
+                (*count as usize).min((remaining_ml / net_ml) as usize)
+            };
+            let take = by_weight.min(by_volume);
             if take > 0 {
                 remaining -= row.weight_g * take as u64;
+                remaining_ml -= net_ml * take as i64;
                 plan.push((*id, take));
             }
             if take < *count as usize {
@@ -2605,7 +3236,10 @@ impl World {
             }
         }
         if !left.is_empty() {
-            self.log(format!("Left behind (too heavy): {}.", left.join(", ")));
+            self.log(format!(
+                "Left behind (too heavy or too big): {}.",
+                left.join(", ")
+            ));
         }
         let mut msgs = Vec::new();
         for _ in 0..turns {
@@ -2679,6 +3313,29 @@ impl World {
                 })
                 .sum();
             if view.carried_weight_g + add_g > view.weight_capacity_g {
+                self.log("That is too big to carry.".to_string());
+                return self.ui_flush(reg);
+            }
+            // Slice 3 volume refusal (D4): same PIC-07
+            // shape — nothing moves, no turn, selector
+            // stays open. Picking up a container adds its
+            // pocket capacity (its contents volume counts
+            // as used).
+            let (mut add_ml, mut add_cap) = (0u64, 0u64);
+            for &(id, qty) in &chosen {
+                if self.is_container(reg, id) {
+                    add_cap += self.container_capacity_ml(reg, id) * qty as u64;
+                    add_ml += self.container_contents_volume_ml(reg, id);
+                } else {
+                    add_ml += reg
+                        .def_by_id(Kind::Item, id)
+                        .and_then(|d| d.item.as_ref())
+                        .and_then(|it| it.volume_ml)
+                        .unwrap_or(0)
+                        * qty as u64;
+                }
+            }
+            if !self.volume_fits(reg, add_ml, add_cap) {
                 self.log("That is too big to carry.".to_string());
                 return self.ui_flush(reg);
             }

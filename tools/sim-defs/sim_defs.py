@@ -118,6 +118,13 @@ those computed values are still not emitted (the generic's
 requirements ride instead) — a declared gap for the slice
 that first reads turret requirements.
 
+Classic-menus slice 3 (2026-12-15, advanced inventory /
+container contents / volume capacity): per-item `pockets`
+(the resolved `pocket_data` list: `pocket_type`,
+`max_contains_volume_ml`, `max_contains_weight_g`,
+`max_item_length_mm`, `holster` — item_pocket.cpp
+pocket_data::load). Additive only.
+
 Classic-menus slice 2b (2026-12-15, durability/repair/item
 properties): a top-level `materials` section (the resolved
 `material` entries: name, `repaired_with`, `repair_difficulty`,
@@ -889,6 +896,40 @@ def _repair_action(entry):
     return None
 
 
+def _pocket_info(entry, stats):
+    """The item's pockets (slice 3): resolved `pocket_data`
+    entries in order, quantities in base units. Only the
+    fields container/volume rules read; a pocket with no
+    pocket_type defaults to CONTAINER (item_pocket.cpp
+    pocket_data::load optional default)."""
+    raw = entry.get("pocket_data")
+    if isinstance(raw, dict):
+        raw = [raw]
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for pkt in raw:
+        if not isinstance(pkt, dict):
+            continue
+        row = {}
+        ptype = pkt.get("pocket_type")
+        row["pocket_type"] = ptype if isinstance(ptype, str) and ptype \
+            else "CONTAINER"
+        vol = parse_volume_ml(pkt.get("max_contains_volume"), stats)
+        if vol is not None:
+            row["max_contains_volume_ml"] = vol
+        weight = parse_mass_g(pkt.get("max_contains_weight"), stats)
+        if weight is not None:
+            row["max_contains_weight_g"] = weight
+        length = parse_length_mm(pkt.get("max_item_length"), stats)
+        if length is not None:
+            row["max_item_length_mm"] = length
+        if pkt.get("holster") is True:
+            row["holster"] = True
+        out.append(row)
+    return out
+
+
 def extract_item_info(entry, stats):
     """The P1 item summary (map §4.2) from a RESOLVED item
     entry. Only present fields are emitted. In 0.I-1 the
@@ -961,6 +1002,9 @@ def extract_item_info(entry, stats):
     repair = _repair_action(entry)
     if repair is not None:
         info["repair"] = repair
+    pockets = _pocket_info(entry, stats)
+    if pockets:
+        info["pockets"] = pockets
     subtypes = set(as_str_list(entry.get("subtypes")))
     if "comestible_type" in entry or "COMESTIBLE" in subtypes:
         comestible = {}
@@ -2765,6 +2809,20 @@ def run_validate(data_dir, defs_path, known_dangling_path, tile_config,
     if not cotton_ok:
         failures.append("material spot check failed: cotton "
                         "repaired_with/repair_difficulty")
+    # Slice 3 pockets: backpack CONTAINER pockets sum to
+    # 25 L + 510 ml + 5 L + 5 L (storage.json), jeans > 0.
+    def _container_ml(sid):
+        d = next((x for x in defs if x.get("kind") == 5
+                  and x.get("string_id") == sid), None)
+        pockets = (d or {}).get("item", {}).get("pockets", [])
+        return sum(pk.get("max_contains_volume_ml", 0)
+                   for pk in pockets
+                   if pk.get("pocket_type") == "CONTAINER")
+    backpack_ml = _container_ml("backpack")
+    p1_checks["backpack_container_ml"] = backpack_ml
+    if backpack_ml != 35510:
+        failures.append(f"pocket spot check failed: backpack "
+                        f"container capacity {backpack_ml} != 35510")
     meta_actual = table.get("meta", {})
     p1_checks["tips_actual"] = len(meta_actual.get("tips", []))
     p1_checks["motd_present"] = bool(meta_actual.get("motd"))

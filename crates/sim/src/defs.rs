@@ -468,6 +468,11 @@ pub struct ItemInfo {
     /// carries a `repair_item` use action.
     #[serde(default)]
     pub repair: Option<RepairInfo>,
+    /// Slice 3: the item's pockets (resolved `pocket_data`,
+    /// item_pocket.cpp `pocket_data::load`). Empty when the
+    /// def carries none / pre-slice-3 defs.json.
+    #[serde(default)]
+    pub pockets: Vec<PocketInfo>,
     #[serde(default)]
     pub comestible: Option<ComestibleInfo>,
     #[serde(default)]
@@ -478,6 +483,69 @@ pub struct ItemInfo {
     pub gun: Option<GunInfo>,
     #[serde(default)]
     pub ammo: Option<AmmoInfo>,
+}
+
+/// One pocket of an item def (slice 3): CDDA
+/// `pocket_data` reduced to the fields container/volume
+/// rules read. Quantities are base units (ml / g / mm).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct PocketInfo {
+    #[serde(default = "default_pocket_type")]
+    pub pocket_type: String,
+    #[serde(default)]
+    pub max_contains_volume_ml: Option<u64>,
+    #[serde(default)]
+    pub max_contains_weight_g: Option<u64>,
+    #[serde(default)]
+    pub max_item_length_mm: Option<u64>,
+    #[serde(default)]
+    pub holster: bool,
+}
+
+fn default_pocket_type() -> String {
+    "CONTAINER".to_string()
+}
+
+impl ItemInfo {
+    /// Total CONTAINER pocket volume capacity in ml — CDDA
+    /// `item::get_total_capacity` over CONTAINER pockets
+    /// (item_contents.cpp `total_container_capacity`;
+    /// bounded: holster-full / restricted-pocket special
+    /// cases are not modelled, every CONTAINER pocket
+    /// counts its full `max_contains_volume`).
+    pub fn container_capacity_ml(&self) -> u64 {
+        self.pockets
+            .iter()
+            .filter(|p| p.pocket_type == "CONTAINER")
+            .map(|p| p.max_contains_volume_ml.unwrap_or(0))
+            .sum()
+    }
+
+    /// Total CONTAINER pocket weight capacity in grams
+    /// (0 when no pocket declares one).
+    pub fn container_weight_capacity_g(&self) -> u64 {
+        self.pockets
+            .iter()
+            .filter(|p| p.pocket_type == "CONTAINER")
+            .map(|p| p.max_contains_weight_g.unwrap_or(0))
+            .sum()
+    }
+
+    /// Whether this item is a container at all (any
+    /// CONTAINER pocket with volume).
+    pub fn is_container(&self) -> bool {
+        self.container_capacity_ml() > 0
+    }
+
+    /// Largest `max_item_length` over CONTAINER pockets
+    /// (mm), when any pocket declares one.
+    pub fn container_max_item_length_mm(&self) -> Option<u64> {
+        self.pockets
+            .iter()
+            .filter(|p| p.pocket_type == "CONTAINER")
+            .filter_map(|p| p.max_item_length_mm)
+            .max()
+    }
 }
 
 /// One entry of the item-category table (P1): the id items
@@ -1056,6 +1124,12 @@ impl DefRegistry {
                 })
                 .collect();
             out.push(format!("Material: {}", names.join(", ")));
+        }
+        if info.is_container() {
+            out.push(format!(
+                "Container capacity: {:.2} L",
+                info.container_capacity_ml() as f64 / 1000.0
+            ));
         }
         if !info.armor.is_empty() {
             match info.warmth {

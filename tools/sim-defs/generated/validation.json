@@ -726,6 +726,7 @@
   "materials_expected": 193,
   "materials_actual": 193,
   "cotton_repair_inputs": true,
+  "backpack_container_ml": 35510,
   "tips_actual": 138,
   "motd_present": true,
   "title_lines": 18,

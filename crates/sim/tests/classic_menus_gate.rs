@@ -926,3 +926,324 @@ fn interim_modern_repair_uses_classic_selector() {
     world.apply_input(&reg, &code(KEY_ENTER));
     assert_eq!(world.item_damage(tshirt), 0, "Modern-path repair executes");
 }
+
+// ---------------------------------------------------------------------
+// Slice 3: advanced inventory, container contents, volume capacity.
+// ---------------------------------------------------------------------
+
+/// Advanced inventory (`/` advinv, ADVANCED_INVENTORY
+/// context): two panes, source selection (tiles / inventory
+/// / around / worn / dragged), pane switch h/l/Tab, move
+/// single (Enter), stack (M), all (,), some (m quantity
+/// prompt), sort (s), favorite (*), examine (e), auto-pickup
+/// toggle (p). Open/navigate/source-select cost no turn;
+/// moves cost a turn per unit (the pickup/drop model).
+#[test]
+fn advinv_sources_and_moves() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "/");
+    assert_eq!(state(&world), "AdvancedInventory", "{:?}", rows(&world));
+    assert!(contains(&world, "Advanced Inventory Manager"), "{:?}", rows(&world));
+    assert!(contains(&world, "Inventory"), "{:?}", rows(&world));
+    assert!(contains(&world, "Directly below you"), "{:?}", rows(&world));
+    assert_eq!(world.game_turn, turn, "opening advinv is not a turn");
+
+    // Dragged vehicle: no dragged vehicle in the sim, so
+    // CDDA's popup refusal, pane unchanged, no turn.
+    drive(&mut world, &reg, "d");
+    assert!(contains(&world, "You aren't dragging a vehicle."), "{:?}", rows(&world));
+    assert_eq!(world.game_turn, turn);
+    // Worn source (empty: nothing worn in the lab) and back.
+    drive(&mut world, &reg, "w");
+    assert!(contains(&world, "Worn Items"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "i");
+    assert!(contains(&world, "backpack"), "{:?}", rows(&world));
+    // Around source on the right pane shows the hammer west.
+    world.apply_input(&reg, &code(KEY_TAB));
+    drive(&mut world, &reg, "a");
+    assert!(contains(&world, "Surrounding area"), "{:?}", rows(&world));
+    assert!(contains(&world, "hammer"), "{:?}", rows(&world));
+    // West tile source (4 = ITEMS_W), Enter moves the
+    // single hammer into the inventory pane: one turn.
+    drive(&mut world, &reg, "4");
+    assert!(contains(&world, "West"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(carried_count(&world, &reg, "hammer"), 1);
+    assert!(world.tile_stacks([7, 8, 0]).is_empty(), "hammer left the west tile");
+    assert_eq!(world.game_turn, turn + 1, "single move = one turn");
+    assert_eq!(state(&world), "AdvancedInventory", "screen stays open after a move");
+
+    // Stack move (M): focus inventory (h), cursor to rock
+    // (carried index 7; the hammer appended after it),
+    // M drops the whole stack below.
+    drive(&mut world, &reg, "l5h");
+    drive(&mut world, &reg, "jjjjjjj");
+    let rock_before = carried_count(&world, &reg, "rock");
+    assert_eq!(rock_before, 3);
+    drive(&mut world, &reg, "M");
+    assert_eq!(carried_count(&world, &reg, "rock"), 0, "stack moved out");
+    assert_eq!(world.game_turn, turn + 1 + 3, "stack of 3 = 3 turns");
+
+    // Some (m): focus the ground pane (l, still West),
+    // select center (5), quantity prompt for the rock.
+    drive(&mut world, &reg, "l5");
+    assert!(contains(&world, "rock"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "m");
+    assert!(contains(&world, "Move how many?"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "2");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(carried_count(&world, &reg, "rock"), 2, "some moved 2");
+    assert_eq!(world.game_turn, turn + 1 + 3 + 2, "some of 2 = 2 turns");
+
+    // All (,): the remaining rock moves; empty pane then
+    // refuses honestly with no turn.
+    drive(&mut world, &reg, ",");
+    assert_eq!(carried_count(&world, &reg, "rock"), 3, "all moved the rest");
+    let t = world.game_turn;
+    drive(&mut world, &reg, ",");
+    assert_eq!(world.game_turn, t, "move-all on empty pane is no turn");
+
+    // Sort (s) cycles and names the mode; favorite (*),
+    // examine (e) detail, auto-pickup (p) real toggle state.
+    drive(&mut world, &reg, "hi");
+    drive(&mut world, &reg, "s");
+    assert!(contains(&world, "Sort: name"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "*");
+    assert!(contains(&world, "* "), "favorite marker: {:?}", rows(&world));
+    drive(&mut world, &reg, "e");
+    assert!(contains(&world, "Volume:"), "examine detail: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "AdvancedInventory", "Esc closes detail only");
+    drive(&mut world, &reg, "p");
+    assert!(contains(&world, "(auto-pickup)"), "{:?}", rows(&world));
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("Auto pickup")),
+        "toggle logged: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    // Filter (FILTER `/`) narrows the focused pane.
+    drive(&mut world, &reg, "/backpack");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "backpack"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "r");
+    // Quit (q) back to Gameplay.
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+}
+
+/// Container contents (INV-17): the carried backpack is a
+/// real container (CONTAINER pockets from defs). Put/take
+/// through the advinv container source (c / x parent),
+/// examine contents (o) in Inventory and advinv, unload
+/// (u), and capacity refusal by pocket volume.
+#[test]
+fn container_contents_put_take_examine_unload() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let backpack = reg.id_of(sim::defs::Kind::Item, "backpack");
+    assert!(
+        world.container_capacity_ml(&reg, backpack) >= 25_000,
+        "backpack pocket capacity from defs: {}",
+        world.container_capacity_ml(&reg, backpack)
+    );
+    // Open advinv, focus right pane, put it on the backpack
+    // container: left stays Inventory (source), right
+    // becomes the container contents (destination).
+    drive(&mut world, &reg, "/");
+    // Left pane cursor to backpack (carried order: glock,
+    // 9mm, screwdriver, book, crackers, tshirt, backpack).
+    drive(&mut world, &reg, "jjjjjj");
+    drive(&mut world, &reg, "c");
+    assert!(contains(&world, "Container: backpack"), "{:?}", rows(&world));
+    // Parent (x) returns the pane to Inventory.
+    drive(&mut world, &reg, "x");
+    assert!(!contains(&world, "Container: backpack"), "{:?}", rows(&world));
+    // Re-enter the container on the LEFT pane; destination
+    // (right) is Directly below you. Switch focus to the
+    // right pane and select inventory there, so moves run
+    // inventory -> container.
+    drive(&mut world, &reg, "c");
+    drive(&mut world, &reg, "li");
+    // Cursor in inventory pane (right) to rock, Enter puts
+    // one rock into the backpack.
+    for _ in 0..12 {
+        drive(&mut world, &reg, "j");
+    }
+    let turn = world.game_turn;
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(carried_count(&world, &reg, "rock"), 2, "one rock put in");
+    assert_eq!(
+        world.container_contents(backpack),
+        &[(reg.id_of(sim::defs::Kind::Item, "rock"), 1)],
+        "contents are real sim state"
+    );
+    assert_eq!(world.game_turn, turn + 1);
+    // Examine contents (o) from advinv inventory pane with
+    // the cursor on the backpack.
+    for _ in 0..12 {
+        drive(&mut world, &reg, "k");
+    }
+    drive(&mut world, &reg, "jjjjjj");
+    drive(&mut world, &reg, "o");
+    assert!(contains(&world, "Contents of backpack"), "{:?}", rows(&world));
+    assert!(contains(&world, "rock"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "AdvancedInventory");
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+
+    // Examine contents (o) in Classic Inventory.
+    drive(&mut world, &reg, "i");
+    for _ in 0..12 {
+        drive(&mut world, &reg, "j");
+    }
+    // Cursor may sit past backpack (rock is last); walk up
+    // until the grid cursor row names the backpack.
+    for _ in 0..12 {
+        if rows(&world).iter().any(|r| r.contains('>') && r.contains("backpack")) {
+            break;
+        }
+        drive(&mut world, &reg, "k");
+    }
+    drive(&mut world, &reg, "o");
+    assert!(contains(&world, "Contents of backpack"), "{:?}", rows(&world));
+    assert!(contains(&world, "rock"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Inventory", "Esc closes contents, stays in inventory");
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+
+    // Take back out + unload (u): advinv left = container,
+    // right = inventory; Enter on the rock takes it out.
+    drive(&mut world, &reg, "/");
+    drive(&mut world, &reg, "jjjjjjc");
+    assert!(contains(&world, "Container: backpack"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "li");
+    drive(&mut world, &reg, "h");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(carried_count(&world, &reg, "rock"), 3, "rock taken back out");
+    assert!(world.container_contents(backpack).is_empty());
+    // Put two in (stack via right pane M on rock), then
+    // unload the backpack from the inventory pane (u):
+    // contents return to carried in one action.
+    drive(&mut world, &reg, "l");
+    for _ in 0..12 {
+        drive(&mut world, &reg, "j");
+    }
+    drive(&mut world, &reg, "M");
+    assert_eq!(carried_count(&world, &reg, "rock"), 0, "rock stack put in");
+    for _ in 0..12 {
+        drive(&mut world, &reg, "k");
+    }
+    drive(&mut world, &reg, "jjjjjj");
+    drive(&mut world, &reg, "u");
+    assert_eq!(carried_count(&world, &reg, "rock"), 3, "unload returns contents");
+    assert!(world.container_contents(backpack).is_empty());
+    drive(&mut world, &reg, "q");
+
+    // Capacity refusal: a container whose pockets cannot
+    // hold the item refuses by name, nothing moves, no turn.
+    // (jeans pockets total ~4.66 L; a second backpack is
+    // 2 L own volume but let the pocket length/volume rule
+    // speak: use a duffelbag (6 L) into jeans.)
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    add_item(&mut world, &reg, "jeans", 1);
+    add_item(&mut world, &reg, "duffelbag", 1);
+    let jeans = reg.id_of(sim::defs::Kind::Item, "jeans");
+    assert!(world.container_capacity_ml(&reg, jeans) > 0);
+    drive(&mut world, &reg, "/");
+    // Left pane: container = jeans (cursor to it: it is
+    // appended after rock; walk to bottom then up one).
+    for _ in 0..16 {
+        drive(&mut world, &reg, "j");
+    }
+    drive(&mut world, &reg, "k");
+    drive(&mut world, &reg, "c");
+    assert!(contains(&world, "Container: jeans"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "li");
+    for _ in 0..16 {
+        drive(&mut world, &reg, "j");
+    }
+    let turn = world.game_turn;
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(carried_count(&world, &reg, "duffelbag"), 1, "refused: still carried");
+    assert!(world.container_contents(jeans).is_empty());
+    assert_eq!(world.game_turn, turn, "refusal is no turn");
+    assert!(
+        contains(&world, "doesn't fit") || contains(&world, "is full"),
+        "named refusal: {:?}",
+        rows(&world)
+    );
+}
+
+/// Volume capacity (D4): worn/carried container pockets
+/// give the denominator, shown used/capacity in Classic
+/// inventory; pickup/transfer over volume refuses like
+/// the weight refusal (PIC-07 shape: nothing moves, no
+/// turn, selector stays open).
+#[test]
+fn volume_capacity_display_and_refusal() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let cap = world.volume_capacity_ml(&reg);
+    let used = world.volume_used_ml(&reg);
+    assert!(cap >= 25_000, "backpack gives capacity: {cap}");
+    assert!(used > 0 && used < cap, "used {used} of {cap}");
+    drive(&mut world, &reg, "i");
+    assert!(
+        contains(&world, &format!("Volume (L): {:.2}/{:.2}", used as f64 / 1000.0, cap as f64 / 1000.0)),
+        "used/capacity in Classic inventory: {:?}",
+        rows(&world)
+    );
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+
+    // Fill near capacity with light bulky carried items
+    // (tshirt 0.5 L / 110 g, so weight stays far under
+    // its cap and only volume can refuse), then a pickup
+    // that would exceed volume refuses. Hammer is
+    // 320 ml: fill until one hammer no longer fits.
+    while world.volume_used_ml(&reg) + 320 <= world.volume_capacity_ml(&reg) {
+        add_item(&mut world, &reg, "tshirt", 1);
+    }
+    assert!(
+        world.carried_weight_g(&reg) < world.weight_capacity_g(),
+        "weight is not the refusing limit"
+    );
+    // Step west onto the hammer and try to pick it up.
+    drive(&mut world, &reg, "hg");
+    assert_eq!(state(&world), "Pickup", "{:?}", rows(&world));
+    let turn = world.game_turn;
+    let hammer_before = carried_count(&world, &reg, "hammer");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    // Either it fit (volume arithmetic) or it refused by
+    // name with no turn; the gate pins the refusal path by
+    // construction above, so require refusal.
+    assert_eq!(carried_count(&world, &reg, "hammer"), hammer_before, "volume refusal: nothing moved");
+    assert_eq!(world.game_turn, turn, "volume refusal is no turn");
+    assert_eq!(state(&world), "Pickup", "selector stays open on refusal");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("too big")),
+        "named refusal: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+}
+
+/// Interim Modern advinv: Classic grid under global
+/// Modern, no MenuView/HudView publish; the FO4 transfer
+/// screen is unchanged (still Pickup state, not advinv).
+#[test]
+fn interim_modern_advinv_uses_classic_grid() {
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let msgs = world.apply_input(&reg, &key('/'));
+    assert_eq!(state(&world), "AdvancedInventory", "{:?}", rows(&world));
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+        "no MenuView for interim advinv"
+    );
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "no HudView seating for interim advinv"
+    );
+    assert!(contains(&world, "Advanced Inventory Manager"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+}

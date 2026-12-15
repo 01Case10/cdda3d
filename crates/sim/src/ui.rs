@@ -79,7 +79,8 @@ use ui_share::synthetic::synthetic_terrain_rect;
 use ui_share::TerrainRect;
 
 pub use ui_share::input::{
-    KEY_BACKSPACE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_KEYPAD_0, KEY_LEFT,
+    KEY_BACKSPACE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_KEYPAD_0,
+    KEY_KEYPAD_DIVIDE, KEY_KEYPAD_MULTIPLY, KEY_LEFT,
     KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_RIGHT, KEY_TAB, KEY_UP,
 };
 
@@ -2059,6 +2060,12 @@ pub enum UiState {
     /// as above — no Modern repair presentation until
     /// Joey approves the mockup.
     RepairSelect,
+    /// Advanced inventory (slice 3): CDDA `advinv` (`/`,
+    /// ADVANCED_INVENTORY context) two-pane transfer.
+    /// Interim Classic, as above — the FO4 transfer screen
+    /// remains Modern's Pickup/Drop screen; advanced
+    /// inventory has no Modern renderer yet.
+    AdvancedInventory,
     /// Command palette (slice 5, mockup 04): F4 in Modern
     /// style, over Gameplay or any UiInput state (F4 has
     /// no CDDA action bound in any context — Joey
@@ -2136,6 +2143,9 @@ impl UiState {
             "compare" => Some(UiState::CompareSelect),
             "related-recipes" | "related_recipes" => Some(UiState::RelatedRecipes),
             "repair" | "repair_select" => Some(UiState::RepairSelect),
+            "advanced-inventory" | "advanced_inventory" | "advinv" => {
+                Some(UiState::AdvancedInventory)
+            }
             "list-items" | "list_items" | "listitems" => Some(UiState::ListItems),
             "action-menu" | "action_menu" | "actions" => Some(UiState::ActionMenu),
             "pickup" => Some(UiState::Pickup),
@@ -2171,6 +2181,7 @@ impl UiState {
             UiState::Compare => "compare",
             UiState::RelatedRecipes => "related_recipes",
             UiState::RepairSelect => "repair_select",
+            UiState::AdvancedInventory => "advanced_inventory",
             UiState::ListItems => "list_items",
             UiState::ActionMenu => "action_menu",
             UiState::Palette => "palette",
@@ -2208,6 +2219,7 @@ impl UiState {
                 | UiState::Compare
                 | UiState::RelatedRecipes
                 | UiState::RepairSelect
+                | UiState::AdvancedInventory
         )
     }
 
@@ -2277,6 +2289,144 @@ pub struct UiItemRow {
     /// only until a Modern presentation is approved.
     pub damage: i32,
     pub props: Vec<String>,
+    /// Slice 3: per-unit CONTAINER pocket capacity (ml;
+    /// 0 = not a container), units currently in its
+    /// contents pool, and the auto-pickup rule state.
+    /// World-filled where the state lives.
+    pub container_capacity_ml: u64,
+    pub contents_units: u16,
+    pub auto_pickup: bool,
+}
+
+/// Advanced-inventory pane source (slice 3): CDDA
+/// `aim_location` (advanced_inv_area.h) reduced to the
+/// sources the sim models. `Tile(dx, dy)` is relative to
+/// the player (the 9 ITEMS_* squares); `Container(id)`
+/// is the contents pool of container kind `id` (the
+/// per-kind bounded model, world.rs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdvSource {
+    Inventory,
+    Worn,
+    Around,
+    DraggedVehicle,
+    Tile(i32, i32),
+    Container(u32),
+}
+
+impl AdvSource {
+    /// CDDA's pane names (advanced_inv.cpp squares table).
+    pub fn label(self) -> String {
+        match self {
+            AdvSource::Inventory => "Inventory".to_string(),
+            AdvSource::Worn => "Worn Items".to_string(),
+            AdvSource::Around => "Surrounding area".to_string(),
+            AdvSource::DraggedVehicle => "Grabbed Vehicle".to_string(),
+            AdvSource::Tile(0, 0) => "Directly below you".to_string(),
+            AdvSource::Tile(dx, dy) => {
+                let ns = match dy {
+                    -1 => "North",
+                    1 => "South",
+                    _ => "",
+                };
+                let ew = match dx {
+                    -1 => "West",
+                    1 => "East",
+                    _ => "",
+                };
+                if ns.is_empty() {
+                    ew.to_string()
+                } else if ew.is_empty() {
+                    ns.to_string()
+                } else {
+                    format!("{ns} {ew}")
+                }
+            }
+            AdvSource::Container(_) => "Container".to_string(),
+        }
+    }
+}
+
+/// Advanced-inventory sort modes (slice 3): CDDA
+/// `advanced_inv_sortby` (advanced_inv_pane.h) reduced to
+/// the modes the sim's row data can honestly order by —
+/// charges/ammo/spoilage/price-per-* need state defs do
+/// not carry per stack, so those modes are a named gap,
+/// not faked orderings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AdvSort {
+    #[default]
+    None,
+    Name,
+    Weight,
+    Volume,
+    Density,
+    Category,
+    Damage,
+    Price,
+    Stacks,
+}
+
+impl AdvSort {
+    pub fn label(self) -> &'static str {
+        match self {
+            AdvSort::None => "none",
+            AdvSort::Name => "name",
+            AdvSort::Weight => "weight",
+            AdvSort::Volume => "volume",
+            AdvSort::Density => "density",
+            AdvSort::Category => "category",
+            AdvSort::Damage => "damage",
+            AdvSort::Price => "price",
+            AdvSort::Stacks => "stacks",
+        }
+    }
+    pub fn next(self) -> AdvSort {
+        match self {
+            AdvSort::None => AdvSort::Name,
+            AdvSort::Name => AdvSort::Weight,
+            AdvSort::Weight => AdvSort::Volume,
+            AdvSort::Volume => AdvSort::Density,
+            AdvSort::Density => AdvSort::Category,
+            AdvSort::Category => AdvSort::Damage,
+            AdvSort::Damage => AdvSort::Price,
+            AdvSort::Price => AdvSort::Stacks,
+            AdvSort::Stacks => AdvSort::None,
+        }
+    }
+}
+
+/// One advanced-inventory row: the display row plus the
+/// identity execution needs — item wire id and, for
+/// ground sources (Tile/Around), the tile the stack sits
+/// on. World-built each publish.
+#[derive(Debug, Clone)]
+pub struct AdvRow {
+    pub row: UiItemRow,
+    pub item: u32,
+    pub tile: Option<[i32; 3]>,
+}
+
+/// One advanced-inventory pane's view data: title, rows
+/// (source order; the Ui applies sort/filter for display
+/// and execution reads the same display order), and the
+/// volume accounting line inputs.
+#[derive(Debug, Clone, Default)]
+pub struct AdvPaneView {
+    pub title: String,
+    pub rows: Vec<AdvRow>,
+    pub used_ml: u64,
+    pub capacity_ml: Option<u64>,
+}
+
+/// Examine-contents overlay data (slice 3): CDDA
+/// `inventory_examiner` over one container's contents.
+#[derive(Debug, Clone)]
+pub struct ContentsView {
+    pub title: String,
+    pub rows: Vec<UiItemRow>,
+    pub used_ml: u64,
+    pub capacity_ml: u64,
 }
 
 /// One repair-selector row (slice 2b): CDDA's
@@ -2546,7 +2696,7 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("DEFAULTMODE", "i", "Open inventory", true),
     ("DEFAULTMODE", "I", "Compare two items", true),
     ("DEFAULTMODE", "=", "Swap inventory letters", false),
-    ("DEFAULTMODE", "/", "Advanced Inventory Manager", false),
+    ("DEFAULTMODE", "/", "Advanced Inventory Manager", true),
     ("DEFAULTMODE", "a", "Use item", true),
     ("DEFAULTMODE", "A", "Use wielded item", false),
     ("DEFAULTMODE", "W", "Wear item", true),
@@ -2613,6 +2763,29 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("TARGET", "s / F", "Switch fire mode", true),
     ("MESSAGE_LOG", "/ or f", "Filter messages", true),
     ("OPTIONS", "Esc / q", "Quit options", true),
+    ("INVENTORY", "o", "Examine contents", true),
+    ("ADVANCED_INVENTORY", "1-9", "Select items at tile (numpad layout)", true),
+    ("ADVANCED_INVENTORY", "i", "Select items in inventory", true),
+    ("ADVANCED_INVENTORY", "a", "Select items at all 9 tiles", true),
+    ("ADVANCED_INVENTORY", "d", "Select items in dragged vehicle", true),
+    ("ADVANCED_INVENTORY", "c", "Select items in container", true),
+    ("ADVANCED_INVENTORY", "x", "Exit container to parent", true),
+    ("ADVANCED_INVENTORY", "w", "Select items currently worn", true),
+    ("ADVANCED_INVENTORY", "h / l / Tab", "Select left / right inventory", true),
+    ("ADVANCED_INVENTORY", "Enter", "Move a single item", true),
+    ("ADVANCED_INVENTORY", "M", "Move item stack", true),
+    ("ADVANCED_INVENTORY", ",", "Move all items", true),
+    ("ADVANCED_INVENTORY", "m", "Move some items", true),
+    ("ADVANCED_INVENTORY", "s", "Change sorting mode", true),
+    ("ADVANCED_INVENTORY", "*", "Toggle item as favorite", true),
+    ("ADVANCED_INVENTORY", "e", "Examine", true),
+    ("ADVANCED_INVENTORY", "o", "Examine items in container", true),
+    ("ADVANCED_INVENTORY", "u", "Unload item from container", true),
+    ("ADVANCED_INVENTORY", "p", "Toggle auto pickup for item", true),
+    ("ADVANCED_INVENTORY", "t", "Toggle category selection mode", true),
+    ("ADVANCED_INVENTORY", "v", "Toggle vehicle", true),
+    ("ADVANCED_INVENTORY", "/ or f", "Filter", true),
+    ("ADVANCED_INVENTORY", "r", "Reset filter", true),
 ];
 
 /// A text filter with CDDA's FILTER edit shape (shared
@@ -2904,6 +3077,7 @@ pub const ACTION_CATEGORIES: &[(&str, &[(&str, char)])] = &[
         "Inventory",
         &[
             ("Open inventory", 'i'),
+            ("Advanced Inventory Manager", '/'),
             ("Compare items", 'I'),
             ("Drop item", 'd'),
             ("Drop item to adjacent tile", 'D'),
@@ -3416,6 +3590,17 @@ pub struct UiView {
     pub repair_rows: Vec<RepairRow>,
     pub repair_tool_name: String,
     pub repair_skill_line: String,
+    /// Volume capacity accounting (slice 3): used /
+    /// capacity ml under the declared model (world.rs).
+    /// Classic inventory header + advinv panes read these.
+    pub volume_used_ml: u64,
+    pub volume_capacity_ml: u64,
+    /// Advanced-inventory pane data (slice 3; only built
+    /// while AdvancedInventory is up).
+    pub adv_panes: [AdvPaneView; 2],
+    /// Examine-contents overlay (slice 3; built while the
+    /// Ui's contents overlay is open).
+    pub contents: Option<ContentsView>,
 }
 
 /// Layout numbers shared by the renderer and the click
@@ -3608,6 +3793,9 @@ pub enum RemainingClick {
     /// Repair selector: clicking the selected row
     /// confirms the repair (slice 2b).
     RepairConfirm,
+    /// Advanced inventory: clicking the selected row
+    /// moves a single item (slice 3).
+    AdvMoveSingle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4046,6 +4234,28 @@ pub struct Ui {
     /// Repair selector (slice 2b): the repair tool's item
     /// wire id (identity survives carried reordering).
     repair_tool_id: Option<u32>,
+    /// Advanced inventory (slice 3): each pane's source,
+    /// container-parent stack (ITEMS_PARENT `x` walks it
+    /// back), focused pane (0 left / 1 right), per-pane
+    /// cursors, sort mode, filter, category-selection
+    /// mode (`t`), the notice line (CDDA popup refusals),
+    /// the MOVE_VARIABLE quantity prompt buffer, and the
+    /// examine-detail overlay flag.
+    adv_sources: [AdvSource; 2],
+    adv_parents: [Vec<(AdvSource, usize)>; 2],
+    adv_focus: usize,
+    adv_cursors: [usize; 2],
+    adv_sort: AdvSort,
+    adv_filter: TextFilter,
+    adv_category_mode: bool,
+    adv_notice: String,
+    adv_qty: Option<String>,
+    adv_detail: bool,
+    /// Examine-contents overlay (slice 3): the container
+    /// kind whose contents are up, over Inventory or
+    /// AdvancedInventory. Esc closes the overlay only.
+    contents_for: Option<u32>,
+    contents_cursor: usize,
 }
 
 impl std::fmt::Debug for Ui {
@@ -4166,6 +4376,18 @@ impl Ui {
             related_rows: Vec::new(),
             related_saved_cursor: 0,
             repair_tool_id: None,
+            adv_sources: [AdvSource::Inventory, AdvSource::Tile(0, 0)],
+            adv_parents: [Vec::new(), Vec::new()],
+            adv_focus: 0,
+            adv_cursors: [0, 0],
+            adv_sort: AdvSort::None,
+            adv_filter: TextFilter::default(),
+            adv_category_mode: false,
+            adv_notice: String::new(),
+            adv_qty: None,
+            adv_detail: false,
+            contents_for: None,
+            contents_cursor: 0,
         }
     }
 
@@ -7201,6 +7423,22 @@ impl Ui {
         if state == UiState::Character {
             self.char_tab = CharacterTab::Stats;
         }
+        // Slice 3: advinv defaults (left Inventory, right
+        // Directly below you — CDDA's saved-layout default
+        // shape) and no contents overlay survive a screen
+        // change.
+        self.adv_sources = [AdvSource::Inventory, AdvSource::Tile(0, 0)];
+        self.adv_parents = [Vec::new(), Vec::new()];
+        self.adv_focus = 0;
+        self.adv_cursors = [0, 0];
+        self.adv_sort = AdvSort::None;
+        self.adv_filter = TextFilter::default();
+        self.adv_category_mode = false;
+        self.adv_notice.clear();
+        self.adv_qty = None;
+        self.adv_detail = false;
+        self.contents_for = None;
+        self.contents_cursor = 0;
         if state == UiState::LookAround || state == UiState::Targeting {
             self.look_cursor = player_pos.unwrap_or([0, 0, 0]);
         }
@@ -7334,8 +7572,25 @@ impl Ui {
 
     /// Open Help over `prev` (Esc/`q` return there).
     pub fn open_help(&mut self, prev: UiState) {
+        // Slice 3: Help over advinv returns to the same
+        // panes (CDDA registers HELP_KEYBINDINGS in
+        // ADVANCED_INVENTORY); `open` would reset them.
+        let adv = (
+            self.adv_sources,
+            self.adv_parents.clone(),
+            self.adv_focus,
+            self.adv_cursors,
+            self.adv_sort,
+        );
         self.open(UiState::Help, None);
         self.help_prev = prev;
+        if prev == UiState::AdvancedInventory {
+            self.adv_sources = adv.0;
+            self.adv_parents = adv.1;
+            self.adv_focus = adv.2;
+            self.adv_cursors = adv.3;
+            self.adv_sort = adv.4;
+        }
     }
 
     /// Help rows under the current filter, in table order.
@@ -7830,6 +8085,505 @@ impl Ui {
         let pos = self.craft_ensure_list(view).iter().position(|&x| x == ri);
         self.cursor = pos.unwrap_or(0);
         true
+    }
+
+    // ---- Classic-menus slice 3: advanced inventory ----
+    //
+    // CDDA `advanced_inventory::process_action`
+    // (advanced_inv.cpp): source keys change the FOCUSED
+    // pane's square (`change_square`), h/l/Tab move focus
+    // (LEFT/RIGHT/TOGGLE_TAB), Enter/M/,/m move to the
+    // other pane, s sorts, * favorites, e examines, o
+    // examines contents, u unloads, p toggles auto-pickup.
+    // Execution keys are world-intercepted (rules.rs
+    // `execute_adv_action`); everything here is view state.
+
+    pub fn adv_sources(&self) -> [AdvSource; 2] {
+        self.adv_sources
+    }
+    pub fn adv_focus(&self) -> usize {
+        self.adv_focus
+    }
+    pub fn adv_sort(&self) -> AdvSort {
+        self.adv_sort
+    }
+    pub fn set_adv_notice(&mut self, notice: String) {
+        self.adv_notice = notice;
+    }
+    pub fn adv_notice(&self) -> &str {
+        &self.adv_notice
+    }
+    /// The quantity prompt buffer while MOVE_VARIABLE
+    /// entry is open.
+    pub fn adv_qty_prompt(&self) -> Option<&str> {
+        self.adv_qty.as_deref()
+    }
+    pub fn close_adv_qty(&mut self) {
+        self.adv_qty = None;
+    }
+    pub fn adv_detail_open(&self) -> bool {
+        self.adv_detail
+    }
+    pub fn adv_filter_editing(&self) -> bool {
+        self.adv_filter.editing()
+    }
+    pub fn contents_for(&self) -> Option<u32> {
+        self.contents_for
+    }
+    pub fn open_contents(&mut self, container: u32) {
+        self.contents_for = Some(container);
+        self.contents_cursor = 0;
+    }
+    pub fn close_contents(&mut self) {
+        self.contents_for = None;
+    }
+    /// Contents-overlay cursor move (Inventory overlay;
+    /// advinv routes through apply_adv_key).
+    pub fn contents_move(&mut self, view: &UiView, delta: i32) -> bool {
+        let len = view.contents.as_ref().map_or(0, |c| c.rows.len());
+        if len == 0 {
+            return false;
+        }
+        let next = (self.contents_cursor as i32 + delta)
+            .clamp(0, len as i32 - 1) as usize;
+        if next == self.contents_cursor {
+            return false;
+        }
+        self.contents_cursor = next;
+        true
+    }
+
+    /// One pane's rows in display order: filter applied,
+    /// then the sort mode (stable, so equal keys keep
+    /// source order). Renderer, click, and execution all
+    /// read this order, so the cursor row is the moved row.
+    pub fn adv_display_rows(&self, view: &UiView, pane: usize) -> Vec<AdvRow> {
+        let mut rows: Vec<AdvRow> = view.adv_panes[pane]
+            .rows
+            .iter()
+            .filter(|r| self.adv_filter.matches(&r.row.name))
+            .cloned()
+            .collect();
+        match self.adv_sort {
+            AdvSort::None => {}
+            AdvSort::Name => rows.sort_by(|a, b| a.row.name.cmp(&b.row.name)),
+            AdvSort::Weight => rows.sort_by_key(|r| {
+                std::cmp::Reverse(r.row.weight_g * r.row.count as u64)
+            }),
+            AdvSort::Volume => rows.sort_by_key(|r| {
+                std::cmp::Reverse(r.row.volume_ml * r.row.count as u64)
+            }),
+            AdvSort::Density => rows.sort_by(|a, b| {
+                let d = |r: &AdvRow| {
+                    if r.row.volume_ml == 0 {
+                        0.0
+                    } else {
+                        r.row.weight_g as f64 / r.row.volume_ml as f64
+                    }
+                };
+                d(b).partial_cmp(&d(a)).unwrap_or(std::cmp::Ordering::Equal)
+            }),
+            AdvSort::Category => rows.sort_by(|a, b| {
+                a.row
+                    .category
+                    .cmp(&b.row.category)
+                    .then_with(|| a.row.name.cmp(&b.row.name))
+            }),
+            AdvSort::Damage => {
+                rows.sort_by_key(|r| std::cmp::Reverse(r.row.damage))
+            }
+            AdvSort::Price => rows.sort_by_key(|r| {
+                std::cmp::Reverse(r.row.price_cents.unwrap_or(0))
+            }),
+            AdvSort::Stacks => {
+                rows.sort_by_key(|r| std::cmp::Reverse(r.row.count))
+            }
+        }
+        rows
+    }
+
+    /// The focused pane's cursor row in display order.
+    pub fn adv_selected(&self, view: &UiView) -> Option<AdvRow> {
+        let rows = self.adv_display_rows(view, self.adv_focus);
+        rows.get(self.adv_cursors[self.adv_focus].min(rows.len().saturating_sub(1)))
+            .cloned()
+    }
+
+    fn adv_clamp_cursors(&mut self, view: &UiView) {
+        for pane in 0..2 {
+            let len = self.adv_display_rows(view, pane).len();
+            if self.adv_cursors[pane] >= len {
+                self.adv_cursors[pane] = len.saturating_sub(1);
+            }
+        }
+    }
+
+    fn adv_move_cursor(&mut self, view: &UiView, delta: i32) -> bool {
+        let rows = self.adv_display_rows(view, self.adv_focus);
+        if rows.is_empty() {
+            return false;
+        }
+        let cur = self.adv_cursors[self.adv_focus].min(rows.len() - 1);
+        let next = if self.adv_category_mode && delta != 0 {
+            // CATEGORY_SELECTION: j/k jump between
+            // categories (advanced_inv.cpp scroll_category).
+            let cat = &rows[cur].row.category;
+            if delta > 0 {
+                (cur + 1..rows.len())
+                    .find(|&i| &rows[i].row.category != cat)
+                    .unwrap_or(cur)
+            } else {
+                (0..cur)
+                    .rev()
+                    .find(|&i| &rows[i].row.category != cat)
+                    .map(|i| {
+                        let c = rows[i].row.category.clone();
+                        (0..=i)
+                            .find(|&j| rows[j].row.category == c)
+                            .unwrap_or(i)
+                    })
+                    .unwrap_or(cur)
+            }
+        } else {
+            (cur as i32 + delta).clamp(0, rows.len() as i32 - 1) as usize
+        };
+        if next == cur {
+            return false;
+        }
+        self.adv_cursors[self.adv_focus] = next;
+        true
+    }
+
+    /// Change the focused pane's source (CDDA
+    /// `change_square`): selecting the other pane's source
+    /// swaps focus instead (CDDA swap_panes), container /
+    /// parent walk the parent stack, dragged vehicle
+    /// refuses with CDDA's popup text (the sim has no
+    /// dragged-vehicle state — declared).
+    fn adv_change_source(&mut self, view: &UiView, source: AdvSource) -> bool {
+        let focus = self.adv_focus;
+        match source {
+            AdvSource::DraggedVehicle => {
+                self.adv_notice = "You aren't dragging a vehicle.".to_string();
+                true
+            }
+            AdvSource::Container(_) => {
+                // `c` enters the cursor item as a container.
+                let Some(sel) = self.adv_selected(view) else {
+                    self.adv_notice = "That isn't a container.".to_string();
+                    return true;
+                };
+                if sel.row.container_capacity_ml == 0 {
+                    self.adv_notice = "That isn't a container.".to_string();
+                    return true;
+                }
+                if self.adv_sources[1 - focus] == AdvSource::Container(sel.item) {
+                    self.adv_focus = 1 - focus;
+                    return true;
+                }
+                let prev = self.adv_sources[focus];
+                let prev_cursor = self.adv_cursors[focus];
+                self.adv_parents[focus].push((prev, prev_cursor));
+                self.adv_sources[focus] = AdvSource::Container(sel.item);
+                self.adv_cursors[focus] = 0;
+                self.adv_notice.clear();
+                true
+            }
+            _ => {
+                if self.adv_sources[1 - focus] == source
+                    && self.adv_sources[focus] != source
+                {
+                    // CDDA swap_panes: the square is already
+                    // up on the other side.
+                    self.adv_focus = 1 - focus;
+                    return true;
+                }
+                self.adv_sources[focus] = source;
+                self.adv_parents[focus].clear();
+                self.adv_cursors[focus] = 0;
+                self.adv_notice.clear();
+                true
+            }
+        }
+    }
+
+    fn adv_parent(&mut self) -> bool {
+        let focus = self.adv_focus;
+        if !matches!(self.adv_sources[focus], AdvSource::Container(_)) {
+            self.adv_notice = "You aren't in a container.".to_string();
+            return true;
+        }
+        match self.adv_parents[focus].pop() {
+            Some((prev, prev_cursor)) => {
+                // CDDA target_item_after_recalc: land back
+                // on the container row we entered from.
+                self.adv_sources[focus] = prev;
+                self.adv_cursors[focus] = prev_cursor;
+                self.adv_notice.clear();
+            }
+            None => {
+                self.adv_sources[focus] = AdvSource::Inventory;
+                self.adv_cursors[focus] = 0;
+            }
+        }
+        true
+    }
+
+    fn apply_adv_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        // Contents overlay / detail / quantity prompt /
+        // filter entry each capture keys first.
+        if self.contents_for.is_some() {
+            let len = view.contents.as_ref().map_or(0, |c| c.rows.len());
+            match key_code {
+                k if k == KEY_ESCAPE => {
+                    self.contents_for = None;
+                    return true;
+                }
+                k if k == KEY_DOWN => {
+                    if len > 0 && self.contents_cursor + 1 < len {
+                        self.contents_cursor += 1;
+                        return true;
+                    }
+                    return false;
+                }
+                k if k == KEY_UP => {
+                    if self.contents_cursor > 0 {
+                        self.contents_cursor -= 1;
+                        return true;
+                    }
+                    return false;
+                }
+                _ => {}
+            }
+            return match char::from_u32(key_code as u32) {
+                Some('q') => {
+                    self.contents_for = None;
+                    true
+                }
+                Some('j') if len > 0 && self.contents_cursor + 1 < len => {
+                    self.contents_cursor += 1;
+                    true
+                }
+                Some('k') if self.contents_cursor > 0 => {
+                    self.contents_cursor -= 1;
+                    true
+                }
+                _ => false,
+            };
+        }
+        if self.adv_detail {
+            match key_code {
+                k if k == KEY_ESCAPE => {
+                    self.adv_detail = false;
+                    return true;
+                }
+                _ => {}
+            }
+            return match char::from_u32(key_code as u32) {
+                Some('q' | 'e') => {
+                    self.adv_detail = false;
+                    true
+                }
+                _ => false,
+            };
+        }
+        if self.adv_qty.is_some() {
+            // MOVE_VARIABLE quantity entry: digits type,
+            // Backspace edits, Esc cancels; Enter confirms
+            // (world-intercepted before this handler).
+            match key_code {
+                k if k == KEY_ESCAPE => {
+                    self.adv_qty = None;
+                    return true;
+                }
+                k if k == KEY_BACKSPACE => {
+                    if let Some(buf) = &mut self.adv_qty {
+                        buf.pop();
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+            if let Some(ch) = char::from_u32(key_code as u32) {
+                if ch.is_ascii_digit() {
+                    if let Some(buf) = &mut self.adv_qty {
+                        if buf.len() < 6 {
+                            buf.push(ch);
+                        }
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+        if self.adv_filter.editing() {
+            let changed = self.adv_filter.apply_edit_key(key_code);
+            if changed {
+                self.adv_cursors = [0, 0];
+            }
+            return changed;
+        }
+        self.adv_clamp_cursors(view);
+        // KEYPAD_1..9 / KEYPAD_0 source squares,
+        // KEYPAD_DIVIDE filter, KEYPAD_MULTIPLY favorite
+        // (the context's keyboard_code bindings).
+        if (KEY_KEYPAD_0..=KEY_KEYPAD_0 + 9).contains(&key_code) {
+            let n = key_code - KEY_KEYPAD_0;
+            if n == 0 {
+                return self.adv_change_source(view, AdvSource::Inventory);
+            }
+            let dx = (n - 1) % 3 - 1;
+            let dy = 1 - (n - 1) / 3;
+            return self.adv_change_source(view, AdvSource::Tile(dx, dy));
+        }
+        if key_code == KEY_KEYPAD_DIVIDE {
+            return self.adv_filter.open_edit();
+        }
+        if key_code == KEY_KEYPAD_MULTIPLY {
+            if let Some(sel) = self.adv_selected(view) {
+                if !sel.row.item_id.is_empty() {
+                    if !self.item_favorites.remove(&sel.row.item_id) {
+                        self.item_favorites.insert(sel.row.item_id.clone());
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return true;
+            }
+            k if k == KEY_TAB => {
+                self.adv_focus = 1 - self.adv_focus;
+                return true;
+            }
+            k if k == KEY_UP => return self.adv_move_cursor(view, -1),
+            k if k == KEY_DOWN => return self.adv_move_cursor(view, 1),
+            k if k == KEY_LEFT => {
+                self.adv_focus = 0;
+                return true;
+            }
+            k if k == KEY_RIGHT => {
+                self.adv_focus = 1;
+                return true;
+            }
+            k if k == KEY_PAGE_UP => return self.adv_move_cursor(view, -10),
+            k if k == KEY_PAGE_DOWN => return self.adv_move_cursor(view, 10),
+            k if k == KEY_HOME => {
+                self.adv_cursors[self.adv_focus] = 0;
+                return true;
+            }
+            k if k == KEY_END => {
+                let len = self.adv_display_rows(view, self.adv_focus).len();
+                self.adv_cursors[self.adv_focus] = len.saturating_sub(1);
+                return true;
+            }
+            // Enter / M / , / u / p / o execute world rules
+            // and are intercepted before this handler.
+            k if k == KEY_ENTER => return false,
+            _ => {}
+        }
+        let Some(ch) = char::from_u32(key_code as u32) else {
+            return false;
+        };
+        // Keypad source squares arrive as KEYPAD_1..9 codes
+        // (no char form); handled below via key_code.
+        match ch {
+            'q' | 'Q' | ' ' => {
+                // QUIT (Esc/q/Q/Space in the context).
+                self.state = UiState::Gameplay;
+                true
+            }
+            'j' => self.adv_move_cursor(view, 1),
+            'k' => self.adv_move_cursor(view, -1),
+            'h' => {
+                self.adv_focus = 0;
+                true
+            }
+            'l' => {
+                self.adv_focus = 1;
+                true
+            }
+            '>' => self.adv_move_cursor(view, 10),
+            '<' => self.adv_move_cursor(view, -10),
+            // ITEMS_* squares: numpad layout digits.
+            '7' => self.adv_change_source(view, AdvSource::Tile(-1, -1)),
+            '8' => self.adv_change_source(view, AdvSource::Tile(0, -1)),
+            '9' => self.adv_change_source(view, AdvSource::Tile(1, -1)),
+            '4' => self.adv_change_source(view, AdvSource::Tile(-1, 0)),
+            '5' => self.adv_change_source(view, AdvSource::Tile(0, 0)),
+            '6' => self.adv_change_source(view, AdvSource::Tile(1, 0)),
+            '1' => self.adv_change_source(view, AdvSource::Tile(-1, 1)),
+            '2' => self.adv_change_source(view, AdvSource::Tile(0, 1)),
+            '3' => self.adv_change_source(view, AdvSource::Tile(1, 1)),
+            'i' | 'I' | '0' => {
+                self.adv_change_source(view, AdvSource::Inventory)
+            }
+            'a' | 'A' => self.adv_change_source(view, AdvSource::Around),
+            'd' | 'D' => {
+                self.adv_change_source(view, AdvSource::DraggedVehicle)
+            }
+            'w' | 'W' => self.adv_change_source(view, AdvSource::Worn),
+            'c' | 'C' => {
+                // Placeholder source; adv_change_source
+                // resolves the cursor container.
+                self.adv_change_source(view, AdvSource::Container(0))
+            }
+            'x' | 'X' => self.adv_parent(),
+            's' | 'S' => {
+                self.adv_sort = self.adv_sort.next();
+                self.adv_notice.clear();
+                true
+            }
+            't' => {
+                self.adv_category_mode = !self.adv_category_mode;
+                true
+            }
+            'v' | 'V' => {
+                // TOGGLE_VEH: no vehicle cargo model in the
+                // sim (declared) — CDDA's popup text.
+                self.adv_notice =
+                    "There's no vehicle storage space there.".to_string();
+                true
+            }
+            '*' => match self.adv_selected(view) {
+                Some(sel) if !sel.row.item_id.is_empty() => {
+                    if !self.item_favorites.remove(&sel.row.item_id) {
+                        self.item_favorites.insert(sel.row.item_id.clone());
+                    }
+                    true
+                }
+                _ => false,
+            },
+            'e' | 'E' => {
+                if self.adv_selected(view).is_some() {
+                    self.adv_detail = true;
+                    true
+                } else {
+                    false
+                }
+            }
+            'm' => {
+                // MOVE_VARIABLE_ITEM: quantity prompt.
+                if self.adv_selected(view).is_some() {
+                    self.adv_qty = Some(String::new());
+                    true
+                } else {
+                    false
+                }
+            }
+            '/' | 'f' | 'F' => self.adv_filter.open_edit(),
+            'r' | 'R' => {
+                let changed = self.adv_filter.reset();
+                if changed {
+                    self.adv_cursors = [0, 0];
+                }
+                changed
+            }
+            _ => false,
+        }
     }
 
     fn apply_related_key(&mut self, key_code: i32, view: &UiView) -> bool {
@@ -8787,6 +9541,9 @@ impl Ui {
             UiState::CompareSelect => _view.carried_rows.len(),
             UiState::RelatedRecipes => self.related_rows.len(),
             UiState::RepairSelect => _view.repair_rows.len(),
+            UiState::AdvancedInventory => {
+                self.adv_display_rows(_view, self.adv_focus).len()
+            }
             UiState::ListItems => self.list_display_entries(_view).len(),
             UiState::ActionMenu => self.action_menu_rows().len(),
             UiState::Palette => self.palette_entries().len(),
@@ -8953,6 +9710,9 @@ impl Ui {
         }
         if self.state == UiState::RepairSelect {
             return self.apply_repair_key(key_code, view);
+        }
+        if self.state == UiState::AdvancedInventory {
+            return self.apply_adv_key(key_code, view);
         }
         // Crafting has its own key set too (Parity P4: tabs,
         // subtabs, filter entry, favourites — CDDA's CRAFTING
@@ -10316,10 +11076,16 @@ impl Ui {
             UiState::Compare => self.render_compare(view, &layout),
             UiState::RelatedRecipes => self.render_related(view, &layout),
             UiState::RepairSelect => self.render_repair(view, &layout),
+            UiState::AdvancedInventory => self.render_adv(view, &layout),
             UiState::ListItems => self.render_list_items(view, &layout),
             UiState::ActionMenu => self.render_actions_menu(view, &layout),
             UiState::Palette => self.render_palette(view, &layout),
             UiState::ContextMenu => self.render_context_menu(view, &layout),
+        }
+        // Slice 3 examine-contents overlay sits over
+        // Inventory / AdvancedInventory.
+        if self.contents_for.is_some() {
+            self.render_contents_overlay(view, &layout);
         }
     }
 
@@ -10527,11 +11293,9 @@ impl Ui {
             .max()
             .unwrap_or(0);
         let longest_in = (longest_mm as f64 / 25.4).round() as i64;
-        let vol_ml: u64 = view
-            .carried_rows
-            .iter()
-            .map(|x| x.volume_ml * x.count as u64)
-            .sum();
+        // Slice 3: real volume accounting (used/capacity
+        // from container pockets, world.rs declared model)
+        // replaces the pre-slice fake "Free Volume: 0.00".
         let lines = [
             format!(
                 "Longest Length (in.): {}   Weight (lbs): {:.1}/{:.1}",
@@ -10539,7 +11303,12 @@ impl Ui {
                 lbs(view.carried_weight_g),
                 lbs(view.weight_capacity_g)
             ),
-            format!("Free Volume (L): 0.00   Volume (L): {:.2}", litres(vol_ml)),
+            format!(
+                "Free Volume (L): {:.2}   Volume (L): {:.2}/{:.2}",
+                litres(view.volume_capacity_ml.saturating_sub(view.volume_used_ml)),
+                litres(view.volume_used_ml),
+                litres(view.volume_capacity_ml)
+            ),
             "Free Holster Volume (L): 0.00   Used Holsters: 0/ 0".to_string(),
         ];
         let g = &mut self.grid;
@@ -14469,6 +15238,285 @@ impl Ui {
         );
     }
 
+    /// Advanced inventory (slice 3): CDDA's two panes.
+    /// Classic grid in both styles (interim rule). Pane
+    /// headers carry the source name + volume accounting;
+    /// the focused pane is bracketed. Rows show favorite /
+    /// condition / worn / wielded / container-contents /
+    /// auto-pickup markers and stack weight/volume.
+    fn render_adv(&mut self, view: &UiView, layout: &Layout) {
+        let mid = layout.cols / 2;
+        let page = layout.rows.saturating_sub(7).max(1);
+        let panes: [Vec<AdvRow>; 2] = [
+            self.adv_display_rows(view, 0),
+            self.adv_display_rows(view, 1),
+        ];
+        let cursors = self.adv_cursors;
+        let focus = self.adv_focus;
+        let favorites = self.item_favorites.clone();
+        let subtitle = if !self.adv_notice.is_empty() {
+            self.adv_notice.clone()
+        } else if self.adv_filter.editing() {
+            format!("Filter: {}_", self.adv_filter.effective())
+        } else {
+            let cat = if self.adv_category_mode {
+                "   category selection"
+            } else {
+                ""
+            };
+            let filt = if self.adv_filter.effective().is_empty() {
+                String::new()
+            } else {
+                format!("   Filter: {}", self.adv_filter.effective())
+            };
+            format!(
+                "Sort: {}{cat}{filt}   Volume (L): {:.2}/{:.2}",
+                self.adv_sort.label(),
+                litres(view.volume_used_ml),
+                litres(view.volume_capacity_ml)
+            )
+        };
+        let qty_line = self.adv_qty.as_ref().map(|buf| {
+            let max = self
+                .adv_selected(view)
+                .map_or(0, |r| r.row.count);
+            format!("Move how many? {buf}_ (max {max})   Enter: move   Esc: cancel")
+        });
+        let detail = if self.adv_detail {
+            self.adv_selected(view).map(|sel| {
+                let r = &sel.row;
+                let mut lines = vec![
+                    r.name.clone(),
+                    format!(
+                        "Count: {}   Weight: {:.1} lbs   Volume: {:.2} L",
+                        r.count,
+                        lbs(r.weight_g * r.count as u64),
+                        litres(r.volume_ml * r.count as u64)
+                    ),
+                ];
+                if r.length_mm > 0 {
+                    lines.push(format!(
+                        "Length: {:.1} in",
+                        r.length_mm as f64 / 25.4
+                    ));
+                }
+                if !r.description.is_empty() {
+                    lines.push(r.description.clone());
+                }
+                lines.extend(r.props.iter().cloned());
+                if r.container_capacity_ml > 0 {
+                    lines.push(format!(
+                        "Contents: {} units (o examines, c opens)",
+                        r.contents_units
+                    ));
+                }
+                lines
+            })
+        } else {
+            None
+        };
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.rows > 1 {
+            g.text_bold(2, 1, "Advanced Inventory Manager", COL_ACCENT, COL_BG);
+        }
+        if layout.rows > 2 {
+            let fg = if self.adv_notice.is_empty() {
+                COL_DIM
+            } else {
+                COL_YELLOW
+            };
+            g.text(2, 2, &subtitle, fg, COL_BG);
+        }
+        for pane in 0..2 {
+            let x0 = if pane == 0 { 2 } else { mid + 2 };
+            let width = if pane == 0 {
+                mid.saturating_sub(4)
+            } else {
+                layout.cols.saturating_sub(mid + 4)
+            };
+            let pv = &view.adv_panes[pane];
+            let vol = match pv.capacity_ml {
+                Some(cap) => format!(
+                    "  {:.2}/{:.2} L",
+                    litres(pv.used_ml),
+                    litres(cap)
+                ),
+                None => format!("  {:.2} L", litres(pv.used_ml)),
+            };
+            let header = if pane == focus {
+                format!("[{}]{vol}", pv.title)
+            } else {
+                format!(" {}{vol}", pv.title)
+            };
+            let header: String = header.chars().take(width.max(4)).collect();
+            g.text_bold(x0, 3, &header, COL_PINK, COL_BG);
+            let rows = &panes[pane];
+            if rows.is_empty() {
+                g.text(x0, 4, "(empty)", COL_DIM, COL_BG);
+            }
+            let cursor = cursors[pane].min(rows.len().saturating_sub(1));
+            let top = if cursor >= page {
+                cursor + 1 - page
+            } else {
+                0
+            };
+            for (i, adv) in rows.iter().enumerate().skip(top).take(page) {
+                let y = 4 + (i - top);
+                if y >= layout.rows.saturating_sub(2) {
+                    break;
+                }
+                let r = &adv.row;
+                let selected = pane == focus && i == cursor;
+                let bg = if selected { COL_HILITE_BG } else { COL_BG };
+                if selected {
+                    g.fill_bg(x0 - 1, y, width + 2, 1, COL_HILITE_BG);
+                }
+                let mut line = String::new();
+                if favorites.contains(&r.item_id) {
+                    line.push_str("* ");
+                }
+                if r.damage > 0 {
+                    line.push_str(crate::defs::DefRegistry::damage_indicator(
+                        r.damage,
+                    ));
+                    line.push(' ');
+                }
+                line.push_str(&r.name);
+                if r.count > 1 {
+                    line.push_str(&format!(" x{}", r.count));
+                }
+                if r.worn {
+                    line.push_str(" (worn)");
+                }
+                if r.wielded {
+                    line.push_str(" (wielded)");
+                }
+                if r.container_capacity_ml > 0 && r.contents_units > 0 {
+                    line.push_str(&format!(" [{} inside]", r.contents_units));
+                }
+                if r.auto_pickup {
+                    line.push_str(" (auto-pickup)");
+                }
+                let wv = format!(
+                    "{:.1} lbs {:.2} L",
+                    lbs(r.weight_g * r.count as u64),
+                    litres(r.volume_ml * r.count as u64)
+                );
+                let name_w = width.saturating_sub(wv.chars().count() + 3).max(4);
+                let line: String = line.chars().take(name_w).collect();
+                let marker = if selected { ">" } else { " " };
+                let fg = if selected { COL_ACCENT } else { COL_FG };
+                g.text(x0, y, &format!("{marker} {line}"), fg, bg);
+                let wx = x0 + width.saturating_sub(wv.chars().count());
+                g.text(wx, y, &wv, COL_DIM, bg);
+            }
+        }
+        for y in 3..layout.rows.saturating_sub(2) {
+            g.put(mid, y, '│', COL_DIM, COL_BG);
+        }
+        if let Some(line) = qty_line {
+            let y = layout.rows.saturating_sub(3);
+            g.text(2, y, &line, COL_YELLOW, COL_BG);
+        }
+        if layout.rows >= 2 {
+            g.text(
+                2,
+                layout.rows - 2,
+                "1-9 tiles  i inventory  a around  w worn  c container  x parent  d dragged  h/l/Tab pane",
+                COL_DIM,
+                COL_BG,
+            );
+            g.text(
+                2,
+                layout.rows - 1,
+                "Enter move  M stack  , all  m some  s sort  * favorite  e examine  o contents  u unload  p auto-pickup  / filter  Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+        if let Some(lines) = detail {
+            let w = (layout.cols * 2 / 3).max(20);
+            let h = (lines.len() + 4).min(layout.rows.saturating_sub(2).max(4));
+            let x0 = layout.cols.saturating_sub(w) / 2;
+            let y0 = layout.rows.saturating_sub(h) / 2;
+            g.fill_bg(x0, y0, w, h, COL_BG);
+            g.border(x0, y0, w, h, COL_FG, COL_BG);
+            for (i, line) in lines.iter().enumerate() {
+                if i + 2 >= h - 1 {
+                    break;
+                }
+                let text: String = line.chars().take(w.saturating_sub(4)).collect();
+                if i == 0 {
+                    g.text_bold(x0 + 2, y0 + 1 + i, &text, COL_ACCENT, COL_BG);
+                } else {
+                    g.text(x0 + 2, y0 + 1 + i, &text, COL_FG, COL_BG);
+                }
+            }
+            g.text(x0 + 2, y0 + h - 2, "Esc/q: back", COL_DIM, COL_BG);
+        }
+    }
+
+    /// Examine-contents overlay (slice 3): the container's
+    /// contents with used/capacity, over Inventory or
+    /// AdvancedInventory. Classic grid in both styles.
+    fn render_contents_overlay(&mut self, view: &UiView, layout: &Layout) {
+        let Some(contents) = &view.contents else {
+            return;
+        };
+        let w = (layout.cols * 2 / 3).max(24);
+        let h = (contents.rows.len() + 6).min(layout.rows.saturating_sub(2).max(6));
+        let x0 = layout.cols.saturating_sub(w) / 2;
+        let y0 = layout.rows.saturating_sub(h) / 2;
+        let cursor = self
+            .contents_cursor
+            .min(contents.rows.len().saturating_sub(1));
+        let g = &mut self.grid;
+        g.fill_bg(x0, y0, w, h, COL_BG);
+        g.border(x0, y0, w, h, COL_FG, COL_BG);
+        g.text_bold(x0 + 2, y0 + 1, &contents.title, COL_ACCENT, COL_BG);
+        g.text(
+            x0 + 2,
+            y0 + 2,
+            &format!(
+                "Volume (L): {:.2}/{:.2}",
+                litres(contents.used_ml),
+                litres(contents.capacity_ml)
+            ),
+            COL_DIM,
+            COL_BG,
+        );
+        if contents.rows.is_empty() {
+            g.text(x0 + 2, y0 + 4, "(empty)", COL_DIM, COL_BG);
+        }
+        for (i, r) in contents.rows.iter().enumerate() {
+            let y = y0 + 4 + i;
+            if y >= y0 + h - 2 {
+                break;
+            }
+            let selected = i == cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(x0 + 1, y, w - 2, 1, COL_HILITE_BG);
+            }
+            let mut line = r.name.clone();
+            if r.count > 1 {
+                line.push_str(&format!(" x{}", r.count));
+            }
+            let wv = format!(
+                "{:.1} lbs {:.2} L",
+                lbs(r.weight_g * r.count as u64),
+                litres(r.volume_ml * r.count as u64)
+            );
+            let marker = if selected { ">" } else { " " };
+            let fg = if selected { COL_ACCENT } else { COL_FG };
+            g.text(x0 + 2, y, &format!("{marker} {line}"), fg, bg);
+            let wx = x0 + w - 2 - wv.chars().count();
+            g.text(wx, y, &wv, COL_DIM, bg);
+        }
+        g.text(x0 + 2, y0 + h - 2, "Esc/q: back", COL_DIM, COL_BG);
+    }
+
     /// Related recipes (slice 2): COMPONENTS / RESULTS
     /// sections; Enter jumps the crafting cursor.
     fn render_related(&mut self, _view: &UiView, layout: &Layout) {
@@ -14502,6 +15550,35 @@ impl Ui {
         let layout = self.layout();
         let col = (x.max(0) as usize) / layout.cell_w.max(1) as usize;
         let row = (y.max(0) as usize) / layout.cell_h.max(1) as usize;
+        // Slice 3 advinv click (mouse parity): click a
+        // pane row to focus/select it; click the selected
+        // row to move a single item (world executes).
+        if self.state == UiState::AdvancedInventory {
+            if self.contents_for.is_some() || self.adv_detail {
+                self.contents_for = None;
+                self.adv_detail = false;
+                return true;
+            }
+            if row < 4 {
+                return false;
+            }
+            let pane = if col < layout.cols / 2 { 0 } else { 1 };
+            let rows = self.adv_display_rows(view, pane);
+            let page = layout.rows.saturating_sub(7).max(1);
+            let cursor = self.adv_cursors[pane].min(rows.len().saturating_sub(1));
+            let top = if cursor >= page { cursor + 1 - page } else { 0 };
+            let idx = top + (row - 4);
+            if idx >= rows.len() {
+                return false;
+            }
+            if pane == self.adv_focus && idx == cursor {
+                self.remaining_click = Some(RemainingClick::AdvMoveSingle);
+                return true;
+            }
+            self.adv_focus = pane;
+            self.adv_cursors[pane] = idx;
+            return true;
+        }
         if self.state == UiState::ActionMenu {
             let (t, l, b, r) = self.palette_window(&layout);
             if col < l || col > r || row < t + 3 || row >= b {

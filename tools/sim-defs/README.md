@@ -195,6 +195,18 @@ Monster=4, Item=5, VehiclePart=6.
   side is `crates/sim/src/defs.rs` (`MaterialDef`,
   `RepairInfo`, `item_property_lines`), gated by
   `crates/sim/tests/classic_menus_gate.rs`.
+- Classic-menus slice 3 (2026-12-15, advanced inventory /
+  container contents / volume capacity; sim-internal,
+  never on the wire): per-item `pockets` from resolved
+  `pocket_data` (pocket_type default CONTAINER,
+  max_contains_volume/weight, max_item_length, holster
+  flag) — 2250 items carry pockets, 1145 with a CONTAINER
+  pocket. Additive only — verified field-for-field
+  against the pre-slice table (0 non-additive diffs);
+  validate spot-checks backpack CONTAINER capacity
+  (35510 ml). The sim side is `crates/sim/src/defs.rs`
+  (`PocketInfo`, `container_capacity_ml`), gated by
+  `crates/sim/tests/classic_menus_gate.rs`.
 
 ## Documented deviations from the real adapter
 

@@ -872,6 +872,11 @@ fn t2_torn_frame_race() {
                 repair_rows: Vec::new(),
                 repair_tool_name: String::new(),
                 repair_skill_line: String::new(),
+                // Slice 3 volume/adv/contents: inert here.
+                volume_used_ml: 0,
+                volume_capacity_ml: 0,
+                adv_panes: Default::default(),
+                contents: None,
             };
             ui.publish(&view).expect("publish");
             if n % 3 == 0 {

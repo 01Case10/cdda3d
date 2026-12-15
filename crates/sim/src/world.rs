@@ -596,6 +596,34 @@ pub struct World {
     /// irreparable floor) and reinforced (negative damage)
     /// are not modelled — repair can reach fully intact.
     item_damage: HashMap<u32, i32>,
+    /// Container contents (Classic-menus slice 3, INV-17):
+    /// container item wire id -> contents stacks
+    /// (item wire id, count), in insertion order.
+    /// DECLARED bounded model, the slice-2b per-stack
+    /// shape: contents are keyed by container KIND (the
+    /// carried list holds at most one stack per kind), so
+    /// a stack of 2 backpacks shares one contents pool
+    /// whose capacity scales with the stack count, and
+    /// contents stay keyed to the kind when the container
+    /// is dropped / re-picked (like `item_damage`).
+    /// Nesting: a container inside a container keeps its
+    /// own contents entry (depth is bounded by the cycle
+    /// refusal in `execute_adv_move` — a container can
+    /// never enter itself or its own contents subtree).
+    /// Pocket assignment inside the container (which
+    /// pocket, holster/restriction rules, liquid phase)
+    /// is not modelled: the pool checks total CONTAINER
+    /// volume + weight capacity and the largest pocket's
+    /// `max_item_length`.
+    container_contents: HashMap<u32, Vec<(u32, u16)>>,
+    /// Auto-pickup rules (slice 3): item string ids the
+    /// advinv `p` toggle (CDDA TOGGLE_AUTO_PICKUP,
+    /// advanced_inv.cpp `get_auto_pickup().add_rule`)
+    /// marked. Real bounded toggle state; the pickup
+    /// behaviour itself belongs to the managers slice
+    /// (auto-pickup manager) and is a named gap — nothing
+    /// auto-picks yet, the marker/log say the rule exists.
+    auto_pickup: std::collections::HashSet<String>,
     /// The most recent PickResult the engine sent (S4): a pick
     /// is a query answer, recorded for the gates — it never
     /// mutates the world.
@@ -1493,6 +1521,8 @@ impl World {
             fire_burst: false,
             worn: Vec::new(),
             item_damage: HashMap::new(),
+            container_contents: HashMap::new(),
+            auto_pickup: std::collections::HashSet::new(),
             last_pick: None,
             messages: Vec::new(),
             hp: entity_hp,
@@ -1621,6 +1651,9 @@ impl World {
             props: def
                 .map(|d| reg.item_property_lines(d, 0))
                 .unwrap_or_default(),
+            container_capacity_ml: info.map_or(0, |i| i.container_capacity_ml()),
+            contents_units: 0,
+            auto_pickup: false,
         }
     }
 
@@ -2768,6 +2801,155 @@ impl World {
         (items, monsters)
     }
 
+    /// One advanced-inventory pane's view data (slice 3):
+    /// rows for `source` from real state. Ground sources
+    /// read tile piles; Around aggregates the 9 tiles
+    /// (each row keeps its tile); Worn is the worn subset
+    /// of carried; Container is the contents pool;
+    /// DraggedVehicle is honestly empty (no dragged
+    /// vehicle / vehicle-cargo item model in the sim —
+    /// declared; the `d` key refuses before a pane can
+    /// select it, this arm is the belt-and-braces empty).
+    pub fn adv_pane_view(
+        &self,
+        reg: &DefRegistry,
+        source: crate::ui::AdvSource,
+    ) -> crate::ui::AdvPaneView {
+        use crate::ui::AdvSource;
+        let make_row = |id: u32, n: u16, tile: Option<[i32; 3]>| {
+            let mut row = Self::item_row(reg, id, n);
+            row.worn = self.is_worn(id);
+            row.wielded = self.wielded_item() == Some(id);
+            row.damage = self.item_damage(id);
+            row.contents_units =
+                self.container_contents(id).iter().map(|&(_, c)| c).sum();
+            row.auto_pickup = self.auto_pickup_enabled(&row.item_id);
+            crate::ui::AdvRow { row, item: id, tile }
+        };
+        let (title, rows, used_ml, capacity_ml) = match source {
+            AdvSource::Inventory => (
+                "Inventory".to_string(),
+                self.carried
+                    .iter()
+                    .map(|&(id, n)| make_row(id, n, None))
+                    .collect(),
+                self.volume_used_ml(reg),
+                Some(self.volume_capacity_ml(reg)),
+            ),
+            AdvSource::Worn => (
+                "Worn Items".to_string(),
+                self.carried
+                    .iter()
+                    .filter(|&&(id, _)| self.is_worn(id))
+                    .map(|&(id, n)| make_row(id, n, None))
+                    .collect(),
+                self.carried
+                    .iter()
+                    .filter(|&&(id, _)| self.is_worn(id))
+                    .map(|&(id, n)| {
+                        reg.def_by_id(Kind::Item, id)
+                            .and_then(|d| d.item.as_ref())
+                            .and_then(|it| it.volume_ml)
+                            .unwrap_or(0)
+                            * n as u64
+                    })
+                    .sum(),
+                None,
+            ),
+            AdvSource::Tile(dx, dy) => {
+                let tile = self
+                    .player_pos()
+                    .map(|p| [p[0] + dx, p[1] + dy, p[2]]);
+                let stacks = tile.map_or(Vec::new(), |t| self.tile_stacks(t));
+                let used: u64 = stacks
+                    .iter()
+                    .map(|&(id, n)| {
+                        reg.def_by_id(Kind::Item, id)
+                            .and_then(|d| d.item.as_ref())
+                            .and_then(|it| it.volume_ml)
+                            .unwrap_or(0)
+                            * n as u64
+                    })
+                    .sum();
+                (
+                    source.label(),
+                    stacks
+                        .iter()
+                        .map(|&(id, n)| make_row(id, n, tile))
+                        .collect(),
+                    used,
+                    None,
+                )
+            }
+            AdvSource::Around => {
+                let mut rows = Vec::new();
+                let mut used = 0u64;
+                if let Some(p) = self.player_pos() {
+                    for dy in -1..=1 {
+                        for dx in -1..=1 {
+                            let tile = [p[0] + dx, p[1] + dy, p[2]];
+                            for (id, n) in self.tile_stacks(tile) {
+                                used += reg
+                                    .def_by_id(Kind::Item, id)
+                                    .and_then(|d| d.item.as_ref())
+                                    .and_then(|it| it.volume_ml)
+                                    .unwrap_or(0)
+                                    * n as u64;
+                                rows.push(make_row(id, n, Some(tile)));
+                            }
+                        }
+                    }
+                }
+                ("Surrounding area".to_string(), rows, used, None)
+            }
+            AdvSource::Container(id) => (
+                format!("Container: {}", Self::item_display_name(reg, id)),
+                self.container_contents(id)
+                    .iter()
+                    .map(|&(cid, n)| make_row(cid, n, None))
+                    .collect(),
+                self.container_contents_volume_ml(reg, id),
+                Some(self.container_pool_capacity_ml(reg, id)),
+            ),
+            AdvSource::DraggedVehicle => {
+                ("Grabbed Vehicle".to_string(), Vec::new(), 0, None)
+            }
+        };
+        crate::ui::AdvPaneView {
+            title,
+            rows,
+            used_ml,
+            capacity_ml,
+        }
+    }
+
+    /// Examine-contents overlay data for container `id`.
+    pub fn contents_view(
+        &self,
+        reg: &DefRegistry,
+        id: u32,
+    ) -> crate::ui::ContentsView {
+        crate::ui::ContentsView {
+            title: format!("Contents of {}", Self::item_display_name(reg, id)),
+            rows: self
+                .container_contents(id)
+                .iter()
+                .map(|&(cid, n)| {
+                    let mut row = Self::item_row(reg, cid, n);
+                    row.contents_units = self
+                        .container_contents(cid)
+                        .iter()
+                        .map(|&(_, c)| c)
+                        .sum();
+                    row.auto_pickup = self.auto_pickup_enabled(&row.item_id);
+                    row
+                })
+                .collect(),
+            used_ml: self.container_contents_volume_ml(reg, id),
+            capacity_ml: self.container_pool_capacity_ml(reg, id),
+        }
+    }
+
     /// Assemble the render view from world state (plain data —
     /// `crate::ui` never touches the world).
     pub fn ui_view(&self, reg: &DefRegistry) -> UiView {
@@ -2827,6 +3009,12 @@ impl World {
                 row.worn = self.is_worn(id);
                 row.wielded = self.wielded_item() == Some(id);
                 row.damage = self.item_damage(id);
+                row.contents_units = self
+                    .container_contents(id)
+                    .iter()
+                    .map(|&(_, n)| n)
+                    .sum();
+                row.auto_pickup = self.auto_pickup_enabled(&row.item_id);
                 if row.damage > 0 {
                     if let Some(def) = reg.def_by_id(Kind::Item, id) {
                         row.props = reg.item_property_lines(def, row.damage);
@@ -2872,6 +3060,9 @@ impl World {
                             price_cents: None,
                             damage: 0,
                             props: Vec::new(),
+                            container_capacity_ml: 0,
+                            contents_units: 0,
+                            auto_pickup: false,
                         }
                     } else {
                         let (id, n) = self.carried[m as usize];
@@ -3100,6 +3291,20 @@ impl World {
             } else {
                 (Vec::new(), Vec::new())
             };
+        // Slice 3 advinv panes + contents overlay data.
+        let adv_panes = if self.ui.state() == UiState::AdvancedInventory {
+            let sources = self.ui.adv_sources();
+            [
+                self.adv_pane_view(reg, sources[0]),
+                self.adv_pane_view(reg, sources[1]),
+            ]
+        } else {
+            Default::default()
+        };
+        let contents = self
+            .ui
+            .contents_for()
+            .map(|id| self.contents_view(reg, id));
         UiView {
             scene_name: self.name.clone(),
             player_pos,
@@ -3187,6 +3392,10 @@ impl World {
             repair_rows,
             repair_tool_name,
             repair_skill_line,
+            volume_used_ml: self.volume_used_ml(reg),
+            volume_capacity_ml: self.volume_capacity_ml(reg),
+            adv_panes,
+            contents,
         }
     }
 
@@ -3792,7 +4001,8 @@ impl World {
             | UiState::CompareSelect
             | UiState::Compare
             | UiState::RelatedRecipes
-            | UiState::RepairSelect => false,
+            | UiState::RepairSelect
+            | UiState::AdvancedInventory => false,
             UiState::Inventory => {
                 self.ui.effective_menu_style(MenuId::Inventory)
                     == MenuStyle::Modern
@@ -3870,7 +4080,8 @@ impl World {
                 | UiState::CompareSelect
                 | UiState::Compare
                 | UiState::RelatedRecipes
-                | UiState::RepairSelect => {
+                | UiState::RepairSelect
+                | UiState::AdvancedInventory => {
                     unreachable!("menu_modern gates these states out")
                 }
             };
@@ -4600,16 +4811,251 @@ impl World {
     /// (the registry's data is the authority; nothing is
     /// invented per item).
     pub fn carried_weight_g(&self, reg: &DefRegistry) -> u64 {
-        self.carried
+        // Slice 3: contents of carried containers weigh
+        // too (CDDA item weight includes contained weight).
+        let contents_g: u64 = self
+            .carried
             .iter()
-            .map(|&(id, n)| {
-                reg.def_by_id(Kind::Item, id)
+            .map(|&(id, _)| self.container_contents_weight_g(reg, id))
+            .sum();
+        contents_g
+            + self
+                .carried
+                .iter()
+                .map(|&(id, n)| {
+                    reg.def_by_id(Kind::Item, id)
+                        .and_then(|d| d.item.as_ref())
+                        .and_then(|it| it.weight_g)
+                        .unwrap_or(0)
+                        * n as u64
+                })
+                .sum::<u64>()
+    }
+
+    // -----------------------------------------------------------------
+    // Classic-menus slice 3: container contents + volume capacity.
+    //
+    // CDDA model: `Character::volume_capacity` = wielded
+    // weapon's `get_total_capacity` + worn outfit's
+    // (character.cpp:8883-8888); `volume_carried` =
+    // capacity - `free_space` (character.cpp:8919-8922),
+    // i.e. the pocket space in use. DECLARED bounded
+    // deviation: the sim's carried list has no pocket
+    // assignment and scenes seed containers unworn, so
+    // capacity counts CONTAINER pockets of EVERY carried
+    // stack (worn, wielded, or plain carried — Joey's
+    // "worn/carried container volume"), and used volume
+    // is the carried stacks that are neither worn nor
+    // wielded nor themselves containers (those sit in
+    // pockets in CDDA terms) plus the contents volume of
+    // carried containers. A container's own volume never
+    // counts against the space it provides.
+    // -----------------------------------------------------------------
+
+    /// Contents stacks of container kind `id` (empty slice
+    /// when it holds nothing / is not a container).
+    pub fn container_contents(&self, id: u32) -> &[(u32, u16)] {
+        self.container_contents
+            .get(&id)
+            .map_or(&[], |v| v.as_slice())
+    }
+
+    /// Per-unit CONTAINER pocket capacity of item `id`
+    /// (ml; 0 = not a container).
+    pub fn container_capacity_ml(&self, reg: &DefRegistry, id: u32) -> u64 {
+        reg.def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref())
+            .map_or(0, |it| it.container_capacity_ml())
+    }
+
+    /// Whether item `id` is a container (CONTAINER pockets
+    /// with volume in its def).
+    pub fn is_container(&self, reg: &DefRegistry, id: u32) -> bool {
+        self.container_capacity_ml(reg, id) > 0
+    }
+
+    /// Contents-pool capacity for container kind `id`: the
+    /// per-unit pocket capacity scaled by the carried
+    /// stack count (at least 1 — a ground container still
+    /// holds its contents in the per-kind model).
+    pub fn container_pool_capacity_ml(&self, reg: &DefRegistry, id: u32) -> u64 {
+        let n = self
+            .carried
+            .iter()
+            .find(|&&(s, _)| s == id)
+            .map_or(1, |&(_, n)| n.max(1)) as u64;
+        self.container_capacity_ml(reg, id) * n
+    }
+
+    /// Contents-pool weight capacity (g), same scaling.
+    /// 0 = no pocket declares a weight limit (unbounded).
+    pub fn container_pool_weight_capacity_g(&self, reg: &DefRegistry, id: u32) -> u64 {
+        let n = self
+            .carried
+            .iter()
+            .find(|&&(s, _)| s == id)
+            .map_or(1, |&(_, n)| n.max(1)) as u64;
+        reg.def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref())
+            .map_or(0, |it| it.container_weight_capacity_g())
+            * n
+    }
+
+    /// Volume (ml) of the contents of container `id`.
+    pub fn container_contents_volume_ml(&self, reg: &DefRegistry, id: u32) -> u64 {
+        self.container_contents(id)
+            .iter()
+            .map(|&(cid, n)| {
+                reg.def_by_id(Kind::Item, cid)
                     .and_then(|d| d.item.as_ref())
-                    .and_then(|it| it.weight_g)
+                    .and_then(|it| it.volume_ml)
                     .unwrap_or(0)
                     * n as u64
             })
             .sum()
+    }
+
+    /// Weight (g) of the contents of container `id`
+    /// (recursive through nested containers, cycle-safe:
+    /// the move rules refuse cycles, the depth cap is a
+    /// belt-and-braces guard).
+    pub fn container_contents_weight_g(&self, reg: &DefRegistry, id: u32) -> u64 {
+        fn rec(world: &World, reg: &DefRegistry, id: u32, depth: usize) -> u64 {
+            if depth > 8 {
+                return 0;
+            }
+            world
+                .container_contents(id)
+                .iter()
+                .map(|&(cid, n)| {
+                    let own = reg
+                        .def_by_id(Kind::Item, cid)
+                        .and_then(|d| d.item.as_ref())
+                        .and_then(|it| it.weight_g)
+                        .unwrap_or(0)
+                        * n as u64;
+                    own + rec(world, reg, cid, depth + 1)
+                })
+                .sum()
+        }
+        rec(self, reg, id, 0)
+    }
+
+    /// Add `qty` units of `item` to container `id`'s
+    /// contents pool (merges by kind). Caller checks fit.
+    pub fn container_add(&mut self, id: u32, item: u32, qty: u16) {
+        let pool = self.container_contents.entry(id).or_default();
+        if let Some(stack) = pool.iter_mut().find(|(s, _)| *s == item) {
+            stack.1 = stack.1.saturating_add(qty);
+        } else {
+            pool.push((item, qty));
+        }
+    }
+
+    /// Remove up to `qty` units of `item` from container
+    /// `id`'s pool; returns how many left.
+    pub fn container_remove(&mut self, id: u32, item: u32, qty: u16) -> u16 {
+        let Some(pool) = self.container_contents.get_mut(&id) else {
+            return 0;
+        };
+        let Some(i) = pool.iter().position(|(s, _)| *s == item) else {
+            return 0;
+        };
+        let take = qty.min(pool[i].1);
+        pool[i].1 -= take;
+        if pool[i].1 == 0 {
+            pool.remove(i);
+        }
+        if pool.is_empty() {
+            self.container_contents.remove(&id);
+        }
+        take
+    }
+
+    /// Whether container `ancestor`'s contents subtree
+    /// already contains kind `item` (cycle check for
+    /// putting a container into a container).
+    pub fn container_subtree_contains(&self, ancestor: u32, item: u32) -> bool {
+        fn rec(world: &World, id: u32, item: u32, depth: usize) -> bool {
+            if depth > 8 {
+                return false;
+            }
+            world
+                .container_contents(id)
+                .iter()
+                .any(|&(cid, _)| cid == item || rec(world, cid, item, depth + 1))
+        }
+        ancestor == item || rec(self, ancestor, item, 0)
+    }
+
+    /// Total volume capacity (ml): CONTAINER pockets of
+    /// every carried stack (declared model above).
+    pub fn volume_capacity_ml(&self, reg: &DefRegistry) -> u64 {
+        // Declared hands baseline: CDDA's naked capacity
+        // is 0 and pickup wields into the hands
+        // (`Character::volume_capacity`, character.cpp);
+        // the sim has no hands/wield-on-pickup model, so
+        // a bounded 5 L hands allowance stands in for it
+        // (without it every container-less scene would
+        // refuse all pickup). Declared, not CDDA-exact.
+        const HANDS_CAPACITY_ML: u64 = 5_000;
+        HANDS_CAPACITY_ML
+            + self
+                .carried
+                .iter()
+                .map(|&(id, n)| {
+                    self.container_capacity_ml(reg, id) * n as u64
+                })
+                .sum::<u64>()
+    }
+
+    /// Used volume (ml): pocket space in use (declared
+    /// model above).
+    pub fn volume_used_ml(&self, reg: &DefRegistry) -> u64 {
+        let mut used = 0u64;
+        for &(id, n) in &self.carried {
+            used += self.container_contents_volume_ml(reg, id);
+            if self.is_worn(id) || self.wielded_item() == Some(id) {
+                continue;
+            }
+            if self.is_container(reg, id) {
+                continue;
+            }
+            used += reg
+                .def_by_id(Kind::Item, id)
+                .and_then(|d| d.item.as_ref())
+                .and_then(|it| it.volume_ml)
+                .unwrap_or(0)
+                * n as u64;
+        }
+        used
+    }
+
+    /// Whether adding `add_ml` of pocket volume (and
+    /// `extra_capacity_ml` of new container capacity,
+    /// e.g. picking up a container itself) stays within
+    /// capacity. The volume-refusal predicate shared by
+    /// pickup / transfer / advinv moves into inventory.
+    pub fn volume_fits(&self, reg: &DefRegistry, add_ml: u64, extra_capacity_ml: u64) -> bool {
+        self.volume_used_ml(reg) + add_ml
+            <= self.volume_capacity_ml(reg) + extra_capacity_ml
+    }
+
+    /// Auto-pickup toggle state for item string id `sid`
+    /// (slice 3; behaviour is the managers slice's gap).
+    pub fn auto_pickup_enabled(&self, sid: &str) -> bool {
+        self.auto_pickup.contains(sid)
+    }
+
+    /// Toggle the auto-pickup rule for `sid`; returns the
+    /// new state.
+    pub fn toggle_auto_pickup(&mut self, sid: &str) -> bool {
+        if !self.auto_pickup.remove(sid) {
+            self.auto_pickup.insert(sid.to_string());
+            true
+        } else {
+            false
+        }
     }
 
     /// Carrying capacity in grams (Lane P2), upstream's

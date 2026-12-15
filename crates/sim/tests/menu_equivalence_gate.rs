@@ -2174,28 +2174,93 @@ fn t_ovm_open_and_cursor() {
 }
 
 /// ADV-01..03: advanced inventory opens, picks a source,
-/// moves items. SIM-CLASSIC-MISSING: no `/` state in the sim
-/// (`/` is the selector-family filter key).
-/// Un-ignore in slice M4.
+/// moves items. Un-ignored in Classic-menus slice 3:
+/// Classic `/` (CDDA `advinv`) is a real two-pane screen
+/// (ADVANCED_INVENTORY sources, Enter moves single).
+/// INTERIM Modern leg, stated explicitly: advanced
+/// inventory has no Modern renderer yet, so under global
+/// Modern it renders the Classic grid with no MenuView /
+/// HudView publish — the FO4 transfer screen remains
+/// Modern's Pickup/Drop screen. This asserts that interim
+/// behaviour, NOT Modern equivalence; the Modern advinv
+/// slice must replace leg (b) with a real Modern screen.
 #[test]
-#[ignore]
 fn t_adv_two_pane_move() {
-    // (a) Classic documents the gap: '/' opens nothing from
-    // Gameplay (it is a no-op turn there).
+    // (a) Classic: '/' opens the two-pane screen, source
+    // selection + Enter moves the west hammer into the
+    // inventory pane in one turn.
     let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let turn = classic.game_turn;
     classic.apply_input(&reg, &key_input('/'));
     assert_eq!(
         classic.ui_state(),
-        sim::ui::UiState::Gameplay,
-        "Classic '/' is unbound from Gameplay in the sim today"
+        sim::ui::UiState::AdvancedInventory,
+        "Classic '/' opens advanced inventory"
     );
-    // (b) Modern: an Advanced inventory screen exists.
+    let rows = classic.ui_grid().row_strings();
+    assert!(
+        contains(&rows, "Advanced Inventory Manager"),
+        "two-pane title: {rows:?}"
+    );
+    assert!(contains(&rows, "Inventory"), "left pane: {rows:?}");
+    assert!(
+        contains(&rows, "Directly below you"),
+        "right pane: {rows:?}"
+    );
+    assert_eq!(classic.game_turn, turn, "opening is not a turn");
+    // Focus right pane, select West (4), Enter moves the
+    // hammer to the inventory pane.
+    drive(&mut classic, &reg, "l4");
+    let rows = classic.ui_grid().row_strings();
+    assert!(contains(&rows, "West"), "west source: {rows:?}");
+    assert!(contains(&rows, "hammer"), "hammer row: {rows:?}");
+    classic.apply_input(&reg, &enter_input());
+    assert_eq!(classic.game_turn, turn + 1, "single move = one turn");
+    assert!(
+        classic.tile_stacks([7, 8, 0]).is_empty(),
+        "hammer left the west tile"
+    );
+    let hammer = reg.id_of(sim::Kind::Item, "hammer");
+    assert!(
+        classic
+            .carried_items()
+            .iter()
+            .any(|&(id, n)| id == hammer && n == 1),
+        "hammer carried after advinv move"
+    );
+    classic.apply_input(&reg, &esc_input());
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
+
+    // (b) Modern interim: same Classic grid, no publish;
+    // the FO4 transfer screen is untouched (g still opens
+    // the Pickup transfer state, not advinv).
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    modern.apply_input(&reg, &key_input('/'));
+    let msgs = modern.apply_input(&reg, &key_input('/'));
+    assert_eq!(
+        modern.ui_state(),
+        sim::ui::UiState::AdvancedInventory,
+        "Modern interim '/' opens Classic-grid advinv"
+    );
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+        "interim: no MenuView for advinv yet"
+    );
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "interim: no HudView seating for advinv yet"
+    );
     let rows = modern.ui_grid().row_strings();
     assert!(
-        contains(&rows, "Advanced"),
-        "Modern '/' opens an Advanced inventory: {rows:?}"
+        contains(&rows, "Advanced Inventory Manager"),
+        "Modern interim advinv grid: {rows:?}"
+    );
+    modern.apply_input(&reg, &esc_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
+    drive(&mut modern, &reg, "hg");
+    assert_eq!(
+        modern.ui_state(),
+        sim::ui::UiState::Pickup,
+        "FO4 transfer remains Modern's pickup screen"
     );
 }
 
