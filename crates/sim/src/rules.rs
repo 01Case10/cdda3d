@@ -851,6 +851,29 @@ impl World {
                         }
                         return Vec::new();
                     }
+                    // Slice 12: right-click backs out of
+                    // debug/editmap through their own Esc.
+                    if matches!(
+                        self.ui.state(),
+                        UiState::DebugMenu
+                            | UiState::DebugMode
+                            | UiState::DebugPick
+                            | UiState::EditMap
+                    ) {
+                        let view = self.ui_view(reg);
+                        let (changed, action) = if self.ui.state() == UiState::EditMap {
+                            self.ui.apply_editmap_key(ui_share::input::KEY_ESCAPE, &view)
+                        } else {
+                            self.ui.apply_debug_key(ui_share::input::KEY_ESCAPE, &view)
+                        };
+                        if let Some(action) = action {
+                            return self.execute_debug_ui_action(reg, action);
+                        }
+                        if changed {
+                            return self.ui_flush(reg);
+                        }
+                        return Vec::new();
+                    }
                     let view = self.ui_view(reg);
                     let bounds = self.look_bounds();
                     if self
@@ -1002,6 +1025,23 @@ impl World {
                                 reg,
                                 crate::ui::NpcMenuAction::Choose(idx),
                             );
+                        }
+                        Some(crate::ui::RemainingClick::DebugConfirm) => {
+                            let view = self.ui_view(reg);
+                            let (changed, action) = self.ui.apply_debug_key(
+                                ui_share::input::KEY_ENTER,
+                                &view,
+                            );
+                            if let Some(action) = action {
+                                return self.execute_debug_ui_action(reg, action);
+                            }
+                            if changed {
+                                return self.ui_flush(reg);
+                            }
+                            return Vec::new();
+                        }
+                        Some(crate::ui::RemainingClick::EditConfirm) => {
+                            return self.execute_edit_confirm(reg);
                         }
                         None => {}
                     }
@@ -1580,7 +1620,11 @@ impl World {
                     | UiState::Trade
                     | UiState::NpcMenu
             ) && !self.ui.chat_capturing())
-            || (self.ui.state().is_new_game() && !self.ui.cg_capturing()))
+            || (self.ui.state().is_new_game() && !self.ui.cg_capturing())
+            || (matches!(
+                self.ui.state(),
+                UiState::DebugMenu | UiState::DebugMode | UiState::EditMap
+            ) && !self.ui.debug_capturing()))
         {
             let prev = self.ui.state();
             self.ui.open_help(prev);
@@ -2140,9 +2184,41 @@ impl World {
                 }
                 return Vec::new();
             }
+            // Slice 12 debug/editmap: view keys are the
+            // Ui's, execution dispatches centrally.
+            if matches!(
+                self.ui.state(),
+                UiState::DebugMenu | UiState::DebugMode | UiState::DebugPick
+            ) {
+                let view = self.ui_view(reg);
+                let (changed, action) = self.ui.apply_debug_key(key_code, &view);
+                if let Some(action) = action {
+                    return self.execute_debug_ui_action(reg, action);
+                }
+                if changed {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
+            if self.ui.state() == UiState::EditMap {
+                let view = self.ui_view(reg);
+                let (changed, action) = self.ui.apply_editmap_key(key_code, &view);
+                if let Some(action) = action {
+                    return self.execute_debug_ui_action(reg, action);
+                }
+                if changed {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
             // Slice 4 overmap: view keys are the Ui's,
             // world-mutating keys dispatch centrally.
             if self.ui.state() == UiState::Overmap {
+                // Slice 12 overmap debug editor / long
+                // teleport keys intercept first.
+                if let Some(msgs) = self.apply_overmap_debug_key(reg, key_code) {
+                    return msgs;
+                }
                 let view = self.ui_view(reg);
                 let (changed, action) = self.ui.apply_overmap_key(key_code, &view);
                 if let Some(action) = action {
@@ -3219,6 +3295,14 @@ impl World {
             }
             crate::ui::PaletteAction::Manager(kind) => {
                 self.open_manager(reg, kind)
+            }
+            crate::ui::PaletteAction::DebugMenu => {
+                self.ui.open_debug_menu(self.player_pos());
+                self.ui_flush(reg)
+            }
+            crate::ui::PaletteAction::DebugMode => {
+                self.ui.open_debug_mode(self.player_pos());
+                self.ui_flush(reg)
             }
         }
     }
@@ -6956,6 +7040,1045 @@ impl World {
             },
         }
         self.ui_flush(reg)
+    }
+
+    // -----------------------------------------------------
+    // Classic-menus slice 12: debug / editmap execution.
+    // One centralized dispatcher per surface; every
+    // implemented catalogue entry executes real bounded
+    // state here and nowhere else. Nothing is a turn
+    // except ChangeTime's own clock advance. World
+    // mutations flush through compose (Delta) + UiFrame
+    // via `debug_flush`, never UiFrame alone.
+    // -----------------------------------------------------
+
+    fn debug_flush(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let mut msgs = self.compose_flush_pub(reg);
+        msgs.extend(self.ui_flush(reg));
+        msgs
+    }
+
+    fn debug_done(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        // CDDA debug() returns to the game after one action.
+        self.ui.open(UiState::Gameplay, self.player_pos());
+        self.debug_flush(reg)
+    }
+
+    fn execute_debug_ui_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::ui::DebugUiAction,
+    ) -> Vec<MessageT> {
+        use crate::ui::DebugUiAction as D;
+        match action {
+            D::Entry(a) => self.execute_debug_action(reg, a),
+            D::ToggleMode => {
+                self.debug.mode = !self.debug.mode;
+                self.log(if self.debug.mode { "Debug mode ON!" } else { "Debug mode OFF!" });
+                self.ui_flush(reg)
+            }
+            D::ToggleAllFilters => {
+                let all_on = self.debug.filters.iter().all(|f| *f);
+                for f in &mut self.debug.filters {
+                    *f = !all_on;
+                }
+                self.ui_flush(reg)
+            }
+            D::ToggleFilter(i) => {
+                if let Some(f) = self.debug.filters.get_mut(i) {
+                    *f = !*f;
+                }
+                self.ui_flush(reg)
+            }
+            D::Pick(purpose, id) => self.execute_pick_action(reg, purpose, &id),
+            D::Text(purpose, text, ret) => self.execute_text_action(reg, purpose, &text, ret),
+            D::EditConfirm => self.execute_edit_confirm(reg),
+            D::EditFeature(key) => self.execute_edit_feature(reg, key),
+        }
+    }
+
+    fn execute_debug_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::debug::DebugAction,
+    ) -> Vec<MessageT> {
+        use crate::debug::{DebugAction as A, PickPurpose as P, TextPurpose as T};
+        match action {
+            A::CheckGameState => {
+                let monsters = self.entities.iter().filter(|e| Some(e.id) != self.player_id && !self.npcs.is_npc(e.id)).count();
+                self.log(format!(
+                    "Game state: turn {}, {} entities ({} monsters, {} NPCs), {} vehicles, weather {}, debug mode {}.",
+                    self.game_turn,
+                    self.entities.len(),
+                    monsters,
+                    self.npcs.npcs.len(),
+                    self.vehicles.len(),
+                    self.weather.preset,
+                    if self.debug.mode { "ON" } else { "OFF" },
+                ));
+                self.debug_done(reg)
+            }
+            A::DisplayWeather => {
+                self.log(format!("Weather: {} (wind/temperature not modelled).", self.weather.preset));
+                self.debug_done(reg)
+            }
+            A::ShowMutCat => {
+                let mut cats: Vec<(String, usize)> = Vec::new();
+                for t in &self.player_traits {
+                    if let Some(m) = reg.mutation(&t.id) {
+                        for c in &m.category {
+                            match cats.iter_mut().find(|(name, _)| name == c) {
+                                Some(entry) => entry.1 += 1,
+                                None => cats.push((c.clone(), 1)),
+                            }
+                        }
+                    }
+                }
+                if cats.is_empty() {
+                    self.log("Mutation categories: none (no traits).");
+                } else {
+                    for (name, n) in cats {
+                        self.log(format!("Mutation category {name}: {n} trait(s)."));
+                    }
+                }
+                self.debug_done(reg)
+            }
+            A::PrintFactionInfo => {
+                let lines: Vec<String> = self
+                    .factions
+                    .factions
+                    .iter()
+                    .map(|f| {
+                        format!(
+                            "Faction {} ({}): likes_u {}, respects_u {}, trusts_u {}, size {}, power {}.",
+                            f.name, f.id, f.likes_u, f.respects_u, f.trusts_u, f.size, f.power
+                        )
+                    })
+                    .collect();
+                for line in lines {
+                    self.log(line);
+                }
+                self.debug_done(reg)
+            }
+            A::ShowMsg => {
+                self.log("Debug message.");
+                self.debug_done(reg)
+            }
+            A::QuitNoSave => {
+                self.ui.open(UiState::MainMenu, self.player_pos());
+                self.ui_flush(reg)
+            }
+            A::WishItem => {
+                self.ui.open_pick(P::WishItem, "Spawn an item", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            A::SpawnMon => {
+                self.ui.open_pick(P::SpawnMonster, "Spawn monster", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            A::SpawnNpc => self.debug_spawn_npc(reg, None),
+            A::SpawnNamedNpc => {
+                self.ui.open_text(T::NamedNpc, "Spawn named NPC - name?", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            A::Mutate => {
+                self.ui.open_pick(P::Trait, "Mutate", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            A::ChangeSkills => {
+                self.ui.open_pick(P::Skill, "Change all skills", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            A::EditPlayer => {
+                self.ui.open_pick(P::EditWho, "Edit player/NPC", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            A::DamageSelf => {
+                self.ui.open_pick(P::DamagePartPick, "Damage self - which part?", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            A::BleedSelf => {
+                self.ui.open_pick(P::BleedPartPick, "Bleed self - which part?", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            A::EditMonster => {
+                self.ui.open_pick(P::MonsterPick, "Edit monster", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            A::EditFaction => {
+                self.ui.open_pick(P::FactionPick, "Edit faction", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            A::DeleteVehicle => {
+                self.ui.open_pick(P::VehiclePick, "Delete vehicle", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            A::ShortTeleport => {
+                self.ui.open_editmap(self.player_pos(), crate::ui::EditMode::Teleport);
+                self.ui_flush(reg)
+            }
+            A::LongTeleport => {
+                self.ui.open(UiState::Overmap, self.player_pos());
+                self.ui.set_overmap_debug(crate::ui::OvermapDebugMode::TeleportLong);
+                self.log("Teleport - long range: choose a point, Enter teleports.");
+                self.ui_flush(reg)
+            }
+            A::OmTeleport => {
+                self.ui.open_pick(P::Direction, "Teleport - adjacent overmap - direction?", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            A::OmTeleportCoordinates => {
+                self.ui.open_text(T::Coordinates, "Teleport - coordinates (x,y,z)?", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            A::KillArea => {
+                self.ui.open_editmap(self.player_pos(), crate::ui::EditMode::KillArea);
+                self.ui_flush(reg)
+            }
+            A::KillNpcs => {
+                let ids: Vec<u64> = self.npcs.npcs.iter().map(|n| n.entity_id).collect();
+                let names: Vec<String> = self.npcs.npcs.iter().map(|n| n.name.clone()).collect();
+                for (id, name) in ids.iter().zip(names.iter()) {
+                    self.log(format!("{name}'s head implodes!"));
+                    self.kill_entity(reg, *id);
+                }
+                if ids.is_empty() {
+                    self.log("No NPCs to kill.");
+                }
+                self.debug_done(reg)
+            }
+            A::MapEditor => {
+                self.ui.open_editmap(self.player_pos(), crate::ui::EditMode::Normal);
+                self.ui_flush(reg)
+            }
+            A::ChangeWeather => {
+                self.ui.open_pick(P::Weather, "Change weather", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            A::KillMons => {
+                let ids: Vec<u64> = self
+                    .entities
+                    .iter()
+                    .filter(|e| {
+                        Some(e.id) != self.player_id
+                            && !self.npcs.is_npc(e.id)
+                            && e.sprite_id.as_deref() != Some("mon_generator")
+                    })
+                    .map(|e| e.id)
+                    .collect();
+                for id in &ids {
+                    self.kill_entity(reg, *id);
+                }
+                self.log(format!("Killed {} monster(s).", ids.len()));
+                self.debug_done(reg)
+            }
+            A::ChangeTime => {
+                self.ui.open_pick(P::TimeAdvance, "Change time", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            A::OmEditor => {
+                self.ui.open(UiState::Overmap, self.player_pos());
+                self.ui.set_overmap_debug(crate::ui::OvermapDebugMode::Editor);
+                self.log("Overmap editor: r reveal map, d teleport to cursor, Esc close.");
+                self.ui_flush(reg)
+            }
+            A::QuickSetup => {
+                // CDDA do_debug_quick_setup, bounded: mode
+                // on + filters cleared, normalize, skills
+                // 10, reveal. Setup mutations / debug
+                // backpack / worn clearing are declared
+                // omissions (debug.rs).
+                if !self.debug.mode {
+                    self.debug.mode = true;
+                    self.log("Debug mode ON!");
+                }
+                for f in &mut self.debug.filters {
+                    *f = false;
+                }
+                self.debug_normalize_body(reg);
+                let skills: Vec<String> = reg.skills().iter().map(|s| s.id.clone()).collect();
+                for skill in skills {
+                    self.set_player_skill(&skill, 10);
+                }
+                self.debug_reveal_map();
+                self.log("Quick setup done (bounded: no setup mutations/backpack in the sim).");
+                self.debug_done(reg)
+            }
+            A::NormalizeBody => {
+                self.debug_normalize_body(reg);
+                self.log("Body normalized.");
+                self.debug_done(reg)
+            }
+            A::InstallAllBionics => {
+                let ids: Vec<String> = reg.bionics().iter().map(|b| b.id.clone()).collect();
+                let n = ids.len();
+                for id in ids {
+                    self.add_player_bionic(&id);
+                }
+                self.log(format!("Installed all {n} bionics (bounded power model)."));
+                self.debug_done(reg)
+            }
+        }
+    }
+
+    fn debug_spawn_npc(&mut self, reg: &DefRegistry, name: Option<String>) -> Vec<MessageT> {
+        let Some(pos) = self.debug_spawn_tile(reg) else {
+            self.log("No free tile beside you to spawn an NPC.");
+            return self.debug_done(reg);
+        };
+        let name = name.unwrap_or_else(|| "Survivor".to_string());
+        match self.spawn_npc_debug(&name, pos) {
+            Some(_) => self.log(format!("{name} appears beside you.")),
+            None => self.log("NPC spawn failed: tile outside the scene."),
+        }
+        self.debug_done(reg)
+    }
+
+    fn execute_pick_action(
+        &mut self,
+        reg: &DefRegistry,
+        purpose: crate::debug::PickPurpose,
+        id: &str,
+    ) -> Vec<MessageT> {
+        use crate::debug::{PickPurpose as P, TextPurpose as T};
+        match purpose {
+            P::WishItem => {
+                let item = reg.id_of(crate::Kind::Item, id);
+                if item == 0 {
+                    self.log(format!("No such item: {id}"));
+                } else {
+                    self.carried_add(item);
+                    self.log(format!("You wish for {}.", Self::item_display_name(reg, item)));
+                }
+                self.debug_done(reg)
+            }
+            P::SpawnMonster => {
+                match self.debug_spawn_tile(reg) {
+                    Some(pos) => match self.spawn_monster(reg, id, pos) {
+                        Some(_) => self.log(format!("A {id} appears beside you.")),
+                        None => self.log(format!("No such monster: {id}")),
+                    },
+                    None => self.log("No free tile beside you to spawn a monster."),
+                }
+                self.debug_done(reg)
+            }
+            P::Skill => {
+                self.ui.open_pick(P::SkillLevel(id.to_string()), "Set skill level", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            P::SkillLevel(skill) => {
+                let level: i32 = id.parse().unwrap_or(0);
+                self.set_player_skill(&skill, level);
+                self.log(format!("Skill {skill} set to {level}."));
+                self.debug_done(reg)
+            }
+            P::Trait => {
+                if self.player_traits.iter().any(|t| t.id == id) {
+                    self.player_traits.retain(|t| t.id != id);
+                    self.log(format!("Trait removed: {id} (bounded: no mutation side effects)."));
+                } else if reg.mutation(id).is_some() {
+                    self.add_player_trait(id);
+                    self.log(format!("Trait granted: {id} (bounded: no mutation side effects)."));
+                } else {
+                    self.log(format!("No such trait: {id}"));
+                }
+                self.debug_done(reg)
+            }
+            P::Bionic => {
+                if reg.bionic(id).is_some() {
+                    self.add_player_bionic(id);
+                    self.log(format!("Bionic installed: {id}."));
+                } else {
+                    self.log(format!("No such bionic: {id}"));
+                }
+                self.debug_done(reg)
+            }
+            P::Weather => {
+                match self.set_weather(reg, id) {
+                    Ok(mut msgs) => {
+                        self.log(format!("Weather changed to {id}."));
+                        self.ui.open(UiState::Gameplay, self.player_pos());
+                        msgs.extend(self.ui_flush(reg));
+                        msgs
+                    }
+                    Err(e) => {
+                        self.log(format!("Weather refused: {e}"));
+                        self.debug_done(reg)
+                    }
+                }
+            }
+            P::TimeAdvance => {
+                let secs: i64 = id.parse().unwrap_or(0);
+                let mut msgs = self.advance_clock(reg, secs);
+                self.log(format!("Time advanced by {secs} seconds (bounded forward-only)."));
+                self.ui.open(UiState::Gameplay, self.player_pos());
+                msgs.extend(self.ui_flush(reg));
+                msgs
+            }
+            P::Direction => {
+                let mut parts = id.split(',');
+                let dx: i32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+                let dy: i32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+                let Some(p) = self.player_pos() else { return self.debug_done(reg) };
+                // One overmap = 180x180 OMTs x 24 tiles in
+                // CDDA; the sim scene is far smaller, so
+                // this refuses honestly unless the scene
+                // ever covers the destination.
+                let dest = [p[0] + dx * 24, p[1] + dy * 24, p[2]];
+                if self.tile_at(dest).is_some() {
+                    self.set_player_pos(dest);
+                    self.recompute_visibility(reg);
+                    self.log(format!("You teleport to ({}, {}, {}).", dest[0], dest[1], dest[2]));
+                } else {
+                    self.log("Adjacent overmap teleport refused: destination is outside the scene (no worldgen).");
+                }
+                self.debug_done(reg)
+            }
+            P::EditWho => {
+                let who = if id == "you" { None } else { id.parse::<u64>().ok() };
+                self.ui.open_pick(P::EditPlayerMenu(who), "Edit player/NPC", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            P::EditPlayerMenu(who) => self.execute_edit_player_pick(reg, who, id),
+            P::StatPick => {
+                self.ui.open_text(T::Amount(format!("stat:{id}")), "Set stat to?", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            P::HpPartPick => {
+                let kind = if id == "all" { "hp_all".to_string() } else { format!("hp_part:{id}") };
+                self.ui.open_text(T::Amount(kind), "Set hit points to?", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            P::DamagePartPick => {
+                self.ui.open_text(T::Amount(format!("damage:{id}")), "Damage amount?", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            P::BleedPartPick => {
+                self.ui.open_text(T::Amount(format!("bleed_intensity:{id}")), "Bleed intensity?", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            P::MonsterPick => {
+                let Ok(entity) = id.parse::<u64>() else { return self.debug_done(reg) };
+                self.ui.open_pick(P::MonsterMenu(entity), "Edit monster", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            P::MonsterMenu(entity) => match id {
+                "hp" => {
+                    self.ui.open_text(T::Amount(format!("monster_hp:{entity}")), "Set hit points to?", UiState::DebugMenu);
+                    self.ui_flush(reg)
+                }
+                "teleport" => {
+                    match self.debug_spawn_tile(reg) {
+                        Some(pos) => {
+                            self.set_entity_pos(entity, pos);
+                            self.log("Monster teleported beside you.");
+                        }
+                        None => self.log("No free tile beside you."),
+                    }
+                    self.debug_done(reg)
+                }
+                "kill" => {
+                    self.kill_entity(reg, entity);
+                    self.log("Monster killed.");
+                    self.debug_done(reg)
+                }
+                _ => self.debug_done(reg),
+            },
+            P::FactionPick => {
+                self.ui.open_text(
+                    T::Amount(format!("faction_opinion:{id}")),
+                    "Set faction likes_u to?",
+                    UiState::DebugMenu,
+                );
+                self.ui_flush(reg)
+            }
+            P::VehiclePick => {
+                let Ok(vid) = id.parse::<u64>() else { return self.debug_done(reg) };
+                let before = self.vehicles.len();
+                self.vehicles.retain(|v| v.id != vid);
+                if self.vehicles.len() < before {
+                    self.log("Vehicle deleted.");
+                } else {
+                    self.log("No such vehicle.");
+                }
+                self.debug_done(reg)
+            }
+            // Editmap feature pickers: apply, stay in editor.
+            P::EditTerrain => {
+                let terrain = reg.id_of(crate::Kind::Terrain, id);
+                let targets = self.edit_targets();
+                let mut done = 0;
+                for pos in &targets {
+                    if terrain != 0 && self.set_terrain(*pos, terrain) {
+                        done += 1;
+                    }
+                }
+                self.recompute_visibility(reg);
+                self.ui.edit_state_mut().notice = format!("terrain {id} on {done} tile(s)");
+                self.ui.open_editmap_keep();
+                self.debug_flush(reg)
+            }
+            P::EditFurniture => {
+                let furniture = if id.is_empty() { 0 } else { reg.id_of(crate::Kind::Furniture, id) };
+                let targets = self.edit_targets();
+                let mut done = 0;
+                for pos in &targets {
+                    if self.set_furniture(*pos, furniture) {
+                        done += 1;
+                    }
+                }
+                self.recompute_visibility(reg);
+                self.ui.edit_state_mut().notice =
+                    format!("furniture {} on {done} tile(s)", if id.is_empty() { "(none)" } else { id });
+                self.ui.open_editmap_keep();
+                self.debug_flush(reg)
+            }
+            P::EditTrap => {
+                let trap = if id.is_empty() { 0 } else { reg.id_of(crate::Kind::Trap, id) };
+                let targets = self.edit_targets();
+                let mut done = 0;
+                for pos in &targets {
+                    if self.set_trap(*pos, trap) {
+                        done += 1;
+                    }
+                }
+                self.ui.edit_state_mut().notice =
+                    format!("trap {} on {done} tile(s)", if id.is_empty() { "(none)" } else { id });
+                self.ui.open_editmap_keep();
+                self.debug_flush(reg)
+            }
+            P::EditField => {
+                if id.is_empty() {
+                    let targets = self.edit_targets();
+                    for pos in &targets {
+                        let fields: Vec<u32> = self
+                            .tile_at(*pos)
+                            .map(|(b, i)| self.blocks[b].tiles[i].fields.iter().map(|(f, _)| *f).collect())
+                            .unwrap_or_default();
+                        for f in fields {
+                            self.set_field(*pos, f, 0);
+                        }
+                    }
+                    self.ui.edit_state_mut().notice = "fields cleared".to_string();
+                    self.ui.open_editmap_keep();
+                    self.debug_flush(reg)
+                } else {
+                    self.ui.open_pick(
+                        P::EditFieldIntensity(id.to_string()),
+                        "Field intensity",
+                        UiState::EditMap,
+                    );
+                    self.ui_flush(reg)
+                }
+            }
+            P::EditFieldIntensity(field) => {
+                let intensity: u8 = id.parse().unwrap_or(0);
+                let fid = reg.id_of(crate::Kind::Field, &field);
+                let targets = self.edit_targets();
+                let mut done = 0;
+                for pos in &targets {
+                    if fid != 0 && self.set_field(*pos, fid, intensity) {
+                        done += 1;
+                    }
+                }
+                self.ui.edit_state_mut().notice = format!("field {field} intensity {intensity} on {done} tile(s)");
+                self.ui.open_editmap_keep();
+                self.debug_flush(reg)
+            }
+            P::EditItems => {
+                let cursor = self.ui.edit_state().cursor;
+                if id == "add" {
+                    self.ui.open_pick(P::EditAddItem, "Add item", UiState::EditMap);
+                    self.ui_flush(reg)
+                } else if let Some(item_id) = id.strip_prefix("remove:") {
+                    let item = reg.id_of(crate::Kind::Item, item_id);
+                    let taken = self.remove_tile_item(cursor, item, 1);
+                    self.ui.edit_state_mut().notice = format!("removed {taken} x {item_id}");
+                    self.ui.open_editmap_keep();
+                    self.debug_flush(reg)
+                } else {
+                    self.ui.open_editmap_keep();
+                    self.ui_flush(reg)
+                }
+            }
+            P::EditAddItem => {
+                let cursor = self.ui.edit_state().cursor;
+                let item = reg.id_of(crate::Kind::Item, id);
+                if item != 0 && self.add_tile_item(cursor, item, 1) {
+                    self.ui.edit_state_mut().notice = format!("placed {id}");
+                } else {
+                    self.ui.edit_state_mut().notice = format!("cannot place {id} here");
+                }
+                self.ui.open_editmap_keep();
+                self.debug_flush(reg)
+            }
+            P::EditCreature(entity) => match id {
+                "hp" => {
+                    self.ui.open_text(
+                        T::Amount(format!("monster_hp:{entity}")),
+                        "Set hit points to?",
+                        UiState::EditMap,
+                    );
+                    self.ui_flush(reg)
+                }
+                "kill" => {
+                    self.kill_entity(reg, entity);
+                    self.ui.edit_state_mut().notice = "creature killed".to_string();
+                    self.ui.open_editmap_keep();
+                    self.debug_flush(reg)
+                }
+                _ => {
+                    self.ui.open_editmap_keep();
+                    self.ui_flush(reg)
+                }
+            },
+            P::EditSpawnMonster => {
+                let cursor = self.ui.edit_state().cursor;
+                match self.spawn_monster(reg, id, cursor) {
+                    Some(_) => self.ui.edit_state_mut().notice = format!("spawned {id}"),
+                    None => {
+                        self.ui.edit_state_mut().notice =
+                            format!("cannot spawn {id} here (outside scene?)")
+                    }
+                }
+                self.ui.open_editmap_keep();
+                self.debug_flush(reg)
+            }
+            P::ShapePick => {
+                use crate::editmap::EditShape;
+                let shape = match id {
+                    "rect" => EditShape::Rect,
+                    "rect_filled" => EditShape::RectFilled,
+                    "line" => EditShape::Line,
+                    "circle" => EditShape::CircleFilled,
+                    _ => EditShape::Point,
+                };
+                let edit = self.ui.edit_state_mut();
+                edit.shape = shape;
+                if shape == EditShape::Point {
+                    edit.origin = edit.cursor;
+                    edit.move_all = true;
+                }
+                edit.notice = format!("shape: {}", shape.label());
+                self.ui.open_editmap_keep();
+                self.ui_flush(reg)
+            }
+        }
+    }
+
+    fn edit_targets(&self) -> Vec<[i32; 3]> {
+        let edit = self.ui.edit_state();
+        crate::editmap::target_cells(edit.shape, edit.origin, edit.cursor)
+    }
+
+    fn execute_edit_player_pick(
+        &mut self,
+        reg: &DefRegistry,
+        who: Option<u64>,
+        id: &str,
+    ) -> Vec<MessageT> {
+        use crate::debug::{PickPurpose as P, TextPurpose as T};
+        match id {
+            "skills" => {
+                self.ui.open_pick(P::Skill, "Edit skills", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            "stats" => {
+                self.ui.open_pick(P::StatPick, "Edit stats", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            "grant" => {
+                self.ui.open_pick(P::WishItem, "Grant items", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            "delete_items" => {
+                self.clear_carried();
+                self.log("All carried items deleted.");
+                self.debug_done(reg)
+            }
+            "hp" => match who {
+                None => {
+                    self.ui.open_pick(P::HpPartPick, "Set hit points", UiState::DebugMenu);
+                    self.ui_flush(reg)
+                }
+                Some(entity) => {
+                    self.ui.open_text(
+                        T::Amount(format!("npc_hp:{entity}")),
+                        "Set hit points to?",
+                        UiState::DebugMenu,
+                    );
+                    self.ui_flush(reg)
+                }
+            },
+            "stamina" => {
+                self.ui.open_text(T::Amount("stamina".to_string()), "Set stamina percent to?", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            "pain" => {
+                self.ui.open_text(T::Amount("pain".to_string()), "Cause pain - amount?", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            "needs" => {
+                self.ui.open_text(T::Amount("hunger".to_string()), "Set hunger to? (bounded needs)", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            "normalize" => {
+                self.debug_normalize_body(reg);
+                self.log("Body normalized.");
+                self.debug_done(reg)
+            }
+            "mutate" => {
+                self.ui.open_pick(P::Trait, "Mutate", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            "bionics" => {
+                self.ui.open_pick(P::Bionic, "Edit [b]ionics", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            "teleport" => match who {
+                None => {
+                    self.ui.open_editmap(self.player_pos(), crate::ui::EditMode::Teleport);
+                    self.ui_flush(reg)
+                }
+                Some(entity) => {
+                    match self.debug_spawn_tile(reg) {
+                        Some(pos) => {
+                            self.set_entity_pos(entity, pos);
+                            self.log("NPC teleported beside you.");
+                        }
+                        None => self.log("No free tile beside you."),
+                    }
+                    self.debug_done(reg)
+                }
+            },
+            "effect" => {
+                self.ui.open_text(T::EffectId, "Add an effect - effect id?", UiState::DebugMenu);
+                self.ui_flush(reg)
+            }
+            _ => self.debug_done(reg),
+        }
+    }
+
+    fn execute_text_action(
+        &mut self,
+        reg: &DefRegistry,
+        purpose: crate::debug::TextPurpose,
+        text: &str,
+        return_state: UiState,
+    ) -> Vec<MessageT> {
+        use crate::debug::TextPurpose as T;
+        match purpose {
+            T::Coordinates => {
+                let nums: Vec<i32> = text
+                    .split(|c: char| c == ',' || c.is_whitespace())
+                    .filter(|s| !s.is_empty())
+                    .filter_map(|s| s.parse().ok())
+                    .collect();
+                if nums.len() < 2 {
+                    self.log(format!("Bad coordinates: {text:?} (want x,y,z)"));
+                    return self.debug_done(reg);
+                }
+                let dest = [nums[0], nums[1], nums.get(2).copied().unwrap_or(0)];
+                if self.tile_at(dest).is_some() {
+                    self.set_player_pos(dest);
+                    self.recompute_visibility(reg);
+                    self.log(format!("You teleport to ({}, {}, {}).", dest[0], dest[1], dest[2]));
+                } else {
+                    self.log(format!(
+                        "Coordinate teleport refused: ({}, {}, {}) is outside the scene.",
+                        dest[0], dest[1], dest[2]
+                    ));
+                }
+                self.debug_done(reg)
+            }
+            T::NamedNpc => {
+                let name = if text.trim().is_empty() { "Survivor".to_string() } else { text.trim().to_string() };
+                self.debug_spawn_npc(reg, Some(name))
+            }
+            T::EffectId => {
+                let id = text.trim().to_string();
+                if id.is_empty() {
+                    self.log("No effect id given.");
+                } else {
+                    self.add_player_effect(crate::world::EffectEntry::from_id(&id));
+                    self.log(format!("Effect added: {id} (bounded display state)."));
+                }
+                self.debug_done(reg)
+            }
+            T::Amount(kind) => self.execute_amount(reg, &kind, text, return_state),
+        }
+    }
+
+    fn execute_amount(&mut self, reg: &DefRegistry, kind: &str, text: &str, return_state: UiState) -> Vec<MessageT> {
+        let Ok(value) = text.trim().parse::<i64>() else {
+            self.log(format!("Not a number: {text:?}"));
+            if return_state == UiState::EditMap {
+                self.ui.open_editmap_keep();
+                return self.ui_flush(reg);
+            }
+            return self.debug_done(reg);
+        };
+        let mut split = kind.splitn(2, ':');
+        let head = split.next().unwrap_or("");
+        let tail = split.next().unwrap_or("");
+        match head {
+            "hp_all" => {
+                self.player_parts = [value.clamp(0, 100) as i32; 6];
+                self.refresh_player_aggregate(reg);
+                self.log(format!("Hit points set to {} (all parts).", value.clamp(0, 100)));
+            }
+            "hp_part" => {
+                if let Ok(i) = tail.parse::<usize>() {
+                    if i < 6 {
+                        self.player_parts[i] = value.clamp(0, 100) as i32;
+                        self.refresh_player_aggregate(reg);
+                    }
+                }
+                self.log("Hit points set.");
+            }
+            "stat" => {
+                let v = value.clamp(0, 100) as i32;
+                match tail {
+                    "0" => self.player_stats.strength = v,
+                    "1" => self.player_stats.dexterity = v,
+                    "2" => self.player_stats.intelligence = v,
+                    "3" => self.player_stats.perception = v,
+                    _ => {}
+                }
+                self.log(format!("Stat set to {v}."));
+            }
+            "damage" => {
+                if let Ok(i) = tail.parse::<usize>() {
+                    if i < 6 {
+                        self.player_parts[i] = (self.player_parts[i] - value as i32).max(0);
+                        self.refresh_player_aggregate(reg);
+                    }
+                }
+                self.log(format!("You take {value} damage (bounded: no death state)."));
+            }
+            "bleed_intensity" => {
+                self.ui.open_text(
+                    crate::debug::TextPurpose::Amount(format!("bleed_duration:{tail}:{value}")),
+                    "Bleed duration (minutes)?",
+                    UiState::DebugMenu,
+                );
+                return self.ui_flush(reg);
+            }
+            "bleed_duration" => {
+                let mut it = tail.split(':');
+                let part: usize = it.next().and_then(|s| s.parse().ok()).unwrap_or(1);
+                let intensity: i64 = it.next().and_then(|s| s.parse().ok()).unwrap_or(1);
+                let part_name = ["head", "torso", "left arm", "right arm", "left leg", "right leg"]
+                    .get(part)
+                    .copied()
+                    .unwrap_or("torso");
+                let mut effect = crate::world::EffectEntry::from_id("bleed");
+                effect.name = format!("Bleeding ({part_name})");
+                effect.intensity = intensity;
+                effect.duration_seconds = Some(value.max(0) * 60);
+                self.add_player_effect(effect);
+                self.log(format!(
+                    "You start bleeding from your {part_name} (intensity {intensity}, {value} min; bounded effect state, no bleed ticking)."
+                ));
+            }
+            "faction_opinion" => {
+                if let Some(f) = self.factions.get_mut(tail) {
+                    f.likes_u = value as i32;
+                    f.known_by_u = true;
+                    self.log(format!("Faction {tail} likes_u set to {value}."));
+                } else {
+                    self.log(format!("No such faction: {tail}"));
+                }
+            }
+            "monster_hp" | "npc_hp" => {
+                if let Ok(entity) = tail.parse::<u64>() {
+                    let max = self.max_hp(reg, entity);
+                    self.hp.insert(entity, (value as i32).clamp(0, max.max(1)));
+                    self.sync_hp_frac(reg, entity);
+                    self.log(format!("Hit points set to {}.", (value as i32).clamp(0, max.max(1))));
+                }
+                if return_state == UiState::EditMap {
+                    self.ui.open_editmap_keep();
+                    return self.debug_flush(reg);
+                }
+            }
+            "stamina" => {
+                self.player_vitals.stamina_percent = value.clamp(0, 100);
+                self.log("Stamina set.");
+            }
+            "pain" => {
+                self.player_vitals.pain = value.max(0);
+                self.log("Pain set.");
+            }
+            "hunger" => {
+                self.player_vitals.hunger = value.max(0);
+                self.log("Hunger set (bounded needs).");
+            }
+            "rads" => {
+                let cursor = self.ui.edit_state().cursor;
+                self.radiation.insert(cursor, value as i32);
+                self.ui.edit_state_mut().notice = format!("radiation set to {value}");
+                self.ui.open_editmap_keep();
+                return self.debug_flush(reg);
+            }
+            _ => {
+                self.log(format!("Unknown amount kind: {kind}"));
+            }
+        }
+        self.debug_done(reg)
+    }
+
+    fn execute_edit_confirm(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let edit = self.ui.edit_state().clone();
+        match edit.mode {
+            crate::ui::EditMode::Teleport => {
+                if self.tile_at(edit.cursor).is_some() {
+                    self.set_player_pos(edit.cursor);
+                    self.recompute_visibility(reg);
+                    self.log(format!(
+                        "You teleport to point ({}, {}, {}).",
+                        edit.cursor[0], edit.cursor[1], edit.cursor[2]
+                    ));
+                } else {
+                    self.log("Teleport refused: that tile is outside the scene.");
+                }
+                self.debug_done(reg)
+            }
+            crate::ui::EditMode::KillArea => match edit.kill_first {
+                None => {
+                    self.ui.edit_state_mut().kill_first = Some(edit.cursor);
+                    self.ui.edit_state_mut().notice = "first point set".to_string();
+                    self.ui_flush(reg)
+                }
+                Some(first) => {
+                    let (x0, x1) = (first[0].min(edit.cursor[0]), first[0].max(edit.cursor[0]));
+                    let (y0, y1) = (first[1].min(edit.cursor[1]), first[1].max(edit.cursor[1]));
+                    let ids: Vec<u64> = self
+                        .entities
+                        .iter()
+                        .filter(|e| {
+                            Some(e.id) != self.player_id
+                                && e.pos.as_ref().is_some_and(|p| {
+                                    p.z == edit.cursor[2]
+                                        && (x0..=x1).contains(&p.x)
+                                        && (y0..=y1).contains(&p.y)
+                                })
+                        })
+                        .map(|e| e.id)
+                        .collect();
+                    for id in &ids {
+                        self.kill_entity(reg, *id);
+                    }
+                    self.log(format!("Killed {} creature(s) in area.", ids.len()));
+                    self.debug_done(reg)
+                }
+            },
+            crate::ui::EditMode::Normal => self.ui_flush(reg),
+        }
+    }
+
+    fn execute_edit_feature(&mut self, reg: &DefRegistry, key: char) -> Vec<MessageT> {
+        use crate::debug::{PickPurpose as P, TextPurpose as T};
+        let cursor = self.ui.edit_state().cursor;
+        match key {
+            'e' => {
+                self.ui.open_pick(P::EditTerrain, "Edit terrain", UiState::EditMap);
+                self.ui_flush(reg)
+            }
+            'r' => {
+                self.ui.open_pick(P::EditFurniture, "Edit furniture", UiState::EditMap);
+                self.ui_flush(reg)
+            }
+            't' => {
+                self.ui.open_pick(P::EditTrap, "Edit traps", UiState::EditMap);
+                self.ui_flush(reg)
+            }
+            'f' => {
+                self.ui.open_pick(P::EditField, "Field effects", UiState::EditMap);
+                self.ui_flush(reg)
+            }
+            'a' => {
+                let cur = self.radiation.get(&cursor).copied().unwrap_or(0);
+                self.ui.open_text(
+                    T::Amount("rads".to_string()),
+                    &format!("Set rads to?  Currently: {cur}"),
+                    UiState::EditMap,
+                );
+                self.ui_flush(reg)
+            }
+            'i' => {
+                self.ui.open_pick(P::EditItems, "Edit items", UiState::EditMap);
+                self.ui_flush(reg)
+            }
+            'm' => match self.creature_id_at(cursor) {
+                Some(entity) => {
+                    self.ui.open_pick(P::EditCreature(entity), "Edit monster", UiState::EditMap);
+                    self.ui_flush(reg)
+                }
+                None => {
+                    // CDDA EDIT_MONSTER edits an existing
+                    // creature; spawning at the cursor is
+                    // the declared bounded extension (task:
+                    // place/remove creatures).
+                    self.ui.open_pick(P::EditSpawnMonster, "Spawn monster at cursor", UiState::EditMap);
+                    self.ui_flush(reg)
+                }
+            },
+            'o' => {
+                self.ui.edit_state_mut().notice =
+                    "Edit overmap/mapgen unavailable: no mapgen in the sim".to_string();
+                self.ui_flush(reg)
+            }
+            's' => {
+                self.ui.open_pick(P::ShapePick, "Selection type", UiState::EditMap);
+                self.ui_flush(reg)
+            }
+            _ => self.ui_flush(reg),
+        }
+    }
+
+    /// Overmap debug keys (editor / long teleport):
+    /// returns Some(messages) when consumed.
+    fn apply_overmap_debug_key(
+        &mut self,
+        reg: &DefRegistry,
+        key_code: i32,
+    ) -> Option<Vec<MessageT>> {
+        use crate::ui::OvermapDebugMode;
+        let mode = self.ui.overmap_debug();
+        if mode == OvermapDebugMode::None {
+            return None;
+        }
+        let ch = char::from_u32(key_code as u32);
+        if key_code == ui_share::input::KEY_ESCAPE {
+            self.ui.set_overmap_debug(OvermapDebugMode::None);
+            self.ui.open(UiState::Gameplay, self.player_pos());
+            return Some(self.ui_flush(reg));
+        }
+        if mode == OvermapDebugMode::Editor && ch == Some('r') {
+            self.debug_reveal_map();
+            self.log("Current overmap revealed.");
+            return Some(self.debug_flush(reg));
+        }
+        if ch == Some('d') || key_code == ui_share::input::KEY_ENTER {
+            let cursor = self.ui.overmap_cursor();
+            let dest = [
+                cursor[0] * crate::overmap::OMT_TILES + crate::overmap::OMT_TILES / 2,
+                cursor[1] * crate::overmap::OMT_TILES + crate::overmap::OMT_TILES / 2,
+                cursor[2],
+            ];
+            self.ui.set_overmap_debug(OvermapDebugMode::None);
+            if self.tile_at(dest).is_some() {
+                self.set_player_pos(dest);
+                self.recompute_visibility(reg);
+                self.log(format!("You teleport to submap ({}, {}, {}).", dest[0], dest[1], dest[2]));
+            } else {
+                self.log("Teleport refused: that overmap cell is outside the scene (no worldgen).");
+            }
+            self.ui.open(UiState::Gameplay, self.player_pos());
+            return Some(self.debug_flush(reg));
+        }
+        None
     }
 
     fn execute_overmap_action(

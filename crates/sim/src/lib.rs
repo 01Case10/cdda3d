@@ -37,6 +37,8 @@ pub mod aim;
 pub mod chargen;
 pub mod citygen;
 pub mod construction;
+pub mod debug;
+pub mod editmap;
 pub mod diary;
 pub mod factions;
 pub mod managers;

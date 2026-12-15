@@ -4418,3 +4418,555 @@ fn interim_modern_dialogue_uses_classic_grid() {
     world.apply_input(&reg, &code(KEY_ESCAPE));
     assert_eq!(state(&world), "Gameplay");
 }
+
+// ---- Classic-menus slice 12: debug menu + editmap + wish ----
+
+fn open_debug(world: &mut World, reg: &DefRegistry) {
+    world.apply_input(reg, &code(KEY_ENTER));
+    assert_eq!(state(world), "ActionMenu", "{:?}", rows(world));
+    click_text(world, reg, "Debug\u{2026}");
+    assert_eq!(state(world), "DebugMenu", "{:?}", rows(world));
+}
+
+/// Entry (CDDA: `debug` / `debug_mode` DEFAULTMODE actions
+/// are UNBOUND in keybindings.json; the action menu's
+/// Debug category and the full debug menu only appear in
+/// CDDA when a hotkey is bound for ACTION_DEBUG --
+/// action.cpp handle_action_menu, debug_menu.cpp debug()).
+/// Declared deviation (slice-8 managers shape): the action
+/// menu + Modern palette list Debug / Toggle debug mode
+/// with empty key hints, which is what makes the menu
+/// reachable in the sim. Debug mode itself is real state
+/// (handle_debug_mode filters) and does NOT gate the debug
+/// menu in CDDA, so it does not here either.
+#[test]
+fn debug_entry_action_menu_palette_and_mode_toggle() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    assert!(!world.debug.mode, "debug mode starts OFF (CDDA default)");
+    open_debug(&mut world, &reg);
+    for cat in ["Info", "Game", "Spawning", "Player", "Monster", "Faction", "Vehicle", "Teleport", "Map", "Dialogue", "Quick setup"] {
+        assert!(contains(&world, cat), "category {cat}: {:?}", rows(&world));
+    }
+    assert!(contains(&world, "Debug Functions"), "{:?}", rows(&world));
+    // Category hotkey s -> Spawning, Esc back, Esc close.
+    drive(&mut world, &reg, "s");
+    assert!(contains(&world, "Spawn an item"), "{:?}", rows(&world));
+    assert!(contains(&world, "Spawn monster"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "DebugMenu");
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn, "debug menu navigation is never a turn");
+
+    // Toggle debug mode via the action menu: real state +
+    // CDDA's filter screen (d toggles, t toggles all).
+    world.apply_input(&reg, &code(KEY_ENTER));
+    click_text(&mut world, &reg, "Toggle debug mode");
+    assert_eq!(state(&world), "DebugMode", "{:?}", rows(&world));
+    assert!(contains(&world, "Debug Mode (OFF)"), "{:?}", rows(&world));
+    assert!(contains(&world, "DF_GAME"), "real CDDA filters: {:?}", rows(&world));
+    drive(&mut world, &reg, "d");
+    assert!(world.debug.mode, "d toggles debug mode ON");
+    assert!(contains(&world, "Debug Mode (ON)"), "{:?}", rows(&world));
+    assert!(world.messages.iter().any(|m| m.text.contains("Debug mode ON")), "CDDA log line");
+    drive(&mut world, &reg, "t");
+    assert!(world.debug.filters.iter().all(|f| !f), "t toggles all filters off");
+    drive(&mut world, &reg, "t");
+    assert!(world.debug.filters.iter().all(|f| *f), "t toggles all filters on");
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+    // Debug menu still opens with debug mode ON and OFF
+    // (CDDA does not gate it on debug_mode).
+    open_debug(&mut world, &reg);
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+
+    // Modern palette entry (empty key hint, unbound action).
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    world.apply_input(&reg, &code(KEY_F4));
+    drive(&mut world, &reg, "debug menu");
+    assert!(contains(&world, "Debug menu"), "palette lists debug: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "DebugMenu", "{:?}", rows(&world));
+    // Interim Modern: Classic grid, no MenuView/HudView.
+    assert!(contains(&world, "Debug Functions"), "Classic grid under Modern");
+    assert!(world.ui.menu_view().is_none(), "no MenuView publish (interim)");
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+}
+
+/// Wish item (Spawning w, debug_menu::wishitem): searchable
+/// def list, Enter grants to carried (CDDA wishitem adds to
+/// inventory); wish monster (Spawning m, wishmonster)
+/// spawns a real creature on a nearby passable tile.
+#[test]
+fn debug_wish_item_and_spawn_monster() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    let hammer = reg.id_of(sim::Kind::Item, "hammer");
+    let before = world.carried_items().iter().find(|(id, _)| *id == hammer).map(|(_, n)| *n).unwrap_or(0);
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "sw");
+    assert_eq!(state(&world), "DebugPick", "{:?}", rows(&world));
+    drive(&mut world, &reg, "/hammer");
+    world.apply_input(&reg, &code(KEY_ENTER)); // commit filter
+    assert!(contains(&world, "hammer  hammer"), "{:?}", rows(&world));
+    // CDDA wish list is name-ordered; walk to the exact
+    // "hammer  hammer" row.
+    for _ in 0..40 {
+        if contains(&world, "> hammer  hammer") {
+            break;
+        }
+        drive(&mut world, &reg, "j");
+    }
+    assert!(contains(&world, "> hammer  hammer"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER)); // wish it
+    assert_eq!(state(&world), "Gameplay", "CDDA debug() returns to game");
+    let after = world.carried_items().iter().find(|(id, _)| *id == hammer).map(|(_, n)| *n).unwrap_or(0);
+    assert_eq!(after, before + 1, "wish grants one hammer to carried");
+    assert_eq!(world.game_turn, turn, "wish is not a turn");
+
+    let zombies = |w: &World| w.entities.iter().filter(|e| e.type_def == reg.id_of(sim::Kind::Monster, "mon_zombie")).count();
+    let z0 = zombies(&world);
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "sm");
+    drive(&mut world, &reg, "/mon_zombie");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(zombies(&world), z0 + 1, "wishmonster spawns a real zombie");
+    let p = world.player_pos().unwrap();
+    assert!(world.entities.iter().any(|e| {
+        e.type_def == reg.id_of(sim::Kind::Monster, "mon_zombie")
+            && e.pos.as_ref().is_some_and(|q| {
+                (q.x - p[0]).abs() <= 2 && (q.y - p[1]).abs() <= 2 && q.z == p[2]
+                    && [q.x, q.y, q.z] != p
+            })
+    }), "spawned beside the player, not on them");
+}
+
+/// Teleport family (Teleport category): short range picks a
+/// tile on the editmap surface (teleport_short look_around),
+/// specific coordinates parse x,y,z
+/// (OM_TELEPORT_COORDINATES query_coordinate), long range
+/// chooses an overmap cell (teleport_long choose_point),
+/// adjacent overmap refuses honestly outside the scene
+/// (no worldgen), city is unavailable (CDDA disables it
+/// unless SELECT_STARTING_CITY).
+#[test]
+fn debug_teleport_short_coords_long_and_refusals() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    assert_eq!(world.player_pos(), Some([8, 8, 0]));
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "ts");
+    assert_eq!(state(&world), "EditMap", "short teleport cursor: {:?}", rows(&world));
+    drive(&mut world, &reg, "ll");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.player_pos(), Some([10, 8, 0]), "teleported east 2");
+    assert!(world.messages.iter().any(|m| m.text.contains("You teleport to point")), "CDDA log");
+
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "tp");
+    drive(&mut world, &reg, "16,12,0");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.player_pos(), Some([16, 12, 0]), "coordinate teleport");
+
+    // Out-of-scene coordinates refuse, player unmoved.
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "tp");
+    drive(&mut world, &reg, "999,999,0");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.player_pos(), Some([16, 12, 0]), "refused teleport does not move");
+    assert!(world.messages.iter().any(|m| m.text.contains("outside")), "named refusal");
+
+    // Long range: overmap choose-point, Enter teleports to
+    // the cursor cell's centre tile inside the scene.
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "tl");
+    assert_eq!(state(&world), "Overmap", "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.player_pos(), Some([12, 12, 0]), "omt (0,0) centre");
+
+    // Adjacent overmap: direction prompt, refusal named.
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "to");
+    drive(&mut world, &reg, "l");
+    assert_eq!(world.player_pos(), Some([12, 12, 0]));
+    assert!(world.messages.iter().any(|m| m.text.contains("overmap")), "named refusal");
+
+    // City entry is listed unavailable with its reason and
+    // executing it fakes nothing.
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "t");
+    assert!(contains(&world, "Teleport - specific city"), "{:?}", rows(&world));
+    assert!(contains(&world, "unavailable"), "declared unavailable: {:?}", rows(&world));
+    drive(&mut world, &reg, "c");
+    assert_eq!(world.player_pos(), Some([12, 12, 0]), "unavailable entry does not execute");
+}
+
+/// Heal / normalize (Quick setup n, normalize_body),
+/// kill all monsters (Map K, KILL_MONS die()+corpse),
+/// kill in area (Map a, kill_area rectangle), kill NPCs
+/// (Map k) with none present, weather (Map w,
+/// change_weather override), time (Map t, CHANGE_TIME
+/// bounded hour/day advance), reveal (Map O overmap
+/// editor + REVEAL_MAP r, map_reveal full).
+#[test]
+fn debug_heal_kill_weather_time_reveal() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    world.player_parts = [40, 50, 60, 70, 80, 90];
+    world.player_vitals.pain = 25;
+    world.player_vitals.hunger = 30;
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "qn");
+    assert_eq!(world.player_parts, [100; 6], "normalize heals all parts");
+    assert_eq!(world.player_vitals.pain, 0);
+    assert_eq!(world.player_vitals.hunger, 0);
+
+    // Weather: picker over the sim's real presets.
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "mw");
+    assert_eq!(state(&world), "DebugPick", "{:?}", rows(&world));
+    drive(&mut world, &reg, "/rain");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.weather.preset, "rain", "weather override applied");
+
+    // Time: bounded advance picker (+1 hour).
+    let t0 = world.game_turn;
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "mt");
+    drive(&mut world, &reg, "/+1 hour");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.game_turn, t0 + 3600, "change time advances the clock");
+
+    // Reveal: overmap editor r reveals the scene extent.
+    // (Tile memory is scene-seeded in this sim, so the
+    // observable transition is the explored override:
+    // force the scene cell unexplored, reveal, explored.)
+    world.overmap.explored_override.insert([0, 0, 0], false);
+    assert!(
+        !world.overmap_view(&reg).cell([0, 0, 0]).is_some_and(|c| c.explored),
+        "scene cell forced unexplored before reveal"
+    );
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "mO");
+    assert_eq!(state(&world), "Overmap", "{:?}", rows(&world));
+    drive(&mut world, &reg, "r");
+    assert!(world.tile_remembered([23, 23, 0]), "reveal fills tile memory");
+    assert!(
+        world.overmap_view(&reg).cell([0, 0, 0]).is_some_and(|c| c.explored),
+        "reveal marks the scene overmap cell explored"
+    );
+    assert!(world.messages.iter().any(|m| m.text.contains("revealed")), "CDDA reveal log");
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+
+    // Kill all monsters: zombie dies, corpse lands.
+    let zombie = reg.id_of(sim::Kind::Monster, "mon_zombie");
+    assert!(world.entities.iter().any(|e| e.type_def == zombie));
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "mK");
+    assert!(!world.entities.iter().any(|e| e.type_def == zombie), "kill all monsters");
+    assert!(world.tile_stacks([18, 12, 0]).iter().any(|(id, _)| *id == reg.id_of(sim::Kind::Item, "corpse")), "corpse drop is real");
+
+    // Kill in area: spawn two, rectangle over one.
+    world.spawn_monster(&reg, "mon_zombie", [10, 8, 0]);
+    world.spawn_monster(&reg, "mon_zombie", [20, 20, 0]);
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "ma");
+    assert_eq!(state(&world), "EditMap", "kill-area rectangle cursor");
+    // Cursor starts on player (8,8): first point there,
+    // second point (11,9) covers (10,8) only.
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "lllj");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Gameplay");
+    let left: Vec<_> = world.entities.iter().filter(|e| e.type_def == zombie).collect();
+    assert_eq!(left.len(), 1, "only the in-rectangle monster died");
+    assert!(left[0].pos.as_ref().is_some_and(|q| q.x == 20 && q.y == 20));
+}
+
+/// Player edits: skills (Player s, wishskill), mutate
+/// (Player M, wishmutate trait toggle), bionics via Edit
+/// player (wishbionics), stats + HP via Edit player
+/// (character_edit_menu), damage self (Player d).
+/// Unimplemented entries are listed unavailable with a
+/// named reason and never fake-execute.
+#[test]
+fn debug_player_skills_trait_bionic_stats_hp_and_unavailable() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    // Skill: pick a skill, then a level.
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "ps");
+    drive(&mut world, &reg, "/melee");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER)); // skill chosen -> level picker
+    assert_eq!(state(&world), "DebugPick", "level picker: {:?}", rows(&world));
+    drive(&mut world, &reg, "jjjjj"); // level 5 (rows 0..)
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.player_skill("melee"), 5, "wishskill sets the level");
+
+    // Trait toggle on, then off again.
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "pM");
+    drive(&mut world, &reg, "/night vision");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    // First night-vision trait row.
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(!world.player_traits.is_empty(), "wishmutate grants a trait: {:?}", world.player_traits.iter().map(|t| &t.id).collect::<Vec<_>>());
+    let granted = world.player_traits[0].id.clone();
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "pM");
+    drive(&mut world, &reg, &format!("/{granted}"));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(!world.player_traits.iter().any(|t| t.id == granted), "wishmutate toggles it back off");
+
+    // Edit player -> You -> bionics / stats / HP.
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "pp");
+    assert!(contains(&world, "You"), "edit which character: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "Edit [b]ionics"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "b");
+    drive(&mut world, &reg, "/power storage");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(!world.player_bionics.is_empty(), "wishbionics installs: {:?}", world.player_bionics.iter().map(|b| &b.id).collect::<Vec<_>>());
+
+    world.player_parts = [50; 6];
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "pp");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "h");
+    assert!(contains(&world, "All"), "HP part picker: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER)); // All is first
+    drive(&mut world, &reg, "100");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.player_parts, [100; 6], "set hit points (all)");
+
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "pp");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "t");
+    assert!(contains(&world, "Maximum strength"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "14");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.player_stats.strength, 14, "edit stats sets strength");
+
+    // Damage self: part picker + amount, real part damage.
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "pd");
+    world.apply_input(&reg, &code(KEY_ENTER)); // first part (head)
+    drive(&mut world, &reg, "30");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.player_parts[0], 70, "damage self lands on the part");
+
+    // Unavailable entries: listed with reason, no execution.
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "g");
+    assert!(contains(&world, "Crash game"), "{:?}", rows(&world));
+    assert!(contains(&world, "unavailable"), "declared: {:?}", rows(&world));
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "C");
+    assert_eq!(state(&world), "DebugMenu", "unavailable stays in menu");
+    assert_eq!(world.game_turn, turn);
+    assert!(contains(&world, "unavailable"), "reason shown: {:?}", rows(&world));
+}
+
+/// Editmap (Map M, editmap::edit): cursor over local
+/// tiles, EDIT_TERRAIN e / EDIT_FURNITURE r pickers change
+/// real world tiles (dirty/snapshot path), EDIT_ITEMS i
+/// add/remove, EDIT_MONSTER m spawn/remove, EDIT_TRAPS t,
+/// EDIT_FIELDS f, EDIT_RADS a, EDIT_OVERMAP o declared
+/// unavailable (no mapgen), SHOW_ALL v, shape brush via
+/// Tab + RESIZE s shape picker (filled rectangle).
+#[test]
+fn editmap_terrain_furniture_items_traps_fields_rads_shape() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "mM");
+    assert_eq!(state(&world), "EditMap", "{:?}", rows(&world));
+    assert!(contains(&world, "Map editor"), "{:?}", rows(&world));
+    // Cursor on player (8,8) floor; move east to (9,8).
+    drive(&mut world, &reg, "l");
+    // Terrain edit: e -> picker -> t_dirt.
+    drive(&mut world, &reg, "e");
+    assert_eq!(state(&world), "DebugPick", "terrain picker: {:?}", rows(&world));
+    drive(&mut world, &reg, "/t_dirt");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "EditMap", "apply returns to editmap");
+    assert_eq!(world.terrain_at([9, 8, 0]), Some(reg.id_of(sim::Kind::Terrain, "t_dirt")), "terrain really changed");
+    // Furniture edit: r -> f_chair on the same tile, then
+    // remove it with the (none) row.
+    drive(&mut world, &reg, "r");
+    drive(&mut world, &reg, "/f_chair");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.furniture_at([9, 8, 0]), Some(reg.id_of(sim::Kind::Furniture, "f_chair")));
+    drive(&mut world, &reg, "r");
+    drive(&mut world, &reg, "/(none)");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.furniture_at([9, 8, 0]), Some(0), "furniture removed");
+    // Items: i -> Add item -> rock; i -> rock row removes.
+    drive(&mut world, &reg, "i");
+    assert!(contains(&world, "Add item"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "a");
+    drive(&mut world, &reg, "/rock");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    for _ in 0..60 {
+        if contains(&world, "> rock  rock") {
+            break;
+        }
+        drive(&mut world, &reg, "j");
+    }
+    assert!(contains(&world, "> rock  rock"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(world.tile_stacks([9, 8, 0]).iter().any(|(id, n)| *id == reg.id_of(sim::Kind::Item, "rock") && *n >= 1), "item placed");
+    drive(&mut world, &reg, "i");
+    world.apply_input(&reg, &code(KEY_ENTER)); // first stack row removes one
+    assert!(!world.tile_stacks([9, 8, 0]).iter().any(|(id, _)| *id == reg.id_of(sim::Kind::Item, "rock")), "item removed");
+    // Traps: t -> tr_beartrap (first beartrap def).
+    drive(&mut world, &reg, "t");
+    drive(&mut world, &reg, "/beartrap");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_ne!(world.trap_at([9, 8, 0]), Some(0), "trap placed: {:?}", world.trap_at([9, 8, 0]));
+    // Fields: f -> fd_fire -> intensity 2.
+    drive(&mut world, &reg, "f");
+    drive(&mut world, &reg, "/fd_fire");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER)); // intensity picker
+    drive(&mut world, &reg, "jj"); // clear,1,2 -> 2
+    world.apply_input(&reg, &code(KEY_ENTER));
+    let view = world.editmap_view(&reg);
+    let cell = view.cells.iter().find(|c| c.pos == [9, 8, 0]).expect("cursor cell published");
+    assert!(cell.field_ids.iter().any(|f| f == "fd_fire"), "field placed: {:?}", cell.field_ids);
+    // Radiation: a -> amount, stored + published.
+    drive(&mut world, &reg, "a");
+    drive(&mut world, &reg, "50");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    let view = world.editmap_view(&reg);
+    let cell = view.cells.iter().find(|c| c.pos == [9, 8, 0]).unwrap();
+    assert_eq!(cell.radiation, 50, "radiation stored");
+    // Monster: m on empty tile spawns via picker; m again
+    // on the creature offers kill.
+    drive(&mut world, &reg, "m");
+    drive(&mut world, &reg, "/mon_zombie");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(world.creature_at([9, 8, 0]), "creature placed at cursor");
+    drive(&mut world, &reg, "m");
+    assert!(contains(&world, "Kill"), "edit creature menu: {:?}", rows(&world));
+    drive(&mut world, &reg, "k");
+    assert!(!world.creature_at([9, 8, 0]), "creature removed");
+    // Overmap/mapgen edit: declared unavailable, no fake.
+    drive(&mut world, &reg, "o");
+    assert_eq!(state(&world), "EditMap");
+    assert!(contains(&world, "unavailable"), "mapgen declared: {:?}", rows(&world));
+    // Show all toggles the uber-draw flag.
+    let before = world.editmap_view(&reg).show_all;
+    drive(&mut world, &reg, "v");
+    assert_eq!(world.editmap_view(&reg).show_all, !before, "SHOW_ALL v toggles");
+    // Shape brush: Tab resize, s shape picker, f filled
+    // rectangle, Enter confirm, move cursor, terrain edit
+    // applies to the whole rectangle.
+    world.apply_input(&reg, &code(KEY_TAB));
+    drive(&mut world, &reg, "s");
+    assert!(contains(&world, "Filled Rectangle"), "shape picker: {:?}", rows(&world));
+    drive(&mut world, &reg, "f");
+    drive(&mut world, &reg, "lljj");
+    world.apply_input(&reg, &code(KEY_ENTER)); // confirm shape
+    drive(&mut world, &reg, "e");
+    drive(&mut world, &reg, "/t_grass");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    let grass = reg.id_of(sim::Kind::Terrain, "t_grass");
+    for pos in [[9, 8, 0], [11, 8, 0], [9, 10, 0], [11, 10, 0], [10, 9, 0]] {
+        assert_eq!(world.terrain_at(pos), Some(grass), "shape brush painted {pos:?}");
+    }
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay", "QUIT leaves editmap");
+    assert_eq!(world.game_turn, turn, "editmap is never a turn");
+    // Dirty path: a fresh snapshot carries the edits.
+    let snap = world.snapshot(&reg);
+    assert!(!snap.blocks.as_ref().map(|b| b.is_empty()).unwrap_or(true), "snapshot after edits");
+}
+
+/// Sprite-id publishing (Joey: map surfaces use UltiCa
+/// sprites like CDDA, glyphs fallback): every published
+/// editmap cell carries terrain/furniture string ids (the
+/// CDDA tileset ids the engine resolves), a topmost
+/// sprite_id with looks_like fallback, overlays, and a
+/// glyph+colour fallback. The engine compositing seam is
+/// declared in editmap.rs (no wire message yet).
+#[test]
+fn editmap_sprite_ids_publish_with_fallbacks() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    open_debug(&mut world, &reg);
+    drive(&mut world, &reg, "mM");
+    let view = world.editmap_view(&reg);
+    assert!(!view.cells.is_empty());
+    assert_eq!(view.cursor, [8, 8, 0], "cursor starts on the player");
+    for cell in &view.cells {
+        assert!(!cell.terrain_id.is_empty(), "terrain id at {:?}", cell.pos);
+        assert!(reg.def_by_string(sim::Kind::Terrain, &cell.terrain_id).is_some(), "terrain id {} resolves in defs", cell.terrain_id);
+        if !cell.furniture_id.is_empty() {
+            assert!(reg.def_by_string(sim::Kind::Furniture, &cell.furniture_id).is_some(), "furniture id {} resolves", cell.furniture_id);
+        }
+        assert!(!cell.sprite_id.is_empty(), "sprite id at {:?}", cell.pos);
+        assert_ne!(cell.glyph, '\0', "glyph fallback at {:?}", cell.pos);
+    }
+    let player = view.cells.iter().find(|c| c.pos == [8, 8, 0]).unwrap();
+    assert!(player.is_player && player.is_cursor);
+    assert_eq!(player.terrain_id, "t_floor");
+    let table = view.cells.iter().find(|c| c.pos == [5, 4, 0]).expect("table cell in window");
+    assert_eq!(table.furniture_id, "f_table");
+    assert_eq!(table.sprite_id, "f_table", "furniture is the topmost sprite");
+    // Interim Modern: Classic grid, no publish.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    open_debug(&mut world, &reg);
+    let msgs = {
+        drive(&mut world, &reg, "m");
+        world.apply_input(&reg, &key('M'))
+    };
+    assert_eq!(state(&world), "EditMap");
+    assert!(contains(&world, "Map editor"), "Classic grid under Modern: {:?}", rows(&world));
+    assert!(!msgs.iter().any(|m| matches!(m, MessageT::MenuView(_) | MessageT::HudView(_))), "interim: no publish");
+    assert!(world.ui.menu_view().is_none());
+}
+
+/// Help lists the new contexts honestly (unbound debug
+/// actions + EDITMAP keys), and the catalogue declares
+/// every CDDA debug entry implemented or unavailable --
+/// none silently missing.
+#[test]
+fn debug_catalogue_complete_and_help_rows() {
+    let cats = sim::debug::DEBUG_CATEGORIES;
+    assert_eq!(cats.len(), 11, "CDDA debug_menu_uilist categories");
+    let total: usize = cats.iter().map(|c| c.entries.len()).sum();
+    assert!(total >= 90, "full CDDA entry list, got {total}");
+    for cat in cats {
+        for e in cat.entries {
+            assert!(!e.label.is_empty());
+            if e.action.is_none() {
+                assert!(e.unavailable.is_some_and(|r| !r.is_empty()), "{} / {} needs a named reason", cat.name, e.label);
+            }
+        }
+    }
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut world, &reg, "?/editmap");
+    assert!(contains(&world, "Edit terrain"), "EDITMAP help rows: {:?}", rows(&world));
+    drive(&mut world, &reg, "");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "r/debug");
+    assert!(contains(&world, "Debug menu"), "debug help rows: {:?}", rows(&world));
+}

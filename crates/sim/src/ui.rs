@@ -2193,6 +2193,17 @@ pub enum UiState {
     Trade,
     /// Slice 11: examine-NPC menu (npc_menu). Interim.
     NpcMenu,
+    /// Slice 12: debug menu (debug_menu::debug). Interim.
+    DebugMenu,
+    /// Slice 12: debug-mode filters (handle_debug_mode).
+    /// Interim.
+    DebugMode,
+    /// Slice 12: debug picker / text entry (wish lists,
+    /// query_int, query_coordinate). Interim.
+    DebugPick,
+    /// Slice 12: map editor (editmap::edit) + the
+    /// teleport/kill-area cursor surfaces. Interim.
+    EditMap,
 }
 
 /// One contextual-dropdown entry (slice 9): an action valid
@@ -2294,6 +2305,8 @@ impl UiState {
             "worldgen" => Some(UiState::WorldGen),
             "chargen" => Some(UiState::CharGen),
             "action-menu" | "action_menu" | "actions" => Some(UiState::ActionMenu),
+            "debug" | "debug-menu" | "debug_menu" => Some(UiState::DebugMenu),
+            "editmap" | "map-editor" | "map_editor" => Some(UiState::EditMap),
             "pickup" => Some(UiState::Pickup),
             "drop" => Some(UiState::Drop),
             "drop_adjacent" | "drop-adjacent" | "dropadjacent" => Some(UiState::DropAdjacent),
@@ -2360,6 +2373,10 @@ impl UiState {
             UiState::Dialogue => "dialogue",
             UiState::Trade => "trade",
             UiState::NpcMenu => "npc_menu",
+            UiState::DebugMenu => "debug_menu",
+            UiState::DebugMode => "debug_mode",
+            UiState::DebugPick => "debug_pick",
+            UiState::EditMap => "editmap",
         }
     }
 
@@ -2422,6 +2439,10 @@ impl UiState {
                 | UiState::Dialogue
                 | UiState::Trade
                 | UiState::NpcMenu
+                | UiState::DebugMenu
+                | UiState::DebugMode
+                | UiState::DebugPick
+                | UiState::EditMap
         )
     }
 
@@ -2826,6 +2847,13 @@ pub enum PaletteAction {
     /// a Gameplay return origin (declared entry
     /// deviation, slice 1 shape).
     Manager(ManagerKind),
+    /// Debug menu (slice 12): CDDA `debug` is unbound;
+    /// the palette / action-menu entry is the declared
+    /// enabling route (debug.rs module docs).
+    DebugMenu,
+    /// Toggle debug mode (slice 12): CDDA `debug_mode`
+    /// is unbound; same declared route.
+    DebugMode,
 }
 
 /// The five slice-8 managers (CDDA handle_main_menu
@@ -3268,6 +3296,30 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("COLORS", "t", "Load template", true),
     ("COLORS", "c", "Load base colors", true),
     ("COLORS", "Enter", "Edit custom color", true),
+    // Slice 12 debug/editmap contexts. `debug` and
+    // `debug_mode` are UNBOUND in CDDA; the sim entry is
+    // the action menu / palette (debug.rs docs).
+    ("DEFAULTMODE", "(unbound)", "Debug menu", true),
+    ("DEFAULTMODE", "(unbound)", "Toggle debug mode", true),
+    ("EDITMAP", "e", "Edit terrain", true),
+    ("EDITMAP", "r", "Edit furniture", true),
+    ("EDITMAP", "t", "Edit traps", true),
+    ("EDITMAP", "f", "Edit fields", true),
+    ("EDITMAP", "a", "Edit radiation", true),
+    ("EDITMAP", "i", "Edit items", true),
+    ("EDITMAP", "m", "Edit monster", true),
+    ("EDITMAP", "o", "Edit overmap / mapgen (unavailable: no mapgen)", false),
+    ("EDITMAP", "v", "Show all (ignore visibility)", true),
+    ("EDITMAP", "H / J / K / L", "Move cursor wide", true),
+    ("EDITMAP", "< / >", "Level up / down", true),
+    ("EDITMAP", "Tab", "Resize selection (shape)", true),
+    ("EDITMAP_SHAPE", "s", "Selection type (shape)", true),
+    ("EDITMAP_SHAPE", "m", "Move selection", true),
+    ("EDITMAP_SHAPE", "y", "Swap origin and target", true),
+    ("EDITMAP_SHAPE", "z", "Cursor to selection start", true),
+    ("EDITMAP_SHAPE", "Enter", "Confirm selection", true),
+    ("OVERMAP", "r", "Reveal map (debug overmap editor only)", true),
+    ("OVERMAP", "d", "Teleport to cursor (debug overmap editor only)", true),
 ];
 
 /// A text filter with CDDA's FILTER edit shape (shared
@@ -4234,6 +4286,13 @@ pub struct UiView {
     pub dialogue: Option<DialogueView>,
     pub trade: Option<TradeView>,
     pub npc_menu: Option<NpcMenuView>,
+    /// Slice 12 debug data (only built while a debug /
+    /// editmap state is up): debug-mode flag + filters,
+    /// picker rows, the published editmap surface.
+    pub debug_mode: bool,
+    pub debug_filters: Vec<bool>,
+    pub pick_rows: Vec<crate::debug::PickRow>,
+    pub editmap: Option<crate::editmap::EditmapView>,
 }
 
 /// Slice 11 dialogue window data (dialogue_win.cpp shape):
@@ -4686,6 +4745,12 @@ pub enum RemainingClick {
     ChatSelectEntry(usize),
     DialogueResponse(usize),
     NpcMenuEntry(usize),
+    /// Slice 12: clicking the selected debug-menu /
+    /// debug-mode / picker row confirms it (Enter shape).
+    DebugConfirm,
+    /// Slice 12: clicking the editmap cursor cell in a
+    /// confirm mode (teleport / kill-area) confirms it.
+    EditConfirm,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5468,6 +5533,13 @@ pub struct Ui {
     trade_confirm: bool,
     npc_menu_detail: Vec<String>,
     chat_text: Option<(crate::npc::ChatKind, String)>,
+    /// Slice 12 debug/editmap transient state.
+    debug_category: Option<usize>,
+    debug_notice: String,
+    pick: Option<PickState>,
+    text_entry: Option<TextState>,
+    edit: EditState,
+    overmap_debug: OvermapDebugMode,
     /// ActionMenu: the open category (None = top level).
     action_category: Option<usize>,
     /// Options return origin (slice 1).
@@ -5800,6 +5872,12 @@ impl Ui {
             trade_confirm: false,
             npc_menu_detail: Vec::new(),
             chat_text: None,
+            debug_category: None,
+            debug_notice: String::new(),
+            pick: None,
+            text_entry: None,
+            edit: EditState::default(),
+            overmap_debug: OvermapDebugMode::None,
             help_filter: TextFilter::default(),
             help_prev: UiState::Gameplay,
             list_filter: TextFilter::default(),
@@ -6487,6 +6565,27 @@ impl Ui {
                     action: PaletteAction::Manager(kind),
                 });
             }
+        }
+        // Debug (slice 12): unbound CDDA actions, opened
+        // directly (the managers shape). Debug menu
+        // first so "debug" + Enter opens the menu.
+        if matches("debug menu wish spawn teleport editmap kill reveal cheat") {
+            out.push(PaletteEntry {
+                label: "Debug menu".to_string(),
+                detail: "debug functions (wish, spawn, teleport, edit map)".to_string(),
+                key_hint: String::new(),
+                keywords: "debug wish spawn teleport editmap".to_string(),
+                action: PaletteAction::DebugMenu,
+            });
+        }
+        if matches("toggle debug mode filters") {
+            out.push(PaletteEntry {
+                label: "Toggle debug mode".to_string(),
+                detail: "debug mode and log filters".to_string(),
+                key_hint: String::new(),
+                keywords: "debug mode filters".to_string(),
+                action: PaletteAction::DebugMode,
+            });
         }
         if !tokens.is_empty() {
             if let Some(index) = &self.craft_index {
@@ -9009,6 +9108,25 @@ impl Ui {
         if state == UiState::ChatMenu {
             self.chat_text = None;
         }
+        // Slice 12: debug/editmap modal state never
+        // survives a screen change (openers set their
+        // context after this reset). The editmap cursor
+        // starts on the player (CDDA target = player pos).
+        if state != UiState::DebugPick {
+            self.pick = None;
+            self.text_entry = None;
+        }
+        if state == UiState::DebugMenu {
+            self.debug_category = None;
+            self.debug_notice.clear();
+        }
+        if state == UiState::EditMap {
+            let p = player_pos.unwrap_or([0, 0, 0]);
+            self.edit = EditState { cursor: p, origin: p, ..EditState::default() };
+        }
+        if state != UiState::Overmap {
+            self.overmap_debug = OvermapDebugMode::None;
+        }
         if state == UiState::LookAround || state == UiState::Targeting {
             self.look_cursor = player_pos.unwrap_or([0, 0, 0]);
         }
@@ -10817,6 +10935,24 @@ impl Ui {
                         kind: ActionMenuKind::Action(PaletteAction::Manager(kind)),
                     });
                 }
+                // Slice 12: Debug + Toggle debug mode.
+                // DECLARED DEVIATION (debug.rs): CDDA's
+                // action menu shows its Debug category
+                // only when ACTION_DEBUG is bound; both
+                // actions are unbound by default and the
+                // sim has no binding editor, so these
+                // empty-hint rows are the enabling route
+                // (slice-8 managers shape).
+                rows.push(ActionMenuEntry {
+                    label: "Debug\u{2026}".to_string(),
+                    key_hint: String::new(),
+                    kind: ActionMenuKind::Action(PaletteAction::DebugMenu),
+                });
+                rows.push(ActionMenuEntry {
+                    label: "Toggle debug mode".to_string(),
+                    key_hint: String::new(),
+                    kind: ActionMenuKind::Action(PaletteAction::DebugMode),
+                });
                 rows
             }
             Some(cat) => {
@@ -12714,6 +12850,13 @@ impl Ui {
             UiState::NpcMenu => {
                 _view.npc_menu.as_ref().map_or(0, |m| m.entries.len())
             }
+            UiState::DebugMenu => match self.debug_category {
+                None => crate::debug::DEBUG_CATEGORIES.len(),
+                Some(cat) => crate::debug::DEBUG_CATEGORIES[cat].entries.len(),
+            },
+            UiState::DebugMode => 2 + crate::debug::DEBUG_FILTERS.len(),
+            UiState::DebugPick => self.pick_display_rows(_view).len(),
+            UiState::EditMap => 0,
             UiState::MainMenu => MENU_TABS.len(),
             _ => 0,
         }
@@ -14354,6 +14497,10 @@ impl Ui {
             UiState::Dialogue => self.render_dialogue(view, &layout),
             UiState::Trade => self.render_trade(view, &layout),
             UiState::NpcMenu => self.render_npc_menu(view, &layout),
+            UiState::DebugMenu => self.render_debug_menu(view, &layout),
+            UiState::DebugMode => self.render_debug_mode(view, &layout),
+            UiState::DebugPick => self.render_debug_pick(view, &layout),
+            UiState::EditMap => self.render_editmap(view, &layout),
         }
         // Slice 3 examine-contents overlay sits over
         // Inventory / AdvancedInventory.
@@ -25053,6 +25200,35 @@ impl Ui {
             self.cursor = idx;
             return true;
         }
+        // Slice 12 editmap click (mouse only): click a
+        // cell to move the cursor there; clicking the
+        // cursor cell confirms in teleport/kill-area
+        // modes (SELECT shape).
+        if self.state == UiState::EditMap {
+            let Some((mx, my, mw, mh)) = self.edit_map_rect(&layout) else {
+                return false;
+            };
+            if col < mx || col >= mx + mw || row < my || row >= my + mh {
+                return false;
+            }
+            let cell = [
+                self.edit.cursor[0] + (col as i32 - mx as i32) - mw as i32 / 2,
+                self.edit.cursor[1] + (row as i32 - my as i32) - mh as i32 / 2,
+                self.edit.cursor[2],
+            ];
+            if cell == self.edit.cursor {
+                if matches!(self.edit.mode, EditMode::Teleport | EditMode::KillArea) {
+                    self.remaining_click = Some(RemainingClick::EditConfirm);
+                    return true;
+                }
+                return false;
+            }
+            self.edit.cursor = cell;
+            if !self.edit.shaping {
+                self.edit.origin = cell;
+            }
+            return true;
+        }
         let len = self.list_len(view);
         if len == 0 || row < 3 {
             return false;
@@ -25071,6 +25247,10 @@ impl Ui {
                 UiState::RelatedRecipes => self.related_jump(view),
                 UiState::RepairSelect => {
                     self.remaining_click = Some(RemainingClick::RepairConfirm);
+                    true
+                }
+                UiState::DebugMenu | UiState::DebugMode | UiState::DebugPick => {
+                    self.remaining_click = Some(RemainingClick::DebugConfirm);
                     true
                 }
                 _ => false,
@@ -28791,6 +28971,848 @@ impl Ui {
         }
     }
 
+}
+
+
+// ---- Classic-menus slice 12: debug / editmap Ui ----
+
+/// Debug picker transient state (DebugPick).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickState {
+    pub purpose: crate::debug::PickPurpose,
+    pub title: String,
+    pub filter: TextFilter,
+    /// Where Esc returns (DebugMenu / EditMap / Gameplay).
+    pub return_state: UiState,
+}
+
+/// Debug text-entry transient state (DebugPick).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextState {
+    pub purpose: crate::debug::TextPurpose,
+    pub title: String,
+    pub buf: String,
+    pub return_state: UiState,
+}
+
+/// What the EditMap surface is for: the editor itself,
+/// short-range teleport cursor (CDDA look_around), or
+/// kill-area rectangle (two points).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EditMode {
+    #[default]
+    Normal,
+    Teleport,
+    KillArea,
+}
+
+/// Editmap transient state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditState {
+    pub cursor: [i32; 3],
+    pub origin: [i32; 3],
+    pub shape: crate::editmap::EditShape,
+    pub show_all: bool,
+    pub notice: String,
+    pub mode: EditMode,
+    /// Kill-area first point, once placed.
+    pub kill_first: Option<[i32; 3]>,
+    /// In `select_shape` (Tab): resizing/moving.
+    pub shaping: bool,
+    pub move_all: bool,
+    /// Pre-shape (cursor, origin, shape) for Esc cancel.
+    pub saved: Option<([i32; 3], [i32; 3], crate::editmap::EditShape)>,
+}
+
+impl Default for EditState {
+    fn default() -> Self {
+        EditState {
+            cursor: [0, 0, 0],
+            origin: [0, 0, 0],
+            shape: crate::editmap::EditShape::Point,
+            show_all: false,
+            notice: String::new(),
+            mode: EditMode::Normal,
+            kill_first: None,
+            shaping: false,
+            move_all: false,
+            saved: None,
+        }
+    }
+}
+
+/// Overmap debug sub-mode (slice 12): CDDA's overmap
+/// editor (`debug_editor = true`) registers REVEAL_MAP
+/// `r` + LONG_TELEPORT `d`; long-range teleport opens
+/// the same choose-point surface with Enter/`d`
+/// confirming. Normal overmap keys are untouched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OvermapDebugMode {
+    #[default]
+    None,
+    Editor,
+    TeleportLong,
+}
+
+/// Debug execution request (slice 12): keys that mutate
+/// world state are the world's, dispatched centrally in
+/// rules.rs `execute_debug_action` /
+/// `execute_pick_action` / `execute_text_action` /
+/// `execute_editmap_action`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DebugUiAction {
+    Entry(crate::debug::DebugAction),
+    ToggleMode,
+    ToggleAllFilters,
+    ToggleFilter(usize),
+    Pick(crate::debug::PickPurpose, String),
+    Text(crate::debug::TextPurpose, String, UiState),
+    EditConfirm,
+    EditFeature(char),
+}
+
+impl Ui {
+    pub fn open_debug_menu(&mut self, player_pos: Option<[i32; 3]>) {
+        self.open(UiState::DebugMenu, player_pos);
+    }
+    pub fn open_debug_mode(&mut self, player_pos: Option<[i32; 3]>) {
+        self.open(UiState::DebugMode, player_pos);
+    }
+    pub fn open_pick(
+        &mut self,
+        purpose: crate::debug::PickPurpose,
+        title: &str,
+        return_state: UiState,
+    ) {
+        self.state = UiState::DebugPick;
+        self.cursor = 0;
+        self.text_entry = None;
+        self.pick = Some(PickState {
+            purpose,
+            title: title.to_string(),
+            filter: TextFilter::default(),
+            return_state,
+        });
+    }
+    pub fn open_text(
+        &mut self,
+        purpose: crate::debug::TextPurpose,
+        title: &str,
+        return_state: UiState,
+    ) {
+        self.state = UiState::DebugPick;
+        self.cursor = 0;
+        self.pick = None;
+        self.text_entry = Some(TextState {
+            purpose,
+            title: title.to_string(),
+            buf: String::new(),
+            return_state,
+        });
+    }
+    pub fn open_editmap(&mut self, player_pos: Option<[i32; 3]>, mode: EditMode) {
+        self.open(UiState::EditMap, player_pos);
+        self.edit.mode = mode;
+    }
+    /// Return to the editor after a feature picker,
+    /// preserving cursor/origin/shape (open() would
+    /// reset them).
+    pub fn open_editmap_keep(&mut self) {
+        self.state = UiState::EditMap;
+        self.pick = None;
+        self.text_entry = None;
+        self.cursor = 0;
+    }
+    pub fn edit_state(&self) -> &EditState {
+        &self.edit
+    }
+    pub fn edit_state_mut(&mut self) -> &mut EditState {
+        &mut self.edit
+    }
+    pub fn pick_purpose(&self) -> Option<crate::debug::PickPurpose> {
+        self.pick.as_ref().map(|p| p.purpose.clone())
+    }
+    pub fn overmap_debug(&self) -> OvermapDebugMode {
+        self.overmap_debug
+    }
+    pub fn set_overmap_debug(&mut self, mode: OvermapDebugMode) {
+        self.overmap_debug = mode;
+    }
+    pub fn set_debug_notice(&mut self, notice: String) {
+        self.debug_notice = notice;
+    }
+    /// True while a debug text/filter entry captures keys
+    /// (the `?` help-over-state gate).
+    pub fn debug_capturing(&self) -> bool {
+        self.text_entry.is_some()
+            || self.pick.as_ref().is_some_and(|p| p.filter.editing())
+    }
+
+    /// Picker rows under the active filter (world rows
+    /// are in the view; filtering is Ui-side, the Help
+    /// shape).
+    pub fn pick_display_rows(&self, view: &UiView) -> Vec<crate::debug::PickRow> {
+        let Some(pick) = &self.pick else { return Vec::new() };
+        view.pick_rows
+            .iter()
+            .filter(|r| pick.filter.matches(&format!("{} {} {}", r.label, r.detail, r.id)))
+            .cloned()
+            .collect()
+    }
+
+    /// DebugMenu / DebugMode / DebugPick keys. View keys
+    /// are the Ui's; execution returns a DebugUiAction.
+    pub fn apply_debug_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<DebugUiAction>) {
+        let ch = char::from_u32(key_code as u32);
+        match self.state {
+            UiState::DebugMenu => self.apply_debug_menu_key(key_code, ch),
+            UiState::DebugMode => self.apply_debug_mode_key(key_code, ch, view),
+            UiState::DebugPick => self.apply_debug_pick_key(key_code, ch, view),
+            _ => (false, None),
+        }
+    }
+
+    fn apply_debug_menu_key(
+        &mut self,
+        key_code: i32,
+        ch: Option<char>,
+    ) -> (bool, Option<DebugUiAction>) {
+        use crate::debug::DEBUG_CATEGORIES;
+        // Esc only: 'q' is a CDDA hotkey here (Quick
+        // setup category, Quickload entry).
+        if key_code == KEY_ESCAPE {
+            if self.debug_category.is_some() {
+                self.debug_category = None;
+                self.cursor = 0;
+                self.debug_notice.clear();
+                return (true, None);
+            }
+            self.state = UiState::Gameplay;
+            return (true, None);
+        }
+        let len = match self.debug_category {
+            None => DEBUG_CATEGORIES.len(),
+            Some(cat) => DEBUG_CATEGORIES[cat].entries.len(),
+        };
+        match key_code {
+            k if k == KEY_DOWN => return (self.move_cursor(1, len), None),
+            k if k == KEY_UP => return (self.move_cursor(-1, len), None),
+            k if k == KEY_PAGE_DOWN => {
+                return (self.move_cursor(self.classic_page_rows() as i32, len), None)
+            }
+            k if k == KEY_PAGE_UP => {
+                return (self.move_cursor(-(self.classic_page_rows() as i32), len), None)
+            }
+            _ => {}
+        }
+        if matches!(ch, Some('j')) {
+            return (self.move_cursor(1, len), None);
+        }
+        if matches!(ch, Some('k')) {
+            // 'k' is also Kill NPCs inside Map; CDDA uilist
+            // hotkeys win over navigation there. Only
+            // navigate when no entry claims the key.
+            let claimed = self.debug_category.is_some_and(|cat| {
+                DEBUG_CATEGORIES[cat].entries.iter().any(|e| e.hotkey == 'k')
+            });
+            if !claimed {
+                return (self.move_cursor(-1, len), None);
+            }
+        }
+        // Hotkey / Enter activation (CDDA uilist shape;
+        // duplicate CDDA hotkeys resolve first-match,
+        // Enter on the cursor row is authoritative).
+        let activate = |ui: &mut Ui, idx: usize| -> (bool, Option<DebugUiAction>) {
+            match ui.debug_category {
+                None => {
+                    ui.debug_category = Some(idx);
+                    ui.cursor = 0;
+                    ui.debug_notice.clear();
+                    (true, None)
+                }
+                Some(cat) => {
+                    let entry = DEBUG_CATEGORIES[cat].entries[idx];
+                    match entry.action {
+                        Some(action) => (true, Some(DebugUiAction::Entry(action))),
+                        None => {
+                            ui.debug_notice = format!(
+                                "{}: {}",
+                                entry.label,
+                                entry.unavailable.unwrap_or("unavailable")
+                            );
+                            (true, None)
+                        }
+                    }
+                }
+            }
+        };
+        if key_code == KEY_ENTER {
+            let idx = self.cursor.min(len.saturating_sub(1));
+            return activate(self, idx);
+        }
+        if let Some(c) = ch {
+            let idx = match self.debug_category {
+                None => DEBUG_CATEGORIES.iter().position(|cat| cat.hotkey == c),
+                Some(cat) => DEBUG_CATEGORIES[cat]
+                    .entries
+                    .iter()
+                    .position(|e| e.hotkey == c),
+            };
+            if let Some(idx) = idx {
+                self.cursor = idx;
+                return activate(self, idx);
+            }
+        }
+        (false, None)
+    }
+
+    fn apply_debug_mode_key(
+        &mut self,
+        key_code: i32,
+        ch: Option<char>,
+        _view: &UiView,
+    ) -> (bool, Option<DebugUiAction>) {
+        let len = 2 + crate::debug::DEBUG_FILTERS.len();
+        if key_code == KEY_ESCAPE || ch == Some('q') {
+            self.state = UiState::Gameplay;
+            return (true, None);
+        }
+        match key_code {
+            k if k == KEY_DOWN => return (self.move_cursor(1, len), None),
+            k if k == KEY_UP => return (self.move_cursor(-1, len), None),
+            k if k == KEY_PAGE_DOWN => {
+                return (self.move_cursor(self.classic_page_rows() as i32, len), None)
+            }
+            k if k == KEY_PAGE_UP => {
+                return (self.move_cursor(-(self.classic_page_rows() as i32), len), None)
+            }
+            _ => {}
+        }
+        // CDDA handle_debug_mode: 'd' toggles the mode,
+        // 't' toggles all filters; filter rows toggle by
+        // Enter/click (their auto-assigned hotkeys skip
+        // d/t — bounded to Enter here, declared).
+        match ch {
+            Some('d') => return (true, Some(DebugUiAction::ToggleMode)),
+            Some('t') => return (true, Some(DebugUiAction::ToggleAllFilters)),
+            Some('j') => return (self.move_cursor(1, len), None),
+            Some('k') => return (self.move_cursor(-1, len), None),
+            _ => {}
+        }
+        if key_code == KEY_ENTER {
+            return match self.cursor {
+                0 => (true, Some(DebugUiAction::ToggleMode)),
+                1 => (true, Some(DebugUiAction::ToggleAllFilters)),
+                i => (true, Some(DebugUiAction::ToggleFilter(i - 2))),
+            };
+        }
+        (false, None)
+    }
+
+    fn apply_debug_pick_key(
+        &mut self,
+        key_code: i32,
+        ch: Option<char>,
+        view: &UiView,
+    ) -> (bool, Option<DebugUiAction>) {
+        // Text entry (query_int / query_coordinate).
+        if let Some(text) = &mut self.text_entry {
+            match key_code {
+                k if k == KEY_ESCAPE => {
+                    let ret = text.return_state;
+                    self.text_entry = None;
+                    self.state = ret;
+                    self.cursor = 0;
+                    return (true, None);
+                }
+                k if k == KEY_BACKSPACE => {
+                    text.buf.pop();
+                    return (true, None);
+                }
+                k if k == KEY_ENTER => {
+                    let text = self.text_entry.take().expect("checked");
+                    return (true, Some(DebugUiAction::Text(text.purpose, text.buf, text.return_state)));
+                }
+                k if (32..127).contains(&k) => {
+                    if let Some(c) = ch {
+                        text.buf.push(c);
+                    }
+                    return (true, None);
+                }
+                _ => return (false, None),
+            }
+        }
+        if self.pick.is_none() {
+            return (false, None);
+        }
+        if self.pick.as_ref().is_some_and(|p| p.filter.editing()) {
+            let changed = self
+                .pick
+                .as_mut()
+                .is_some_and(|p| p.filter.apply_edit_key(key_code));
+            if changed {
+                self.cursor = 0;
+            }
+            return (changed, None);
+        }
+        let pick = self.pick.as_ref().expect("checked");
+        let rows = self.pick_display_rows(view);
+        let len = rows.len();
+        if key_code == KEY_ESCAPE
+            || (ch == Some('q') && !rows.iter().any(|r| r.hotkey == Some('q')))
+        {
+            let ret = pick.return_state;
+            self.pick = None;
+            self.state = ret;
+            self.cursor = 0;
+            return (true, None);
+        }
+        match key_code {
+            k if k == KEY_DOWN => return (self.move_cursor(1, len), None),
+            k if k == KEY_UP => return (self.move_cursor(-1, len), None),
+            k if k == KEY_PAGE_DOWN => {
+                return (self.move_cursor(self.classic_page_rows() as i32, len), None)
+            }
+            k if k == KEY_PAGE_UP => {
+                return (self.move_cursor(-(self.classic_page_rows() as i32), len), None)
+            }
+            _ => {}
+        }
+        // Submenu hotkeys (CDDA character_edit_menu etc.)
+        // win over filter/navigation letters.
+        if let Some(c) = ch {
+            if let Some(idx) = rows.iter().position(|r| r.hotkey == Some(c)) {
+                self.cursor = idx;
+                return self.pick_activate(view, idx);
+            }
+        }
+        match ch {
+            Some('/') | Some('f') => {
+                if let Some(pick) = &mut self.pick {
+                    pick.filter.open_edit();
+                }
+                (true, None)
+            }
+            Some('r') | Some('R') => {
+                let reset = self.pick.as_mut().is_some_and(|p| p.filter.reset());
+                if reset {
+                    self.cursor = 0;
+                }
+                (reset, None)
+            }
+            Some('j') => (self.move_cursor(1, len), None),
+            Some('k') => (self.move_cursor(-1, len), None),
+            _ if key_code == KEY_ENTER => {
+                if len == 0 {
+                    (false, None)
+                } else {
+                    let idx = self.cursor.min(len - 1);
+                    self.pick_activate(view, idx)
+                }
+            }
+            _ => (false, None),
+        }
+    }
+
+    fn pick_activate(
+        &mut self,
+        view: &UiView,
+        idx: usize,
+    ) -> (bool, Option<DebugUiAction>) {
+        let rows = self.pick_display_rows(view);
+        let Some(row) = rows.get(idx) else { return (false, None) };
+        if !row.enabled {
+            self.debug_notice = format!("{}: {}", row.label, row.reason);
+            return (true, None);
+        }
+        let purpose = self.pick.as_ref().expect("picker up").purpose.clone();
+        (true, Some(DebugUiAction::Pick(purpose, row.id.clone())))
+    }
+
+    /// EditMap keys (EDITMAP / EDITMAP_SHAPE contexts).
+    /// Movement/shape/show-all are Ui-side; feature keys
+    /// and confirm return actions for the world.
+    pub fn apply_editmap_key(
+        &mut self,
+        key_code: i32,
+        _view: &UiView,
+    ) -> (bool, Option<DebugUiAction>) {
+        let ch = char::from_u32(key_code as u32);
+        // Shape sub-mode (select_shape).
+        if self.edit.shaping {
+            match key_code {
+                k if k == KEY_ESCAPE => {
+                    if let Some((cursor, origin, shape)) = self.edit.saved.take() {
+                        self.edit.cursor = cursor;
+                        self.edit.origin = origin;
+                        self.edit.shape = shape;
+                    }
+                    self.edit.shaping = false;
+                    return (true, None);
+                }
+                k if k == KEY_ENTER => {
+                    self.edit.shaping = false;
+                    self.edit.saved = None;
+                    return (true, None);
+                }
+                k if k == KEY_TAB => {
+                    if self.edit.move_all {
+                        self.edit.move_all = false;
+                        self.edit.shaping = false;
+                        self.edit.saved = None;
+                    } else {
+                        self.edit.move_all = true;
+                    }
+                    return (true, None);
+                }
+                _ => {}
+            }
+            match ch {
+                Some('s') if !self.edit.move_all => {
+                    return (true, Some(DebugUiAction::EditFeature('s')));
+                }
+                Some('s') => {
+                    self.edit.move_all = false;
+                    return (true, None);
+                }
+                Some('m') => {
+                    self.edit.move_all = true;
+                    return (true, None);
+                }
+                Some('y') => {
+                    std::mem::swap(&mut self.edit.origin, &mut self.edit.cursor);
+                    return (true, None);
+                }
+                Some('z') if !self.edit.move_all => {
+                    self.edit.cursor = self.edit.origin;
+                    return (true, None);
+                }
+                Some('v') => {
+                    self.edit.show_all = !self.edit.show_all;
+                    return (true, None);
+                }
+                _ => {}
+            }
+            if let Some((dx, dy, dz)) = edit_dir(key_code, ch) {
+                self.edit_move(dx, dy, dz, self.edit.move_all);
+                return (true, None);
+            }
+            return (false, None);
+        }
+        if key_code == KEY_ESCAPE {
+            self.state = UiState::Gameplay;
+            return (true, None);
+        }
+        if key_code == KEY_TAB && self.edit.mode == EditMode::Normal {
+            self.edit.shaping = true;
+            self.edit.move_all = false;
+            self.edit.saved = Some((self.edit.cursor, self.edit.origin, self.edit.shape));
+            return (true, None);
+        }
+        if key_code == KEY_ENTER
+            && matches!(self.edit.mode, EditMode::Teleport | EditMode::KillArea)
+        {
+            return (true, Some(DebugUiAction::EditConfirm));
+        }
+        if let Some((dx, dy, dz)) = edit_dir(key_code, ch) {
+            self.edit_move(dx, dy, dz, false);
+            if self.edit.shape == crate::editmap::EditShape::Point {
+                self.edit.origin = self.edit.cursor;
+            }
+            return (true, None);
+        }
+        match ch {
+            Some('v') => {
+                self.edit.show_all = !self.edit.show_all;
+                (true, None)
+            }
+            Some(c @ ('e' | 'r' | 't' | 'f' | 'a' | 'i' | 'm' | 'o'))
+                if self.edit.mode == EditMode::Normal =>
+            {
+                (true, Some(DebugUiAction::EditFeature(c)))
+            }
+            _ => (false, None),
+        }
+    }
+
+    fn edit_move(&mut self, dx: i32, dy: i32, dz: i32, move_origin: bool) {
+        self.edit.cursor[0] += dx;
+        self.edit.cursor[1] += dy;
+        self.edit.cursor[2] += dz;
+        if move_origin {
+            self.edit.origin[0] += dx;
+            self.edit.origin[1] += dy;
+            self.edit.origin[2] += dz;
+        }
+    }
+
+    /// Editmap map window geometry (shared renderer /
+    /// click): (x, y, w, h) in cells.
+    fn edit_map_rect(&self, layout: &Layout) -> Option<(usize, usize, usize, usize)> {
+        if layout.cols < 50 || layout.rows < 12 {
+            return None;
+        }
+        let w = (layout.cols - 42).min(61);
+        let h = layout.rows - 5;
+        Some((2, 3, w, h))
+    }
+
+    fn render_debug_menu(&mut self, view: &UiView, layout: &Layout) {
+        use crate::debug::DEBUG_CATEGORIES;
+        let (title, subtitle, rows) = match self.debug_category {
+            None => (
+                "Debug Functions".to_string(),
+                format!(
+                    "debug mode {}   (using these will cheat not only the game, but yourself)",
+                    if view.debug_mode { "ON" } else { "OFF" }
+                ),
+                DEBUG_CATEGORIES
+                    .iter()
+                    .map(|c| format!("{}  {}\u{2026}", c.hotkey, c.name))
+                    .collect::<Vec<_>>(),
+            ),
+            Some(cat) => (
+                format!("Debug Functions: {}", DEBUG_CATEGORIES[cat].name),
+                if self.debug_notice.is_empty() {
+                    "hotkey or Enter chooses; unavailable entries name their reason".to_string()
+                } else {
+                    self.debug_notice.clone()
+                },
+                DEBUG_CATEGORIES[cat]
+                    .entries
+                    .iter()
+                    .map(|e| {
+                        let suffix = if e.action.is_none() {
+                            format!("  [unavailable: {}]", e.unavailable.unwrap_or(""))
+                        } else {
+                            String::new()
+                        };
+                        format!("{}  {}{}", e.hotkey, e.label, suffix)
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+        };
+        self.render_classic_list(
+            layout,
+            &title,
+            &subtitle,
+            &rows,
+            "(no entries)",
+            "j/k move   hotkey/Enter choose   Esc/q back",
+        );
+    }
+
+    fn render_debug_mode(&mut self, view: &UiView, layout: &Layout) {
+        let mut rows = vec![
+            format!("d  Debug Mode ({})", if view.debug_mode { "ON" } else { "OFF" }),
+            "t  Toggle all filters".to_string(),
+        ];
+        for (i, name) in crate::debug::DEBUG_FILTERS.iter().enumerate() {
+            let on = view.debug_filters.get(i).copied().unwrap_or(true);
+            rows.push(format!("   {}  {}", if on { "[x]" } else { "[ ]" }, name));
+        }
+        self.render_classic_list(
+            layout,
+            "Debug Mode Filters",
+            "d toggles debug mode, t toggles all filters, Enter toggles a filter",
+            &rows,
+            "(no filters)",
+            "j/k move   d mode   t all   Enter toggle   Esc/q close",
+        );
+    }
+
+    fn render_debug_pick(&mut self, view: &UiView, layout: &Layout) {
+        if let Some(text) = self.text_entry.clone() {
+            let rows = vec![format!("{}_", text.buf)];
+            self.render_classic_list(
+                layout,
+                &text.title,
+                "type, Enter confirms, Esc cancels",
+                &rows,
+                "",
+                "Enter confirm   Esc cancel",
+            );
+            return;
+        }
+        let Some(pick) = &self.pick else { return };
+        let rows = self.pick_display_rows(view);
+        let filter = pick.filter.effective().to_string();
+        let subtitle = if pick.filter.editing() {
+            format!("Filter: {filter}_   ({} matches)", rows.len())
+        } else if !self.debug_notice.is_empty() {
+            self.debug_notice.clone()
+        } else if filter.is_empty() {
+            format!("{} entries   / filter", rows.len())
+        } else {
+            format!("Filter: {filter}   ({} matches)   r reset", rows.len())
+        };
+        let title = pick.title.clone();
+        let lines: Vec<String> = rows
+            .iter()
+            .map(|r| {
+                let hot = r.hotkey.map(|h| format!("{h}  ")).unwrap_or_default();
+                let suffix = if r.enabled {
+                    String::new()
+                } else {
+                    format!("  [unavailable: {}]", r.reason)
+                };
+                if r.detail.is_empty() {
+                    format!("{hot}{}{suffix}", r.label)
+                } else {
+                    format!("{hot}{}  {}{suffix}", r.label, r.detail)
+                }
+            })
+            .collect();
+        self.render_classic_list(
+            layout,
+            &title,
+            &subtitle,
+            &lines,
+            "(no matching entries)",
+            "j/k move   / filter   r reset   Enter choose   Esc/q back",
+        );
+    }
+
+    fn render_editmap(&mut self, view: &UiView, layout: &Layout) {
+        let rect = self.edit_map_rect(layout);
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        let (title, hint) = match self.edit.mode {
+            EditMode::Normal => (
+                "Map editor",
+                "e terrain  r furniture  t traps  f fields  a rads  i items  m monster  o overmap  v show all  Tab shape  Esc quit",
+            ),
+            EditMode::Teleport => ("Teleport - short range", "move cursor, Enter teleports, Esc cancels"),
+            EditMode::KillArea => (
+                "Kill in Area",
+                if self.edit.kill_first.is_none() {
+                    "move cursor, Enter sets first point, Esc cancels"
+                } else {
+                    "move cursor, Enter kills in rectangle, Esc cancels"
+                },
+            ),
+        };
+        if layout.rows > 1 {
+            g.text_bold(2, 1, title, COL_ACCENT, COL_BG);
+        }
+        let shape_line = format!(
+            "cursor ({}, {}, {})  shape: {}{}  show all: {}{}",
+            self.edit.cursor[0],
+            self.edit.cursor[1],
+            self.edit.cursor[2],
+            self.edit.shape.label(),
+            if self.edit.shaping {
+                if self.edit.move_all { " (moving selection)" } else { " (resizing: s shape, m move, y swap, z start, Enter confirm)" }
+            } else {
+                ""
+            },
+            if self.edit.show_all { "on" } else { "off" },
+            if self.edit.notice.is_empty() {
+                String::new()
+            } else {
+                format!("  {}", self.edit.notice)
+            },
+        );
+        if layout.rows > 2 {
+            g.text(2, 2, &shape_line, COL_DIM, COL_BG);
+        }
+        let Some((mx, my, mw, mh)) = rect else {
+            return;
+        };
+        if let Some(ev) = &view.editmap {
+            for cell in &ev.cells {
+                let cx = mx as i32 + (cell.pos[0] - self.edit.cursor[0]) + mw as i32 / 2;
+                let cy = my as i32 + (cell.pos[1] - self.edit.cursor[1]) + mh as i32 / 2;
+                if cx < mx as i32 || cy < my as i32 || cx >= (mx + mw) as i32 || cy >= (my + mh) as i32 {
+                    continue;
+                }
+                let (glyph, fg) = if cell.is_player {
+                    ('@', COL_WHITE)
+                } else if !cell.creature_id.is_empty() {
+                    ('M', COL_RED)
+                } else if !self.edit.show_all && !cell.remembered {
+                    (' ', COL_BG)
+                } else {
+                    (cell.glyph, cell.color)
+                };
+                let bg = if cell.is_cursor {
+                    COL_HILITE_BG
+                } else if cell.in_target {
+                    [70, 60, 30, 255]
+                } else {
+                    COL_BG
+                };
+                let glyph = if cell.is_cursor && glyph == ' ' { 'X' } else { glyph };
+                g.set(cx as usize, cy as usize, Cell { ch: glyph, fg, bg, bold: cell.is_cursor, underline: false });
+            }
+            // Info panel: cursor cell ids (sprite seam).
+            let ix = mx + mw + 2;
+            if let Some(cell) = ev.cells.iter().find(|c| c.is_cursor) {
+                let lines = [
+                    format!("tile ({}, {}, {})", cell.pos[0], cell.pos[1], cell.pos[2]),
+                    format!("terrain: {}", cell.terrain_id),
+                    format!("furniture: {}", if cell.furniture_id.is_empty() { "(none)" } else { &cell.furniture_id }),
+                    format!("trap: {}", if cell.trap_id.is_empty() { "(none)" } else { &cell.trap_id }),
+                    format!("fields: {}", if cell.field_ids.is_empty() { "(none)".to_string() } else { cell.field_ids.join(", ") }),
+                    format!("items: {}", if cell.item_ids.is_empty() { "(none)".to_string() } else { cell.item_ids.join(", ") }),
+                    format!("creature: {}", if cell.creature_id.is_empty() { "(none)" } else { &cell.creature_id }),
+                    format!("sprite: {}", cell.sprite_id),
+                    format!(
+                        "fallback: {}",
+                        cell.sprite_fallback.as_deref().unwrap_or("(glyph)")
+                    ),
+                    format!("radiation: {}", cell.radiation),
+                ];
+                for (i, line) in lines.iter().enumerate() {
+                    if my + i < layout.rows.saturating_sub(1) {
+                        g.text(ix, my + i, line, COL_FG, COL_BG);
+                    }
+                }
+            }
+        }
+        if layout.rows >= 1 {
+            g.text(2, layout.rows - 1, hint, COL_DIM, COL_BG);
+        }
+    }
+}
+
+/// EDITMAP direction keys: vi/arrows/numpad + wide
+/// H/J/K/L (5 tiles, CDDA *_WIDE) + level </>/PgUp/PgDn.
+fn edit_dir(key_code: i32, ch: Option<char>) -> Option<(i32, i32, i32)> {
+    match key_code {
+        k if k == KEY_LEFT => return Some((-1, 0, 0)),
+        k if k == KEY_RIGHT => return Some((1, 0, 0)),
+        k if k == KEY_UP => return Some((0, -1, 0)),
+        k if k == KEY_DOWN => return Some((0, 1, 0)),
+        k if k == KEY_PAGE_UP => return Some((0, 0, 1)),
+        k if k == KEY_PAGE_DOWN => return Some((0, 0, -1)),
+        k if (KEY_KEYPAD_0 + 1..=KEY_KEYPAD_0 + 9).contains(&k) && k != KEY_KEYPAD_0 + 5 => {
+            let n = k - KEY_KEYPAD_0;
+            return Some(((n - 1) % 3 - 1, 1 - (n - 1) / 3, 0));
+        }
+        _ => {}
+    }
+    match ch {
+        Some('h' | '4') => Some((-1, 0, 0)),
+        Some('l' | '6') => Some((1, 0, 0)),
+        Some('k' | '8') => Some((0, -1, 0)),
+        Some('j' | '2') => Some((0, 1, 0)),
+        Some('y' | '7') => Some((-1, -1, 0)),
+        Some('u' | '9') => Some((1, -1, 0)),
+        Some('b' | '1') => Some((-1, 1, 0)),
+        Some('n' | '3') => Some((1, 1, 0)),
+        Some('H') => Some((-5, 0, 0)),
+        Some('L') => Some((5, 0, 0)),
+        Some('K') => Some((0, -5, 0)),
+        Some('J') => Some((0, 5, 0)),
+        Some('<') => Some((0, 0, 1)),
+        Some('>') => Some((0, 0, -1)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

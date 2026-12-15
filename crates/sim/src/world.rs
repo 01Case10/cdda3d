@@ -737,6 +737,12 @@ pub struct World {
     /// are computed per publish (`overmap_view`), never
     /// stored — the scene tiles are the truth.
     pub overmap: crate::overmap::OvermapState,
+    /// Slice 12 debug-mode state (debug.rs).
+    pub debug: crate::debug::DebugState,
+    /// Slice 12 per-tile radiation (editmap EDIT_RADS):
+    /// real stored state, published in the editmap view;
+    /// no gameplay effect yet (declared).
+    pub radiation: HashMap<[i32; 3], i32>,
     /// Missions (Classic-menus slice 5): bounded mission
     /// records + current objective (missions.rs). Empty
     /// by default; scene `[[missions]]` seeds, the public
@@ -1834,6 +1840,8 @@ impl World {
             effects: Vec::new(),
             burned: HashSet::new(),
             overmap: crate::overmap::OvermapState::default(),
+            debug: crate::debug::DebugState::default(),
+            radiation: HashMap::new(),
             missions: {
                 let mut state = crate::missions::MissionState::default();
                 for spec in &scene.missions {
@@ -3940,6 +3948,21 @@ impl World {
             crate::ui::UiManagerView::default()
         };
         let chargen = self.chargen_view(reg);
+        // Slice 12 debug/editmap view data (only while
+        // the owning state is up).
+        let pick_rows = if self.ui.state() == UiState::DebugPick {
+            self.ui
+                .pick_purpose()
+                .map(|purpose| self.debug_pick_rows(reg, &purpose))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let editmap = if self.ui.state() == UiState::EditMap {
+            Some(self.editmap_view(reg))
+        } else {
+            None
+        };
         UiView {
             scene_name: self.name.clone(),
             player_pos,
@@ -4084,6 +4107,10 @@ impl World {
             } else {
                 None
             },
+            debug_mode: self.debug.mode,
+            debug_filters: self.debug.filters.clone(),
+            pick_rows,
+            editmap,
         }
     }
 
@@ -5429,7 +5456,11 @@ impl World {
             | UiState::ChatSelect
             | UiState::Dialogue
             | UiState::Trade
-            | UiState::NpcMenu => false,
+            | UiState::NpcMenu
+            | UiState::DebugMenu
+            | UiState::DebugMode
+            | UiState::DebugPick
+            | UiState::EditMap => false,
             UiState::Inventory => {
                 self.ui.effective_menu_style(MenuId::Inventory)
                     == MenuStyle::Modern
@@ -5536,7 +5567,11 @@ impl World {
                 | UiState::ChatSelect
                 | UiState::Dialogue
                 | UiState::Trade
-                | UiState::NpcMenu => {
+                | UiState::NpcMenu
+                | UiState::DebugMenu
+                | UiState::DebugMode
+                | UiState::DebugPick
+                | UiState::EditMap => {
                     unreachable!("menu_modern gates these states out")
                 }
             };
@@ -7387,6 +7422,12 @@ impl World {
     /// - `emit_empty_delta` (the per-turn path): a turn with no
     ///   changes at all still yields one empty Delta (the S2
     ///   contract — the client knows the turn happened).
+    /// Slice 12: compose a Delta/Light/Env flush without
+    /// advancing a turn (debug/editmap mutations).
+    pub fn compose_flush_pub(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        self.compose_flush(reg, false)
+    }
+
     fn compose_flush(&mut self, reg: &DefRegistry, emit_empty_delta: bool) -> Vec<MessageT> {
         let cur_blocks: Vec<SubmapBlockT> = self
             .blocks
@@ -7540,6 +7581,591 @@ impl World {
         }
         self.drain_effects(&mut msgs);
         msgs
+    }
+
+    // -----------------------------------------------------
+    // Classic-menus slice 12: debug / editmap world data
+    // + bounded mutations. Execution dispatch lives in
+    // rules.rs (execute_debug_action et al).
+    // -----------------------------------------------------
+
+    /// True when tile memory holds `pos` (seen before or
+    /// revealed) — the reveal gate's observable.
+    pub fn tile_remembered(&self, pos: [i32; 3]) -> bool {
+        self.memory.contains_key(&pos) || self.visible.contains(&pos)
+    }
+
+    /// CDDA `map_reveal(full)` bounded to the scene:
+    /// every scene tile enters tile memory at its current
+    /// terrain/furniture, and every overmap cell
+    /// overlapping the scene is marked explored. Margin
+    /// cells outside the scene stay unexplored (no
+    /// worldgen to reveal — declared).
+    pub fn debug_reveal_map(&mut self) {
+        for b in &self.blocks {
+            for (i, t) in b.tiles.iter().enumerate() {
+                let pos = [
+                    b.origin.x + (i % SUBMAP) as i32,
+                    b.origin.y + (i / SUBMAP) as i32,
+                    b.origin.z,
+                ];
+                self.memory.insert(pos, (t.terrain, t.furniture));
+                self.overmap
+                    .explored_override
+                    .insert(crate::overmap::omt_of(pos), true);
+            }
+        }
+    }
+
+    /// CDDA `normalize_body` bounded to sim state: parts
+    /// to max, effects cleared, focus 100, hunger/thirst/
+    /// pain/weariness/rest 0, stamina full. Morale/
+    /// vitamins/radiation/kcal deep state does not exist
+    /// in the sim (declared in debug.rs).
+    pub fn debug_normalize_body(&mut self, reg: &DefRegistry) {
+        self.player_parts = [100; 6];
+        self.player_effects.clear();
+        self.player_vitals.focus = 100;
+        self.player_vitals.hunger = 0;
+        self.player_vitals.thirst = 0;
+        self.player_vitals.pain = 0;
+        self.player_vitals.weariness = 0;
+        self.player_vitals.rest = 0;
+        self.player_vitals.stamina_percent = 100;
+        self.refresh_player_aggregate(reg);
+    }
+
+    /// Set the trap at `pos` (0 = none), dirty-marked —
+    /// the set_terrain/set_furniture shape.
+    pub fn set_trap(&mut self, pos: [i32; 3], trap: u32) -> bool {
+        let Some((b, i)) = self.tile_at(pos) else { return false };
+        self.blocks[b].tiles[i].trap = trap;
+        let o = &self.blocks[b].origin;
+        self.mark_dirty((o.x, o.y, o.z));
+        true
+    }
+
+    /// Set a field's intensity at `pos` (0 removes it),
+    /// dirty-marked. Intensity is bounded 0..=3 (the
+    /// sim's field model).
+    pub fn set_field(&mut self, pos: [i32; 3], field: u32, intensity: u8) -> bool {
+        let Some((b, i)) = self.tile_at(pos) else { return false };
+        let tile = &mut self.blocks[b].tiles[i];
+        if intensity == 0 {
+            if let Some(at) = tile.fields.iter().position(|(f, _)| *f == field) {
+                tile.fields.remove(at);
+                if at < tile.field_meta.len() {
+                    tile.field_meta.remove(at);
+                }
+            }
+        } else if let Some(entry) = tile.fields.iter_mut().find(|(f, _)| *f == field) {
+            entry.1 = intensity.min(3);
+        } else {
+            tile.fields.push((field, intensity.min(3)));
+            tile.field_meta.push((0, -1));
+        }
+        let o = &self.blocks[b].origin;
+        self.mark_dirty((o.x, o.y, o.z));
+        true
+    }
+
+    /// Spawn a bounded NPC (slice-11 record) at `pos`:
+    /// type_def 0 + character sprite, neutral opinion,
+    /// free_merchants faction (declared defaults; CDDA
+    /// generates a full character). Returns entity id.
+    pub fn spawn_npc_debug(&mut self, name: &str, pos: [i32; 3]) -> Option<u64> {
+        if self.tile_at(pos).is_none() {
+            return None;
+        }
+        let id = self.next_entity_id;
+        self.next_entity_id += 1;
+        let mut e = EntityT::default();
+        e.id = id;
+        e.type_def = 0;
+        e.sprite_id = Some("player_male".to_string());
+        e.pos = Some(v3(pos[0], pos[1], pos[2]));
+        e.facing = Facing::NONE;
+        e.hp_frac = 255;
+        self.entities.push(e);
+        self.hp.insert(id, PLAYER_MAX_HP);
+        self.npcs.npcs.push(crate::npc::Npc {
+            entity_id: id,
+            name: name.to_string(),
+            faction: "free_merchants".to_string(),
+            original_faction: "free_merchants".to_string(),
+            opinion: crate::npc::NpcOpinion::default(),
+            bravery: 0,
+            altruism: 0,
+            aggression: 0,
+            intelligence: 8,
+            perception: 8,
+            speech: 8,
+            attitude: crate::npc::NpcAttitude::Null,
+            items: Vec::new(),
+            mission_offer: None,
+            assigned_mission: None,
+            asked_to_follow_until: 0,
+            home_pos: pos,
+        });
+        Some(id)
+    }
+
+    /// Nearest passable unoccupied tile beside the player
+    /// (wishmonster / spawn NPC placement, bounded search
+    /// radius 2; CDDA places at a chosen/nearby tile).
+    pub fn debug_spawn_tile(&self, reg: &DefRegistry) -> Option<[i32; 3]> {
+        let p = self.player_pos()?;
+        for r in 1..=2i32 {
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs() != r && dy.abs() != r {
+                        continue;
+                    }
+                    let pos = [p[0] + dx, p[1] + dy, p[2]];
+                    if self.passable(reg, pos) && self.entity_at(pos).is_none() {
+                        return Some(pos);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// The published editmap surface (editmap.rs docs):
+    /// every scene tile at the cursor z within the
+    /// publish window, with sprite ids + glyph fallback.
+    pub fn editmap_view(&self, reg: &DefRegistry) -> crate::editmap::EditmapView {
+        let edit = self.ui.edit_state();
+        let cursor = edit.cursor;
+        let targets = crate::editmap::target_cells(edit.shape, edit.origin, cursor);
+        let player = self.player_pos();
+        let mut cells = Vec::new();
+        for b in &self.blocks {
+            if b.origin.z != cursor[2] {
+                continue;
+            }
+            for (i, t) in b.tiles.iter().enumerate() {
+                let pos = [
+                    b.origin.x + (i % SUBMAP) as i32,
+                    b.origin.y + (i / SUBMAP) as i32,
+                    cursor[2],
+                ];
+                if (pos[0] - cursor[0]).abs() > 32 || (pos[1] - cursor[1]).abs() > 24 {
+                    continue;
+                }
+                let terrain_id = reg.string_of(Kind::Terrain, t.terrain).unwrap_or("").to_string();
+                let furniture_id = if t.furniture == 0 {
+                    String::new()
+                } else {
+                    reg.string_of(Kind::Furniture, t.furniture).unwrap_or("").to_string()
+                };
+                let trap_id = if t.trap == 0 {
+                    String::new()
+                } else {
+                    reg.string_of(Kind::Trap, t.trap).unwrap_or("").to_string()
+                };
+                let field_ids: Vec<String> = t
+                    .fields
+                    .iter()
+                    .filter_map(|(f, _)| reg.string_of(Kind::Field, *f).map(str::to_string))
+                    .collect();
+                let item_ids: Vec<String> = t
+                    .items
+                    .iter()
+                    .filter_map(|(id, _)| reg.string_of(Kind::Item, *id).map(str::to_string))
+                    .collect();
+                let creature = self
+                    .entities
+                    .iter()
+                    .find(|e| {
+                        Some(e.id) != self.player_id
+                            && e.pos.as_ref().is_some_and(|q| q.x == pos[0] && q.y == pos[1] && q.z == pos[2])
+                    });
+                let creature_id = creature
+                    .and_then(|e| e.sprite_id.clone())
+                    .unwrap_or_default();
+                let (sprite_id, sprite_fallback) = if !creature_id.is_empty() {
+                    (creature_id.clone(), None)
+                } else if !furniture_id.is_empty() {
+                    (
+                        furniture_id.clone(),
+                        reg.def_by_string(Kind::Furniture, &furniture_id)
+                            .and_then(|d| d.looks_like.clone()),
+                    )
+                } else {
+                    (
+                        terrain_id.clone(),
+                        reg.def_by_string(Kind::Terrain, &terrain_id)
+                            .and_then(|d| d.looks_like.clone()),
+                    )
+                };
+                let color = reg
+                    .def_by_string(Kind::Terrain, &terrain_id)
+                    .and_then(|d| d.color.as_deref())
+                    .map(crate::ui::cdda_color)
+                    .unwrap_or(crate::ui::COL_FG);
+                cells.push(crate::editmap::EditmapCellView {
+                    pos,
+                    glyph: crate::editmap::glyph_for(&terrain_id, &furniture_id),
+                    terrain_id,
+                    furniture_id,
+                    trap_id,
+                    field_ids,
+                    item_ids,
+                    creature_id,
+                    sprite_id,
+                    sprite_fallback,
+                    color,
+                    in_target: targets.contains(&pos),
+                    is_cursor: pos == cursor,
+                    is_player: player == Some(pos),
+                    remembered: self.tile_remembered(pos),
+                    radiation: self.radiation.get(&pos).copied().unwrap_or(0),
+                });
+            }
+        }
+        crate::editmap::EditmapView {
+            cells,
+            cursor,
+            origin: edit.origin,
+            shape: edit.shape,
+            show_all: edit.show_all,
+            target_cells: targets,
+        }
+    }
+
+    /// Picker rows for a debug purpose, from real state
+    /// (def registry order preserved: kind by kind,
+    /// string-id sorted within kind).
+    pub fn debug_pick_rows(
+        &self,
+        reg: &DefRegistry,
+        purpose: &crate::debug::PickPurpose,
+    ) -> Vec<crate::debug::PickRow> {
+        use crate::debug::{PickPurpose as P, PickRow};
+        let def_rows = |kind: Kind, none_row: bool| -> Vec<PickRow> {
+            let mut rows = Vec::new();
+            if none_row {
+                rows.push(PickRow::new("(none)", "remove", ""));
+            }
+            for d in reg.defs().iter().filter(|d| d.kind == kind as i64) {
+                if d.string_id.is_empty() {
+                    continue;
+                }
+                let label = if d.name.is_empty() { d.string_id.clone() } else { d.name.clone() };
+                rows.push(PickRow::new(label, d.string_id.clone(), d.string_id.clone()));
+            }
+            rows
+        };
+        match purpose {
+            P::WishItem | P::EditAddItem => def_rows(Kind::Item, false),
+            P::SpawnMonster | P::EditSpawnMonster => def_rows(Kind::Monster, false),
+            P::EditTerrain => def_rows(Kind::Terrain, false),
+            P::EditFurniture => def_rows(Kind::Furniture, true),
+            P::EditTrap => def_rows(Kind::Trap, true),
+            P::EditField => {
+                let cursor = self.ui.edit_state().cursor;
+                let mut rows = vec![PickRow::new("-clear-", "remove all fields", "")];
+                for d in reg.defs().iter().filter(|d| d.kind == Kind::Field as i64) {
+                    if d.string_id.is_empty() {
+                        continue;
+                    }
+                    let cur = self
+                        .tile_at(cursor)
+                        .and_then(|(b, i)| {
+                            self.blocks[b].tiles[i]
+                                .fields
+                                .iter()
+                                .find(|(f, _)| *f == d.id)
+                                .map(|(_, n)| *n)
+                        })
+                        .unwrap_or(0);
+                    let label = if d.name.is_empty() { d.string_id.clone() } else { d.name.clone() };
+                    rows.push(PickRow::new(
+                        label,
+                        format!("{} intensity {cur}", d.string_id),
+                        d.string_id.clone(),
+                    ));
+                }
+                rows
+            }
+            P::EditFieldIntensity(_) => (0..=3)
+                .map(|n| {
+                    PickRow::new(
+                        if n == 0 { "-clear-".to_string() } else { format!("{n}: intensity {n}") },
+                        "",
+                        n.to_string(),
+                    )
+                })
+                .collect(),
+            P::EditItems => {
+                let cursor = self.ui.edit_state().cursor;
+                let mut rows: Vec<PickRow> = self
+                    .tile_stacks(cursor)
+                    .iter()
+                    .map(|(id, n)| {
+                        PickRow::new(
+                            format!("{} x{n}", Self::item_display_name(reg, *id)),
+                            reg.string_of(Kind::Item, *id).unwrap_or(""),
+                            format!("remove:{}", reg.string_of(Kind::Item, *id).unwrap_or("")),
+                        )
+                    })
+                    .collect();
+                rows.push(PickRow::new("Add item", "place one unit", "add").hotkey('a'));
+                rows
+            }
+            P::EditCreature(id) => {
+                let name = self
+                    .npcs
+                    .get(*id)
+                    .map(|n| n.name.clone())
+                    .unwrap_or_else(|| {
+                        self.entities
+                            .iter()
+                            .find(|e| e.id == *id)
+                            .and_then(|e| e.sprite_id.clone())
+                            .unwrap_or_else(|| "creature".to_string())
+                    });
+                vec![
+                    PickRow::new(format!("Set hit points ({name})"), format!("hp {}", self.current_hp(*id)), "hp").hotkey('h'),
+                    PickRow::new(format!("Kill ({name})"), "die + corpse", "kill").hotkey('k'),
+                ]
+            }
+            P::Skill => reg
+                .skills()
+                .iter()
+                .filter(|s| s.display_category.as_deref() != Some("none"))
+                .map(|s| {
+                    PickRow::new(
+                        s.name.clone(),
+                        format!("{} level {}", s.id, self.player_skill(&s.id)),
+                        s.id.clone(),
+                    )
+                })
+                .collect(),
+            P::SkillLevel(_) => (0..=20)
+                .map(|n| PickRow::new(format!("Level {n}"), "", n.to_string()))
+                .collect(),
+            P::Trait => reg
+                .mutations()
+                .iter()
+                .map(|m| {
+                    let have = self.player_traits.iter().any(|t| t.id == m.id);
+                    PickRow::new(
+                        m.name.clone(),
+                        format!("{}{}", m.id, if have { " (have it; Enter removes)" } else { "" }),
+                        m.id.clone(),
+                    )
+                })
+                .collect(),
+            P::Bionic => reg
+                .bionics()
+                .iter()
+                .map(|b| {
+                    let have = self.player_bionics.iter().any(|x| x.id == b.id);
+                    PickRow::new(
+                        b.name.clone(),
+                        format!("{}{}", b.id, if have { " (installed)" } else { "" }),
+                        b.id.clone(),
+                    )
+                })
+                .collect(),
+            P::Weather => ["clear", "sunny", "cloudy", "rain", "storm", "lightning"]
+                .iter()
+                .map(|w| {
+                    PickRow::new(
+                        *w,
+                        if self.weather.preset == *w { "current" } else { "" },
+                        *w,
+                    )
+                })
+                .collect(),
+            P::TimeAdvance => [
+                ("+1 minute", 60),
+                ("+10 minutes", 600),
+                ("+1 hour", 3600),
+                ("+6 hours", 21600),
+                ("+12 hours", 43200),
+                ("+1 day", 86400),
+            ]
+            .iter()
+            .map(|(label, secs)| PickRow::new(*label, format!("{secs}s"), secs.to_string()))
+            .collect(),
+            P::Direction => [
+                ('y', "Northwest", "-1,-1"),
+                ('k', "North", "0,-1"),
+                ('u', "Northeast", "1,-1"),
+                ('h', "West", "-1,0"),
+                ('l', "East", "1,0"),
+                ('b', "Southwest", "-1,1"),
+                ('j', "South", "0,1"),
+                ('n', "Southeast", "1,1"),
+            ]
+            .iter()
+            .map(|(key, label, id)| PickRow::new(*label, "", *id).hotkey(*key))
+            .collect(),
+            P::EditWho => {
+                let mut rows = vec![PickRow::new("You", self.player_name.clone(), "you")];
+                for npc in &self.npcs.npcs {
+                    rows.push(PickRow::new(
+                        npc.name.clone(),
+                        format!("NPC, {}", self.factions.display_name(&npc.faction)),
+                        npc.entity_id.to_string(),
+                    ));
+                }
+                rows
+            }
+            P::EditPlayerMenu(who) => self.edit_player_rows(reg, *who),
+            P::StatPick => [
+                ("Maximum strength", self.player_stats.strength),
+                ("Maximum dexterity", self.player_stats.dexterity),
+                ("Maximum intelligence", self.player_stats.intelligence),
+                ("Maximum perception", self.player_stats.perception),
+            ]
+            .iter()
+            .enumerate()
+            .map(|(i, (label, cur))| {
+                PickRow::new(*label, format!("currently {cur}"), i.to_string())
+            })
+            .collect(),
+            P::HpPartPick => {
+                let mut rows = vec![PickRow::new("All", "every body part", "all")];
+                for (i, name) in ["Head", "Torso", "Left arm", "Right arm", "Left leg", "Right leg"]
+                    .iter()
+                    .enumerate()
+                {
+                    rows.push(PickRow::new(
+                        *name,
+                        format!("hp {}", self.player_parts[i]),
+                        i.to_string(),
+                    ));
+                }
+                rows
+            }
+            P::DamagePartPick => ["Head", "Torso", "Left arm", "Right arm", "Left leg", "Right leg"]
+                .iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    PickRow::new(*name, format!("hp {}", self.player_parts[i]), i.to_string())
+                })
+                .collect(),
+            P::BleedPartPick => [
+                ('q', "Torso", 1),
+                ('w', "Head", 0),
+                ('a', "Left arm", 2),
+                ('s', "Right arm", 3),
+                ('z', "Left leg", 4),
+                ('x', "Right leg", 5),
+            ]
+            .iter()
+            .map(|(key, label, i)| PickRow::new(*label, "", i.to_string()).hotkey(*key))
+            .collect(),
+            P::MonsterPick => self
+                .entities
+                .iter()
+                .filter(|e| Some(e.id) != self.player_id && !self.npcs.is_npc(e.id))
+                .map(|e| {
+                    let name = e.sprite_id.clone().unwrap_or_else(|| "monster".to_string());
+                    let pos = e.pos.as_ref().map(|p| format!("({}, {}, {})", p.x, p.y, p.z)).unwrap_or_default();
+                    PickRow::new(name, format!("{pos} hp {}", self.current_hp(e.id)), e.id.to_string())
+                })
+                .collect(),
+            P::MonsterMenu(id) => vec![
+                PickRow::new("Set hit points", format!("hp {}", self.current_hp(*id)), "hp").hotkey('h'),
+                PickRow::new("Set morale", "", "morale").hotkey('o')
+                    .disabled("unavailable: no monster morale state in the sim"),
+                PickRow::new("Set aggression", "", "aggression").hotkey('a')
+                    .disabled("unavailable: no monster aggression state in the sim"),
+                PickRow::new("Add an effect", "", "effect").hotkey('E')
+                    .disabled("unavailable: no monster effect state in the sim"),
+                PickRow::new("Modify ammo", "", "ammo").hotkey('A')
+                    .disabled("unavailable: no monster ammo state in the sim"),
+                PickRow::new("Teleport", "to a tile beside you", "teleport").hotkey('e'),
+                PickRow::new("Set wander destination", "", "wander_dest").hotkey('W')
+                    .disabled("unavailable: no wander-destination state in the sim"),
+                PickRow::new("Set wander desire", "", "wander_desire").hotkey('w')
+                    .disabled("unavailable: no wander-desire state in the sim"),
+                PickRow::new("Kill", "die + corpse", "kill").hotkey('k'),
+            ],
+            P::FactionPick => self
+                .factions
+                .factions
+                .iter()
+                .map(|f| {
+                    PickRow::new(
+                        f.name.clone(),
+                        format!("{} likes_u {}", f.id, f.likes_u),
+                        f.id.clone(),
+                    )
+                })
+                .collect(),
+            P::VehiclePick => self
+                .vehicles
+                .iter()
+                .map(|v| {
+                    PickRow::new(
+                        v.name.clone(),
+                        format!("{} parts at ({}, {}, {})", v.parts.len(), v.origin[0], v.origin[1], v.origin[2]),
+                        v.id.to_string(),
+                    )
+                })
+                .collect(),
+            P::ShapePick => [
+                ('r', "Rectangle", "rect"),
+                ('f', "Filled Rectangle", "rect_filled"),
+                ('l', "Line", "line"),
+                ('c', "Filled Circle", "circle"),
+                ('p', "Point", "point"),
+            ]
+            .iter()
+            .map(|(key, label, id)| PickRow::new(*label, "", *id).hotkey(*key))
+            .collect(),
+        }
+    }
+
+    /// CDDA `character_edit_menu` rows (bounded): real
+    /// entries execute, the rest name their reason. For
+    /// an NPC target only HP/teleport/kill-shaped state
+    /// exists; player-only rows disable with reasons.
+    fn edit_player_rows(
+        &self,
+        _reg: &DefRegistry,
+        who: Option<u64>,
+    ) -> Vec<crate::debug::PickRow> {
+        use crate::debug::PickRow;
+        let player = who.is_none();
+        let only_player = "unavailable: bounded NPC record has no such state in the sim";
+        let row = |label: &str, key: char, id: &str, ok: bool, reason: &str| {
+            let r = PickRow::new(label, "", id).hotkey(key);
+            if ok { r } else { r.disabled(reason) }
+        };
+        vec![
+            row("Edit description - name, age, height or blood type", 'D', "description", false, "unavailable: no age/height/blood-type state in the sim"),
+            row("Edit skills", 's', "skills", player, only_player),
+            row("Edit theoretical skill knowledge", 'T', "theory", false, "unavailable: no theoretical-knowledge state in the sim"),
+            row("Edit proficiencies", 'P', "proficiencies", false, "unavailable: proficiencies are display state in the sim"),
+            row("Edit stats", 't', "stats", player, only_player),
+            row("Edit spells", 'l', "spells", false, "unavailable: no spell state in the sim"),
+            row("Grant items", 'i', "grant", player, only_player),
+            row("Delete (all) items", 'd', "delete_items", player, only_player),
+            row("Set radiation", 'r', "radiation", false, "unavailable: no player radiation state in the sim"),
+            row("Set hit points", 'h', "hp", true, ""),
+            row("Set stamina", 'S', "stamina", player, only_player),
+            row("Set morale", 'o', "morale", false, "unavailable: no morale state in the sim"),
+            row("Cause pain", 'p', "pain", player, only_player),
+            row("Set health", 'a', "health", false, "unavailable: no health (immune) state in the sim"),
+            row("Set needs", 'n', "needs", player, only_player),
+            row("Normalize body stats", 'N', "normalize", player, only_player),
+            row("Mutate", 'u', "mutate", player, only_player),
+            row("Edit [b]ionics", 'b', "bionics", player, only_player),
+            row("Teleport", 'e', "teleport", true, ""),
+            row("Add an effect", 'E', "effect", player, only_player),
+            row("Print temperature", 'U', "temperature", false, "unavailable: no temperature model in the sim"),
+            row("Cause asthma attack", 'k', "asthma", false, "unavailable: no asthma model in the sim"),
+            row("Edit missions (WARNING: Unstable!)", 'M', "missions", false, "unavailable: mission editing is not modelled in the sim"),
+            row("Print vars to file", 'V', "vars_file", false, "unavailable: no vars model / file export in the sim"),
+            row("Edit vars", 'v', "vars", false, "unavailable: no vars model in the sim"),
+        ]
     }
 
     fn build_block(&self, reg: &DefRegistry, b: &BlockState, vis: &BlockVis) -> SubmapBlockT {

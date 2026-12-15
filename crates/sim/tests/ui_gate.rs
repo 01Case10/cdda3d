@@ -904,6 +904,11 @@ fn t2_torn_frame_race() {
                 dialogue: None,
                 trade: None,
                 npc_menu: None,
+                // Slice 12 debug/editmap fields: inert.
+                debug_mode: false,
+                debug_filters: Vec::new(),
+                pick_rows: Vec::new(),
+                editmap: None,
             };
             ui.publish(&view).expect("publish");
             if n % 3 == 0 {
