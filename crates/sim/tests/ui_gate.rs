@@ -869,6 +869,9 @@ fn t2_torn_frame_race() {
                 // Slice 1 ListItems rows: inert here.
                 nearby_items: Vec::new(),
                 nearby_monsters: Vec::new(),
+                repair_rows: Vec::new(),
+                repair_tool_name: String::new(),
+                repair_skill_line: String::new(),
             };
             ui.publish(&view).expect("publish");
             if n % 3 == 0 {

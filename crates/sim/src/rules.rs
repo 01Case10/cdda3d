@@ -853,6 +853,9 @@ impl World {
                             self.ui.set_cursor(idx);
                             return self.confirm_wait(reg, ui_share::input::KEY_ENTER);
                         }
+                        Some(crate::ui::RemainingClick::RepairConfirm) => {
+                            return self.confirm_repair(reg);
+                        }
                         None => {}
                     }
                     match self.ui.take_transfer_click() {
@@ -1428,6 +1431,13 @@ impl World {
                 && self.ui.state() == UiState::VerbSelect
             {
                 return self.confirm_verb(reg);
+            }
+            // - Enter in the repair selector executes the
+            // repair (slice 2b).
+            if key_code == ui_share::input::KEY_ENTER
+                && self.ui.state() == UiState::RepairSelect
+            {
+                return self.confirm_repair(reg);
             }
             // - Enter in Inventory opens the item-action menu
             //   for the cursor's stack (CDDA's
@@ -2931,6 +2941,10 @@ impl World {
             self.ui.open_targeting(Some(mapped as usize), pos);
             return self.ui_flush(reg);
         }
+        if verb == ItemVerb::Apply && mapped >= 0 {
+            let id = self.carried_items()[mapped as usize].0;
+            return self.execute_apply_action(reg, id);
+        }
         self.ui.open(UiState::Gameplay, pos);
         let executed = if mapped < 0 {
             // The Wield selector's "Nothing" row.
@@ -3003,6 +3017,7 @@ impl World {
                     self.ui_flush(reg)
                 }
             }
+            ItemVerb::Apply => self.execute_apply_action(reg, id),
             verb => {
                 self.ui.open(UiState::Gameplay, pos);
                 if self.exec_verb(reg, verb, id) {
@@ -3013,6 +3028,76 @@ impl World {
                     self.ui_flush(reg)
                 }
             }
+        }
+    }
+
+    /// The centralized Apply dispatcher (slice 2b): a
+    /// `repair_item` tool opens CDDA's repair selector
+    /// (or logs its no-candidates refusal, no turn); any
+    /// other usable item runs the generic Apply verb.
+    /// Both Apply entries (`a` selector, item-action
+    /// activate) land here — one path, no duplicated
+    /// handler logic.
+    fn execute_apply_action(&mut self, reg: &DefRegistry, id: u32) -> Vec<MessageT> {
+        let is_repair_tool = reg
+            .def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref())
+            .is_some_and(|it| it.repair.is_some());
+        let pos = self.player_pos();
+        if is_repair_tool {
+            if self.repair_candidates(reg, id).is_empty() {
+                self.ui.open(UiState::Gameplay, pos);
+                self.log(format!(
+                    "You have no items that could be repaired with a {}.",
+                    Self::item_display_name(reg, id)
+                ));
+                return self.ui_flush(reg);
+            }
+            self.ui.open_repair(id, pos);
+            return self.ui_flush(reg);
+        }
+        self.ui.open(UiState::Gameplay, pos);
+        if self.exec_verb(reg, ItemVerb::Apply, id) {
+            let mut msgs = self.flush_turn(reg);
+            msgs.extend(self.ui_flush(reg));
+            msgs
+        } else {
+            self.ui_flush(reg)
+        }
+    }
+
+    /// Confirm the repair selector (slice 2b): execute
+    /// through `World::execute_repair`; a refusal stays
+    /// in the selector with no turn (CDDA re-queries the
+    /// target), a repair spends its elapsed seconds as
+    /// the turn and returns to Gameplay.
+    fn confirm_repair(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let Some(tool_id) = self.ui.repair_tool_id() else {
+            self.ui.open(UiState::Gameplay, self.player_pos());
+            return self.ui_flush(reg);
+        };
+        let candidates = self.repair_candidates(reg, tool_id);
+        let Some(row) = candidates.get(self.ui.cursor()) else {
+            return self.ui_flush(reg);
+        };
+        let target_id = self.carried_items()[row.source].0;
+        // Refusal check first so the selector stays open
+        // (execute_repair re-checks and logs; here we only
+        // decide whether to close).
+        if self.repair_refusal(reg, tool_id, target_id).is_some() {
+            let _ = self.execute_repair(reg, tool_id, target_id);
+            return self.ui_flush(reg);
+        }
+        let pos = self.player_pos();
+        self.ui.open(UiState::Gameplay, pos);
+        match self.execute_repair(reg, tool_id, target_id) {
+            Some(seconds) => {
+                self.set_turn_seconds(seconds.clamp(1, 86_400) as i32);
+                let mut msgs = self.flush_turn(reg);
+                msgs.extend(self.ui_flush(reg));
+                msgs
+            }
+            None => self.ui_flush(reg),
         }
     }
 

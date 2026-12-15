@@ -486,6 +486,9 @@ pub struct CraftRecipe {
     /// Result item category display name (item-category
     /// table), if the item carries a category.
     pub item_category: Option<String>,
+    /// Slice 2b: the result item's Classic property lines
+    /// (undamaged), for compare-from-crafting.
+    pub props: Vec<String>,
 }
 
 /// One crafting category tab: id, tab label, and its
@@ -622,6 +625,9 @@ impl CraftingIndex {
                 weight_g,
                 length_mm,
                 item_category,
+                props: result_def
+                    .map(|d| reg.item_property_lines(d, 0))
+                    .unwrap_or_default(),
             });
             if let (Some(cat), Some(sub)) = (&r.category, &r.subcategory) {
                 by_cat_sub
@@ -2047,6 +2053,12 @@ pub enum UiState {
     /// `peek_related_recipe` list (COMPONENTS / RESULTS).
     /// Interim Classic, as above.
     RelatedRecipes,
+    /// Repair selector (slice 2b): CDDA
+    /// `game_menus::inv::repair` ("Repair what?"), opened
+    /// by Applying a `repair_item` tool. Interim Classic,
+    /// as above — no Modern repair presentation until
+    /// Joey approves the mockup.
+    RepairSelect,
     /// Command palette (slice 5, mockup 04): F4 in Modern
     /// style, over Gameplay or any UiInput state (F4 has
     /// no CDDA action bound in any context — Joey
@@ -2123,6 +2135,7 @@ impl UiState {
             "help" | "keybindings" => Some(UiState::Help),
             "compare" => Some(UiState::CompareSelect),
             "related-recipes" | "related_recipes" => Some(UiState::RelatedRecipes),
+            "repair" | "repair_select" => Some(UiState::RepairSelect),
             "list-items" | "list_items" | "listitems" => Some(UiState::ListItems),
             "action-menu" | "action_menu" | "actions" => Some(UiState::ActionMenu),
             "pickup" => Some(UiState::Pickup),
@@ -2157,6 +2170,7 @@ impl UiState {
             UiState::CompareSelect => "compare_select",
             UiState::Compare => "compare",
             UiState::RelatedRecipes => "related_recipes",
+            UiState::RepairSelect => "repair_select",
             UiState::ListItems => "list_items",
             UiState::ActionMenu => "action_menu",
             UiState::Palette => "palette",
@@ -2193,6 +2207,7 @@ impl UiState {
                 | UiState::CompareSelect
                 | UiState::Compare
                 | UiState::RelatedRecipes
+                | UiState::RepairSelect
         )
     }
 
@@ -2253,6 +2268,35 @@ pub struct UiItemRow {
     /// carries one — the transfer detail's Value line.
     /// None = no price in defs, shown as absent, never 0.
     pub price_cents: Option<i64>,
+    /// Slice 2b: raw condition damage of this stack
+    /// (0..=4000; carried rows only — ground rows are 0
+    /// under the per-stack carried model) and the Classic
+    /// property lines (condition/material/warmth/layer/
+    /// coverage/encumbrance/protection) the world computed
+    /// from the def + material table. Classic surfaces
+    /// only until a Modern presentation is approved.
+    pub damage: i32,
+    pub props: Vec<String>,
+}
+
+/// One repair-selector row (slice 2b): CDDA's
+/// repair_inventory_preset columns for one damaged stack.
+#[derive(Debug, Clone)]
+pub struct RepairRow {
+    /// Carried source index of the target stack.
+    pub source: usize,
+    pub name: String,
+    pub damage: i32,
+    /// Two-character condition indicator ("|\\", ...).
+    pub indicator: String,
+    /// Material condition adjective ("ripped", ...).
+    pub condition: String,
+    pub component_name: String,
+    pub have: i64,
+    pub need: i64,
+    pub success_pct: f32,
+    pub damage_pct: f32,
+    pub difficulty: i32,
 }
 
 /// An item verb (Lane M2): the actions the item-action
@@ -2741,6 +2785,10 @@ pub struct CompareItem {
     pub description: String,
     pub worn: bool,
     pub wielded: bool,
+    /// Slice 2b: condition damage + Classic property
+    /// lines (recipe results are undamaged).
+    pub damage: i32,
+    pub props: Vec<String>,
 }
 
 impl CompareItem {
@@ -2757,6 +2805,8 @@ impl CompareItem {
             description: row.description.clone(),
             worn: row.worn,
             wielded: row.wielded,
+            damage: row.damage,
+            props: row.props.clone(),
         }
     }
     fn from_recipe(r: &CraftRecipe) -> CompareItem {
@@ -2772,6 +2822,8 @@ impl CompareItem {
             description: r.description.clone(),
             worn: false,
             wielded: false,
+            damage: 0,
+            props: r.props.clone(),
         }
     }
 }
@@ -3358,6 +3410,12 @@ pub struct UiView {
     /// visible creatures, world-built.
     pub nearby_items: Vec<UiListEntry>,
     pub nearby_monsters: Vec<UiListEntry>,
+    /// Repair selector data (slice 2b; only built while
+    /// RepairSelect is up): candidate rows, the tool's
+    /// name, and CDDA's "Skill used: X (n)" hint part.
+    pub repair_rows: Vec<RepairRow>,
+    pub repair_tool_name: String,
+    pub repair_skill_line: String,
 }
 
 /// Layout numbers shared by the renderer and the click
@@ -3547,6 +3605,9 @@ pub enum RemainingClick {
     SwitchAmmo,
     SwitchMode,
     WaitEntry(usize),
+    /// Repair selector: clicking the selected row
+    /// confirms the repair (slice 2b).
+    RepairConfirm,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3982,6 +4043,9 @@ pub struct Ui {
     /// the crafting cursor to restore on Esc.
     related_rows: Vec<RelatedRow>,
     related_saved_cursor: usize,
+    /// Repair selector (slice 2b): the repair tool's item
+    /// wire id (identity survives carried reordering).
+    repair_tool_id: Option<u32>,
 }
 
 impl std::fmt::Debug for Ui {
@@ -4101,6 +4165,7 @@ impl Ui {
             compare_saved_cursor: 0,
             related_rows: Vec::new(),
             related_saved_cursor: 0,
+            repair_tool_id: None,
         }
     }
 
@@ -7123,6 +7188,9 @@ impl Ui {
         // state like craft_favorites.
         self.craft_batch_recipe = None;
         self.compare_first = None;
+        if state != UiState::RepairSelect {
+            self.repair_tool_id = None;
+        }
         self.compare_second = None;
         self.related_rows.clear();
         self.list_detail = false;
@@ -7565,6 +7633,45 @@ impl Ui {
             k if k == KEY_ESCAPE => self.close_compare(),
             _ => match char::from_u32(key_code as u32) {
                 Some('q') => self.close_compare(),
+                _ => false,
+            },
+        }
+    }
+
+    /// Open the repair selector (slice 2b) for the tool
+    /// stack `tool_id`: CDDA's `game_menus::inv::repair`.
+    /// State is set through `open` (cursor/filter reset);
+    /// the tool identity is stored after, since `open`
+    /// clears it for every other state.
+    pub fn open_repair(&mut self, tool_id: u32, player_pos: Option<[i32; 3]>) {
+        self.open(UiState::RepairSelect, player_pos);
+        self.repair_tool_id = Some(tool_id);
+    }
+
+    pub fn repair_tool_id(&self) -> Option<u32> {
+        self.repair_tool_id
+    }
+
+    /// Repair selector keys: navigation, Esc/`q` back to
+    /// Gameplay (CDDA's selector cancel — "Never mind.").
+    /// Enter executes, so the world intercepts it first.
+    fn apply_repair_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        let len = view.repair_rows.len();
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return changed;
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                self.repair_tool_id = None;
+                true
+            }
+            _ => match char::from_u32(key_code as u32) {
+                Some('q') => {
+                    self.state = UiState::Gameplay;
+                    self.repair_tool_id = None;
+                    true
+                }
                 _ => false,
             },
         }
@@ -8679,6 +8786,7 @@ impl Ui {
             UiState::Help => self.help_rows().len(),
             UiState::CompareSelect => _view.carried_rows.len(),
             UiState::RelatedRecipes => self.related_rows.len(),
+            UiState::RepairSelect => _view.repair_rows.len(),
             UiState::ListItems => self.list_display_entries(_view).len(),
             UiState::ActionMenu => self.action_menu_rows().len(),
             UiState::Palette => self.palette_entries().len(),
@@ -8842,6 +8950,9 @@ impl Ui {
         }
         if self.state == UiState::RelatedRecipes {
             return self.apply_related_key(key_code, view);
+        }
+        if self.state == UiState::RepairSelect {
+            return self.apply_repair_key(key_code, view);
         }
         // Crafting has its own key set too (Parity P4: tabs,
         // subtabs, filter entry, favourites — CDDA's CRAFTING
@@ -10204,6 +10315,7 @@ impl Ui {
             UiState::CompareSelect => self.render_compare_select(view, &layout),
             UiState::Compare => self.render_compare(view, &layout),
             UiState::RelatedRecipes => self.render_related(view, &layout),
+            UiState::RepairSelect => self.render_repair(view, &layout),
             UiState::ListItems => self.render_list_items(view, &layout),
             UiState::ActionMenu => self.render_actions_menu(view, &layout),
             UiState::Palette => self.render_palette(view, &layout),
@@ -10567,6 +10679,17 @@ impl Ui {
                     // droppable directly — dropping unwears).
                     if favorites.contains(&row.item_id) {
                         line.push_str("* ");
+                    }
+                    // Slice 2b: CDDA's condition indicator
+                    // before a damaged item's name (Classic
+                    // selector family only — Modern rows
+                    // draw elsewhere and stay unchanged
+                    // until the mockup is approved).
+                    if row.damage > 0 {
+                        line.push_str(crate::defs::DefRegistry::damage_indicator(
+                            row.damage,
+                        ));
+                        line.push(' ');
                     }
                     line.push_str(&row.name);
                     if row.count > 1 {
@@ -11024,15 +11147,31 @@ impl Ui {
         if entries.is_empty() {
             return;
         }
+        // Slice 2b Classic detail: CDDA's
+        // inventory_item_menu draws the item info pane
+        // beside the verb list; the bounded form appends
+        // the condition/property lines under the verbs in
+        // the same box (Classic only — the Modern action
+        // renderer above is unchanged).
+        let detail: Vec<String> = self
+            .action_source
+            .and_then(|src| view.carried_rows.get(src))
+            .map(|row| {
+                let mut lines = vec![row.name.clone()];
+                lines.extend(row.props.iter().cloned());
+                lines
+            })
+            .unwrap_or_default();
         let win = self.sel_window(layout);
-        let (t, _l, _b, r) = win;
+        let (t, _l, b, r) = win;
         let w = entries
             .iter()
             .map(|e| 4 + e.verb.menu_label().chars().count())
+            .chain(detail.iter().map(|l| l.chars().count() + 2))
             .max()
             .unwrap_or(10)
             + 2;
-        let h = entries.len() + 2;
+        let h = (entries.len() + detail.len() + 3).min(b.saturating_sub(t));
         let (x0, y0) = (r + 1 - w.min(r), t + 1);
         let g = &mut self.grid;
         g.fill_bg(x0, y0, w, h, COL_BG);
@@ -11052,6 +11191,14 @@ impl Ui {
                 fg,
                 bg,
             );
+        }
+        for (i, line) in detail.iter().enumerate() {
+            let y = y0 + 2 + entries.len() + i;
+            if y >= y0 + h.saturating_sub(1) {
+                break;
+            }
+            let fg = if i == 0 { COL_ACCENT } else { COL_DIM };
+            g.text(x0 + 2, y, line, fg, COL_BG);
         }
     }
 
@@ -14092,6 +14239,12 @@ impl Ui {
                 if self.item_favorites.contains(&r.item_id) {
                     line.push_str("* ");
                 }
+                if r.damage > 0 {
+                    line.push_str(crate::defs::DefRegistry::damage_indicator(
+                        r.damage,
+                    ));
+                    line.push(' ');
+                }
                 line.push_str(&r.name);
                 if r.count > 1 {
                     line.push_str(&format!(" x{}", r.count));
@@ -14201,6 +14354,17 @@ impl Ui {
                     }
                 ),
             );
+            // Slice 2b: condition + item properties
+            // (protection/warmth/coverage/encumbrance/
+            // layer/material) from the def + material
+            // table — replaces slice 2's "(not in defs)"
+            // armor footer where the corpus supplies them.
+            for line in &item.props {
+                // The column already prints Material above.
+                if !line.starts_with("Material:") {
+                    push(&mut out, line.clone());
+                }
+            }
             if item.worn {
                 push(&mut out, "Worn: yes".to_string());
             }
@@ -14255,12 +14419,54 @@ impl Ui {
             g.text(
                 2,
                 layout.rows - 2,
-                "Melee damage / to-hit / armor protection: not in defs.",
+                "Melee damage / to-hit: not in defs.",
                 COL_DIM,
                 COL_BG,
             );
             g.text(2, layout.rows - 1, "Esc/q: back", COL_DIM, COL_BG);
         }
+    }
+
+    /// Repair selector (slice 2b): CDDA's "Repair what?"
+    /// with the preset columns (materials available,
+    /// success/damage chance, difficulty) and the hint
+    /// line (tool + skill). Classic grid in both styles
+    /// (interim).
+    fn render_repair(&mut self, view: &UiView, layout: &Layout) {
+        let rows: Vec<String> = view
+            .repair_rows
+            .iter()
+            .map(|r| {
+                let cond = if r.condition.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", r.condition)
+                };
+                format!(
+                    "{} {}{cond}   {} ({}/{})   success {:.1}%   damage {:.1}%   difficulty {}",
+                    r.indicator,
+                    r.name,
+                    r.component_name,
+                    r.have,
+                    r.need,
+                    r.success_pct,
+                    r.damage_pct,
+                    r.difficulty
+                )
+            })
+            .collect();
+        let subtitle = format!(
+            "Tool: {} | {} | MATERIALS AVAILABLE / SUCCESS CHANCE / DAMAGE CHANCE / DIFFICULTY",
+            view.repair_tool_name, view.repair_skill_line
+        );
+        self.render_classic_list(
+            layout,
+            "Repair what?",
+            &subtitle,
+            &rows,
+            "You have no items that could be repaired.",
+            "j/k move   Enter/click: repair   Esc/q: never mind",
+        );
     }
 
     /// Related recipes (slice 2): COMPONENTS / RESULTS
@@ -14326,6 +14532,10 @@ impl Ui {
             return match self.state {
                 UiState::CompareSelect => self.compare_pick(view),
                 UiState::RelatedRecipes => self.related_jump(view),
+                UiState::RepairSelect => {
+                    self.remaining_click = Some(RemainingClick::RepairConfirm);
+                    true
+                }
                 _ => false,
             };
         }

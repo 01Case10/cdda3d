@@ -284,6 +284,66 @@ pub struct ArmorPortion {
     pub encumbrance_max: Option<i32>,
     #[serde(default)]
     pub material_thickness: Option<f32>,
+    /// Slice 2b: portion layer override (`layers` in the
+    /// JSON); empty = the item's layers apply.
+    #[serde(default)]
+    pub layers: Vec<String>,
+    /// Slice 2b: portion material override as
+    /// (material id, covered_by_mat %, thickness) triples;
+    /// empty = the item's materials at the portion
+    /// thickness (item_factory.cpp's populate rule).
+    #[serde(default)]
+    pub materials: Vec<(String, f32, Option<f32>)>,
+}
+
+/// The `repair_item` use-action parameters (slice 2b;
+/// 0.I-1 iuse_actor.cpp `repair_item_actor::load`): the
+/// materials this tool can repair, the skill it rolls, the
+/// component cost scaling, tool quality bonus, per-attempt
+/// move cost, and the ITEM_ACTIONS id (`repair_fabric` /
+/// `repair_metal`).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct RepairInfo {
+    #[serde(default)]
+    pub materials: Vec<String>,
+    #[serde(default)]
+    pub skill: Option<String>,
+    #[serde(default)]
+    pub cost_scaling: Option<f32>,
+    #[serde(default)]
+    pub tool_quality: Option<i32>,
+    #[serde(default)]
+    pub move_cost: Option<i32>,
+    #[serde(default)]
+    pub item_action_type: Option<String>,
+}
+
+/// One entry of the slice-2b material table: the resolved
+/// `material` JSON (data/json/materials.json) fields
+/// durability/repair/protection read. Every field beyond
+/// `id` is optional — a material carries only what its
+/// JSON defines.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct MaterialDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Component item repairs of this material consume
+    /// (`repaired_with`, e.g. cotton -> cotton_patchwork).
+    #[serde(default)]
+    pub repaired_with: Option<String>,
+    #[serde(default)]
+    pub repair_difficulty: Option<i32>,
+    /// Resistance per damage type id ("bash", "cut",
+    /// "acid", "heat", "bullet", ...).
+    #[serde(default)]
+    pub resist: std::collections::BTreeMap<String, f32>,
+    /// Condition adjectives for damage levels 2..=5
+    /// (material.cpp `dmg_adj`; level <= 1 is unnamed).
+    #[serde(default)]
+    pub dmg_adj: Vec<String>,
+    #[serde(default)]
+    pub chip_resist: Option<i32>,
 }
 
 /// Comestible summary (P1), read importer-side from the item
@@ -390,6 +450,24 @@ pub struct ItemInfo {
     pub use_actions: Vec<String>,
     #[serde(default)]
     pub armor: Vec<ArmorPortion>,
+    /// Slice 2b: clothing warmth (root `warmth`).
+    #[serde(default)]
+    pub warmth: Option<i32>,
+    /// Slice 2b: the item's own flags (NO_REPAIR,
+    /// UNBREAKABLE, FRAGILE, STURDY, VARSIZE, FIT, layer
+    /// flags, ...). The def row's `flags` carries
+    /// ter/furn/vpart flags only, so item flags ride here.
+    #[serde(default)]
+    pub flags: Vec<String>,
+    /// Slice 2b: derived armor layers (importer-side,
+    /// item_factory.cpp's flag mapping + portion layers;
+    /// empty for non-armor).
+    #[serde(default)]
+    pub layers: Vec<String>,
+    /// Slice 2b: repair-tool parameters when the item
+    /// carries a `repair_item` use action.
+    #[serde(default)]
+    pub repair: Option<RepairInfo>,
     #[serde(default)]
     pub comestible: Option<ComestibleInfo>,
     #[serde(default)]
@@ -612,6 +690,9 @@ struct DefsFile {
     recipe_categories: Vec<RecipeCategory>,
     #[serde(default)]
     qualities: Vec<Quality>,
+    /// Slice 2b material table — defaulted like the rest.
+    #[serde(default)]
+    materials: Vec<MaterialDef>,
     #[serde(default)]
     meta: MetaInfo,
 }
@@ -640,6 +721,9 @@ pub struct DefRegistry {
     /// the tool-quality display names.
     recipe_categories: Vec<RecipeCategory>,
     qualities: Vec<Quality>,
+    /// Slice 2b: the material table + its id index.
+    materials: Vec<MaterialDef>,
+    materials_by_id: HashMap<String, usize>,
     /// Parity P1: MOTD + tips.
     meta: MetaInfo,
 }
@@ -697,7 +781,15 @@ impl DefRegistry {
                 recipes_by_category.entry(cat.clone()).or_default().push(i);
             }
         }
+        let materials_by_id = file
+            .materials
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.id.clone(), i))
+            .collect();
         Ok(DefRegistry {
+            materials: file.materials,
+            materials_by_id,
             defs: file.defs,
             by_string,
             by_id,
@@ -816,6 +908,217 @@ impl DefRegistry {
             .map(|q| q.name.as_str())
     }
 
+    /// The slice-2b material table, in id order.
+    pub fn materials(&self) -> &[MaterialDef] {
+        &self.materials
+    }
+
+    /// One material by id, if the table knows it.
+    pub fn material(&self, id: &str) -> Option<&MaterialDef> {
+        self.materials_by_id
+            .get(id)
+            .map(|&i| &self.materials[i])
+    }
+
+    /// CDDA's damage level for a raw damage value
+    /// (itype.cpp `itype::damage_level`): 0 undamaged,
+    /// else `clamp(1 + 4*damage/4000, 0, 5)` — damage_max
+    /// is 4000 for every non-count-by-charges item
+    /// (itype.h `damage_max_`).
+    pub fn damage_level(damage: i32) -> i32 {
+        if damage <= 0 {
+            0
+        } else {
+            (1 + 4 * damage / ITEM_DAMAGE_MAX).clamp(0, 5)
+        }
+    }
+
+    /// The two-character condition indicator CDDA prints
+    /// before an item name (data/core/damage_indicators
+    /// .json defaults, colour tags dropped for the grid).
+    pub fn damage_indicator(damage: i32) -> &'static str {
+        match Self::damage_level(damage) {
+            0 => "++",
+            1 => "||",
+            2 => "|\\",
+            3 => "|.",
+            4 => "\\.",
+            _ => "XX",
+        }
+    }
+
+    /// The condition adjective for an item at `damage`:
+    /// its base (first) material's `dmg_adj` word
+    /// (material.cpp: level <= 1 is unnamed, levels 2..=5
+    /// index the four adjectives). Empty when undamaged,
+    /// lightly damaged, or the material table has no word.
+    pub fn condition_adjective(&self, def: &Def, damage: i32) -> String {
+        let level = Self::damage_level(damage);
+        if level <= 1 {
+            return String::new();
+        }
+        let Some(info) = def.item.as_ref() else {
+            return String::new();
+        };
+        let Some(base) = info.materials.first() else {
+            return String::new();
+        };
+        self.material(base)
+            .and_then(|m| m.dmg_adj.get((level - 2) as usize))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Best-case protection of one armor portion against
+    /// `damage_type`, before the damage reduction:
+    /// CDDA's `_resist` (item.cpp) — portion materials at
+    /// their own thickness, else the item's materials
+    /// averaged (equal shares; per-material portion
+    /// weights are not imported — declared) times the
+    /// portion thickness. None when no material/resist
+    /// data can answer (never invented).
+    pub fn portion_protection(
+        &self,
+        info: &ItemInfo,
+        portion: &ArmorPortion,
+        damage_type: &str,
+    ) -> Option<f32> {
+        if !portion.materials.is_empty() {
+            let mut sum = 0.0f32;
+            let mut any = false;
+            for (mat, _cover, thick) in &portion.materials {
+                if let (Some(m), Some(t)) = (self.material(mat), thick) {
+                    if let Some(r) = m.resist.get(damage_type) {
+                        sum += r * t;
+                        any = true;
+                    }
+                }
+            }
+            return any.then_some(sum);
+        }
+        let thick = portion.material_thickness?;
+        if info.materials.is_empty() {
+            return None;
+        }
+        let mut sum = 0.0f32;
+        let mut any = false;
+        for mat in &info.materials {
+            if let Some(r) = self
+                .material(mat)
+                .and_then(|m| m.resist.get(damage_type))
+            {
+                sum += r;
+                any = true;
+            }
+        }
+        any.then_some(sum / info.materials.len() as f32 * thick)
+    }
+
+    /// The Classic item-property lines for a def at raw
+    /// `damage` (slice 2b): condition, material, warmth,
+    /// layer, and per-portion coverage/encumbrance/
+    /// protection (bash/cut/acid/heat/bullet — the types
+    /// the material table carries), protection reduced by
+    /// damage exactly as CDDA's
+    /// `damage_adjusted_armor_resist` (item.cpp: x(1 -
+    /// (level-1)*0.125)). Fields the corpus cannot supply
+    /// are named, not invented. Weight/volume/length stay
+    /// with the callers that already print them.
+    pub fn item_property_lines(&self, def: &Def, damage: i32) -> Vec<String> {
+        let mut out = Vec::new();
+        let level = Self::damage_level(damage);
+        let adj = self.condition_adjective(def, damage);
+        let condition = match (level, adj.is_empty()) {
+            (0, _) => "fully intact".to_string(),
+            (1, _) => "lightly damaged".to_string(),
+            (_, false) => adj,
+            _ => "damaged".to_string(),
+        };
+        out.push(format!(
+            "Condition: {} {} (damage {damage}/{ITEM_DAMAGE_MAX})",
+            Self::damage_indicator(damage),
+            condition
+        ));
+        let Some(info) = def.item.as_ref() else {
+            out.push("Properties: (not in defs)".to_string());
+            return out;
+        };
+        if info.materials.is_empty() {
+            out.push("Material: (not in defs)".to_string());
+        } else {
+            let names: Vec<String> = info
+                .materials
+                .iter()
+                .map(|m| {
+                    self.material(m)
+                        .and_then(|md| md.name.clone())
+                        .unwrap_or_else(|| m.clone())
+                })
+                .collect();
+            out.push(format!("Material: {}", names.join(", ")));
+        }
+        if !info.armor.is_empty() {
+            match info.warmth {
+                Some(w) => out.push(format!("Warmth: {w}")),
+                None => out.push("Warmth: (not in defs)".to_string()),
+            }
+            if info.layers.is_empty() {
+                out.push("Layer: (not in defs)".to_string());
+            } else {
+                let layers: Vec<&str> = info
+                    .layers
+                    .iter()
+                    .map(|l| layer_display_name(l))
+                    .collect();
+                out.push(format!("Layer: {}", layers.join(", ")));
+            }
+            let scale = 1.0f32 - (level - 1).max(0) as f32 * 0.125;
+            for portion in &info.armor {
+                let covers = if portion.covers.is_empty() {
+                    "(not in defs)".to_string()
+                } else {
+                    portion.covers.join(", ")
+                };
+                let cov = portion
+                    .coverage
+                    .map(|c| format!("{c}%"))
+                    .unwrap_or_else(|| "(not in defs)".to_string());
+                let enc = match (portion.encumbrance_min, portion.encumbrance_max) {
+                    (Some(lo), Some(hi)) if lo != hi => format!("{lo}-{hi}"),
+                    (Some(v), _) | (_, Some(v)) => format!("{v}"),
+                    (None, None) => "(not in defs)".to_string(),
+                };
+                out.push(format!(
+                    "Covers {covers}: coverage {cov}, encumbrance {enc}"
+                ));
+                let mut prot: Vec<String> = Vec::new();
+                for dt in ["bash", "cut", "acid", "heat", "bullet"] {
+                    match self.portion_protection(info, portion, dt) {
+                        Some(v) => {
+                            let v = (v * scale).max(0.0);
+                            if v >= 0.05 {
+                                prot.push(format!("{dt} {v:.1}"));
+                            }
+                        }
+                        None => prot.push(format!("{dt} (not in defs)")),
+                    }
+                }
+                if prot.is_empty() {
+                    out.push("  Protection: negligible".to_string());
+                } else {
+                    out.push(format!("  Protection: {}", prot.join(", ")));
+                }
+            }
+            if level > 1 {
+                out.push(
+                    "Protection values are reduced by damage; repair to improve them."
+                        .to_string(),
+                );
+            }
+        }
+        out
+    }
+
     /// The MOTD text from the defs `meta` section, if imported.
     pub fn motd(&self) -> Option<&str> {
         self.meta.motd.as_deref()
@@ -837,6 +1140,26 @@ impl DefRegistry {
     /// if imported.
     pub fn credits(&self) -> Option<&str> {
         self.meta.credits.as_deref()
+    }
+}
+
+/// CDDA's raw item damage ceiling (itype.h
+/// `damage_max_ = 4000`); one repair success / one damage
+/// step is `damage_scale = 1000` of it.
+pub const ITEM_DAMAGE_MAX: i32 = 4000;
+pub const ITEM_DAMAGE_STEP: i32 = 1000;
+
+/// CDDA's layer display names (item.cpp `layer_to_string`).
+pub fn layer_display_name(layer: &str) -> &str {
+    match layer {
+        "PERSONAL" => "Personal aura",
+        "SKINTIGHT" => "Close to skin",
+        "NORMAL" => "Normal",
+        "WAIST" => "Waist",
+        "OUTER" => "Outer",
+        "BELTED" => "Strapped",
+        "AURA" => "Outer aura",
+        other => other,
     }
 }
 

@@ -427,6 +427,20 @@ impl LogMessage {
 }
 
 #[derive(Debug)]
+/// The shared repair evaluation (slice 2b): component
+/// need/have, material difficulty, and CDDA's chances.
+struct RepairEval {
+    component_id: u32,
+    component_name: String,
+    have: i64,
+    need: i64,
+    difficulty: i32,
+    success: f32,
+    damage_chance: f32,
+    skill_id: String,
+    skill_level: i32,
+}
+
 pub struct World {
     pub name: String,
     /// Authored place name for the sidebar header (Lane
@@ -567,6 +581,21 @@ pub struct World {
     /// still counts), and the designation prunes when the
     /// stack leaves `carried` entirely.
     worn: Vec<u32>,
+    /// Item condition (Classic-menus slice 2b): raw CDDA
+    /// damage (0..=4000, itype.h `damage_max_`) per carried
+    /// stack, keyed by item wire id — the same designation
+    /// identity as `wielded`/`worn`, because the carried
+    /// list holds at most one stack per kind. DECLARED
+    /// bounded model: condition is per-STACK, not
+    /// per-instance (CDDA's is per item instance), so a
+    /// stack of 3 shares one condition, a fresh unit
+    /// joining a damaged stack inherits it, and ground
+    /// stacks carry no condition (the entry is retained
+    /// keyed by kind, so re-picking the kind up restores
+    /// it). Absent = undamaged. Degradation (CDDA's
+    /// irreparable floor) and reinforced (negative damage)
+    /// are not modelled — repair can reach fully intact.
+    item_damage: HashMap<u32, i32>,
     /// The most recent PickResult the engine sent (S4): a pick
     /// is a query answer, recorded for the gates — it never
     /// mutates the world.
@@ -1463,6 +1492,7 @@ impl World {
             selected_ammo: None,
             fire_burst: false,
             worn: Vec::new(),
+            item_damage: HashMap::new(),
             last_pick: None,
             messages: Vec::new(),
             hp: entity_hp,
@@ -1583,6 +1613,14 @@ impl World {
             item_id: def.map(|d| d.string_id.clone()).unwrap_or_default(),
             materials: info.map(|i| i.materials.clone()).unwrap_or_default(),
             price_cents: info.and_then(|i| i.price_cents),
+            // Slice 2b: condition + property lines. Ground
+            // rows are undamaged (per-stack carried model);
+            // ui_view refills carried rows with the real
+            // damage and damage-scaled protection.
+            damage: 0,
+            props: def
+                .map(|d| reg.item_property_lines(d, 0))
+                .unwrap_or_default(),
         }
     }
 
@@ -1712,6 +1750,396 @@ impl World {
         out
     }
 
+
+    // -----------------------------------------------------------------
+    // Classic-menus slice 2b: repair (CDDA repair_item).
+    //
+    // CDDA's flow (0.I-1): Apply (`a`) a tool carrying the
+    // `repair_item` use action (sewing kit / welder / ...)
+    // opens the repair selector (`game_menus::inv::repair`,
+    // game_inventory.cpp — "Repair what?", columns MATERIALS
+    // AVAILABLE / SUCCESS CHANCE / DAMAGE CHANCE /
+    // DIFFICULTY), then the activity attempts repair at the
+    // tool's `move_cost` per attempt until the chosen repeat
+    // mode stops (activity_handlers.cpp repair_item_finish).
+    // There is NO repair entry in the item-action menu
+    // (game.cpp inventory_item_menu: `m` mend is faults) —
+    // Apply-the-tool is the verb, cited here so the menu
+    // does not grow an invented one.
+    //
+    // Bounded model, declared: confirm runs CDDA's FULL
+    // repeat mode (attempt until fully repaired, a damaging
+    // failure, components exhausted, or an attempt cap) —
+    // the repeat-choice menu, refit/practice actions, skill
+    // training, degradation floor, and tool charge/ammo
+    // consumption (thread/battery; the sim has no charge
+    // state) are not modelled. Chances, difficulty,
+    // component need, and the -1000-per-success step are
+    // CDDA's formulas verbatim (iuse_actor.cpp
+    // repair_chance / handle_components / repair).
+    // -----------------------------------------------------------------
+
+    /// One repair-selector row: a damaged carried stack the
+    /// tool's materials can address, with CDDA's preset
+    /// columns precomputed.
+    pub fn repair_candidates(
+        &self,
+        reg: &DefRegistry,
+        tool_id: u32,
+    ) -> Vec<crate::ui::RepairRow> {
+        let mut out = Vec::new();
+        for (source, &(id, _)) in self.carried.iter().enumerate() {
+            if id == tool_id || self.item_damage(id) <= 0 {
+                continue;
+            }
+            if !self.repair_material_match(reg, tool_id, id) {
+                continue;
+            }
+            if !Self::repairable_type(reg, id) {
+                continue;
+            }
+            let eval = self.repair_eval(reg, tool_id, id);
+            out.push(crate::ui::RepairRow {
+                source,
+                name: Self::item_display_name(reg, id),
+                damage: self.item_damage(id),
+                indicator: DefRegistry::damage_indicator(self.item_damage(id))
+                    .to_string(),
+                condition: reg
+                    .def_by_id(Kind::Item, id)
+                    .map(|d| reg.condition_adjective(d, self.item_damage(id)))
+                    .unwrap_or_default(),
+                component_name: eval.component_name,
+                have: eval.have,
+                need: eval.need,
+                success_pct: eval.success * 100.0,
+                damage_pct: eval.damage_chance * 100.0,
+                difficulty: eval.difficulty,
+            });
+        }
+        out
+    }
+
+    /// CDDA `can_repair_target`'s type gate, bounded:
+    /// count-by-charges (ammo summary) and NO_REPAIR items
+    /// cannot be repaired; firearms need gunsmithing (gun
+    /// summary). Comestibles are count-by-charges in CDDA
+    /// terms here (no per-instance condition applies).
+    fn repairable_type(reg: &DefRegistry, id: u32) -> bool {
+        let Some(info) = reg
+            .def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref())
+        else {
+            return false;
+        };
+        info.ammo.is_none()
+            && info.comestible.is_none()
+            && info.gun.is_none()
+            && !info.flags.iter().any(|f| f == "NO_REPAIR")
+    }
+
+    /// Whether any of the tool's repair materials is one of
+    /// the target's materials (`can_repair_with` bounded to
+    /// the item's material list; portion materials count
+    /// too).
+    fn repair_material_match(&self, reg: &DefRegistry, tool_id: u32, id: u32) -> bool {
+        let Some(repair) = reg
+            .def_by_id(Kind::Item, tool_id)
+            .and_then(|d| d.item.as_ref())
+            .and_then(|it| it.repair.as_ref())
+        else {
+            return false;
+        };
+        let Some(info) = reg
+            .def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref())
+        else {
+            return false;
+        };
+        let mut mats: Vec<&str> = info.materials.iter().map(String::as_str).collect();
+        for portion in &info.armor {
+            for (mat, _, _) in &portion.materials {
+                mats.push(mat.as_str());
+            }
+        }
+        repair
+            .materials
+            .iter()
+            .any(|m| mats.contains(&m.as_str()))
+    }
+
+    /// The shared repair evaluation: component, need/have,
+    /// difficulty, and CDDA's success/damage chances.
+    fn repair_eval(&self, reg: &DefRegistry, tool_id: u32, id: u32) -> RepairEval {
+        let tool_info = reg
+            .def_by_id(Kind::Item, tool_id)
+            .and_then(|d| d.item.as_ref());
+        let repair = tool_info.and_then(|it| it.repair.as_ref());
+        let info = reg
+            .def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref());
+        // Valid component: the first tool material the
+        // target is made of whose material def names a
+        // repaired_with item (get_valid_repair_materials;
+        // CDDA consumes any one valid component — bounded
+        // to the first, in tool-material order).
+        let mut component_id = 0u32;
+        let mut component_name = String::new();
+        if let (Some(repair), Some(info)) = (repair, info) {
+            for mat in &repair.materials {
+                if info.materials.contains(mat) {
+                    if let Some(comp) = reg
+                        .material(mat)
+                        .and_then(|m| m.repaired_with.as_deref())
+                    {
+                        component_id = reg.id_of(Kind::Item, comp);
+                        component_name = Self::item_display_name(reg, component_id);
+                        break;
+                    }
+                }
+            }
+        }
+        // handle_components: need = max(1, ceil(volume_ml *
+        // cost_scaling / 250)).
+        let volume_ml = info.and_then(|it| it.volume_ml).unwrap_or(0) as f32;
+        let cost_scaling = repair.and_then(|r| r.cost_scaling).unwrap_or(0.1);
+        let need = ((volume_ml * cost_scaling / 250.0).ceil() as i64).max(1);
+        let have = if component_id == 0 {
+            0
+        } else {
+            self.carried
+                .iter()
+                .filter(|(s, _)| *s == component_id)
+                .map(|(_, n)| *n as i64)
+                .sum()
+        };
+        // repair_recipe_difficulty: hardest material's
+        // repair_difficulty; 10 when none is defined.
+        let difficulty = info
+            .map(|it| {
+                it.materials
+                    .iter()
+                    .filter_map(|m| {
+                        reg.material(m).and_then(|md| md.repair_difficulty)
+                    })
+                    .max()
+                    .unwrap_or(10)
+            })
+            .unwrap_or(10);
+        // repair_chance (RT_REPAIR): action difficulty is
+        // the damage level.
+        let skill_id = repair.and_then(|r| r.skill.as_deref()).unwrap_or("");
+        let skill = self.player_skill(skill_id) as f32;
+        let tool_quality = repair.and_then(|r| r.tool_quality).unwrap_or(0) as f32;
+        let total_difficulty = difficulty + DefRegistry::damage_level(self.item_damage(id));
+        let mut damage_chance = (total_difficulty as f32
+            - skill
+            - (tool_quality + self.player_stats.dexterity as f32) / 5.0)
+            / 100.0;
+        damage_chance = damage_chance.clamp(0.0, 1.0);
+        let mut success =
+            (10.0 + 2.0 * skill - 2.0 * total_difficulty as f32 + tool_quality / 5.0)
+                / 100.0;
+        success = success.clamp(0.0, 1.0 - damage_chance);
+        RepairEval {
+            component_id,
+            component_name,
+            have,
+            need,
+            difficulty,
+            success,
+            damage_chance,
+            skill_id: skill_id.to_string(),
+            skill_level: skill as i32,
+        }
+    }
+
+    /// Why `tool_id` cannot repair `id`, in CDDA's
+    /// `can_repair_target` order with its messages, or
+    /// None when an attempt may proceed. The one addition
+    /// is the zero-success-chance refusal: CDDA lets the
+    /// attempt roll and fail damagingly ("beyond your
+    /// current level of expertise"); the bounded FULL loop
+    /// refuses up front with that line plus the numbers,
+    /// so a hopeless repair never silently eats time.
+    pub fn repair_refusal(
+        &self,
+        reg: &DefRegistry,
+        tool_id: u32,
+        id: u32,
+    ) -> Option<String> {
+        let tool_name = Self::item_display_name(reg, tool_id);
+        let name = Self::item_display_name(reg, id);
+        let repair = reg
+            .def_by_id(Kind::Item, tool_id)
+            .and_then(|d| d.item.as_ref())
+            .and_then(|it| it.repair.as_ref());
+        let Some(repair) = repair else {
+            return Some(format!("You cannot repair items with the {tool_name}."));
+        };
+        if !self.carried.iter().any(|(s, _)| *s == tool_id) {
+            return Some(format!("You do not have the {tool_name}."));
+        }
+        if !self.carried.iter().any(|(s, _)| *s == id) {
+            return Some("You do not have that item!".to_string());
+        }
+        let info = reg
+            .def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref());
+        if info.is_some_and(|it| it.gun.is_some()) {
+            return Some("That requires gunsmithing tools.".to_string());
+        }
+        if !Self::repairable_type(reg, id) {
+            return Some("You cannot repair this type of item.".to_string());
+        }
+        // The component item itself cannot be repaired by
+        // the tool that consumes it (can_repair_target).
+        let sid = reg.string_of(Kind::Item, id).unwrap_or("");
+        if repair.materials.iter().any(|m| {
+            reg.material(m)
+                .and_then(|md| md.repaired_with.as_deref())
+                == Some(sid)
+        }) {
+            return Some(
+                "This can be used to repair other items, not itself.".to_string(),
+            );
+        }
+        if !self.repair_material_match(reg, tool_id, id) {
+            let mats: Vec<String> = repair
+                .materials
+                .iter()
+                .map(|m| {
+                    let mat_name = reg
+                        .material(m)
+                        .and_then(|md| md.name.clone())
+                        .unwrap_or_else(|| m.clone());
+                    match reg.material(m).and_then(|md| md.repaired_with.as_deref()) {
+                        Some(comp) => format!(
+                            "{mat_name} (repaired using {})",
+                            Self::item_display_name(reg, reg.id_of(Kind::Item, comp))
+                        ),
+                        None => mat_name,
+                    }
+                })
+                .collect();
+            return Some(format!(
+                "Your {name} is not made of any of: {}",
+                mats.join(", ")
+            ));
+        }
+        if self.item_damage(id) <= 0 {
+            return Some(format!(
+                "You cannot improve your {name} any more this way."
+            ));
+        }
+        let eval = self.repair_eval(reg, tool_id, id);
+        if eval.component_id == 0 || eval.have < eval.need {
+            return Some(format!(
+                "You don't have enough clean {} to do that.  Have: {}, need: {}",
+                eval.component_name, eval.have, eval.need
+            ));
+        }
+        if eval.success <= 0.0 {
+            return Some(format!(
+                "It seems working on your {name} is just beyond your current level of expertise. ({} {}, difficulty {})",
+                eval.skill_id, eval.skill_level, eval.difficulty
+            ));
+        }
+        None
+    }
+
+    /// Execute a repair (the centralized dispatcher behind
+    /// the selector confirm and any future Modern entry):
+    /// CDDA's FULL repeat loop, bounded. Returns the
+    /// elapsed seconds the caller spends as the turn, or
+    /// None when refused (the refusal is logged; no time
+    /// passes). Each attempt costs the tool's move_cost
+    /// (100 moves = 1 second); each success consumes the
+    /// component need and removes one damage step (1000);
+    /// a damaging failure adds one step (destroying at the
+    /// ceiling) and stops.
+    pub fn execute_repair(
+        &mut self,
+        reg: &DefRegistry,
+        tool_id: u32,
+        id: u32,
+    ) -> Option<i64> {
+        if let Some(refusal) = self.repair_refusal(reg, tool_id, id) {
+            self.log(refusal);
+            return None;
+        }
+        let name = Self::item_display_name(reg, id);
+        let move_cost = reg
+            .def_by_id(Kind::Item, tool_id)
+            .and_then(|d| d.item.as_ref())
+            .and_then(|it| it.repair.as_ref())
+            .and_then(|r| r.move_cost)
+            .unwrap_or(500);
+        let attempt_seconds = ((move_cost as i64) / 100).max(1);
+        let mut seconds: i64 = 0;
+        // Attempt cap: CDDA's activity is interruptible;
+        // the bounded loop caps at 500 attempts so a
+        // near-zero success chance cannot eat a day.
+        for _ in 0..500 {
+            if self.item_damage(id) <= 0 {
+                break;
+            }
+            let eval = self.repair_eval(reg, tool_id, id);
+            if eval.success <= 0.0 {
+                self.log(format!(
+                    "It seems working on your {name} is just beyond your current level of expertise."
+                ));
+                break;
+            }
+            if eval.have < eval.need {
+                self.log(format!(
+                    "You don't have enough clean {} to do that.  Have: {}, need: {}",
+                    eval.component_name, eval.have, eval.need
+                ));
+                break;
+            }
+            seconds += attempt_seconds;
+            let roll = (self.rng.next_u64() % 1_000_000) as f32 / 1_000_000.0;
+            if roll > 1.0 - eval.damage_chance {
+                // Damaging failure (repair_item_actor::repair).
+                let before = DefRegistry::damage_indicator(self.item_damage(id));
+                let destroyed =
+                    self.mod_item_damage(reg, id, crate::defs::ITEM_DAMAGE_STEP);
+                if destroyed {
+                    self.log(format!("You damage your {name}!  You destroy it!"));
+                } else {
+                    let after =
+                        DefRegistry::damage_indicator(self.item_damage(id));
+                    self.log(format!(
+                        "You damage your {name}!  ( {before}-> {after})"
+                    ));
+                }
+                break;
+            }
+            if roll < eval.success {
+                let before = DefRegistry::damage_indicator(self.item_damage(id));
+                for _ in 0..eval.need {
+                    self.carried_remove_one(eval.component_id);
+                }
+                self.prune_designations();
+                self.mod_item_damage(reg, id, -crate::defs::ITEM_DAMAGE_STEP);
+                let after = DefRegistry::damage_indicator(self.item_damage(id));
+                if self.item_damage(id) > 0 {
+                    self.log(format!(
+                        "You repair your {name}!  ( {before}-> {after})"
+                    ));
+                } else {
+                    self.log(format!(
+                        "You repair your {name} completely!  ( {before}-> {after})"
+                    ));
+                }
+            }
+            // Neutral attempt: time passes, nothing changes
+            // (CDDA retries silently in the activity).
+        }
+        Some(seconds.max(attempt_seconds))
+    }
+
     /// The wait/sleep picker's entries (Lane M2): CDDA's
     /// `wait` popup (handle_action.cpp) — the fixed
     /// durations ('1'..'8') and the diurnal entries resolved
@@ -1807,6 +2235,51 @@ impl World {
             }
         }
         self.worn.retain(|id| self.carried.iter().any(|(s, _)| s == id));
+    }
+
+    /// Raw condition damage of the carried stack `id`
+    /// (slice 2b; 0 = undamaged / unknown).
+    pub fn item_damage(&self, id: u32) -> i32 {
+        self.item_damage.get(&id).copied().unwrap_or(0)
+    }
+
+    /// Set a stack's raw damage, clamped to CDDA's
+    /// 0..=4000 (fixture / future-progression write path,
+    /// the `set_player_skill` shape).
+    pub fn set_item_damage(&mut self, id: u32, damage: i32) {
+        let damage = damage.clamp(0, crate::defs::ITEM_DAMAGE_MAX);
+        if damage == 0 {
+            self.item_damage.remove(&id);
+        } else {
+            self.item_damage.insert(id, damage);
+        }
+    }
+
+    /// Apply a raw damage delta to a carried stack
+    /// (CDDA `item::mod_damage`): returns true when the
+    /// item is destroyed (damage would exceed 4000) — one
+    /// unit leaves carried, designations prune, and any
+    /// remaining units of the stack start undamaged (the
+    /// per-stack model's declared consequence).
+    /// UNBREAKABLE items never take damage.
+    pub fn mod_item_damage(&mut self, reg: &DefRegistry, id: u32, delta: i32) -> bool {
+        let unbreakable = reg
+            .def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref())
+            .is_some_and(|it| it.flags.iter().any(|f| f == "UNBREAKABLE"));
+        if unbreakable && delta > 0 {
+            return false;
+        }
+        let next = self.item_damage(id) + delta;
+        if delta > 0 && next > crate::defs::ITEM_DAMAGE_MAX {
+            self.item_damage.remove(&id);
+            if self.carried_remove_one(id) {
+                self.prune_designations();
+            }
+            return true;
+        }
+        self.set_item_damage(id, next);
+        false
     }
 
     /// The first carried stack in list order (S6 drop rule:
@@ -2353,6 +2826,12 @@ impl World {
                 let mut row = Self::item_row(reg, id, n);
                 row.worn = self.is_worn(id);
                 row.wielded = self.wielded_item() == Some(id);
+                row.damage = self.item_damage(id);
+                if row.damage > 0 {
+                    if let Some(def) = reg.def_by_id(Kind::Item, id) {
+                        row.props = reg.item_property_lines(def, row.damage);
+                    }
+                }
                 row
             })
             .collect();
@@ -2391,10 +2870,16 @@ impl World {
                             item_id: String::new(),
                             materials: Vec::new(),
                             price_cents: None,
+                            damage: 0,
+                            props: Vec::new(),
                         }
                     } else {
                         let (id, n) = self.carried[m as usize];
-                        Self::item_row(reg, id, n)
+                        let mut row = Self::item_row(reg, id, n);
+                        row.worn = self.is_worn(id);
+                        row.wielded = self.wielded_item() == Some(id);
+                        row.damage = self.item_damage(id);
+                        row
                     }
                 })
                 .collect()
@@ -2579,6 +3064,36 @@ impl World {
         } else {
             None
         };
+        // Slice 2b repair selector data (only while it is
+        // up): candidate rows + CDDA's hint line inputs.
+        let (repair_rows, repair_tool_name, repair_skill_line) =
+            if self.ui.state() == UiState::RepairSelect {
+                match self.ui.repair_tool_id() {
+                    Some(tool_id) => {
+                        let repair = reg
+                            .def_by_id(Kind::Item, tool_id)
+                            .and_then(|d| d.item.as_ref())
+                            .and_then(|it| it.repair.as_ref());
+                        let skill_line = repair
+                            .and_then(|r| r.skill.as_deref())
+                            .map(|skill| {
+                                format!(
+                                    "Skill used: {skill} ({})",
+                                    self.player_skill(skill)
+                                )
+                            })
+                            .unwrap_or_default();
+                        (
+                            self.repair_candidates(reg, tool_id),
+                            Self::item_display_name(reg, tool_id),
+                            skill_line,
+                        )
+                    }
+                    None => (Vec::new(), String::new(), String::new()),
+                }
+            } else {
+                (Vec::new(), String::new(), String::new())
+            };
         let (nearby_items, nearby_monsters) =
             if self.ui.state() == UiState::ListItems {
                 self.nearby_list_entries(reg)
@@ -2669,6 +3184,9 @@ impl World {
             character,
             nearby_items,
             nearby_monsters,
+            repair_rows,
+            repair_tool_name,
+            repair_skill_line,
         }
     }
 
@@ -3273,7 +3791,8 @@ impl World {
             | UiState::ActionMenu
             | UiState::CompareSelect
             | UiState::Compare
-            | UiState::RelatedRecipes => false,
+            | UiState::RelatedRecipes
+            | UiState::RepairSelect => false,
             UiState::Inventory => {
                 self.ui.effective_menu_style(MenuId::Inventory)
                     == MenuStyle::Modern
@@ -3350,7 +3869,8 @@ impl World {
                 | UiState::ActionMenu
                 | UiState::CompareSelect
                 | UiState::Compare
-                | UiState::RelatedRecipes => {
+                | UiState::RelatedRecipes
+                | UiState::RepairSelect => {
                     unreachable!("menu_modern gates these states out")
                 }
             };
@@ -3940,6 +4460,17 @@ impl World {
             // here, exactly as before.
             let part = self.pick_hit_part();
             self.player_parts[part] = (self.player_parts[part] - damage).max(0);
+            // Slice 2b damage source: worn armor covering
+            // the hit part can be damaged by the hit
+            // (CDDA item::damage_armor_durability). The
+            // sim's damage carries no type, so bash
+            // resistance is the armor's own resist for
+            // every player damage source (monster melee
+            // and fire fields both land here) — declared.
+            // No armor mitigation is applied to the player
+            // damage itself (pre-existing sim model; this
+            // slice adds condition, not mitigation).
+            self.damage_worn_armor(reg, part, damage);
             self.refresh_player_aggregate(reg);
             return false;
         }
@@ -3954,6 +4485,81 @@ impl World {
         }
         self.sync_hp_frac(reg, id);
         false
+    }
+
+    /// Worn-armor condition damage from one hit on
+    /// `part` (slice 2b): CDDA's logistic chance
+    /// (item.cpp `damage_armor_durability`): resist =
+    /// FRAGILE ? own*0.6666 : max(10, own*1.3333);
+    /// chance = 0.8/(1+exp(-(damage-resist))) divided by
+    /// the covered body-part count; STURDY items are
+    /// immune below their resist. One RNG draw per
+    /// covering worn stack, in worn order. A damaged
+    /// stack takes one damage step (1000); exceeding the
+    /// ceiling destroys one unit.
+    fn damage_worn_armor(&mut self, reg: &DefRegistry, part: usize, damage: i32) {
+        const PART_COVERS: [&str; 6] =
+            ["head", "torso", "arm_l", "arm_r", "leg_l", "leg_r"];
+        let cover = PART_COVERS[part];
+        for id in self.worn.clone() {
+            let Some(def) = reg.def_by_id(Kind::Item, id) else {
+                continue;
+            };
+            let Some(info) = def.item.as_ref() else {
+                continue;
+            };
+            let covering: Vec<&crate::defs::ArmorPortion> = info
+                .armor
+                .iter()
+                .filter(|p| p.covers.iter().any(|c| c == cover))
+                .collect();
+            if covering.is_empty() {
+                continue;
+            }
+            if info.flags.iter().any(|f| f == "UNBREAKABLE") {
+                continue;
+            }
+            // The armor's own bash resist on this part:
+            // the strongest covering portion (CDDA rolls
+            // per material cover; bounded to the portion
+            // value the property lines print).
+            let own = covering
+                .iter()
+                .filter_map(|p| reg.portion_protection(info, p, "bash"))
+                .fold(0.0f32, f32::max);
+            let fragile = info.flags.iter().any(|f| f == "FRAGILE");
+            let sturdy = info.flags.iter().any(|f| f == "STURDY");
+            let resist = if fragile {
+                own * 0.6666
+            } else {
+                (own * 1.3333).max(10.0)
+            };
+            if sturdy && (damage as f32) < resist {
+                continue;
+            }
+            let covered_parts: std::collections::HashSet<&str> = info
+                .armor
+                .iter()
+                .flat_map(|p| p.covers.iter().map(String::as_str))
+                .collect();
+            let chance = 0.8
+                / (1.0 + (-(damage as f32 - resist)).exp())
+                / covered_parts.len().max(1) as f32;
+            let roll = (self.rng.next_u64() % 1_000_000) as f32 / 1_000_000.0;
+            if roll < chance {
+                let name = Self::item_display_name(reg, id);
+                if self.mod_item_damage(reg, id, crate::defs::ITEM_DAMAGE_STEP) {
+                    self.log(format!("Your {name} is destroyed!"));
+                } else {
+                    let adj = reg.condition_adjective(def, self.item_damage(id));
+                    if adj.is_empty() {
+                        self.log(format!("Your {name} is damaged!"));
+                    } else {
+                        self.log(format!("Your {name} is {adj}!"));
+                    }
+                }
+            }
+        }
     }
 
     /// Pick the body part a hit on the player lands on

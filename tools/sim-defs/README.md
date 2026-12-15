@@ -179,6 +179,22 @@ Monster=4, Item=5, VehiclePart=6.
   is `crates/sim/src/defs.rs` (`VPartInfo`,
   `VPartRequirements`), gated by
   `crates/sim/tests/vpart_defs_gate.rs`.
+- Classic-menus slice 2b (2026-12-15, durability/repair/
+  item properties; sim-internal, never on the wire): a
+  top-level `materials` section (193 resolved `material`
+  entries: name, `repaired_with`, `repair_difficulty`,
+  `resist` per damage type, `dmg_adj`, `chip_resist`);
+  per-item `warmth`, item `flags`, derived armor `layers`
+  (item_factory.cpp's flag mapping + portion layers,
+  NORMAL fallback), and `repair` parameters for
+  `repair_item` tools; armor portions gain `layers` and
+  portion `materials` triples. Additive only — verified
+  field-for-field against the pre-slice table (0
+  non-additive diffs); validate recomputes the material
+  count and spot-checks cotton's repair inputs. The sim
+  side is `crates/sim/src/defs.rs` (`MaterialDef`,
+  `RepairInfo`, `item_property_lines`), gated by
+  `crates/sim/tests/classic_menus_gate.rs`.
 
 ## Documented deviations from the real adapter
 

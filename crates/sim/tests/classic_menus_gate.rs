@@ -627,3 +627,302 @@ fn drop_worn_directly_from_classic_selector() {
     assert!(contains(&world, "t-shirt"), "transfer lists worn: {:?}", rows(&world));
     assert!(contains(&world, "[worn]"), "transfer worn marker: {:?}", rows(&world));
 }
+
+// ---- Classic-menus slice 2b: durability / repair / properties ----
+
+fn add_item(world: &mut World, reg: &DefRegistry, sid: &str, n: u16) -> u32 {
+    let id = reg.id_of(sim::defs::Kind::Item, sid);
+    assert_ne!(id, 0, "{sid} in defs");
+    for _ in 0..n {
+        world.carried_add(id);
+    }
+    id
+}
+
+/// Durability display + item properties (Joey 2026-12-15):
+/// per-stack raw damage 0..=4000 (CDDA itype damage_max),
+/// level = clamp(1+4*dmg/4000) (itype::damage_level),
+/// indicator + material dmg_adj wording (cotton level 3 =
+/// "torn"), shown on Classic inventory rows, the
+/// item-action detail, and compare — with real protection
+/// (material resist x thickness, damage-reduced), warmth,
+/// coverage, encumbrance, layer, material from the
+/// imported defs/material table. Modern shows none of it
+/// yet (mockup pending); the state is shared.
+#[test]
+fn durability_display_and_item_properties_classic() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let tshirt = reg.id_of(sim::defs::Kind::Item, "tshirt");
+    let jacket = add_item(&mut world, &reg, "jacket_leather", 1);
+    world.set_item_damage(tshirt, 2000); // level 3
+    world.set_item_damage(jacket, 1000); // level 2
+    assert_eq!(sim::DefRegistry::damage_level(2000), 3);
+    assert_eq!(
+        reg.material("cotton").and_then(|m| m.repaired_with.as_deref()),
+        Some("cotton_patchwork"),
+        "material table imported"
+    );
+    drive(&mut world, &reg, "i");
+    let grid = rows(&world);
+    assert!(
+        grid.iter().any(|r| r.contains("t-shirt") && r.contains("|.")),
+        "condition indicator on Classic row: {grid:?}"
+    );
+    // Item-action detail for the t-shirt.
+    click_text(&mut world, &reg, "t-shirt");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "ItemAction");
+    for token in [
+        "Condition:",
+        "torn",
+        "Material: Cotton",
+        "Warmth: 5",
+        "Layer: Close to skin",
+        "Covers torso: coverage 90%",
+        "Protection:",
+        "bash",
+    ] {
+        assert!(contains(&world, token), "detail shows {token}: {:?}", rows(&world));
+    }
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    // Compare jacket (cursor) vs t-shirt: real armor values
+    // replace slice 2's "(not in defs)" armor footer.
+    click_text(&mut world, &reg, "leather jacket");
+    drive(&mut world, &reg, "I");
+    assert_eq!(state(&world), "CompareSelect");
+    click_text(&mut world, &reg, "t-shirt");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Compare", "{:?}", rows(&world));
+    for token in ["Warmth: 25", "Layer: Outer", "encumbrance 8-12", "cut 2.6"] {
+        assert!(contains(&world, token), "compare shows {token}: {:?}", rows(&world));
+    }
+    assert!(
+        !contains(&world, "armor protection: not in defs"),
+        "armor protection now real: {:?}",
+        rows(&world)
+    );
+
+    // Modern interim: no condition marker / property
+    // element in the Modern inventory; state is shared.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let tshirt = reg.id_of(sim::defs::Kind::Item, "tshirt");
+    world.set_item_damage(tshirt, 2000);
+    drive(&mut world, &reg, "i");
+    assert!(!contains(&world, "|."), "no Modern condition marker: {:?}", rows(&world));
+    assert!(!contains(&world, "Warmth"), "no Modern property element: {:?}", rows(&world));
+    assert_eq!(world.item_damage(tshirt), 2000, "shared state");
+}
+
+/// Damage source: combat hits on the player damage worn
+/// armor covering the hit part (CDDA logistic chance);
+/// unworn items take no condition damage; exceeding the
+/// 4000 ceiling destroys one unit and unwears.
+#[test]
+fn combat_hits_damage_worn_armor() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let tshirt = reg.id_of(sim::defs::Kind::Item, "tshirt");
+    world.set_worn(tshirt, true);
+    let pid = world.player_id.unwrap();
+    for _ in 0..300 {
+        if world.item_damage(tshirt) > 0 {
+            break;
+        }
+        world.damage_entity(&reg, pid, 20);
+    }
+    assert!(world.item_damage(tshirt) > 0, "worn armor took condition damage");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("t-shirt")),
+        "damage logged: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    // Control: not worn -> no condition damage.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let tshirt = reg.id_of(sim::defs::Kind::Item, "tshirt");
+    let pid = world.player_id.unwrap();
+    for _ in 0..100 {
+        world.damage_entity(&reg, pid, 20);
+    }
+    assert_eq!(world.item_damage(tshirt), 0, "unworn item undamaged");
+    // Destruction at the ceiling.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let tshirt = reg.id_of(sim::defs::Kind::Item, "tshirt");
+    world.set_worn(tshirt, true);
+    world.set_item_damage(tshirt, 4000);
+    let pid = world.player_id.unwrap();
+    for _ in 0..1000 {
+        if carried_count(&world, &reg, "tshirt") == 0 {
+            break;
+        }
+        world.damage_entity(&reg, pid, 20);
+    }
+    assert_eq!(carried_count(&world, &reg, "tshirt"), 0, "destroyed at ceiling");
+    assert!(!world.is_worn(tshirt), "destruction unwears");
+}
+
+/// Repair success (CDDA Apply-the-tool flow): `a` on the
+/// sewing kit opens "Repair what?" with CDDA's columns;
+/// Enter runs the FULL attempt loop — components consumed
+/// per damage step, condition restored to intact, time
+/// spent, tool not consumed. Item-action activate (`a`)
+/// reaches the same selector. Esc costs no turn.
+#[test]
+fn repair_success_consumes_material_and_time() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let tshirt = reg.id_of(sim::defs::Kind::Item, "tshirt");
+    add_item(&mut world, &reg, "sewing_kit", 1);
+    add_item(&mut world, &reg, "cotton_patchwork", 2);
+    world.set_item_damage(tshirt, 2000);
+    world.set_player_skill("tailor", 10);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "a");
+    assert_eq!(state(&world), "VerbSelect");
+    click_text(&mut world, &reg, "sewing kit");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "RepairSelect", "{:?}", rows(&world));
+    for token in ["Repair what?", "t-shirt", "cotton patch (2/1)", "success", "difficulty 1"] {
+        assert!(contains(&world, token), "repair row shows {token}: {:?}", rows(&world));
+    }
+    assert_eq!(world.game_turn, turn, "opening repair is not a turn");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Gameplay", "{:?}", rows(&world));
+    assert_eq!(world.item_damage(tshirt), 0, "fully repaired");
+    assert_eq!(carried_count(&world, &reg, "cotton_patchwork"), 0, "one patch per step");
+    assert_eq!(carried_count(&world, &reg, "sewing_kit"), 1, "tool not consumed");
+    assert!(world.game_turn > turn, "repair spends time");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("repair your t-shirt completely")),
+        "CDDA completion line: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+
+    // Item-action activate reaches the same selector; Esc
+    // is free.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let tshirt = reg.id_of(sim::defs::Kind::Item, "tshirt");
+    add_item(&mut world, &reg, "sewing_kit", 1);
+    add_item(&mut world, &reg, "cotton_patchwork", 1);
+    world.set_item_damage(tshirt, 1000);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "i");
+    click_text(&mut world, &reg, "sewing kit");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "ItemAction");
+    drive(&mut world, &reg, "a");
+    assert_eq!(state(&world), "RepairSelect", "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn, "repair navigation is not a turn");
+    assert_eq!(world.item_damage(tshirt), 1000, "nothing repaired");
+}
+
+/// Repair refusals, each named, no turn, nothing
+/// consumed: undamaged (no candidates), missing material,
+/// skill too low (zero success chance), wrong tool, and
+/// material mismatch through the dispatcher.
+#[test]
+fn repair_refusals_are_named_and_free() {
+    // Undamaged: CDDA's no-candidates line.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    add_item(&mut world, &reg, "sewing_kit", 1);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "a");
+    click_text(&mut world, &reg, "sewing kit");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn);
+    assert!(
+        world.messages.last().is_some_and(|m| m.text.contains("no items that could be repaired")),
+        "{:?}",
+        world.messages.last().map(|m| &m.text)
+    );
+
+    // Missing material: row shows 0/1, Enter refuses in
+    // place.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let tshirt = reg.id_of(sim::defs::Kind::Item, "tshirt");
+    add_item(&mut world, &reg, "sewing_kit", 1);
+    world.set_item_damage(tshirt, 1000);
+    world.set_player_skill("tailor", 10);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "a");
+    click_text(&mut world, &reg, "sewing kit");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "RepairSelect");
+    assert!(contains(&world, "cotton patch (0/1)"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "RepairSelect", "refusal stays in selector");
+    assert_eq!(world.game_turn, turn, "refusal spends no time");
+    assert_eq!(world.item_damage(tshirt), 1000);
+    assert!(
+        world.messages.last().is_some_and(|m| m.text.contains("don't have enough clean cotton patch")),
+        "{:?}",
+        world.messages.last().map(|m| &m.text)
+    );
+
+    // Skill too low: leather (difficulty 3) at level 4,
+    // tailor 0 -> zero success chance.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let jacket = add_item(&mut world, &reg, "jacket_leather", 1);
+    add_item(&mut world, &reg, "sewing_kit", 1);
+    add_item(&mut world, &reg, "leather", 2);
+    world.set_item_damage(jacket, 3000);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "a");
+    click_text(&mut world, &reg, "sewing kit");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "RepairSelect", "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "RepairSelect");
+    assert_eq!(world.game_turn, turn);
+    assert_eq!(carried_count(&world, &reg, "leather"), 2, "nothing consumed");
+    assert!(
+        world.messages.last().is_some_and(|m| m.text.contains("beyond your current level of expertise")),
+        "{:?}",
+        world.messages.last().map(|m| &m.text)
+    );
+
+    // Dispatcher refusals: wrong tool, material mismatch,
+    // undamaged target.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let tshirt = reg.id_of(sim::defs::Kind::Item, "tshirt");
+    let hammer = add_item(&mut world, &reg, "hammer", 1);
+    let welder = add_item(&mut world, &reg, "welder", 1);
+    let kit = add_item(&mut world, &reg, "sewing_kit", 1);
+    world.set_item_damage(tshirt, 1000);
+    assert!(world.execute_repair(&reg, hammer, tshirt).is_none());
+    assert!(world.messages.last().is_some_and(|m| m.text.contains("cannot repair items with")));
+    assert!(world.execute_repair(&reg, welder, tshirt).is_none());
+    assert!(world.messages.last().is_some_and(|m| m.text.contains("not made of any of")));
+    world.set_item_damage(tshirt, 0);
+    assert!(world.execute_repair(&reg, kit, tshirt).is_none());
+    assert!(world.messages.last().is_some_and(|m| m.text.contains("cannot improve")));
+}
+
+/// Interim Modern repair: the shared Apply handler opens
+/// the Classic repair selector under global Modern with
+/// no MenuView/HudView publish, and execution works.
+#[test]
+fn interim_modern_repair_uses_classic_selector() {
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let tshirt = reg.id_of(sim::defs::Kind::Item, "tshirt");
+    add_item(&mut world, &reg, "sewing_kit", 1);
+    add_item(&mut world, &reg, "cotton_patchwork", 1);
+    world.set_item_damage(tshirt, 1000);
+    world.set_player_skill("tailor", 10);
+    drive(&mut world, &reg, "a");
+    click_text(&mut world, &reg, "sewing kit");
+    if state(&world) != "RepairSelect" {
+        let msgs = world.apply_input(&reg, &code(KEY_ENTER));
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+            "no MenuView for interim repair"
+        );
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "no HudView seating for interim repair"
+        );
+    }
+    assert_eq!(state(&world), "RepairSelect", "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.item_damage(tshirt), 0, "Modern-path repair executes");
+}

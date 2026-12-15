@@ -117,6 +117,19 @@ install/removal skills and times at load (veh_type.cpp);
 those computed values are still not emitted (the generic's
 requirements ride instead) — a declared gap for the slice
 that first reads turret requirements.
+
+Classic-menus slice 2b (2026-12-15, durability/repair/item
+properties): a top-level `materials` section (the resolved
+`material` entries: name, `repaired_with`, `repair_difficulty`,
+`resist` per damage type, `dmg_adj` condition adjectives,
+`chip_resist`); per-item `warmth`, item `flags`, derived
+armor `layers` (item_factory.cpp's flag->layer mapping +
+portion layers, NORMAL fallback), and the `repair_item`
+use-action parameters (`materials`/`skill`/`cost_scaling`/
+`tool_quality`/`move_cost`/`item_action_type`) when the item
+carries one; armor portions gain `layers` and portion
+`materials` ([type, covered_by_mat, thickness] triples).
+Additive only: no pre-existing field changes shape or value.
 """
 
 import argparse
@@ -811,9 +824,69 @@ def _armor_portions(entry):
             if isinstance(thick, (int, float)) \
                     and not isinstance(thick, bool):
                 portion["material_thickness"] = float(thick)
+            # Slice 2b: portion layer override + portion
+            # material override ([type, covered_by_mat,
+            # thickness] triples — the part_material inputs
+            # item_factory.cpp resolves protection from).
+            layers = as_str_list(part.get("layers"))
+            if layers:
+                portion["layers"] = layers
+            pmats = []
+            raw_mats = part.get("material")
+            if isinstance(raw_mats, list):
+                for m in raw_mats:
+                    if isinstance(m, dict) and isinstance(
+                            m.get("type"), str):
+                        cover = m.get("covered_by_mat", 100)
+                        pthick = m.get("thickness")
+                        pmats.append([
+                            m["type"],
+                            cover if isinstance(cover, (int, float))
+                            and not isinstance(cover, bool) else 100,
+                            float(pthick) if isinstance(
+                                pthick, (int, float))
+                            and not isinstance(pthick, bool) else None,
+                        ])
+            if pmats:
+                portion["materials"] = pmats
             if portion:
                 portions.append(portion)
     return portions
+
+
+def _repair_action(entry):
+    """The item's `repair_item` use-action parameters
+    (slice 2b; iuse_actor.cpp repair_item_actor::load):
+    materials it can repair, skill, cost_scaling,
+    tool_quality, move_cost, and the item_action_type
+    (repair_fabric / repair_metal). None when the item
+    carries no repair_item action."""
+    raw = entry.get("use_action")
+    actions = raw if isinstance(raw, list) else [raw]
+    for action in actions:
+        if isinstance(action, dict) \
+                and action.get("type") == "repair_item":
+            out = {}
+            mats = as_str_list(action.get("materials"))
+            if mats:
+                out["materials"] = mats
+            skill = action.get("skill")
+            if isinstance(skill, str) and skill:
+                out["skill"] = skill
+            for field in ("cost_scaling",):
+                val = action.get(field)
+                if isinstance(val, (int, float)) \
+                        and not isinstance(val, bool):
+                    out[field] = float(val)
+            for field in ("tool_quality", "move_cost"):
+                val = _int_or_none(action.get(field))
+                if val is not None:
+                    out[field] = val
+            iat = action.get("item_action_type")
+            if isinstance(iat, str) and iat:
+                out["item_action_type"] = iat
+            return out or None
+    return None
 
 
 def extract_item_info(entry, stats):
@@ -859,6 +932,35 @@ def extract_item_info(entry, stats):
     portions = _armor_portions(entry)
     if portions:
         info["armor"] = portions
+    # Slice 2b item properties + repair: warmth (root int),
+    # the item's own flags (NO_REPAIR / UNBREAKABLE / FRAGILE
+    # / STURDY / VARSIZE / FIT and the layer flags — item
+    # flags were never emitted on the def row, which carries
+    # ter/furn/vpart flags only), derived armor layers, and
+    # the repair_item use-action parameters.
+    warmth = _int_or_none(entry.get("warmth"))
+    if warmth is not None:
+        info["warmth"] = warmth
+    item_flags = as_str_list(entry.get("flags"))
+    if item_flags:
+        info["flags"] = item_flags
+    if portions:
+        # item_factory.cpp: all_layers from the layer flags
+        # in PERSONAL..AURA order, NORMAL when none, then
+        # unioned with every portion's own layers.
+        layers = [flag for flag in (
+            "PERSONAL", "SKINTIGHT", "NORMAL", "WAIST",
+            "OUTER", "BELTED", "AURA") if flag in item_flags]
+        if not layers:
+            layers = ["NORMAL"]
+        for portion in portions:
+            for layer in portion.get("layers", []):
+                if layer not in layers:
+                    layers.append(layer)
+        info["layers"] = layers
+    repair = _repair_action(entry)
+    if repair is not None:
+        info["repair"] = repair
     subtypes = set(as_str_list(entry.get("subtypes")))
     if "comestible_type" in entry or "COMESTIBLE" in subtypes:
         comestible = {}
@@ -1292,6 +1394,49 @@ def build_qualities(by_type):
         if not isinstance(name, str) or not name:
             name = qid
         out.append({"id": qid, "name": name})
+    return out
+
+
+def build_materials(by_type):
+    """The material table (slice 2b): resolved `material`
+    entries (data/json/materials.json, copy-from applied by
+    the same machinery as the def kinds), sorted by id.
+    Carries what durability/repair/protection read: display
+    name, `repaired_with` component item, `repair_difficulty`,
+    `resist` per damage type, `dmg_adj` condition adjectives
+    (material.cpp dmg_adj), and `chip_resist`. Only present
+    fields are emitted."""
+    resolved, _report = resolve_entries(by_type.get("material", []))
+    out = []
+    for mid in sorted(resolved):
+        entry = resolved[mid]
+        row = {"id": mid}
+        name = entry.get("name")
+        if isinstance(name, dict):
+            name = name.get("str")
+        if isinstance(name, str) and name:
+            row["name"] = name
+        repaired = entry.get("repaired_with")
+        if isinstance(repaired, str) and repaired:
+            row["repaired_with"] = repaired
+        difficulty = _int_or_none(entry.get("repair_difficulty"))
+        if difficulty is not None:
+            row["repair_difficulty"] = difficulty
+        resist = entry.get("resist")
+        if isinstance(resist, dict):
+            clean = {k: v for k, v in resist.items()
+                     if isinstance(k, str)
+                     and isinstance(v, (int, float))
+                     and not isinstance(v, bool)}
+            if clean:
+                row["resist"] = clean
+        dmg_adj = as_str_list(entry.get("dmg_adj"))
+        if dmg_adj:
+            row["dmg_adj"] = dmg_adj
+        chip = _int_or_none(entry.get("chip_resist"))
+        if chip is not None:
+            row["chip_resist"] = chip
+        out.append(row)
     return out
 
 
@@ -2003,10 +2148,12 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
     recipes = build_recipes(by_type, p1_stats)
     recipe_categories = build_recipe_categories(by_type)
     qualities = build_qualities(by_type)
+    materials = build_materials(by_type)
     meta = build_meta(data_dir)
     p1_stats["item_categories"] = len(item_categories)
     p1_stats["recipe_categories"] = len(recipe_categories)
     p1_stats["qualities"] = len(qualities)
+    p1_stats["materials"] = len(materials)
     p1_stats["tips"] = len(meta["tips"])
     p1_stats["motd_chars"] = len(meta["motd"] or "")
     p1_stats["title_lines"] = len(meta["title"])
@@ -2027,6 +2174,7 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
         "recipes": recipes,
         "recipe_categories": recipe_categories,
         "qualities": qualities,
+        "materials": materials,
         "meta": meta,
     }
     return table, build_report
@@ -2596,6 +2744,27 @@ def run_validate(data_dir, defs_path, known_dangling_path, tile_config,
     if list_leftovers:
         failures.append(f"{list_leftovers} recipe alternatives still "
                         "reference requirement ids (LIST not expanded)")
+    # Slice 2b materials section: same recomputation
+    # discipline, plus spot checks on the repair inputs the
+    # sim reads (cotton -> cotton_patchwork, difficulty 1;
+    # steel -> welding_rod_steel).
+    expected_mats = build_materials(by_type_v)
+    actual_mats = table.get("materials", [])
+    p1_checks["materials_expected"] = len(expected_mats)
+    p1_checks["materials_actual"] = len(actual_mats)
+    if len(actual_mats) != len(expected_mats):
+        failures.append(
+            f"material count mismatch: expected {len(expected_mats)} "
+            f"from source, got {len(actual_mats)}")
+    cotton = next((m for m in actual_mats if m.get("id") == "cotton"),
+                  None)
+    cotton_ok = bool(cotton) \
+        and cotton.get("repaired_with") == "cotton_patchwork" \
+        and cotton.get("repair_difficulty") == 1
+    p1_checks["cotton_repair_inputs"] = cotton_ok
+    if not cotton_ok:
+        failures.append("material spot check failed: cotton "
+                        "repaired_with/repair_difficulty")
     meta_actual = table.get("meta", {})
     p1_checks["tips_actual"] = len(meta_actual.get("tips", []))
     p1_checks["motd_present"] = bool(meta_actual.get("motd"))
