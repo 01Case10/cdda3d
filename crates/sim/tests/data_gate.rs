@@ -361,3 +361,33 @@ fn p1_old_format_defs_still_load() {
     assert_eq!(reg.motd(), None);
     assert!(reg.tips().is_empty());
 }
+
+/// Slice 6: bionic/mutation/heal import — counts and
+/// spot values from the 0.I-1 corpus, plus old-format
+/// tolerance (sections absent -> empty tables).
+#[test]
+fn slice6_bionic_mutation_heal_import() {
+    let reg = registry();
+    assert_eq!(reg.bionics().len(), 128, "bionic table");
+    assert_eq!(reg.mutations().len(), 959, "mutation table");
+    let ads = reg.bionic("bio_ads").expect("bio_ads");
+    assert_eq!(ads.act_cost_j, Some(1000));
+    assert!(ads.toggled() && ads.activatable());
+    let batteries = reg.bionic("bio_batteries").expect("bio_batteries");
+    assert_eq!(batteries.fuel_options, vec!["battery".to_string()]);
+    assert!(batteries.fueled());
+    assert!(reg.bionic("bio_power_storage").is_some_and(|b| !b.activatable()));
+    let biolum = reg.mutation("BIOLUM1").expect("BIOLUM1");
+    assert!(biolum.active && biolum.kcal);
+    assert_eq!(biolum.cost, Some(9));
+    assert!(reg.mutation("TOUGH").is_some_and(|m| !m.active && m.starting_trait));
+    assert!(reg.mutation("NIGHTVISION").is_some_and(|m| m.starts_active));
+    let bandages = reg
+        .def_by_string(Kind::Item, "bandages")
+        .and_then(|d| d.item.as_ref())
+        .and_then(|i| i.heal.as_ref())
+        .expect("bandages heal params");
+    assert_eq!(bandages.bandages_power, Some(4.0));
+    assert_eq!(bandages.bleed, Some(15));
+    assert_eq!(bandages.move_cost, Some(6000));
+}

@@ -581,6 +581,15 @@ pub struct World {
     /// still counts), and the designation prunes when the
     /// stack leaves `carried` entirely.
     worn: Vec<u32>,
+    /// Sort-armor bounded state (Classic-menus slice 6),
+    /// keyed by item wire id like `item_damage`:
+    /// TOGGLE_CLOTH hidden set, CHANGE_SIDE flipped set
+    /// (sided pieces only — see `execute_sort_armor_action`),
+    /// and ASSIGN_INVLETS letters. Retained keyed by kind
+    /// when a piece is removed (the item_damage shape).
+    worn_hidden: HashSet<u32>,
+    worn_side_flipped: HashSet<u32>,
+    item_invlets: HashMap<u32, char>,
     /// Item condition (Classic-menus slice 2b): raw CDDA
     /// damage (0..=4000, itype.h `damage_max_`) per carried
     /// stack, keyed by item wire id — the same designation
@@ -814,31 +823,79 @@ impl PlayerVitals {
     }
 }
 
-/// One trait entry. Trait defs are not in the imported
-/// corpus (0 trait defs), so name defaults to the id and
-/// description is empty until that import lands.
+/// One trait/mutation entry. CDDA traits ARE mutation
+/// defs (slice 6 import); name/description resolve from
+/// the def table at view time, so `name` here is only
+/// the pre-import fallback (the id). `powered` is the
+/// activatable-mutation on state, `invlet` its MUTATIONS
+/// screen letter, `show_sprite` the TOGGLE_SPRITE state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CharacterEntry {
     pub id: String,
     pub name: String,
     pub description: String,
+    pub powered: bool,
+    pub invlet: char,
+    pub show_sprite: bool,
 }
 impl CharacterEntry {
     pub fn from_id(id: &str) -> Self {
-        CharacterEntry { id: id.to_string(), name: id.to_string(), description: String::new() }
+        CharacterEntry {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            powered: false,
+            invlet: '\0',
+            show_sprite: true,
+        }
     }
 }
+/// One installed bionic (slice 6): `activated` is the
+/// powered state, `invlet` its BIONICS screen letter,
+/// `show_sprite`/`safe_fuel`/`auto_start` the bounded
+/// toggle states (TOGGLE_SPRITE / TOGGLE_SAFE_FUEL /
+/// TOGGLE_AUTO_START). Name/description resolve from
+/// the def table at view time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BionicEntry {
     pub id: String,
     pub name: String,
     pub description: String,
     pub activated: bool,
+    pub invlet: char,
+    pub show_sprite: bool,
+    pub safe_fuel: bool,
+    pub auto_start: bool,
 }
 impl BionicEntry {
     pub fn from_id(id: &str) -> Self {
-        BionicEntry { id: id.to_string(), name: id.to_string(), description: String::new(), activated: false }
+        BionicEntry {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            activated: false,
+            invlet: '\0',
+            show_sprite: true,
+            safe_fuel: false,
+            auto_start: false,
+        }
     }
+}
+
+/// CDDA's invlet alphabet for bionics/mutations
+/// (bionics_ui.cpp / mutation_ui.cpp `inv_chars`; `!`,
+/// `-`, `=` are reserved and never assigned).
+pub const INVLET_CHARS: &str =
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\"#&()*+./:;@[\\]^_{|}";
+
+/// First unassigned invlet from `INVLET_CHARS` given the
+/// taken set; '\0' when the alphabet is exhausted
+/// (CDDA leaves such entries letterless too).
+pub fn next_invlet(taken: &[char]) -> char {
+    INVLET_CHARS
+        .chars()
+        .find(|c| !taken.contains(c))
+        .unwrap_or('\0')
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectEntry {
@@ -1544,6 +1601,9 @@ impl World {
             selected_ammo: None,
             fire_burst: false,
             worn: Vec::new(),
+            worn_hidden: HashSet::new(),
+            worn_side_flipped: HashSet::new(),
+            item_invlets: HashMap::new(),
             item_damage: HashMap::new(),
             container_contents: HashMap::new(),
             auto_pickup: std::collections::HashSet::new(),
@@ -1569,8 +1629,38 @@ impl World {
                 for (k, value) in &scene.vitals { v.set(k, *value); }
                 v
             },
-            player_traits: scene.traits.iter().map(|id| CharacterEntry::from_id(id)).collect(),
-            player_bionics: scene.bionics.iter().map(|id| BionicEntry::from_id(id)).collect(),
+            // Slice 6: scene-seeded traits/bionics get
+            // invlets in seed order; starts_active
+            // mutations and activated_on_install bionics
+            // start powered (their defs' install state).
+            player_traits: {
+                let mut out: Vec<CharacterEntry> = Vec::new();
+                for id in &scene.traits {
+                    let taken: Vec<char> = out.iter().map(|t| t.invlet).collect();
+                    let mut entry = CharacterEntry::from_id(id);
+                    entry.invlet = next_invlet(&taken);
+                    entry.powered = reg
+                        .mutation(id)
+                        .map(|m| m.starts_active)
+                        .unwrap_or(false);
+                    out.push(entry);
+                }
+                out
+            },
+            player_bionics: {
+                let mut out: Vec<BionicEntry> = Vec::new();
+                for id in &scene.bionics {
+                    let taken: Vec<char> = out.iter().map(|b| b.invlet).collect();
+                    let mut entry = BionicEntry::from_id(id);
+                    entry.invlet = next_invlet(&taken);
+                    entry.activated = reg
+                        .bionic(id)
+                        .map(|b| b.activated_on_install)
+                        .unwrap_or(false);
+                    out.push(entry);
+                }
+                out
+            },
             player_effects: scene.effects.iter().map(|id| EffectEntry::from_id(id)).collect(),
             player_proficiencies: scene.proficiencies.iter().map(|id| ProficiencyEntry::from_id(id)).collect(),
             player_power: scene.power.map(|p| (p[0], p[1])).unwrap_or((0, 0)),
@@ -2304,6 +2394,79 @@ impl World {
             }
         } else {
             self.worn.retain(|&w| w != id);
+        }
+    }
+
+    /// Move the worn piece at `from` to index `to` in the
+    /// worn order (slice 6 MOVE_ARMOR): the real layer
+    /// stack order the Sort Armor screen edits. Indices
+    /// clamp; a no-op move changes nothing.
+    pub fn move_worn(&mut self, from: usize, to: usize) {
+        if from >= self.worn.len() || self.worn.is_empty() {
+            return;
+        }
+        let to = to.min(self.worn.len() - 1);
+        if from == to {
+            return;
+        }
+        let id = self.worn.remove(from);
+        self.worn.insert(to, id);
+    }
+
+    /// Insert a just-worn piece at a worn-order position
+    /// (slice 6 EQUIP_ARMOR_HERE): wear normally appends
+    /// (outermost); here the piece is spliced at `index`
+    /// (clamped), shifting outer pieces out.
+    pub fn insert_worn_at(&mut self, id: u32, index: usize) {
+        self.worn.retain(|&w| w != id);
+        let index = index.min(self.worn.len());
+        self.worn.insert(index, id);
+    }
+
+    /// Stable-sort the worn order by a rank key (slice 6
+    /// SORT_ARMOR natural layer order; the dispatcher
+    /// supplies def layer ranks).
+    pub fn sort_worn_by_rank(&mut self, rank: impl Fn(u32) -> i32) {
+        self.worn.sort_by_key(|&id| rank(id));
+    }
+
+    /// TOGGLE_CLOTH state for a worn piece (slice 6).
+    pub fn worn_hidden(&self, id: u32) -> bool {
+        self.worn_hidden.contains(&id)
+    }
+    pub fn set_worn_hidden(&mut self, id: u32, hidden: bool) {
+        if hidden {
+            self.worn_hidden.insert(id);
+        } else {
+            self.worn_hidden.remove(&id);
+        }
+    }
+
+    /// CHANGE_SIDE state (slice 6): true when the piece
+    /// was flipped to the opposite side.
+    pub fn worn_side_flipped(&self, id: u32) -> bool {
+        self.worn_side_flipped.contains(&id)
+    }
+    pub fn set_worn_side_flipped(&mut self, id: u32, flipped: bool) {
+        if flipped {
+            self.worn_side_flipped.insert(id);
+        } else {
+            self.worn_side_flipped.remove(&id);
+        }
+    }
+
+    /// ASSIGN_INVLETS letter for an item kind (slice 6).
+    pub fn item_invlet(&self, id: u32) -> Option<char> {
+        self.item_invlets.get(&id).copied()
+    }
+    pub fn set_item_invlet(&mut self, id: u32, invlet: Option<char>) {
+        match invlet {
+            Some(c) => {
+                self.item_invlets.insert(id, c);
+            }
+            None => {
+                self.item_invlets.remove(&id);
+            }
         }
     }
 
@@ -3201,7 +3364,12 @@ impl World {
             } else {
                 Vec::new()
             };
-            let worn_armor = if in_character {
+            let worn_armor = if in_character
+                || matches!(
+                    self.ui.state(),
+                    UiState::Medical | UiState::BodyStatus | UiState::SortArmor
+                )
+            {
                 self.worn_items()
                     .iter()
                     .map(|&id| crate::ui::UiWornArmor {
@@ -3230,8 +3398,36 @@ impl World {
             crate::ui::UiCharacterView {
                 skills,
                 worn_armor,
-                traits: self.player_traits.clone(),
-                bionics: self.player_bionics.clone(),
+                // Slice 6: names/descriptions resolve from
+                // the imported bionic/mutation defs.
+                traits: self
+                    .player_traits
+                    .iter()
+                    .map(|t| {
+                        let mut t = t.clone();
+                        if let Some(def) = reg.mutation(&t.id) {
+                            t.name = def.name.clone();
+                            if let Some(desc) = &def.description {
+                                t.description = desc.clone();
+                            }
+                        }
+                        t
+                    })
+                    .collect(),
+                bionics: self
+                    .player_bionics
+                    .iter()
+                    .map(|b| {
+                        let mut b = b.clone();
+                        if let Some(def) = reg.bionic(&b.id) {
+                            b.name = def.name.clone();
+                            if let Some(desc) = &def.description {
+                                b.description = desc.clone();
+                            }
+                        }
+                        b
+                    })
+                    .collect(),
                 effects: self.player_effects.clone(),
                 proficiencies: self.player_proficiencies.clone(),
                 vitals: self.player_vitals,
@@ -3441,6 +3637,38 @@ impl World {
         } else {
             None
         };
+        // Slice 6 rows, built only while their state is up.
+        let bionics = if self.ui.state() == UiState::Bionics {
+            self.bionic_rows(reg)
+        } else {
+            Vec::new()
+        };
+        let bionic_fuel = if self.ui.state() == UiState::Bionics {
+            self.bionic_fuel(reg)
+        } else {
+            Vec::new()
+        };
+        let mutations = if self.ui.state() == UiState::Mutations {
+            self.mutation_rows(reg)
+        } else {
+            Vec::new()
+        };
+        let worn_rows = if matches!(
+            self.ui.state(),
+            UiState::SortArmor | UiState::Medical | UiState::BodyStatus
+        ) {
+            self.worn_rows(reg)
+        } else {
+            Vec::new()
+        };
+        let part_rows = if matches!(
+            self.ui.state(),
+            UiState::SortArmor | UiState::Medical | UiState::BodyStatus
+        ) {
+            self.part_rows(reg)
+        } else {
+            Vec::new()
+        };
         UiView {
             scene_name: self.name.clone(),
             player_pos,
@@ -3537,10 +3765,290 @@ impl World {
             mission_objective: self.missions.active_objective,
             factions,
             diary,
+            bionics,
+            bionic_fuel,
+            mutations,
+            worn_rows,
+            part_rows,
         }
     }
 
 
+
+
+    // -----------------------------------------------------
+    // Classic-menus slice 6: bionics / mutations /
+    // medical / body / sort-armor view rows. The world
+    // joins installed entries with the slice-6 def
+    // tables; ui.rs renders plain rows.
+    // -----------------------------------------------------
+
+    /// Bionics rows (install order) joined with defs.
+    pub fn bionic_rows(&self, reg: &DefRegistry) -> Vec<crate::ui::UiBionicRow> {
+        self.player_bionics
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let def = reg.bionic(&entry.id);
+                crate::ui::UiBionicRow {
+                    index,
+                    id: entry.id.clone(),
+                    name: def
+                        .map(|d| d.name.clone())
+                        .unwrap_or_else(|| entry.name.clone()),
+                    description: def
+                        .and_then(|d| d.description.clone())
+                        .unwrap_or_else(|| entry.description.clone()),
+                    invlet: entry.invlet,
+                    powered: entry.activated,
+                    activatable: def.map(|d| d.activatable()).unwrap_or(false),
+                    toggled: def.map(|d| d.toggled()).unwrap_or(false),
+                    fueled: def.map(|d| d.fueled()).unwrap_or(false),
+                    act_j: def.and_then(|d| d.act_cost_j).unwrap_or(0),
+                    deact_j: def.and_then(|d| d.deact_cost_j).unwrap_or(0),
+                    react_j: def.and_then(|d| d.react_cost_j).unwrap_or(0),
+                    trigger_j: def.and_then(|d| d.trigger_cost_j).unwrap_or(0),
+                    charge_time_s: def.and_then(|d| d.charge_time_s).unwrap_or(0),
+                    capacity_j: def.and_then(|d| d.capacity_j).unwrap_or(0),
+                    fuel_options: def
+                        .map(|d| d.fuel_options.clone())
+                        .unwrap_or_default(),
+                    fuel_efficiency: def
+                        .and_then(|d| d.fuel_efficiency)
+                        .unwrap_or(1.0),
+                    show_sprite: entry.show_sprite,
+                    safe_fuel: entry.safe_fuel,
+                    auto_start: entry.auto_start,
+                    def_missing: def.is_none(),
+                }
+            })
+            .collect()
+    }
+
+    /// Carried fuel units for installed fueled bionics:
+    /// (item name, fuel material, units). A carried stack
+    /// is fuel when one of its def materials is in an
+    /// installed bionic's fuel_options (CDDA
+    /// get_bionic_fuels over BIONIC_FUEL_SOURCE items;
+    /// bounded: material match, no contents model).
+    pub fn bionic_fuel(&self, reg: &DefRegistry) -> Vec<(String, String, u16)> {
+        let mut wanted: Vec<String> = Vec::new();
+        for entry in &self.player_bionics {
+            if let Some(def) = reg.bionic(&entry.id) {
+                for opt in &def.fuel_options {
+                    if !wanted.contains(opt) {
+                        wanted.push(opt.clone());
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for &(id, n) in &self.carried {
+            let Some(info) = reg.def_by_id(Kind::Item, id).and_then(|d| d.item.as_ref())
+            else {
+                continue;
+            };
+            if let Some(mat) = info.materials.iter().find(|m| wanted.contains(m)) {
+                out.push((Self::item_display_name(reg, id), mat.clone(), n));
+            }
+        }
+        out
+    }
+
+    /// Mutation rows (add order) joined with defs;
+    /// player_display=false defs hidden (CDDA).
+    pub fn mutation_rows(&self, reg: &DefRegistry) -> Vec<crate::ui::UiMutationRow> {
+        self.player_traits
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                reg.mutation(&entry.id)
+                    .map(|d| d.player_display)
+                    .unwrap_or(true)
+            })
+            .map(|(index, entry)| {
+                let def = reg.mutation(&entry.id);
+                crate::ui::UiMutationRow {
+                    index,
+                    id: entry.id.clone(),
+                    name: def
+                        .map(|d| d.name.clone())
+                        .unwrap_or_else(|| entry.name.clone()),
+                    description: def
+                        .and_then(|d| d.description.clone())
+                        .unwrap_or_else(|| entry.description.clone()),
+                    invlet: entry.invlet,
+                    powered: entry.powered,
+                    active: def.map(|d| d.active).unwrap_or(false),
+                    cost: def.and_then(|d| d.cost).unwrap_or(0),
+                    kcal: def.map(|d| d.kcal).unwrap_or(false),
+                    thirst: def.map(|d| d.thirst).unwrap_or(false),
+                    sleepiness: def.map(|d| d.sleepiness).unwrap_or(false),
+                    mana: def.map(|d| d.mana).unwrap_or(false),
+                    cooldown_s: def.and_then(|d| d.cooldown_s).unwrap_or(0),
+                    points: def.and_then(|d| d.points),
+                    starting_trait: def.map(|d| d.starting_trait).unwrap_or(false),
+                    purifiable: def.map(|d| d.purifiable).unwrap_or(true),
+                    show_sprite: entry.show_sprite,
+                    def_missing: def.is_none(),
+                }
+            })
+            .collect()
+    }
+
+    /// Worn rows in worn order (slice 6), with effective
+    /// covers (CHANGE_SIDE flip applied).
+    pub fn worn_rows(&self, reg: &DefRegistry) -> Vec<crate::ui::UiWornRow> {
+        self.worn_items()
+            .iter()
+            .map(|&id| {
+                let def = reg.def_by_id(Kind::Item, id);
+                let info = def.and_then(|d| d.item.as_ref());
+                let flipped = self.worn_side_flipped(id);
+                let mut covers: Vec<String> = Vec::new();
+                if let Some(info) = info {
+                    for portion in &info.armor {
+                        for cover in &portion.covers {
+                            let cover = if flipped {
+                                match cover.as_str() {
+                                    "arm_l" => "arm_r",
+                                    "arm_r" => "arm_l",
+                                    "leg_l" => "leg_r",
+                                    "leg_r" => "leg_l",
+                                    "hand_l" => "hand_r",
+                                    "hand_r" => "hand_l",
+                                    "foot_l" => "foot_r",
+                                    "foot_r" => "foot_l",
+                                    other => other,
+                                }
+                                .to_string()
+                            } else {
+                                cover.clone()
+                            };
+                            if !covers.contains(&cover) {
+                                covers.push(cover);
+                            }
+                        }
+                    }
+                }
+                let sided = (covers.iter().any(|c| c == "arm_l")
+                    != covers.iter().any(|c| c == "arm_r"))
+                    || (covers.iter().any(|c| c == "leg_l")
+                        != covers.iter().any(|c| c == "leg_r"));
+                let layers = info.map(|i| i.layers.clone()).unwrap_or_default();
+                let layer_rank = layers
+                    .iter()
+                    .map(|l| crate::defs::layer_rank(l))
+                    .max()
+                    .unwrap_or(2);
+                crate::ui::UiWornRow {
+                    id,
+                    string_id: def
+                        .map(|d| d.string_id.clone())
+                        .unwrap_or_default(),
+                    name: Self::item_display_name(reg, id),
+                    layers,
+                    layer_rank,
+                    covers,
+                    hidden: self.worn_hidden(id),
+                    side_flipped: flipped,
+                    sided,
+                    invlet: self.item_invlet(id),
+                    integrated: info
+                        .map(|i| i.flags.iter().any(|f| f == "INTEGRATED"))
+                        .unwrap_or(false),
+                    warmth: info.and_then(|i| i.warmth),
+                    props: def
+                        .map(|d| reg.item_property_lines(d, self.item_damage(id)))
+                        .unwrap_or_default(),
+                }
+            })
+            .collect()
+    }
+
+    /// Per-part summary rows (slice 6): HP + worn
+    /// covering + coverage/encumbrance/protection
+    /// averages from slice-2b portion data.
+    pub fn part_rows(&self, reg: &DefRegistry) -> Vec<crate::ui::UiPartRow> {
+        let names = ["Head", "Torso", "L Arm", "R Arm", "L Leg", "R Leg"];
+        let covers = ["head", "torso", "arm_l", "arm_r", "leg_l", "leg_r"];
+        let worn = self.worn_rows(reg);
+        (0..6)
+            .map(|part| {
+                let cover = covers[part];
+                let covering: Vec<&crate::ui::UiWornRow> = worn
+                    .iter()
+                    .filter(|r| r.covers.iter().any(|c| c == cover))
+                    .collect();
+                let mut cov_sum = 0i32;
+                let mut cov_n = 0i32;
+                let mut enc = (0i32, 0i32);
+                let mut bash_sum = 0f32;
+                let mut cut_sum = 0f32;
+                let mut prot_n = 0i32;
+                for row in &covering {
+                    let Some(info) = reg
+                        .def_by_id(Kind::Item, row.id)
+                        .and_then(|d| d.item.as_ref())
+                    else {
+                        continue;
+                    };
+                    for portion in &info.armor {
+                        // Portion covers the part (pre-flip
+                        // covers; flip only swaps sides, so
+                        // match either side of the pair).
+                        let portion_covers = portion.covers.iter().any(|c| {
+                            c == cover
+                                || (row.side_flipped
+                                    && matches!(
+                                        (c.as_str(), cover),
+                                        ("arm_l", "arm_r")
+                                            | ("arm_r", "arm_l")
+                                            | ("leg_l", "leg_r")
+                                            | ("leg_r", "leg_l")
+                                    ))
+                        });
+                        if !portion_covers {
+                            continue;
+                        }
+                        if let Some(cov) = portion.coverage {
+                            cov_sum += cov;
+                            cov_n += 1;
+                        }
+                        match (portion.encumbrance_min, portion.encumbrance_max) {
+                            (Some(lo), Some(hi)) => {
+                                enc.0 += lo;
+                                enc.1 += hi;
+                            }
+                            (Some(v), None) | (None, Some(v)) => {
+                                enc.0 += v;
+                                enc.1 += v;
+                            }
+                            (None, None) => {}
+                        }
+                        if let (Some(b), Some(c)) = (
+                            reg.portion_protection(info, portion, "bash"),
+                            reg.portion_protection(info, portion, "cut"),
+                        ) {
+                            bash_sum += b;
+                            cut_sum += c;
+                            prot_n += 1;
+                        }
+                    }
+                }
+                crate::ui::UiPartRow {
+                    name: names[part].to_string(),
+                    hp: self.player_parts[part],
+                    worn: covering.iter().map(|r| r.name.clone()).collect(),
+                    coverage_avg: (cov_n > 0).then(|| cov_sum / cov_n),
+                    encumbrance: enc,
+                    protection_bash: (prot_n > 0)
+                        .then(|| bash_sum / prot_n as f32),
+                    protection_cut: (prot_n > 0).then(|| cut_sum / prot_n as f32),
+                }
+            })
+            .collect()
+    }
 
     // -----------------------------------------------------
     // Classic-menus slice 5: missions / factions / diary
@@ -4315,12 +4823,19 @@ impl World {
 
     pub fn add_player_trait(&mut self, id: &str) {
         if !self.player_traits.iter().any(|t| t.id == id) {
-            self.player_traits.push(CharacterEntry::from_id(id));
+            let taken: Vec<char> = self.player_traits.iter().map(|t| t.invlet).collect();
+            let mut entry = CharacterEntry::from_id(id);
+            entry.invlet = next_invlet(&taken);
+            self.player_traits.push(entry);
         }
     }
     pub fn add_player_bionic(&mut self, id: &str) {
         if !self.player_bionics.iter().any(|b| b.id == id) {
-            self.player_bionics.push(BionicEntry::from_id(id));
+            let taken: Vec<char> =
+                self.player_bionics.iter().map(|b| b.invlet).collect();
+            let mut entry = BionicEntry::from_id(id);
+            entry.invlet = next_invlet(&taken);
+            self.player_bionics.push(entry);
         }
     }
     pub fn add_player_effect(&mut self, effect: EffectEntry) {
@@ -4448,7 +4963,12 @@ impl World {
             | UiState::Missions
             | UiState::Factions
             | UiState::Diary
-            | UiState::Scores => false,
+            | UiState::Scores
+            | UiState::Bionics
+            | UiState::Mutations
+            | UiState::Medical
+            | UiState::BodyStatus
+            | UiState::SortArmor => false,
             UiState::Inventory => {
                 self.ui.effective_menu_style(MenuId::Inventory)
                     == MenuStyle::Modern
@@ -4532,7 +5052,12 @@ impl World {
                 | UiState::Missions
                 | UiState::Factions
                 | UiState::Diary
-                | UiState::Scores => {
+                | UiState::Scores
+                | UiState::Bionics
+                | UiState::Mutations
+                | UiState::Medical
+                | UiState::BodyStatus
+                | UiState::SortArmor => {
                     unreachable!("menu_modern gates these states out")
                 }
             };

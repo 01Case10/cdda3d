@@ -1824,3 +1824,502 @@ fn interim_modern_missions_factions_diary_use_classic_grid() {
         assert_eq!(state(&world), "Gameplay");
     }
 }
+
+// ---- Classic-menus slice 6: bionics / mutations /
+// medical / body status / sort armor ----
+
+/// Bionics (`p`, CDDA DEFAULTMODE `bionics` ->
+/// avatar::power_bionics, bionics_ui.cpp): ACTIVE /
+/// PASSIVE tabs (def `activated` = BIONIC_TOGGLED |
+/// BIONIC_GUN | act_cost > 0 | charge_time > 0,
+/// bionics.cpp bionic_data::load), `!` TOGGLE_EXAMINE,
+/// Enter/invlet activate/deactivate through the
+/// centralized dispatcher: activation pays the def
+/// act_cost from the power pool (joules), refusal names
+/// the bionic and spends nothing, toggled bionics stay
+/// powered until deactivated (deact_cost), fire-and-
+/// forget bionics (act_cost only) do not stay powered.
+/// Passive tab Enter is CDDA's "You can not activate"
+/// popup. Open/navigate/examine are not turns;
+/// activation is.
+#[test]
+fn bionics_tabs_examine_toggle_power_and_refusal() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    // Empty honestly (CDDA tab empty lines).
+    drive(&mut world, &reg, "p");
+    assert_eq!(state(&world), "Bionics", "{:?}", rows(&world));
+    assert!(contains(&world, "Bionic Power:"), "{:?}", rows(&world));
+    // No activatable bionics: CDDA opens on PASSIVE.
+    assert!(
+        contains(&world, "No passive bionics installed."),
+        "{:?}",
+        rows(&world)
+    );
+    world.apply_input(&reg, &code(KEY_TAB));
+    assert!(
+        contains(&world, "No activatable bionics installed."),
+        "{:?}",
+        rows(&world)
+    );
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn, "bionics open/nav is not a turn");
+
+    // bio_ads: BIONIC_TOGGLED, act 1 kJ. bio_adrenaline:
+    // act 5 J, not toggled. bio_power_storage: passive.
+    world.add_player_bionic("bio_ads");
+    world.add_player_bionic("bio_adrenaline");
+    world.add_player_bionic("bio_power_storage");
+    world.set_player_power(500, 100_000);
+    drive(&mut world, &reg, "p");
+    assert!(contains(&world, "ACTIVE (2)"), "{:?}", rows(&world));
+    assert!(contains(&world, "PASSIVE (1)"), "{:?}", rows(&world));
+    assert!(contains(&world, "Active Defense System"), "def name: {:?}", rows(&world));
+    assert!(contains(&world, "Adrenaline Pump"), "{:?}", rows(&world));
+    assert!(!contains(&world, "Power Storage"), "passive not on active tab: {:?}", rows(&world));
+    // Refusal: 500 J < 1 kJ act cost. Named, no power
+    // spent, no turn, screen stays.
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Bionics");
+    assert_eq!(world.player_power, (500, 100_000), "refusal spends no power");
+    assert_eq!(world.game_turn, turn, "refusal is not a turn");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains(
+            "You don't have the power to activate your Active Defense System."
+        )),
+        "CDDA refusal: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    // Examine (`!`): detail from the def description.
+    drive(&mut world, &reg, "!");
+    assert!(contains(&world, "Examining"), "{:?}", rows(&world));
+    assert!(contains(&world, "forcefield"), "def description: {:?}", rows(&world));
+    drive(&mut world, &reg, "!");
+    assert!(contains(&world, "Activating"), "{:?}", rows(&world));
+    // Fund and activate: pays 1 kJ, powered, one turn.
+    world.set_player_power(5_000, 100_000);
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.player_power.0, 4_000, "act_cost paid in joules");
+    assert!(world.player_bionics[0].activated, "toggled bionic powered");
+    assert_eq!(world.game_turn, turn + 1, "activation is a turn");
+    assert!(contains(&world, "ON"), "powered marker: {:?}", rows(&world));
+    // Deactivate: deact_cost is 0 for bio_ads, powered off.
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(!world.player_bionics[0].activated);
+    assert_eq!(world.player_power.0, 4_000);
+    // Fire-and-forget: adrenaline pays 5 J, does not stay
+    // powered (not BIONIC_TOGGLED, no charge_time).
+    drive(&mut world, &reg, "2");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.player_power.0, 3_995);
+    assert!(!world.player_bionics[1].activated, "fire-and-forget stays unpowered");
+    // Passive tab: Enter is the CDDA cannot-activate popup.
+    world.apply_input(&reg, &code(KEY_TAB));
+    assert!(contains(&world, "Power Storage"), "{:?}", rows(&world));
+    let turn2 = world.game_turn;
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.game_turn, turn2, "passive refusal is not a turn");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("You can not activate")),
+        "CDDA passive popup: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+}
+
+/// Bionics SORT (`s` -> CDDA pick_sort_mode uilist:
+/// p Power usage / n Name / i Manual (shortcut) /
+/// o None), REFUEL (`R`, keybindings.json BIONICS;
+/// unregistered in 0.I-1 src — bounded implementation:
+/// consume carried fuel units whose material matches
+/// the def fuel_options, 1 unit = 1 kJ x fuel_efficiency
+/// into the pool, capped at max), TOGGLE_SAFE_FUEL
+/// (`S`, fueled bionics only, CDDA popup otherwise),
+/// TOGGLE_AUTO_START (`A`, bounded flag), TOGGLE_SPRITE
+/// (`H`), REASSIGN (`=` then a letter swaps invlets).
+#[test]
+fn bionics_sort_refuel_safe_fuel_sprite_auto_start_reassign() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    world.add_player_bionic("bio_batteries"); // fueled: battery, eff 1, toggled
+    world.add_player_bionic("bio_ads"); // act 1 kJ
+    world.add_player_bionic("bio_adrenaline"); // act 5 J
+    world.set_player_power(0, 10_000);
+    let battery = add_item(&mut world, &reg, "battery", 3);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "p");
+    // Install order first (sort None).
+    let grid = rows(&world);
+    let pos = |t: &str| grid.iter().position(|r| r.contains(t)).unwrap();
+    assert!(pos("Battery System") < pos("Active Defense System"));
+    // Sort by name.
+    drive(&mut world, &reg, "sn");
+    assert!(contains(&world, "Sort: Name"), "{:?}", rows(&world));
+    let grid = rows(&world);
+    let pos = |t: &str| grid.iter().position(|r| r.contains(t)).unwrap();
+    assert!(pos("Active Defense System") < pos("Adrenaline Pump"));
+    assert!(pos("Adrenaline Pump") < pos("Battery System"));
+    // Sort by power usage: fueled first (negative), then
+    // act+over-time ascending (5 J before 1 kJ+1 kJ).
+    drive(&mut world, &reg, "sp");
+    assert!(contains(&world, "Sort: Power usage"), "{:?}", rows(&world));
+    let grid = rows(&world);
+    let pos = |t: &str| grid.iter().position(|r| r.contains(t)).unwrap();
+    assert!(pos("Battery System") < pos("Adrenaline Pump"));
+    assert!(pos("Adrenaline Pump") < pos("Active Defense System"));
+    // Back to install order; cursor on Battery System.
+    drive(&mut world, &reg, "so");
+    assert!(contains(&world, "Sort: None"), "{:?}", rows(&world));
+    // Safe-fuel on a fueled bionic toggles real state.
+    drive(&mut world, &reg, "S");
+    assert!(contains(&world, "fuel saving ON"), "{:?}", rows(&world));
+    // Refuel: 3 batteries x 1 kJ x eff 1 = 3000 J, one turn.
+    drive(&mut world, &reg, "R");
+    assert_eq!(world.player_power.0, 3_000, "refuel gain");
+    assert_eq!(carried_count(&world, &reg, "battery"), 0, "fuel consumed");
+    assert_eq!(world.game_turn, turn + 1, "refuel is a turn");
+    let _ = battery;
+    // Refuel with no fuel carried: named refusal, no turn.
+    drive(&mut world, &reg, "R");
+    assert_eq!(world.game_turn, turn + 1);
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("no fuel")),
+        "refuel refusal: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    // Safe-fuel on a non-fueled bionic: CDDA popup text.
+    drive(&mut world, &reg, "2S");
+    assert!(
+        world.messages.iter().any(|m| m
+            .text
+            .contains("You can't toggle fuel saving mode on a non-fueled CBM.")),
+        "CDDA safe-fuel popup: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    // Auto-start + sprite toggles are real bounded flags.
+    drive(&mut world, &reg, "AH");
+    assert!(contains(&world, "(hidden)"), "{:?}", rows(&world));
+    assert!(contains(&world, "auto-start"), "{:?}", rows(&world));
+    // Reassign invlet: `=` then Enter picks cursor row,
+    // then the new letter. Cursor row is bio_ads (invlet
+    // b); reassign to z, then z activates it.
+    drive(&mut world, &reg, "=");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "z");
+    assert!(contains(&world, "z Active Defense System"), "{:?}", rows(&world));
+    let before = world.player_power.0;
+    drive(&mut world, &reg, "z");
+    assert!(world.player_bionics[1].activated, "invlet activates");
+    assert_eq!(world.player_power.0, before - 1_000);
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+}
+
+/// Mutations (`[`, CDDA DEFAULTMODE `mutations` ->
+/// avatar::power_mutations, mutation_ui.cpp): ACTIVE /
+/// PASSIVE tabs over player_traits (CDDA traits ARE
+/// mutation defs; player_display=false hidden), `!`
+/// examine, Enter/invlet activates an activatable
+/// mutation paying its def cost into the flagged vitals
+/// (kcal->hunger, thirst, sleepiness->weariness;
+/// bounded mapping declared), refusal when a flagged
+/// vital is past CDDA's threshold, deactivate with
+/// CDDA's "You stop using your %s." Passive Enter is
+/// the cannot-activate popup. Activation closes the
+/// screen (CDDA exit=true) and costs a turn.
+#[test]
+fn mutations_tabs_activate_cost_refusal_examine() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "[");
+    assert_eq!(state(&world), "Mutations", "{:?}", rows(&world));
+    assert!(contains(&world, "None"), "empty active list: {:?}", rows(&world));
+    drive(&mut world, &reg, "q");
+    assert_eq!(world.game_turn, turn, "mutations open is not a turn");
+
+    world.add_player_trait("BIOLUM1"); // active, cost 9 kcal
+    world.add_player_trait("TOUGH"); // passive starting trait
+    world.add_player_trait("ADRENALINE2"); // active, cost 90 kcal+thirst+sleepiness
+    drive(&mut world, &reg, "[");
+    assert!(contains(&world, "Weak Photophore"), "def name: {:?}", rows(&world));
+    assert!(contains(&world, "Combat Adaptation"), "{:?}", rows(&world));
+    assert!(!contains(&world, "Tough"), "passive not on active tab: {:?}", rows(&world));
+    // Examine shows the def description.
+    drive(&mut world, &reg, "!");
+    assert!(contains(&world, "Examining"), "{:?}", rows(&world));
+    assert!(contains(&world, "glow"), "def description: {:?}", rows(&world));
+    drive(&mut world, &reg, "!");
+    // Activate BIOLUM1: hunger += 9, powered, screen
+    // closes (CDDA), one turn.
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Gameplay", "activation exits (CDDA)");
+    assert_eq!(world.player_vitals.hunger, 9, "kcal cost into hunger vital");
+    assert_eq!(world.game_turn, turn + 1);
+    // Reopen: powered marker; Enter deactivates + exits.
+    drive(&mut world, &reg, "[");
+    assert!(contains(&world, "Active"), "powered marker: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Gameplay");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("You stop using your")),
+        "CDDA deactivate line: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    // Refusal: thirst past CDDA's 400 threshold blocks
+    // ADRENALINE2 (thirst-flagged), nothing spent.
+    world.player_vitals.thirst = 401;
+    drive(&mut world, &reg, "[2");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Mutations", "refusal stays open");
+    assert_eq!(world.player_vitals.hunger, 9, "refusal spends nothing");
+    assert!(
+        world.messages.iter().any(|m| m
+            .text
+            .contains("You don't have enough in you to activate your")),
+        "CDDA refusal: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    // Passive tab: Tough listed; Enter cannot activate.
+    world.apply_input(&reg, &code(KEY_TAB));
+    assert!(contains(&world, "Tough"), "{:?}", rows(&world));
+    let turn2 = world.game_turn;
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.game_turn, turn2);
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("You cannot activate")),
+        "CDDA passive popup: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+}
+
+/// Medical (`N`, CDDA DEFAULTMODE `medical` ->
+/// Character::disp_medical, medical_ui.cpp): HEALTH /
+/// EFFECTS / STATS columns over real body-part HP,
+/// effects and vitals/stats; h/l/j/k column+row cursor;
+/// `A` APPLY opens the existing Apply verb selector
+/// (CDDA avatar_action::use_item) — applying a bandage
+/// runs the centralized heal path (def heal params:
+/// bandages_power -> bandaged effect, bleed levels
+/// removed, SINGLE_USE consumed, move_cost seconds).
+/// Body status (`{`, DEFAULTMODE `bodystatus` ->
+/// bodygraph_display): part list + per-part health,
+/// effects, worn items, coverage, encumbrance,
+/// protection from worn defs. Neither open is a turn.
+#[test]
+fn medical_and_body_status_content_and_treatment() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    world.player_parts[sim::world::BP_TORSO] = 40;
+    world.add_player_effect(sim::world::EffectEntry {
+        id: "bleed".to_string(),
+        name: "bleed".to_string(),
+        intensity: 3,
+        duration_seconds: None,
+    });
+    let tshirt = reg.id_of(sim::defs::Kind::Item, "tshirt");
+    world.set_worn(tshirt, true);
+    drive(&mut world, &reg, "N");
+    assert_eq!(state(&world), "Medical", "{:?}", rows(&world));
+    for token in ["Medical", "HEALTH", "EFFECTS", "STATS", "Torso", "bleed", "Strength"] {
+        assert!(contains(&world, token), "{token}: {:?}", rows(&world));
+    }
+    assert!(contains(&world, "40"), "real part HP: {:?}", rows(&world));
+    // Column navigation (MEDICAL LEFT/RIGHT = h/l).
+    drive(&mut world, &reg, "l");
+    drive(&mut world, &reg, "j");
+    drive(&mut world, &reg, "h");
+    assert_eq!(state(&world), "Medical");
+    assert_eq!(world.game_turn, turn, "medical nav is not a turn");
+    // APPLY: bandage from carried through the existing
+    // Apply selector + centralized heal dispatcher.
+    add_item(&mut world, &reg, "bandages", 1);
+    drive(&mut world, &reg, "A");
+    assert_eq!(state(&world), "VerbSelect", "APPLY opens use-item selector: {:?}", rows(&world));
+    click_text(&mut world, &reg, "bandage");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(carried_count(&world, &reg, "bandages"), 0, "SINGLE_USE consumed");
+    assert!(
+        world.player_effects.iter().any(|e| e.id == "bandaged"),
+        "bandages_power -> bandaged effect: {:?}",
+        world.player_effects
+    );
+    assert!(
+        !world.player_effects.iter().any(|e| e.id == "bleed"),
+        "bleed 15 removes bleed intensity 3: {:?}",
+        world.player_effects
+    );
+    assert!(world.game_turn > turn, "treatment costs time (move_cost)");
+
+    // Body status: part list, worn, coverage/encumbrance/
+    // protection for the selected part.
+    let turn2 = world.game_turn;
+    drive(&mut world, &reg, "{");
+    assert_eq!(state(&world), "BodyStatus", "{:?}", rows(&world));
+    for token in ["Body status", "Head", "Torso", "Health", "Worn", "Coverage", "Encumbrance", "Protection"] {
+        assert!(contains(&world, token), "{token}: {:?}", rows(&world));
+    }
+    // Torso is selected by default: t-shirt worn there.
+    assert!(contains(&world, "t-shirt"), "worn on torso: {:?}", rows(&world));
+    drive(&mut world, &reg, "j");
+    assert_eq!(state(&world), "BodyStatus");
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+    assert_eq!(world.game_turn, turn2, "body status is not a turn");
+}
+
+/// Sort armor (`+`, CDDA DEFAULTMODE `sort_armor` ->
+/// outfit::sort_armor, armor_layers.cpp): worn list in
+/// worn order (innermost first), body-part tabs
+/// (h/l/Tab), MOVE_ARMOR (`s`/Enter select then j/k
+/// shifts the selected piece in the real worn order),
+/// SORT_ARMOR (`S` natural layer order from slice-2b
+/// layer data), REMOVE_ARMOR (`u`, query_yn, through
+/// the shared TakeOff verb), EQUIP_ARMOR (`e` wear
+/// selector) and EQUIP_ARMOR_HERE (`E`, inserts at the
+/// cursor position in worn order). Encumbrance per part
+/// shown from defs. Open/nav/reorder are not turns;
+/// remove/equip are (the shared verb turn).
+#[test]
+fn sort_armor_reorder_sort_remove_equip() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let tshirt = reg.id_of(sim::defs::Kind::Item, "tshirt"); // SKINTIGHT
+    let backpack = reg.id_of(sim::defs::Kind::Item, "backpack"); // BELTED
+    let jacket = add_item(&mut world, &reg, "jacket_leather", 1); // OUTER
+    let jeans = add_item(&mut world, &reg, "jeans", 1); // NORMAL, unworn
+    // Wear out of natural order: backpack, jacket, tshirt.
+    world.set_worn(backpack, true);
+    world.set_worn(jacket, true);
+    world.set_worn(tshirt, true);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "+");
+    assert_eq!(state(&world), "SortArmor", "{:?}", rows(&world));
+    assert!(contains(&world, "Sort Armor"), "{:?}", rows(&world));
+    assert!(contains(&world, "(Innermost)"), "{:?}", rows(&world));
+    assert!(contains(&world, "Encumbrance"), "{:?}", rows(&world));
+    let grid = rows(&world);
+    let pos = |t: &str| grid.iter().position(|r| r.contains(t)).unwrap();
+    assert!(pos("backpack") < pos("leather jacket"), "worn order: {grid:?}");
+    assert!(pos("leather jacket") < pos("t-shirt"), "worn order: {grid:?}");
+    // MOVE_ARMOR: select backpack, shift down past jacket.
+    drive(&mut world, &reg, "sj");
+    assert_eq!(
+        world.worn_items(),
+        &[jacket, backpack, tshirt],
+        "selected piece moved in real worn order"
+    );
+    drive(&mut world, &reg, "s"); // deselect
+    assert_eq!(world.game_turn, turn, "reorder is not a turn");
+    // SORT_ARMOR: natural layer order skintight < outer <
+    // belted.
+    drive(&mut world, &reg, "S");
+    assert_eq!(
+        world.worn_items(),
+        &[tshirt, jacket, backpack],
+        "natural layer order"
+    );
+    // EQUIP_ARMOR_HERE: cursor on t-shirt (row 0 after
+    // sort? cursor follows selection) — equip jeans at
+    // the cursor position through the wear selector.
+    drive(&mut world, &reg, "E");
+    assert_eq!(state(&world), "VerbSelect", "equip selector: {:?}", rows(&world));
+    click_text(&mut world, &reg, "jeans");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "SortArmor", "returns to sort armor");
+    assert!(world.is_worn(jeans));
+    assert_eq!(world.game_turn, turn + 1, "equip is the shared wear turn");
+    // REMOVE_ARMOR with query_yn: cursor to jeans row,
+    // `u` prompts, `y` removes through TakeOff.
+    let grid = rows(&world);
+    let jeans_row = grid.iter().position(|r| r.contains("jeans")).unwrap();
+    let _ = jeans_row;
+    // Navigate to jeans: it was inserted at cursor pos;
+    // walk down until the detail names jeans.
+    for _ in 0..6 {
+        if contains(&world, "Layer:") && rows(&world).iter().any(|r| r.contains(">") && r.contains("jeans")) {
+            break;
+        }
+        drive(&mut world, &reg, "j");
+    }
+    drive(&mut world, &reg, "u");
+    assert!(contains(&world, "Remove selected armor?"), "query_yn: {:?}", rows(&world));
+    drive(&mut world, &reg, "y");
+    assert!(!world.is_worn(jeans), "removed");
+    assert_eq!(state(&world), "SortArmor");
+    assert_eq!(world.game_turn, turn + 2, "remove is the shared take-off turn");
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+}
+
+/// Sort-armor remaining keys: CHANGE_SIDE (`c`, sided
+/// items only — query_yn then side flips in bounded
+/// state), TOGGLE_CLOTH (`H` hidden marker state),
+/// ASSIGN_INVLETS (`r`, query_yn, armor gets trailing
+/// invlets), USAGE_HELP (F1 overlay), body-part tabs
+/// filter the list to covering pieces.
+#[test]
+fn sort_armor_tabs_change_side_hide_assign_invlets_help() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let tshirt = reg.id_of(sim::defs::Kind::Item, "tshirt");
+    let jeans = add_item(&mut world, &reg, "jeans", 1);
+    world.set_worn(tshirt, true);
+    world.set_worn(jeans, true);
+    drive(&mut world, &reg, "+");
+    // Tabs: All -> Head (nothing covers head) -> ... ->
+    // Torso (t-shirt only).
+    drive(&mut world, &reg, "l");
+    assert!(contains(&world, "<< Head >>"), "{:?}", rows(&world));
+    assert!(contains(&world, "<empty>"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "l");
+    assert!(contains(&world, "<< Torso >>"), "{:?}", rows(&world));
+    assert!(contains(&world, "t-shirt"), "{:?}", rows(&world));
+    assert!(!rows(&world).iter().any(|r| r.contains("jeans") && r.contains(">")), "{:?}", rows(&world));
+    drive(&mut world, &reg, "hhhh"); // back toward All (wraps)
+    // TOGGLE_CLOTH on cursor row (All tab, t-shirt).
+    drive(&mut world, &reg, "H");
+    assert!(contains(&world, "(hidden)"), "{:?}", rows(&world));
+    // ASSIGN_INVLETS: query then trailing letters appear.
+    drive(&mut world, &reg, "r");
+    assert!(contains(&world, "Reassign inventory letters"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "y");
+    assert!(contains(&world, "invlet"), "{:?}", rows(&world));
+    // USAGE_HELP (F1): overlay with CDDA help lines.
+    world.apply_input(&reg, &code(0x1101)); // KEY_F1
+    assert!(contains(&world, "Sort armor help"), "{:?}", rows(&world));
+    assert!(contains(&world, "natural layer order"), "{:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "SortArmor", "Esc closes help only");
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+}
+
+/// Interim Modern (slice-6 states): Classic grid under
+/// global Modern, no MenuView/HudView publish.
+#[test]
+fn interim_modern_slice6_use_classic_grid() {
+    for (opener, want, token) in [
+        ('p', "Bionics", "Bionic Power:"),
+        ('[', "Mutations", "Mutations"),
+        ('N', "Medical", "HEALTH"),
+        ('{', "BodyStatus", "Body status"),
+        ('+', "SortArmor", "Sort Armor"),
+    ] {
+        let (mut world, reg) = build_lab(MenuStyle::Modern);
+        let msgs = world.apply_input(&reg, &key(opener));
+        assert_eq!(state(&world), want, "{opener}: {:?}", rows(&world));
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+            "no MenuView for interim {want}"
+        );
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "no HudView seating for interim {want}"
+        );
+        assert!(contains(&world, token), "{want}: {:?}", rows(&world));
+        drive(&mut world, &reg, "q");
+        assert_eq!(state(&world), "Gameplay", "{want} q closes");
+    }
+}

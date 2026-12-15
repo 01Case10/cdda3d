@@ -880,6 +880,18 @@ impl World {
                                 crate::ui::MissionAction::SetObjective { id },
                             );
                         }
+                        Some(crate::ui::RemainingClick::BionicToggle(index)) => {
+                            return self.execute_bionic_action(
+                                reg,
+                                crate::ui::BionicAction::Toggle { index },
+                            );
+                        }
+                        Some(crate::ui::RemainingClick::MutationToggle(index)) => {
+                            return self.execute_mutation_action(
+                                reg,
+                                crate::ui::MutationAction::Toggle { index },
+                            );
+                        }
                         None => {}
                     }
                     match self.ui.take_transfer_click() {
@@ -1421,7 +1433,15 @@ impl World {
                 self.ui.state(),
                 UiState::Missions | UiState::Factions | UiState::Scores
             )
-            || (self.ui.state() == UiState::Diary && !self.ui.diary_capturing()))
+            || (self.ui.state() == UiState::Diary && !self.ui.diary_capturing())
+            || (matches!(
+                self.ui.state(),
+                UiState::Bionics
+                    | UiState::Mutations
+                    | UiState::Medical
+                    | UiState::BodyStatus
+                    | UiState::SortArmor
+            ) && !self.ui.slice6_capturing()))
         {
             let prev = self.ui.state();
             self.ui.open_help(prev);
@@ -1694,6 +1714,99 @@ impl World {
                 }
                 return Vec::new();
             }
+            // Slice 6 bionics/mutations/sort-armor: view
+            // keys are the Ui's, world-mutating keys
+            // dispatch centrally (the overmap shape).
+            if self.ui.state() == UiState::Bionics {
+                let view = self.ui_view(reg);
+                let (changed, action) = self.ui.apply_bionics_key(key_code, &view);
+                if let Some(action) = action {
+                    return self.execute_bionic_action(reg, action);
+                }
+                if changed {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
+            if self.ui.state() == UiState::Mutations {
+                let view = self.ui_view(reg);
+                let (changed, action) =
+                    self.ui.apply_mutations_key(key_code, &view);
+                if let Some(action) = action {
+                    return self.execute_mutation_action(reg, action);
+                }
+                if changed {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
+            if self.ui.state() == UiState::Medical {
+                // MEDICAL APPLY (`A`): CDDA
+                // avatar_action::use_item — the shared
+                // Apply verb selector (heal dispatch
+                // inside execute_apply_action).
+                if char::from_u32(key_code as u32) == Some('A') {
+                    return self.open_verb(reg, ItemVerb::Apply);
+                }
+                let view = self.ui_view(reg);
+                if self.ui.apply_medical_key(key_code, &view) {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
+            if self.ui.state() == UiState::BodyStatus {
+                let view = self.ui_view(reg);
+                if self.ui.apply_body_key(key_code, &view) {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
+            if self.ui.state() == UiState::SortArmor {
+                // EQUIP_ARMOR (`e`) / EQUIP_ARMOR_HERE
+                // (`E`): the shared Wear selector, returning
+                // to Sort Armor (verb_return).
+                if matches!(char::from_u32(key_code as u32), Some('e' | 'E'))
+                    && !self.ui.slice6_capturing()
+                {
+                    let here = char::from_u32(key_code as u32) == Some('E');
+                    let view = self.ui_view(reg);
+                    let insert_index =
+                        here.then(|| self.ui.sort_insert_index(&view));
+                    let ret = crate::ui::VerbReturn {
+                        sort_tab: self.ui.sort_tab(),
+                        sort_cursor: self.ui.cursor(),
+                        insert_index,
+                    };
+                    if self.verb_eligible(reg, ItemVerb::Wear).is_empty() {
+                        self.log(ItemVerb::Wear.empty_message());
+                        return self.ui_flush(reg);
+                    }
+                    self.ui.open_verb(ItemVerb::Wear, self.player_pos());
+                    self.ui.set_verb_return(Some(ret));
+                    return self.ui_flush(reg);
+                }
+                let view = self.ui_view(reg);
+                let (changed, action) =
+                    self.ui.apply_sort_armor_key(key_code, &view);
+                if let Some(action) = action {
+                    return self.execute_sort_armor_action(reg, action);
+                }
+                if changed {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
+            // Verb selector Esc with a sort-armor return
+            // context goes back to Sort Armor, not
+            // Gameplay (slice 6 equip).
+            if self.ui.state() == UiState::VerbSelect
+                && key_code == ui_share::input::KEY_ESCAPE
+            {
+                if let Some(ret) = self.ui.verb_return() {
+                    self.ui.reopen_sort_armor(ret.sort_tab, ret.sort_cursor);
+                    return self.ui_flush(reg);
+                }
+            }
             // Slice 4 overmap: view keys are the Ui's,
             // world-mutating keys dispatch centrally.
             if self.ui.state() == UiState::Overmap {
@@ -1848,7 +1961,7 @@ impl World {
         if self.controlling_vehicle.is_some()
             && key_code != ui_share::input::KEY_ENTER
             && key_code != ui_share::input::KEY_KEYPAD_0
-            && !matches!(key, 'i' | 'I' | '&' | ';' | 'x' | 'P' | '@' | '?' | '0' | 'V' | '/' | 'm' | 'M' | '#' | ')')
+            && !matches!(key, 'i' | 'I' | '&' | ';' | 'x' | 'P' | '@' | '?' | '0' | 'V' | '/' | 'm' | 'M' | '#' | ')' | 'p' | '[' | 'N' | '{' | '+')
         {
             if let Some(dir) = arrow_dir.or_else(|| direction_for_key(key)) {
                 self.pldrive(dir);
@@ -1956,6 +2069,45 @@ impl World {
             ')' => {
                 self.ui.open(UiState::Diary, self.player_pos());
                 self.ui.diary_goto_last_page(self.diary.pages.len());
+                self.ui_flush(reg)
+            }
+            // Bionics (CDDA DEFAULTMODE `bionics` = `p`,
+            // slice 6): not a turn. Initial tab ACTIVE
+            // when any activatable bionic is installed.
+            'p' => {
+                let any_active = self
+                    .player_bionics
+                    .iter()
+                    .any(|b| reg.bionic(&b.id).map(|d| d.activatable()).unwrap_or(false));
+                self.ui.open_bionics(any_active);
+                self.ui_flush(reg)
+            }
+            // Mutations (CDDA DEFAULTMODE `mutations` =
+            // `[`, slice 6): not a turn.
+            '[' => {
+                let any_active = self
+                    .player_traits
+                    .iter()
+                    .any(|t| reg.mutation(&t.id).map(|d| d.active).unwrap_or(false));
+                self.ui.open_mutations(any_active);
+                self.ui_flush(reg)
+            }
+            // Medical (CDDA DEFAULTMODE `medical` = `N`,
+            // slice 6): not a turn.
+            'N' => {
+                self.ui.open(UiState::Medical, self.player_pos());
+                self.ui_flush(reg)
+            }
+            // Body status (CDDA DEFAULTMODE `bodystatus`
+            // = `{`, slice 6): not a turn.
+            '{' => {
+                self.ui.open(UiState::BodyStatus, self.player_pos());
+                self.ui_flush(reg)
+            }
+            // Sort armor (CDDA DEFAULTMODE `sort_armor` =
+            // `+`, slice 6): not a turn.
+            '+' => {
+                self.ui.open(UiState::SortArmor, self.player_pos());
                 self.ui_flush(reg)
             }
             // Examine (Lane P5, decision D3=A; "examine" =
@@ -2805,6 +2957,570 @@ impl World {
     /// mission UI, so none is dispatched here —
     /// transitions arrive via `complete_mission` /
     /// `fail_mission`.
+    // -------------------------------------------------
+    // Classic-menus slice 6 dispatchers: bionics /
+    // mutations / sort armor / heal. Centralized
+    // execute_* paths (Joey's rule): keys, invlets and
+    // clicks all land here; no handler duplicates logic.
+    // -------------------------------------------------
+
+    /// Execute one bionic action. Activation model
+    /// (CDDA Character::activate_bionic /
+    /// deactivate_bionic, bionics.cpp), bounded:
+    /// - passive (def not activatable): CDDA popup text,
+    ///   no turn, screen stays.
+    /// - powered toggled bionic: deactivate, pays
+    ///   deact_cost (refusal named when short).
+    /// - unpowered: pays act_cost (refusal named when
+    ///   short); powered afterwards iff BIONIC_TOGGLED
+    ///   or charge_time > 0 (fire-and-forget otherwise).
+    /// - fueled bionics with no fuel carried and no
+    ///   power: CDDA fuel refusal.
+    /// Power pool is joules (declared). Activation/
+    /// deactivation/refuel cost one turn (CDDA charges
+    /// moves inside the menu; bounded to the sim turn);
+    /// refusals and toggles are not turns. The screen
+    /// stays open (CDDA bionics_ui loop). React/trigger
+    /// drain over time is not ticked (no power ticking
+    /// in the sim — declared gap).
+    fn execute_bionic_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::ui::BionicAction,
+    ) -> Vec<MessageT> {
+        use crate::ui::BionicAction;
+        match action {
+            BionicAction::Toggle { index } => {
+                let Some(entry) = self.player_bionics.get(index).cloned() else {
+                    return self.ui_flush(reg);
+                };
+                let def = reg.bionic(&entry.id).cloned();
+                let name = def
+                    .as_ref()
+                    .map(|d| d.name.clone())
+                    .unwrap_or_else(|| entry.name.clone());
+                let Some(def) = def else {
+                    let msg = format!(
+                        "You can not activate {name} (no bionic def in defs)."
+                    );
+                    self.ui.set_slice6_notice(msg.clone());
+                    self.log(msg);
+                    return self.ui_flush(reg);
+                };
+                if !def.activatable() {
+                    let invlet = if entry.invlet == '\0' {
+                        '?'
+                    } else {
+                        entry.invlet
+                    };
+                    let msg = format!(
+                        "You can not activate {name}! To read a description of {name}, press '!', then '{invlet}'."
+                    );
+                    self.ui.set_slice6_notice(msg.clone());
+                    self.log(msg);
+                    return self.ui_flush(reg);
+                }
+                if entry.activated {
+                    // Deactivate (toggled/charge bionics).
+                    if !def.toggled() && def.charge_time_s.unwrap_or(0) == 0 {
+                        let msg = format!("You can't deactivate your {name} manually!");
+                        self.ui.set_slice6_notice(msg.clone());
+                        self.log(msg);
+                        return self.ui_flush(reg);
+                    }
+                    let cost = def.deact_cost_j.unwrap_or(0);
+                    if self.player_power.0 < cost {
+                        let msg = format!(
+                            "You don't have the power to deactivate your {name}."
+                        );
+                        self.ui.set_slice6_notice(msg.clone());
+                        self.log(msg);
+                        return self.ui_flush(reg);
+                    }
+                    self.player_power.0 -= cost;
+                    self.player_bionics[index].activated = false;
+                    self.log(format!("You deactivate your {name}."));
+                    let mut msgs = self.flush_turn(reg);
+                    msgs.extend(self.ui_flush(reg));
+                    return msgs;
+                }
+                // Activate.
+                if def.fueled()
+                    && def.fuel_options.iter().any(|f| f != "metabolism" && f != "muscle")
+                    && self.player_power.0 <= 0
+                    && self.bionic_fuel(reg).is_empty()
+                {
+                    let msg = format!("Your {name} does not have enough fuel to start.");
+                    self.ui.set_slice6_notice(msg.clone());
+                    self.log(msg);
+                    return self.ui_flush(reg);
+                }
+                let cost = def.act_cost_j.unwrap_or(0);
+                if self.player_power.0 < cost {
+                    let msg = format!(
+                        "You don't have the power to activate your {name}."
+                    );
+                    self.ui.set_slice6_notice(msg.clone());
+                    self.log(msg);
+                    return self.ui_flush(reg);
+                }
+                self.player_power.0 -= cost;
+                self.player_bionics[index].activated =
+                    def.toggled() || def.charge_time_s.unwrap_or(0) > 0;
+                self.log(format!("You activate your {name}."));
+                let mut msgs = self.flush_turn(reg);
+                msgs.extend(self.ui_flush(reg));
+                msgs
+            }
+            BionicAction::Refuel { index } => {
+                let Some(entry) = self.player_bionics.get(index).cloned() else {
+                    return self.ui_flush(reg);
+                };
+                let def = reg.bionic(&entry.id).cloned();
+                let name = def
+                    .as_ref()
+                    .map(|d| d.name.clone())
+                    .unwrap_or_else(|| entry.name.clone());
+                let Some(def) = def.filter(|d| !d.fuel_options.is_empty()) else {
+                    let msg = format!("Your {name} cannot be refueled.");
+                    self.ui.set_slice6_notice(msg.clone());
+                    self.log(msg);
+                    return self.ui_flush(reg);
+                };
+                if def
+                    .fuel_options
+                    .iter()
+                    .all(|f| f == "metabolism" || f == "muscle")
+                {
+                    let msg = format!(
+                        "Your {name} refuels itself; there is nothing to add."
+                    );
+                    self.ui.set_slice6_notice(msg.clone());
+                    self.log(msg);
+                    return self.ui_flush(reg);
+                }
+                if self.player_power.0 >= self.player_power.1 {
+                    let msg = "Your bionic power is already full.".to_string();
+                    self.ui.set_slice6_notice(msg.clone());
+                    self.log(msg);
+                    return self.ui_flush(reg);
+                }
+                // Consume carried fuel units (material
+                // match) until the pool fills. Bounded
+                // energy model, declared: one unit = 1 kJ
+                // x fuel_efficiency (CDDA: 1 battery =
+                // 1 kJ; other fuels' fuel_energy is not in
+                // the def import, so the same nominal unit
+                // is declared rather than invented per
+                // item).
+                let eff = def.fuel_efficiency.unwrap_or(1.0) as f64;
+                let per_unit = (1000.0 * eff).round() as i64;
+                let mut gained = 0i64;
+                let mut consumed = 0u32;
+                'outer: for &(id, n) in &self.carried_items().to_vec() {
+                    let is_fuel = reg
+                        .def_by_id(Kind::Item, id)
+                        .and_then(|d| d.item.as_ref())
+                        .is_some_and(|info| {
+                            info.materials
+                                .iter()
+                                .any(|m| def.fuel_options.contains(m))
+                        });
+                    if !is_fuel {
+                        continue;
+                    }
+                    for _ in 0..n {
+                        if self.player_power.0 + gained >= self.player_power.1 {
+                            break 'outer;
+                        }
+                        if self.carried_remove_one(id) {
+                            consumed += 1;
+                            gained += per_unit.max(1);
+                        }
+                    }
+                }
+                if consumed == 0 {
+                    let msg = format!(
+                        "You have no fuel for your {name} (needs {}).",
+                        def.fuel_options.join(" / ")
+                    );
+                    self.ui.set_slice6_notice(msg.clone());
+                    self.log(msg);
+                    return self.ui_flush(reg);
+                }
+                self.prune_designations();
+                self.player_power.0 =
+                    (self.player_power.0 + gained).min(self.player_power.1);
+                self.log(format!(
+                    "You refuel your {name} with {consumed} unit(s) of fuel."
+                ));
+                let mut msgs = self.flush_turn(reg);
+                msgs.extend(self.ui_flush(reg));
+                msgs
+            }
+            BionicAction::ToggleSafeFuel { index } => {
+                let Some(entry) = self.player_bionics.get(index).cloned() else {
+                    return self.ui_flush(reg);
+                };
+                let fueled = reg
+                    .bionic(&entry.id)
+                    .map(|d| d.fueled())
+                    .unwrap_or(false);
+                if !fueled {
+                    let msg =
+                        "You can't toggle fuel saving mode on a non-fueled CBM."
+                            .to_string();
+                    self.ui.set_slice6_notice(msg.clone());
+                    self.log(msg);
+                    return self.ui_flush(reg);
+                }
+                self.player_bionics[index].safe_fuel =
+                    !self.player_bionics[index].safe_fuel;
+                let on = self.player_bionics[index].safe_fuel;
+                self.log(format!(
+                    "Fuel saving mode {}.",
+                    if on { "ON" } else { "OFF" }
+                ));
+                self.ui_flush(reg)
+            }
+            BionicAction::ToggleAutoStart { index } => {
+                if let Some(entry) = self.player_bionics.get_mut(index) {
+                    entry.auto_start = !entry.auto_start;
+                    let on = entry.auto_start;
+                    let name = reg
+                        .bionic(&entry.id)
+                        .map(|d| d.name.clone())
+                        .unwrap_or_else(|| entry.name.clone());
+                    self.log(format!(
+                        "Auto-start {} for your {name}.",
+                        if on { "enabled" } else { "disabled" }
+                    ));
+                }
+                self.ui_flush(reg)
+            }
+            BionicAction::ToggleSprite { index } => {
+                if let Some(entry) = self.player_bionics.get_mut(index) {
+                    entry.show_sprite = !entry.show_sprite;
+                }
+                self.ui_flush(reg)
+            }
+            BionicAction::Reassign { index, invlet } => {
+                // Swap with whoever holds the letter
+                // (CDDA reassign swaps).
+                if invlet != '\0' {
+                    if let Some(other) = self
+                        .player_bionics
+                        .iter()
+                        .position(|b| b.invlet == invlet)
+                    {
+                        if other != index {
+                            let mine = self.player_bionics[index].invlet;
+                            self.player_bionics[other].invlet = mine;
+                        }
+                    }
+                }
+                if let Some(entry) = self.player_bionics.get_mut(index) {
+                    entry.invlet = invlet;
+                }
+                self.ui_flush(reg)
+            }
+        }
+    }
+
+    /// Execute one mutation action. Bounded activation
+    /// (CDDA mutation_ui.cpp + activate_cached_mutation):
+    /// - passive: CDDA popup, no turn, screen stays.
+    /// - powered: deactivate, "You stop using your %s.",
+    ///   screen closes, one turn.
+    /// - unpowered activatable: refusal when a flagged
+    ///   vital is past CDDA's threshold (thirst > 400,
+    ///   sleepiness/weariness > 400; hunger bounded
+    ///   mapping: hunger vital > 400 — CDDA's kcal
+    ///   percent has no sim counterpart, declared);
+    ///   cost drains into flagged vitals (kcal ->
+    ///   hunger, thirst -> thirst, sleepiness ->
+    ///   weariness; mana is not modelled — mana-flagged
+    ///   mutations activate without a mana drain,
+    ///   declared gap); activation_msg logged; screen
+    ///   closes; one turn. Cooldowns are displayed, not
+    ///   enforced (no mutation ticking — declared).
+    fn execute_mutation_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::ui::MutationAction,
+    ) -> Vec<MessageT> {
+        use crate::ui::MutationAction;
+        match action {
+            MutationAction::Toggle { index } => {
+                let Some(entry) = self.player_traits.get(index).cloned() else {
+                    return self.ui_flush(reg);
+                };
+                let def = reg.mutation(&entry.id).cloned();
+                let name = def
+                    .as_ref()
+                    .map(|d| d.name.clone())
+                    .unwrap_or_else(|| entry.name.clone());
+                let Some(def) = def.filter(|d| d.active) else {
+                    let msg = format!(
+                        "You cannot activate {name}! To read a description of {name}, press '!'."
+                    );
+                    self.ui.set_slice6_notice(msg.clone());
+                    self.log(msg);
+                    return self.ui_flush(reg);
+                };
+                if entry.powered {
+                    self.player_traits[index].powered = false;
+                    self.log(format!("You stop using your {name}."));
+                    self.ui.open(UiState::Gameplay, self.player_pos());
+                    let mut msgs = self.flush_turn(reg);
+                    msgs.extend(self.ui_flush(reg));
+                    return msgs;
+                }
+                let v = self.player_vitals;
+                let blocked = (def.kcal && v.hunger > 400)
+                    || (def.thirst && v.thirst > 400)
+                    || (def.sleepiness && v.weariness > 400);
+                if blocked {
+                    let msg = format!(
+                        "You don't have enough in you to activate your {name}!"
+                    );
+                    self.ui.set_slice6_notice(msg.clone());
+                    self.log(msg);
+                    return self.ui_flush(reg);
+                }
+                let cost = def.cost.unwrap_or(0) as i64;
+                if def.kcal {
+                    self.player_vitals.hunger += cost;
+                }
+                if def.thirst {
+                    self.player_vitals.thirst += cost;
+                }
+                if def.sleepiness {
+                    self.player_vitals.weariness += cost;
+                }
+                self.player_traits[index].powered = true;
+                let msg = def
+                    .activation_msg
+                    .clone()
+                    .map(|m| m.replace("%s", &name))
+                    .unwrap_or_else(|| format!("You activate your {name}."));
+                self.log(msg);
+                self.ui.open(UiState::Gameplay, self.player_pos());
+                let mut msgs = self.flush_turn(reg);
+                msgs.extend(self.ui_flush(reg));
+                msgs
+            }
+            MutationAction::ToggleSprite { index } => {
+                if let Some(entry) = self.player_traits.get_mut(index) {
+                    entry.show_sprite = !entry.show_sprite;
+                }
+                self.ui_flush(reg)
+            }
+            MutationAction::Reassign { index, invlet } => {
+                if invlet != '\0' {
+                    if let Some(other) = self
+                        .player_traits
+                        .iter()
+                        .position(|t| t.invlet == invlet)
+                    {
+                        if other != index {
+                            let mine = self.player_traits[index].invlet;
+                            self.player_traits[other].invlet = mine;
+                        }
+                    }
+                }
+                if let Some(entry) = self.player_traits.get_mut(index) {
+                    entry.invlet = invlet;
+                }
+                self.ui_flush(reg)
+            }
+        }
+    }
+
+    /// Execute one sort-armor action. Move/sort/hide/
+    /// side/assign edit real worn state, no turn (CDDA
+    /// menu edits); remove shares the TakeOff verb
+    /// (one turn, screen stays — CDDA's takeoff activity
+    /// returns to the sort screen). Equip shares the
+    /// Wear verb selector (see the `e`/`E` intercept).
+    fn execute_sort_armor_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::ui::SortArmorAction,
+    ) -> Vec<MessageT> {
+        use crate::ui::SortArmorAction;
+        match action {
+            SortArmorAction::Move { from, to } => {
+                self.move_worn(from, to);
+                self.ui_flush(reg)
+            }
+            SortArmorAction::SortLayers => {
+                let ranks: std::collections::HashMap<u32, i32> = self
+                    .worn_rows(reg)
+                    .iter()
+                    .map(|r| (r.id, r.layer_rank))
+                    .collect();
+                self.sort_worn_by_rank(|id| ranks.get(&id).copied().unwrap_or(2));
+                self.log("You sort your armor into its natural layer order.");
+                self.ui_flush(reg)
+            }
+            SortArmorAction::Remove { id } => {
+                if self.exec_verb(reg, ItemVerb::TakeOff, id) {
+                    let mut msgs = self.flush_turn(reg);
+                    msgs.extend(self.ui_flush(reg));
+                    msgs
+                } else {
+                    self.ui_flush(reg)
+                }
+            }
+            SortArmorAction::ToggleHidden { id } => {
+                let hidden = !self.worn_hidden(id);
+                self.set_worn_hidden(id, hidden);
+                self.ui_flush(reg)
+            }
+            SortArmorAction::ChangeSide { id } => {
+                let flipped = !self.worn_side_flipped(id);
+                self.set_worn_side_flipped(id, flipped);
+                let name = Self::item_display_name(reg, id);
+                self.log(format!("You swap the {name} to the other side."));
+                self.ui_flush(reg)
+            }
+            SortArmorAction::AssignInvlets => {
+                // CDDA: trailing inv_chars assigned to worn
+                // armor from outermost inward.
+                let worn: Vec<u32> = self.worn_items().to_vec();
+                let chars: Vec<char> =
+                    crate::world::INVLET_CHARS.chars().collect();
+                for (i, id) in worn.iter().rev().enumerate() {
+                    if let Some(c) = chars.get(chars.len().saturating_sub(1 + i)) {
+                        self.set_item_invlet(*id, Some(*c));
+                    }
+                }
+                self.log("Inventory letters reassigned for armor.");
+                self.ui_flush(reg)
+            }
+        }
+    }
+
+    /// Heal execution (slice 6): the `heal` use action
+    /// through the centralized Apply dispatcher.
+    /// Bounded model, declared (CDDA heal_actor):
+    /// - target is the most-damaged part (CDDA prompts
+    ///   for a bodypart; the sim has no bodypart picker
+    ///   in the Apply flow).
+    /// - instant power: limb/head/torso power by target
+    ///   part, loader defaults head 0.8x limb / torso
+    ///   1.5x limb, plus 0.25x power per firstaid level
+    ///   (scaling default); HP capped at part max.
+    /// - bandages_power -> `bandaged` effect intensity
+    ///   (rounded), disinfectant_power -> `disinfected`;
+    ///   bleed removes that many `bleed` intensity
+    ///   levels; bite/infect chances are not rolled
+    ///   (declared) but disinfectant clears `bite` /
+    ///   `infected` when its chance is >= 0.5.
+    /// - consumes one unit when SINGLE_USE or charged
+    ///   (the generic Apply consumption rule, extended
+    ///   to SINGLE_USE heal items).
+    /// - turn seconds = move_cost / 100 (CDDA moves).
+    /// Refusal (no turn, nothing consumed) when nothing
+    /// is treatable.
+    fn execute_heal_action(
+        &mut self,
+        reg: &DefRegistry,
+        id: u32,
+        heal: &crate::defs::HealInfo,
+    ) -> Vec<MessageT> {
+        let name = Self::item_display_name(reg, id);
+        let info = reg.def_by_id(Kind::Item, id).and_then(|d| d.item.as_ref());
+        let single_use = info
+            .map(|i| i.flags.iter().any(|f| f == "SINGLE_USE"))
+            .unwrap_or(false);
+        let charged = info
+            .map(|i| {
+                i.tool.as_ref().is_some_and(|t| t.charges_per_use.is_some())
+                    || i.charges.is_some()
+            })
+            .unwrap_or(false);
+        let target = (0..6)
+            .min_by_key(|&p| self.player_parts[p])
+            .unwrap_or(crate::world::BP_TORSO);
+        let limb = heal.limb_power.unwrap_or(0.0);
+        let power = match target {
+            crate::world::BP_HEAD => heal.head_power.unwrap_or(limb * 0.8),
+            crate::world::BP_TORSO => heal.torso_power.unwrap_or(limb * 1.5),
+            _ => limb,
+        };
+        let skill = self.player_skill("firstaid") as f32;
+        let hp_gain = (power + power * 0.25 * skill).round() as i32;
+        let bleed_levels = heal.bleed.unwrap_or(0);
+        let has_bleed = self
+            .player_effects
+            .iter()
+            .any(|e| e.id == "bleed" && e.intensity > 0);
+        let treatable = (hp_gain > 0
+            && self.player_parts[target] < crate::world::PLAYER_PART_MAX_HP)
+            || heal.bandages_power.is_some()
+            || heal.disinfectant_power.is_some()
+            || (bleed_levels > 0 && has_bleed);
+        let pos = self.player_pos();
+        self.ui.open(UiState::Gameplay, pos);
+        if !treatable {
+            self.log("You have no injuries to treat.");
+            return self.ui_flush(reg);
+        }
+        if single_use || charged {
+            if !self.carried_remove_one(id) {
+                return self.ui_flush(reg);
+            }
+            self.prune_designations();
+        }
+        if hp_gain > 0 {
+            self.player_parts[target] = (self.player_parts[target] + hp_gain)
+                .min(crate::world::PLAYER_PART_MAX_HP);
+            self.refresh_player_aggregate(reg);
+        }
+        if let Some(bandages) = heal.bandages_power {
+            let intensity = (bandages + bandages * 0.25 * skill).round() as i64;
+            self.add_player_effect(crate::world::EffectEntry {
+                id: "bandaged".to_string(),
+                name: "bandaged".to_string(),
+                intensity: intensity.max(1),
+                duration_seconds: None,
+            });
+        }
+        if let Some(disinfectant) = heal.disinfectant_power {
+            let intensity =
+                (disinfectant + disinfectant * 0.25 * skill).round() as i64;
+            self.add_player_effect(crate::world::EffectEntry {
+                id: "disinfected".to_string(),
+                name: "disinfected".to_string(),
+                intensity: intensity.max(1),
+                duration_seconds: None,
+            });
+            if heal.bite.unwrap_or(0.0) >= 0.5 {
+                self.player_effects.retain(|e| e.id != "bite");
+            }
+            if heal.infect.unwrap_or(0.0) >= 0.5 {
+                self.player_effects.retain(|e| e.id != "infected");
+            }
+        }
+        if bleed_levels > 0 {
+            for e in self.player_effects.iter_mut() {
+                if e.id == "bleed" {
+                    e.intensity -= bleed_levels as i64;
+                }
+            }
+            self.player_effects
+                .retain(|e| !(e.id == "bleed" && e.intensity <= 0));
+        }
+        self.log_you_item("use", &name, MsgCategory::PlayerAction, false);
+        let secs = (heal.move_cost.unwrap_or(100) / 100).clamp(1, 86_400);
+        self.set_turn_seconds(secs);
+        let mut msgs = self.flush_turn(reg);
+        msgs.extend(self.ui_flush(reg));
+        msgs
+    }
+
     fn execute_mission_action(
         &mut self,
         reg: &DefRegistry,
@@ -3830,14 +4546,29 @@ impl World {
             let id = self.carried_items()[mapped as usize].0;
             return self.execute_apply_action(reg, id);
         }
+        // Slice 6: sort-armor equip returns to Sort Armor
+        // (EQUIP_ARMOR_HERE splices at the cursor's
+        // worn-order position after the shared Wear verb).
+        let verb_return = self.ui.verb_return();
         self.ui.open(UiState::Gameplay, pos);
         let executed = if mapped < 0 {
             // The Wield selector's "Nothing" row.
             self.exec_unwield(reg)
         } else {
             let id = self.carried_items()[mapped as usize].0;
-            self.exec_verb(reg, verb, id)
+            let ok = self.exec_verb(reg, verb, id);
+            if ok {
+                if let Some(ret) = verb_return {
+                    if let Some(insert) = ret.insert_index {
+                        self.insert_worn_at(id, insert);
+                    }
+                }
+            }
+            ok
         };
+        if let Some(ret) = verb_return {
+            self.ui.reopen_sort_armor(ret.sort_tab, ret.sort_cursor);
+        }
         if executed {
             let mut msgs = self.flush_turn(reg);
             msgs.extend(self.ui_flush(reg));
@@ -3928,6 +4659,14 @@ impl World {
             .def_by_id(Kind::Item, id)
             .and_then(|d| d.item.as_ref())
             .is_some_and(|it| it.repair.is_some());
+        // Slice 6: heal items run the heal dispatcher.
+        let heal = reg
+            .def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref())
+            .and_then(|it| it.heal.clone());
+        if let Some(heal) = heal {
+            return self.execute_heal_action(reg, id, &heal);
+        }
         let pos = self.player_pos();
         if is_repair_tool {
             if self.repair_candidates(reg, id).is_empty() {

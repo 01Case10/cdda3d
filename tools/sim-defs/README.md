@@ -207,6 +207,33 @@ Monster=4, Item=5, VehiclePart=6.
   (35510 ml). The sim side is `crates/sim/src/defs.rs`
   (`PocketInfo`, `container_capacity_ml`), gated by
   `crates/sim/tests/classic_menus_gate.rs`.
+- Classic-menus slice 6 (2026-12-15, bionics /
+  mutations / medical / sort armor; sim-internal, never
+  on the wire): top-level `bionics` (128 resolved
+  `bionic` entries: name/description/flags, act/deact/
+  react/trigger costs + capacity in joules converted
+  from the JSON energy strings, charge_time seconds,
+  fuel_options/efficiency, occupied bodyparts,
+  encumbrance) and `mutations` (959 resolved
+  `mutation` entries — CDDA traits are mutation defs:
+  points, active/starts_active, cost + kcal/thirst/
+  sleepiness/mana drain flags, cooldown seconds,
+  player_display/starting_trait/valid/purifiable,
+  category, activation_msg) sections; per-item `heal`
+  parameters for `heal` use actions (23 items:
+  limb/head/torso/bandages/disinfectant power, bleed,
+  bite/infect, move_cost). Additive only — verified
+  field-for-field against the pre-slice table (defs
+  diff = 23 heal additions, every other section
+  byte-identical); validate recomputes both counts and
+  spot-checks bio_ads / BIOLUM1 / bandages. Regenerated
+  against the pinned 0.I-1 tree
+  (`~/workspace/cdda-stable/cdda-0.I-1/data/json` +
+  `src/mapdata.h`; the composed UltiCa tile_config
+  derives from that tree). The sim side is
+  `crates/sim/src/defs.rs` (`BionicDef`, `MutationDef`,
+  `HealInfo`), gated by `classic_menus_gate.rs` +
+  `data_gate.rs`.
 
 ## Documented deviations from the real adapter
 

@@ -346,6 +346,154 @@ pub struct MaterialDef {
     pub chip_resist: Option<i32>,
 }
 
+
+/// The `heal` use-action parameters (slice 6; 0.I-1
+/// iuse_actor.cpp `heal_actor::load`): instant limb/head/
+/// torso power, bandages/disinfectant power, bleed levels
+/// removed, bite/infect cure chances, move cost. Only
+/// present fields ride; the loader's derived defaults
+/// (head 0.8x limb, torso 1.5x limb, scalings 0.25x
+/// power) are applied by the heal dispatcher, not baked
+/// in here.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct HealInfo {
+    #[serde(default)]
+    pub limb_power: Option<f32>,
+    #[serde(default)]
+    pub head_power: Option<f32>,
+    #[serde(default)]
+    pub torso_power: Option<f32>,
+    #[serde(default)]
+    pub bandages_power: Option<f32>,
+    #[serde(default)]
+    pub disinfectant_power: Option<f32>,
+    #[serde(default)]
+    pub bleed: Option<i32>,
+    #[serde(default)]
+    pub bite: Option<f32>,
+    #[serde(default)]
+    pub infect: Option<f32>,
+    #[serde(default)]
+    pub move_cost: Option<i32>,
+}
+
+/// One entry of the slice-6 bionic table: the resolved
+/// `bionic` JSON (data/json/bionics.json) fields the
+/// Bionics screen + activation dispatcher read (0.I-1
+/// bionics.cpp `bionic_data::load`). Costs/capacity are
+/// joules (importer-converted from the JSON energy
+/// strings); charge_time is seconds.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct BionicDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub flags: Vec<String>,
+    #[serde(default)]
+    pub act_cost_j: Option<i64>,
+    #[serde(default)]
+    pub deact_cost_j: Option<i64>,
+    /// JSON `react_cost` (power_over_time).
+    #[serde(default)]
+    pub react_cost_j: Option<i64>,
+    #[serde(default)]
+    pub trigger_cost_j: Option<i64>,
+    #[serde(default)]
+    pub capacity_j: Option<i64>,
+    #[serde(default)]
+    pub charge_time_s: Option<i64>,
+    #[serde(default)]
+    pub fuel_options: Vec<String>,
+    #[serde(default)]
+    pub fuel_efficiency: Option<f32>,
+    #[serde(default)]
+    pub is_remote_fueled: bool,
+    #[serde(default)]
+    pub activated_on_install: bool,
+    #[serde(default)]
+    pub occupied_bodyparts: Vec<(String, i32)>,
+    #[serde(default)]
+    pub encumbrance: Vec<(String, i32)>,
+}
+
+impl BionicDef {
+    pub fn has_flag(&self, flag: &str) -> bool {
+        self.flags.iter().any(|f| f == flag)
+    }
+    /// CDDA `bionic_data::activated` (bionics.cpp load):
+    /// toggled, gun, act cost, spell, or charge time.
+    /// (spell_on_activate is not imported; no 0.I-1 bionic
+    /// sets it — declared in the slice-6 report.)
+    pub fn activatable(&self) -> bool {
+        self.has_flag("BIONIC_TOGGLED")
+            || self.has_flag("BIONIC_GUN")
+            || self.act_cost_j.unwrap_or(0) > 0
+            || self.charge_time_s.unwrap_or(0) > 0
+    }
+    pub fn toggled(&self) -> bool {
+        self.has_flag("BIONIC_TOGGLED")
+    }
+    /// Fueled = burns a fuel (fuel_options or remote).
+    pub fn fueled(&self) -> bool {
+        !self.fuel_options.is_empty() || self.is_remote_fueled
+    }
+}
+
+/// One entry of the slice-6 mutation table: the resolved
+/// `mutation` JSON (data/json/mutations/*.json). CDDA
+/// traits ARE mutation defs (mutation_data.cpp
+/// `mutation_branch::load`); `starting_trait` marks the
+/// chargen subset, `active` the activatable subset.
+/// Loader defaults (player_display/valid/purifiable
+/// true) are materialised importer-side as explicit
+/// false only.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MutationDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub points: Option<i32>,
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub starts_active: bool,
+    #[serde(default)]
+    pub cost: Option<i32>,
+    /// JSON `kcal`: activation drains stored calories.
+    #[serde(default)]
+    pub kcal: bool,
+    #[serde(default)]
+    pub thirst: bool,
+    #[serde(default)]
+    pub sleepiness: bool,
+    #[serde(default)]
+    pub mana: bool,
+    #[serde(default)]
+    pub cooldown_s: Option<i64>,
+    #[serde(default = "default_true")]
+    pub player_display: bool,
+    #[serde(default)]
+    pub starting_trait: bool,
+    #[serde(default = "default_true")]
+    pub valid: bool,
+    #[serde(default = "default_true")]
+    pub purifiable: bool,
+    #[serde(default)]
+    pub category: Vec<String>,
+    #[serde(default)]
+    pub activation_msg: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 /// Comestible summary (P1), read importer-side from the item
 /// root fields 0.I-1 uses (`calories`, `quench`, `healthy`,
 /// `fun`, `comestible_type`, `spoils_in`).
@@ -468,6 +616,10 @@ pub struct ItemInfo {
     /// carries a `repair_item` use action.
     #[serde(default)]
     pub repair: Option<RepairInfo>,
+    /// Slice 6: heal use-action parameters when the item
+    /// carries a `heal` action (bandages, disinfectant).
+    #[serde(default)]
+    pub heal: Option<HealInfo>,
     /// Slice 3: the item's pockets (resolved `pocket_data`,
     /// item_pocket.cpp `pocket_data::load`). Empty when the
     /// def carries none / pre-slice-3 defs.json.
@@ -761,6 +913,11 @@ struct DefsFile {
     /// Slice 2b material table — defaulted like the rest.
     #[serde(default)]
     materials: Vec<MaterialDef>,
+    /// Slice 6 bionic/mutation tables — defaulted.
+    #[serde(default)]
+    bionics: Vec<BionicDef>,
+    #[serde(default)]
+    mutations: Vec<MutationDef>,
     #[serde(default)]
     meta: MetaInfo,
 }
@@ -792,6 +949,11 @@ pub struct DefRegistry {
     /// Slice 2b: the material table + its id index.
     materials: Vec<MaterialDef>,
     materials_by_id: HashMap<String, usize>,
+    /// Slice 6: bionic/mutation tables + id indices.
+    bionics: Vec<BionicDef>,
+    bionics_by_id: HashMap<String, usize>,
+    mutations: Vec<MutationDef>,
+    mutations_by_id: HashMap<String, usize>,
     /// Parity P1: MOTD + tips.
     meta: MetaInfo,
 }
@@ -855,9 +1017,25 @@ impl DefRegistry {
             .enumerate()
             .map(|(i, m)| (m.id.clone(), i))
             .collect();
+        let bionics_by_id = file
+            .bionics
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.id.clone(), i))
+            .collect();
+        let mutations_by_id = file
+            .mutations
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.id.clone(), i))
+            .collect();
         Ok(DefRegistry {
             materials: file.materials,
             materials_by_id,
+            bionics: file.bionics,
+            bionics_by_id,
+            mutations: file.mutations,
+            mutations_by_id,
             defs: file.defs,
             by_string,
             by_id,
@@ -986,6 +1164,28 @@ impl DefRegistry {
         self.materials_by_id
             .get(id)
             .map(|&i| &self.materials[i])
+    }
+
+    /// The slice-6 bionic table, in id order.
+    pub fn bionics(&self) -> &[BionicDef] {
+        &self.bionics
+    }
+
+    /// One bionic def by id, if the table knows it.
+    pub fn bionic(&self, id: &str) -> Option<&BionicDef> {
+        self.bionics_by_id.get(id).map(|&i| &self.bionics[i])
+    }
+
+    /// The slice-6 mutation table, in id order.
+    pub fn mutations(&self) -> &[MutationDef] {
+        &self.mutations
+    }
+
+    /// One mutation/trait def by id, if known.
+    pub fn mutation(&self, id: &str) -> Option<&MutationDef> {
+        self.mutations_by_id
+            .get(id)
+            .map(|&i| &self.mutations[i])
     }
 
     /// CDDA's damage level for a raw damage value
@@ -1234,6 +1434,25 @@ pub fn layer_display_name(layer: &str) -> &str {
         "BELTED" => "Strapped",
         "AURA" => "Outer aura",
         other => other,
+    }
+}
+
+/// CDDA's armor layer order (item.h `layer_level`:
+/// PERSONAL < SKINTIGHT < NORMAL < WAIST < OUTER <
+/// BELTED < AURA) as a sort rank; unknown/absent layers
+/// rank with NORMAL (declared bounded default — the
+/// slice-2b importer derives layers for every armor
+/// item, so this only fires on def-less fixtures).
+pub fn layer_rank(layer: &str) -> i32 {
+    match layer {
+        "PERSONAL" => 0,
+        "SKINTIGHT" => 1,
+        "NORMAL" => 2,
+        "WAIST" => 3,
+        "OUTER" => 4,
+        "BELTED" => 5,
+        "AURA" => 6,
+        _ => 2,
     }
 }
 

@@ -882,6 +882,11 @@ fn t2_torn_frame_race() {
                 mission_objective: None,
                 factions: Vec::new(),
                 diary: None,
+                bionics: Vec::new(),
+                bionic_fuel: Vec::new(),
+                mutations: Vec::new(),
+                worn_rows: Vec::new(),
+                part_rows: Vec::new(),
             };
             ui.publish(&view).expect("publish");
             if n % 3 == 0 {

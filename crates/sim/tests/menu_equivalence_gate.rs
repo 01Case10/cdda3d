@@ -2353,31 +2353,79 @@ fn t_mis_missions_factions_diary_open() {
     }
 }
 
-/// MIS-03..08 (remaining): bionics (`p`), mutations
-/// (`[`), medical (`N`), sort armor (`+`), construction
-/// (`*`), zones (`Y`) — SIM-CLASSIC-MISSING until
-/// Classic-menus slices 6-7. Split from the landed
-/// missions/factions/diary/list-items parts in slice 5;
-/// this body asserts the DESIRED end state (each key
-/// opens its screen), so it stays ignored until those
-/// slices land and un-ignore it.
+/// MIS-03..06 (landed): bionics (`p`), mutations
+/// (`[`), medical (`N`), body status (`{`) and sort
+/// armor (`+`) open real Classic screens over bounded
+/// sim state (Classic-menus slice 6). INTERIM Modern
+/// leg, stated explicitly: no Modern renderer/MenuView
+/// yet, so under global Modern they render the Classic
+/// grid with no HudView seating — this asserts that
+/// interim behaviour, NOT Modern equivalence. The
+/// remaining MIS stubs (construction/zones) stay in
+/// `t_mis_stubs_open` below, still ignored until
+/// slice 7.
+#[test]
+fn t_mis_bionics_mutations_medical_sort_armor_open() {
+    // (a) Classic: p/[/N/{/+ open their screens, no turn.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let turn = classic.game_turn;
+    for (opener, want, token) in [
+        ('p', sim::ui::UiState::Bionics, "Bionic Power:"),
+        ('[', sim::ui::UiState::Mutations, "Mutations"),
+        ('N', sim::ui::UiState::Medical, "HEALTH"),
+        ('{', sim::ui::UiState::BodyStatus, "Body status"),
+        ('+', sim::ui::UiState::SortArmor, "Sort Armor"),
+    ] {
+        classic.apply_input(&reg, &key_input(opener));
+        assert_eq!(classic.ui_state(), want, "Classic {opener}");
+        let rows = classic.ui_grid().row_strings();
+        assert!(contains(&rows, token), "Classic {opener}: {rows:?}");
+        classic.apply_input(&reg, &esc_input());
+        assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
+    }
+    assert_eq!(classic.game_turn, turn, "info screens are not turns");
+    // (b) Modern interim: same Classic grids, no publish.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    for (opener, want, token) in [
+        ('p', sim::ui::UiState::Bionics, "Bionic Power:"),
+        ('[', sim::ui::UiState::Mutations, "Mutations"),
+        ('N', sim::ui::UiState::Medical, "HEALTH"),
+        ('{', sim::ui::UiState::BodyStatus, "Body status"),
+        ('+', sim::ui::UiState::SortArmor, "Sort Armor"),
+    ] {
+        let msgs = modern.apply_input(&reg, &key_input(opener));
+        assert_eq!(modern.ui_state(), want, "Modern interim {opener}");
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+            "interim: no MenuView for {want:?} yet"
+        );
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "interim: no HudView seating for {want:?} yet"
+        );
+        let rows = modern.ui_grid().row_strings();
+        assert!(contains(&rows, token), "Modern interim {opener}: {rows:?}");
+        modern.apply_input(&reg, &esc_input());
+        assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
+    }
+}
+
+/// MIS-07/08 (remaining): construction (`*`), zones
+/// (`Y`) — SIM-CLASSIC-MISSING until Classic-menus
+/// slice 7. Bionics/mutations/medical/body/sort-armor
+/// split out live in slice 6 above; this body asserts
+/// the DESIRED end state (each key opens its screen),
+/// so it stays ignored until slice 7 lands.
 #[test]
 #[ignore]
 fn t_mis_stubs_open() {
     let (mut classic, reg) = build_lab(MenuStyle::Classic);
-    for (opener, want) in [
-        ('p', "Bionics"),
-        ('[', "Mutations"),
-        ('N', "Medical"),
-        ('+', "SortArmor"),
-        ('*', "Construction"),
-        ('Y', "Zones"),
-    ] {
+    for (opener, want) in [('*', "Construction"), ('Y', "Zones")] {
         classic.apply_input(&reg, &key_input(opener));
         assert_eq!(
             format!("{:?}", classic.ui_state()),
             want,
-            "Classic {opener} opens {want} (slices 6-7)"
+            "Classic {opener} opens {want} (slice 7)"
         );
         classic.apply_input(&reg, &esc_input());
     }

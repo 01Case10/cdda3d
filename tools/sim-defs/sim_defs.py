@@ -896,6 +896,33 @@ def _repair_action(entry):
     return None
 
 
+def _heal_action(entry):
+    """The item's `heal` use-action parameters (slice 6;
+    iuse_actor.cpp heal_actor::load): limb/head/torso
+    instant power, bandages/disinfectant power, bleed
+    levels, bite/infect chances, move_cost. Only present
+    fields are emitted; defaults are the sim's (load's
+    derived defaults are NOT baked in)."""
+    raw = entry.get("use_action")
+    actions = raw if isinstance(raw, list) else [raw]
+    for action in actions:
+        if isinstance(action, dict) and action.get("type") == "heal":
+            out = {}
+            for field in ("limb_power", "head_power", "torso_power",
+                          "bandages_power", "disinfectant_power",
+                          "bite", "infect"):
+                val = action.get(field)
+                if isinstance(val, (int, float)) \
+                        and not isinstance(val, bool):
+                    out[field] = float(val)
+            for field in ("bleed", "move_cost"):
+                val = _int_or_none(action.get(field))
+                if val is not None:
+                    out[field] = val
+            return out or None
+    return None
+
+
 def _pocket_info(entry, stats):
     """The item's pockets (slice 3): resolved `pocket_data`
     entries in order, quantities in base units. Only the
@@ -1002,6 +1029,9 @@ def extract_item_info(entry, stats):
     repair = _repair_action(entry)
     if repair is not None:
         info["repair"] = repair
+    heal = _heal_action(entry)
+    if heal is not None:
+        info["heal"] = heal
     pockets = _pocket_info(entry, stats)
     if pockets:
         info["pockets"] = pockets
@@ -1480,6 +1510,127 @@ def build_materials(by_type):
         chip = _int_or_none(entry.get("chip_resist"))
         if chip is not None:
             row["chip_resist"] = chip
+        out.append(row)
+    return out
+
+
+def _energy_j(value):
+    """A CDDA energy value -> joules. Unit strings
+    ("5 J", "1 kJ", "-25 kJ"); a bare number is kJ (the
+    units assign convention, cf. _energy_drain_positive).
+    None when absent/unparseable."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(round(value * 1000))
+    if isinstance(value, str):
+        m = re.match(r"\s*(-?\d+(?:\.\d+)?)\s*(kJ|J|mJ)?\s*$", value)
+        if m:
+            factor = {"kJ": 1000, "J": 1, "mJ": 0.001}.get(m.group(2), 1000)
+            return int(round(float(m.group(1)) * factor))
+    return None
+
+
+def build_bionics(by_type):
+    """The bionic table (Classic-menus slice 6): resolved
+    `bionic` entries (data/json/bionics.json), sorted by
+    id. Carries what the Bionics screen + activation
+    dispatcher read (bionics.cpp bionic_data::load):
+    name/description, flags, act/deact/react/trigger
+    costs in joules, charge_time seconds, capacity
+    joules, fuel_options + fuel_efficiency,
+    is_remote_fueled, activated_on_install, occupied
+    bodyparts and encumbrance pairs. Only present fields
+    are emitted."""
+    resolved, _report = resolve_entries(by_type.get("bionic", []))
+    out = []
+    for bid in sorted(resolved):
+        entry = resolved[bid]
+        name, _fb = extract_name(entry, bid)
+        row = {"id": bid, "name": name}
+        desc = extract_description(entry)
+        if desc:
+            row["description"] = desc
+        flags = as_str_list(entry.get("flags"))
+        if flags:
+            row["flags"] = flags
+        for field, key in (("act_cost", "act_cost_j"),
+                           ("deact_cost", "deact_cost_j"),
+                           ("react_cost", "react_cost_j"),
+                           ("trigger_cost", "trigger_cost_j"),
+                           ("capacity", "capacity_j")):
+            val = _energy_j(entry.get(field))
+            if val is not None:
+                row[key] = val
+        stats = {"duration_unparsed": 0}
+        charge = parse_duration_s(entry.get("time"), stats)
+        if charge:
+            row["charge_time_s"] = charge
+        fuel_opts = as_str_list(entry.get("fuel_options"))
+        if fuel_opts:
+            row["fuel_options"] = fuel_opts
+        eff = entry.get("fuel_efficiency")
+        if isinstance(eff, (int, float)) and not isinstance(eff, bool):
+            row["fuel_efficiency"] = float(eff)
+        if entry.get("is_remote_fueled") is True:
+            row["is_remote_fueled"] = True
+        if entry.get("activated_on_install") is True:
+            row["activated_on_install"] = True
+        for field in ("occupied_bodyparts", "encumbrance"):
+            pairs = _pairs(entry.get(field))
+            if pairs:
+                row[field] = pairs
+        out.append(row)
+    return out
+
+
+def build_mutations(by_type):
+    """The mutation/trait table (slice 6): resolved
+    `mutation` entries (data/json/mutations/*.json),
+    sorted by id. CDDA traits ARE mutation defs
+    (mutation_data.cpp mutation_branch::load). Carries
+    what the Mutations screen + activation dispatcher
+    read: name/description, points, active,
+    starts_active, cost + drain flags (kcal/thirst/
+    sleepiness/mana), cooldown seconds (JSON `time`),
+    player_display, starting_trait, category,
+    activation_msg, valid, purifiable. Defaults follow
+    the loader (player_display/valid/purifiable true);
+    only non-default booleans are emitted."""
+    resolved, _report = resolve_entries(by_type.get("mutation", []))
+    out = []
+    for mid in sorted(resolved):
+        entry = resolved[mid]
+        name, _fb = extract_name(entry, mid)
+        row = {"id": mid, "name": name}
+        desc = extract_description(entry)
+        if desc:
+            row["description"] = desc
+        points = _int_or_none(entry.get("points"))
+        if points is not None:
+            row["points"] = points
+        for field in ("active", "starts_active", "kcal", "thirst",
+                      "sleepiness", "mana", "starting_trait"):
+            if entry.get(field) is True:
+                row[field] = True
+        cost = _int_or_none(entry.get("cost"))
+        if cost:
+            row["cost"] = cost
+        stats = {"duration_unparsed": 0}
+        cooldown = parse_duration_s(entry.get("time"), stats)
+        if cooldown:
+            row["cooldown_s"] = cooldown
+        for field in ("player_display", "valid", "purifiable"):
+            if entry.get(field) is False:
+                row[field] = False
+        category = as_str_list(entry.get("category"))
+        if category:
+            row["category"] = category
+        msg = entry.get("activation_msg")
+        if isinstance(msg, dict):
+            msg = msg.get("str")
+        if isinstance(msg, str) and msg:
+            row["activation_msg"] = msg
         out.append(row)
     return out
 
@@ -2193,11 +2344,15 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
     recipe_categories = build_recipe_categories(by_type)
     qualities = build_qualities(by_type)
     materials = build_materials(by_type)
+    bionics = build_bionics(by_type)
+    mutations = build_mutations(by_type)
     meta = build_meta(data_dir)
     p1_stats["item_categories"] = len(item_categories)
     p1_stats["recipe_categories"] = len(recipe_categories)
     p1_stats["qualities"] = len(qualities)
     p1_stats["materials"] = len(materials)
+    p1_stats["bionics"] = len(bionics)
+    p1_stats["mutations"] = len(mutations)
     p1_stats["tips"] = len(meta["tips"])
     p1_stats["motd_chars"] = len(meta["motd"] or "")
     p1_stats["title_lines"] = len(meta["title"])
@@ -2219,6 +2374,8 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
         "recipe_categories": recipe_categories,
         "qualities": qualities,
         "materials": materials,
+        "bionics": bionics,
+        "mutations": mutations,
         "meta": meta,
     }
     return table, build_report
@@ -2823,6 +2980,49 @@ def run_validate(data_dir, defs_path, known_dangling_path, tile_config,
     if backpack_ml != 35510:
         failures.append(f"pocket spot check failed: backpack "
                         f"container capacity {backpack_ml} != 35510")
+    # Slice 6 bionics/mutations sections: same
+    # recomputation discipline + spot checks (bio_ads
+    # act 1 kJ toggled; BIOLUM1 active cost 9 kcal;
+    # bandages heal params on the item summary).
+    expected_bionics = build_bionics(by_type_v)
+    actual_bionics = table.get("bionics", [])
+    p1_checks["bionics_expected"] = len(expected_bionics)
+    p1_checks["bionics_actual"] = len(actual_bionics)
+    if len(actual_bionics) != len(expected_bionics):
+        failures.append(
+            f"bionic count mismatch: expected {len(expected_bionics)} "
+            f"from source, got {len(actual_bionics)}")
+    bio_ads = next((b for b in actual_bionics
+                    if b.get("id") == "bio_ads"), None)
+    bio_ads_ok = bool(bio_ads) and bio_ads.get("act_cost_j") == 1000 \
+        and "BIONIC_TOGGLED" in bio_ads.get("flags", [])
+    p1_checks["bio_ads_inputs"] = bio_ads_ok
+    if not bio_ads_ok:
+        failures.append("bionic spot check failed: bio_ads act/flags")
+    expected_mutations = build_mutations(by_type_v)
+    actual_mutations = table.get("mutations", [])
+    p1_checks["mutations_expected"] = len(expected_mutations)
+    p1_checks["mutations_actual"] = len(actual_mutations)
+    if len(actual_mutations) != len(expected_mutations):
+        failures.append(
+            f"mutation count mismatch: expected "
+            f"{len(expected_mutations)} from source, got "
+            f"{len(actual_mutations)}")
+    biolum = next((m for m in actual_mutations
+                   if m.get("id") == "BIOLUM1"), None)
+    biolum_ok = bool(biolum) and biolum.get("active") is True \
+        and biolum.get("cost") == 9 and biolum.get("kcal") is True
+    p1_checks["biolum1_inputs"] = biolum_ok
+    if not biolum_ok:
+        failures.append("mutation spot check failed: BIOLUM1")
+    bandages = next((d for d in defs if d.get("kind") == 5
+                     and d.get("string_id") == "bandages"), None)
+    heal = (bandages or {}).get("item", {}).get("heal", {})
+    heal_ok = heal.get("bandages_power") == 4.0 \
+        and heal.get("bleed") == 15 and heal.get("move_cost") == 6000
+    p1_checks["bandages_heal_inputs"] = heal_ok
+    if not heal_ok:
+        failures.append("heal spot check failed: bandages params")
     meta_actual = table.get("meta", {})
     p1_checks["tips_actual"] = len(meta_actual.get("tips", []))
     p1_checks["motd_present"] = bool(meta_actual.get("motd"))

@@ -79,7 +79,7 @@ use ui_share::synthetic::synthetic_terrain_rect;
 use ui_share::TerrainRect;
 
 pub use ui_share::input::{
-    KEY_BACKSPACE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_KEYPAD_0,
+    KEY_BACKSPACE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_F1, KEY_HOME, KEY_KEYPAD_0,
     KEY_KEYPAD_DIVIDE, KEY_KEYPAD_MULTIPLY, KEY_LEFT,
     KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_RIGHT, KEY_TAB, KEY_UP,
 };
@@ -2097,6 +2097,26 @@ pub enum UiState {
     /// scores_ui.cpp achievements/conducts/scores/kills
     /// tabs; Esc returns to Diary. Interim Classic.
     Scores,
+    /// Bionics (Classic-menus slice 6): CDDA `p` /
+    /// BIONICS context (bionics_ui.cpp) over installed
+    /// bionics + the power pool. Interim Classic.
+    Bionics,
+    /// Mutations (slice 6): CDDA `[` / MUTATIONS context
+    /// (mutation_ui.cpp) over player_traits (CDDA traits
+    /// are mutation defs). Interim Classic.
+    Mutations,
+    /// Medical (slice 6): CDDA `N` / MEDICAL context
+    /// (medical_ui.cpp disp_medical) over body-part HP,
+    /// effects, vitals/stats. Interim Classic.
+    Medical,
+    /// Body status (slice 6): CDDA `{` / BODYGRAPH
+    /// context (bodygraph.cpp) over the six-part model.
+    /// Interim Classic.
+    BodyStatus,
+    /// Sort armor (slice 6): CDDA `+` / SORT_ARMOR
+    /// context (armor_layers.cpp outfit::sort_armor)
+    /// over the real worn order. Interim Classic.
+    SortArmor,
     /// Command palette (slice 5, mockup 04): F4 in Modern
     /// style, over Gameplay or any UiInput state (F4 has
     /// no CDDA action bound in any context — Joey
@@ -2182,6 +2202,15 @@ impl UiState {
             "factions" => Some(UiState::Factions),
             "diary" => Some(UiState::Diary),
             "scores" => Some(UiState::Scores),
+            "bionics" => Some(UiState::Bionics),
+            "mutations" => Some(UiState::Mutations),
+            "medical" => Some(UiState::Medical),
+            "body-status" | "body_status" | "bodystatus" => {
+                Some(UiState::BodyStatus)
+            }
+            "sort-armor" | "sort_armor" | "sortarmor" => {
+                Some(UiState::SortArmor)
+            }
             "list-items" | "list_items" | "listitems" => Some(UiState::ListItems),
             "action-menu" | "action_menu" | "actions" => Some(UiState::ActionMenu),
             "pickup" => Some(UiState::Pickup),
@@ -2223,6 +2252,11 @@ impl UiState {
             UiState::Factions => "factions",
             UiState::Diary => "diary",
             UiState::Scores => "scores",
+            UiState::Bionics => "bionics",
+            UiState::Mutations => "mutations",
+            UiState::Medical => "medical",
+            UiState::BodyStatus => "body_status",
+            UiState::SortArmor => "sort_armor",
             UiState::ListItems => "list_items",
             UiState::ActionMenu => "action_menu",
             UiState::Palette => "palette",
@@ -2266,6 +2300,11 @@ impl UiState {
                 | UiState::Factions
                 | UiState::Diary
                 | UiState::Scores
+                | UiState::Bionics
+                | UiState::Mutations
+                | UiState::Medical
+                | UiState::BodyStatus
+                | UiState::SortArmor
         )
     }
 
@@ -2687,6 +2726,11 @@ pub const PALETTE_ACTIONS: &[(&str, &str, char, &str)] = &[
     ("Missions", "view your missions", 'M', "missions quests objectives"),
     ("Factions", "view factions", '#', "factions opinion standing"),
     ("Diary", "open diary / achievements / scores", ')', "diary journal scores kills"),
+    ("Bionics", "view/activate bionics", 'p', "bionics cbm power implants"),
+    ("Mutations", "view/activate mutations", '[', "mutations traits"),
+    ("Medical", "view medical status", 'N', "medical health effects body"),
+    ("Body status", "view body status", '{', "body status armor coverage"),
+    ("Sort armor", "sort worn armor layers", '+', "sort armor layers worn"),
 ];
 
 
@@ -2738,10 +2782,11 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("DEFAULTMODE", "#", "View factions", true),
     ("DEFAULTMODE", "P", "View message log", true),
     ("DEFAULTMODE", ")", "Open diary / achievements / scores", true),
-    ("DEFAULTMODE", "p", "View/activate bionics", false),
-    ("DEFAULTMODE", "[", "View/activate mutations", false),
-    ("DEFAULTMODE", "N", "View medical", false),
-    ("DEFAULTMODE", "+", "Sort armor", false),
+    ("DEFAULTMODE", "p", "View/activate bionics", true),
+    ("DEFAULTMODE", "[", "View/activate mutations", true),
+    ("DEFAULTMODE", "N", "View medical", true),
+    ("DEFAULTMODE", "{", "View body status", true),
+    ("DEFAULTMODE", "+", "Sort armor", true),
     // Inventory / item verbs.
     ("DEFAULTMODE", "i", "Open inventory", true),
     ("DEFAULTMODE", "I", "Compare two items", true),
@@ -2872,6 +2917,32 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("DIARY", "e", "Export diary to .txt", true),
     ("DIARY", "v", "View achievements, scores, and kills", true),
     ("SCORES_UI", "Tab / h / l", "Switch scores tab", true),
+    ("BIONICS", "!", "Toggle examine mode", true),
+    ("BIONICS", "Enter", "Activate/deactivate bionic", true),
+    ("BIONICS", "s", "Sort bionics", true),
+    ("BIONICS", "R", "Refuel bionic", true),
+    ("BIONICS", "S", "Toggle fuel saving mode", true),
+    ("BIONICS", "A", "Toggle auto-start", true),
+    ("BIONICS", "H", "Toggle sprite visibility", true),
+    ("BIONICS", "=", "Reassign bionic letter", true),
+    ("MUTATIONS", "!", "Toggle examine mode", true),
+    ("MUTATIONS", "Enter", "Activate/deactivate mutation", true),
+    ("MUTATIONS", ",", "Toggle sprite visibility", true),
+    ("MUTATIONS", "=", "Reassign mutation letter", true),
+    ("MUTATIONS", "< / >", "Scroll trait info", true),
+    ("MEDICAL", "A", "Use item", true),
+    ("MEDICAL", "< / >", "Scroll info", true),
+    ("BODYGRAPH", "< / >", "Scroll info", true),
+    ("SORT_ARMOR", "s / Enter", "Select armor for reordering", true),
+    ("SORT_ARMOR", "S", "Sort armor into natural layer order", true),
+    ("SORT_ARMOR", "c", "Change side", true),
+    ("SORT_ARMOR", "u", "Remove selected armor", true),
+    ("SORT_ARMOR", "e", "Equip armor", true),
+    ("SORT_ARMOR", "E", "Equip armor here", true),
+    ("SORT_ARMOR", "H", "Hide sprite", true),
+    ("SORT_ARMOR", "r", "Assign inventory letters for armor", true),
+    ("SORT_ARMOR", "F1", "Sort armor help", true),
+    ("SORT_ARMOR", "< / >", "Scroll item info", true),
 ];
 
 /// A text filter with CDDA's FILTER edit shape (shared
@@ -3175,6 +3246,7 @@ pub const ACTION_CATEGORIES: &[(&str, &[(&str, char)])] = &[
             ("Use item", 'a'),
             ("Read", 'R'),
             ("Disassemble items", '('),
+            ("Sort armor", '+'),
         ],
     ),
     (
@@ -3190,6 +3262,10 @@ pub const ACTION_CATEGORIES: &[(&str, &[(&str, char)])] = &[
             ("View missions", 'M'),
             ("View factions", '#'),
             ("Open diary / achievements / scores", ')'),
+            ("View/activate bionics", 'p'),
+            ("View/activate mutations", '['),
+            ("View medical", 'N'),
+            ("View body status", '{'),
         ],
     ),
     (
@@ -3750,6 +3826,122 @@ pub struct UiView {
     pub factions: Vec<crate::factions::Faction>,
     /// Diary/scores data (slice 5).
     pub diary: Option<UiDiary>,
+    /// Bionics rows (slice 6; only built while Bionics
+    /// is up), install order; the screen tabs/sorts.
+    pub bionics: Vec<UiBionicRow>,
+    /// Carried fuel for installed fueled bionics
+    /// (slice 6): (item name, fuel material, units).
+    pub bionic_fuel: Vec<(String, String, u16)>,
+    /// Mutation rows (slice 6; only built while
+    /// Mutations is up), add order; player_display=false
+    /// defs are filtered world-side (CDDA hides them).
+    pub mutations: Vec<UiMutationRow>,
+    /// Worn rows in worn order (slice 6; built while
+    /// SortArmor/Medical/BodyStatus is up).
+    pub worn_rows: Vec<UiWornRow>,
+    /// Per-part summary (slice 6; Medical/BodyStatus/
+    /// SortArmor): HP, worn covering, coverage,
+    /// encumbrance, protection averages.
+    pub part_rows: Vec<UiPartRow>,
+}
+
+/// One Bionics-screen row (slice 6): installed entry
+/// joined with its def (bionics.cpp bionic_data).
+/// Costs/capacity are joules.
+#[derive(Debug, Clone, Default)]
+pub struct UiBionicRow {
+    /// Index into `player_bionics` (execution identity).
+    pub index: usize,
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub invlet: char,
+    pub powered: bool,
+    pub activatable: bool,
+    pub toggled: bool,
+    pub fueled: bool,
+    pub act_j: i64,
+    pub deact_j: i64,
+    pub react_j: i64,
+    pub trigger_j: i64,
+    pub charge_time_s: i64,
+    pub capacity_j: i64,
+    pub fuel_options: Vec<String>,
+    pub fuel_efficiency: f32,
+    pub show_sprite: bool,
+    pub safe_fuel: bool,
+    pub auto_start: bool,
+    /// No def in the imported table (scene-seeded id the
+    /// corpus does not know): shown honestly, activation
+    /// refuses by name.
+    pub def_missing: bool,
+}
+
+/// One Mutations-screen row (slice 6): trait entry
+/// joined with its mutation def.
+#[derive(Debug, Clone, Default)]
+pub struct UiMutationRow {
+    pub index: usize,
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub invlet: char,
+    pub powered: bool,
+    pub active: bool,
+    pub cost: i32,
+    pub kcal: bool,
+    pub thirst: bool,
+    pub sleepiness: bool,
+    pub mana: bool,
+    pub cooldown_s: i64,
+    pub points: Option<i32>,
+    pub starting_trait: bool,
+    pub purifiable: bool,
+    pub show_sprite: bool,
+    pub def_missing: bool,
+}
+
+/// One worn piece for Sort Armor / body screens
+/// (slice 6), in worn order.
+#[derive(Debug, Clone, Default)]
+pub struct UiWornRow {
+    pub id: u32,
+    pub string_id: String,
+    pub name: String,
+    /// Derived layer names (slice-2b data).
+    pub layers: Vec<String>,
+    /// Natural-order rank (defs::layer_rank of the
+    /// outermost declared layer; NORMAL when none).
+    pub layer_rank: i32,
+    /// Effective covered parts (CHANGE_SIDE flip
+    /// applied to arm/leg sides).
+    pub covers: Vec<String>,
+    pub hidden: bool,
+    pub side_flipped: bool,
+    /// Covers exactly one side of an arm/leg pair.
+    pub sided: bool,
+    pub invlet: Option<char>,
+    /// INTEGRATED flag: cannot move/remove (CDDA).
+    pub integrated: bool,
+    pub warmth: Option<i32>,
+    /// Slice-2b property lines for the info pane.
+    pub props: Vec<String>,
+}
+
+/// One body part's summary (slice 6).
+#[derive(Debug, Clone, Default)]
+pub struct UiPartRow {
+    pub name: String,
+    pub hp: i32,
+    /// Worn pieces covering this part, worn order.
+    pub worn: Vec<String>,
+    /// Mean coverage % of covering portions.
+    pub coverage_avg: Option<i32>,
+    /// Summed def encumbrance range.
+    pub encumbrance: (i32, i32),
+    /// Mean portion protection (bash/cut).
+    pub protection_bash: Option<f32>,
+    pub protection_cut: Option<f32>,
 }
 
 /// Layout numbers shared by the renderer and the click
@@ -3949,6 +4141,10 @@ pub enum RemainingClick {
     /// it as current objective (CDDA double-click /
     /// CONFIRM; slice-2 mouse parity shape).
     MissionObjective(u32),
+    /// Bionics/Mutations: clicking the selected row
+    /// activates it (CONFIRM shape, slice 6).
+    BionicToggle(usize),
+    MutationToggle(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4128,6 +4324,112 @@ pub enum DiaryAction {
     SetPageText { idx: usize, text: String },
     DeletePage { idx: usize },
     Export,
+}
+
+/// Bionics execution request (slice 6): activation,
+/// refuel and the toggles mutate world state, dispatched
+/// centrally in rules.rs `execute_bionic_action`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BionicAction {
+    Toggle { index: usize },
+    Refuel { index: usize },
+    ToggleSafeFuel { index: usize },
+    ToggleAutoStart { index: usize },
+    ToggleSprite { index: usize },
+    Reassign { index: usize, invlet: char },
+}
+
+/// Bionics sort modes (CDDA pick_sort_mode uilist:
+/// p Power usage / n Name / i Manual (shortcut) /
+/// o None). Manual = invlet order (declared bounded
+/// reading of CDDA's shortcut sort).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BionicSort {
+    #[default]
+    None,
+    Power,
+    Name,
+    Manual,
+}
+
+impl BionicSort {
+    pub fn label(self) -> &'static str {
+        match self {
+            BionicSort::None => "None",
+            BionicSort::Power => "Power usage",
+            BionicSort::Name => "Name",
+            BionicSort::Manual => "Manual (shortcut)",
+        }
+    }
+}
+
+/// Bionics modal sub-mode (slice 6): sort picker and
+/// the two-step reassign (pick row, then letter).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BionicMode {
+    #[default]
+    Normal,
+    SortPick,
+    ReassignPick,
+    ReassignLetter { index: usize },
+}
+
+/// Mutations execution request (slice 6), dispatched
+/// centrally in rules.rs `execute_mutation_action`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MutationAction {
+    Toggle { index: usize },
+    ToggleSprite { index: usize },
+    Reassign { index: usize, invlet: char },
+}
+
+/// Mutations modal sub-mode (slice 6): hiding mode
+/// (`,` then invlet, mutation_ui.cpp) and reassign.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MutationMode {
+    #[default]
+    Normal,
+    Hiding,
+    ReassignPick,
+    ReassignLetter { index: usize },
+}
+
+/// Sort-armor execution request (slice 6), dispatched
+/// centrally in rules.rs `execute_sort_armor_action`
+/// (remove shares the TakeOff verb; equip shares the
+/// Wear verb selector).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SortArmorAction {
+    Move { from: usize, to: usize },
+    SortLayers,
+    Remove { id: u32 },
+    ToggleHidden { id: u32 },
+    ChangeSide { id: u32 },
+    AssignInvlets,
+}
+
+/// Sort-armor modal sub-mode (slice 6): CDDA query_yn
+/// prompts and the F1 usage-help overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SortMode {
+    #[default]
+    Normal,
+    ConfirmRemove { id: u32 },
+    ConfirmSide { id: u32 },
+    ConfirmAssign,
+    UsageHelp,
+}
+
+/// Verb-selector return context (slice 6): EQUIP_ARMOR
+/// / EQUIP_ARMOR_HERE open the shared Wear selector and
+/// return to Sort Armor (CDDA's wear activity returns
+/// to the sort screen). `insert_index` is the worn-order
+/// splice position for EQUIP_ARMOR_HERE.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerbReturn {
+    pub sort_tab: usize,
+    pub sort_cursor: usize,
+    pub insert_index: Option<usize>,
 }
 
 /// Diary modal sub-mode (slice 5): CDDA's string editor
@@ -4502,6 +4804,40 @@ pub struct Ui {
     /// Scores (slice 5): tab 0..4 (achievements /
     /// conducts / scores / kills).
     scores_tab: usize,
+    /// Bionics (slice 6): tab (0 active / 1 passive),
+    /// examine mode, sort mode, modal sub-mode, detail
+    /// scroll, notice line (CDDA popup shape).
+    bionic_tab: usize,
+    bionic_examine: bool,
+    bionic_sort: BionicSort,
+    bionic_mode: BionicMode,
+    bionic_scroll: usize,
+    /// Mutations (slice 6): tab, examine, modal, scroll.
+    mutation_tab: usize,
+    mutation_examine: bool,
+    mutation_mode: MutationMode,
+    mutation_scroll: usize,
+    /// Medical (slice 6): focused column (0 health /
+    /// 1 effects / 2 stats), per-column row cursors,
+    /// info scroll.
+    medical_col: usize,
+    medical_cursors: [usize; 3],
+    medical_scroll: usize,
+    /// Body status (slice 6): info scroll (shared
+    /// `cursor` lists the parts).
+    body_scroll: usize,
+    /// Sort armor (slice 6): tab (0 All, 1..=6 parts),
+    /// piece selected for moving (worn id), modal,
+    /// info scroll.
+    sort_tab: usize,
+    sort_selected: Option<u32>,
+    sort_mode: SortMode,
+    sort_scroll: usize,
+    /// Slice-6 notice line (CDDA popup refusals shown
+    /// on-screen as well as logged).
+    slice6_notice: String,
+    /// Verb-selector return (slice 6 sort-armor equip).
+    verb_return: Option<VerbReturn>,
 }
 
 impl std::fmt::Debug for Ui {
@@ -4648,6 +4984,25 @@ impl Ui {
             diary_scroll: 0,
             diary_mode: DiaryMode::Normal,
             scores_tab: 0,
+            bionic_tab: 0,
+            bionic_examine: false,
+            bionic_sort: BionicSort::None,
+            bionic_mode: BionicMode::Normal,
+            bionic_scroll: 0,
+            mutation_tab: 0,
+            mutation_examine: false,
+            mutation_mode: MutationMode::Normal,
+            mutation_scroll: 0,
+            medical_col: 0,
+            medical_cursors: [0; 3],
+            medical_scroll: 0,
+            body_scroll: 0,
+            sort_tab: 0,
+            sort_selected: None,
+            sort_mode: SortMode::Normal,
+            sort_scroll: 0,
+            slice6_notice: String::new(),
+            verb_return: None,
         }
     }
 
@@ -5439,7 +5794,7 @@ impl Ui {
                 } else {
                     view.character.traits.iter().map(|t| {
                         if t.description.is_empty() {
-                            plain(format!("{} - no description in defs (trait defs not imported)", t.name))
+                            plain(format!("{} - (no description in defs)", t.name))
                         } else {
                             plain(format!("{} - {}", t.name, t.description))
                         }
@@ -7731,6 +8086,81 @@ impl Ui {
             self.scores_tab = 0;
         }
         self.diary_mode = DiaryMode::Normal;
+        // Slice 6: modal sub-modes and notices never
+        // survive a screen change; tabs reset on open
+        // (bionics/mutations initial tab is refined by
+        // the openers in rules.rs, which know the counts).
+        self.bionic_mode = BionicMode::Normal;
+        self.mutation_mode = MutationMode::Normal;
+        self.sort_mode = SortMode::Normal;
+        self.sort_selected = None;
+        self.slice6_notice.clear();
+        if state != UiState::VerbSelect {
+            self.verb_return = None;
+        }
+        if state == UiState::Bionics {
+            self.bionic_tab = 0;
+            self.bionic_examine = false;
+            self.bionic_scroll = 0;
+        }
+        if state == UiState::Mutations {
+            self.mutation_tab = 0;
+            self.mutation_examine = false;
+            self.mutation_scroll = 0;
+        }
+        if state == UiState::Medical {
+            self.medical_col = 0;
+            self.medical_cursors = [0; 3];
+            self.medical_scroll = 0;
+        }
+        if state == UiState::BodyStatus {
+            self.body_scroll = 0;
+            // Torso first (CDDA opens on the torso part).
+            self.cursor = crate::world::BP_TORSO;
+        }
+        if state == UiState::SortArmor {
+            self.sort_tab = 0;
+            self.sort_scroll = 0;
+        }
+    }
+
+    /// Slice-6 openers with initial-tab rules: CDDA
+    /// bionics/mutations open on ACTIVE when any
+    /// activatable entry exists, else PASSIVE
+    /// (bionics_ui.cpp / mutation_ui.cpp tab init).
+    pub fn open_bionics(&mut self, any_active: bool) {
+        self.open(UiState::Bionics, None);
+        self.bionic_tab = if any_active { 0 } else { 1 };
+    }
+    pub fn open_mutations(&mut self, any_active: bool) {
+        self.open(UiState::Mutations, None);
+        self.mutation_tab = if any_active { 0 } else { 1 };
+    }
+    /// Return to Sort Armor after the equip selector
+    /// (slice 6), restoring tab/cursor.
+    pub fn reopen_sort_armor(&mut self, tab: usize, cursor: usize) {
+        self.open(UiState::SortArmor, None);
+        self.sort_tab = tab;
+        self.cursor = cursor;
+    }
+    pub fn verb_return(&self) -> Option<VerbReturn> {
+        self.verb_return
+    }
+    pub fn set_verb_return(&mut self, ret: Option<VerbReturn>) {
+        self.verb_return = ret;
+    }
+    pub fn sort_tab(&self) -> usize {
+        self.sort_tab
+    }
+    /// True while a slice-6 modal captures keys (`?`
+    /// help must not open over it).
+    pub fn slice6_capturing(&self) -> bool {
+        self.bionic_mode != BionicMode::Normal
+            || self.mutation_mode != MutationMode::Normal
+            || self.sort_mode != SortMode::Normal
+    }
+    pub fn set_slice6_notice(&mut self, notice: String) {
+        self.slice6_notice = notice;
     }
 
     /// Open Missions over `prev` (Gameplay `M`, or
@@ -7921,6 +8351,21 @@ impl Ui {
             self.adv_cursors = adv.3;
             self.adv_sort = adv.4;
         }
+        // Slice 6: Help over bionics/mutations/medical/
+        // body/sort returns to the same tab/cursor (CDDA
+        // registers HELP_KEYBINDINGS in all five).
+        let slice6 = (
+            self.bionic_tab,
+            self.bionic_examine,
+            self.bionic_sort,
+            self.mutation_tab,
+            self.mutation_examine,
+            self.medical_col,
+            self.medical_cursors,
+            self.sort_tab,
+            self.sort_selected,
+            self.cursor,
+        );
         if matches!(
             prev,
             UiState::Missions | UiState::Factions | UiState::Diary | UiState::Scores
@@ -7932,6 +8377,25 @@ impl Ui {
             self.diary_page = slice5.4;
             self.scores_tab = slice5.5;
             self.cursor = slice5.6;
+        }
+        if matches!(
+            prev,
+            UiState::Bionics
+                | UiState::Mutations
+                | UiState::Medical
+                | UiState::BodyStatus
+                | UiState::SortArmor
+        ) {
+            self.bionic_tab = slice6.0;
+            self.bionic_examine = slice6.1;
+            self.bionic_sort = slice6.2;
+            self.mutation_tab = slice6.3;
+            self.mutation_examine = slice6.4;
+            self.medical_col = slice6.5;
+            self.medical_cursors = slice6.6;
+            self.sort_tab = slice6.7;
+            self.sort_selected = slice6.8;
+            self.cursor = slice6.9;
         }
     }
 
@@ -9896,6 +10360,10 @@ impl Ui {
                     0
                 }
             }
+            UiState::Bionics => self.bionic_display_rows(_view).len(),
+            UiState::Mutations => self.mutation_display_rows(_view).len(),
+            UiState::BodyStatus => _view.part_rows.len(),
+            UiState::SortArmor => self.sort_display_rows(_view).len(),
             UiState::Palette => self.palette_entries().len(),
             UiState::ContextMenu => self.context_entries.len(),
             UiState::MainMenu => MENU_TABS.len(),
@@ -10081,6 +10549,24 @@ impl Ui {
         }
         if self.state == UiState::Scores {
             return self.apply_scores_key(key_code, view);
+        }
+        // Slice 6 states: world-mutating keys dispatch
+        // centrally in rules.rs; a bare Ui applies the
+        // view half and drops the action (overmap shape).
+        if self.state == UiState::Bionics {
+            return self.apply_bionics_key(key_code, view).0;
+        }
+        if self.state == UiState::Mutations {
+            return self.apply_mutations_key(key_code, view).0;
+        }
+        if self.state == UiState::Medical {
+            return self.apply_medical_key(key_code, view);
+        }
+        if self.state == UiState::BodyStatus {
+            return self.apply_body_key(key_code, view);
+        }
+        if self.state == UiState::SortArmor {
+            return self.apply_sort_armor_key(key_code, view).0;
         }
         // Crafting has its own key set too (Parity P4: tabs,
         // subtabs, filter entry, favourites — CDDA's CRAFTING
@@ -11240,6 +11726,10 @@ impl Ui {
             }
             return self.overmap_zoom != before;
         }
+        // Medical wheel: move within the focused column.
+        if self.state == UiState::Medical {
+            return self.medical_move(view, delta.signum());
+        }
         // Diary wheel: move within the focused pane.
         if self.state == UiState::Diary {
             if self.diary_capturing() {
@@ -11471,6 +11961,11 @@ impl Ui {
             UiState::Factions => self.render_factions(view, &layout),
             UiState::Diary => self.render_diary(view, &layout),
             UiState::Scores => self.render_scores(view, &layout),
+            UiState::Bionics => self.render_bionics(view, &layout),
+            UiState::Mutations => self.render_mutations(view, &layout),
+            UiState::Medical => self.render_medical(view, &layout),
+            UiState::BodyStatus => self.render_body_status(view, &layout),
+            UiState::SortArmor => self.render_sort_armor(view, &layout),
             UiState::ListItems => self.render_list_items(view, &layout),
             UiState::ActionMenu => self.render_actions_menu(view, &layout),
             UiState::Palette => self.render_palette(view, &layout),
@@ -16934,6 +17429,802 @@ impl Ui {
         }
     }
 
+    // ---- Classic-menus slice 6: bionics / mutations /
+    // medical / body status / sort armor -------------
+    //
+    // Keyboard is CDDA 0.I-1's contexts exactly
+    // (keybindings.json + bionics_ui.cpp /
+    // mutation_ui.cpp / medical_ui.cpp / bodygraph.cpp /
+    // armor_layers.cpp). Load-bearing subtleties:
+    // - BIONICS/MUTATIONS register updown (8/2/arrows
+    //   only): j/k/h/l are invlets there, NOT navigation.
+    // - MEDICAL/SORT_ARMOR register cardinal (j/k/h/l).
+    // - BODYGRAPH registers navigate_ui_list (j/k +
+    //   PgUp/PgDn/Home/End).
+    // - QUIT is the generic Esc/q/Q/Space in all five;
+    //   in bionics QUIT wins over an assigned q invlet,
+    //   in mutations an assigned q activates first
+    //   (the char handler runs before QUIT there).
+
+    /// Bionics rows for the current tab, sorted per
+    /// `bionic_sort` (CDDA power sort: fueled first at
+    /// -1 kJ x efficiency, then act+over-time; ties by
+    /// name — bionics_ui.cpp sort_bionics).
+    pub fn bionic_display_rows(&self, view: &UiView) -> Vec<UiBionicRow> {
+        let mut rows: Vec<UiBionicRow> = view
+            .bionics
+            .iter()
+            .filter(|r| r.activatable == (self.bionic_tab == 0))
+            .cloned()
+            .collect();
+        match self.bionic_sort {
+            BionicSort::None => {}
+            BionicSort::Name => {
+                rows.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            }
+            BionicSort::Manual => rows.sort_by_key(|r| {
+                crate::world::INVLET_CHARS
+                    .find(r.invlet)
+                    .unwrap_or(usize::MAX)
+            }),
+            BionicSort::Power => {
+                let key = |r: &UiBionicRow| -> i64 {
+                    if r.fueled {
+                        (-1000.0 * r.fuel_efficiency as f64) as i64
+                    } else {
+                        r.act_j + r.react_j
+                    }
+                };
+                rows.sort_by(|a, b| {
+                    key(a)
+                        .cmp(&key(b))
+                        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                });
+            }
+        }
+        rows
+    }
+
+    /// Bionics keys. Returns (changed, action).
+    pub fn apply_bionics_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<BionicAction>) {
+        let rows = self.bionic_display_rows(view);
+        let len = rows.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        let cur = rows.get(self.cursor).cloned();
+        // Modal sub-modes capture first.
+        match self.bionic_mode {
+            BionicMode::SortPick => {
+                self.bionic_mode = BionicMode::Normal;
+                return match char::from_u32(key_code as u32) {
+                    Some('p') => {
+                        self.bionic_sort = BionicSort::Power;
+                        self.cursor = 0;
+                        (true, None)
+                    }
+                    Some('n') => {
+                        self.bionic_sort = BionicSort::Name;
+                        self.cursor = 0;
+                        (true, None)
+                    }
+                    Some('i') => {
+                        self.bionic_sort = BionicSort::Manual;
+                        self.cursor = 0;
+                        (true, None)
+                    }
+                    Some('o') => {
+                        self.bionic_sort = BionicSort::None;
+                        self.cursor = 0;
+                        (true, None)
+                    }
+                    _ => (true, None),
+                };
+            }
+            BionicMode::ReassignLetter { index } => {
+                if key_code == KEY_ESCAPE {
+                    self.bionic_mode = BionicMode::Normal;
+                    return (true, None);
+                }
+                if let Some(c) = char::from_u32(key_code as u32) {
+                    if crate::world::INVLET_CHARS.contains(c) {
+                        self.bionic_mode = BionicMode::Normal;
+                        return (true, Some(BionicAction::Reassign { index, invlet: c }));
+                    }
+                    if c == ' ' {
+                        self.bionic_mode = BionicMode::Normal;
+                        return (
+                            true,
+                            Some(BionicAction::Reassign { index, invlet: '\0' }),
+                        );
+                    }
+                }
+                return (true, None);
+            }
+            BionicMode::ReassignPick => {
+                // Pick the row (Enter or its invlet), Esc
+                // cancels (CDDA reassigning mode).
+                if key_code == KEY_ESCAPE {
+                    self.bionic_mode = BionicMode::Normal;
+                    return (true, None);
+                }
+                if key_code == KEY_ENTER {
+                    if let Some(r) = cur {
+                        self.bionic_mode = BionicMode::ReassignLetter { index: r.index };
+                    } else {
+                        self.bionic_mode = BionicMode::Normal;
+                    }
+                    return (true, None);
+                }
+                if let Some(c) = char::from_u32(key_code as u32) {
+                    if let Some(pos) = rows.iter().position(|r| r.invlet == c && c != '\0') {
+                        self.cursor = pos;
+                        self.bionic_mode =
+                            BionicMode::ReassignLetter { index: rows[pos].index };
+                        return (true, None);
+                    }
+                }
+                if let Some(changed) = self.updown_nav(key_code, len) {
+                    return (changed, None);
+                }
+                return (true, None);
+            }
+            BionicMode::Normal => {}
+        }
+        if let Some(changed) = self.updown_nav(key_code, len) {
+            self.bionic_scroll = 0;
+            return (changed, None);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return (true, None);
+            }
+            k if k == KEY_TAB => {
+                self.bionic_tab = (self.bionic_tab + 1) % 2;
+                self.cursor = 0;
+                self.bionic_scroll = 0;
+                return (true, None);
+            }
+            k if k == KEY_ENTER => {
+                return match cur {
+                    Some(r) => (true, Some(BionicAction::Toggle { index: r.index })),
+                    None => (false, None),
+                };
+            }
+            _ => {}
+        }
+        let Some(c) = char::from_u32(key_code as u32) else {
+            return (false, None);
+        };
+        // QUIT wins over invlets in bionics (the action
+        // resolves before ANY_INPUT there).
+        if matches!(c, 'q' | 'Q' | ' ') {
+            self.state = UiState::Gameplay;
+            return (true, None);
+        }
+        match c {
+            '!' => {
+                self.bionic_examine = !self.bionic_examine;
+                self.bionic_scroll = 0;
+                (true, None)
+            }
+            's' => {
+                self.bionic_mode = BionicMode::SortPick;
+                (true, None)
+            }
+            '=' => {
+                self.bionic_mode = BionicMode::ReassignPick;
+                (true, None)
+            }
+            'R' => match cur {
+                Some(r) => (true, Some(BionicAction::Refuel { index: r.index })),
+                None => (false, None),
+            },
+            'S' => match cur {
+                Some(r) => (true, Some(BionicAction::ToggleSafeFuel { index: r.index })),
+                None => (false, None),
+            },
+            'A' => match cur {
+                Some(r) => (true, Some(BionicAction::ToggleAutoStart { index: r.index })),
+                None => (false, None),
+            },
+            'H' => match cur {
+                Some(r) => (true, Some(BionicAction::ToggleSprite { index: r.index })),
+                None => (false, None),
+            },
+            '<' | ',' => {
+                self.bionic_scroll = self.bionic_scroll.saturating_sub(1);
+                (true, None)
+            }
+            '>' | '.' => {
+                self.bionic_scroll += 1;
+                (true, None)
+            }
+            _ => {
+                // ANY_INPUT invlet: jump + activate (or
+                // jump + examine in examine mode).
+                if let Some(pos) = rows.iter().position(|r| r.invlet == c && c != '\0') {
+                    self.cursor = pos;
+                    self.bionic_scroll = 0;
+                    if self.bionic_examine {
+                        return (true, None);
+                    }
+                    return (
+                        true,
+                        Some(BionicAction::Toggle { index: rows[pos].index }),
+                    );
+                }
+                (false, None)
+            }
+        }
+    }
+
+    /// updown navigation (BIONICS/MUTATIONS): 8/2 and
+    /// arrows only — j/k are invlets in those contexts.
+    fn updown_nav(&mut self, key_code: i32, len: usize) -> Option<bool> {
+        match key_code {
+            k if k == KEY_UP => Some(self.move_cursor(-1, len)),
+            k if k == KEY_DOWN => Some(self.move_cursor(1, len)),
+            _ => match char::from_u32(key_code as u32) {
+                Some('8') => Some(self.move_cursor(-1, len)),
+                Some('2') => Some(self.move_cursor(1, len)),
+                _ => None,
+            },
+        }
+    }
+
+    /// Mutations rows for the current tab (add order;
+    /// CDDA lists in cached_mutations order).
+    pub fn mutation_display_rows(&self, view: &UiView) -> Vec<UiMutationRow> {
+        view.mutations
+            .iter()
+            .filter(|r| r.active == (self.mutation_tab == 0))
+            .cloned()
+            .collect()
+    }
+
+    /// Mutations keys. Returns (changed, action).
+    pub fn apply_mutations_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<MutationAction>) {
+        let rows = self.mutation_display_rows(view);
+        let len = rows.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        let cur = rows.get(self.cursor).cloned();
+        match self.mutation_mode {
+            MutationMode::Hiding => {
+                // `,` hiding mode: invlet toggles sprite;
+                // Esc/q exits the mode (mutation_ui.cpp).
+                if key_code == KEY_ESCAPE {
+                    self.mutation_mode = MutationMode::Normal;
+                    return (true, None);
+                }
+                if let Some(c) = char::from_u32(key_code as u32) {
+                    if let Some(pos) = rows.iter().position(|r| r.invlet == c && c != '\0') {
+                        self.cursor = pos;
+                        return (
+                            true,
+                            Some(MutationAction::ToggleSprite { index: rows[pos].index }),
+                        );
+                    }
+                    if matches!(c, 'q' | 'Q' | ' ' | ',') {
+                        self.mutation_mode = MutationMode::Normal;
+                        return (true, None);
+                    }
+                }
+                if let Some(changed) = self.updown_nav(key_code, len) {
+                    return (changed, None);
+                }
+                return (true, None);
+            }
+            MutationMode::ReassignLetter { index } => {
+                if key_code == KEY_ESCAPE {
+                    self.mutation_mode = MutationMode::Normal;
+                    return (true, None);
+                }
+                if let Some(c) = char::from_u32(key_code as u32) {
+                    if crate::world::INVLET_CHARS.contains(c) {
+                        self.mutation_mode = MutationMode::Normal;
+                        return (true, Some(MutationAction::Reassign { index, invlet: c }));
+                    }
+                    if c == ' ' {
+                        self.mutation_mode = MutationMode::Normal;
+                        return (
+                            true,
+                            Some(MutationAction::Reassign { index, invlet: '\0' }),
+                        );
+                    }
+                }
+                return (true, None);
+            }
+            MutationMode::ReassignPick => {
+                if key_code == KEY_ESCAPE {
+                    self.mutation_mode = MutationMode::Normal;
+                    return (true, None);
+                }
+                if key_code == KEY_ENTER {
+                    if let Some(r) = cur {
+                        self.mutation_mode =
+                            MutationMode::ReassignLetter { index: r.index };
+                    } else {
+                        self.mutation_mode = MutationMode::Normal;
+                    }
+                    return (true, None);
+                }
+                if let Some(c) = char::from_u32(key_code as u32) {
+                    if let Some(pos) = rows.iter().position(|r| r.invlet == c && c != '\0') {
+                        self.cursor = pos;
+                        self.mutation_mode =
+                            MutationMode::ReassignLetter { index: rows[pos].index };
+                        return (true, None);
+                    }
+                }
+                if let Some(changed) = self.updown_nav(key_code, len) {
+                    return (changed, None);
+                }
+                return (true, None);
+            }
+            MutationMode::Normal => {}
+        }
+        if let Some(changed) = self.updown_nav(key_code, len) {
+            self.mutation_scroll = 0;
+            return (changed, None);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return (true, None);
+            }
+            k if k == KEY_TAB => {
+                self.mutation_tab = (self.mutation_tab + 1) % 2;
+                self.cursor = 0;
+                self.mutation_scroll = 0;
+                return (true, None);
+            }
+            k if k == KEY_ENTER => {
+                return match cur {
+                    Some(r) => (true, Some(MutationAction::Toggle { index: r.index })),
+                    None => (false, None),
+                };
+            }
+            _ => {}
+        }
+        let Some(c) = char::from_u32(key_code as u32) else {
+            return (false, None);
+        };
+        match c {
+            '!' => {
+                self.mutation_examine = !self.mutation_examine;
+                self.mutation_scroll = 0;
+                (true, None)
+            }
+            ',' => {
+                self.mutation_mode = MutationMode::Hiding;
+                (true, None)
+            }
+            '=' => {
+                self.mutation_mode = MutationMode::ReassignPick;
+                (true, None)
+            }
+            '<' => {
+                self.mutation_scroll = self.mutation_scroll.saturating_sub(1);
+                (true, None)
+            }
+            '>' => {
+                self.mutation_scroll += 1;
+                (true, None)
+            }
+            _ => {
+                // Invlet first (mutations char handler runs
+                // before QUIT): an assigned q activates.
+                if let Some(pos) = rows.iter().position(|r| r.invlet == c && c != '\0') {
+                    self.cursor = pos;
+                    self.mutation_scroll = 0;
+                    if self.mutation_examine {
+                        return (true, None);
+                    }
+                    return (
+                        true,
+                        Some(MutationAction::Toggle { index: rows[pos].index }),
+                    );
+                }
+                if matches!(c, 'q' | 'Q' | ' ') {
+                    self.state = UiState::Gameplay;
+                    return (true, None);
+                }
+                (false, None)
+            }
+        }
+    }
+
+    /// Medical STATS column lines (label, value):
+    /// CDDA disp_medical stats over the sim's real
+    /// stats/vitals/speed.
+    pub fn medical_stat_lines(view: &UiView) -> Vec<(String, String)> {
+        let v = view.character.vitals;
+        vec![
+            ("Current Speed".to_string(), format!("{}", view.speed)),
+            ("Strength".to_string(), format!("{}", view.stats.strength)),
+            ("Dexterity".to_string(), format!("{}", view.stats.dexterity)),
+            ("Intelligence".to_string(), format!("{}", view.stats.intelligence)),
+            ("Perception".to_string(), format!("{}", view.stats.perception)),
+            ("Pain".to_string(), format!("{}", v.pain)),
+            ("Hunger".to_string(), format!("{}", v.hunger)),
+            ("Thirst".to_string(), format!("{}", v.thirst)),
+            ("Weariness".to_string(), format!("{}", v.weariness)),
+            ("Focus".to_string(), format!("{}", v.focus)),
+            ("Mood".to_string(), format!("{}", v.mood)),
+            ("Stamina".to_string(), format!("{}%", v.stamina_percent)),
+        ]
+    }
+
+    fn medical_col_len(&self, view: &UiView, col: usize) -> usize {
+        match col {
+            0 => view.part_rows.len(),
+            1 => view.character.effects.len().max(1),
+            _ => Self::medical_stat_lines(view).len(),
+        }
+    }
+
+    /// Medical keys (pure view; APPLY `A` is intercepted
+    /// in rules.rs — it opens the Apply verb selector).
+    pub fn apply_medical_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        for col in 0..3 {
+            let len = self.medical_col_len(view, col);
+            if self.medical_cursors[col] >= len {
+                self.medical_cursors[col] = len.saturating_sub(1);
+            }
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return true;
+            }
+            k if k == KEY_LEFT => {
+                self.medical_col = (self.medical_col + 2) % 3;
+                return true;
+            }
+            k if k == KEY_RIGHT => {
+                self.medical_col = (self.medical_col + 1) % 3;
+                return true;
+            }
+            k if k == KEY_UP => return self.medical_move(view, -1),
+            k if k == KEY_DOWN => return self.medical_move(view, 1),
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => {
+                self.state = UiState::Gameplay;
+                true
+            }
+            Some('h') => {
+                self.medical_col = (self.medical_col + 2) % 3;
+                true
+            }
+            Some('l') => {
+                self.medical_col = (self.medical_col + 1) % 3;
+                true
+            }
+            Some('k') => self.medical_move(view, -1),
+            Some('j') => self.medical_move(view, 1),
+            Some('<' | ',') => {
+                self.medical_scroll = self.medical_scroll.saturating_sub(1);
+                true
+            }
+            Some('>' | '.') => {
+                self.medical_scroll += 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn medical_move(&mut self, view: &UiView, delta: i32) -> bool {
+        let col = self.medical_col;
+        let len = self.medical_col_len(view, col);
+        if len == 0 {
+            return false;
+        }
+        let cur = self.medical_cursors[col] as i32;
+        let next = (cur + delta).clamp(0, len as i32 - 1) as usize;
+        if next == self.medical_cursors[col] {
+            return false;
+        }
+        self.medical_cursors[col] = next;
+        self.medical_scroll = 0;
+        true
+    }
+
+    /// Body-status keys (pure view; BODYGRAPH
+    /// navigate_ui_list + scroll info). CONFIRM/RIGHT
+    /// enter CDDA's nested sub-part graph — the sim's
+    /// six-part model has no sub-parts, so they are an
+    /// honest no-op (declared).
+    pub fn apply_body_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        let len = view.part_rows.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            self.body_scroll = 0;
+            return changed;
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return true;
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => {
+                self.state = UiState::Gameplay;
+                true
+            }
+            Some('<' | ',') => {
+                self.body_scroll = self.body_scroll.saturating_sub(1);
+                true
+            }
+            Some('>' | '.') => {
+                self.body_scroll += 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Sort-armor tabs: All + the six parts (CDDA tabs
+    /// are every bodypart + All; the sim's part set is
+    /// the six-part model, All first — declared).
+    pub const SORT_TABS: [&'static str; 7] = [
+        "All", "Head", "Torso", "L Arm", "R Arm", "L Leg", "R Leg",
+    ];
+
+    /// Worn rows for the current sort tab, worn order.
+    pub fn sort_display_rows(&self, view: &UiView) -> Vec<UiWornRow> {
+        if self.sort_tab == 0 {
+            return view.worn_rows.clone();
+        }
+        let cover = ["head", "torso", "arm_l", "arm_r", "leg_l", "leg_r"]
+            [self.sort_tab - 1];
+        view.worn_rows
+            .iter()
+            .filter(|r| r.covers.iter().any(|c| c == cover))
+            .cloned()
+            .collect()
+    }
+
+    /// Sort-armor keys. Returns (changed, action);
+    /// EQUIP_ARMOR/EQUIP_ARMOR_HERE return the Equip
+    /// pseudo-action through `sort_equip_request`
+    /// (rules.rs opens the shared Wear selector).
+    pub fn apply_sort_armor_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<SortArmorAction>) {
+        let rows = self.sort_display_rows(view);
+        let len = rows.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        let cur = rows.get(self.cursor).cloned();
+        // Modal query_yn / help capture first.
+        match self.sort_mode {
+            SortMode::ConfirmRemove { id } => {
+                self.sort_mode = SortMode::Normal;
+                return match char::from_u32(key_code as u32) {
+                    Some('y' | 'Y') => (true, Some(SortArmorAction::Remove { id })),
+                    _ => (true, None),
+                };
+            }
+            SortMode::ConfirmSide { id } => {
+                self.sort_mode = SortMode::Normal;
+                return match char::from_u32(key_code as u32) {
+                    Some('y' | 'Y') => (true, Some(SortArmorAction::ChangeSide { id })),
+                    _ => (true, None),
+                };
+            }
+            SortMode::ConfirmAssign => {
+                self.sort_mode = SortMode::Normal;
+                return match char::from_u32(key_code as u32) {
+                    Some('y' | 'Y') => (true, Some(SortArmorAction::AssignInvlets)),
+                    _ => (true, None),
+                };
+            }
+            SortMode::UsageHelp => {
+                if key_code == KEY_ESCAPE
+                    || matches!(char::from_u32(key_code as u32), Some('q' | 'Q' | ' '))
+                {
+                    self.sort_mode = SortMode::Normal;
+                }
+                return (true, None);
+            }
+            SortMode::Normal => {}
+        }
+        // Cursor movement; with a piece selected for
+        // moving (MOVE_ARMOR), movement splices it in
+        // the worn order (armor_layers.cpp).
+        let nav = match key_code {
+            k if k == KEY_UP => Some(-1),
+            k if k == KEY_DOWN => Some(1),
+            k if k == KEY_PAGE_UP => Some(-10),
+            k if k == KEY_PAGE_DOWN => Some(10),
+            _ => match char::from_u32(key_code as u32) {
+                Some('k') => Some(-1),
+                Some('j') => Some(1),
+                _ => None,
+            },
+        };
+        if let Some(delta) = nav {
+            if len == 0 {
+                return (false, None);
+            }
+            let next = (self.cursor as i32 + delta).clamp(0, len as i32 - 1) as usize;
+            if next == self.cursor {
+                return (false, None);
+            }
+            if let Some(sel_id) = self.sort_selected {
+                // Splice in the FULL worn order: from the
+                // selected piece's worn index to the
+                // target row's worn index.
+                let from = view.worn_rows.iter().position(|r| r.id == sel_id);
+                let to_id = rows[next].id;
+                let to = view.worn_rows.iter().position(|r| r.id == to_id);
+                self.cursor = next;
+                self.sort_scroll = 0;
+                if let (Some(from), Some(to)) = (from, to) {
+                    if from != to {
+                        return (true, Some(SortArmorAction::Move { from, to }));
+                    }
+                }
+                return (true, None);
+            }
+            self.cursor = next;
+            self.sort_scroll = 0;
+            return (true, None);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return (true, None);
+            }
+            k if k == KEY_TAB || k == KEY_RIGHT => {
+                self.sort_tab = (self.sort_tab + 1) % Self::SORT_TABS.len();
+                self.cursor = 0;
+                self.sort_scroll = 0;
+                return (true, None);
+            }
+            k if k == KEY_LEFT => {
+                self.sort_tab =
+                    (self.sort_tab + Self::SORT_TABS.len() - 1) % Self::SORT_TABS.len();
+                self.cursor = 0;
+                self.sort_scroll = 0;
+                return (true, None);
+            }
+            k if k == KEY_ENTER => {
+                return (self.sort_toggle_select(cur.as_ref()), None);
+            }
+            k if k == KEY_F1 => {
+                self.sort_mode = SortMode::UsageHelp;
+                return (true, None);
+            }
+            _ => {}
+        }
+        let Some(c) = char::from_u32(key_code as u32) else {
+            return (false, None);
+        };
+        match c {
+            'q' | 'Q' | ' ' => {
+                self.state = UiState::Gameplay;
+                (true, None)
+            }
+            'h' => {
+                self.sort_tab =
+                    (self.sort_tab + Self::SORT_TABS.len() - 1) % Self::SORT_TABS.len();
+                self.cursor = 0;
+                (true, None)
+            }
+            'l' => {
+                self.sort_tab = (self.sort_tab + 1) % Self::SORT_TABS.len();
+                self.cursor = 0;
+                (true, None)
+            }
+            's' => (self.sort_toggle_select(cur.as_ref()), None),
+            'S' => {
+                self.sort_selected = None;
+                (true, Some(SortArmorAction::SortLayers))
+            }
+            'c' => match cur {
+                Some(r) if r.sided => {
+                    self.sort_mode = SortMode::ConfirmSide { id: r.id };
+                    (true, None)
+                }
+                Some(r) => {
+                    self.slice6_notice =
+                        format!("The {} cannot be worn on either side.", r.name);
+                    (true, None)
+                }
+                None => (false, None),
+            },
+            'u' => match cur {
+                Some(r) if r.integrated => {
+                    self.slice6_notice =
+                        "You can't remove your integrated armor!".to_string();
+                    (true, None)
+                }
+                Some(r) => {
+                    self.sort_mode = SortMode::ConfirmRemove { id: r.id };
+                    (true, None)
+                }
+                None => (false, None),
+            },
+            'H' => match cur {
+                Some(r) => (true, Some(SortArmorAction::ToggleHidden { id: r.id })),
+                None => (false, None),
+            },
+            'r' => {
+                self.sort_mode = SortMode::ConfirmAssign;
+                (true, None)
+            }
+            '<' | ',' => {
+                self.sort_scroll = self.sort_scroll.saturating_sub(1);
+                (true, None)
+            }
+            '>' | '.' => {
+                self.sort_scroll += 1;
+                (true, None)
+            }
+            // EQUIP_ARMOR / EQUIP_ARMOR_HERE are handled
+            // in rules.rs (they open the Wear selector).
+            _ => (false, None),
+        }
+    }
+
+    /// MOVE_ARMOR toggle (slice 6): select/deselect the
+    /// cursor piece for reordering. Integrated armor
+    /// cannot move (CDDA popup, as notice).
+    fn sort_toggle_select(&mut self, cur: Option<&UiWornRow>) -> bool {
+        let Some(r) = cur else {
+            return false;
+        };
+        if self.sort_selected == Some(r.id) {
+            self.sort_selected = None;
+            return true;
+        }
+        if r.integrated {
+            self.slice6_notice =
+                "Can't move your integrated armor!".to_string();
+            return true;
+        }
+        self.sort_selected = Some(r.id);
+        true
+    }
+
+    /// Worn-order insert index for EQUIP_ARMOR_HERE:
+    /// the cursor row's worn index (0 when the tab list
+    /// is empty — innermost).
+    pub fn sort_insert_index(&self, view: &UiView) -> usize {
+        let rows = self.sort_display_rows(view);
+        match rows.get(self.cursor) {
+            Some(r) => view
+                .worn_rows
+                .iter()
+                .position(|w| w.id == r.id)
+                .unwrap_or(view.worn_rows.len()),
+            None => view.worn_rows.len(),
+        }
+    }
+
     /// Tab bar line: `[ACTIVE]  COMPLETED  FAILED`.
     fn tab_bar(tabs: &[&str], active: usize) -> String {
         tabs.iter()
@@ -16956,6 +18247,884 @@ impl Ui {
             .into_iter()
             .map(|line| line.into_iter().map(|(c, _)| c).collect())
             .collect()
+    }
+
+    /// CDDA energy display (units::display_energy):
+    /// kJ with one decimal trimmed, else J.
+    fn energy_label(joules: i64) -> String {
+        if joules.abs() >= 1000 && joules % 100 == 0 {
+            let kj = joules as f64 / 1000.0;
+            if kj.fract() == 0.0 {
+                format!("{}kJ", kj as i64)
+            } else {
+                format!("{kj:.1}kJ")
+            }
+        } else {
+            format!("{joules}J")
+        }
+    }
+
+    /// Bionic row power string (bionics_ui.cpp
+    /// bionic_power_string, bounded to imported fields).
+    fn bionic_power_string(r: &UiBionicRow) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if r.act_j > 0 {
+            parts.push(format!("{} act", Self::energy_label(r.act_j)));
+        }
+        if r.deact_j > 0 {
+            parts.push(format!("{} deact", Self::energy_label(r.deact_j)));
+        }
+        if r.trigger_j > 0 {
+            parts.push(format!("{} trigger", Self::energy_label(r.trigger_j)));
+        }
+        if r.react_j != 0 {
+            if r.charge_time_s > 1 {
+                parts.push(format!(
+                    "{}/{} turns",
+                    Self::energy_label(r.react_j),
+                    r.charge_time_s
+                ));
+            } else {
+                parts.push(format!("{}/turn", Self::energy_label(r.react_j)));
+            }
+        }
+        if r.capacity_j != 0 {
+            parts.push(format!("capacity {}", Self::energy_label(r.capacity_j)));
+        }
+        if r.toggled {
+            parts.push(if r.powered { "ON" } else { "OFF" }.to_string());
+        } else if r.powered {
+            parts.push("ON".to_string());
+        }
+        if !r.show_sprite {
+            parts.push("(hidden)".to_string());
+        }
+        if r.safe_fuel {
+            parts.push("(fuel saving ON)".to_string());
+        }
+        if r.auto_start {
+            parts.push("(auto-start)".to_string());
+        }
+        parts.join(", ")
+    }
+
+    fn render_bionics(&mut self, view: &UiView, layout: &Layout) {
+        let rows = self.bionic_display_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let active_n = view.bionics.iter().filter(|r| r.activatable).count();
+        let passive_n = view.bionics.len() - active_n;
+        let (power, max_power) = view.character.power;
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Bionics", COL_ACCENT, COL_BG);
+        g.text(
+            2,
+            2,
+            &format!(
+                "Bionic Power: {}/{}",
+                Self::energy_label(power),
+                Self::energy_label(max_power)
+            ),
+            COL_FG,
+            COL_BG,
+        );
+        let mode = match self.bionic_mode {
+            BionicMode::ReassignPick | BionicMode::ReassignLetter { .. } => "Reassigning",
+            _ if self.bionic_examine => "Examining",
+            _ => "Activating",
+        };
+        g.text(
+            2,
+            3,
+            &format!(
+                "{}  [Tab] Switch tabs  [=] Reassign  [S] Toggle fuel saving mode  [H] Toggle sprite visibility  [s] Sort: {}",
+                mode,
+                self.bionic_sort.label()
+            ),
+            COL_DIM,
+            COL_BG,
+        );
+        g.text(
+            2,
+            4,
+            &Self::tab_bar(
+                &[
+                    &format!("ACTIVE ({active_n})"),
+                    &format!("PASSIVE ({passive_n})"),
+                ],
+                self.bionic_tab,
+            ),
+            COL_FG,
+            COL_BG,
+        );
+        if !view.bionic_fuel.is_empty() {
+            let fuel: Vec<String> = view
+                .bionic_fuel
+                .iter()
+                .map(|(name, mat, n)| format!("{name} ({mat}) x{n}"))
+                .collect();
+            g.text(
+                2,
+                layout.rows.saturating_sub(3),
+                &format!("Available Fuel: {}", fuel.join(", ")),
+                COL_DIM,
+                COL_BG,
+            );
+        }
+        let list_w = (layout.cols / 2).max(30);
+        let detail_x = list_w + 4;
+        let page = layout.rows.saturating_sub(9).max(1);
+        let top = if cursor >= page { cursor + 1 - page } else { 0 };
+        if rows.is_empty() {
+            let empty = if self.bionic_tab == 0 {
+                "No activatable bionics installed."
+            } else {
+                "No passive bionics installed."
+            };
+            g.text(2, 6, empty, COL_DIM, COL_BG);
+        }
+        for (i, r) in rows.iter().enumerate().skip(top).take(page) {
+            let y = 6 + (i - top);
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            let selected = i == cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+            }
+            let invlet = if r.invlet == '\0' { ' ' } else { r.invlet };
+            let power_str = Self::bionic_power_string(r);
+            let label = if power_str.is_empty() {
+                format!("{} {}", invlet, r.name)
+            } else {
+                format!("{} {}, {}", invlet, r.name, power_str)
+            };
+            let label: String = label.chars().take(list_w).collect();
+            g.text(2, y, &label, if selected { COL_ACCENT } else { COL_FG }, bg);
+        }
+        // Detail pane: examine description (always shown
+        // for the cursor row; CDDA shows it in examine
+        // mode — bounded: shown in both, mode line says
+        // which mode Enter acts in).
+        if let Some(r) = rows.get(cursor) {
+            let width = layout.cols.saturating_sub(detail_x + 2).max(10);
+            let mut lines: Vec<String> = vec![r.name.clone()];
+            let power_str = Self::bionic_power_string(r);
+            if !power_str.is_empty() {
+                lines.push(format!("Power usage: {power_str}"));
+            }
+            if r.fueled {
+                lines.push(format!(
+                    "Fuel: {} (efficiency {})",
+                    r.fuel_options.join(", "),
+                    r.fuel_efficiency
+                ));
+            }
+            lines.push(String::new());
+            if r.def_missing {
+                lines.push("(no bionic def in defs)".to_string());
+            } else if r.description.is_empty() {
+                lines.push("(no description in defs)".to_string());
+            } else {
+                lines.extend(Self::wrap_plain(&r.description, width));
+            }
+            let scroll = self.bionic_scroll.min(lines.len().saturating_sub(1));
+            for (i, line) in lines.iter().skip(scroll).enumerate() {
+                let y = 6 + i;
+                if y >= layout.rows.saturating_sub(2) {
+                    break;
+                }
+                g.text(detail_x, y, line, COL_FG, COL_BG);
+            }
+        }
+        if self.bionic_mode == BionicMode::SortPick {
+            let y = layout.rows.saturating_sub(4);
+            g.text(
+                2,
+                y,
+                "Sort bionics by: [p] Power usage  [n] Name  [i] Manual (shortcut)  [o] None",
+                COL_YELLOW,
+                COL_BG,
+            );
+        }
+        if matches!(self.bionic_mode, BionicMode::ReassignLetter { .. }) {
+            g.text(
+                2,
+                layout.rows.saturating_sub(4),
+                "Enter new letter. Space to clear. Esc to cancel.",
+                COL_YELLOW,
+                COL_BG,
+            );
+        }
+        if !self.slice6_notice.is_empty() {
+            g.text(
+                2,
+                layout.rows.saturating_sub(2),
+                &self.slice6_notice.clone(),
+                COL_YELLOW,
+                COL_BG,
+            );
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "8/2 move   Enter activate   ! examine   R refuel   A auto-start   Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    fn render_mutations(&mut self, view: &UiView, layout: &Layout) {
+        let rows = self.mutation_display_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let active_n = view.mutations.iter().filter(|r| r.active).count();
+        let passive_n = view.mutations.len() - active_n;
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Mutations", COL_ACCENT, COL_BG);
+        let mode = match self.mutation_mode {
+            MutationMode::Hiding => "Hiding",
+            MutationMode::ReassignPick | MutationMode::ReassignLetter { .. } => {
+                "Reassigning"
+            }
+            _ if self.mutation_examine => "Examining",
+            _ => "Activating",
+        };
+        g.text(
+            2,
+            2,
+            &format!(
+                "{mode}  [Tab] Switch tabs  [=] Reassign  [,] Toggle sprite visibility"
+            ),
+            COL_DIM,
+            COL_BG,
+        );
+        g.text(
+            2,
+            3,
+            &Self::tab_bar(
+                &[
+                    &format!("ACTIVE ({active_n})"),
+                    &format!("PASSIVE ({passive_n})"),
+                ],
+                self.mutation_tab,
+            ),
+            COL_FG,
+            COL_BG,
+        );
+        let list_w = (layout.cols / 2).max(30);
+        let detail_x = list_w + 4;
+        let page = layout.rows.saturating_sub(8).max(1);
+        let top = if cursor >= page { cursor + 1 - page } else { 0 };
+        if rows.is_empty() {
+            g.text(2, 5, "None", COL_DIM, COL_BG);
+        }
+        for (i, r) in rows.iter().enumerate().skip(top).take(page) {
+            let y = 5 + (i - top);
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            let selected = i == cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+            }
+            let invlet = if r.invlet == '\0' { ' ' } else { r.invlet };
+            let mut label = format!("{} {}", invlet, r.name);
+            if r.cost != 0 {
+                let mut units: Vec<&str> = Vec::new();
+                if r.kcal {
+                    units.push("kcal");
+                }
+                if r.thirst {
+                    units.push("thirst");
+                }
+                if r.sleepiness {
+                    units.push("sleepiness");
+                }
+                if r.mana {
+                    units.push("mana");
+                }
+                label.push_str(&format!(" - {} {}", r.cost, units.join("/")));
+                if r.cooldown_s > 0 {
+                    label.push_str(&format!("/ {}s", r.cooldown_s));
+                }
+            }
+            if r.powered {
+                label.push_str(" - Active");
+            }
+            if !r.show_sprite {
+                label.push_str(" (hidden)");
+            }
+            let label: String = label.chars().take(list_w).collect();
+            g.text(2, y, &label, if selected { COL_ACCENT } else { COL_FG }, bg);
+        }
+        if let Some(r) = rows.get(cursor) {
+            let width = layout.cols.saturating_sub(detail_x + 2).max(10);
+            let mut lines: Vec<String> = vec![r.name.clone()];
+            if let Some(points) = r.points {
+                lines.push(format!("Points: {points}"));
+            }
+            if r.starting_trait {
+                lines.push("Starting trait".to_string());
+            }
+            lines.push(String::new());
+            if r.def_missing {
+                lines.push("(no mutation def in defs)".to_string());
+            } else if r.description.is_empty() {
+                lines.push("(no description in defs)".to_string());
+            } else {
+                lines.extend(Self::wrap_plain(&r.description, width));
+            }
+            if !r.purifiable {
+                lines.push(String::new());
+                lines.push(
+                    "This mutation cannot be removed with purifier.".to_string(),
+                );
+            }
+            let scroll = self.mutation_scroll.min(lines.len().saturating_sub(1));
+            for (i, line) in lines.iter().skip(scroll).enumerate() {
+                let y = 5 + i;
+                if y >= layout.rows.saturating_sub(2) {
+                    break;
+                }
+                g.text(detail_x, y, line, COL_FG, COL_BG);
+            }
+        }
+        if matches!(self.mutation_mode, MutationMode::ReassignLetter { .. }) {
+            g.text(
+                2,
+                layout.rows.saturating_sub(3),
+                "Enter new letter. Space to clear. Esc to cancel.",
+                COL_YELLOW,
+                COL_BG,
+            );
+        }
+        if !self.slice6_notice.is_empty() {
+            g.text(
+                2,
+                layout.rows.saturating_sub(2),
+                &self.slice6_notice.clone(),
+                COL_YELLOW,
+                COL_BG,
+            );
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "8/2 move   Enter activate   ! examine   </> scroll info   Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    fn hp_bar(hp: i32) -> String {
+        let filled = ((hp.clamp(0, 100) as usize) * 10) / 100;
+        format!("[{}{}]", "#".repeat(filled), "-".repeat(10 - filled))
+    }
+
+    fn render_medical(&mut self, view: &UiView, layout: &Layout) {
+        let v = view.character.vitals;
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Medical", COL_ACCENT, COL_BG);
+        g.text(
+            2,
+            2,
+            &format!(
+                "Pain: {}   Hunger: {}   Thirst: {}   Weariness: {}",
+                v.pain, v.hunger, v.thirst, v.weariness
+            ),
+            COL_FG,
+            COL_BG,
+        );
+        g.text(
+            2,
+            3,
+            "[</>] Scroll info  [A] Use item  [?] Keybindings",
+            COL_DIM,
+            COL_BG,
+        );
+        let col_w = (layout.cols / 3).max(24);
+        let headers = ["HEALTH", "EFFECTS", "STATS"];
+        for (col, header) in headers.iter().enumerate() {
+            let x = 2 + col * col_w;
+            let marker = if col == self.medical_col { ">" } else { " " };
+            g.text_bold(x, 5, &format!("{marker} {header}"), COL_ACCENT, COL_BG);
+        }
+        // HEALTH column: part HP bars + effect tags.
+        let effect_ids: Vec<&str> = view
+            .character
+            .effects
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        for (i, part) in view.part_rows.iter().enumerate() {
+            let y = 6 + i;
+            if y >= layout.rows.saturating_sub(8) {
+                break;
+            }
+            let selected = self.medical_col == 0 && self.medical_cursors[0] == i;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, col_w, 1, COL_HILITE_BG);
+            }
+            let mut tags = String::new();
+            if effect_ids.contains(&"bleed") {
+                tags.push_str(" [BLEEDING]");
+            }
+            if effect_ids.contains(&"bite") {
+                tags.push_str(" [BITTEN]");
+            }
+            if effect_ids.contains(&"infected") {
+                tags.push_str(" [SEPTIC]");
+            }
+            let label = format!(
+                "{} {} {}/100{}",
+                part.name,
+                Self::hp_bar(part.hp),
+                part.hp,
+                tags
+            );
+            let label: String = label.chars().take(col_w).collect();
+            g.text(2, y, &label, if selected { COL_ACCENT } else { COL_FG }, bg);
+        }
+        // EFFECTS column.
+        let ex = 2 + col_w;
+        if view.character.effects.is_empty() {
+            g.text(ex, 6, "None", COL_DIM, COL_BG);
+        }
+        for (i, e) in view.character.effects.iter().enumerate() {
+            let y = 6 + i;
+            if y >= layout.rows.saturating_sub(8) {
+                break;
+            }
+            let selected = self.medical_col == 1 && self.medical_cursors[1] == i;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(ex - 1, y, col_w, 1, COL_HILITE_BG);
+            }
+            let dur = e
+                .duration_seconds
+                .map(|d| format!(", {d}s"))
+                .unwrap_or_default();
+            let label = format!("{} (intensity {}{})", e.name, e.intensity, dur);
+            let label: String = label.chars().take(col_w).collect();
+            g.text(ex, y, &label, if selected { COL_ACCENT } else { COL_FG }, bg);
+        }
+        // STATS column.
+        let sx = 2 + 2 * col_w;
+        for (i, (label, value)) in Self::medical_stat_lines(view).iter().enumerate() {
+            let y = 6 + i;
+            if y >= layout.rows.saturating_sub(8) {
+                break;
+            }
+            let selected = self.medical_col == 2 && self.medical_cursors[2] == i;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(sx - 1, y, col_w, 1, COL_HILITE_BG);
+            }
+            let text = format!("{label}: {value}");
+            let text: String = text.chars().take(col_w).collect();
+            g.text(sx, y, &text, if selected { COL_ACCENT } else { COL_FG }, bg);
+        }
+        // Detail pane for the selected row.
+        let detail_y = layout.rows.saturating_sub(7);
+        let mut lines: Vec<String> = Vec::new();
+        match self.medical_col {
+            0 => {
+                if let Some(part) = view.part_rows.get(self.medical_cursors[0]) {
+                    lines.push(format!("{} STATS", part.name.to_uppercase()));
+                    lines.push(format!(
+                        "Health: {}/100 {}",
+                        part.hp,
+                        Self::hp_bar(part.hp)
+                    ));
+                    lines.push(format!(
+                        "Encumbrance: {}-{}",
+                        part.encumbrance.0, part.encumbrance.1
+                    ));
+                    if let Some(cov) = part.coverage_avg {
+                        lines.push(format!("Coverage (avg): {cov}%"));
+                    }
+                    if let (Some(b), Some(c)) =
+                        (part.protection_bash, part.protection_cut)
+                    {
+                        lines.push(format!("Protection (avg): bash {b:.1}, cut {c:.1}"));
+                    }
+                    if part.worn.is_empty() {
+                        lines.push("Worn: nothing".to_string());
+                    } else {
+                        lines.push(format!("Worn: {}", part.worn.join(", ")));
+                    }
+                }
+            }
+            1 => {
+                if let Some(e) = view.character.effects.get(self.medical_cursors[1]) {
+                    lines.push(format!("Effect: {}", e.name));
+                    lines.push(format!("Intensity: {}", e.intensity));
+                    if let Some(d) = e.duration_seconds {
+                        lines.push(format!("Duration: {d}s remaining"));
+                    }
+                } else {
+                    lines.push("No active effects.".to_string());
+                }
+            }
+            _ => {
+                if let Some((label, value)) =
+                    Self::medical_stat_lines(view).get(self.medical_cursors[2])
+                {
+                    lines.push(format!("{label}: {value}"));
+                }
+            }
+        }
+        let scroll = self.medical_scroll.min(lines.len().saturating_sub(1));
+        for (i, line) in lines.iter().skip(scroll).enumerate() {
+            let y = detail_y + i;
+            if y >= layout.rows.saturating_sub(1) {
+                break;
+            }
+            g.text(2, y, line, COL_FG, COL_BG);
+        }
+        if !self.slice6_notice.is_empty() {
+            g.text(
+                2,
+                layout.rows.saturating_sub(2),
+                &self.slice6_notice.clone(),
+                COL_YELLOW,
+                COL_BG,
+            );
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "h/l columns   j/k move   A use item   Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    fn render_body_status(&mut self, view: &UiView, layout: &Layout) {
+        let cursor = self.cursor.min(view.part_rows.len().saturating_sub(1));
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "< Body status >", COL_ACCENT, COL_BG);
+        let list_w = (layout.cols / 3).max(24);
+        let detail_x = list_w + 4;
+        for (i, part) in view.part_rows.iter().enumerate() {
+            let y = 3 + i;
+            let selected = i == cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+            }
+            let marker = if selected { ">" } else { " " };
+            let label = format!(
+                "{marker} {} {} {}/100",
+                part.name,
+                Self::hp_bar(part.hp),
+                part.hp
+            );
+            let label: String = label.chars().take(list_w).collect();
+            g.text(2, y, &label, if selected { COL_ACCENT } else { COL_FG }, bg);
+        }
+        if let Some(part) = view.part_rows.get(cursor) {
+            let mut lines: Vec<String> = vec![
+                part.name.clone(),
+                format!("Health: {}/100 {}", part.hp, Self::hp_bar(part.hp)),
+            ];
+            if view.character.effects.is_empty() {
+                lines.push("Effects: none".to_string());
+            } else {
+                let names: Vec<String> = view
+                    .character
+                    .effects
+                    .iter()
+                    .map(|e| format!("{} ({})", e.name, e.intensity))
+                    .collect();
+                lines.push(format!("Effects: {}", names.join(", ")));
+            }
+            if part.worn.is_empty() {
+                lines.push("Worn: nothing".to_string());
+            } else {
+                lines.push("Worn:".to_string());
+                for name in &part.worn {
+                    lines.push(format!("  {name}"));
+                }
+            }
+            match part.coverage_avg {
+                Some(cov) => lines.push(format!("Coverage (Avg.): {cov}%")),
+                None => lines.push("Coverage (Avg.): -".to_string()),
+            }
+            lines.push(format!(
+                "Encumbrance: {}-{}",
+                part.encumbrance.0, part.encumbrance.1
+            ));
+            match (part.protection_bash, part.protection_cut) {
+                (Some(b), Some(c)) => {
+                    lines.push(format!("Protection (Avg.): bash {b:.1}, cut {c:.1}"))
+                }
+                _ => lines.push("Protection (Avg.): -".to_string()),
+            }
+            let scroll = self.body_scroll.min(lines.len().saturating_sub(1));
+            for (i, line) in lines.iter().skip(scroll).enumerate() {
+                let y = 3 + i;
+                if y >= layout.rows.saturating_sub(1) {
+                    break;
+                }
+                g.text(detail_x, y, line, COL_FG, COL_BG);
+            }
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "j/k move   </> scroll info   Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    /// Encumbrance penalty marker for a part (CDDA
+    /// get_item_penalties shape): out-of-order layers or
+    /// same-layer stacking on the part.
+    fn sort_part_penalty(view: &UiView, cover: &str) -> bool {
+        let covering: Vec<&UiWornRow> = view
+            .worn_rows
+            .iter()
+            .filter(|r| r.covers.iter().any(|c| c == cover))
+            .collect();
+        for i in 0..covering.len() {
+            for j in (i + 1)..covering.len() {
+                if covering[i].layer_rank >= covering[j].layer_rank {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn render_sort_armor(&mut self, view: &UiView, layout: &Layout) {
+        let rows = self.sort_display_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Sort Armor", COL_ACCENT, COL_BG);
+        g.text(
+            2,
+            2,
+            &format!("<< {} >>", Self::SORT_TABS[self.sort_tab]),
+            COL_FG,
+            COL_BG,
+        );
+        g.text(
+            2,
+            3,
+            "[H] Hide sprite. [c] Change side. Press [F1] for help. Press [?] to change keybindings.",
+            COL_DIM,
+            COL_BG,
+        );
+        let list_w = (layout.cols / 3).max(28);
+        let detail_x = list_w + 4;
+        let right_x = (layout.cols * 2 / 3).max(detail_x + 24);
+        let page = layout.rows.saturating_sub(9).max(1);
+        let top = if cursor >= page { cursor + 1 - page } else { 0 };
+        g.text(2, 5, "(Innermost)", COL_DIM, COL_BG);
+        if rows.is_empty() {
+            g.text(2, 6, "<empty>", COL_DIM, COL_BG);
+        }
+        for (i, r) in rows.iter().enumerate().skip(top).take(page) {
+            let y = 6 + (i - top);
+            if y >= layout.rows.saturating_sub(3) {
+                break;
+            }
+            let selected = i == cursor;
+            let moving = self.sort_selected == Some(r.id);
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+            }
+            let marker = if moving {
+                "*"
+            } else if selected {
+                ">"
+            } else {
+                " "
+            };
+            let layer = r
+                .layers
+                .first()
+                .map(|l| crate::defs::layer_display_name(l).to_string())
+                .unwrap_or_else(|| "Normal".to_string());
+            let mut label = format!("{marker} {} [{layer}]", r.name);
+            if r.hidden {
+                label.push_str(" H (hidden)");
+            }
+            if let Some(invlet) = r.invlet {
+                label.push_str(&format!(" (invlet {invlet})"));
+            }
+            if r.side_flipped {
+                label.push_str(" (other side)");
+            }
+            let label: String = label.chars().take(list_w).collect();
+            g.text(
+                2,
+                y,
+                &label,
+                if moving {
+                    COL_YELLOW
+                } else if selected {
+                    COL_ACCENT
+                } else {
+                    COL_FG
+                },
+                bg,
+            );
+        }
+        g.text(
+            2,
+            layout.rows.saturating_sub(3),
+            "(Outermost)",
+            COL_DIM,
+            COL_BG,
+        );
+        // Middle: item info pane.
+        if let Some(r) = rows.get(cursor) {
+            let mut lines: Vec<String> = vec![r.name.clone()];
+            lines.extend(r.props.iter().cloned());
+            let scroll = self.sort_scroll.min(lines.len().saturating_sub(1));
+            for (i, line) in lines.iter().skip(scroll).enumerate() {
+                let y = 5 + i;
+                if y >= layout.rows.saturating_sub(2) {
+                    break;
+                }
+                let width = right_x.saturating_sub(detail_x + 1).max(10);
+                let line: String = line.chars().take(width).collect();
+                g.text(detail_x, y, &line, COL_FG, COL_BG);
+            }
+        }
+        // Right: per-part encumbrance summary.
+        g.text_bold(right_x, 5, "Encumbrance", COL_ACCENT, COL_BG);
+        let covers = ["head", "torso", "arm_l", "arm_r", "leg_l", "leg_r"];
+        for (i, part) in view.part_rows.iter().enumerate() {
+            let y = 6 + i;
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            let penalty = if Self::sort_part_penalty(view, covers[i]) {
+                " +"
+            } else {
+                ""
+            };
+            g.text(
+                right_x,
+                y,
+                &format!(
+                    "{}: {}-{}{}",
+                    part.name, part.encumbrance.0, part.encumbrance.1, penalty
+                ),
+                COL_FG,
+                COL_BG,
+            );
+        }
+        let warmth: i32 = view.worn_rows.iter().filter_map(|r| r.warmth).sum();
+        g.text(
+            right_x,
+            13,
+            &format!("Warmth: {warmth}"),
+            COL_FG,
+            COL_BG,
+        );
+        // Modal overlays.
+        match self.sort_mode {
+            SortMode::ConfirmRemove { .. } => {
+                g.text(
+                    2,
+                    layout.rows.saturating_sub(2),
+                    "Remove selected armor? (y/n)",
+                    COL_YELLOW,
+                    COL_BG,
+                );
+            }
+            SortMode::ConfirmSide { id } => {
+                let name = view
+                    .worn_rows
+                    .iter()
+                    .find(|r| r.id == id)
+                    .map(|r| r.name.clone())
+                    .unwrap_or_default();
+                g.text(
+                    2,
+                    layout.rows.saturating_sub(2),
+                    &format!("Swap side for {name}? (y/n)"),
+                    COL_YELLOW,
+                    COL_BG,
+                );
+            }
+            SortMode::ConfirmAssign => {
+                g.text(
+                    2,
+                    layout.rows.saturating_sub(2),
+                    "Reassign inventory letters for armor? (y/n)",
+                    COL_YELLOW,
+                    COL_BG,
+                );
+            }
+            SortMode::UsageHelp => {
+                let lines = [
+                    "Sort armor help",
+                    "",
+                    "Use the movement keys to scroll the panes.",
+                    "Select a piece of armor for reordering with [s] or Enter,",
+                    "then move it up/down in the layer stack.",
+                    "Press [r] to assign inventory letters to armor.",
+                    "Press [c] to change the side a sided piece is worn on.",
+                    "Press [H] to toggle sprite visibility.",
+                    "Press [S] to sort armor into its natural layer order.",
+                    "Press [e] to equip armor, [E] to equip it here in the stack.",
+                    "Press [u] to remove the selected armor.",
+                    "Encumbrance rises when layers stack or are worn out of order;",
+                    "a + marks a part carrying such a penalty.",
+                    "",
+                    "Esc/q closes this help.",
+                ];
+                for (i, line) in lines.iter().enumerate() {
+                    let y = 5 + i;
+                    if y >= layout.rows.saturating_sub(1) {
+                        break;
+                    }
+                    g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, COL_BG);
+                    g.text(2, y, line, COL_FG, COL_BG);
+                }
+            }
+            SortMode::Normal => {}
+        }
+        if !self.slice6_notice.is_empty() && self.sort_mode == SortMode::Normal {
+            g.text(
+                2,
+                layout.rows.saturating_sub(2),
+                &self.slice6_notice.clone(),
+                COL_YELLOW,
+                COL_BG,
+            );
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "j/k move   s select   S sort   e equip   E equip here   u remove   Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
     }
 
     fn render_missions(&mut self, view: &UiView, layout: &Layout) {
@@ -17842,6 +20011,88 @@ impl Ui {
             self.diary_pane = 0;
             self.diary_change = 0;
             self.diary_scroll = 0;
+            return true;
+        }
+        // Slice 6 click (mouse only): bionics/mutations/
+        // sort list rows; clicking the selected bionic/
+        // mutation activates it (CONFIRM shape), clicking
+        // the selected armor toggles MOVE_ARMOR selection.
+        if matches!(
+            self.state,
+            UiState::Bionics | UiState::Mutations | UiState::SortArmor | UiState::BodyStatus
+        ) {
+            if self.slice6_capturing() {
+                return false;
+            }
+            let (list_top, list_w) = match self.state {
+                UiState::Bionics => (6, (layout.cols / 2).max(30)),
+                UiState::Mutations => (5, (layout.cols / 2).max(30)),
+                UiState::SortArmor => (6, (layout.cols / 3).max(28)),
+                _ => (3, (layout.cols / 3).max(24)),
+            };
+            if row < list_top || col > list_w + 1 {
+                return false;
+            }
+            let len = self.list_len(view);
+            let page = layout.rows.saturating_sub(9).max(1);
+            let cursor = self.cursor.min(len.saturating_sub(1));
+            let top = if cursor >= page { cursor + 1 - page } else { 0 };
+            let idx = if self.state == UiState::BodyStatus {
+                row - list_top
+            } else {
+                top + (row - list_top)
+            };
+            if idx >= len {
+                return false;
+            }
+            if idx == self.cursor {
+                return match self.state {
+                    UiState::Bionics => {
+                        match self.bionic_display_rows(view).get(idx) {
+                            Some(r) => {
+                                self.remaining_click =
+                                    Some(RemainingClick::BionicToggle(r.index));
+                                true
+                            }
+                            None => false,
+                        }
+                    }
+                    UiState::Mutations => {
+                        match self.mutation_display_rows(view).get(idx) {
+                            Some(r) => {
+                                self.remaining_click =
+                                    Some(RemainingClick::MutationToggle(r.index));
+                                true
+                            }
+                            None => false,
+                        }
+                    }
+                    UiState::SortArmor => {
+                        let rows = self.sort_display_rows(view);
+                        self.sort_toggle_select(rows.get(idx))
+                    }
+                    _ => false,
+                };
+            }
+            self.cursor = idx;
+            return true;
+        }
+        // Slice 6 medical click: select column/row.
+        if self.state == UiState::Medical {
+            if row < 6 {
+                return false;
+            }
+            let col_w = (layout.cols / 3).max(24);
+            let col_idx = ((col.saturating_sub(2)) / col_w).min(2);
+            let idx = row - 6;
+            if idx >= self.medical_col_len(view, col_idx) {
+                return false;
+            }
+            if col_idx == self.medical_col && idx == self.medical_cursors[col_idx] {
+                return false;
+            }
+            self.medical_col = col_idx;
+            self.medical_cursors[col_idx] = idx;
             return true;
         }
         let len = self.list_len(view);
