@@ -140,6 +140,10 @@ pub const CHUNK_TILES: i32 = 12;
 pub struct HwChunk {
     pub coord: [i32; 2],
     pub fine: bool,
+    /// TLAS instance mask: 1 = opaque/cutout, 2 = transparent
+    /// (SW two-trace overlay: primary+shadow rays take mask 1,
+    /// the transparent overlay trace takes mask 2).
+    pub mask: u8,
     pub face_start: usize,
     pub face_count: usize,
     pub vertex_start: usize,
@@ -244,14 +248,25 @@ fn extract_world(world: &VoxelWorld, coarse: &VoxelWorld, cell_size: f32, out: &
     // Hash-map order must not leak into primitive indices;
     // chunk-major order keeps each chunk's faces/vertices/
     // indices contiguous for its BLAS.
-    cells.sort_by_key(|(pos, _)| (chunk_coord(*pos, cell_size), *pos));
+    cells.sort_by_key(|(pos, cell)| {
+        (
+            chunk_coord(*pos, cell_size),
+            u8::from(cell.flags & FLAG_TRANSPARENT != 0),
+            *pos,
+        )
+    });
 
     out.cells += cells.len();
     let fine = cell_size != 1.0;
     let mut current: Option<HwChunk> = None;
     for (pos, cell) in &cells {
         let coord = chunk_coord(*pos, cell_size);
-        if current.map(|c| c.coord) != Some(coord) {
+        let mask = if cell.flags & FLAG_TRANSPARENT != 0 {
+            2
+        } else {
+            1
+        };
+        if current.map(|c| (c.coord, c.mask)) != Some((coord, mask)) {
             if let Some(chunk) = current.take() {
                 if chunk.face_count > 0 {
                     out.chunks.push(chunk);
@@ -260,6 +275,7 @@ fn extract_world(world: &VoxelWorld, coarse: &VoxelWorld, cell_size: f32, out: &
             current = Some(HwChunk {
                 coord,
                 fine,
+                mask,
                 face_start: out.faces.len(),
                 face_count: 0,
                 vertex_start: out.positions.len(),

@@ -985,7 +985,9 @@ impl HwRtRenderer {
             update_mode: wgpu::AccelerationStructureUpdateMode::Build,
         });
         for (i, chunk) in chunk_blas.iter().enumerate() {
-            tlas[i] = Some(wgpu::TlasInstance::from_blas_untransformed(&chunk.blas));
+            let mut instance = wgpu::TlasInstance::from_blas_untransformed(&chunk.blas);
+            instance.mask = geometry.chunks[i].mask;
+            tlas[i] = Some(instance);
         }
         let blas_entries: Vec<wgpu::BlasBuildEntry> = build_entries
             .iter()

@@ -125,6 +125,7 @@ struct Payload {
 var<ray_payload> payload: Payload;
 var<incoming_ray_payload> incoming: Payload;
 var<ray_payload> shadow_payload: Payload;
+var<ray_payload> overlay_payload: Payload;
 
 const KIND_PRIMARY: u32 = 0u;
 const KIND_SHADOW: u32 = 1u;
@@ -146,9 +147,42 @@ fn ray_generation(
         + u.cam_right.xyz * (ndc.x * u.cam_right.w * u.cam_fwd.w)
         + u.cam_up.xyz * (ndc.y * u.cam_fwd.w)
     );
+    // SW two-trace transparency: opaque/cutout primary (mask 1),
+    // transparent overlay (mask 2) blended over it by cell alpha
+    // when nearer. Cutout alpha holes continue the trace from
+    // the hole (closest-hit sets pad=1): wgpu31/naga WGSL has no
+    // ignoreIntersection, so any-hit cannot reject — declared
+    // deviation, re-trace instead (bounded continuations).
     payload = Payload(vec4<f32>(0.0), u.cam_pos.w, KIND_PRIMARY, 0u, 0u);
-    let desc = RayDesc(0u, 0xffu, 0.001, u.cam_pos.w, u.cam_pos.xyz, dir);
-    traceRay(tlas, desc, &payload);
+    var t_min = 0.001;
+    for (var cont = 0; cont < 8; cont = cont + 1) {
+        payload.pad = 0u;
+        let desc = RayDesc(0u, 0x1u, t_min, u.cam_pos.w, u.cam_pos.xyz, dir);
+        traceRay(tlas, desc, &payload);
+        if (payload.pad == 0u) {
+            break;
+        }
+        t_min = payload.depth + 0.001;
+    }
+    overlay_payload = Payload(vec4<f32>(0.0), u.cam_pos.w, KIND_PRIMARY, 0u, 0u);
+    t_min = 0.001;
+    for (var cont = 0; cont < 8; cont = cont + 1) {
+        overlay_payload.pad = 0u;
+        let desc = RayDesc(0u, 0x2u, t_min, u.cam_pos.w, u.cam_pos.xyz, dir);
+        traceRay(tlas, desc, &overlay_payload);
+        if (overlay_payload.pad == 0u) {
+            break;
+        }
+        t_min = overlay_payload.depth + 0.001;
+    }
+    if (overlay_payload.depth < payload.depth) {
+        let a = overlay_payload.color.a;
+        payload.color = vec4<f32>(
+            mix(payload.color.rgb, overlay_payload.color.rgb, a),
+            1.0,
+        );
+        payload.depth = overlay_payload.depth;
+    }
     let idx = id.y * u.params.x + id.x;
     color_out[idx] = pack4x8unorm(payload.color);
     depth_out[idx] = payload.depth;
@@ -230,8 +264,8 @@ fn cone_lod(t: f32, n_dot_v: f32, cell_size: f32) -> f32 {
 // with border height-blend, cutout alpha fallback to flat.
 // `hitp`/`voxel_min` are coarse grid space (the software
 // shader's wpos; its tree_origin is already folded in here).
-fn tex_albedo(face: Face, hitp: vec3<f32>, lod: f32) -> vec3<f32> {
-    let flat = face.color.rgb;
+fn tex_albedo(face: Face, hitp: vec3<f32>, lod: f32) -> vec4<f32> {
+    let flat = face.color;
     if u.tex_params.y == 0.0 {
         return flat;
     }
@@ -253,9 +287,9 @@ fn tex_albedo(face: Face, hitp: vec3<f32>, lod: f32) -> vec3<f32> {
         let xy = vec2<i32>(i32(texel_idx % dims.x), i32(texel_idx / dims.x));
         let texel = textureLoad(tex_array, xy, i32(layer), 0);
         if (face.data.z & FLAG_CUTOUT) != 0u && texel.a < 0.5 {
-            return flat;
+            return vec4<f32>(flat.rgb, texel.a);
         }
-        return texel.rgb;
+        return texel;
     }
     let n = face.normal.xyz;
     let voxel_min = face.cell.xyz;
@@ -294,9 +328,9 @@ fn tex_albedo(face: Face, hitp: vec3<f32>, lod: f32) -> vec3<f32> {
                     }
                 }
                 if (face.data.z & FLAG_CUTOUT) != 0u && top.a < 0.5 {
-                    return flat;
+                    return vec4<f32>(flat.rgb, top.a);
                 }
-                return top.rgb;
+                return top;
             }
         }
     } else if abs(n.x) > 0.5 {
@@ -312,9 +346,9 @@ fn tex_albedo(face: Face, hitp: vec3<f32>, lod: f32) -> vec3<f32> {
     }
     let texel = textureSampleLevel(tex_array, tex_samp, uv, i32(layer), lod);
     if (face.data.z & FLAG_CUTOUT) != 0u && texel.a < 0.5 {
-        return flat;
+        return vec4<f32>(flat.rgb, texel.a);
     }
-    return texel.rgb;
+    return texel;
 }
 
 @closest_hit @incoming_payload(incoming)
@@ -334,7 +368,14 @@ fn closest_hit(
     let normal = face.normal.xyz;
     let hit_point = ray_origin + ray_dir * hit_t;
     let lod = cone_lod(hit_t, dot(normal, -ray_dir), face.cell.w);
-    var albedo = tex_albedo(face, hit_point, lod);
+    let albedo4 = tex_albedo(face, hit_point, lod);
+    if ((face.data.z & FLAG_CUTOUT) != 0u && albedo4.a < 0.5) {
+        // Cutout hole: raygen continues past this hit.
+        incoming.pad = 1u;
+        incoming.depth = hit_t;
+        return;
+    }
+    var albedo = albedo4.rgb;
     // SW shade() Option B composition, ported term for term
     // (treebuild render shade): memorized pre-desaturation,
     // emissive unlit, hemisphere indirect (AO-scoped), sun+moon
@@ -375,7 +416,7 @@ fn closest_hit(
             shadow_payload = Payload(vec4<f32>(0.0), 0.0, KIND_SHADOW, 0u, 0u);
             let desc = RayDesc(
                 FLAG_TERMINATE_ON_FIRST_HIT,
-                0xffu,
+                0x1u,
                 0.001,
                 u.cam_pos.w,
                 hit_point + normal * 0.01,
@@ -417,7 +458,7 @@ fn closest_hit(
             shadow_payload = Payload(vec4<f32>(0.0), 0.0, KIND_SHADOW, 0u, 0u);
             let desc = RayDesc(
                 FLAG_TERMINATE_ON_FIRST_HIT,
-                0xffu,
+                0x1u,
                 0.001,
                 u.cam_pos.w,
                 hit_point + normal * 0.01,

@@ -595,5 +595,65 @@ fn midnight_sky_is_near_black_vs_noon() {
             / (f.width * f.height) as f64
     };
     let (day, dark) = (mean(&noon), mean(&night));
-    assert!(dark < day * 0.25, "midnight not near-black: noon={day:.2} midnight={dark:.2}");
+    assert!(
+        dark < day * 0.25,
+        "midnight not near-black: noon={day:.2} midnight={dark:.2}"
+    );
+}
+
+/// Parity slice 3 (transparency): cutout alpha holes continue
+/// the primary trace (see-through), and a transparent cell
+/// blends as one overlay layer over what's behind (SW model).
+#[test]
+fn cutout_hole_and_transparent_overlay() {
+    use treebuild::world::{FLAG_CUTOUT, FLAG_TRANSPARENT};
+    let build = |flags: u32, alpha: f32| {
+        let mut world = VoxelWorld::new();
+        for x in -4..5 {
+            for y in -4..5 {
+                world.set([x, y, 0], VoxelCell::new([0.2, 0.2, 0.9], 1));
+            }
+        }
+        // Wall cell between camera and floor centre.
+        let mut wall = VoxelCell::new([0.9, 0.1, 0.1], 2);
+        wall.flags = flags;
+        wall.alpha = alpha;
+        world.set([-2, -2, 2], wall);
+        world
+    };
+    let center = |f: &hwrt::HwRtFrame| -> [u8; 4] {
+        let i = (32 * 64 + 32) * 4;
+        f.rgba[i..i + 4].try_into().unwrap()
+    };
+    let opaque = match render_voxel_world(&HwRtConfig::default(), &build(0, 1.0), &camera(), (64, 64)) {
+        Ok(f) => f,
+        Err(HwRtError::Unsupported(msg)) => {
+            eprintln!("hwrt unsupported here: {msg}");
+            return;
+        }
+        Err(other) => panic!("render failed: {other}"),
+    };
+    let cutout = render_voxel_world(
+        &HwRtConfig::default(),
+        &build(FLAG_CUTOUT, 0.0),
+        &camera(),
+        (64, 64),
+    )
+    .expect("cutout render");
+    let glass = render_voxel_world(
+        &HwRtConfig::default(),
+        &build(FLAG_TRANSPARENT, 0.5),
+        &camera(),
+        (64, 64),
+    )
+    .expect("glass render");
+    let (o, c, g) = (center(&opaque), center(&cutout), center(&glass));
+    // Opaque red wall dominates centre; cutout hole shows blue
+    // floor behind; glass blends between.
+    assert!(o[0] > o[2], "opaque centre should be red-dominant: {o:?}");
+    assert!(c[2] > c[0], "cutout centre should show blue floor: {c:?}");
+    assert!(
+        g[0] > c[0] && g[0] < o[0],
+        "glass centre should blend red over blue: opaque={o:?} glass={g:?} cutout={c:?}"
+    );
 }
