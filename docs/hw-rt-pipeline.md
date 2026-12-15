@@ -85,6 +85,24 @@ gives the trace resolution per mode (Quality 1.5x, Balanced
 1.7x, Performance 2.0x, Ultra Performance 3.0x). Dispatch is
 slice 3.
 
+## FSR dispatch (slice 3, declared stub)
+
+`crates/engine/src/fsr.rs`: `CDDA_VOXEL_FSR=off|quality|
+balanced|performance|ultra` (default off, D1; the Options
+row belongs to the video lane). The caps ladder decides;
+when it allows dispatch, AMD's signed DLL is loaded at
+runtime (`libloading`) and the documented ffx entry points
+are presence-checked — then a declared `Unsupported` is
+returned, because the ffx struct signatures cannot be
+verified from local sources and must not be invented. Every
+on-mode therefore falls back to native-resolution tracing
+today, logged once with the rung reason. PC work remaining:
+verify signatures against the SDK 2.4 headers with the
+signed DLL beside the exe, fill in context/dispatch, hal
+image interop on the engine device, trace at
+`FsrMode::render_size` and upscale. Frame generation is out
+(D2).
+
 ## Declared gaps (this slice)
 
 - Transparent and cutout faces are opaque geometry (no any-hit

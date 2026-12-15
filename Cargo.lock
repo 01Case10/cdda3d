@@ -1277,6 +1277,7 @@ dependencies = [
  "hwrt",
  "image",
  "keyboard-types",
+ "libloading",
  "lighting",
  "mesher",
  "naga 30.0.2",

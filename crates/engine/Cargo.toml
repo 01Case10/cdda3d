@@ -20,6 +20,10 @@ treebuild = { path = "../treebuild" }
 # on wgpu 30). Default-on in the live frame path with software
 # fallback; see docs/hw-rt-pipeline.md.
 hwrt = { path = "../hwrt" }
+# Runtime load of AMD's signed FSR DLL (slice 3, caps-gated;
+# absent DLL is a clean fallback). Already in the lockfile
+# transitively; direct dep for the fsr module.
+libloading = "0.8"
 fx = { path = "../fx" }
 proto = { path = "../proto" }
 # Slice 1B retry: the production Blitz menu module

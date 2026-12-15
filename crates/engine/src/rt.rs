@@ -943,6 +943,20 @@ fn try_render_hw_rt(
         config.sky_color = sky.zenith;
     }
     log_hw_caps_once();
+    // FSR (slice 3): CDDA_VOXEL_FSR selects the mode (default
+    // off, D1). Dispatch is a declared stub until PC
+    // verification, so an on-mode logs its fallback reason
+    // once and traces native; config.fsr_mode stays Off so no
+    // jitter/MV cost is paid for an upscale that cannot run.
+    if let Some(reason) = crate::fsr::attempt_once(hwrt::FsrMode::from_env()) {
+        static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            eprintln!(
+                "[fsr] mode={:?} unavailable: {reason}; tracing at native resolution",
+                hwrt::FsrMode::from_env()
+            );
+        }
+    }
     let frame = {
         let mut hw = built.hw.lock().expect("hw state lock");
         if matches!(*hw, HwState::NotTried) {
