@@ -1996,6 +1996,13 @@ pub enum UiState {
     /// Entries are the valid-actions query's result
     /// (`World::tile_actions`), stored on the Ui at open.
     ContextMenu,
+    /// Vehicle interact (vehicle editing slice 1): CDDA's
+    /// VEH_INTERACT, opened by examining a vehicle tile.
+    /// Session on the Ui (`veh_edit`); slice 1 seats it
+    /// minimally (interim grid + generic MenuView rows) —
+    /// Classic screen is slice 3, Modern document slice 5,
+    /// verb execution slice 2.
+    VehicleInteract,
     /// Command palette (slice 5, mockup 04): F4 in Modern
     /// style, over Gameplay or any UiInput state (F4 has
     /// no CDDA action bound in any context — Joey
@@ -2099,6 +2106,7 @@ impl UiState {
             UiState::WaitMenu => "wait_menu",
             UiState::Palette => "palette",
             UiState::ContextMenu => "context_menu",
+            UiState::VehicleInteract => "vehicle_interact",
         }
     }
 
@@ -2818,6 +2826,9 @@ pub struct UiView {
     pub craft_skills: HashMap<String, i32>,
     /// Slice 4 Character data (see `UiCharacterView`).
     pub character: UiCharacterView,
+    /// Vehicle editing slice 1: the shared view model,
+    /// world-built only in the VehicleInteract state.
+    pub veh_edit: Option<crate::veh_edit::VehEditView>,
 }
 
 /// Layout numbers shared by the renderer and the click
@@ -3395,6 +3406,10 @@ pub struct Ui {
     context_anchor: (i32, i32),
     context_click: Option<usize>,
     pending_context_anchor: Option<(i32, i32)>,
+    /// Vehicle interact (vehicle editing slice 1): the
+    /// session, present exactly while VehicleInteract is
+    /// open. Cleared on close and on any other `open`.
+    veh_edit: Option<crate::veh_edit::VehEditSession>,
 }
 
 impl std::fmt::Debug for Ui {
@@ -3497,6 +3512,7 @@ impl Ui {
             context_anchor: (0, 0),
             context_click: None,
             pending_context_anchor: None,
+            veh_edit: None,
         }
     }
 
@@ -6134,6 +6150,62 @@ impl Ui {
         out
     }
 
+    /// Vehicle interact as a `MenuView` (slice 1 INTERIM
+    /// seating): menu_id "vehicle-interact" has no engine
+    /// template yet, so the engine's generic title+rows+
+    /// footer rendering shows these real rows — the 8b
+    /// invariant (every Modern state publishes, grid never
+    /// composites) holds without building slice 5's Blitz
+    /// document. Rows: parts at cursor (selected marked),
+    /// then the 12 verbs with enabled = verdict CanDo.
+    /// Slice 5 replaces this payload shape + template.
+    pub fn vehicle_interact_menu_view(&self, view: &UiView) -> MenuViewT {
+        let Some(v) = &view.veh_edit else {
+            let mut out = self.menu_view_base("vehicle-interact", "Vehicle");
+            out.footer = Some("Esc: back".to_string());
+            return out;
+        };
+        let title = if v.name.is_empty() {
+            "Vehicle".to_string()
+        } else {
+            format!("Vehicle: {}", v.name)
+        };
+        let mut rows: Vec<MenuRowT> = Vec::new();
+        for (i, p) in v.parts_at_cursor.iter().enumerate() {
+            let mut r = menu_button(
+                &format!("veh-part-{i}"),
+                &format!("{} {}/{} HP", p.name, p.hp, p.durability),
+                &[],
+            );
+            r.kind = MenuRowKind::Row;
+            r.selected = i == v.selected;
+            r.ordinal = i as i32;
+            r.detail = p.label.clone();
+            rows.push(r);
+        }
+        for verdict in &v.verbs {
+            let mut r = menu_button(
+                &format!("veh-verb-{}", verdict.verb.label()),
+                verdict.verb.label(),
+                &[verdict.verb.key() as i32],
+            );
+            r.kind = MenuRowKind::Row;
+            r.enabled = verdict.reason == crate::veh_edit::CantDoReason::CanDo;
+            if !verdict.detail.is_empty() {
+                r.detail = Some(verdict.detail.clone());
+            }
+            rows.push(r);
+        }
+        let mut out = self.menu_view_base("vehicle-interact", &title);
+        out.rows = Some(rows);
+        out.cursor = v.selected as i32;
+        out.footer = Some(format!(
+            "Mount [{}, {}, {}] — {} parts. Esc: back",
+            v.cursor_mount[0], v.cursor_mount[1], v.cursor_mount[2], v.overview.part_count
+        ));
+        out
+    }
+
     /// The message log as a `MenuView` (slice 8b),
     /// mirroring `log_html`: search text (+ editing flag),
     /// match count, the page window of filtered messages
@@ -6457,6 +6529,9 @@ impl Ui {
     /// The look cursor starts on the player.
     pub fn open(&mut self, state: UiState, player_pos: Option<[i32; 3]>) {
         self.blind_throw_target = None;
+        if state != UiState::VehicleInteract {
+            self.veh_edit = None;
+        }
         self.state = state;
         self.cursor = 0;
         self.marked.clear();
@@ -6623,6 +6698,24 @@ impl Ui {
     /// Whether the wait picker is a sleep picker.
     pub fn wait_sleep(&self) -> bool {
         self.wait_sleep
+    }
+
+    /// Open vehicle interact (slice 1) with a session the
+    /// world built from the examined tile.
+    pub fn open_vehicle_interact(&mut self, session: crate::veh_edit::VehEditSession) {
+        self.open(UiState::VehicleInteract, None);
+        self.veh_edit = Some(session);
+    }
+
+    pub fn veh_edit_session(&self) -> Option<&crate::veh_edit::VehEditSession> {
+        self.veh_edit.as_ref()
+    }
+
+    /// Close vehicle interact back to Gameplay (q/Esc, or
+    /// session invalidation in rules.rs).
+    pub fn close_vehicle_interact(&mut self) {
+        self.veh_edit = None;
+        self.state = UiState::Gameplay;
     }
 
     /// Open the extended description over the current look
@@ -7465,6 +7558,12 @@ impl Ui {
         if self.is_transfer() {
             return self.apply_transfer_key(key_code, view);
         }
+        // Vehicle interact (slice 1): CDDA VEH_INTERACT
+        // movement + q/Esc close; verb keys are inert until
+        // slice 2 executes them.
+        if self.state == UiState::VehicleInteract {
+            return self.apply_veh_edit_key(key_code, view);
+        }
         // The item-action menu likewise (Lane M2): cursor +
         // Esc back to Inventory; Enter and the entry hotkeys
         // execute, so the world intercepts them first.
@@ -7801,6 +7900,80 @@ impl Ui {
         }
         self.action_cursor = next;
         true
+    }
+
+    /// Vehicle-interact keys (slice 1): upstream
+    /// VEH_INTERACT — movement actions (arrows, vi
+    /// hjkl/yubn, numpad; NOT wasd, those are verbs here)
+    /// move the mount cursor clamped to the diagram
+    /// bounds, q/Esc (QUIT) closes to Gameplay, Tab cycles
+    /// the selected part at the mount (interim assistant
+    /// default — upstream NEXT_TAB cycles panes, slice 3
+    /// may remap). Verb keys (i/r/m/f/d/o/e/s/p/w/a) are
+    /// recognised but inert: execution is slice 2, and a
+    /// recognised-but-inert key must not fall through to
+    /// any other handler.
+    fn apply_veh_edit_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        if key_code == KEY_ESCAPE || char::from_u32(key_code as u32) == Some('q') {
+            self.close_vehicle_interact();
+            return true;
+        }
+        let Some(session) = self.veh_edit.as_mut() else {
+            self.state = UiState::Gameplay;
+            return true;
+        };
+        let (bounds_min, bounds_max, part_count) = match &view.veh_edit {
+            Some(v) => (v.bounds_min, v.bounds_max, v.parts_at_cursor.len()),
+            None => ([-1, -1], [1, 1], 0),
+        };
+        let step = |session: &mut crate::veh_edit::VehEditSession, dx: i32, dy: i32| {
+            let next = [
+                (session.cursor_mount[0] + dx).clamp(bounds_min[0], bounds_max[0]),
+                (session.cursor_mount[1] + dy).clamp(bounds_min[1], bounds_max[1]),
+                session.cursor_mount[2],
+            ];
+            if next == session.cursor_mount {
+                false
+            } else {
+                session.cursor_mount = next;
+                session.selected = 0;
+                true
+            }
+        };
+        match key_code {
+            k if k == KEY_UP => return step(session, 0, -1),
+            k if k == KEY_DOWN => return step(session, 0, 1),
+            k if k == KEY_LEFT => return step(session, -1, 0),
+            k if k == KEY_RIGHT => return step(session, 1, 0),
+            k if k == KEY_TAB => {
+                if part_count > 1 {
+                    session.selected = (session.selected + 1) % part_count;
+                    return true;
+                }
+                return false;
+            }
+            k if keypad_dir(k).is_some() => {
+                let (dx, dy) = keypad_dir(k).unwrap();
+                return step(session, dx, dy);
+            }
+            _ => {}
+        }
+        let Some(ch) = char::from_u32(key_code as u32) else {
+            return false;
+        };
+        match ch {
+            'h' => step(session, -1, 0),
+            'l' => step(session, 1, 0),
+            'k' => step(session, 0, -1),
+            'j' => step(session, 0, 1),
+            'y' => step(session, -1, -1),
+            'u' => step(session, 1, -1),
+            'b' => step(session, -1, 1),
+            'n' => step(session, 1, 1),
+            // Verb keys: recognised, inert until slice 2.
+            'i' | 'r' | 'm' | 'f' | 'd' | 'o' | 'e' | 's' | 'p' | 'w' | 'a' => false,
+            _ => false,
+        }
     }
 
     /// Targeting keys (Lane M2): CDDA's targeting context
@@ -8763,6 +8936,7 @@ impl Ui {
             UiState::WaitMenu => self.render_wait_menu(view, &layout),
             UiState::Palette => self.render_palette(view, &layout),
             UiState::ContextMenu => self.render_context_menu(view, &layout),
+            UiState::VehicleInteract => self.render_vehicle_interact(view, &layout),
         }
     }
 
@@ -9598,6 +9772,102 @@ impl Ui {
     /// entries "{hotkey} {caption}" with the cursor
     /// highlighted. The gameplay sidebar stays drawn
     /// beneath (the popup is an overlay, like CDDA's).
+    /// Vehicle interact INTERIM grid (slice 1): a plain
+    /// text seating of the shared view model so the state
+    /// is visible and navigable in Classic. This is NOT
+    /// the CDDA-exact Classic screen — slice 3 replaces it
+    /// wholesale (diagram/parts/stats panes, mode bar).
+    /// In Modern this grid never composites (8b invariant:
+    /// the MenuView payload below is what shows).
+    fn render_vehicle_interact(&mut self, view: &UiView, layout: &Layout) {
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        let Some(v) = &view.veh_edit else {
+            g.text(2, 1, "Vehicle", COL_ACCENT, COL_BG);
+            g.text(2, 3, "q/Esc: back", COL_FG, COL_BG);
+            return;
+        };
+        let title = if v.name.is_empty() {
+            "Vehicle".to_string()
+        } else {
+            format!("Vehicle: {}", v.name)
+        };
+        g.text_bold(2, 1, &title, COL_ACCENT, COL_BG);
+        let mut y = 3;
+        let line = |g: &mut CellGrid, y: usize, text: &str| {
+            if y < layout.rows {
+                g.text(2, y, text, COL_FG, COL_BG);
+            }
+        };
+        line(
+            g,
+            y,
+            &format!(
+                "Parts: {} ({} broken)  Engine: {}  Velocity: {}",
+                v.overview.part_count,
+                v.overview.broken_count,
+                if v.overview.engine_on { "on" } else { "off" },
+                v.overview.velocity
+            ),
+        );
+        y += 1;
+        for (item, charges) in &v.overview.fuel_totals {
+            line(g, y, &format!("Fuel: {item} {charges}"));
+            y += 1;
+        }
+        y += 1;
+        line(
+            g,
+            y,
+            &format!(
+                "Cursor mount: [{}, {}, {}]",
+                v.cursor_mount[0], v.cursor_mount[1], v.cursor_mount[2]
+            ),
+        );
+        y += 1;
+        if v.parts_at_cursor.is_empty() {
+            line(g, y, "  (no parts here)");
+            y += 1;
+        }
+        for (i, p) in v.parts_at_cursor.iter().enumerate() {
+            let mark = if i == v.selected { ">" } else { " " };
+            let label = p
+                .label
+                .as_ref()
+                .map(|l| format!(" \"{l}\""))
+                .unwrap_or_default();
+            line(
+                g,
+                y,
+                &format!(
+                    "{mark} {} {}/{} HP{}{}",
+                    p.name,
+                    p.hp,
+                    p.durability,
+                    if p.broken { " (broken)" } else { "" },
+                    label
+                ),
+            );
+            y += 1;
+        }
+        y += 1;
+        let verbs: Vec<String> = v
+            .verbs
+            .iter()
+            .map(|verdict| {
+                let key = verdict.verb.key();
+                if verdict.reason == crate::veh_edit::CantDoReason::CanDo {
+                    format!("{key} {}", verdict.verb.label())
+                } else {
+                    format!("({key} {})", verdict.verb.label())
+                }
+            })
+            .collect();
+        line(g, y, &verbs.join("  "));
+        y += 2;
+        line(g, y, "Move: arrows/vi-keys  Tab: next part  q/Esc: back");
+    }
+
     fn render_wait_menu(&mut self, view: &UiView, layout: &Layout) {
         self.render_gameplay(view, layout);
         let entries = &view.wait_entries;

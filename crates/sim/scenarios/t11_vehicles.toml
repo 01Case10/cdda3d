@@ -5,7 +5,9 @@
 # the (1,-1) wheel lands on the origin's own tile offset; a
 # scripted rotate to exactly 90 deg maps mount (x,y) -> (-y,x)
 # with the roof part (mount (0,0)) unmoved; a translate shifts
-# every part rigidly; damage walks hp_frac to broken; removal
+# every part rigidly; damage (real HP since vehicle editing
+# slice 1: door durability 225, 100 dmg -> hp 125 -> derived
+# hp_frac 142) walks the part to broken; removal
 # takes the part off the wire. In-process only: vehicle
 # mutation steps are world events (a client receives vehicle
 # updates; it cannot cause them).
@@ -22,7 +24,7 @@ steps = [
   { do = "translate_vehicle", vehicle = 1, delta = [3, -2, 0] },
   { assert_vehicle_part = { vehicle = 1, part = "frame", mount = [0, 0, 0], pos = [20, 3, 0] } },
   { do = "damage_vehicle_part", vehicle = 1, part = "door", mount = [0, -1, 0], amount = 100 },
-  { assert_vehicle_part = { vehicle = 1, part = "door", mount = [0, -1, 0], hp_frac = 155, broken = false } },
+  { assert_vehicle_part = { vehicle = 1, part = "door", mount = [0, -1, 0], hp_frac = 142, broken = false } },
   { do = "damage_vehicle_part", vehicle = 1, part = "door", mount = [0, -1, 0], amount = 200 },
   { assert_vehicle_part = { vehicle = 1, part = "door", mount = [0, -1, 0], hp_frac = 0, broken = true } },
   { do = "remove_vehicle_part", vehicle = 1, part = "wheel", mount = [1, -1, 0] },
