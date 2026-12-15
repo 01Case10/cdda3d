@@ -1403,6 +1403,14 @@ impl World {
                     return self.ui_flush(reg);
                 }
             }
+            // Vehicle editing slice 2: verb/confirm/text
+            // keys execute world rules — intercepted here,
+            // before pure UI navigation (selector shape).
+            if self.ui.state() == UiState::VehicleInteract {
+                if let Some(msgs) = self.veh_edit_key(reg, key_code) {
+                    return msgs;
+                }
+            }
             // Lane M1: Enter in a selector state CONFIRMS —
             // confirmation executes world rules (pickup /
             // drop), so the world intercepts it here, before
@@ -2936,6 +2944,603 @@ impl World {
         } else {
             self.ui_flush(reg)
         }
+    }
+
+    /// Vehicle-editing verb dispatch (slice 2): the ONE
+    /// execution path every presentation lands in —
+    /// Classic keys and Modern MenuView action_keys send
+    /// the same key codes here. Returns Some(messages)
+    /// when the key was consumed by the session (verb,
+    /// confirm, text entry, install-list Enter), None to
+    /// fall through to pure UI navigation. No duplicated
+    /// verb logic in handlers: browse verb keys only open
+    /// sub-modes or log the verdict refusal; commitment
+    /// happens in `execute_veh_verb`.
+    fn veh_edit_key(&mut self, reg: &DefRegistry, key_code: i32) -> Option<Vec<MessageT>> {
+        use crate::veh_edit::{CantDoReason, PendingVehVerb, VehEditMode, VehVerb};
+        let session = self.ui.veh_edit_session()?.clone();
+        let ch = char::from_u32(key_code as u32);
+        match session.mode {
+            VehEditMode::TextEntry => {
+                // Typing owns every key (verb letters type).
+                if key_code == ui_share::input::KEY_ESCAPE {
+                    if let Some(s) = self.ui.veh_edit_session_mut() {
+                        s.back_to_browse();
+                    }
+                    return Some(self.ui_flush(reg));
+                }
+                if key_code == ui_share::input::KEY_ENTER {
+                    return Some(self.commit_veh_text(reg));
+                }
+                if key_code == ui_share::input::KEY_BACKSPACE {
+                    if let Some(s) = self.ui.veh_edit_session_mut() {
+                        s.text_buffer.pop();
+                    }
+                    return Some(self.ui_flush(reg));
+                }
+                if let Some(c) = ch.filter(|c| !c.is_control()) {
+                    if let Some(s) = self.ui.veh_edit_session_mut() {
+                        // Upstream string_input_popup width 20
+                        // for rename/label.
+                        if s.text_buffer.chars().count() < 20 {
+                            s.text_buffer.push(c);
+                        }
+                    }
+                    return Some(self.ui_flush(reg));
+                }
+                Some(Vec::new())
+            }
+            VehEditMode::Confirm => {
+                if key_code == ui_share::input::KEY_ENTER {
+                    let pending = session.pending.clone()?;
+                    return Some(self.execute_veh_verb(reg, &pending));
+                }
+                None // q/Esc cancel is UI navigation
+            }
+            VehEditMode::InstallList => {
+                if session.install_filter_editing {
+                    if key_code == ui_share::input::KEY_ENTER {
+                        if let Some(s) = self.ui.veh_edit_session_mut() {
+                            s.install_filter_editing = false;
+                            s.install_cursor = 0;
+                        }
+                        return Some(self.ui_flush(reg));
+                    }
+                    if key_code == ui_share::input::KEY_ESCAPE {
+                        if let Some(s) = self.ui.veh_edit_session_mut() {
+                            s.install_filter_editing = false;
+                        }
+                        return Some(self.ui_flush(reg));
+                    }
+                    if key_code == ui_share::input::KEY_BACKSPACE {
+                        if let Some(s) = self.ui.veh_edit_session_mut() {
+                            s.install_filter.pop();
+                            s.install_cursor = 0;
+                        }
+                        return Some(self.ui_flush(reg));
+                    }
+                    if let Some(c) = ch.filter(|c| !c.is_control()) {
+                        if let Some(s) = self.ui.veh_edit_session_mut() {
+                            s.install_filter.push(c);
+                            s.install_cursor = 0;
+                        }
+                        return Some(self.ui_flush(reg));
+                    }
+                    return Some(Vec::new());
+                }
+                if key_code == ui_share::input::KEY_ENTER {
+                    let view = self.veh_edit_view(reg)?;
+                    let Some(candidate) =
+                        view.install_candidates.get(view.install_cursor).cloned()
+                    else {
+                        return Some(Vec::new());
+                    };
+                    if candidate.reason != CantDoReason::CanDo {
+                        self.log(format!(
+                            "Cannot install {}: {}",
+                            candidate.name, candidate.detail
+                        ));
+                        return Some(self.ui_flush(reg));
+                    }
+                    if let Some(s) = self.ui.veh_edit_session_mut() {
+                        s.mode = VehEditMode::Confirm;
+                        s.pending = Some(PendingVehVerb {
+                            verb: VehVerb::Install,
+                            part_index: None,
+                            install_def: Some(candidate.string_id),
+                        });
+                    }
+                    return Some(self.ui_flush(reg));
+                }
+                None
+            }
+            VehEditMode::Browse => {
+                let verb = match ch {
+                    Some('i') => VehVerb::Install,
+                    Some('r') => VehVerb::Repair,
+                    Some('m') => VehVerb::Mend,
+                    Some('f') => VehVerb::Refill,
+                    Some('o') => VehVerb::Remove,
+                    Some('s') => VehVerb::Siphon,
+                    Some('d') => VehVerb::Unload,
+                    Some('w') => VehVerb::Crew,
+                    Some('p') => VehVerb::Shape,
+                    Some('e') => VehVerb::Rename,
+                    Some('a') => VehVerb::Label,
+                    _ => return None,
+                };
+                let view = self.veh_edit_view(reg)?;
+                let verdict = view.verbs.iter().find(|v| v.verb == verb)?;
+                if verdict.reason != CantDoReason::CanDo {
+                    // Refusal: upstream message shape, no
+                    // turn, nothing consumed. Contents verbs
+                    // are slice 4 even when their verdict is
+                    // CanDo (handled below).
+                    let msg = match verb {
+                        VehVerb::Mend => {
+                            "No faulty parts require mending.".to_string()
+                        }
+                        VehVerb::Crew => {
+                            "Crew assignment arrives with the NPC programme.".into()
+                        }
+                        VehVerb::Shape => {
+                            "Part shape variants arrive in their own slice.".into()
+                        }
+                        _ => format!(
+                            "Cannot {}: {}",
+                            verb.label(),
+                            if verdict.detail.is_empty() {
+                                verdict.reason.describe().to_string()
+                            } else {
+                                verdict.detail.clone()
+                            }
+                        ),
+                    };
+                    self.log(msg);
+                    return Some(self.ui_flush(reg));
+                }
+                match verb {
+                    VehVerb::Refill | VehVerb::Siphon | VehVerb::Unload => {
+                        self.log(format!(
+                            "{} arrives with the contents-verbs slice.",
+                            verb.label()
+                        ));
+                        Some(self.ui_flush(reg))
+                    }
+                    VehVerb::Install => {
+                        if let Some(s) = self.ui.veh_edit_session_mut() {
+                            s.mode = VehEditMode::InstallList;
+                            s.install_cursor = 0;
+                            s.install_filter.clear();
+                        }
+                        Some(self.ui_flush(reg))
+                    }
+                    VehVerb::Repair | VehVerb::Remove => {
+                        let Some(row) = view.parts_at_cursor.get(view.selected) else {
+                            return Some(Vec::new());
+                        };
+                        let part_index = row.index;
+                        if let Some(s) = self.ui.veh_edit_session_mut() {
+                            s.mode = VehEditMode::Confirm;
+                            s.pending = Some(PendingVehVerb {
+                                verb,
+                                part_index: Some(part_index),
+                                install_def: None,
+                            });
+                        }
+                        Some(self.ui_flush(reg))
+                    }
+                    VehVerb::Rename => {
+                        if let Some(s) = self.ui.veh_edit_session_mut() {
+                            s.mode = VehEditMode::TextEntry;
+                            s.text_verb = Some(VehVerb::Rename);
+                            s.text_part_index = None;
+                            // Upstream rename starts empty.
+                            s.text_buffer.clear();
+                        }
+                        Some(self.ui_flush(reg))
+                    }
+                    VehVerb::Label => {
+                        let Some(row) = view.parts_at_cursor.get(view.selected) else {
+                            return Some(Vec::new());
+                        };
+                        let (part_index, seed) =
+                            (row.index, row.label.clone().unwrap_or_default());
+                        if let Some(s) = self.ui.veh_edit_session_mut() {
+                            s.mode = VehEditMode::TextEntry;
+                            s.text_verb = Some(VehVerb::Label);
+                            s.text_part_index = Some(part_index);
+                            s.text_buffer = seed;
+                        }
+                        Some(self.ui_flush(reg))
+                    }
+                    _ => Some(Vec::new()),
+                }
+            }
+        }
+    }
+
+    /// Commit rename/label text entry: no turn (upstream).
+    /// Rename with empty text keeps the old name (upstream
+    /// `if !name.empty()`); label commits even empty
+    /// (upstream confirmed() sets the label, empty clears).
+    fn commit_veh_text(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        use crate::veh_edit::VehVerb;
+        let Some(session) = self.ui.veh_edit_session().cloned() else {
+            return Vec::new();
+        };
+        let text = session.text_buffer.trim().to_string();
+        if let Some(vehicle) = self
+            .vehicles
+            .iter_mut()
+            .find(|v| v.id == session.vehicle_id)
+        {
+            match session.text_verb {
+                Some(VehVerb::Rename) => {
+                    if !text.is_empty() {
+                        vehicle.name = text;
+                    }
+                }
+                Some(VehVerb::Label) => {
+                    if let Some(part) = session
+                        .text_part_index
+                        .and_then(|i| vehicle.parts.get_mut(i))
+                    {
+                        part.label = if text.is_empty() { None } else { Some(text) };
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(s) = self.ui.veh_edit_session_mut() {
+            s.back_to_browse();
+        }
+        self.ui_flush(reg)
+    }
+
+    /// Consume allocated components + base item: carried
+    /// units first, then ground piles within the crafting
+    /// radius (confirm_craft precedent — crafting
+    /// inventory is carried + nearby ground).
+    fn consume_veh_items(&mut self, reg: &DefRegistry, items: &[(String, i64)]) {
+        let player = self.player_pos();
+        for (sid, n) in items {
+            let item_id = reg.id_of(crate::defs::Kind::Item, sid);
+            let mut remaining = *n;
+            while remaining > 0 && self.carried_remove_one(item_id) {
+                remaining -= 1;
+            }
+            if remaining > 0 {
+                if let Some(p) = player {
+                    for dx in -6..=6 {
+                        for dy in -6..=6 {
+                            if remaining <= 0 {
+                                break;
+                            }
+                            let taken = self.remove_tile_item(
+                                [p[0] + dx, p[1] + dy, p[2]],
+                                item_id,
+                                remaining.min(u16::MAX as i64) as u16,
+                            );
+                            remaining -= taken as i64;
+                        }
+                    }
+                }
+            }
+        }
+        self.prune_designations();
+    }
+
+    /// Execute a confirmed core verb (slice 2): ONE shared
+    /// rules path for install/remove/repair. Re-derives the
+    /// confirm summary + allocation at commitment (never
+    /// trusts stale verdicts), refuses with the named
+    /// reason and no turn when anything no longer holds,
+    /// else consumes, mutates, and elapses the requirement
+    /// time as one atomic turn cost (D3=A; world ticks per
+    /// second through flush_turn). Session stays open in
+    /// Browse afterwards (upstream returns to the menu);
+    /// removing the last part closes it (vehicle gone).
+    fn execute_veh_verb(
+        &mut self,
+        reg: &DefRegistry,
+        pending: &crate::veh_edit::PendingVehVerb,
+    ) -> Vec<MessageT> {
+        use crate::defs::Kind;
+        use crate::veh_edit::{
+            allocate_requirement, breaks_into_yields, build_confirm, durability_of,
+            remove_yields, repair_requirement, CantDoReason, VehVerb,
+        };
+        let Some(session) = self.ui.veh_edit_session().cloned() else {
+            return Vec::new();
+        };
+        let (have, qualities, _dark) = self.craft_view_data(reg);
+        let Some(vehicle) = self
+            .vehicles
+            .iter()
+            .find(|v| v.id == session.vehicle_id)
+            .cloned()
+        else {
+            self.ui.close_vehicle_interact();
+            return self.ui_flush(reg);
+        };
+        let moving = vehicle.velocity.abs() > 100
+            || self.controlling_vehicle == Some(vehicle.id);
+        let Some(summary) = build_confirm(
+            reg,
+            &vehicle,
+            session.cursor_mount,
+            pending,
+            &self.player_skills,
+            &have,
+            &qualities,
+            moving,
+        ) else {
+            return Vec::new();
+        };
+        if summary.reason != CantDoReason::CanDo {
+            self.log(format!(
+                "Cannot {}: {}",
+                pending.verb.label(),
+                summary.detail
+            ));
+            if let Some(s) = self.ui.veh_edit_session_mut() {
+                s.back_to_browse();
+            }
+            return self.ui_flush(reg);
+        }
+
+        // Resolve requirement + yields per verb, then the
+        // shared consume/mutate/time tail.
+        let mut consume: Vec<(String, i64)> = Vec::new();
+        let mut yields: Vec<(String, i64)> = Vec::new();
+        let req_owned;
+        match pending.verb {
+            VehVerb::Install => {
+                let sid = pending.install_def.clone().unwrap_or_default();
+                let Some(def) = reg.def_by_string(Kind::VehiclePart, &sid) else {
+                    return Vec::new();
+                };
+                let item = def
+                    .vpart
+                    .as_ref()
+                    .and_then(|v| v.item.clone())
+                    .unwrap_or_default();
+                req_owned = def
+                    .vpart
+                    .as_ref()
+                    .and_then(|v| v.requirements.as_ref())
+                    .and_then(|r| r.install.clone());
+                let alloc = allocate_requirement(
+                    req_owned.as_ref(),
+                    &self.player_skills,
+                    &have,
+                    &qualities,
+                    &[(item.clone(), 1)],
+                );
+                let Ok(alloc) = alloc else {
+                    return Vec::new(); // summary already gated
+                };
+                consume.push((item, 1));
+                consume.extend(alloc.components);
+            }
+            VehVerb::Repair => {
+                let idx = pending.part_index.unwrap_or(usize::MAX);
+                let Some(part) = vehicle.parts.get(idx) else {
+                    return Vec::new();
+                };
+                let Some(def) = reg.def_by_id(Kind::VehiclePart, part.vpart) else {
+                    return Vec::new();
+                };
+                req_owned = match repair_requirement(def, part) {
+                    Ok(r) => r,
+                    Err(_) => return Vec::new(),
+                };
+                let extra: Vec<(String, i64)> = if part.hp <= 0 {
+                    def.vpart
+                        .as_ref()
+                        .and_then(|v| v.item.clone())
+                        .map(|i| vec![(i, 1)])
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                let alloc = allocate_requirement(
+                    req_owned.as_ref(),
+                    &self.player_skills,
+                    &have,
+                    &qualities,
+                    &extra,
+                );
+                let Ok(alloc) = alloc else {
+                    return Vec::new();
+                };
+                consume.extend(extra);
+                consume.extend(alloc.components);
+                if part.hp <= 0 {
+                    yields = breaks_into_yields(def);
+                }
+            }
+            VehVerb::Remove => {
+                let idx = pending.part_index.unwrap_or(usize::MAX);
+                let Some(part) = vehicle.parts.get(idx) else {
+                    return Vec::new();
+                };
+                let Some(def) = reg.def_by_id(Kind::VehiclePart, part.vpart) else {
+                    return Vec::new();
+                };
+                req_owned = def
+                    .vpart
+                    .as_ref()
+                    .and_then(|v| v.requirements.as_ref())
+                    .and_then(|r| r.removal.clone());
+                let alloc = allocate_requirement(
+                    req_owned.as_ref(),
+                    &self.player_skills,
+                    &have,
+                    &qualities,
+                    &[],
+                );
+                let Ok(alloc) = alloc else {
+                    return Vec::new();
+                };
+                consume.extend(alloc.components);
+                yields = remove_yields(reg, part);
+            }
+            _ => return Vec::new(),
+        }
+
+        // D8=A capacity: yields join carried; refuse over
+        // capacity naming the item that does not fit,
+        // before consuming anything. Net of consumed
+        // carried weight is not credited (assistant
+        // default: components may come from the ground, so
+        // only the yield side is charged).
+        if !yields.is_empty() {
+            let weight_of = |sid: &str| -> u64 {
+                reg.def_by_string(Kind::Item, sid)
+                    .and_then(|d| d.item.as_ref())
+                    .and_then(|i| i.weight_g)
+                    .unwrap_or(0)
+            };
+            let carried_w = self.carried_weight_g(reg);
+            let capacity = self.weight_capacity_g();
+            let mut running = carried_w;
+            for (sid, n) in &yields {
+                running += weight_of(sid) * (*n).max(0) as u64;
+                if running > capacity {
+                    let name = reg
+                        .def_by_string(Kind::Item, sid)
+                        .map(|d| {
+                            if d.name.is_empty() {
+                                d.string_id.clone()
+                            } else {
+                                d.name.clone()
+                            }
+                        })
+                        .unwrap_or_else(|| sid.clone());
+                    self.log(format!(
+                        "You cannot carry the {name}; removing it would exceed your carrying capacity."
+                    ));
+                    if let Some(s) = self.ui.veh_edit_session_mut() {
+                        s.back_to_browse();
+                    }
+                    return self.ui_flush(reg);
+                }
+            }
+        }
+
+        self.consume_veh_items(reg, &consume);
+        for (sid, n) in &yields {
+            let item_id = reg.id_of(Kind::Item, sid);
+            if item_id != 0 {
+                for _ in 0..*n {
+                    self.carried_add(item_id);
+                }
+            }
+        }
+
+        // Mutate the vehicle.
+        let mut log_line = String::new();
+        let mut vehicle_gone = false;
+        if let Some(vehicle) = self
+            .vehicles
+            .iter_mut()
+            .find(|v| v.id == session.vehicle_id)
+        {
+            match pending.verb {
+                VehVerb::Install => {
+                    let sid = pending.install_def.clone().unwrap_or_default();
+                    if let Some(def) = reg.def_by_string(Kind::VehiclePart, &sid) {
+                        let durability = durability_of(Some(def));
+                        vehicle.parts.push(crate::world::VehiclePartState {
+                            vpart: def.id,
+                            mount: session.cursor_mount,
+                            hp: durability,
+                            durability,
+                            flags: 0,
+                            contents: Default::default(),
+                            label: None,
+                        });
+                        let name = if def.name.is_empty() {
+                            def.string_id.clone()
+                        } else {
+                            def.name.clone()
+                        };
+                        log_line = format!(
+                            "You install a {name} into the {}.",
+                            vehicle.name
+                        );
+                    }
+                }
+                VehVerb::Repair => {
+                    let idx = pending.part_index.unwrap_or(usize::MAX);
+                    if let Some(part) = vehicle.parts.get_mut(idx) {
+                        let broken = part.hp <= 0;
+                        part.hp = part.durability;
+                        let name = reg
+                            .def_by_id(Kind::VehiclePart, part.vpart)
+                            .map(|d| {
+                                if d.name.is_empty() {
+                                    d.string_id.clone()
+                                } else {
+                                    d.name.clone()
+                                }
+                            })
+                            .unwrap_or_default();
+                        log_line = if broken {
+                            format!("You replace the {}'s {name}.", vehicle.name)
+                        } else {
+                            format!("You repair the {}'s {name}.", vehicle.name)
+                        };
+                    }
+                }
+                VehVerb::Remove => {
+                    let idx = pending.part_index.unwrap_or(usize::MAX);
+                    if idx < vehicle.parts.len() {
+                        let part = vehicle.parts.remove(idx);
+                        let name = reg
+                            .def_by_id(Kind::VehiclePart, part.vpart)
+                            .map(|d| {
+                                if d.name.is_empty() {
+                                    d.string_id.clone()
+                                } else {
+                                    d.name.clone()
+                                }
+                            })
+                            .unwrap_or_default();
+                        log_line = if part.hp <= 0 {
+                            format!(
+                                "You remove the broken {name} from the {}.",
+                                vehicle.name
+                            )
+                        } else {
+                            format!("You remove the {name} from the {}.", vehicle.name)
+                        };
+                        vehicle_gone = vehicle.parts.is_empty();
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !log_line.is_empty() {
+            self.log(log_line);
+        }
+        if vehicle_gone {
+            self.vehicles.retain(|v| v.id != session.vehicle_id);
+            self.ui.close_vehicle_interact();
+        } else if let Some(s) = self.ui.veh_edit_session_mut() {
+            s.back_to_browse();
+            s.selected = 0;
+        }
+        // D3=A: requirement time elapses atomically, world
+        // ticks per second. Timeless requirement = 1s
+        // minimum (crafting precedent); clamp a day.
+        let secs = summary.time_seconds.clamp(1, 86_400);
+        self.set_turn_seconds(secs as i32);
+        let mut msgs = self.flush_turn(reg);
+        msgs.extend(self.ui_flush(reg));
+        msgs
     }
 
     /// Craft the selected recipe (slice 3 — Joey reversed

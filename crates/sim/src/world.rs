@@ -2144,6 +2144,9 @@ impl World {
             &have,
             &qualities,
             self.controlling_vehicle == Some(vehicle_id),
+            self.ui
+                .veh_edit_session()
+                .filter(|s| s.vehicle_id == vehicle_id),
         ))
     }
 
@@ -2741,7 +2744,7 @@ impl World {
     /// P4): (item counts by string id, best quality level
     /// per quality id, player tile is BLANK-lit). See
     /// `ui_view` for the radius and ground-model notes.
-    fn craft_view_data(
+    pub(crate) fn craft_view_data(
         &self,
         reg: &DefRegistry,
     ) -> (std::collections::HashMap<String, u32>, std::collections::HashMap<String, i32>, bool)

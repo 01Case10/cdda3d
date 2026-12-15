@@ -1,14 +1,29 @@
-//! Vehicle editing slice 1 (plan 2026-12-14 §2.2-2.4,
-//! §2.6): sim state + session + shared view model.
+//! Vehicle editing slices 1-2 (plan 2026-12-14 §2.2-2.7):
+//! sim state + session + shared view model + core verb
+//! rules data. Execution itself lives in rules.rs
+//! (`execute_veh_verb`, the one centralized dispatch);
+//! this module owns the session, the presentation-free
+//! view model, and every pure check both the verdicts and
+//! the executor read (can_mount / can_unmount / cumulative
+//! requirement allocation), so what the menu shows is
+//! exactly what confirm can execute. Classic (slice 3) and
+//! Modern (slice 5) render the same view model; interim
+//! seating (grid + generic MenuView rows) stays until then.
 //!
-//! The sim owns one `VehEditSession` (on `Ui`, like every
-//! other menu's session state) and one presentation-free
-//! view model (`VehEditView`) built by the world from
-//! session + vehicle store + defs. Classic (slice 3) and
-//! Modern (slice 5) render the same view model; this slice
-//! seats it minimally (interim grid + generic MenuView
-//! rows) and executes NO verbs — verb verdicts are computed
-//! `cant_do` data only, execution is slice 2.
+//! Slice 2 upstream semantics (0.I-1 veh_interact.cpp /
+//! veh_utils.cpp / vehicle.cpp, read at build time):
+//! repair restores FULL durability, cost = repair
+//! requirement x repairable damage levels; a broken part
+//! repairs as a replace (install requirement, breaks_into
+//! scrap spawned); mend is faults-only (no fault model in
+//! the sim — declared, verdict is InvalidTarget with
+//! upstream's own "No faulty parts require mending.");
+//! remove yields contents + part item (broken/smash:
+//! breaks_into pieces); install consumes the base item
+//! plus requirement components. Lift/jacking, morale,
+//! light, ownership, engine-conflict and flag-requires-flag
+//! checks are declared out (no sim model / flags not
+//! imported) — named in the slice report, never faked.
 //!
 //! Keyboard: CDDA's VEH_INTERACT context (0.I-1
 //! data/raw/keybindings.json) — verbs i/r/m/f/d/o/e/s/p/w/a,
@@ -106,15 +121,30 @@ impl PartContents {
     }
 }
 
-/// Session mode (plan §2.3). Only Browse is reachable in
-/// slice 1; InstallList/Confirm arrive with slice 2's
-/// verbs. The install filter/cursor fields below are
-/// present-but-unused this slice (declared).
+/// Session mode (plan §2.3 + slice 2). Browse is the
+/// diagram/parts screen; InstallList is upstream's
+/// do_install sub-loop; Confirm is the requirement summary
+/// before committing a verb (mockup detail pane);
+/// TextEntry is rename/label string input (upstream
+/// string_input_popup). Esc/q in a sub-mode returns to
+/// Browse (upstream QUIT exits the sub-loop, not the
+/// whole menu); Esc/q in Browse closes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VehEditMode {
     Browse,
     InstallList,
     Confirm,
+    TextEntry,
+}
+
+/// A verb awaiting Confirm-mode commitment. Exactly one
+/// of `part_index` (repair/remove target) / `install_def`
+/// (install candidate string id) is set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingVehVerb {
+    pub verb: VehVerb,
+    pub part_index: Option<usize>,
+    pub install_def: Option<String>,
 }
 
 /// The vehicle-interact session (plan §2.3): vehicle id,
@@ -129,8 +159,21 @@ pub struct VehEditSession {
     pub selected: usize,
     pub mode: VehEditMode,
     pub install_filter: String,
+    /// True while the install filter text is being typed
+    /// (`/` FILTER upstream; Enter commits, Esc cancels
+    /// the edit keeping the old filter).
+    pub install_filter_editing: bool,
     pub install_cursor: usize,
     pub overview_scroll: usize,
+    /// Confirm-mode pending verb (slice 2).
+    pub pending: Option<PendingVehVerb>,
+    /// TextEntry target: Rename (vehicle) or Label (part
+    /// store index), plus the edit buffer seeded with the
+    /// current name/label (upstream relabel seeds the
+    /// existing label; rename starts empty upstream).
+    pub text_verb: Option<VehVerb>,
+    pub text_part_index: Option<usize>,
+    pub text_buffer: String,
 }
 
 impl VehEditSession {
@@ -141,9 +184,25 @@ impl VehEditSession {
             selected,
             mode: VehEditMode::Browse,
             install_filter: String::new(),
+            install_filter_editing: false,
             install_cursor: 0,
             overview_scroll: 0,
+            pending: None,
+            text_verb: None,
+            text_part_index: None,
+            text_buffer: String::new(),
         }
+    }
+
+    /// Back to Browse from any sub-mode, dropping pending
+    /// state. No turn, nothing consumed (cancel path).
+    pub fn back_to_browse(&mut self) {
+        self.mode = VehEditMode::Browse;
+        self.pending = None;
+        self.text_verb = None;
+        self.text_part_index = None;
+        self.text_buffer.clear();
+        self.install_filter_editing = false;
     }
 }
 
@@ -316,6 +375,15 @@ pub struct VehEditView {
     pub selected: usize,
     pub overview: VehOverview,
     pub verbs: Vec<VerbVerdict>,
+    /// Session mode + slice-2 sub-mode data (install list
+    /// candidates with verdicts, confirm summary, text
+    /// entry prompt/buffer). Empty/None outside their mode.
+    pub mode: VehEditMode,
+    pub install_candidates: Vec<InstallCandidate>,
+    pub install_cursor: usize,
+    pub install_filter: String,
+    pub confirm: Option<ConfirmSummary>,
+    pub text_prompt: Option<(String, String)>,
 }
 
 /// Diagram bounds for a vehicle: part mount x/y extent
@@ -376,34 +444,58 @@ fn part_row(reg: &DefRegistry, vehicle: &VehicleState, index: usize) -> VehPartR
     }
 }
 
-/// Requirement verdict in upstream `cant_do` order: tools/
-/// components/qualities before skill (veh_interact.cpp
-/// cant_do tail). Returns None when the requirement is met
-/// (or absent). `have`/`qualities` are the crafting
-/// inventory inputs (carried + ground radius), the same
-/// data `craft_requirements` reads.
-fn requirement_refusal(
+/// Cumulative requirement allocation (slice 2): the exact
+/// check verdicts and execution share. Components are
+/// allocated once across all groups (first covered
+/// alternative per group, crafting precedent), after
+/// reserving `extra_consumed` (the install base item).
+/// Tools/qualities are presence checks, never consumed
+/// (crafting precedent: no tool-charge model). Refusal
+/// order follows slice 1 / upstream cant_do tail:
+/// components, tools, qualities (LackTools), then skill.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReqAllocation {
+    /// (item string id, count) actually consumed.
+    pub components: Vec<(String, i64)>,
+}
+
+pub fn allocate_requirement(
     req: Option<&VPartRequirement>,
     skills: &HashMap<String, i32>,
     have: &HashMap<String, u32>,
     qualities: &HashMap<String, i32>,
-) -> Option<(CantDoReason, String)> {
-    let req = req?;
-    // Components: each alternative group needs one covered
-    // alternative (cumulative allocation is slice 2's
-    // execution concern; the verdict reads availability).
+    extra_consumed: &[(String, i64)],
+) -> Result<ReqAllocation, (CantDoReason, String)> {
+    let mut working: HashMap<String, i64> = have
+        .iter()
+        .map(|(k, v)| (k.clone(), *v as i64))
+        .collect();
+    for (id, n) in extra_consumed {
+        let avail = working.get(id).copied().unwrap_or(0);
+        if avail < *n {
+            return Err((CantDoReason::LackTools, format!("missing {n} {id}")));
+        }
+        working.insert(id.clone(), avail - n);
+    }
+    let mut alloc = ReqAllocation::default();
+    let Some(req) = req else {
+        return Ok(alloc);
+    };
     for group in &req.components {
-        let ok = group
+        let chosen = group
             .iter()
-            .any(|(id, n)| have.get(id).copied().unwrap_or(0) as i64 >= (*n).max(1));
-        if !ok {
+            .find(|(id, n)| working.get(id).copied().unwrap_or(0) >= (*n).max(1));
+        let Some((id, n)) = chosen else {
             let label = group
                 .iter()
-                .map(|(id, n)| format!("{n} {id}"))
+                .map(|(id, n)| format!("{} {id}", (*n).max(1)))
                 .collect::<Vec<_>>()
                 .join(" or ");
-            return Some((CantDoReason::LackTools, format!("missing {label}")));
-        }
+            return Err((CantDoReason::LackTools, format!("missing {label}")));
+        };
+        let need = (*n).max(1);
+        *working.get_mut(id).unwrap() -= need;
+        alloc.components.push((id.clone(), need));
     }
     for group in &req.tools {
         let ok = group
@@ -415,13 +507,13 @@ fn requirement_refusal(
                 .map(|(id, _)| id.clone())
                 .collect::<Vec<_>>()
                 .join(" or ");
-            return Some((CantDoReason::LackTools, format!("missing tool {label}")));
+            return Err((CantDoReason::LackTools, format!("missing tool {label}")));
         }
     }
     for (qid, lvl) in &req.qualities {
         let avail = qualities.get(qid).copied().unwrap_or(0);
         if avail < *lvl {
-            return Some((
+            return Err((
                 CantDoReason::LackTools,
                 format!("tool with {qid} of {lvl} or more (have {avail})"),
             ));
@@ -430,13 +522,673 @@ fn requirement_refusal(
     for (skill, need) in &req.skills {
         let level = skills.get(skill).copied().unwrap_or(0);
         if level < *need {
-            return Some((
+            return Err((
                 CantDoReason::LackSkill,
                 format!("{skill} {level} / {need} required"),
             ));
         }
     }
+    Ok(alloc)
+}
+
+fn requirement_refusal(
+    req: Option<&VPartRequirement>,
+    skills: &HashMap<String, i32>,
+    have: &HashMap<String, u32>,
+    qualities: &HashMap<String, i32>,
+) -> Option<(CantDoReason, String)> {
+    allocate_requirement(req, skills, have, qualities, &[]).err()
+}
+
+/// Requirement scaled by damage levels (upstream
+/// `repair_requirements() * levels`): component counts
+/// and time scale; tool charge counts do not (tools are
+/// presence-only in the sim — crafting precedent).
+pub fn scaled_requirement(req: &VPartRequirement, levels: i64) -> VPartRequirement {
+    let mut out = req.clone();
+    for group in &mut out.components {
+        for (_, n) in group.iter_mut() {
+            *n = (*n).max(1) * levels.max(1);
+        }
+    }
+    if let Some(t) = out.time_seconds {
+        out.time_seconds = Some(t * levels.max(1));
+    }
+    out
+}
+
+/// Repairable damage levels (upstream
+/// `item::repairable_levels` over `itype::damage_level`:
+/// 0 undamaged, else clamp(1 + 4*damage/damage_max, 0, 5);
+/// degradation 0 — the sim has no degradation model,
+/// assistant default). Assistant-default mapping: part
+/// damage = durability - hp, damage_max = durability.
+pub fn repairable_levels(hp: i32, durability: i32) -> i64 {
+    let damage = durability - hp;
+    if damage <= 0 || durability <= 0 {
+        return 0;
+    }
+    (1 + 4 * damage as i64 / durability as i64).clamp(1, 5)
+}
+
+fn def_name(def: &Def) -> String {
+    if def.name.is_empty() {
+        def.string_id.clone()
+    } else {
+        def.name.clone()
+    }
+}
+
+fn has_flag(def: &Def, flag: &str) -> bool {
+    def.flags.iter().any(|f| f == flag)
+}
+
+fn location_of(def: &Def) -> Option<&str> {
+    def.vpart.as_ref().and_then(|v| v.location.as_deref())
+}
+
+/// Upstream `vehicle::can_mount` (vehicle.cpp), bounded
+/// to the checks the imported data supports. Declared
+/// out: animal/protrusion tow-cable rule, engine conflict
+/// (fuel_type present but conflict model unbuilt),
+/// flag-requires-flag (json_flag requires_flag not
+/// imported), structural-removed exception. Returns the
+/// upstream refusal sentence, or None when mountable.
+pub fn can_mount_refusal(
+    reg: &DefRegistry,
+    vehicle: &VehicleState,
+    mount: [i32; 3],
+    def: &Def,
+) -> Option<String> {
+    if has_flag(def, "NO_INSTALL_PLAYER") {
+        return Some("This part cannot be installed.".into());
+    }
+    let here = parts_at_mount(vehicle, mount);
+    if here.is_empty() && location_of(def) != Some("structure") {
+        return Some("There's no structure to support it.".into());
+    }
+    for &i in &here {
+        let other = reg.def_by_id(Kind::VehiclePart, vehicle.parts[i].vpart)?;
+        if other.string_id == def.string_id && !has_flag(def, "POWER_TRANSFER") {
+            return Some(format!("{} is already installed here.", def_name(def)));
+        }
+        if let (Some(loc), Some(oloc)) = (location_of(def), location_of(other)) {
+            if loc == oloc {
+                return Some(format!(
+                    "The installed {} already occupies the '{}' location.",
+                    def_name(other),
+                    loc.replace('_', " ")
+                ));
+            }
+        }
+        if has_flag(def, "CARGO") && has_flag(other, "CARGO") {
+            return Some(format!(
+                "There can't be two cargo parts on the same tile.  Part conflicts with existing {}.",
+                def_name(other)
+            ));
+        }
+        if has_flag(def, "VISION") && !has_flag(def, "CAMERA") && has_flag(other, "OPAQUE") {
+            return Some("Mirrors cannot be mounted on opaque parts.".into());
+        }
+        if has_flag(def, "OPAQUE") && has_flag(other, "VISION") && !has_flag(other, "CAMERA") {
+            return Some("Opaque parts cannot be mounted on mirror parts.".into());
+        }
+        if has_flag(def, "TURRET_MOUNT") && has_flag(other, "TURRET_MOUNT") {
+            return Some("Only one turret mount can be installed.".into());
+        }
+    }
+    if !vehicle.parts.is_empty() {
+        let structural_at = |x: i32, y: i32| {
+            vehicle.parts.iter().any(|p| {
+                p.mount[0] == x
+                    && p.mount[1] == y
+                    && reg
+                        .def_by_id(Kind::VehiclePart, p.vpart)
+                        .is_some_and(|d| location_of(d) == Some("structure"))
+            })
+        };
+        let (x, y) = (mount[0], mount[1]);
+        if !structural_at(x, y)
+            && !structural_at(x + 1, y)
+            && !structural_at(x, y + 1)
+            && !structural_at(x - 1, y)
+            && !structural_at(x, y - 1)
+        {
+            return Some("Part needs to be adjacent to or on existing structure.".into());
+        }
+    }
     None
+}
+
+/// Upstream `vehicle::can_unmount` (vehicle.cpp), bounded:
+/// NO_UNINSTALL, structure-held parts, and the split
+/// check (BFS over occupied mount columns, 4-directional).
+/// Declared out: flag-requires-flag attached parts,
+/// animal/carried/cable-port/locking rules (no such state).
+pub fn can_unmount_refusal(
+    reg: &DefRegistry,
+    vehicle: &VehicleState,
+    part_index: usize,
+) -> Option<String> {
+    let part = vehicle.parts.get(part_index)?;
+    let def = reg.def_by_id(Kind::VehiclePart, part.vpart)?;
+    if has_flag(def, "NO_UNINSTALL") {
+        return Some("This part cannot be uninstalled.".into());
+    }
+    if location_of(def) != Some("structure") {
+        return None;
+    }
+    let here = parts_at_mount(vehicle, part.mount);
+    let mut cable_here = false;
+    for &i in &here {
+        if i == part_index {
+            continue;
+        }
+        let other = reg.def_by_id(Kind::VehiclePart, vehicle.parts[i].vpart)?;
+        let is_cable = has_flag(other, "POWER_TRANSFER") || has_flag(other, "TOW_CABLE");
+        cable_here = cable_here || is_cable;
+        if location_of(other) != Some("structure") && !is_cable {
+            return Some("Remove all other attached parts first.".into());
+        }
+    }
+    if here.len() > 1 && !cable_here {
+        return None;
+    }
+    // Adjacent occupied mount columns.
+    let occupied: Vec<[i32; 2]> = {
+        let mut cols: Vec<[i32; 2]> = vehicle
+            .parts
+            .iter()
+            .map(|p| [p.mount[0], p.mount[1]])
+            .collect();
+        cols.sort();
+        cols.dedup();
+        cols
+    };
+    let (mx, my) = (part.mount[0], part.mount[1]);
+    let adjacent: Vec<[i32; 2]> = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+        .iter()
+        .map(|d| [mx + d[0], my + d[1]])
+        .filter(|c| occupied.contains(c))
+        .collect();
+    if adjacent.is_empty() {
+        return None;
+    }
+    if adjacent.len() == 1 {
+        let only_protrusion = vehicle
+            .parts
+            .iter()
+            .filter(|p| [p.mount[0], p.mount[1]] == adjacent[0])
+            .filter_map(|p| reg.def_by_id(Kind::VehiclePart, p.vpart))
+            .any(|d| has_flag(d, "PROTRUSION"));
+        if only_protrusion {
+            return Some("Remove other parts before removing last structure part.".into());
+        }
+        return None;
+    }
+    // Split check: every pair of adjacent columns must stay
+    // connected without the excluded column.
+    let connected = |from: [i32; 2], to: [i32; 2]| {
+        let mut seen = vec![from];
+        let mut stack = vec![from];
+        while let Some(c) = stack.pop() {
+            if c == to {
+                return true;
+            }
+            for d in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
+                let n = [c[0] + d[0], c[1] + d[1]];
+                if n != [mx, my] && occupied.contains(&n) && !seen.contains(&n) {
+                    seen.push(n);
+                    stack.push(n);
+                }
+            }
+        }
+        false
+    };
+    for i in 0..adjacent.len() {
+        for j in i + 1..adjacent.len() {
+            if !connected(adjacent[i], adjacent[j]) {
+                return Some("Removing this part would split the vehicle.".into());
+            }
+        }
+    }
+    None
+}
+
+/// One install-list candidate (approved install mockup):
+/// a vpart whose base item is on hand, with its exact
+/// verdict at the cursor mount. Greyed rows carry the
+/// reason (slot occupied / lack skill / lack tools /
+/// missing component).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallCandidate {
+    pub string_id: String,
+    pub name: String,
+    pub item: String,
+    pub categories: Vec<String>,
+    pub location: Option<String>,
+    pub reason: CantDoReason,
+    pub detail: String,
+    pub time_seconds: i64,
+    /// (skill, yours, required)
+    pub skills: Vec<(String, i32, i32)>,
+}
+
+pub fn install_candidates(
+    reg: &DefRegistry,
+    vehicle: &VehicleState,
+    mount: [i32; 3],
+    skills: &HashMap<String, i32>,
+    have: &HashMap<String, u32>,
+    qualities: &HashMap<String, i32>,
+    filter: &str,
+) -> Vec<InstallCandidate> {
+    let filter = filter.to_ascii_lowercase();
+    let mut out: Vec<InstallCandidate> = Vec::new();
+    for def in reg.defs() {
+        if def.kind != Kind::VehiclePart as i64 {
+            continue;
+        }
+        let Some(v) = def.vpart.as_ref() else { continue };
+        if v.abstract_ || has_flag(def, "NO_INSTALL_HIDDEN") || has_flag(def, "APPLIANCE") {
+            continue;
+        }
+        let Some(item) = v.item.as_ref() else { continue };
+        if have.get(item).copied().unwrap_or(0) < 1 {
+            continue;
+        }
+        let name = def_name(def);
+        if !filter.is_empty()
+            && !name.to_ascii_lowercase().contains(&filter)
+            && !def.string_id.to_ascii_lowercase().contains(&filter)
+        {
+            continue;
+        }
+        let req = v.requirements.as_ref().and_then(|r| r.install.as_ref());
+        let (reason, detail) = match can_mount_refusal(reg, vehicle, mount, def) {
+            Some(msg) => (CantDoReason::InvalidTarget, msg),
+            None => match allocate_requirement(
+                req,
+                skills,
+                have,
+                qualities,
+                &[(item.clone(), 1)],
+            ) {
+                Ok(_) => (CantDoReason::CanDo, String::new()),
+                Err((r, d)) => (r, d),
+            },
+        };
+        out.push(InstallCandidate {
+            string_id: def.string_id.clone(),
+            name,
+            item: item.clone(),
+            categories: v.categories.clone(),
+            location: v.location.clone(),
+            reason,
+            detail,
+            time_seconds: req.and_then(|r| r.time_seconds).unwrap_or(0),
+            skills: req
+                .map(|r| {
+                    r.skills
+                        .iter()
+                        .map(|(s, need)| {
+                            (s.clone(), skills.get(s).copied().unwrap_or(0), *need)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        });
+    }
+    // Upstream order: potentially installable first, then
+    // alphabetical within each tier.
+    out.sort_by(|a, b| {
+        let tier = |c: &InstallCandidate| c.reason != CantDoReason::CanDo;
+        tier(a)
+            .cmp(&tier(b))
+            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+    });
+    out
+}
+
+/// Deterministic breaks_into yields (plan §2.6: midpoint,
+/// no RNG roll). Assistant defaults: midpoint floors,
+/// `prob` ignored (always yields), charges yields become
+/// carried units (crafting count precedent), item-group
+/// yields skipped (no item-group model — declared gap).
+pub fn breaks_into_yields(def: &Def) -> Vec<(String, i64)> {
+    let mut out = Vec::new();
+    let Some(v) = def.vpart.as_ref() else {
+        return out;
+    };
+    for b in &v.breaks_into {
+        let Some(item) = b.item.as_ref() else { continue };
+        let n = match (b.count_min, b.count_max, b.charges_min, b.charges_max) {
+            (Some(lo), Some(hi), _, _) => (lo + hi) / 2,
+            (Some(lo), None, _, _) => lo,
+            (_, _, Some(lo), Some(hi)) => (lo + hi) / 2,
+            (_, _, Some(lo), None) => lo,
+            _ => 1,
+        };
+        if n > 0 {
+            out.push((item.clone(), n));
+        }
+    }
+    out
+}
+
+/// What removing a part yields into carried inventory
+/// (D8=A): cargo contents first (upstream resulting_items
+/// order), then the part item — or breaks_into pieces when
+/// broken or SMASH_REMOVE (upstream complete_vehicle 'o').
+/// Fuel/ammo charges are NOT yielded: liquid/charges have
+/// no carried form in the sim, so removal refuses while
+/// they are present (see `remove_refusal`) instead of
+/// silently destroying them — siphon/unload (slice 4) is
+/// the honest drain path. Declared bounded model.
+pub fn remove_yields(reg: &DefRegistry, part: &VehiclePartState) -> Vec<(String, i64)> {
+    let mut out: Vec<(String, i64)> = part
+        .contents
+        .cargo
+        .iter()
+        .map(|(id, n)| (id.clone(), *n as i64))
+        .collect();
+    let Some(def) = reg.def_by_id(Kind::VehiclePart, part.vpart) else {
+        return out;
+    };
+    if part.hp <= 0 || has_flag(def, "SMASH_REMOVE") {
+        out.extend(breaks_into_yields(def));
+    } else if let Some(item) = def.vpart.as_ref().and_then(|v| v.item.as_ref()) {
+        out.push((item.clone(), 1));
+    }
+    out
+}
+
+/// Non-requirement removal refusal: can_unmount plus the
+/// contents rule above. None = removable (requirement
+/// verdict is separate).
+pub fn remove_refusal(
+    reg: &DefRegistry,
+    vehicle: &VehicleState,
+    part_index: usize,
+) -> Option<(CantDoReason, String)> {
+    if let Some(msg) = can_unmount_refusal(reg, vehicle, part_index) {
+        return Some((CantDoReason::NotFree, msg));
+    }
+    let part = vehicle.parts.get(part_index)?;
+    if part
+        .contents
+        .fuel
+        .as_ref()
+        .is_some_and(|f| f.charges > 0)
+    {
+        return Some((
+            CantDoReason::InvalidTarget,
+            "part still holds fuel; siphon or unload it first".into(),
+        ));
+    }
+    if part
+        .contents
+        .ammo
+        .as_ref()
+        .is_some_and(|f| f.charges > 0)
+    {
+        return Some((
+            CantDoReason::InvalidTarget,
+            "part still holds ammo; unload it first".into(),
+        ));
+    }
+    None
+}
+
+/// The requirement a repair actually spends: broken part
+/// = install requirement (replace, upstream repair_part);
+/// damaged = repair requirement x damage levels. None
+/// with a refusal when the part cannot be repaired
+/// (undamaged / NO_REPAIR / no repair requirement —
+/// upstream is_repairable).
+pub fn repair_requirement(
+    def: &Def,
+    part: &VehiclePartState,
+) -> Result<Option<VPartRequirement>, String> {
+    let reqs = def.vpart.as_ref().and_then(|v| v.requirements.as_ref());
+    if part.hp <= 0 {
+        return Ok(reqs.and_then(|r| r.install.clone()));
+    }
+    if part.hp >= part.durability {
+        return Err("part is undamaged".into());
+    }
+    if has_flag(def, "NO_REPAIR") {
+        return Err("This part cannot be repaired.".into());
+    }
+    match reqs.and_then(|r| r.repair.as_ref()) {
+        Some(req) => Ok(Some(scaled_requirement(
+            req,
+            repairable_levels(part.hp, part.durability),
+        ))),
+        None => Err("This part cannot be repaired.".into()),
+    }
+}
+
+/// Confirm-mode summary (mockup detail pane): everything
+/// the commitment spends and yields, before Enter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmSummary {
+    pub verb: VehVerb,
+    pub title: String,
+    /// (skill, yours, required)
+    pub skills: Vec<(String, i32, i32)>,
+    /// Consumed lines: base item + allocated components,
+    /// or the missing label when unallocatable.
+    pub component_lines: Vec<String>,
+    pub tool_lines: Vec<String>,
+    pub quality_lines: Vec<String>,
+    pub yield_lines: Vec<String>,
+    pub time_seconds: i64,
+    pub reason: CantDoReason,
+    pub detail: String,
+}
+
+fn req_lines(
+    req: Option<&VPartRequirement>,
+    skills: &HashMap<String, i32>,
+    qualities: &HashMap<String, i32>,
+    alloc: &Result<ReqAllocation, (CantDoReason, String)>,
+    base_item: Option<&str>,
+) -> (Vec<(String, i32, i32)>, Vec<String>, Vec<String>, Vec<String>) {
+    let mut components: Vec<String> = Vec::new();
+    if let Some(item) = base_item {
+        components.push(format!("1 {item} (the part itself)"));
+    }
+    match alloc {
+        Ok(a) => {
+            for (id, n) in &a.components {
+                components.push(format!("{n} {id}"));
+            }
+        }
+        Err((_, detail)) => components.push(detail.clone()),
+    }
+    let tools = req
+        .map(|r| {
+            r.tools
+                .iter()
+                .map(|g| {
+                    g.iter()
+                        .map(|(id, _)| id.clone())
+                        .collect::<Vec<_>>()
+                        .join(" or ")
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let quals = req
+        .map(|r| {
+            r.qualities
+                .iter()
+                .map(|(q, lvl)| {
+                    format!(
+                        "{q} {lvl} (have {})",
+                        qualities.get(q).copied().unwrap_or(0)
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let skill_lines = req
+        .map(|r| {
+            r.skills
+                .iter()
+                .map(|(s, need)| (s.clone(), skills.get(s).copied().unwrap_or(0), *need))
+                .collect()
+        })
+        .unwrap_or_default();
+    (skill_lines, components, tools, quals)
+}
+
+/// Build the confirm summary for a pending verb; also the
+/// executor's pre-flight (same allocation, same verdict).
+#[allow(clippy::too_many_arguments)]
+pub fn build_confirm(
+    reg: &DefRegistry,
+    vehicle: &VehicleState,
+    mount: [i32; 3],
+    pending: &PendingVehVerb,
+    skills: &HashMap<String, i32>,
+    have: &HashMap<String, u32>,
+    qualities: &HashMap<String, i32>,
+    moving: bool,
+) -> Option<ConfirmSummary> {
+    let mut summary = ConfirmSummary {
+        verb: pending.verb,
+        title: String::new(),
+        skills: Vec::new(),
+        component_lines: Vec::new(),
+        tool_lines: Vec::new(),
+        quality_lines: Vec::new(),
+        yield_lines: Vec::new(),
+        time_seconds: 0,
+        reason: CantDoReason::CanDo,
+        detail: String::new(),
+    };
+    if moving {
+        summary.reason = CantDoReason::MovingVehicle;
+        summary.detail = "vehicle is moving".into();
+    }
+    match pending.verb {
+        VehVerb::Install => {
+            let sid = pending.install_def.as_ref()?;
+            let def = reg.def_by_string(Kind::VehiclePart, sid)?;
+            let v = def.vpart.as_ref()?;
+            let item = v.item.clone().unwrap_or_default();
+            summary.title = format!("Install {} here?", def_name(def));
+            let req = v.requirements.as_ref().and_then(|r| r.install.as_ref());
+            summary.time_seconds = req.and_then(|r| r.time_seconds).unwrap_or(0);
+            let alloc = allocate_requirement(
+                req,
+                skills,
+                have,
+                qualities,
+                &[(item.clone(), 1)],
+            );
+            let (s, c, t, q) = req_lines(req, skills, qualities, &alloc, Some(&item));
+            summary.skills = s;
+            summary.component_lines = c;
+            summary.tool_lines = t;
+            summary.quality_lines = q;
+            if summary.reason == CantDoReason::CanDo {
+                if let Some(msg) = can_mount_refusal(reg, vehicle, mount, def) {
+                    summary.reason = CantDoReason::InvalidTarget;
+                    summary.detail = msg;
+                } else if let Err((r, d)) = alloc {
+                    summary.reason = r;
+                    summary.detail = d;
+                }
+            }
+        }
+        VehVerb::Repair | VehVerb::Remove => {
+            let idx = pending.part_index?;
+            let part = vehicle.parts.get(idx)?;
+            let def = reg.def_by_id(Kind::VehiclePart, part.vpart)?;
+            let reqs = def.vpart.as_ref().and_then(|v| v.requirements.as_ref());
+            let (req_owned, verb_word) = if pending.verb == VehVerb::Repair {
+                match repair_requirement(def, part) {
+                    Ok(r) => (r, if part.hp <= 0 { "Replace" } else { "Repair" }),
+                    Err(msg) => {
+                        summary.title = format!("Repair {}?", def_name(def));
+                        if summary.reason == CantDoReason::CanDo {
+                            summary.reason = CantDoReason::InvalidTarget;
+                            summary.detail = msg;
+                        }
+                        return Some(summary);
+                    }
+                }
+            } else {
+                (reqs.and_then(|r| r.removal.clone()), "Remove")
+            };
+            summary.title = format!("{verb_word} {}?", def_name(def));
+            summary.time_seconds = req_owned
+                .as_ref()
+                .and_then(|r| r.time_seconds)
+                .unwrap_or(0);
+            // Broken-part repair consumes the base item via
+            // the install requirement's components upstream;
+            // our install requirements exclude it, so reserve
+            // it explicitly (same as install).
+            let base_item = if pending.verb == VehVerb::Repair && part.hp <= 0 {
+                def.vpart.as_ref().and_then(|v| v.item.clone())
+            } else {
+                None
+            };
+            let extra: Vec<(String, i64)> = base_item
+                .iter()
+                .map(|i| (i.clone(), 1))
+                .collect();
+            let alloc = allocate_requirement(
+                req_owned.as_ref(),
+                skills,
+                have,
+                qualities,
+                &extra,
+            );
+            let (s, c, t, q) = req_lines(
+                req_owned.as_ref(),
+                skills,
+                qualities,
+                &alloc,
+                base_item.as_deref(),
+            );
+            summary.skills = s;
+            summary.component_lines = c;
+            summary.tool_lines = t;
+            summary.quality_lines = q;
+            if pending.verb == VehVerb::Remove {
+                summary.yield_lines = remove_yields(reg, part)
+                    .iter()
+                    .map(|(id, n)| format!("{n} {id}"))
+                    .collect();
+            } else if part.hp <= 0 {
+                summary.yield_lines = breaks_into_yields(def)
+                    .iter()
+                    .map(|(id, n)| format!("{n} {id} (broken part scrap)"))
+                    .collect();
+            }
+            if summary.reason == CantDoReason::CanDo {
+                if pending.verb == VehVerb::Remove {
+                    if let Some((r, d)) = remove_refusal(reg, vehicle, idx) {
+                        summary.reason = r;
+                        summary.detail = d;
+                    }
+                }
+                if summary.reason == CantDoReason::CanDo {
+                    if let Err((r, d)) = alloc {
+                        summary.reason = r;
+                        summary.detail = d;
+                    }
+                }
+            }
+        }
+        _ => return None,
+    }
+    Some(summary)
 }
 
 /// Build the view model. `controlling` is whether the
@@ -452,6 +1204,7 @@ pub fn build_view(
     have: &HashMap<String, u32>,
     qualities: &HashMap<String, i32>,
     controlling: bool,
+    session: Option<&VehEditSession>,
 ) -> VehEditView {
     let (bounds_min, bounds_max) = diagram_bounds(vehicle);
     // Diagram cells: one per occupied mount column.
@@ -535,9 +1288,9 @@ pub fn build_view(
                 verb,
                 CantDoReason::DeclaredDisabled,
                 if verb == VehVerb::Crew {
-                    "no NPC crew model".into()
+                    "crew arrives with the NPC programme".into()
                 } else {
-                    "no part shape variants".into()
+                    "shape variants arrive in their own slice".into()
                 },
             ),
             _ if moving => verdict(
@@ -546,63 +1299,89 @@ pub fn build_view(
                 "vehicle is moving".into(),
             ),
             VehVerb::Install => {
-                // Bounded slice-1 read: any installable part
-                // whose item is on hand. Slot/frame/skill/
-                // tool checks are per-part in slice 2's list.
-                let candidates = reg
-                    .defs()
-                    .iter()
-                    .filter(|d| d.kind == Kind::VehiclePart as i64)
-                    .filter_map(|d| d.vpart.as_ref())
-                    .filter(|v| !v.abstract_)
-                    .filter_map(|v| v.item.as_ref())
-                    .filter(|item| have.get(*item).copied().unwrap_or(0) >= 1)
-                    .count();
-                if candidates == 0 {
+                // Exact slice-2 read: the candidate list
+                // itself. CanDo = the list can open (any
+                // candidate on hand, greyed rows included —
+                // upstream opens the list and greys); detail
+                // counts how many can actually install here.
+                let candidates = install_candidates(
+                    reg,
+                    vehicle,
+                    cursor_mount,
+                    skills,
+                    have,
+                    qualities,
+                    "",
+                );
+                if candidates.is_empty() {
                     verdict(
                         verb,
                         CantDoReason::InvalidTarget,
                         "no installable part item on hand".into(),
                     )
                 } else {
+                    let ok = candidates
+                        .iter()
+                        .filter(|c| c.reason == CantDoReason::CanDo)
+                        .count();
                     verdict(
                         verb,
                         CantDoReason::CanDo,
-                        format!("{candidates} installable part(s) on hand"),
+                        format!("{ok} of {} candidate(s) installable here", candidates.len()),
                     )
                 }
             }
-            VehVerb::Repair | VehVerb::Mend => match sel_part {
-                None => verdict(
+            VehVerb::Mend => verdict(
+                // Upstream mend is faults-only (cant_do 'm':
+                // any part with faults); the sim has no fault
+                // model, so the honest verdict is upstream's
+                // own refusal — declared, never faked as a
+                // damage repair.
+                verb,
+                CantDoReason::InvalidTarget,
+                "No faulty parts require mending. (faults not modelled)".into(),
+            ),
+            VehVerb::Repair => match (sel_part, sel_def) {
+                (Some(p), Some(def)) => match repair_requirement(def, p) {
+                    Err(msg) => verdict(verb, CantDoReason::InvalidTarget, msg),
+                    Ok(req) => {
+                        let extra: Vec<(String, i64)> = if p.hp <= 0 {
+                            def.vpart
+                                .as_ref()
+                                .and_then(|v| v.item.clone())
+                                .map(|i| vec![(i, 1)])
+                                .unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        };
+                        match allocate_requirement(
+                            req.as_ref(),
+                            skills,
+                            have,
+                            qualities,
+                            &extra,
+                        ) {
+                            Err((reason, detail)) => verdict(verb, reason, detail),
+                            Ok(_) => verdict(verb, CantDoReason::CanDo, String::new()),
+                        }
+                    }
+                },
+                _ => verdict(
                     verb,
                     CantDoReason::InvalidTarget,
                     "no part at cursor".into(),
                 ),
-                Some(p) if p.hp >= p.durability => verdict(
-                    verb,
-                    CantDoReason::InvalidTarget,
-                    "part is undamaged".into(),
-                ),
-                Some(_) if verb == VehVerb::Mend => verdict(
-                    verb,
-                    CantDoReason::CanDo,
-                    "faults not modelled; slice 2".into(),
-                ),
-                Some(_) => match requirement_refusal(
-                    sel_reqs.and_then(|r| r.repair.as_ref()),
-                    skills,
-                    have,
-                    qualities,
-                ) {
-                    Some((reason, detail)) => verdict(verb, reason, detail),
-                    None => verdict(verb, CantDoReason::CanDo, String::new()),
-                },
             },
             VehVerb::Refill => {
+                // Upstream can_refill targets tanks and
+                // batteries; the tank def carries FLUIDTANK
+                // but no fuel_type, so flags count too.
                 let any_tank = vehicle.parts.iter().any(|p| {
-                    reg.def_by_id(Kind::VehiclePart, p.vpart)
-                        .and_then(|d| d.vpart.as_ref())
-                        .is_some_and(|v| v.fuel_type.is_some())
+                    reg.def_by_id(Kind::VehiclePart, p.vpart).is_some_and(|d| {
+                        d.vpart.as_ref().is_some_and(|v| v.fuel_type.is_some())
+                            || has_flag(d, "FLUIDTANK")
+                            || has_flag(d, "BATTERY")
+                    })
                 });
                 if any_tank {
                     verdict(verb, CantDoReason::CanDo, String::new())
@@ -656,35 +1435,32 @@ pub fn build_view(
                     CantDoReason::InvalidTarget,
                     "no part at cursor".into(),
                 ),
-                Some(p) => {
-                    // Bounded not-free read (upstream
-                    // can_unmount): a structure part with
-                    // other parts on its mount column holds
-                    // them up. Full mount-graph rules are
-                    // slice 2.
-                    let is_structure = sel_def.is_some_and(|d| {
-                        d.flags.iter().any(|f| f == "INITIAL_PART")
-                            || d.vpart.as_ref().and_then(|v| v.location.as_deref())
-                                == Some("structure")
-                    });
-                    let others_here = at_cursor.len() > 1;
-                    let _ = p;
-                    match requirement_refusal(
-                        sel_reqs.and_then(|r| r.removal.as_ref()),
-                        skills,
-                        have,
-                        qualities,
-                    ) {
-                        Some((CantDoReason::LackTools, detail)) => {
-                            verdict(verb, CantDoReason::LackTools, detail)
+                Some(_) => {
+                    let idx = at_cursor[selected];
+                    // Upstream order: lack tools before
+                    // not-free before lack skill (cant_do
+                    // tail); contents refusal is invalid
+                    // target and reads first.
+                    match remove_refusal(reg, vehicle, idx) {
+                        Some((CantDoReason::InvalidTarget, detail)) => {
+                            verdict(verb, CantDoReason::InvalidTarget, detail)
                         }
-                        _ if is_structure && others_here => verdict(
-                            verb,
-                            CantDoReason::NotFree,
-                            "other parts are mounted here".into(),
-                        ),
-                        Some((reason, detail)) => verdict(verb, reason, detail),
-                        None => verdict(verb, CantDoReason::CanDo, String::new()),
+                        refusal => match requirement_refusal(
+                            sel_reqs.and_then(|r| r.removal.as_ref()),
+                            skills,
+                            have,
+                            qualities,
+                        ) {
+                            Some((CantDoReason::LackTools, detail)) => {
+                                verdict(verb, CantDoReason::LackTools, detail)
+                            }
+                            _ if refusal.is_some() => {
+                                let (reason, detail) = refusal.unwrap();
+                                verdict(verb, reason, detail)
+                            }
+                            Some((reason, detail)) => verdict(verb, reason, detail),
+                            None => verdict(verb, CantDoReason::CanDo, String::new()),
+                        },
                     }
                 }
             },
@@ -703,6 +1479,39 @@ pub fn build_view(
         verbs.push(v);
     }
 
+    let mode = session.map(|s| s.mode).unwrap_or(VehEditMode::Browse);
+    let install_candidates = if mode == VehEditMode::InstallList {
+        install_candidates(
+            reg,
+            vehicle,
+            cursor_mount,
+            skills,
+            have,
+            qualities,
+            session.map(|s| s.install_filter.as_str()).unwrap_or(""),
+        )
+    } else {
+        Vec::new()
+    };
+    let confirm = if mode == VehEditMode::Confirm {
+        session.and_then(|s| s.pending.as_ref()).and_then(|p| {
+            build_confirm(reg, vehicle, cursor_mount, p, skills, have, qualities, moving)
+        })
+    } else {
+        None
+    };
+    let text_prompt = if mode == VehEditMode::TextEntry {
+        session.map(|s| {
+            let title = match s.text_verb {
+                Some(VehVerb::Label) => "New label:".to_string(),
+                _ => "Enter new vehicle name:".to_string(),
+            };
+            (title, s.text_buffer.clone())
+        })
+    } else {
+        None
+    };
+
     VehEditView {
         vehicle_id: vehicle.id,
         name: vehicle.name.clone(),
@@ -714,5 +1523,21 @@ pub fn build_view(
         selected,
         overview,
         verbs,
+        mode,
+        install_cursor: session
+            .map(|s| {
+                if install_candidates.is_empty() {
+                    0
+                } else {
+                    s.install_cursor.min(install_candidates.len() - 1)
+                }
+            })
+            .unwrap_or(0),
+        install_filter: session
+            .map(|s| s.install_filter.clone())
+            .unwrap_or_default(),
+        install_candidates,
+        confirm,
+        text_prompt,
     }
 }

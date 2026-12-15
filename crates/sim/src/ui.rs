@@ -6171,6 +6171,100 @@ impl Ui {
             format!("Vehicle: {}", v.name)
         };
         let mut rows: Vec<MenuRowT> = Vec::new();
+        // Slice 2 sub-modes ride the same interim payload:
+        // install candidates (greyed = verdict), confirm
+        // summary lines + Enter/Esc buttons, text prompt.
+        match v.mode {
+            crate::veh_edit::VehEditMode::InstallList => {
+                for (i, c) in v.install_candidates.iter().enumerate() {
+                    let mut r = menu_button(
+                        &format!("veh-install-{i}"),
+                        &c.name,
+                        &[ui_share::input::KEY_ENTER],
+                    );
+                    r.kind = MenuRowKind::Row;
+                    r.selected = i == v.install_cursor;
+                    r.ordinal = i as i32;
+                    r.enabled =
+                        c.reason == crate::veh_edit::CantDoReason::CanDo;
+                    if !c.detail.is_empty() {
+                        r.detail = Some(c.detail.clone());
+                    }
+                    rows.push(r);
+                }
+                let mut out = self.menu_view_base("vehicle-interact", &title);
+                out.rows = Some(rows);
+                out.cursor = v.install_cursor as i32;
+                out.footer = Some(format!(
+                    "Install here — filter \"{}\"  Enter: choose  /: filter  Esc: back",
+                    v.install_filter
+                ));
+                return out;
+            }
+            crate::veh_edit::VehEditMode::Confirm => {
+                if let Some(c) = &v.confirm {
+                    let mut lines = vec![c.title.clone()];
+                    for (skill, yours, need) in &c.skills {
+                        lines.push(format!("{skill} {yours} / {need} required"));
+                    }
+                    for l in &c.component_lines {
+                        lines.push(format!("Consumes: {l}"));
+                    }
+                    for l in &c.tool_lines {
+                        lines.push(format!("Tool: {l}"));
+                    }
+                    for l in &c.quality_lines {
+                        lines.push(format!("Quality: {l}"));
+                    }
+                    for l in &c.yield_lines {
+                        lines.push(format!("Yields: {l}"));
+                    }
+                    lines.push(format!("Time: {}s", c.time_seconds));
+                    if !c.detail.is_empty() {
+                        lines.push(c.detail.clone());
+                    }
+                    for (i, l) in lines.iter().enumerate() {
+                        let mut r = menu_button(&format!("veh-confirm-{i}"), l, &[]);
+                        r.kind = MenuRowKind::Text;
+                        r.ordinal = i as i32;
+                        rows.push(r);
+                    }
+                    let mut yes = menu_button(
+                        "veh-confirm-yes",
+                        "Confirm",
+                        &[ui_share::input::KEY_ENTER],
+                    );
+                    yes.enabled =
+                        c.reason == crate::veh_edit::CantDoReason::CanDo;
+                    rows.push(yes);
+                    rows.push(menu_button(
+                        "veh-confirm-no",
+                        "Cancel",
+                        &[KEY_ESCAPE],
+                    ));
+                }
+                let mut out = self.menu_view_base("vehicle-interact", &title);
+                out.rows = Some(rows);
+                out.footer = Some("Enter: confirm  Esc: cancel".to_string());
+                return out;
+            }
+            crate::veh_edit::VehEditMode::TextEntry => {
+                if let Some((prompt, buffer)) = &v.text_prompt {
+                    let mut r = menu_button(
+                        "veh-text",
+                        &format!("{prompt} {buffer}"),
+                        &[],
+                    );
+                    r.kind = MenuRowKind::Text;
+                    rows.push(r);
+                }
+                let mut out = self.menu_view_base("vehicle-interact", &title);
+                out.rows = Some(rows);
+                out.footer = Some("Enter: confirm  Esc: cancel".to_string());
+                return out;
+            }
+            crate::veh_edit::VehEditMode::Browse => {}
+        }
         for (i, p) in v.parts_at_cursor.iter().enumerate() {
             let mut r = menu_button(
                 &format!("veh-part-{i}"),
@@ -6709,6 +6803,15 @@ impl Ui {
 
     pub fn veh_edit_session(&self) -> Option<&crate::veh_edit::VehEditSession> {
         self.veh_edit.as_ref()
+    }
+
+    /// Mutable session for the rules executor (slice 2:
+    /// verb dispatch mutates mode/pending/text state; the
+    /// world effect itself is rules.rs's one path).
+    pub fn veh_edit_session_mut(
+        &mut self,
+    ) -> Option<&mut crate::veh_edit::VehEditSession> {
+        self.veh_edit.as_mut()
     }
 
     /// Close vehicle interact back to Gameplay (q/Esc, or
@@ -7902,26 +8005,81 @@ impl Ui {
         true
     }
 
-    /// Vehicle-interact keys (slice 1): upstream
+    /// Vehicle-interact keys (slices 1-2): upstream
     /// VEH_INTERACT — movement actions (arrows, vi
     /// hjkl/yubn, numpad; NOT wasd, those are verbs here)
     /// move the mount cursor clamped to the diagram
     /// bounds, q/Esc (QUIT) closes to Gameplay, Tab cycles
     /// the selected part at the mount (interim assistant
     /// default — upstream NEXT_TAB cycles panes, slice 3
-    /// may remap). Verb keys (i/r/m/f/d/o/e/s/p/w/a) are
-    /// recognised but inert: execution is slice 2, and a
-    /// recognised-but-inert key must not fall through to
-    /// any other handler.
+    /// may remap). Verb keys and Enter are intercepted by
+    /// rules.rs (execution); this handler owns only pure
+    /// session navigation:
+    /// - InstallList: j/k/arrows move the candidate
+    ///   cursor (upstream move_in_list wraps), `/` FILTER
+    ///   opens filter text entry (Enter commits, Esc
+    ///   cancels the edit), q/Esc returns to Browse.
+    /// - Confirm/TextEntry: q/Esc cancels to Browse
+    ///   (TextEntry typing itself is rules-intercepted so
+    ///   verb letters type instead of executing).
     fn apply_veh_edit_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        use crate::veh_edit::VehEditMode;
+        let mode = self.veh_edit.as_ref().map(|s| s.mode);
         if key_code == KEY_ESCAPE || char::from_u32(key_code as u32) == Some('q') {
-            self.close_vehicle_interact();
+            match mode {
+                Some(VehEditMode::Browse) | None => self.close_vehicle_interact(),
+                Some(_) => {
+                    if let Some(session) = self.veh_edit.as_mut() {
+                        if session.install_filter_editing {
+                            session.install_filter_editing = false;
+                        } else {
+                            session.back_to_browse();
+                        }
+                    }
+                }
+            }
             return true;
         }
         let Some(session) = self.veh_edit.as_mut() else {
             self.state = UiState::Gameplay;
             return true;
         };
+        if session.mode == VehEditMode::InstallList {
+            let count = view
+                .veh_edit
+                .as_ref()
+                .map(|v| v.install_candidates.len())
+                .unwrap_or(0);
+            if session.install_filter_editing {
+                // Typing is rules-intercepted; nothing here.
+                return false;
+            }
+            let step_list = |session: &mut crate::veh_edit::VehEditSession, delta: i32| {
+                if count == 0 {
+                    return false;
+                }
+                let cur = session.install_cursor.min(count - 1) as i32;
+                session.install_cursor =
+                    (cur + delta).rem_euclid(count as i32) as usize;
+                true
+            };
+            return match key_code {
+                k if k == KEY_UP => step_list(session, -1),
+                k if k == KEY_DOWN => step_list(session, 1),
+                _ => match char::from_u32(key_code as u32) {
+                    Some('k') => step_list(session, -1),
+                    Some('j') => step_list(session, 1),
+                    Some('/') => {
+                        session.install_filter_editing = true;
+                        true
+                    }
+                    _ => false,
+                },
+            };
+        }
+        if session.mode != VehEditMode::Browse {
+            return false;
+        }
         let (bounds_min, bounds_max, part_count) = match &view.veh_edit {
             Some(v) => (v.bounds_min, v.bounds_max, v.parts_at_cursor.len()),
             None => ([-1, -1], [1, 1], 0),
@@ -7970,8 +8128,7 @@ impl Ui {
             'u' => step(session, 1, -1),
             'b' => step(session, -1, 1),
             'n' => step(session, 1, 1),
-            // Verb keys: recognised, inert until slice 2.
-            'i' | 'r' | 'm' | 'f' | 'd' | 'o' | 'e' | 's' | 'p' | 'w' | 'a' => false,
+            // Verb keys: rules-intercepted (slice 2).
             _ => false,
         }
     }
@@ -9865,7 +10022,71 @@ impl Ui {
             .collect();
         line(g, y, &verbs.join("  "));
         y += 2;
-        line(g, y, "Move: arrows/vi-keys  Tab: next part  q/Esc: back");
+        // Slice 2 sub-mode seating (interim; slice 3 owns
+        // the real Classic screen).
+        match v.mode {
+            crate::veh_edit::VehEditMode::InstallList => {
+                line(
+                    g,
+                    y,
+                    &format!("Install here (filter \"{}\"):", v.install_filter),
+                );
+                y += 1;
+                for (i, c) in v.install_candidates.iter().enumerate() {
+                    let mark = if i == v.install_cursor { ">" } else { " " };
+                    let grey = if c.reason == crate::veh_edit::CantDoReason::CanDo {
+                        String::new()
+                    } else {
+                        format!(" ({})", c.detail)
+                    };
+                    line(g, y, &format!("{mark} {}{grey}", c.name));
+                    y += 1;
+                }
+                line(g, y + 1, "j/k: choose  Enter: install  /: filter  q/Esc: back");
+            }
+            crate::veh_edit::VehEditMode::Confirm => {
+                if let Some(c) = &v.confirm {
+                    line(g, y, &c.title);
+                    y += 1;
+                    for (skill, yours, need) in &c.skills {
+                        line(g, y, &format!("  {skill} {yours} / {need} required"));
+                        y += 1;
+                    }
+                    for l in &c.component_lines {
+                        line(g, y, &format!("  Consumes: {l}"));
+                        y += 1;
+                    }
+                    for l in &c.tool_lines {
+                        line(g, y, &format!("  Tool: {l}"));
+                        y += 1;
+                    }
+                    for l in &c.quality_lines {
+                        line(g, y, &format!("  Quality: {l}"));
+                        y += 1;
+                    }
+                    for l in &c.yield_lines {
+                        line(g, y, &format!("  Yields: {l}"));
+                        y += 1;
+                    }
+                    line(g, y, &format!("  Time: {}s", c.time_seconds));
+                    y += 1;
+                    if !c.detail.is_empty() {
+                        line(g, y, &format!("  {}", c.detail));
+                        y += 1;
+                    }
+                }
+                line(g, y + 1, "Enter: confirm  q/Esc: cancel");
+            }
+            crate::veh_edit::VehEditMode::TextEntry => {
+                if let Some((prompt, buffer)) = &v.text_prompt {
+                    line(g, y, &format!("{prompt} {buffer}_"));
+                }
+                line(g, y + 2, "Enter: confirm  Esc: cancel");
+            }
+            crate::veh_edit::VehEditMode::Browse => {
+                line(g, y, "Move: arrows/vi-keys  Tab: next part  q/Esc: back");
+            }
+        }
     }
 
     fn render_wait_menu(&mut self, view: &UiView, layout: &Layout) {
