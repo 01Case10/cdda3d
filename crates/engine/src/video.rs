@@ -7,10 +7,11 @@
 //! refresh at the chosen size), resolution list from the
 //! monitor's modes at >=800x600, settings in the platform config
 //! dir, dragged windowed size remembered (not position), no
-//! Alt+Enter. The keep/revert confirm (D7) is slice 4; the
-//! Options rows are slices 2-3 — this module is settings,
-//! persistence, CLI overrides and the pure mode/resolution
-//! validation those slices build on.
+//! Alt+Enter. Slice 4 adds the keep/revert confirm (D7): an
+//! exclusive-fullscreen change applies at once but persists
+//! only on Keep, auto-reverting after 15 s — the pure
+//! decision/deadline logic lives here, the window/timer work
+//! in `App`. The Options rows are slices 2-3.
 //!
 //! Sizes are physical pixels end to end (what the surface
 //! renders), matching the plan's §2.3.
@@ -485,6 +486,66 @@ pub fn validate_request(
     }
 }
 
+/// How long an exclusive-fullscreen change waits for
+/// Keep before auto-reverting (D7=A: 15 s).
+pub const CONFIRM_TIMEOUT_MS: u64 = 15_000;
+
+/// Does applying `applied` over the confirmed `previous`
+/// settings need the keep/revert confirm (slice 4, D7)?
+/// Only a change INTO a different exclusive mode: entering
+/// Fullscreen from Windowed/Borderless, or changing the
+/// resolution while already exclusive (a bad size
+/// black-screens the same way). Leaving exclusive, any
+/// Windowed/Borderless change, re-picking the exclusive
+/// mode already in use, and a pick whose apply fell back
+/// to Borderless/Windowed (no exclusive mode actually set)
+/// never confirm — they cannot black-screen. Startup in a
+/// persisted/CLI exclusive mode never reaches here (no
+/// pick, no confirm: it was already kept / explicitly
+/// flagged).
+pub fn needs_confirm(previous: &VideoSettings, applied: &VideoSettings) -> bool {
+    applied.mode == WindowMode::Fullscreen
+        && (previous.mode != WindowMode::Fullscreen || previous.resolution != applied.resolution)
+}
+
+/// An exclusive change applied but unconfirmed (slice 4):
+/// the confirmed settings to restore on Revert/timeout,
+/// and the auto-revert deadline on the caller's monotonic
+/// millisecond clock (fake-clock testable). While this
+/// exists the applied settings are NOT persisted — the
+/// settings file still holds `previous`, so a crash/kill
+/// during the confirm reopens in the old mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PendingConfirm {
+    pub previous: VideoSettings,
+    pub deadline_ms: u64,
+}
+
+impl PendingConfirm {
+    pub fn new(previous: VideoSettings, now_ms: u64) -> PendingConfirm {
+        PendingConfirm {
+            previous,
+            deadline_ms: now_ms.saturating_add(CONFIRM_TIMEOUT_MS),
+        }
+    }
+
+    /// Milliseconds left before auto-revert (0 once due).
+    pub fn remaining_ms(&self, now_ms: u64) -> u64 {
+        self.deadline_ms.saturating_sub(now_ms)
+    }
+
+    pub fn expired(&self, now_ms: u64) -> bool {
+        now_ms >= self.deadline_ms
+    }
+}
+
+/// Whole seconds for the confirm row text: ceil, so the
+/// row reads 15 for the first second and 1 for the last
+/// (never 0 while the confirm is still live).
+pub fn confirm_remaining_seconds(remaining_ms: u32) -> u32 {
+    remaining_ms.div_ceil(1000)
+}
+
 /// Highest refresh (millihertz) the monitor offers at
 /// `size`; 0 when it reports no such mode.
 fn refresh_at(modes: &[ModeSpec], size: (u32, u32)) -> u32 {
@@ -525,10 +586,15 @@ impl From<proto::WindowMode> for WindowMode {
 /// just the current size). The `resolution` field is the
 /// effective windowed size in Windowed (a dragged size is
 /// the size in use), the chosen size otherwise.
+/// `confirm_remaining_ms` (slice 4) is `Some` while an
+/// exclusive change awaits Keep/Revert: the echo then
+/// carries `pending_confirm` and the countdown, so the
+/// game renders the confirm rows from the echo alone.
 pub fn video_state(
     settings: &VideoSettings,
     modes: &[ModeSpec],
     native: Option<(u32, u32)>,
+    confirm_remaining_ms: Option<u32>,
 ) -> proto::VideoStateT {
     let current = match settings.mode {
         WindowMode::Windowed => settings.effective_windowed_size(),
@@ -551,6 +617,8 @@ pub fn video_state(
             .collect(),
     );
     state.native_resolution = Some(Box::new(wire_res(native.unwrap_or(current))));
+    state.pending_confirm = confirm_remaining_ms.is_some();
+    state.confirm_remaining_ms = confirm_remaining_ms.unwrap_or(0);
     state
 }
 
@@ -957,7 +1025,9 @@ mod tests {
             resolution: (1920, 1080),
             windowed_size: None,
         };
-        let state = video_state(&settings, &modes, Some((2560, 1440)));
+        let state = video_state(&settings, &modes, Some((2560, 1440)), None);
+        assert!(!state.pending_confirm, "no confirm unless pending");
+        assert_eq!(state.confirm_remaining_ms, 0);
         assert_eq!(state.mode, proto::WindowMode::Fullscreen);
         let res = state.resolution.expect("resolution present");
         assert_eq!((res.width, res.height), (1920, 1080));
@@ -984,11 +1054,93 @@ mod tests {
         };
         // No monitor: list is just the size in use, native
         // falls back to it.
-        let state = video_state(&settings, &[], None);
+        let state = video_state(&settings, &[], None, None);
         let res = state.resolution.expect("resolution present");
         assert_eq!((res.width, res.height), (1600, 900));
         assert_eq!(state.resolutions.expect("list").len(), 1);
         let native = state.native_resolution.expect("native present");
         assert_eq!((native.width, native.height), (1600, 900));
+    }
+
+    #[test]
+    fn needs_confirm_only_for_exclusive_changes() {
+        let s = |mode: WindowMode, resolution: (u32, u32)| VideoSettings {
+            mode,
+            resolution,
+            windowed_size: None,
+        };
+        // Into exclusive from either safe mode: confirm.
+        assert!(needs_confirm(
+            &s(WindowMode::Windowed, (1280, 720)),
+            &s(WindowMode::Fullscreen, (1280, 720))
+        ));
+        assert!(needs_confirm(
+            &s(WindowMode::Borderless, (1280, 720)),
+            &s(WindowMode::Fullscreen, (1920, 1080))
+        ));
+        // Resolution-only change while exclusive: confirm
+        // (a bad size black-screens the same way).
+        assert!(needs_confirm(
+            &s(WindowMode::Fullscreen, (1280, 720)),
+            &s(WindowMode::Fullscreen, (1920, 1080))
+        ));
+        // Re-picking the exclusive mode already in use: no.
+        assert!(!needs_confirm(
+            &s(WindowMode::Fullscreen, (1280, 720)),
+            &s(WindowMode::Fullscreen, (1280, 720))
+        ));
+        // Leaving exclusive / safe-mode changes: never.
+        for applied in [
+            s(WindowMode::Windowed, (1920, 1080)),
+            s(WindowMode::Borderless, (1280, 720)),
+        ] {
+            assert!(!needs_confirm(
+                &s(WindowMode::Fullscreen, (1280, 720)),
+                &applied
+            ));
+            assert!(!needs_confirm(
+                &s(WindowMode::Windowed, (1280, 720)),
+                &applied
+            ));
+        }
+        // A fullscreen pick whose apply fell back to
+        // Borderless never set an exclusive mode: no.
+        assert!(!needs_confirm(
+            &s(WindowMode::Windowed, (1280, 720)),
+            &s(WindowMode::Borderless, (1280, 720))
+        ));
+    }
+
+    #[test]
+    fn pending_confirm_deadline_and_countdown() {
+        let previous = VideoSettings::default();
+        let pending = PendingConfirm::new(previous, 1_000);
+        assert_eq!(pending.previous, previous);
+        assert_eq!(pending.remaining_ms(1_000), CONFIRM_TIMEOUT_MS);
+        assert_eq!(pending.remaining_ms(15_999), 1);
+        assert!(!pending.expired(15_999));
+        // Due exactly at the deadline, and stays due.
+        assert!(pending.expired(16_000));
+        assert!(pending.expired(60_000));
+        assert_eq!(pending.remaining_ms(60_000), 0);
+        // Row seconds are ceil: 15 through the first
+        // second, 1 through the last, 0 only when due.
+        assert_eq!(confirm_remaining_seconds(15_000), 15);
+        assert_eq!(confirm_remaining_seconds(14_999), 15);
+        assert_eq!(confirm_remaining_seconds(14_000), 14);
+        assert_eq!(confirm_remaining_seconds(1), 1);
+        assert_eq!(confirm_remaining_seconds(0), 0);
+    }
+
+    #[test]
+    fn video_state_echo_carries_pending_confirm() {
+        let settings = VideoSettings {
+            mode: WindowMode::Fullscreen,
+            resolution: (1920, 1080),
+            windowed_size: None,
+        };
+        let state = video_state(&settings, &[], None, Some(12_345));
+        assert!(state.pending_confirm);
+        assert_eq!(state.confirm_remaining_ms, 12_345);
     }
 }

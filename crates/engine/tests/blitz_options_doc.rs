@@ -46,8 +46,8 @@ use blitz_traits::node_id::NodeId;
 use engine::blitz_menu;
 use keyboard_types::{Key, NamedKey};
 use proto::{
-    InputKind, InputT, MessageT, VideoResolutionT, VideoSettingsRequestT, VideoStateT,
-    WindowMode,
+    InputKind, InputT, MessageT, VideoRequestKind, VideoResolutionT, VideoSettingsRequestT,
+    VideoStateT, WindowMode,
 };
 use sim::ui::{MenuId, MenuStyle};
 use sim::{DefRegistry, Scene, World};
@@ -864,4 +864,64 @@ fn blitz_options_video_rows_disabled_before_echo() {
     let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-mode");
     assert_eq!(row, Some(5), "second click still hits the Window mode row");
     assert!(request.is_none(), "disabled mode row queues no request");
+}
+
+/// Slice 4: while the echo says a keep/revert confirm is
+/// pending, the document shows the prompt with its
+/// countdown plus Keep/Revert rows, and clicking each
+/// forwards the same grid click (same sim rules path),
+/// queueing the matching request kind. Without a pending
+/// confirm the section is absent.
+#[test]
+fn blitz_options_video_confirm_rows_and_clicks() {
+    let (mut world, reg) = open_options();
+    // No confirm pending: no confirm section.
+    world.ui.apply_video_state(&video_echo(WindowMode::Windowed));
+    let html = options_html_of(&world);
+    assert!(
+        !html.contains("video-keep") && !html.contains("Keep this display mode?"),
+        "no confirm rows without pending: {html}"
+    );
+
+    // Pending exclusive echo: prompt, countdown, rows.
+    let mut pending = video_echo(WindowMode::Fullscreen);
+    pending.pending_confirm = true;
+    pending.confirm_remaining_ms = 15_000;
+    world.ui.apply_video_state(&pending);
+    let html = options_html_of(&world);
+    for token in [
+        "Keep this display mode? Reverts in 15 s",
+        "video-keep",
+        "video-revert",
+        "confirm-row",
+    ] {
+        assert!(html.contains(token), "confirm section shows {token:?}: {html}");
+    }
+    assert_eq!(world.ui.cursor(), 7, "echo transition focuses Keep");
+
+    // Cursor already on Keep: one click answers Keep.
+    let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
+    let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-keep");
+    assert_eq!(row, Some(7), "click hits the Keep row");
+    let request = request.expect("Keep click queues a request");
+    assert_eq!(request.kind, VideoRequestKind::Keep);
+
+    // Revert: first click moves the cursor, second answers.
+    let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
+    let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-revert");
+    assert_eq!(row, Some(8), "click hits the Revert row");
+    assert_eq!(world.ui.cursor(), 8, "first click moves the cursor");
+    assert!(request.is_none(), "first click queues no request");
+    let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-revert");
+    assert_eq!(row, Some(8), "second click still hits the Revert row");
+    let request = request.expect("Revert click queues a request");
+    assert_eq!(request.kind, VideoRequestKind::Revert);
+
+    // Resolving echo removes the section.
+    world.ui.apply_video_state(&video_echo(WindowMode::Fullscreen));
+    let html = options_html_of(&world);
+    assert!(
+        !html.contains("video-keep"),
+        "confirm rows gone after resolve: {html}"
+    );
 }

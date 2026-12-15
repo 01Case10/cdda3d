@@ -36,7 +36,7 @@ use engine::capture::{run_capture, CaptureArgs, RendererKind};
 use engine::cutaway::CutawayState;
 use engine::frame::BillboardScene;
 use engine::overlay::{resize_action, DebugOverlay, FpsCounter, FramePacer, ResizeAction};
-use engine::video::{VideoLaunch, VideoSettings, WindowMode};
+use engine::video::{PendingConfirm, VideoLaunch, VideoSettings, WindowMode};
 use engine::world;
 use glam::Vec3;
 use winit::application::ApplicationHandler;
@@ -465,6 +465,7 @@ fn headless_main(args: &[String]) -> ExitCode {
         // "inventory-collapsed", "crafting").
         if m != "options"
             && m != "options-video"
+            && m != "options-video-confirm"
             && m != "inventory"
             && m != "inventory-collapsed"
             && m != "crafting"
@@ -480,7 +481,7 @@ fn headless_main(args: &[String]) -> ExitCode {
             && m != "main-menu"
         {
             eprintln!(
-                "headless-capture: --blitz-menu must be options, options-video, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, pickup, transfer, transfer-amount, palette, look, targeting or main-menu (got '{m}')"
+                "headless-capture: --blitz-menu must be options, options-video, options-video-confirm, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, pickup, transfer, transfer-amount, palette, look, targeting or main-menu (got '{m}')"
             );
             return ExitCode::from(2);
         }
@@ -723,6 +724,18 @@ struct App {
     /// coalesced until the size settles (a drag fires a
     /// resize per pixel; the sim republishes per echo).
     video_drag_echo_since: Option<Instant>,
+    /// Keep/revert confirm (slice 4, D7=A): an exclusive
+    /// change applied but unconfirmed. While this is set,
+    /// `video.settings` is the pending mode and the
+    /// settings file still holds `pending.previous` —
+    /// persistence happens on Keep, auto-revert on the
+    /// deadline (ticked in `about_to_wait`, regardless of
+    /// which screen the sim is showing).
+    video_pending: Option<PendingConfirm>,
+    /// Whole seconds left at the last confirm echo, so
+    /// the countdown re-echoes once per second tick
+    /// rather than every frame.
+    video_confirm_echo_second: Option<u32>,
     started: Instant,
 }
 
@@ -901,6 +914,8 @@ impl App {
             video: cfg.video_launch,
             live_video_requests,
             video_drag_echo_since: None,
+            video_pending: None,
+            video_confirm_echo_second: None,
             started: Instant::now(),
         }
     }
@@ -912,29 +927,43 @@ impl App {
         self.pacer.mark_world_dirty();
     }
 
-    /// Persist the current video settings (unless a CLI
-    /// override suppresses writes this run).
+    /// Persist the confirmed video settings (unless a CLI
+    /// override suppresses writes this run). While a
+    /// keep/revert confirm is pending (slice 4) the
+    /// confirmed settings are the pending state's
+    /// `previous` — the applied exclusive mode must never
+    /// reach the file before Keep, including via the
+    /// persist-on-close path.
     fn persist_video_settings(&self) {
-        let settings = self.video.settings;
+        let settings = match &self.video_pending {
+            Some(pending) => pending.previous,
+            None => self.video.settings,
+        };
         self.video.persist(&settings);
     }
 
-    /// Apply new video settings to the live window (slice 1;
-    /// slice 2's Options rows call this). Before `resumed` there
-    /// is no window yet — the settings are stored and
-    /// `resumed` opens with them. A changed resolution clears
-    /// the remembered drag size, so an explicit pick is not
-    /// overridden by an old drag. Fallbacks (no monitor,
-    /// exclusive mode unavailable) correct the stored mode to
-    /// what actually happened, so the settings never claim a
-    /// mode the window is not in. Persists after applying,
-    /// unless CLI-overridden, then echoes the corrected
-    /// `VideoState` (slice 2) so the Options rows show
-    /// what actually happened.
-    fn apply_video_settings(&mut self, mut settings: VideoSettings) {
-        if settings.resolution != self.video.settings.resolution {
-            settings.windowed_size = None;
-        }
+    /// Milliseconds on the app's monotonic clock — the
+    /// confirm deadline's timebase. Request handling and
+    /// the countdown tick take `now_ms` explicitly so
+    /// tests drive them with a fake clock.
+    fn video_now_ms(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+
+    /// Apply new video settings to the live window (slice
+    /// 1) and return what actually happened. Before
+    /// `resumed` there is no window yet — the settings are
+    /// stored and `resumed` opens with them. Fallbacks (no
+    /// monitor, exclusive mode unavailable) correct the
+    /// stored mode to what actually happened, so the
+    /// settings never claim a mode the window is not in.
+    /// Neither persists nor echoes: the caller decides
+    /// (slice 4: an exclusive change persists only on
+    /// Keep; a revert restores the previous settings
+    /// exactly, remembered drag size included — the
+    /// pick-path drag clear lives in
+    /// `handle_video_request`, not here).
+    fn apply_video_settings(&mut self, mut settings: VideoSettings) -> VideoSettings {
         if let Some(gpu) = &self.gpu {
             let window = &gpu.window;
             match settings.mode {
@@ -1002,8 +1031,7 @@ impl App {
         }
         self.video.settings = settings;
         self.pacer.mark_world_dirty();
-        self.persist_video_settings();
-        self.send_video_state();
+        settings
     }
 
     /// The current monitor's modes + native size, as the
@@ -1034,49 +1062,198 @@ impl App {
 
     /// Echo the authoritative video state to the game
     /// (slice 2, plan §2.1): on window open, after every
-    /// applied pick, and (coalesced) after a drag settles.
+    /// applied pick, (coalesced) after a drag settles, and
+    /// (slice 4) as the keep/revert countdown ticks.
     /// Rides the live input channel, so an echo queued
     /// before the handshake lands right after it. No live
     /// session = no echo (the fixture app's rows stay
     /// disabled, as the plan's §2.5 requires).
     fn send_video_state(&mut self) {
+        self.send_video_state_at(self.video_now_ms());
+    }
+
+    fn send_video_state_at(&mut self, now_ms: u64) {
         let Some(tx) = &self.live_input else {
             return;
         };
         let (modes, native) = self.monitor_modes();
-        let state = engine::video::video_state(&self.video.settings, &modes, native);
+        let remaining = self
+            .video_pending
+            .as_ref()
+            .map(|pending| pending.remaining_ms(now_ms).min(u32::MAX as u64) as u32);
+        self.video_confirm_echo_second =
+            remaining.map(engine::video::confirm_remaining_seconds);
+        let state =
+            engine::video::video_state(&self.video.settings, &modes, native, remaining);
         let _ = tx.send(engine::client::LiveInput::VideoState(Box::new(state)));
         self.video_drag_echo_since = None;
     }
 
-    /// Drain Options picks forwarded by the session thread
-    /// (slice 2): validate each against the real monitor,
-    /// apply through slice 1's path (which persists and
-    /// echoes the corrected state). Called from
-    /// `about_to_wait` — the live loop polls there, so a
-    /// pick applies within a frame of arriving.
-    fn drain_video_requests(&mut self) {
-        let Some(rx) = &self.live_video_requests else {
+    /// Restore the confirmed settings over a pending
+    /// exclusive change (slice 4): Revert, timeout, a new
+    /// pick superseding the pending one, or the session
+    /// going away. The settings file already holds
+    /// `previous` (the pending mode was never persisted);
+    /// persisting again keeps that true even if a drag or
+    /// close path wrote meanwhile. No-op without a
+    /// pending confirm.
+    fn revert_video_pending(&mut self, now_ms: u64, echo: bool) {
+        let Some(pending) = self.video_pending.take() else {
             return;
         };
+        self.apply_video_settings(pending.previous);
+        self.persist_video_settings();
+        if echo {
+            self.send_video_state_at(now_ms);
+        }
+    }
+
+    /// Handle one game→engine video request (slices 2+4)
+    /// at `now_ms` on the app clock (fake-clock testable):
+    ///
+    /// - `Keep`: persist the pending exclusive mode and
+    ///   clear the confirm. Without a pending confirm it
+    ///   just re-echoes (stale sender).
+    /// - `Revert`: restore the previous settings + file
+    ///   immediately.
+    /// - `Pick`: validate against the real monitor and
+    ///   apply. A pick while a confirm is pending first
+    ///   implicitly reverts the pending mode (the user
+    ///   interacting with the rows can see the screen;
+    ///   their new pick is the intent) — except a pick of
+    ///   the very mode already pending, which only
+    ///   re-echoes and does NOT restart the countdown.
+    ///   An applied exclusive change (`needs_confirm`)
+    ///   starts the 15 s confirm and is NOT persisted;
+    ///   anything else persists at once (windowed/
+    ///   borderless cannot black-screen, D7).
+    /// - An unknown future kind is ignored (re-echo only):
+    ///   FlatBuffers enums are open.
+    fn handle_video_request(&mut self, pick: proto::VideoSettingsRequestT, now_ms: u64) {
+        match pick.kind {
+            proto::VideoRequestKind::Keep => {
+                if self.video_pending.take().is_some() {
+                    self.persist_video_settings();
+                }
+                self.send_video_state_at(now_ms);
+            }
+            proto::VideoRequestKind::Revert => {
+                if self.video_pending.is_some() {
+                    self.revert_video_pending(now_ms, true);
+                } else {
+                    self.send_video_state_at(now_ms);
+                }
+            }
+            proto::VideoRequestKind::Pick => {
+                let (modes, _native) = self.monitor_modes();
+                let resolution = pick
+                    .resolution
+                    .as_ref()
+                    .map(|r| (r.width, r.height))
+                    .unwrap_or((0, 0));
+                if self.video_pending.is_some() {
+                    // Re-picking the pending mode itself:
+                    // no flicker, no countdown restart.
+                    let wanted = engine::video::validate_request(
+                        self.video.settings,
+                        pick.mode.into(),
+                        resolution,
+                        &modes,
+                    );
+                    if wanted.mode == self.video.settings.mode
+                        && wanted.resolution == self.video.settings.resolution
+                    {
+                        self.send_video_state_at(now_ms);
+                        return;
+                    }
+                    // Implicit revert, then process the
+                    // pick from the confirmed settings.
+                    self.revert_video_pending(now_ms, false);
+                }
+                let previous = self.video.settings;
+                let mut settings = engine::video::validate_request(
+                    previous,
+                    pick.mode.into(),
+                    resolution,
+                    &modes,
+                );
+                // An explicit resolution pick clears the
+                // remembered drag size, so it is not
+                // overridden by an old drag (slice 1
+                // semantics; a revert never does this).
+                if settings.resolution != previous.resolution {
+                    settings.windowed_size = None;
+                }
+                let applied = self.apply_video_settings(settings);
+                if engine::video::needs_confirm(&previous, &applied) {
+                    self.video_pending = Some(PendingConfirm::new(previous, now_ms));
+                    // NOT persisted until Keep (D7): the
+                    // file still holds `previous`, so a
+                    // crash/kill now reopens in the old
+                    // mode.
+                } else {
+                    self.persist_video_settings();
+                }
+                self.send_video_state_at(now_ms);
+            }
+            _ => {
+                self.send_video_state_at(now_ms);
+            }
+        }
+    }
+
+    /// Tick the keep/revert countdown (slice 4) at
+    /// `now_ms`: auto-revert on expiry, else re-echo when
+    /// the whole-second count changes so the confirm row
+    /// counts down. Runs from `about_to_wait` regardless
+    /// of which screen the sim is showing — navigating
+    /// away from Options neither pauses nor answers it.
+    fn tick_video_confirm(&mut self, now_ms: u64) {
+        let Some(pending) = &self.video_pending else {
+            return;
+        };
+        if pending.expired(now_ms) {
+            self.revert_video_pending(now_ms, true);
+            return;
+        }
+        let seconds =
+            engine::video::confirm_remaining_seconds(pending.remaining_ms(now_ms) as u32);
+        if self.video_confirm_echo_second != Some(seconds) {
+            self.send_video_state_at(now_ms);
+        }
+    }
+
+    /// Drain Options requests forwarded by the session
+    /// thread (slices 2+4). Called from `about_to_wait` —
+    /// the live loop polls there, so a pick applies
+    /// within a frame of arriving. A disconnected channel
+    /// means the session/sim is gone: a pending exclusive
+    /// mode reverts (and was never persisted) rather than
+    /// stranding the window in an unconfirmed mode.
+    fn drain_video_requests(&mut self) {
+        let now_ms = self.video_now_ms();
         let mut picks = Vec::new();
-        while let Ok(pick) = rx.try_recv() {
-            picks.push(pick);
+        let mut disconnected = false;
+        if let Some(rx) = &self.live_video_requests {
+            loop {
+                match rx.try_recv() {
+                    Ok(pick) => picks.push(pick),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
         }
         for pick in picks {
-            let (modes, _native) = self.monitor_modes();
-            let resolution = pick
-                .resolution
-                .as_ref()
-                .map(|r| (r.width, r.height))
-                .unwrap_or((0, 0));
-            let settings = engine::video::validate_request(
-                self.video.settings,
-                pick.mode.into(),
-                resolution,
-                &modes,
-            );
-            self.apply_video_settings(settings);
+            self.handle_video_request(pick, now_ms);
+        }
+        if disconnected {
+            self.live_video_requests = None;
+            if self.video_pending.is_some() {
+                self.revert_video_pending(now_ms, false);
+            }
         }
     }
 
@@ -1996,6 +2173,11 @@ impl ApplicationHandler for App {
         // size (coalesced 250 ms after the last resize, so
         // a drag does not make the sim republish per pixel).
         self.drain_video_requests();
+        // Slice 4: the keep/revert countdown ticks here,
+        // engine-side — auto-revert fires even if the sim
+        // is on another screen (or wedged), and the row
+        // countdown re-echoes each whole second.
+        self.tick_video_confirm(self.video_now_ms());
         if self
             .video_drag_echo_since
             .is_some_and(|since| since.elapsed() > std::time::Duration::from_millis(250))
@@ -2029,6 +2211,15 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => {
+                // Slice 4: closing during a pending confirm
+                // reverts first — the unconfirmed exclusive
+                // mode is never persisted (persist also
+                // guards this; reverting restores the
+                // display mode cleanly on the way out).
+                if self.video_pending.is_some() {
+                    let now_ms = self.video_now_ms();
+                    self.revert_video_pending(now_ms, false);
+                }
                 // D6: the remembered windowed size (and any
                 // mode/resolution change) persists on close —
                 // not on every resize event.
@@ -4100,19 +4291,220 @@ mod app_wiring_tests {
         assert_eq!(state.mode, proto::WindowMode::Fullscreen);
         let res = state.resolution.expect("echo resolution");
         assert_eq!((res.width, res.height), (1920, 1080));
+        // Slice 4: the exclusive change is pending
+        // confirmation, countdown running.
+        assert!(state.pending_confirm, "exclusive pick pends confirm");
+        assert!(
+            state.confirm_remaining_ms > 14_000 && state.confirm_remaining_ms <= 15_000,
+            "countdown near 15 s: {}",
+            state.confirm_remaining_ms
+        );
         // No window/monitor on this VM: the list is just
         // the size in use.
         assert_eq!(state.resolutions.expect("echo list").len(), 1);
 
-        // Borderless ignores the requested resolution: the
-        // stored 1920x1080 survives for the return trip.
+        // A Borderless pick while pending implicitly
+        // reverts the exclusive mode first, then applies
+        // (slice 4): no confirm for borderless, and the
+        // stored resolution is the confirmed 1280x720
+        // (borderless ignores the requested size, D2).
         video_tx
             .send(pick(proto::WindowMode::Borderless, 800, 600))
             .expect("send pick");
         app.drain_video_requests();
         assert_eq!(app.video.settings.mode, WindowMode::Borderless);
-        assert_eq!(app.video.settings.resolution, (1920, 1080));
+        assert_eq!(app.video.settings.resolution, (1280, 720));
+        assert!(app.video_pending.is_none(), "borderless pick resolves pending");
         let state = echo(&rx);
         assert_eq!(state.mode, proto::WindowMode::Borderless);
+        assert!(!state.pending_confirm);
+    }
+
+    /// Video options slice 4 scenario (fake clock): an
+    /// exclusive pick applies but does NOT persist; the
+    /// countdown re-echoes per second and auto-reverts at
+    /// 15 s restoring settings AND file; Keep persists;
+    /// Revert restores immediately; windowed/borderless
+    /// picks never pend; a superseding pick implicitly
+    /// reverts first; re-picking the pending mode does
+    /// not restart the countdown; losing the session
+    /// reverts. No window on this VM — apply stores the
+    /// settings `resumed` would open with.
+    #[test]
+    fn video_confirm_keep_revert_timeout_fake_clock() {
+        let dir = std::env::temp_dir().join(format!(
+            "cdda-voxel-video-confirm-test-{}",
+            std::process::id()
+        ));
+        let path = dir.join("settings.json");
+        let confirmed = VideoSettings {
+            mode: WindowMode::Windowed,
+            resolution: (1280, 720),
+            windowed_size: Some((1600, 900)),
+        };
+        engine::video::save(&path, &confirmed).expect("seed settings file");
+        let (tx, rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
+        let (video_tx, video_rx) =
+            std::sync::mpsc::channel::<proto::VideoSettingsRequestT>();
+        let mut app = App::new(WindowConfig {
+            renderer_kind: RendererKind::Raster,
+            textures_dir: None,
+            effects: None,
+            billboards: None,
+            ui_stub: false,
+            light_hour: None,
+            vehicle_fixture: false,
+            transient_fixture_ms: None,
+            render_scale: 1,
+            fine_props: false,
+            video_launch: VideoLaunch {
+                settings: confirmed,
+                settings_path: Some(path.clone()),
+                cli_overridden: false,
+            },
+            live: Some(LiveWindowLink {
+                share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                clock_start: std::time::Instant::now(),
+                input: tx,
+                video_requests: video_rx,
+            }),
+        });
+        let req = |kind: proto::VideoRequestKind, mode: proto::WindowMode, w: u32, h: u32| {
+            let mut req = proto::VideoSettingsRequestT::default();
+            req.mode = mode;
+            let mut res = proto::VideoResolutionT::default();
+            res.width = w;
+            res.height = h;
+            req.resolution = Some(Box::new(res));
+            req.kind = kind;
+            req
+        };
+        let pick = |mode: proto::WindowMode, w: u32, h: u32| {
+            req(proto::VideoRequestKind::Pick, mode, w, h)
+        };
+        let echo = |rx: &std::sync::mpsc::Receiver<engine::client::LiveInput>| {
+            match rx.try_recv() {
+                Ok(engine::client::LiveInput::VideoState(state)) => state,
+                other => panic!("expected VideoState echo, got {:?}", other.map(|_| ())),
+            }
+        };
+        let on_disk = || engine::video::load(Some(&path));
+
+        // Exclusive pick at t=1s: applied, pending, file
+        // still holds the confirmed windowed settings.
+        app.handle_video_request(pick(proto::WindowMode::Fullscreen, 1920, 1080), 1_000);
+        assert_eq!(app.video.settings.mode, WindowMode::Fullscreen);
+        assert!(app.video_pending.is_some());
+        assert_eq!(on_disk(), confirmed, "pending mode never persisted");
+        let state = echo(&rx);
+        assert!(state.pending_confirm);
+        assert_eq!(state.confirm_remaining_ms, 15_000);
+
+        // Countdown tick re-echoes on the second change;
+        // no echo within the same second.
+        app.tick_video_confirm(1_500);
+        assert!(rx.try_recv().is_err(), "same second: no re-echo");
+        app.tick_video_confirm(2_000);
+        let state = echo(&rx);
+        assert!(state.pending_confirm);
+        assert_eq!(state.confirm_remaining_ms, 14_000);
+
+        // Re-picking the pending mode does not restart
+        // the countdown.
+        let deadline = app.video_pending.expect("pending").deadline_ms;
+        app.handle_video_request(pick(proto::WindowMode::Fullscreen, 1920, 1080), 3_000);
+        assert_eq!(app.video_pending.expect("pending").deadline_ms, deadline);
+        let _ = echo(&rx);
+
+        // Timeout at the deadline: settings AND file
+        // restored exactly (drag size included).
+        app.tick_video_confirm(15_999);
+        assert!(app.video_pending.is_some(), "still pending before deadline");
+        let _ = echo(&rx); // last-second countdown echo
+        app.tick_video_confirm(16_000);
+        assert!(app.video_pending.is_none(), "timeout resolves pending");
+        assert_eq!(app.video.settings, confirmed, "timeout restores settings");
+        assert_eq!(on_disk(), confirmed, "timeout restores file");
+        let state = echo(&rx);
+        assert_eq!(state.mode, proto::WindowMode::Windowed);
+        assert!(!state.pending_confirm);
+
+        // Keep persists the exclusive mode.
+        app.handle_video_request(pick(proto::WindowMode::Fullscreen, 1920, 1080), 20_000);
+        let _ = echo(&rx);
+        assert_eq!(on_disk(), confirmed, "still unpersisted before Keep");
+        app.handle_video_request(
+            req(
+                proto::VideoRequestKind::Keep,
+                proto::WindowMode::Fullscreen,
+                1920,
+                1080,
+            ),
+            21_000,
+        );
+        assert!(app.video_pending.is_none());
+        assert_eq!(on_disk().mode, WindowMode::Fullscreen, "Keep persists");
+        assert_eq!(on_disk().resolution, (1920, 1080));
+        assert!(!echo(&rx).pending_confirm);
+
+        // Resolution-only change while exclusive pends;
+        // Revert restores the kept exclusive mode at once.
+        app.handle_video_request(pick(proto::WindowMode::Fullscreen, 1280, 720), 30_000);
+        assert!(app.video_pending.is_some(), "exclusive resize pends");
+        assert_eq!(on_disk().resolution, (1920, 1080), "resize unpersisted");
+        let _ = echo(&rx);
+        app.handle_video_request(
+            req(
+                proto::VideoRequestKind::Revert,
+                proto::WindowMode::Fullscreen,
+                1280,
+                720,
+            ),
+            31_000,
+        );
+        assert!(app.video_pending.is_none());
+        assert_eq!(app.video.settings.mode, WindowMode::Fullscreen);
+        assert_eq!(app.video.settings.resolution, (1920, 1080));
+        assert_eq!(on_disk().resolution, (1920, 1080));
+        assert!(!echo(&rx).pending_confirm);
+
+        // Windowed and Borderless picks never pend and
+        // persist immediately.
+        app.handle_video_request(pick(proto::WindowMode::Windowed, 1920, 1080), 32_000);
+        assert!(app.video_pending.is_none());
+        assert_eq!(on_disk().mode, WindowMode::Windowed);
+        let _ = echo(&rx);
+        app.handle_video_request(pick(proto::WindowMode::Borderless, 1920, 1080), 33_000);
+        assert!(app.video_pending.is_none());
+        assert_eq!(on_disk().mode, WindowMode::Borderless);
+        let _ = echo(&rx);
+
+        // A superseding pick implicitly reverts first:
+        // pending exclusive, then a windowed pick lands
+        // windowed with no confirm and persists.
+        app.handle_video_request(pick(proto::WindowMode::Fullscreen, 1920, 1080), 40_000);
+        assert!(app.video_pending.is_some());
+        let _ = echo(&rx);
+        app.handle_video_request(pick(proto::WindowMode::Windowed, 1280, 720), 41_000);
+        assert!(app.video_pending.is_none(), "superseding pick resolves pending");
+        assert_eq!(app.video.settings.mode, WindowMode::Windowed);
+        assert_eq!(on_disk().mode, WindowMode::Windowed);
+        assert!(!echo(&rx).pending_confirm);
+
+        // Losing the session while pending reverts and
+        // never persists the exclusive mode.
+        app.handle_video_request(pick(proto::WindowMode::Fullscreen, 1920, 1080), 50_000);
+        assert!(app.video_pending.is_some());
+        let _ = echo(&rx);
+        drop(video_tx);
+        app.drain_video_requests();
+        assert!(app.video_pending.is_none(), "disconnect resolves pending");
+        assert_eq!(app.video.settings.mode, WindowMode::Windowed);
+        assert_eq!(on_disk().mode, WindowMode::Windowed);
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

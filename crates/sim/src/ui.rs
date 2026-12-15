@@ -69,7 +69,7 @@ use std::path::PathBuf;
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use proto::{
-    MenuRowKind, MenuRowT, MenuViewT, UiFrameT, UiMode, VideoResolutionT,
+    MenuRowKind, MenuRowT, MenuViewT, UiFrameT, UiMode, VideoRequestKind, VideoResolutionT,
     VideoSettingsRequestT, VideoStateT, WindowMode,
 };
 use ui_share::frame::frame_notification;
@@ -1725,6 +1725,15 @@ pub struct VideoHolder {
     /// The monitor's native resolution (what Borderless
     /// covers; the disabled resolution row shows it).
     pub native_resolution: (u32, u32),
+    /// Keep/revert confirm (slice 4, D7=A): an exclusive
+    /// change is applied but unconfirmed; the engine
+    /// auto-reverts when the countdown ends and has NOT
+    /// persisted the pending mode. The Options screen
+    /// shows Keep/Revert rows while this holds.
+    pub pending_confirm: bool,
+    /// Milliseconds before auto-revert at echo time (the
+    /// engine re-echoes each whole second). 0 = none.
+    pub confirm_remaining_ms: u32,
 }
 
 impl VideoHolder {
@@ -1769,7 +1778,27 @@ impl VideoHolder {
             refresh_millihertz,
             resolutions,
             native_resolution,
+            pending_confirm: state.pending_confirm,
+            confirm_remaining_ms: if state.pending_confirm {
+                state.confirm_remaining_ms
+            } else {
+                0
+            },
         }
+    }
+
+    /// The keep/revert prompt line while a confirm is
+    /// pending (slice 4): whole seconds, ceil, so it
+    /// reads 15 for the first second and 1 for the last.
+    /// Shared by the grid and the MenuView detail so
+    /// Classic and Modern can never disagree.
+    pub fn confirm_text(&self) -> Option<String> {
+        self.pending_confirm.then(|| {
+            format!(
+                "Keep this display mode? Reverts in {} s",
+                self.confirm_remaining_ms.div_ceil(1000)
+            )
+        })
     }
 
     /// The mode row's value text.
@@ -1849,6 +1878,17 @@ impl VideoHolder {
         res.height = resolution.1;
         res.refresh_millihertz = 0;
         req.resolution = Some(Box::new(res));
+        req.kind = VideoRequestKind::Pick;
+        req
+    }
+
+    /// Build a Keep/Revert request for the pending
+    /// confirm (slice 4): mode/resolution carry the
+    /// holder's values for shape; the engine's pending
+    /// state is authoritative and ignores them.
+    fn confirm_request(&self, kind: VideoRequestKind) -> VideoSettingsRequestT {
+        let mut req = self.request(self.mode, self.resolution);
+        req.kind = kind;
         req
     }
 }
@@ -3321,8 +3361,27 @@ impl Ui {
     /// the ONLY write path for the holder (plan §2.1 — the
     /// sim never displays an unconfirmed value, so a
     /// clamped/rejected pick corrects itself here).
+    /// Confirm transitions (slice 4) also settle the
+    /// Options cursor: when a confirm appears while
+    /// Options is open the cursor lands on Keep (the
+    /// dialog's focus — Enter keeps, j+Enter reverts);
+    /// when it resolves under a cursor sitting on
+    /// Keep/Revert, the cursor falls back to the Window
+    /// mode row instead of pointing past the row list.
+    /// A confirm arriving while another screen is up
+    /// touches nothing — the countdown is the engine's,
+    /// and the rows are there when the user returns.
     pub fn apply_video_state(&mut self, state: &VideoStateT) {
+        let was_pending = self.video.as_ref().is_some_and(|v| v.pending_confirm);
         self.video = Some(VideoHolder::from_wire(state));
+        let now_pending = self.video.as_ref().is_some_and(|v| v.pending_confirm);
+        if self.state == UiState::Options {
+            if now_pending && !was_pending {
+                self.cursor = 7; // Keep row
+            } else if !now_pending && self.cursor > 6 {
+                self.cursor = 5; // Window mode row
+            }
+        }
     }
 
     /// Take a queued video pick for the next UI publish
@@ -4314,6 +4373,37 @@ impl Ui {
                 Self::OPTIONS_SELECT_ROWS[i + 5] as i32,
                 video_enabled[i],
             ));
+        }
+        // Keep/Revert rows (slice 4, D7=A): present only
+        // while the engine's echo says a confirm is
+        // pending. The prompt + countdown rides the Keep
+        // row's detail (the grid draws it as its own line
+        // above the rows); checked_text carries the whole
+        // seconds left, the value the document pill shows.
+        if let Some(confirm) = self.video.as_ref().and_then(|v| v.confirm_text()) {
+            let seconds = self
+                .video
+                .as_ref()
+                .map(|v| v.confirm_remaining_ms.div_ceil(1000))
+                .unwrap_or(0);
+            for (i, (id, label, detail)) in [
+                ("video-keep", "Keep", Some(confirm)),
+                ("video-revert", "Revert", None),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                rows.push(row(
+                    id.to_string(),
+                    label.to_string(),
+                    detail,
+                    MenuRowKind::Row,
+                    self.cursor == i + 7,
+                    format!("{seconds} s"),
+                    Self::OPTIONS_SELECT_ROWS[i + 7] as i32,
+                    true,
+                ));
+            }
         }
         let mut view = MenuViewT::default();
         view.menu_id = Some("options".to_string());
@@ -10576,29 +10666,46 @@ impl Ui {
         false
     }
 
-    /// Options screen rows (slice 1; video rows slice 2):
-    /// the selectable rows' grid rows — the two style
-    /// radios, the three per-menu override rows (Inventory
-    /// / Crafting / Character), then the Video section's
-    /// Window mode / Resolution rows (heading on row 18).
-    /// Shared by the renderer, the key handler's cursor
-    /// math, and the click hit-test, so the three can
-    /// never disagree about which row is which. The cursor
-    /// indexes these rows (0..7).
-    const OPTIONS_SELECT_ROWS: [usize; 7] = [5, 8, 14, 15, 16, 19, 20];
+    /// Options screen rows (slice 1; video rows slice 2;
+    /// keep/revert rows slice 4): the selectable rows'
+    /// grid rows — the two style radios, the three
+    /// per-menu override rows (Inventory / Crafting /
+    /// Character), the Video section's Window mode /
+    /// Resolution rows (heading on row 18), then the
+    /// Keep / Revert rows (prompt on row 21) that exist
+    /// only while a confirm is pending. Shared by the
+    /// renderer, the key handler's cursor math, and the
+    /// click hit-test, so the three can never disagree
+    /// about which row is which. The cursor indexes the
+    /// live prefix (`options_row_count`).
+    const OPTIONS_SELECT_ROWS: [usize; 9] = [5, 8, 14, 15, 16, 19, 20, 22, 23];
 
-    /// Options keys (slice 1; video rows slice 2):
-    /// Up/Down (or j/k) move between the two style
-    /// radios, the three per-menu override rows and the
-    /// two Video rows; Enter selects a radio or cycles
-    /// an override/Video row forward (Left cycles it
-    /// back, Right forward); the radios also answer
+    /// How many Options rows are live right now: 7, or 9
+    /// while a keep/revert confirm is pending (slice 4).
+    fn options_row_count(&self) -> usize {
+        if self.video.as_ref().is_some_and(|v| v.pending_confirm) {
+            9
+        } else {
+            7
+        }
+    }
+
+    /// Options keys (slice 1; video rows slice 2;
+    /// keep/revert slice 4): Up/Down (or j/k) move
+    /// between the two style radios, the three per-menu
+    /// override rows, the two Video rows and — while a
+    /// confirm is pending — the Keep/Revert rows; Enter
+    /// selects a radio, cycles an override/Video row
+    /// forward (Left cycles it back, Right forward), or
+    /// answers Keep/Revert; the radios also answer
     /// Left/Right directly (Left = Classic, Right =
     /// Modern). No new bindings (keyboard parity). Esc /
-    /// `q` return to the MainMenu Settings tab. Pure UI
-    /// — no turn; the style flips the moment it is
-    /// selected, a video pick applies on the engine's
-    /// echo (no confirm until slice 4).
+    /// `q` return to the MainMenu Settings tab — while a
+    /// confirm is pending that neither keeps nor reverts:
+    /// the engine countdown runs regardless of screen,
+    /// and the rows are there on return. Pure UI — no
+    /// turn; the style flips the moment it is selected,
+    /// a video pick applies on the engine's echo.
     fn apply_options_key(&mut self, key_code: i32) -> bool {
         match key_code {
             k if k == KEY_ESCAPE => return self.options_back(),
@@ -10637,7 +10744,7 @@ impl Ui {
     /// Move the Options cursor, wrapping (like the main
     /// menu's sub-menu cursor).
     fn options_move(&mut self, delta: i32) -> bool {
-        let n = Self::OPTIONS_SELECT_ROWS.len() as i32;
+        let n = self.options_row_count() as i32;
         self.cursor = (self.cursor as i32 + delta).rem_euclid(n) as usize;
         true
     }
@@ -10696,12 +10803,39 @@ impl Ui {
         true
     }
 
+    /// Answer the pending keep/revert confirm (slice 4):
+    /// queue the Keep/Revert request for the next publish.
+    /// The holder is NOT touched — the rows stay until the
+    /// engine's echo says the confirm resolved (kept,
+    /// reverted, or timed out). Enter, Left, Right and
+    /// click all answer the row under the cursor (the
+    /// override rows' shape); no new bindings.
+    fn options_answer_confirm(&mut self) -> bool {
+        let Some(video) = &self.video else {
+            return false;
+        };
+        if !video.pending_confirm {
+            return false;
+        }
+        let kind = match self.cursor {
+            7 => VideoRequestKind::Keep,
+            8 => VideoRequestKind::Revert,
+            _ => return false,
+        };
+        self.pending_video_request = Some(video.confirm_request(kind));
+        true
+    }
+
     /// Enter on the cursor row: select the radio's style,
-    /// cycle the override row forward, or cycle a Video
-    /// row forward (the override rows' shape).
+    /// cycle the override row forward, cycle a Video row
+    /// forward (the override rows' shape), or answer
+    /// Keep/Revert while a confirm is pending.
     fn options_activate(&mut self) -> bool {
         if let Some(menu) = self.options_override_menu() {
             return self.options_cycle_override(menu, true);
+        }
+        if self.cursor >= 7 {
+            return self.options_answer_confirm();
         }
         if self.cursor >= 5 {
             return self.options_cycle_video(true);
@@ -10724,6 +10858,9 @@ impl Ui {
         if let Some(menu) = self.options_override_menu() {
             return self.options_cycle_override(menu, false);
         }
+        if self.cursor >= 7 {
+            return self.options_answer_confirm();
+        }
         if self.cursor >= 5 {
             return self.options_cycle_video(false);
         }
@@ -10739,6 +10876,9 @@ impl Ui {
     fn options_set_right(&mut self) -> bool {
         if let Some(menu) = self.options_override_menu() {
             return self.options_cycle_override(menu, true);
+        }
+        if self.cursor >= 7 {
+            return self.options_answer_confirm();
         }
         if self.cursor >= 5 {
             return self.options_cycle_video(true);
@@ -10763,7 +10903,9 @@ impl Ui {
         if col < 2 || col >= layout.cols.saturating_sub(2) {
             return false;
         }
-        let Some(idx) = Self::OPTIONS_SELECT_ROWS
+        // Only the live prefix: Keep/Revert grid rows are
+        // inert while no confirm is pending (slice 4).
+        let Some(idx) = Self::OPTIONS_SELECT_ROWS[..self.options_row_count()]
             .iter()
             .position(|&r| r == row)
         else {
@@ -11097,6 +11239,11 @@ impl Ui {
                 .as_ref()
                 .is_none_or(|v| v.mode == WindowMode::Borderless),
         ];
+        // Keep/revert confirm (slice 4): prompt line on
+        // row 21, Keep/Revert rows below it, only while
+        // the echo says a confirm is pending.
+        let confirm_line = self.video.as_ref().and_then(|v| v.confirm_text());
+        let row_count = self.options_row_count();
         let g = &mut self.grid;
         g.clear(COL_BG);
         let lx = 2usize;
@@ -11115,7 +11262,7 @@ impl Ui {
         }
         // Selectable rows (see OPTIONS_SELECT_ROWS): the
         // cursor row is hilite-filled before its text.
-        for (i, &y) in Self::OPTIONS_SELECT_ROWS.iter().enumerate() {
+        for (i, &y) in Self::OPTIONS_SELECT_ROWS[..row_count].iter().enumerate() {
             if y >= rows {
                 continue;
             }
@@ -11128,11 +11275,16 @@ impl Ui {
                 0 => g.text(lx, y, &modern_line, COL_FG, bg),
                 1 => g.text(lx, y, &classic_line, COL_FG, bg),
                 2..=4 => g.text(lx + 2, y, &override_lines[i - 2], COL_FG, bg),
-                _ => {
+                5..=6 => {
                     let fg = if video_disabled[i - 5] { COL_DIM } else { COL_FG };
                     g.text(lx + 2, y, &video_lines[i - 5], fg, bg)
                 }
+                7 => g.text(lx + 2, y, "Keep", COL_FG, bg),
+                _ => g.text(lx + 2, y, "Revert", COL_FG, bg),
             };
+        }
+        if let Some(line) = &confirm_line {
+            put(g, 21, line, COL_ACCENT);
         }
         put(g, 6, "Same actions as Classic. Nothing removed.", COL_DIM);
         put(
