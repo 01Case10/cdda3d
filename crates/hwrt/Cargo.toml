@@ -7,6 +7,9 @@ description = "CDDA Voxel hardware ray-tracing pipeline renderer (wgpu 31, defau
 
 [dependencies]
 treebuild = { path = "../treebuild" }
+# Shared sky/emitter uniform contract + WGSL (single source of
+# truth with the SW tracer; lighting depends only on mesher+proto).
+lighting = { path = "../lighting" }
 glam = "0.29"
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
@@ -20,6 +23,7 @@ pollster = "0.4"
 wgpu31 = { package = "wgpu", version = "=31.0.1" }
 
 [dev-dependencies]
+lighting = { path = "../lighting" }
 # Validate the RT WGSL with naga 31's frontend on machines whose
 # adapter cannot run RT pipelines (this VM's llvmpipe included), so
 # shader syntax/entry-point regressions fail a gate instead of only

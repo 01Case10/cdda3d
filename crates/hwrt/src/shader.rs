@@ -67,10 +67,18 @@ pub struct FaceGpu {
     pub cell: [f32; 4],
 }
 
-pub const HW_RT_WGSL: &str = r#"
-enable wgpu_ray_tracing_pipeline;
-enable primitive_index;
+/// Full RT WGSL: the shared emitter block (lighting::EMITTER_WGSL,
+/// verbatim — same string the SW tracer embeds) + this module's
+/// stages. Built once per pipeline creation.
+pub fn hw_rt_wgsl() -> String {
+    format!(
+        "enable wgpu_ray_tracing_pipeline;\nenable primitive_index;\n{}\n{}",
+        lighting::EMITTER_WGSL,
+        HW_RT_WGSL_BODY
+    )
+}
 
+const HW_RT_WGSL_BODY: &str = r#"
 struct Uniforms {
     cam_pos: vec4<f32>,
     cam_fwd: vec4<f32>,
@@ -116,6 +124,7 @@ struct Payload {
 @group(0) @binding(11) var<storage, read> mat_side_split: array<vec2<u32>>;
 @group(0) @binding(12) var<storage, read> instance_offsets: array<u32>;
 @group(0) @binding(13) var<storage, read_write> motion_out: array<vec2<f32>>;
+@group(0) @binding(14) var<uniform> emitters_u: EmitterUniforms;
 
 var<ray_payload> payload: Payload;
 var<incoming_ray_payload> incoming: Payload;
@@ -310,6 +319,7 @@ fn closest_hit(
 ) {
     if (incoming.kind == KIND_SHADOW) {
         incoming.occluded = 1u;
+        incoming.depth = hit_t;
         return;
     }
     let face = faces[instance_offsets[instance_index] + primitive_index / 2u];
@@ -335,7 +345,36 @@ fn closest_hit(
     let hit_point = ray_origin + ray_dir * hit_t;
     let lod = cone_lod(hit_t, dot(normal, -ray_dir), face.cell.w);
     let albedo = tex_albedo(face, hit_point, lod);
-    var rgb = albedo * lit_factor(face.data.y) * diffuse;
+    // Addendum 11 emitters, SW semantics: shared cone+distance
+    // falloff at the hit point, visibility from one shadow ray
+    // toward the emitter (origin nudged 0.01 along the normal;
+    // blocked by any hit strictly between, dist < d - 0.05).
+    // Count 0 skips the loop: byte-identical pre-emitter frame.
+    var emitter_sum = vec3<f32>(0.0);
+    let ecount = emitter_count(emitters_u);
+    for (var i = 0; i < ecount; i = i + 1) {
+        let epos = emitter_pos(emitters_u, i);
+        let to_e = epos - hit_point;
+        let d = length(to_e);
+        var vis = 1.0;
+        if (u.params.z != 0u && d > 1e-3) {
+            shadow_payload = Payload(vec4<f32>(0.0), 0.0, KIND_SHADOW, 0u, 0u);
+            let desc = RayDesc(
+                FLAG_TERMINATE_ON_FIRST_HIT,
+                0xffu,
+                0.001,
+                u.cam_pos.w,
+                hit_point + normal * 0.01,
+                to_e / d,
+            );
+            traceRay(tlas, desc, &shadow_payload);
+            if (shadow_payload.occluded != 0u && shadow_payload.depth < d - 0.05) {
+                vis = 0.0;
+            }
+        }
+        emitter_sum = emitter_sum + emitter_term(emitters_u, i, hit_point, vis);
+    }
+    var rgb = albedo * lit_factor(face.data.y) * (vec3<f32>(diffuse) + emitter_sum);
     if ((face.data.z & FLAG_MEMORIZED) != 0u) {
         let grey = dot(rgb, vec3<f32>(0.299, 0.587, 0.114));
         rgb = mix(rgb, vec3<f32>(grey), 0.75);

@@ -15,7 +15,7 @@ use wgpu31 as wgpu;
 use treebuild::render::TextureSpec;
 
 use crate::geometry::HwGeometry;
-use crate::shader::{FaceGpu, HwUniforms, HW_RT_WGSL};
+use crate::shader::{hw_rt_wgsl, FaceGpu, HwUniforms};
 use crate::{HwRtCamera, HwRtConfig, HwRtError, HwRtFrame, HwRtStats, HwRtSupport};
 
 const REQUIRED_FEATURES: wgpu::Features = wgpu::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES
@@ -760,6 +760,15 @@ impl Shared {
                 entry(11, closest, storage(true)),
                 entry(12, closest, storage(true)),
                 entry(13, wgpu::ShaderStages::RAY_GENERATION, storage(false)),
+                entry(
+                    14,
+                    closest,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -769,7 +778,7 @@ impl Shared {
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("hwrt-shader"),
-            source: wgpu::ShaderSource::Wgsl(HW_RT_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(hw_rt_wgsl().into()),
         });
         let compilation = module.get_compilation_info().await;
         let errors: Vec<&str> = compilation
@@ -866,6 +875,7 @@ pub struct HwRtRenderer {
     chunks_reused: usize,
     face_buffer: wgpu::Buffer,
     uniform_buffer: wgpu::Buffer,
+    emitter_buffer: wgpu::Buffer,
     textures: std::sync::Arc<HwTextureSet>,
     slots: [Option<OutputSlot>; 2],
     pending: Option<Pending>,
@@ -1051,6 +1061,12 @@ impl HwRtRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let emitter_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("hwrt-emitters"),
+            size: std::mem::size_of::<lighting::EmitterUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let textures = shared.textures_for(spec)?;
 
         if let Some(error) = error_scope.pop().await {
@@ -1072,6 +1088,7 @@ impl HwRtRenderer {
             chunks_reused,
             face_buffer,
             uniform_buffer,
+            emitter_buffer,
             textures,
             slots: [None, None],
             pending: None,
@@ -1167,6 +1184,10 @@ impl HwRtRenderer {
                         binding: 13,
                         resource: motion.as_entire_binding(),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 14,
+                        resource: self.emitter_buffer.as_entire_binding(),
+                    },
                 ],
             });
         self.slots[index] = Some(OutputSlot {
@@ -1210,6 +1231,11 @@ impl HwRtRenderer {
                 self.level_blocks,
                 self.textures_present,
             )),
+        );
+        self.shared.queue.write_buffer(
+            &self.emitter_buffer,
+            0,
+            bytemuck::cast_slice(&config.emitters.as_rows()),
         );
         let mv_enabled = config.fsr_mode.is_on();
         self.ensure_slot(slot_index, size, mv_enabled);

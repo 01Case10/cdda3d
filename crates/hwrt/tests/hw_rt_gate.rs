@@ -7,7 +7,7 @@
 //! hardware) or fail gracefully with `Unsupported` — never panic
 //! and never silently succeed with garbage.
 
-use hwrt::shader::HW_RT_WGSL;
+use hwrt::shader::hw_rt_wgsl;
 use hwrt::{
     probe_caps, probe_support, render_voxel_world, FsrMode, FsrSupport, HwRtCamera, HwRtConfig,
     HwRtError,
@@ -39,7 +39,7 @@ fn camera() -> HwRtCamera {
 
 #[test]
 fn wgsl_parses_and_validates_with_rt_capabilities() {
-    let module = naga::front::wgsl::parse_str(HW_RT_WGSL)
+    let module = naga::front::wgsl::parse_str(&hw_rt_wgsl())
         .unwrap_or_else(|e| panic!("WGSL parse failed: {e}"));
     let mut validator = naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
@@ -490,4 +490,56 @@ fn fsr_motion_vectors_static_zero_and_pan_consistent() {
         }
         Err(other) => panic!("renderer build failed unexpectedly: {other}"),
     }
+}
+
+/// Parity slice 1 (emitters): a declared emitter lights the
+/// floor in its cone (mean frame luminance rises vs emitter-off),
+/// and the emitter-off frame is deterministic (the empty-set
+/// invariant's observable half; byte-identity vs the pre-emitter
+/// shader is by construction — count 0 skips the loop and adds 0).
+#[test]
+fn emitter_lights_floor_and_off_is_deterministic() {
+    let off = HwRtConfig::default();
+    let frame_off = match render_voxel_world(&off, &scene(), &camera(), (64, 64)) {
+        Ok(f) => f,
+        Err(HwRtError::Unsupported(msg)) => {
+            eprintln!("hwrt unsupported here: {msg}");
+            return;
+        }
+        Err(other) => panic!("render failed: {other}"),
+    };
+    let again = render_voxel_world(&off, &scene(), &camera(), (64, 64)).expect("second render");
+    assert_eq!(frame_off.rgba, again.rgba, "emitter-off not deterministic");
+    // Headlight-style emitter above the floor, pointing down-east.
+    let emitter = lighting::Emitter::new(
+        [-2.0, 0.0, 2.0],
+        [0.6, 0.0, -0.8],
+        40.0,
+        14.0,
+        2.2,
+        [1.0, 0.85, 0.62],
+    );
+    let on = HwRtConfig {
+        emitters: lighting::EmitterUniforms::from_emitters(&[emitter]),
+        ..Default::default()
+    };
+    let frame_on = render_voxel_world(&on, &scene(), &camera(), (64, 64)).expect("emitter render");
+    // Mean luminance over primary-hit pixels only (sky would
+    // dilute the cone's contribution).
+    let mean_lum = |f: &hwrt::HwRtFrame| -> f64 {
+        let mut sum = 0.0;
+        let mut n = 0usize;
+        for (px, d) in f.rgba.chunks_exact(4).zip(f.depth.iter()) {
+            if *d < 100.0 {
+                sum += 0.299 * px[0] as f64 + 0.587 * px[1] as f64 + 0.114 * px[2] as f64;
+                n += 1;
+            }
+        }
+        sum / n.max(1) as f64
+    };
+    let (lo, hi) = (mean_lum(&frame_off), mean_lum(&frame_on));
+    assert!(
+        hi > lo * 1.08,
+        "emitter cone did not light floor: off={lo:.2} on={hi:.2}"
+    );
 }

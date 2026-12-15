@@ -85,6 +85,11 @@ pub struct HwRtConfig {
     /// (Halton) and emits per-pixel motion vectors; the caller
     /// traces at `fsr_mode.render_size(display)` and upscales.
     pub fsr_mode: FsrMode,
+    /// Declared local light emitters (headlights et al.), grid
+    /// space — the same `lighting::EmitterUniforms` block the SW
+    /// tracer consumes (`to_grid_space` form). Empty (default)
+    /// renders byte-identically to the pre-emitter frame.
+    pub emitters: lighting::EmitterUniforms,
 }
 
 impl Default for HwRtConfig {
@@ -98,6 +103,7 @@ impl Default for HwRtConfig {
             sun_direction: [sun.x, sun.y, sun.z],
             ambient: 0.35,
             fsr_mode: FsrMode::Off,
+            emitters: lighting::EmitterUniforms::empty(),
         }
     }
 }
