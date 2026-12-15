@@ -321,13 +321,16 @@ impl Mirror {
                     }
                 }
             }
+            // UI/presentation payloads carry no world
+            // state for the mirror to track.
             MessageT::EnvironmentUpdate(_)
             | MessageT::Effects(_)
             | MessageT::UiFrame(_)
             | MessageT::MenuView(_)
+            | MessageT::HudView(_)
+            | MessageT::CraftRequirementsView(_)
             | MessageT::VideoState(_)
             | MessageT::VideoSettingsRequest(_) => {}
-            | MessageT::HudView(_) => {}
             other => return Err(format!("mirror: unexpected message {other:?}")),
         }
         Ok(())
