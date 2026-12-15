@@ -104,13 +104,37 @@ struct CraftRequirementsView;
 struct CraftRequirementsViewBuilder;
 struct CraftRequirementsViewT;
 
+struct MenuLine;
+struct MenuLineBuilder;
+struct MenuLineT;
+
+struct MenuGroup;
+struct MenuGroupBuilder;
+struct MenuGroupT;
+
 struct MenuRow;
 struct MenuRowBuilder;
 struct MenuRowT;
 
+struct MenuDetail;
+struct MenuDetailBuilder;
+struct MenuDetailT;
+
 struct MenuView;
 struct MenuViewBuilder;
 struct MenuViewT;
+
+struct HudLogSegment;
+struct HudLogSegmentBuilder;
+struct HudLogSegmentT;
+
+struct HudLogEntry;
+struct HudLogEntryBuilder;
+struct HudLogEntryT;
+
+struct HudView;
+struct HudViewBuilder;
+struct HudViewT;
 
 struct Input;
 struct InputBuilder;
@@ -427,33 +451,153 @@ enum MenuRowKind : uint8_t {
   MenuRowKind_Radio = 0,
   MenuRowKind_Row = 1,
   MenuRowKind_Button = 2,
+  /// Slice 8 (live-loop publish): a collapsible section
+  /// heading (inventory category / crafting section /
+  /// character section). `collapsed` + `count` ride on
+  /// the row; the heading's item rows follow it in
+  /// `rows` unless collapsed (then they are absent,
+  /// exactly as in the sim display model).
+  MenuRowKind_Heading = 3,
+  /// Slice 8: a plain text line (character section
+  /// lines, empty-list messages). Not selectable
+  /// unless `selected` marks it (body-part lines).
+  MenuRowKind_Text = 4,
   MenuRowKind_MIN = MenuRowKind_Radio,
-  MenuRowKind_MAX = MenuRowKind_Button
+  MenuRowKind_MAX = MenuRowKind_Text
 };
 
-inline const MenuRowKind (&EnumValuesMenuRowKind())[3] {
+inline const MenuRowKind (&EnumValuesMenuRowKind())[5] {
   static const MenuRowKind values[] = {
     MenuRowKind_Radio,
     MenuRowKind_Row,
-    MenuRowKind_Button
+    MenuRowKind_Button,
+    MenuRowKind_Heading,
+    MenuRowKind_Text
   };
   return values;
 }
 
 inline const char * const *EnumNamesMenuRowKind() {
-  static const char * const names[4] = {
+  static const char * const names[6] = {
     "Radio",
     "Row",
     "Button",
+    "Heading",
+    "Text",
     nullptr
   };
   return names;
 }
 
 inline const char *EnumNameMenuRowKind(MenuRowKind e) {
-  if (::flatbuffers::IsOutRange(e, MenuRowKind_Radio, MenuRowKind_Button)) return "";
+  if (::flatbuffers::IsOutRange(e, MenuRowKind_Radio, MenuRowKind_Text)) return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesMenuRowKind()[index];
+}
+
+/// Message-log entry category (HUD redesign, mockup 03
+/// BG3 combat log): what kind of event a log line is, as
+/// sim data — the engine colours/filters by category and
+/// segment kind, never by parsing the text. `Ambient` is
+/// the default (old payloads / uncategorised lines).
+enum MsgCategory : uint8_t {
+  MsgCategory_Ambient = 0,
+  MsgCategory_System = 1,
+  MsgCategory_PlayerAction = 2,
+  MsgCategory_EnemyAction = 3,
+  MsgCategory_DamageDealt = 4,
+  MsgCategory_DamageTaken = 5,
+  MsgCategory_Kill = 6,
+  MsgCategory_Item = 7,
+  MsgCategory_MIN = MsgCategory_Ambient,
+  MsgCategory_MAX = MsgCategory_Item
+};
+
+inline const MsgCategory (&EnumValuesMsgCategory())[8] {
+  static const MsgCategory values[] = {
+    MsgCategory_Ambient,
+    MsgCategory_System,
+    MsgCategory_PlayerAction,
+    MsgCategory_EnemyAction,
+    MsgCategory_DamageDealt,
+    MsgCategory_DamageTaken,
+    MsgCategory_Kill,
+    MsgCategory_Item
+  };
+  return values;
+}
+
+inline const char * const *EnumNamesMsgCategory() {
+  static const char * const names[9] = {
+    "Ambient",
+    "System",
+    "PlayerAction",
+    "EnemyAction",
+    "DamageDealt",
+    "DamageTaken",
+    "Kill",
+    "Item",
+    nullptr
+  };
+  return names;
+}
+
+inline const char *EnumNameMsgCategory(MsgCategory e) {
+  if (::flatbuffers::IsOutRange(e, MsgCategory_Ambient, MsgCategory_Item)) return "";
+  const size_t index = static_cast<size_t>(e);
+  return EnumNamesMsgCategory()[index];
+}
+
+/// One coloured span of a log entry (mockup 03 inline
+/// highlighting): the sim marks actor/target/number/item
+/// spans when it logs the event. Segments concatenate to
+/// the entry's plain `text` exactly.
+enum MsgSegKind : uint8_t {
+  MsgSegKind_Plain = 0,
+  MsgSegKind_Player = 1,
+  MsgSegKind_Enemy = 2,
+  MsgSegKind_DamageDealt = 3,
+  MsgSegKind_DamageTaken = 4,
+  MsgSegKind_Kill = 5,
+  MsgSegKind_Item = 6,
+  MsgSegKind_Ambient = 7,
+  MsgSegKind_MIN = MsgSegKind_Plain,
+  MsgSegKind_MAX = MsgSegKind_Ambient
+};
+
+inline const MsgSegKind (&EnumValuesMsgSegKind())[8] {
+  static const MsgSegKind values[] = {
+    MsgSegKind_Plain,
+    MsgSegKind_Player,
+    MsgSegKind_Enemy,
+    MsgSegKind_DamageDealt,
+    MsgSegKind_DamageTaken,
+    MsgSegKind_Kill,
+    MsgSegKind_Item,
+    MsgSegKind_Ambient
+  };
+  return values;
+}
+
+inline const char * const *EnumNamesMsgSegKind() {
+  static const char * const names[9] = {
+    "Plain",
+    "Player",
+    "Enemy",
+    "DamageDealt",
+    "DamageTaken",
+    "Kill",
+    "Item",
+    "Ambient",
+    nullptr
+  };
+  return names;
+}
+
+inline const char *EnumNameMsgSegKind(MsgSegKind e) {
+  if (::flatbuffers::IsOutRange(e, MsgSegKind_Plain, MsgSegKind_Ambient)) return "";
+  const size_t index = static_cast<size_t>(e);
+  return EnumNamesMsgSegKind()[index];
 }
 
 enum InputKind : uint8_t {
@@ -556,11 +700,12 @@ enum Message : uint8_t {
   Message_MenuView = 18,
   Message_VideoState = 19,
   Message_VideoSettingsRequest = 20,
+  Message_HudView = 21,
   Message_MIN = Message_NONE,
-  Message_MAX = Message_VideoSettingsRequest
+  Message_MAX = Message_HudView
 };
 
-inline const Message (&EnumValuesMessage())[21] {
+inline const Message (&EnumValuesMessage())[22] {
   static const Message values[] = {
     Message_NONE,
     Message_Hello,
@@ -582,13 +727,14 @@ inline const Message (&EnumValuesMessage())[21] {
     Message_CraftRequirementsView,
     Message_MenuView,
     Message_VideoState,
-    Message_VideoSettingsRequest
+    Message_VideoSettingsRequest,
+    Message_HudView
   };
   return values;
 }
 
 inline const char * const *EnumNamesMessage() {
-  static const char * const names[22] = {
+  static const char * const names[23] = {
     "NONE",
     "Hello",
     "HelloAck",
@@ -610,13 +756,14 @@ inline const char * const *EnumNamesMessage() {
     "MenuView",
     "VideoState",
     "VideoSettingsRequest",
+    "HudView",
     nullptr
   };
   return names;
 }
 
 inline const char *EnumNameMessage(Message e) {
-  if (::flatbuffers::IsOutRange(e, Message_NONE, Message_VideoSettingsRequest)) return "";
+  if (::flatbuffers::IsOutRange(e, Message_NONE, Message_HudView)) return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesMessage()[index];
 }
@@ -705,6 +852,10 @@ template<> struct MessageTraits<cdda::ipc::VideoSettingsRequest> {
   static const Message enum_value = Message_VideoSettingsRequest;
 };
 
+template<> struct MessageTraits<cdda::ipc::HudView> {
+  static const Message enum_value = Message_HudView;
+};
+
 template<typename T> struct MessageUnionTraits {
   static const Message enum_value = Message_NONE;
 };
@@ -787,6 +938,10 @@ template<> struct MessageUnionTraits<cdda::ipc::VideoStateT> {
 
 template<> struct MessageUnionTraits<cdda::ipc::VideoSettingsRequestT> {
   static const Message enum_value = Message_VideoSettingsRequest;
+};
+
+template<> struct MessageUnionTraits<cdda::ipc::HudViewT> {
+  static const Message enum_value = Message_HudView;
 };
 
 struct MessageUnion {
@@ -978,6 +1133,14 @@ struct MessageUnion {
   const cdda::ipc::VideoSettingsRequestT *AsVideoSettingsRequest() const {
     return type == Message_VideoSettingsRequest ?
       reinterpret_cast<const cdda::ipc::VideoSettingsRequestT *>(value) : nullptr;
+  }
+  cdda::ipc::HudViewT *AsHudView() {
+    return type == Message_HudView ?
+      reinterpret_cast<cdda::ipc::HudViewT *>(value) : nullptr;
+  }
+  const cdda::ipc::HudViewT *AsHudView() const {
+    return type == Message_HudView ?
+      reinterpret_cast<const cdda::ipc::HudViewT *>(value) : nullptr;
   }
 };
 
@@ -4620,6 +4783,232 @@ inline ::flatbuffers::Offset<CraftRequirementsView> CreateCraftRequirementsViewD
 
 ::flatbuffers::Offset<CraftRequirementsView> CreateCraftRequirementsView(::flatbuffers::FlatBufferBuilder &_fbb, const CraftRequirementsViewT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
 
+struct MenuLineT : public ::flatbuffers::NativeTable {
+  typedef MenuLine TableType;
+  std::string label{};
+  std::string value{};
+  bool ok = false;
+  bool has_ok = false;
+  std::string id{};
+  bool selected = false;
+};
+
+/// One label/value line inside a MenuDetail / MenuGroup /
+/// HudView (slice 8). The sim publishes DATA, never
+/// pixels: in Modern the engine draws these lines via
+/// Blitz, so every fact a Modern document shows must
+/// ride in a line/row/detail field like this one.
+/// `ok` is meaningful only when `has_ok` (requirement
+/// lines: met vs missing); `id` is the document element
+/// id when the line is clickable (body-part lines),
+/// absent/empty otherwise.
+struct MenuLine FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef MenuLineT NativeTableType;
+  typedef MenuLineBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_LABEL = 4,
+    VT_VALUE = 6,
+    VT_OK = 8,
+    VT_HAS_OK = 10,
+    VT_ID = 12,
+    VT_SELECTED = 14
+  };
+  const ::flatbuffers::String *label() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_LABEL);
+  }
+  const ::flatbuffers::String *value() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_VALUE);
+  }
+  bool ok() const {
+    return GetField<uint8_t>(VT_OK, 0) != 0;
+  }
+  bool has_ok() const {
+    return GetField<uint8_t>(VT_HAS_OK, 0) != 0;
+  }
+  const ::flatbuffers::String *id() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_ID);
+  }
+  bool selected() const {
+    return GetField<uint8_t>(VT_SELECTED, 0) != 0;
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyOffset(verifier, VT_LABEL) &&
+           verifier.VerifyString(label()) &&
+           VerifyOffset(verifier, VT_VALUE) &&
+           verifier.VerifyString(value()) &&
+           VerifyField<uint8_t>(verifier, VT_OK, 1) &&
+           VerifyField<uint8_t>(verifier, VT_HAS_OK, 1) &&
+           VerifyOffset(verifier, VT_ID) &&
+           verifier.VerifyString(id()) &&
+           VerifyField<uint8_t>(verifier, VT_SELECTED, 1) &&
+           verifier.EndTable();
+  }
+  MenuLineT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(MenuLineT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<MenuLine> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuLineT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct MenuLineBuilder {
+  typedef MenuLine Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_label(::flatbuffers::Offset<::flatbuffers::String> label) {
+    fbb_.AddOffset(MenuLine::VT_LABEL, label);
+  }
+  void add_value(::flatbuffers::Offset<::flatbuffers::String> value) {
+    fbb_.AddOffset(MenuLine::VT_VALUE, value);
+  }
+  void add_ok(bool ok) {
+    fbb_.AddElement<uint8_t>(MenuLine::VT_OK, static_cast<uint8_t>(ok), 0);
+  }
+  void add_has_ok(bool has_ok) {
+    fbb_.AddElement<uint8_t>(MenuLine::VT_HAS_OK, static_cast<uint8_t>(has_ok), 0);
+  }
+  void add_id(::flatbuffers::Offset<::flatbuffers::String> id) {
+    fbb_.AddOffset(MenuLine::VT_ID, id);
+  }
+  void add_selected(bool selected) {
+    fbb_.AddElement<uint8_t>(MenuLine::VT_SELECTED, static_cast<uint8_t>(selected), 0);
+  }
+  explicit MenuLineBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<MenuLine> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<MenuLine>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<MenuLine> CreateMenuLine(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    ::flatbuffers::Offset<::flatbuffers::String> label = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> value = 0,
+    bool ok = false,
+    bool has_ok = false,
+    ::flatbuffers::Offset<::flatbuffers::String> id = 0,
+    bool selected = false) {
+  MenuLineBuilder builder_(_fbb);
+  builder_.add_id(id);
+  builder_.add_value(value);
+  builder_.add_label(label);
+  builder_.add_selected(selected);
+  builder_.add_has_ok(has_ok);
+  builder_.add_ok(ok);
+  return builder_.Finish();
+}
+
+inline ::flatbuffers::Offset<MenuLine> CreateMenuLineDirect(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    const char *label = nullptr,
+    const char *value = nullptr,
+    bool ok = false,
+    bool has_ok = false,
+    const char *id = nullptr,
+    bool selected = false) {
+  auto label__ = label ? _fbb.CreateString(label) : 0;
+  auto value__ = value ? _fbb.CreateString(value) : 0;
+  auto id__ = id ? _fbb.CreateString(id) : 0;
+  return cdda::ipc::CreateMenuLine(
+      _fbb,
+      label__,
+      value__,
+      ok,
+      has_ok,
+      id__,
+      selected);
+}
+
+::flatbuffers::Offset<MenuLine> CreateMenuLine(::flatbuffers::FlatBufferBuilder &_fbb, const MenuLineT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
+struct MenuGroupT : public ::flatbuffers::NativeTable {
+  typedef MenuGroup TableType;
+  std::string title{};
+  std::vector<std::unique_ptr<cdda::ipc::MenuLineT>> lines{};
+  MenuGroupT() = default;
+  MenuGroupT(const MenuGroupT &o);
+  MenuGroupT(MenuGroupT&&) FLATBUFFERS_NOEXCEPT = default;
+  MenuGroupT &operator=(MenuGroupT o) FLATBUFFERS_NOEXCEPT;
+};
+
+/// A titled group of lines (slice 8): the worn pane,
+/// the body-part panel, SKILLS/COMPONENTS/TOOLS/RESULT
+/// in the crafting detail, ARMOR/EFFECTS in the
+/// character detail.
+struct MenuGroup FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef MenuGroupT NativeTableType;
+  typedef MenuGroupBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_TITLE = 4,
+    VT_LINES = 6
+  };
+  const ::flatbuffers::String *title() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_TITLE);
+  }
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuLine>> *lines() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuLine>> *>(VT_LINES);
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyOffset(verifier, VT_TITLE) &&
+           verifier.VerifyString(title()) &&
+           VerifyOffset(verifier, VT_LINES) &&
+           verifier.VerifyVector(lines()) &&
+           verifier.VerifyVectorOfTables(lines()) &&
+           verifier.EndTable();
+  }
+  MenuGroupT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(MenuGroupT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<MenuGroup> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuGroupT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct MenuGroupBuilder {
+  typedef MenuGroup Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_title(::flatbuffers::Offset<::flatbuffers::String> title) {
+    fbb_.AddOffset(MenuGroup::VT_TITLE, title);
+  }
+  void add_lines(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuLine>>> lines) {
+    fbb_.AddOffset(MenuGroup::VT_LINES, lines);
+  }
+  explicit MenuGroupBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<MenuGroup> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<MenuGroup>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<MenuGroup> CreateMenuGroup(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    ::flatbuffers::Offset<::flatbuffers::String> title = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuLine>>> lines = 0) {
+  MenuGroupBuilder builder_(_fbb);
+  builder_.add_lines(lines);
+  builder_.add_title(title);
+  return builder_.Finish();
+}
+
+inline ::flatbuffers::Offset<MenuGroup> CreateMenuGroupDirect(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    const char *title = nullptr,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::MenuLine>> *lines = nullptr) {
+  auto title__ = title ? _fbb.CreateString(title) : 0;
+  auto lines__ = lines ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuLine>>(*lines) : 0;
+  return cdda::ipc::CreateMenuGroup(
+      _fbb,
+      title__,
+      lines__);
+}
+
+::flatbuffers::Offset<MenuGroup> CreateMenuGroup(::flatbuffers::FlatBufferBuilder &_fbb, const MenuGroupT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
 struct MenuRowT : public ::flatbuffers::NativeTable {
   typedef MenuRow TableType;
   std::string id{};
@@ -4630,6 +5019,13 @@ struct MenuRowT : public ::flatbuffers::NativeTable {
   std::string checked_text{};
   int32_t grid_row = -1;
   bool enabled = true;
+  std::vector<std::string> columns{};
+  bool collapsed = false;
+  int32_t count = 0;
+  bool favorite = false;
+  bool craftable = false;
+  int32_t ordinal = -1;
+  std::vector<int32_t> action_keys{};
 };
 
 struct MenuRow FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
@@ -4643,7 +5039,14 @@ struct MenuRow FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_SELECTED = 12,
     VT_CHECKED_TEXT = 14,
     VT_GRID_ROW = 16,
-    VT_ENABLED = 18
+    VT_ENABLED = 18,
+    VT_COLUMNS = 20,
+    VT_COLLAPSED = 22,
+    VT_COUNT = 24,
+    VT_FAVORITE = 26,
+    VT_CRAFTABLE = 28,
+    VT_ORDINAL = 30,
+    VT_ACTION_KEYS = 32
   };
   /// Stable id, e.g. "modern-radio", "ov-inventory". The
   /// document element id; hit-testing resolves through it.
@@ -4687,6 +5090,50 @@ struct MenuRow FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   bool enabled() const {
     return GetField<uint8_t>(VT_ENABLED, 1) != 0;
   }
+  /// Slice 8 appended fields (additive; old readers
+  /// ignore them, old data reads as absent/default):
+  /// extra display columns after the label, formatted
+  /// sim-side exactly as the in-process document
+  /// formats them (inventory weight/volume columns).
+  const ::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>> *columns() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>> *>(VT_COLUMNS);
+  }
+  /// Heading rows: the section is collapsed (its item
+  /// rows are absent from `rows`).
+  bool collapsed() const {
+    return GetField<uint8_t>(VT_COLLAPSED, 0) != 0;
+  }
+  /// Heading rows: stacks/recipes/lines in the section
+  /// (the collapsed heading's count). Item rows: the
+  /// stack count (the " xN" suffix when > 1).
+  int32_t count() const {
+    return GetField<int32_t>(VT_COUNT, 0);
+  }
+  /// Recipe rows: session favourite (the star).
+  bool favorite() const {
+    return GetField<uint8_t>(VT_FAVORITE, 0) != 0;
+  }
+  /// Recipe rows: requirements met (the craftable
+  /// status dot / class).
+  bool craftable() const {
+    return GetField<uint8_t>(VT_CRAFTABLE, 0) != 0;
+  }
+  /// Item/recipe/tab ordinal in the sim display model
+  /// (the cursor's range for item/recipe rows); the
+  /// row `id` carries the same number for click
+  /// dispatch. -1 = no ordinal.
+  int32_t ordinal() const {
+    return GetField<int32_t>(VT_ORDINAL, -1);
+  }
+  /// Button rows: the key inputs a click sends, in
+  /// order (key codes as in Input.key_code: printable
+  /// chars are their code points, Enter is 0x1002).
+  /// Absent/empty = the click is a mouse-only
+  /// `menu-action:<id>` Text input (section toggles,
+  /// tab/row/part selection) or inert (Examine).
+  const ::flatbuffers::Vector<int32_t> *action_keys() const {
+    return GetPointer<const ::flatbuffers::Vector<int32_t> *>(VT_ACTION_KEYS);
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyOffset(verifier, VT_ID) &&
@@ -4701,6 +5148,16 @@ struct MenuRow FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            verifier.VerifyString(checked_text()) &&
            VerifyField<int32_t>(verifier, VT_GRID_ROW, 4) &&
            VerifyField<uint8_t>(verifier, VT_ENABLED, 1) &&
+           VerifyOffset(verifier, VT_COLUMNS) &&
+           verifier.VerifyVector(columns()) &&
+           verifier.VerifyVectorOfStrings(columns()) &&
+           VerifyField<uint8_t>(verifier, VT_COLLAPSED, 1) &&
+           VerifyField<int32_t>(verifier, VT_COUNT, 4) &&
+           VerifyField<uint8_t>(verifier, VT_FAVORITE, 1) &&
+           VerifyField<uint8_t>(verifier, VT_CRAFTABLE, 1) &&
+           VerifyField<int32_t>(verifier, VT_ORDINAL, 4) &&
+           VerifyOffset(verifier, VT_ACTION_KEYS) &&
+           verifier.VerifyVector(action_keys()) &&
            verifier.EndTable();
   }
   MenuRowT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -4736,6 +5193,27 @@ struct MenuRowBuilder {
   void add_enabled(bool enabled) {
     fbb_.AddElement<uint8_t>(MenuRow::VT_ENABLED, static_cast<uint8_t>(enabled), 1);
   }
+  void add_columns(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>>> columns) {
+    fbb_.AddOffset(MenuRow::VT_COLUMNS, columns);
+  }
+  void add_collapsed(bool collapsed) {
+    fbb_.AddElement<uint8_t>(MenuRow::VT_COLLAPSED, static_cast<uint8_t>(collapsed), 0);
+  }
+  void add_count(int32_t count) {
+    fbb_.AddElement<int32_t>(MenuRow::VT_COUNT, count, 0);
+  }
+  void add_favorite(bool favorite) {
+    fbb_.AddElement<uint8_t>(MenuRow::VT_FAVORITE, static_cast<uint8_t>(favorite), 0);
+  }
+  void add_craftable(bool craftable) {
+    fbb_.AddElement<uint8_t>(MenuRow::VT_CRAFTABLE, static_cast<uint8_t>(craftable), 0);
+  }
+  void add_ordinal(int32_t ordinal) {
+    fbb_.AddElement<int32_t>(MenuRow::VT_ORDINAL, ordinal, -1);
+  }
+  void add_action_keys(::flatbuffers::Offset<::flatbuffers::Vector<int32_t>> action_keys) {
+    fbb_.AddOffset(MenuRow::VT_ACTION_KEYS, action_keys);
+  }
   explicit MenuRowBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -4756,13 +5234,27 @@ inline ::flatbuffers::Offset<MenuRow> CreateMenuRow(
     bool selected = false,
     ::flatbuffers::Offset<::flatbuffers::String> checked_text = 0,
     int32_t grid_row = -1,
-    bool enabled = true) {
+    bool enabled = true,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>>> columns = 0,
+    bool collapsed = false,
+    int32_t count = 0,
+    bool favorite = false,
+    bool craftable = false,
+    int32_t ordinal = -1,
+    ::flatbuffers::Offset<::flatbuffers::Vector<int32_t>> action_keys = 0) {
   MenuRowBuilder builder_(_fbb);
+  builder_.add_action_keys(action_keys);
+  builder_.add_ordinal(ordinal);
+  builder_.add_count(count);
+  builder_.add_columns(columns);
   builder_.add_grid_row(grid_row);
   builder_.add_checked_text(checked_text);
   builder_.add_detail(detail);
   builder_.add_label(label);
   builder_.add_id(id);
+  builder_.add_craftable(craftable);
+  builder_.add_favorite(favorite);
+  builder_.add_collapsed(collapsed);
   builder_.add_enabled(enabled);
   builder_.add_selected(selected);
   builder_.add_kind(kind);
@@ -4778,11 +5270,20 @@ inline ::flatbuffers::Offset<MenuRow> CreateMenuRowDirect(
     bool selected = false,
     const char *checked_text = nullptr,
     int32_t grid_row = -1,
-    bool enabled = true) {
+    bool enabled = true,
+    const std::vector<::flatbuffers::Offset<::flatbuffers::String>> *columns = nullptr,
+    bool collapsed = false,
+    int32_t count = 0,
+    bool favorite = false,
+    bool craftable = false,
+    int32_t ordinal = -1,
+    const std::vector<int32_t> *action_keys = nullptr) {
   auto id__ = id ? _fbb.CreateString(id) : 0;
   auto label__ = label ? _fbb.CreateString(label) : 0;
   auto detail__ = detail ? _fbb.CreateString(detail) : 0;
   auto checked_text__ = checked_text ? _fbb.CreateString(checked_text) : 0;
+  auto columns__ = columns ? _fbb.CreateVector<::flatbuffers::Offset<::flatbuffers::String>>(*columns) : 0;
+  auto action_keys__ = action_keys ? _fbb.CreateVector<int32_t>(*action_keys) : 0;
   return cdda::ipc::CreateMenuRow(
       _fbb,
       id__,
@@ -4792,10 +5293,216 @@ inline ::flatbuffers::Offset<MenuRow> CreateMenuRowDirect(
       selected,
       checked_text__,
       grid_row,
-      enabled);
+      enabled,
+      columns__,
+      collapsed,
+      count,
+      favorite,
+      craftable,
+      ordinal,
+      action_keys__);
 }
 
 ::flatbuffers::Offset<MenuRow> CreateMenuRow(::flatbuffers::FlatBufferBuilder &_fbb, const MenuRowT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
+struct MenuDetailT : public ::flatbuffers::NativeTable {
+  typedef MenuDetail TableType;
+  std::string title{};
+  std::string description{};
+  std::string verdict{};
+  bool verdict_ok = false;
+  bool has_verdict = false;
+  std::vector<std::unique_ptr<cdda::ipc::MenuLineT>> stats{};
+  std::vector<std::unique_ptr<cdda::ipc::MenuGroupT>> groups{};
+  std::vector<std::unique_ptr<cdda::ipc::MenuRowT>> buttons{};
+  std::vector<std::string> notes{};
+  MenuDetailT() = default;
+  MenuDetailT(const MenuDetailT &o);
+  MenuDetailT(MenuDetailT&&) FLATBUFFERS_NOEXCEPT = default;
+  MenuDetailT &operator=(MenuDetailT o) FLATBUFFERS_NOEXCEPT;
+};
+
+/// The detail pane of a Modern menu (slice 8): the
+/// cursor item / recipe / body part, structured. Every
+/// datum the in-process detail pane reads rides here;
+/// the engine template renders it verbatim.
+struct MenuDetail FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef MenuDetailT NativeTableType;
+  typedef MenuDetailBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_TITLE = 4,
+    VT_DESCRIPTION = 6,
+    VT_VERDICT = 8,
+    VT_VERDICT_OK = 10,
+    VT_HAS_VERDICT = 12,
+    VT_STATS = 14,
+    VT_GROUPS = 16,
+    VT_BUTTONS = 18,
+    VT_NOTES = 20
+  };
+  const ::flatbuffers::String *title() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_TITLE);
+  }
+  const ::flatbuffers::String *description() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_DESCRIPTION);
+  }
+  /// Head verdict text (crafting), meaningful only
+  /// when `has_verdict`; `verdict_ok` is its met/missing
+  /// class.
+  const ::flatbuffers::String *verdict() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_VERDICT);
+  }
+  bool verdict_ok() const {
+    return GetField<uint8_t>(VT_VERDICT_OK, 0) != 0;
+  }
+  bool has_verdict() const {
+    return GetField<uint8_t>(VT_HAS_VERDICT, 0) != 0;
+  }
+  /// Label/value stat lines, in display order.
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuLine>> *stats() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuLine>> *>(VT_STATS);
+  }
+  /// Titled line groups (SKILLS/.../RESULT,
+  /// ARMOR ON THIS PART / EFFECTS), in display order.
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuGroup>> *groups() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuGroup>> *>(VT_GROUPS);
+  }
+  /// Clickable buttons (item verbs, favourite, Craft);
+  /// each carries its `action_keys`.
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>> *buttons() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>> *>(VT_BUTTONS);
+  }
+  /// Footnote lines under the buttons, verbatim.
+  const ::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>> *notes() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>> *>(VT_NOTES);
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyOffset(verifier, VT_TITLE) &&
+           verifier.VerifyString(title()) &&
+           VerifyOffset(verifier, VT_DESCRIPTION) &&
+           verifier.VerifyString(description()) &&
+           VerifyOffset(verifier, VT_VERDICT) &&
+           verifier.VerifyString(verdict()) &&
+           VerifyField<uint8_t>(verifier, VT_VERDICT_OK, 1) &&
+           VerifyField<uint8_t>(verifier, VT_HAS_VERDICT, 1) &&
+           VerifyOffset(verifier, VT_STATS) &&
+           verifier.VerifyVector(stats()) &&
+           verifier.VerifyVectorOfTables(stats()) &&
+           VerifyOffset(verifier, VT_GROUPS) &&
+           verifier.VerifyVector(groups()) &&
+           verifier.VerifyVectorOfTables(groups()) &&
+           VerifyOffset(verifier, VT_BUTTONS) &&
+           verifier.VerifyVector(buttons()) &&
+           verifier.VerifyVectorOfTables(buttons()) &&
+           VerifyOffset(verifier, VT_NOTES) &&
+           verifier.VerifyVector(notes()) &&
+           verifier.VerifyVectorOfStrings(notes()) &&
+           verifier.EndTable();
+  }
+  MenuDetailT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(MenuDetailT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<MenuDetail> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuDetailT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct MenuDetailBuilder {
+  typedef MenuDetail Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_title(::flatbuffers::Offset<::flatbuffers::String> title) {
+    fbb_.AddOffset(MenuDetail::VT_TITLE, title);
+  }
+  void add_description(::flatbuffers::Offset<::flatbuffers::String> description) {
+    fbb_.AddOffset(MenuDetail::VT_DESCRIPTION, description);
+  }
+  void add_verdict(::flatbuffers::Offset<::flatbuffers::String> verdict) {
+    fbb_.AddOffset(MenuDetail::VT_VERDICT, verdict);
+  }
+  void add_verdict_ok(bool verdict_ok) {
+    fbb_.AddElement<uint8_t>(MenuDetail::VT_VERDICT_OK, static_cast<uint8_t>(verdict_ok), 0);
+  }
+  void add_has_verdict(bool has_verdict) {
+    fbb_.AddElement<uint8_t>(MenuDetail::VT_HAS_VERDICT, static_cast<uint8_t>(has_verdict), 0);
+  }
+  void add_stats(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuLine>>> stats) {
+    fbb_.AddOffset(MenuDetail::VT_STATS, stats);
+  }
+  void add_groups(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuGroup>>> groups) {
+    fbb_.AddOffset(MenuDetail::VT_GROUPS, groups);
+  }
+  void add_buttons(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>>> buttons) {
+    fbb_.AddOffset(MenuDetail::VT_BUTTONS, buttons);
+  }
+  void add_notes(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>>> notes) {
+    fbb_.AddOffset(MenuDetail::VT_NOTES, notes);
+  }
+  explicit MenuDetailBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<MenuDetail> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<MenuDetail>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<MenuDetail> CreateMenuDetail(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    ::flatbuffers::Offset<::flatbuffers::String> title = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> description = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> verdict = 0,
+    bool verdict_ok = false,
+    bool has_verdict = false,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuLine>>> stats = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuGroup>>> groups = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>>> buttons = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>>> notes = 0) {
+  MenuDetailBuilder builder_(_fbb);
+  builder_.add_notes(notes);
+  builder_.add_buttons(buttons);
+  builder_.add_groups(groups);
+  builder_.add_stats(stats);
+  builder_.add_verdict(verdict);
+  builder_.add_description(description);
+  builder_.add_title(title);
+  builder_.add_has_verdict(has_verdict);
+  builder_.add_verdict_ok(verdict_ok);
+  return builder_.Finish();
+}
+
+inline ::flatbuffers::Offset<MenuDetail> CreateMenuDetailDirect(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    const char *title = nullptr,
+    const char *description = nullptr,
+    const char *verdict = nullptr,
+    bool verdict_ok = false,
+    bool has_verdict = false,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::MenuLine>> *stats = nullptr,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::MenuGroup>> *groups = nullptr,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::MenuRow>> *buttons = nullptr,
+    const std::vector<::flatbuffers::Offset<::flatbuffers::String>> *notes = nullptr) {
+  auto title__ = title ? _fbb.CreateString(title) : 0;
+  auto description__ = description ? _fbb.CreateString(description) : 0;
+  auto verdict__ = verdict ? _fbb.CreateString(verdict) : 0;
+  auto stats__ = stats ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuLine>>(*stats) : 0;
+  auto groups__ = groups ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuGroup>>(*groups) : 0;
+  auto buttons__ = buttons ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuRow>>(*buttons) : 0;
+  auto notes__ = notes ? _fbb.CreateVector<::flatbuffers::Offset<::flatbuffers::String>>(*notes) : 0;
+  return cdda::ipc::CreateMenuDetail(
+      _fbb,
+      title__,
+      description__,
+      verdict__,
+      verdict_ok,
+      has_verdict,
+      stats__,
+      groups__,
+      buttons__,
+      notes__);
+}
+
+::flatbuffers::Offset<MenuDetail> CreateMenuDetail(::flatbuffers::FlatBufferBuilder &_fbb, const MenuDetailT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
 
 struct MenuViewT : public ::flatbuffers::NativeTable {
   typedef MenuView TableType;
@@ -4806,6 +5513,16 @@ struct MenuViewT : public ::flatbuffers::NativeTable {
   std::string footer{};
   uint32_t cell_w = 0;
   uint32_t cell_h = 0;
+  std::vector<std::unique_ptr<cdda::ipc::MenuRowT>> tabs{};
+  std::vector<std::unique_ptr<cdda::ipc::MenuRowT>> subtabs{};
+  std::string search_text{};
+  int32_t match_count = -1;
+  std::unique_ptr<cdda::ipc::MenuDetailT> detail{};
+  std::vector<std::unique_ptr<cdda::ipc::MenuGroupT>> panels{};
+  std::vector<std::string> flags{};
+  std::string header_line{};
+  std::string list_note{};
+  std::unique_ptr<cdda::ipc::CraftRequirementsViewT> requirements{};
   MenuViewT() = default;
   MenuViewT(const MenuViewT &o);
   MenuViewT(MenuViewT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -4822,7 +5539,17 @@ struct MenuView FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_CURSOR = 10,
     VT_FOOTER = 12,
     VT_CELL_W = 14,
-    VT_CELL_H = 16
+    VT_CELL_H = 16,
+    VT_TABS = 18,
+    VT_SUBTABS = 20,
+    VT_SEARCH_TEXT = 22,
+    VT_MATCH_COUNT = 24,
+    VT_DETAIL = 26,
+    VT_PANELS = 28,
+    VT_FLAGS = 30,
+    VT_HEADER_LINE = 32,
+    VT_LIST_NOTE = 34,
+    VT_REQUIREMENTS = 36
   };
   /// e.g. "options", "inventory".
   const ::flatbuffers::String *menu_id() const {
@@ -4852,6 +5579,59 @@ struct MenuView FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   uint32_t cell_h() const {
     return GetField<uint32_t>(VT_CELL_H, 0);
   }
+  /// Slice 8 appended fields (additive): everything the
+  /// Modern Inventory/Crafting/Character documents read
+  /// beyond `rows`, so the live-loop document built
+  /// from this payload alone equals the in-process one.
+  /// Category tabs (id/label/selected/ordinal).
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>> *tabs() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>> *>(VT_TABS);
+  }
+  /// Subcategory tabs (crafting).
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>> *subtabs() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>> *>(VT_SUBTABS);
+  }
+  /// Search-box text (the effective filter; empty =
+  /// placeholder).
+  const ::flatbuffers::String *search_text() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_SEARCH_TEXT);
+  }
+  /// Search matches before collapse hides rows.
+  /// -1 = no search box (Character).
+  int32_t match_count() const {
+    return GetField<int32_t>(VT_MATCH_COUNT, -1);
+  }
+  /// The detail pane for the cursor selection.
+  const cdda::ipc::MenuDetail *detail() const {
+    return GetPointer<const cdda::ipc::MenuDetail *>(VT_DETAIL);
+  }
+  /// Side panels (inventory worn pane, character body
+  /// panel), in display order.
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuGroup>> *panels() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuGroup>> *>(VT_PANELS);
+  }
+  /// Named boolean states the template keys off
+  /// (e.g. "can_craft_only", "body_map").
+  const ::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>> *flags() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>> *>(VT_FLAGS);
+  }
+  /// Header line above/below the list (inventory
+  /// capacity line), verbatim.
+  const ::flatbuffers::String *header_line() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_HEADER_LINE);
+  }
+  /// Note under the list (crafting window note /
+  /// empty-list message), verbatim; absent/empty = none.
+  const ::flatbuffers::String *list_note() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_LIST_NOTE);
+  }
+  /// The crafting requirements verdict for the cursor
+  /// recipe, riding in the payload (the standalone
+  /// CraftRequirementsView message still precedes the
+  /// UiFrame as before; this is the same evaluation).
+  const cdda::ipc::CraftRequirementsView *requirements() const {
+    return GetPointer<const cdda::ipc::CraftRequirementsView *>(VT_REQUIREMENTS);
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyOffset(verifier, VT_MENU_ID) &&
@@ -4866,6 +5646,29 @@ struct MenuView FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            verifier.VerifyString(footer()) &&
            VerifyField<uint32_t>(verifier, VT_CELL_W, 4) &&
            VerifyField<uint32_t>(verifier, VT_CELL_H, 4) &&
+           VerifyOffset(verifier, VT_TABS) &&
+           verifier.VerifyVector(tabs()) &&
+           verifier.VerifyVectorOfTables(tabs()) &&
+           VerifyOffset(verifier, VT_SUBTABS) &&
+           verifier.VerifyVector(subtabs()) &&
+           verifier.VerifyVectorOfTables(subtabs()) &&
+           VerifyOffset(verifier, VT_SEARCH_TEXT) &&
+           verifier.VerifyString(search_text()) &&
+           VerifyField<int32_t>(verifier, VT_MATCH_COUNT, 4) &&
+           VerifyOffset(verifier, VT_DETAIL) &&
+           verifier.VerifyTable(detail()) &&
+           VerifyOffset(verifier, VT_PANELS) &&
+           verifier.VerifyVector(panels()) &&
+           verifier.VerifyVectorOfTables(panels()) &&
+           VerifyOffset(verifier, VT_FLAGS) &&
+           verifier.VerifyVector(flags()) &&
+           verifier.VerifyVectorOfStrings(flags()) &&
+           VerifyOffset(verifier, VT_HEADER_LINE) &&
+           verifier.VerifyString(header_line()) &&
+           VerifyOffset(verifier, VT_LIST_NOTE) &&
+           verifier.VerifyString(list_note()) &&
+           VerifyOffset(verifier, VT_REQUIREMENTS) &&
+           verifier.VerifyTable(requirements()) &&
            verifier.EndTable();
   }
   MenuViewT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -4898,6 +5701,36 @@ struct MenuViewBuilder {
   void add_cell_h(uint32_t cell_h) {
     fbb_.AddElement<uint32_t>(MenuView::VT_CELL_H, cell_h, 0);
   }
+  void add_tabs(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>>> tabs) {
+    fbb_.AddOffset(MenuView::VT_TABS, tabs);
+  }
+  void add_subtabs(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>>> subtabs) {
+    fbb_.AddOffset(MenuView::VT_SUBTABS, subtabs);
+  }
+  void add_search_text(::flatbuffers::Offset<::flatbuffers::String> search_text) {
+    fbb_.AddOffset(MenuView::VT_SEARCH_TEXT, search_text);
+  }
+  void add_match_count(int32_t match_count) {
+    fbb_.AddElement<int32_t>(MenuView::VT_MATCH_COUNT, match_count, -1);
+  }
+  void add_detail(::flatbuffers::Offset<cdda::ipc::MenuDetail> detail) {
+    fbb_.AddOffset(MenuView::VT_DETAIL, detail);
+  }
+  void add_panels(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuGroup>>> panels) {
+    fbb_.AddOffset(MenuView::VT_PANELS, panels);
+  }
+  void add_flags(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>>> flags) {
+    fbb_.AddOffset(MenuView::VT_FLAGS, flags);
+  }
+  void add_header_line(::flatbuffers::Offset<::flatbuffers::String> header_line) {
+    fbb_.AddOffset(MenuView::VT_HEADER_LINE, header_line);
+  }
+  void add_list_note(::flatbuffers::Offset<::flatbuffers::String> list_note) {
+    fbb_.AddOffset(MenuView::VT_LIST_NOTE, list_note);
+  }
+  void add_requirements(::flatbuffers::Offset<cdda::ipc::CraftRequirementsView> requirements) {
+    fbb_.AddOffset(MenuView::VT_REQUIREMENTS, requirements);
+  }
   explicit MenuViewBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -4917,8 +5750,28 @@ inline ::flatbuffers::Offset<MenuView> CreateMenuView(
     int32_t cursor = 0,
     ::flatbuffers::Offset<::flatbuffers::String> footer = 0,
     uint32_t cell_w = 0,
-    uint32_t cell_h = 0) {
+    uint32_t cell_h = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>>> tabs = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>>> subtabs = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> search_text = 0,
+    int32_t match_count = -1,
+    ::flatbuffers::Offset<cdda::ipc::MenuDetail> detail = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuGroup>>> panels = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>>> flags = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> header_line = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> list_note = 0,
+    ::flatbuffers::Offset<cdda::ipc::CraftRequirementsView> requirements = 0) {
   MenuViewBuilder builder_(_fbb);
+  builder_.add_requirements(requirements);
+  builder_.add_list_note(list_note);
+  builder_.add_header_line(header_line);
+  builder_.add_flags(flags);
+  builder_.add_panels(panels);
+  builder_.add_detail(detail);
+  builder_.add_match_count(match_count);
+  builder_.add_search_text(search_text);
+  builder_.add_subtabs(subtabs);
+  builder_.add_tabs(tabs);
   builder_.add_cell_h(cell_h);
   builder_.add_cell_w(cell_w);
   builder_.add_footer(footer);
@@ -4937,11 +5790,28 @@ inline ::flatbuffers::Offset<MenuView> CreateMenuViewDirect(
     int32_t cursor = 0,
     const char *footer = nullptr,
     uint32_t cell_w = 0,
-    uint32_t cell_h = 0) {
+    uint32_t cell_h = 0,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::MenuRow>> *tabs = nullptr,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::MenuRow>> *subtabs = nullptr,
+    const char *search_text = nullptr,
+    int32_t match_count = -1,
+    ::flatbuffers::Offset<cdda::ipc::MenuDetail> detail = 0,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::MenuGroup>> *panels = nullptr,
+    const std::vector<::flatbuffers::Offset<::flatbuffers::String>> *flags = nullptr,
+    const char *header_line = nullptr,
+    const char *list_note = nullptr,
+    ::flatbuffers::Offset<cdda::ipc::CraftRequirementsView> requirements = 0) {
   auto menu_id__ = menu_id ? _fbb.CreateString(menu_id) : 0;
   auto title__ = title ? _fbb.CreateString(title) : 0;
   auto rows__ = rows ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuRow>>(*rows) : 0;
   auto footer__ = footer ? _fbb.CreateString(footer) : 0;
+  auto tabs__ = tabs ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuRow>>(*tabs) : 0;
+  auto subtabs__ = subtabs ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuRow>>(*subtabs) : 0;
+  auto search_text__ = search_text ? _fbb.CreateString(search_text) : 0;
+  auto panels__ = panels ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuGroup>>(*panels) : 0;
+  auto flags__ = flags ? _fbb.CreateVector<::flatbuffers::Offset<::flatbuffers::String>>(*flags) : 0;
+  auto header_line__ = header_line ? _fbb.CreateString(header_line) : 0;
+  auto list_note__ = list_note ? _fbb.CreateString(list_note) : 0;
   return cdda::ipc::CreateMenuView(
       _fbb,
       menu_id__,
@@ -4950,10 +5820,384 @@ inline ::flatbuffers::Offset<MenuView> CreateMenuViewDirect(
       cursor,
       footer__,
       cell_w,
-      cell_h);
+      cell_h,
+      tabs__,
+      subtabs__,
+      search_text__,
+      match_count,
+      detail,
+      panels__,
+      flags__,
+      header_line__,
+      list_note__,
+      requirements);
 }
 
 ::flatbuffers::Offset<MenuView> CreateMenuView(::flatbuffers::FlatBufferBuilder &_fbb, const MenuViewT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
+struct HudLogSegmentT : public ::flatbuffers::NativeTable {
+  typedef HudLogSegment TableType;
+  std::string text{};
+  cdda::ipc::MsgSegKind kind = cdda::ipc::MsgSegKind_Plain;
+};
+
+struct HudLogSegment FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef HudLogSegmentT NativeTableType;
+  typedef HudLogSegmentBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_TEXT = 4,
+    VT_KIND = 6
+  };
+  const ::flatbuffers::String *text() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_TEXT);
+  }
+  cdda::ipc::MsgSegKind kind() const {
+    return static_cast<cdda::ipc::MsgSegKind>(GetField<uint8_t>(VT_KIND, 0));
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyOffset(verifier, VT_TEXT) &&
+           verifier.VerifyString(text()) &&
+           VerifyField<uint8_t>(verifier, VT_KIND, 1) &&
+           verifier.EndTable();
+  }
+  HudLogSegmentT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(HudLogSegmentT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<HudLogSegment> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const HudLogSegmentT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct HudLogSegmentBuilder {
+  typedef HudLogSegment Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_text(::flatbuffers::Offset<::flatbuffers::String> text) {
+    fbb_.AddOffset(HudLogSegment::VT_TEXT, text);
+  }
+  void add_kind(cdda::ipc::MsgSegKind kind) {
+    fbb_.AddElement<uint8_t>(HudLogSegment::VT_KIND, static_cast<uint8_t>(kind), 0);
+  }
+  explicit HudLogSegmentBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<HudLogSegment> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<HudLogSegment>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<HudLogSegment> CreateHudLogSegment(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    ::flatbuffers::Offset<::flatbuffers::String> text = 0,
+    cdda::ipc::MsgSegKind kind = cdda::ipc::MsgSegKind_Plain) {
+  HudLogSegmentBuilder builder_(_fbb);
+  builder_.add_text(text);
+  builder_.add_kind(kind);
+  return builder_.Finish();
+}
+
+inline ::flatbuffers::Offset<HudLogSegment> CreateHudLogSegmentDirect(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    const char *text = nullptr,
+    cdda::ipc::MsgSegKind kind = cdda::ipc::MsgSegKind_Plain) {
+  auto text__ = text ? _fbb.CreateString(text) : 0;
+  return cdda::ipc::CreateHudLogSegment(
+      _fbb,
+      text__,
+      kind);
+}
+
+::flatbuffers::Offset<HudLogSegment> CreateHudLogSegment(::flatbuffers::FlatBufferBuilder &_fbb, const HudLogSegmentT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
+struct HudLogEntryT : public ::flatbuffers::NativeTable {
+  typedef HudLogEntry TableType;
+  cdda::ipc::MsgCategory category = cdda::ipc::MsgCategory_Ambient;
+  bool combat = false;
+  std::string text{};
+  int32_t count = 0;
+  std::vector<std::unique_ptr<cdda::ipc::HudLogSegmentT>> segments{};
+  HudLogEntryT() = default;
+  HudLogEntryT(const HudLogEntryT &o);
+  HudLogEntryT(HudLogEntryT&&) FLATBUFFERS_NOEXCEPT = default;
+  HudLogEntryT &operator=(HudLogEntryT o) FLATBUFFERS_NOEXCEPT;
+};
+
+/// One structured message-log entry for the Modern HUD
+/// combat log: category + segments + repeat count. The
+/// plain `text` is the same line Classic shows (without
+/// the " x N" suffix; `count` carries it).
+struct HudLogEntry FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef HudLogEntryT NativeTableType;
+  typedef HudLogEntryBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_CATEGORY = 4,
+    VT_COMBAT = 6,
+    VT_TEXT = 8,
+    VT_COUNT = 10,
+    VT_SEGMENTS = 12
+  };
+  cdda::ipc::MsgCategory category() const {
+    return static_cast<cdda::ipc::MsgCategory>(GetField<uint8_t>(VT_CATEGORY, 0));
+  }
+  /// True when the entry belongs on the COMBAT tab
+  /// (attacks, hits, kills — including a missed shot,
+  /// whose category is PlayerAction).
+  bool combat() const {
+    return GetField<uint8_t>(VT_COMBAT, 0) != 0;
+  }
+  const ::flatbuffers::String *text() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_TEXT);
+  }
+  int32_t count() const {
+    return GetField<int32_t>(VT_COUNT, 0);
+  }
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::HudLogSegment>> *segments() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::HudLogSegment>> *>(VT_SEGMENTS);
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyField<uint8_t>(verifier, VT_CATEGORY, 1) &&
+           VerifyField<uint8_t>(verifier, VT_COMBAT, 1) &&
+           VerifyOffset(verifier, VT_TEXT) &&
+           verifier.VerifyString(text()) &&
+           VerifyField<int32_t>(verifier, VT_COUNT, 4) &&
+           VerifyOffset(verifier, VT_SEGMENTS) &&
+           verifier.VerifyVector(segments()) &&
+           verifier.VerifyVectorOfTables(segments()) &&
+           verifier.EndTable();
+  }
+  HudLogEntryT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(HudLogEntryT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<HudLogEntry> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const HudLogEntryT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct HudLogEntryBuilder {
+  typedef HudLogEntry Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_category(cdda::ipc::MsgCategory category) {
+    fbb_.AddElement<uint8_t>(HudLogEntry::VT_CATEGORY, static_cast<uint8_t>(category), 0);
+  }
+  void add_combat(bool combat) {
+    fbb_.AddElement<uint8_t>(HudLogEntry::VT_COMBAT, static_cast<uint8_t>(combat), 0);
+  }
+  void add_text(::flatbuffers::Offset<::flatbuffers::String> text) {
+    fbb_.AddOffset(HudLogEntry::VT_TEXT, text);
+  }
+  void add_count(int32_t count) {
+    fbb_.AddElement<int32_t>(HudLogEntry::VT_COUNT, count, 0);
+  }
+  void add_segments(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::HudLogSegment>>> segments) {
+    fbb_.AddOffset(HudLogEntry::VT_SEGMENTS, segments);
+  }
+  explicit HudLogEntryBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<HudLogEntry> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<HudLogEntry>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<HudLogEntry> CreateHudLogEntry(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    cdda::ipc::MsgCategory category = cdda::ipc::MsgCategory_Ambient,
+    bool combat = false,
+    ::flatbuffers::Offset<::flatbuffers::String> text = 0,
+    int32_t count = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::HudLogSegment>>> segments = 0) {
+  HudLogEntryBuilder builder_(_fbb);
+  builder_.add_segments(segments);
+  builder_.add_count(count);
+  builder_.add_text(text);
+  builder_.add_combat(combat);
+  builder_.add_category(category);
+  return builder_.Finish();
+}
+
+inline ::flatbuffers::Offset<HudLogEntry> CreateHudLogEntryDirect(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    cdda::ipc::MsgCategory category = cdda::ipc::MsgCategory_Ambient,
+    bool combat = false,
+    const char *text = nullptr,
+    int32_t count = 0,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::HudLogSegment>> *segments = nullptr) {
+  auto text__ = text ? _fbb.CreateString(text) : 0;
+  auto segments__ = segments ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::HudLogSegment>>(*segments) : 0;
+  return cdda::ipc::CreateHudLogEntry(
+      _fbb,
+      category,
+      combat,
+      text__,
+      count,
+      segments__);
+}
+
+::flatbuffers::Offset<HudLogEntry> CreateHudLogEntry(::flatbuffers::FlatBufferBuilder &_fbb, const HudLogEntryT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
+struct HudViewT : public ::flatbuffers::NativeTable {
+  typedef HudView TableType;
+  std::vector<std::unique_ptr<cdda::ipc::MenuLineT>> sidebar{};
+  std::vector<std::unique_ptr<cdda::ipc::MenuLineT>> body_parts{};
+  std::vector<std::string> log{};
+  uint32_t cell_w = 0;
+  uint32_t cell_h = 0;
+  std::vector<std::unique_ptr<cdda::ipc::HudLogEntryT>> log_entries{};
+  HudViewT() = default;
+  HudViewT(const HudViewT &o);
+  HudViewT(HudViewT&&) FLATBUFFERS_NOEXCEPT = default;
+  HudViewT &operator=(HudViewT o) FLATBUFFERS_NOEXCEPT;
+};
+
+/// The Modern gameplay HUD (slice 8): the sidebar facts
+/// as data. Sent immediately BEFORE its UiFrame (ahead
+/// of any MenuView) whenever the global menu style is
+/// Modern, in any state; a UiFrame with no preceding
+/// HudView means Classic — the sim-drawn grid sidebar
+/// stands. In Modern the sim publishes data, never
+/// pixels: the engine draws the HUD via Blitz from this
+/// payload and the grid sidebar is not shown.
+struct HudView FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef HudViewT NativeTableType;
+  typedef HudViewBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_SIDEBAR = 4,
+    VT_BODY_PARTS = 6,
+    VT_LOG = 8,
+    VT_CELL_W = 10,
+    VT_CELL_H = 12,
+    VT_LOG_ENTRIES = 14
+  };
+  /// Sidebar label/value lines in Classic sidebar
+  /// order (Stam..Weight), then one "minimap" line per
+  /// minimap glyph row (value = the glyph row string).
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuLine>> *sidebar() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuLine>> *>(VT_SIDEBAR);
+  }
+  /// Per-body-part HP lines (label = part name,
+  /// value = HP), in body-part index order.
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuLine>> *body_parts() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuLine>> *>(VT_BODY_PARTS);
+  }
+  /// Recent message-log lines, oldest first, with
+  /// repeat counts (the sidebar tail).
+  const ::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>> *log() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>> *>(VT_LOG);
+  }
+  /// The sim grid's cell size, as on MenuView.
+  uint32_t cell_w() const {
+    return GetField<uint32_t>(VT_CELL_W, 0);
+  }
+  uint32_t cell_h() const {
+    return GetField<uint32_t>(VT_CELL_H, 0);
+  }
+  /// HUD redesign appended field (additive): the same
+  /// recent messages as structured entries (category +
+  /// segments) for the BG3 combat log. Old readers keep
+  /// using `log`; the engine prefers entries when present.
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::HudLogEntry>> *log_entries() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::HudLogEntry>> *>(VT_LOG_ENTRIES);
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyOffset(verifier, VT_SIDEBAR) &&
+           verifier.VerifyVector(sidebar()) &&
+           verifier.VerifyVectorOfTables(sidebar()) &&
+           VerifyOffset(verifier, VT_BODY_PARTS) &&
+           verifier.VerifyVector(body_parts()) &&
+           verifier.VerifyVectorOfTables(body_parts()) &&
+           VerifyOffset(verifier, VT_LOG) &&
+           verifier.VerifyVector(log()) &&
+           verifier.VerifyVectorOfStrings(log()) &&
+           VerifyField<uint32_t>(verifier, VT_CELL_W, 4) &&
+           VerifyField<uint32_t>(verifier, VT_CELL_H, 4) &&
+           VerifyOffset(verifier, VT_LOG_ENTRIES) &&
+           verifier.VerifyVector(log_entries()) &&
+           verifier.VerifyVectorOfTables(log_entries()) &&
+           verifier.EndTable();
+  }
+  HudViewT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(HudViewT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<HudView> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const HudViewT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct HudViewBuilder {
+  typedef HudView Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_sidebar(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuLine>>> sidebar) {
+    fbb_.AddOffset(HudView::VT_SIDEBAR, sidebar);
+  }
+  void add_body_parts(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuLine>>> body_parts) {
+    fbb_.AddOffset(HudView::VT_BODY_PARTS, body_parts);
+  }
+  void add_log(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>>> log) {
+    fbb_.AddOffset(HudView::VT_LOG, log);
+  }
+  void add_cell_w(uint32_t cell_w) {
+    fbb_.AddElement<uint32_t>(HudView::VT_CELL_W, cell_w, 0);
+  }
+  void add_cell_h(uint32_t cell_h) {
+    fbb_.AddElement<uint32_t>(HudView::VT_CELL_H, cell_h, 0);
+  }
+  void add_log_entries(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::HudLogEntry>>> log_entries) {
+    fbb_.AddOffset(HudView::VT_LOG_ENTRIES, log_entries);
+  }
+  explicit HudViewBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<HudView> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<HudView>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<HudView> CreateHudView(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuLine>>> sidebar = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuLine>>> body_parts = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>>> log = 0,
+    uint32_t cell_w = 0,
+    uint32_t cell_h = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::HudLogEntry>>> log_entries = 0) {
+  HudViewBuilder builder_(_fbb);
+  builder_.add_log_entries(log_entries);
+  builder_.add_cell_h(cell_h);
+  builder_.add_cell_w(cell_w);
+  builder_.add_log(log);
+  builder_.add_body_parts(body_parts);
+  builder_.add_sidebar(sidebar);
+  return builder_.Finish();
+}
+
+inline ::flatbuffers::Offset<HudView> CreateHudViewDirect(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::MenuLine>> *sidebar = nullptr,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::MenuLine>> *body_parts = nullptr,
+    const std::vector<::flatbuffers::Offset<::flatbuffers::String>> *log = nullptr,
+    uint32_t cell_w = 0,
+    uint32_t cell_h = 0,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::HudLogEntry>> *log_entries = nullptr) {
+  auto sidebar__ = sidebar ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuLine>>(*sidebar) : 0;
+  auto body_parts__ = body_parts ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuLine>>(*body_parts) : 0;
+  auto log__ = log ? _fbb.CreateVector<::flatbuffers::Offset<::flatbuffers::String>>(*log) : 0;
+  auto log_entries__ = log_entries ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::HudLogEntry>>(*log_entries) : 0;
+  return cdda::ipc::CreateHudView(
+      _fbb,
+      sidebar__,
+      body_parts__,
+      log__,
+      cell_w,
+      cell_h,
+      log_entries__);
+}
+
+::flatbuffers::Offset<HudView> CreateHudView(::flatbuffers::FlatBufferBuilder &_fbb, const HudViewT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
 
 struct InputT : public ::flatbuffers::NativeTable {
   typedef Input TableType;
@@ -5916,6 +7160,9 @@ struct Envelope FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   const cdda::ipc::VideoSettingsRequest *message_as_VideoSettingsRequest() const {
     return message_type() == cdda::ipc::Message_VideoSettingsRequest ? static_cast<const cdda::ipc::VideoSettingsRequest *>(message()) : nullptr;
   }
+  const cdda::ipc::HudView *message_as_HudView() const {
+    return message_type() == cdda::ipc::Message_HudView ? static_cast<const cdda::ipc::HudView *>(message()) : nullptr;
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<uint8_t>(verifier, VT_MESSAGE_TYPE, 1) &&
@@ -6006,6 +7253,10 @@ template<> inline const cdda::ipc::VideoState *Envelope::message_as<cdda::ipc::V
 
 template<> inline const cdda::ipc::VideoSettingsRequest *Envelope::message_as<cdda::ipc::VideoSettingsRequest>() const {
   return message_as_VideoSettingsRequest();
+}
+
+template<> inline const cdda::ipc::HudView *Envelope::message_as<cdda::ipc::HudView>() const {
+  return message_as_HudView();
 }
 
 struct EnvelopeBuilder {
@@ -7333,6 +8584,88 @@ inline ::flatbuffers::Offset<CraftRequirementsView> CreateCraftRequirementsView(
       _requirements_open);
 }
 
+inline MenuLineT *MenuLine::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<MenuLineT>(new MenuLineT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void MenuLine::UnPackTo(MenuLineT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = label(); if (_e) _o->label = _e->str(); }
+  { auto _e = value(); if (_e) _o->value = _e->str(); }
+  { auto _e = ok(); _o->ok = _e; }
+  { auto _e = has_ok(); _o->has_ok = _e; }
+  { auto _e = id(); if (_e) _o->id = _e->str(); }
+  { auto _e = selected(); _o->selected = _e; }
+}
+
+inline ::flatbuffers::Offset<MenuLine> MenuLine::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuLineT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateMenuLine(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<MenuLine> CreateMenuLine(::flatbuffers::FlatBufferBuilder &_fbb, const MenuLineT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const MenuLineT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _label = _o->label.empty() ? 0 : _fbb.CreateString(_o->label);
+  auto _value = _o->value.empty() ? 0 : _fbb.CreateString(_o->value);
+  auto _ok = _o->ok;
+  auto _has_ok = _o->has_ok;
+  auto _id = _o->id.empty() ? 0 : _fbb.CreateString(_o->id);
+  auto _selected = _o->selected;
+  return cdda::ipc::CreateMenuLine(
+      _fbb,
+      _label,
+      _value,
+      _ok,
+      _has_ok,
+      _id,
+      _selected);
+}
+
+inline MenuGroupT::MenuGroupT(const MenuGroupT &o)
+      : title(o.title) {
+  lines.reserve(o.lines.size());
+  for (const auto &lines_ : o.lines) { lines.emplace_back((lines_) ? new cdda::ipc::MenuLineT(*lines_) : nullptr); }
+}
+
+inline MenuGroupT &MenuGroupT::operator=(MenuGroupT o) FLATBUFFERS_NOEXCEPT {
+  std::swap(title, o.title);
+  std::swap(lines, o.lines);
+  return *this;
+}
+
+inline MenuGroupT *MenuGroup::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<MenuGroupT>(new MenuGroupT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void MenuGroup::UnPackTo(MenuGroupT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = title(); if (_e) _o->title = _e->str(); }
+  { auto _e = lines(); if (_e) { _o->lines.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->lines[_i]) { _e->Get(_i)->UnPackTo(_o->lines[_i].get(), _resolver); } else { _o->lines[_i] = std::unique_ptr<cdda::ipc::MenuLineT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->lines.resize(0); } }
+}
+
+inline ::flatbuffers::Offset<MenuGroup> MenuGroup::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuGroupT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateMenuGroup(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<MenuGroup> CreateMenuGroup(::flatbuffers::FlatBufferBuilder &_fbb, const MenuGroupT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const MenuGroupT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _title = _o->title.empty() ? 0 : _fbb.CreateString(_o->title);
+  auto _lines = _o->lines.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuLine>> (_o->lines.size(), [](size_t i, _VectorArgs *__va) { return CreateMenuLine(*__va->__fbb, __va->__o->lines[i].get(), __va->__rehasher); }, &_va ) : 0;
+  return cdda::ipc::CreateMenuGroup(
+      _fbb,
+      _title,
+      _lines);
+}
+
 inline MenuRowT *MenuRow::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
   auto _o = std::unique_ptr<MenuRowT>(new MenuRowT());
   UnPackTo(_o.get(), _resolver);
@@ -7350,6 +8683,13 @@ inline void MenuRow::UnPackTo(MenuRowT *_o, const ::flatbuffers::resolver_functi
   { auto _e = checked_text(); if (_e) _o->checked_text = _e->str(); }
   { auto _e = grid_row(); _o->grid_row = _e; }
   { auto _e = enabled(); _o->enabled = _e; }
+  { auto _e = columns(); if (_e) { _o->columns.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { _o->columns[_i] = _e->Get(_i)->str(); } } else { _o->columns.resize(0); } }
+  { auto _e = collapsed(); _o->collapsed = _e; }
+  { auto _e = count(); _o->count = _e; }
+  { auto _e = favorite(); _o->favorite = _e; }
+  { auto _e = craftable(); _o->craftable = _e; }
+  { auto _e = ordinal(); _o->ordinal = _e; }
+  { auto _e = action_keys(); if (_e) { _o->action_keys.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { _o->action_keys[_i] = _e->Get(_i); } } else { _o->action_keys.resize(0); } }
 }
 
 inline ::flatbuffers::Offset<MenuRow> MenuRow::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuRowT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -7368,6 +8708,13 @@ inline ::flatbuffers::Offset<MenuRow> CreateMenuRow(::flatbuffers::FlatBufferBui
   auto _checked_text = _o->checked_text.empty() ? 0 : _fbb.CreateString(_o->checked_text);
   auto _grid_row = _o->grid_row;
   auto _enabled = _o->enabled;
+  auto _columns = _o->columns.size() ? _fbb.CreateVectorOfStrings(_o->columns) : 0;
+  auto _collapsed = _o->collapsed;
+  auto _count = _o->count;
+  auto _favorite = _o->favorite;
+  auto _craftable = _o->craftable;
+  auto _ordinal = _o->ordinal;
+  auto _action_keys = _o->action_keys.size() ? _fbb.CreateVector(_o->action_keys) : 0;
   return cdda::ipc::CreateMenuRow(
       _fbb,
       _id,
@@ -7377,7 +8724,92 @@ inline ::flatbuffers::Offset<MenuRow> CreateMenuRow(::flatbuffers::FlatBufferBui
       _selected,
       _checked_text,
       _grid_row,
-      _enabled);
+      _enabled,
+      _columns,
+      _collapsed,
+      _count,
+      _favorite,
+      _craftable,
+      _ordinal,
+      _action_keys);
+}
+
+inline MenuDetailT::MenuDetailT(const MenuDetailT &o)
+      : title(o.title),
+        description(o.description),
+        verdict(o.verdict),
+        verdict_ok(o.verdict_ok),
+        has_verdict(o.has_verdict),
+        notes(o.notes) {
+  stats.reserve(o.stats.size());
+  for (const auto &stats_ : o.stats) { stats.emplace_back((stats_) ? new cdda::ipc::MenuLineT(*stats_) : nullptr); }
+  groups.reserve(o.groups.size());
+  for (const auto &groups_ : o.groups) { groups.emplace_back((groups_) ? new cdda::ipc::MenuGroupT(*groups_) : nullptr); }
+  buttons.reserve(o.buttons.size());
+  for (const auto &buttons_ : o.buttons) { buttons.emplace_back((buttons_) ? new cdda::ipc::MenuRowT(*buttons_) : nullptr); }
+}
+
+inline MenuDetailT &MenuDetailT::operator=(MenuDetailT o) FLATBUFFERS_NOEXCEPT {
+  std::swap(title, o.title);
+  std::swap(description, o.description);
+  std::swap(verdict, o.verdict);
+  std::swap(verdict_ok, o.verdict_ok);
+  std::swap(has_verdict, o.has_verdict);
+  std::swap(stats, o.stats);
+  std::swap(groups, o.groups);
+  std::swap(buttons, o.buttons);
+  std::swap(notes, o.notes);
+  return *this;
+}
+
+inline MenuDetailT *MenuDetail::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<MenuDetailT>(new MenuDetailT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void MenuDetail::UnPackTo(MenuDetailT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = title(); if (_e) _o->title = _e->str(); }
+  { auto _e = description(); if (_e) _o->description = _e->str(); }
+  { auto _e = verdict(); if (_e) _o->verdict = _e->str(); }
+  { auto _e = verdict_ok(); _o->verdict_ok = _e; }
+  { auto _e = has_verdict(); _o->has_verdict = _e; }
+  { auto _e = stats(); if (_e) { _o->stats.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->stats[_i]) { _e->Get(_i)->UnPackTo(_o->stats[_i].get(), _resolver); } else { _o->stats[_i] = std::unique_ptr<cdda::ipc::MenuLineT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->stats.resize(0); } }
+  { auto _e = groups(); if (_e) { _o->groups.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->groups[_i]) { _e->Get(_i)->UnPackTo(_o->groups[_i].get(), _resolver); } else { _o->groups[_i] = std::unique_ptr<cdda::ipc::MenuGroupT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->groups.resize(0); } }
+  { auto _e = buttons(); if (_e) { _o->buttons.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->buttons[_i]) { _e->Get(_i)->UnPackTo(_o->buttons[_i].get(), _resolver); } else { _o->buttons[_i] = std::unique_ptr<cdda::ipc::MenuRowT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->buttons.resize(0); } }
+  { auto _e = notes(); if (_e) { _o->notes.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { _o->notes[_i] = _e->Get(_i)->str(); } } else { _o->notes.resize(0); } }
+}
+
+inline ::flatbuffers::Offset<MenuDetail> MenuDetail::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuDetailT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateMenuDetail(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<MenuDetail> CreateMenuDetail(::flatbuffers::FlatBufferBuilder &_fbb, const MenuDetailT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const MenuDetailT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _title = _o->title.empty() ? 0 : _fbb.CreateString(_o->title);
+  auto _description = _o->description.empty() ? 0 : _fbb.CreateString(_o->description);
+  auto _verdict = _o->verdict.empty() ? 0 : _fbb.CreateString(_o->verdict);
+  auto _verdict_ok = _o->verdict_ok;
+  auto _has_verdict = _o->has_verdict;
+  auto _stats = _o->stats.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuLine>> (_o->stats.size(), [](size_t i, _VectorArgs *__va) { return CreateMenuLine(*__va->__fbb, __va->__o->stats[i].get(), __va->__rehasher); }, &_va ) : 0;
+  auto _groups = _o->groups.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuGroup>> (_o->groups.size(), [](size_t i, _VectorArgs *__va) { return CreateMenuGroup(*__va->__fbb, __va->__o->groups[i].get(), __va->__rehasher); }, &_va ) : 0;
+  auto _buttons = _o->buttons.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuRow>> (_o->buttons.size(), [](size_t i, _VectorArgs *__va) { return CreateMenuRow(*__va->__fbb, __va->__o->buttons[i].get(), __va->__rehasher); }, &_va ) : 0;
+  auto _notes = _o->notes.size() ? _fbb.CreateVectorOfStrings(_o->notes) : 0;
+  return cdda::ipc::CreateMenuDetail(
+      _fbb,
+      _title,
+      _description,
+      _verdict,
+      _verdict_ok,
+      _has_verdict,
+      _stats,
+      _groups,
+      _buttons,
+      _notes);
 }
 
 inline MenuViewT::MenuViewT(const MenuViewT &o)
@@ -7386,9 +8818,22 @@ inline MenuViewT::MenuViewT(const MenuViewT &o)
         cursor(o.cursor),
         footer(o.footer),
         cell_w(o.cell_w),
-        cell_h(o.cell_h) {
+        cell_h(o.cell_h),
+        search_text(o.search_text),
+        match_count(o.match_count),
+        detail((o.detail) ? new cdda::ipc::MenuDetailT(*o.detail) : nullptr),
+        flags(o.flags),
+        header_line(o.header_line),
+        list_note(o.list_note),
+        requirements((o.requirements) ? new cdda::ipc::CraftRequirementsViewT(*o.requirements) : nullptr) {
   rows.reserve(o.rows.size());
   for (const auto &rows_ : o.rows) { rows.emplace_back((rows_) ? new cdda::ipc::MenuRowT(*rows_) : nullptr); }
+  tabs.reserve(o.tabs.size());
+  for (const auto &tabs_ : o.tabs) { tabs.emplace_back((tabs_) ? new cdda::ipc::MenuRowT(*tabs_) : nullptr); }
+  subtabs.reserve(o.subtabs.size());
+  for (const auto &subtabs_ : o.subtabs) { subtabs.emplace_back((subtabs_) ? new cdda::ipc::MenuRowT(*subtabs_) : nullptr); }
+  panels.reserve(o.panels.size());
+  for (const auto &panels_ : o.panels) { panels.emplace_back((panels_) ? new cdda::ipc::MenuGroupT(*panels_) : nullptr); }
 }
 
 inline MenuViewT &MenuViewT::operator=(MenuViewT o) FLATBUFFERS_NOEXCEPT {
@@ -7399,6 +8844,16 @@ inline MenuViewT &MenuViewT::operator=(MenuViewT o) FLATBUFFERS_NOEXCEPT {
   std::swap(footer, o.footer);
   std::swap(cell_w, o.cell_w);
   std::swap(cell_h, o.cell_h);
+  std::swap(tabs, o.tabs);
+  std::swap(subtabs, o.subtabs);
+  std::swap(search_text, o.search_text);
+  std::swap(match_count, o.match_count);
+  std::swap(detail, o.detail);
+  std::swap(panels, o.panels);
+  std::swap(flags, o.flags);
+  std::swap(header_line, o.header_line);
+  std::swap(list_note, o.list_note);
+  std::swap(requirements, o.requirements);
   return *this;
 }
 
@@ -7418,6 +8873,16 @@ inline void MenuView::UnPackTo(MenuViewT *_o, const ::flatbuffers::resolver_func
   { auto _e = footer(); if (_e) _o->footer = _e->str(); }
   { auto _e = cell_w(); _o->cell_w = _e; }
   { auto _e = cell_h(); _o->cell_h = _e; }
+  { auto _e = tabs(); if (_e) { _o->tabs.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->tabs[_i]) { _e->Get(_i)->UnPackTo(_o->tabs[_i].get(), _resolver); } else { _o->tabs[_i] = std::unique_ptr<cdda::ipc::MenuRowT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->tabs.resize(0); } }
+  { auto _e = subtabs(); if (_e) { _o->subtabs.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->subtabs[_i]) { _e->Get(_i)->UnPackTo(_o->subtabs[_i].get(), _resolver); } else { _o->subtabs[_i] = std::unique_ptr<cdda::ipc::MenuRowT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->subtabs.resize(0); } }
+  { auto _e = search_text(); if (_e) _o->search_text = _e->str(); }
+  { auto _e = match_count(); _o->match_count = _e; }
+  { auto _e = detail(); if (_e) { if(_o->detail) { _e->UnPackTo(_o->detail.get(), _resolver); } else { _o->detail = std::unique_ptr<cdda::ipc::MenuDetailT>(_e->UnPack(_resolver)); } } else if (_o->detail) { _o->detail.reset(); } }
+  { auto _e = panels(); if (_e) { _o->panels.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->panels[_i]) { _e->Get(_i)->UnPackTo(_o->panels[_i].get(), _resolver); } else { _o->panels[_i] = std::unique_ptr<cdda::ipc::MenuGroupT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->panels.resize(0); } }
+  { auto _e = flags(); if (_e) { _o->flags.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { _o->flags[_i] = _e->Get(_i)->str(); } } else { _o->flags.resize(0); } }
+  { auto _e = header_line(); if (_e) _o->header_line = _e->str(); }
+  { auto _e = list_note(); if (_e) _o->list_note = _e->str(); }
+  { auto _e = requirements(); if (_e) { if(_o->requirements) { _e->UnPackTo(_o->requirements.get(), _resolver); } else { _o->requirements = std::unique_ptr<cdda::ipc::CraftRequirementsViewT>(_e->UnPack(_resolver)); } } else if (_o->requirements) { _o->requirements.reset(); } }
 }
 
 inline ::flatbuffers::Offset<MenuView> MenuView::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuViewT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -7435,6 +8900,16 @@ inline ::flatbuffers::Offset<MenuView> CreateMenuView(::flatbuffers::FlatBufferB
   auto _footer = _o->footer.empty() ? 0 : _fbb.CreateString(_o->footer);
   auto _cell_w = _o->cell_w;
   auto _cell_h = _o->cell_h;
+  auto _tabs = _o->tabs.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuRow>> (_o->tabs.size(), [](size_t i, _VectorArgs *__va) { return CreateMenuRow(*__va->__fbb, __va->__o->tabs[i].get(), __va->__rehasher); }, &_va ) : 0;
+  auto _subtabs = _o->subtabs.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuRow>> (_o->subtabs.size(), [](size_t i, _VectorArgs *__va) { return CreateMenuRow(*__va->__fbb, __va->__o->subtabs[i].get(), __va->__rehasher); }, &_va ) : 0;
+  auto _search_text = _o->search_text.empty() ? 0 : _fbb.CreateString(_o->search_text);
+  auto _match_count = _o->match_count;
+  auto _detail = _o->detail ? CreateMenuDetail(_fbb, _o->detail.get(), _rehasher) : 0;
+  auto _panels = _o->panels.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuGroup>> (_o->panels.size(), [](size_t i, _VectorArgs *__va) { return CreateMenuGroup(*__va->__fbb, __va->__o->panels[i].get(), __va->__rehasher); }, &_va ) : 0;
+  auto _flags = _o->flags.size() ? _fbb.CreateVectorOfStrings(_o->flags) : 0;
+  auto _header_line = _o->header_line.empty() ? 0 : _fbb.CreateString(_o->header_line);
+  auto _list_note = _o->list_note.empty() ? 0 : _fbb.CreateString(_o->list_note);
+  auto _requirements = _o->requirements ? CreateCraftRequirementsView(_fbb, _o->requirements.get(), _rehasher) : 0;
   return cdda::ipc::CreateMenuView(
       _fbb,
       _menu_id,
@@ -7443,7 +8918,165 @@ inline ::flatbuffers::Offset<MenuView> CreateMenuView(::flatbuffers::FlatBufferB
       _cursor,
       _footer,
       _cell_w,
-      _cell_h);
+      _cell_h,
+      _tabs,
+      _subtabs,
+      _search_text,
+      _match_count,
+      _detail,
+      _panels,
+      _flags,
+      _header_line,
+      _list_note,
+      _requirements);
+}
+
+inline HudLogSegmentT *HudLogSegment::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<HudLogSegmentT>(new HudLogSegmentT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void HudLogSegment::UnPackTo(HudLogSegmentT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = text(); if (_e) _o->text = _e->str(); }
+  { auto _e = kind(); _o->kind = _e; }
+}
+
+inline ::flatbuffers::Offset<HudLogSegment> HudLogSegment::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const HudLogSegmentT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateHudLogSegment(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<HudLogSegment> CreateHudLogSegment(::flatbuffers::FlatBufferBuilder &_fbb, const HudLogSegmentT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const HudLogSegmentT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _text = _o->text.empty() ? 0 : _fbb.CreateString(_o->text);
+  auto _kind = _o->kind;
+  return cdda::ipc::CreateHudLogSegment(
+      _fbb,
+      _text,
+      _kind);
+}
+
+inline HudLogEntryT::HudLogEntryT(const HudLogEntryT &o)
+      : category(o.category),
+        combat(o.combat),
+        text(o.text),
+        count(o.count) {
+  segments.reserve(o.segments.size());
+  for (const auto &segments_ : o.segments) { segments.emplace_back((segments_) ? new cdda::ipc::HudLogSegmentT(*segments_) : nullptr); }
+}
+
+inline HudLogEntryT &HudLogEntryT::operator=(HudLogEntryT o) FLATBUFFERS_NOEXCEPT {
+  std::swap(category, o.category);
+  std::swap(combat, o.combat);
+  std::swap(text, o.text);
+  std::swap(count, o.count);
+  std::swap(segments, o.segments);
+  return *this;
+}
+
+inline HudLogEntryT *HudLogEntry::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<HudLogEntryT>(new HudLogEntryT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void HudLogEntry::UnPackTo(HudLogEntryT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = category(); _o->category = _e; }
+  { auto _e = combat(); _o->combat = _e; }
+  { auto _e = text(); if (_e) _o->text = _e->str(); }
+  { auto _e = count(); _o->count = _e; }
+  { auto _e = segments(); if (_e) { _o->segments.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->segments[_i]) { _e->Get(_i)->UnPackTo(_o->segments[_i].get(), _resolver); } else { _o->segments[_i] = std::unique_ptr<cdda::ipc::HudLogSegmentT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->segments.resize(0); } }
+}
+
+inline ::flatbuffers::Offset<HudLogEntry> HudLogEntry::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const HudLogEntryT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateHudLogEntry(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<HudLogEntry> CreateHudLogEntry(::flatbuffers::FlatBufferBuilder &_fbb, const HudLogEntryT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const HudLogEntryT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _category = _o->category;
+  auto _combat = _o->combat;
+  auto _text = _o->text.empty() ? 0 : _fbb.CreateString(_o->text);
+  auto _count = _o->count;
+  auto _segments = _o->segments.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::HudLogSegment>> (_o->segments.size(), [](size_t i, _VectorArgs *__va) { return CreateHudLogSegment(*__va->__fbb, __va->__o->segments[i].get(), __va->__rehasher); }, &_va ) : 0;
+  return cdda::ipc::CreateHudLogEntry(
+      _fbb,
+      _category,
+      _combat,
+      _text,
+      _count,
+      _segments);
+}
+
+inline HudViewT::HudViewT(const HudViewT &o)
+      : log(o.log),
+        cell_w(o.cell_w),
+        cell_h(o.cell_h) {
+  sidebar.reserve(o.sidebar.size());
+  for (const auto &sidebar_ : o.sidebar) { sidebar.emplace_back((sidebar_) ? new cdda::ipc::MenuLineT(*sidebar_) : nullptr); }
+  body_parts.reserve(o.body_parts.size());
+  for (const auto &body_parts_ : o.body_parts) { body_parts.emplace_back((body_parts_) ? new cdda::ipc::MenuLineT(*body_parts_) : nullptr); }
+  log_entries.reserve(o.log_entries.size());
+  for (const auto &log_entries_ : o.log_entries) { log_entries.emplace_back((log_entries_) ? new cdda::ipc::HudLogEntryT(*log_entries_) : nullptr); }
+}
+
+inline HudViewT &HudViewT::operator=(HudViewT o) FLATBUFFERS_NOEXCEPT {
+  std::swap(sidebar, o.sidebar);
+  std::swap(body_parts, o.body_parts);
+  std::swap(log, o.log);
+  std::swap(cell_w, o.cell_w);
+  std::swap(cell_h, o.cell_h);
+  std::swap(log_entries, o.log_entries);
+  return *this;
+}
+
+inline HudViewT *HudView::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<HudViewT>(new HudViewT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void HudView::UnPackTo(HudViewT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = sidebar(); if (_e) { _o->sidebar.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->sidebar[_i]) { _e->Get(_i)->UnPackTo(_o->sidebar[_i].get(), _resolver); } else { _o->sidebar[_i] = std::unique_ptr<cdda::ipc::MenuLineT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->sidebar.resize(0); } }
+  { auto _e = body_parts(); if (_e) { _o->body_parts.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->body_parts[_i]) { _e->Get(_i)->UnPackTo(_o->body_parts[_i].get(), _resolver); } else { _o->body_parts[_i] = std::unique_ptr<cdda::ipc::MenuLineT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->body_parts.resize(0); } }
+  { auto _e = log(); if (_e) { _o->log.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { _o->log[_i] = _e->Get(_i)->str(); } } else { _o->log.resize(0); } }
+  { auto _e = cell_w(); _o->cell_w = _e; }
+  { auto _e = cell_h(); _o->cell_h = _e; }
+  { auto _e = log_entries(); if (_e) { _o->log_entries.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->log_entries[_i]) { _e->Get(_i)->UnPackTo(_o->log_entries[_i].get(), _resolver); } else { _o->log_entries[_i] = std::unique_ptr<cdda::ipc::HudLogEntryT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->log_entries.resize(0); } }
+}
+
+inline ::flatbuffers::Offset<HudView> HudView::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const HudViewT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateHudView(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<HudView> CreateHudView(::flatbuffers::FlatBufferBuilder &_fbb, const HudViewT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const HudViewT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _sidebar = _o->sidebar.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuLine>> (_o->sidebar.size(), [](size_t i, _VectorArgs *__va) { return CreateMenuLine(*__va->__fbb, __va->__o->sidebar[i].get(), __va->__rehasher); }, &_va ) : 0;
+  auto _body_parts = _o->body_parts.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuLine>> (_o->body_parts.size(), [](size_t i, _VectorArgs *__va) { return CreateMenuLine(*__va->__fbb, __va->__o->body_parts[i].get(), __va->__rehasher); }, &_va ) : 0;
+  auto _log = _o->log.size() ? _fbb.CreateVectorOfStrings(_o->log) : 0;
+  auto _cell_w = _o->cell_w;
+  auto _cell_h = _o->cell_h;
+  auto _log_entries = _o->log_entries.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::HudLogEntry>> (_o->log_entries.size(), [](size_t i, _VectorArgs *__va) { return CreateHudLogEntry(*__va->__fbb, __va->__o->log_entries[i].get(), __va->__rehasher); }, &_va ) : 0;
+  return cdda::ipc::CreateHudView(
+      _fbb,
+      _sidebar,
+      _body_parts,
+      _log,
+      _cell_w,
+      _cell_h,
+      _log_entries);
 }
 
 inline InputT *Input::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
@@ -7926,6 +9559,10 @@ inline bool VerifyMessage(::flatbuffers::Verifier &verifier, const void *obj, Me
       auto ptr = reinterpret_cast<const cdda::ipc::VideoSettingsRequest *>(obj);
       return verifier.VerifyTable(ptr);
     }
+    case Message_HudView: {
+      auto ptr = reinterpret_cast<const cdda::ipc::HudView *>(obj);
+      return verifier.VerifyTable(ptr);
+    }
     default: return true;
   }
 }
@@ -8025,6 +9662,10 @@ inline void *MessageUnion::UnPack(const void *obj, Message type, const ::flatbuf
       auto ptr = reinterpret_cast<const cdda::ipc::VideoSettingsRequest *>(obj);
       return ptr->UnPack(resolver);
     }
+    case Message_HudView: {
+      auto ptr = reinterpret_cast<const cdda::ipc::HudView *>(obj);
+      return ptr->UnPack(resolver);
+    }
     default: return nullptr;
   }
 }
@@ -8112,6 +9753,10 @@ inline ::flatbuffers::Offset<void> MessageUnion::Pack(::flatbuffers::FlatBufferB
       auto ptr = reinterpret_cast<const cdda::ipc::VideoSettingsRequestT *>(value);
       return CreateVideoSettingsRequest(_fbb, ptr, _rehasher).Union();
     }
+    case Message_HudView: {
+      auto ptr = reinterpret_cast<const cdda::ipc::HudViewT *>(value);
+      return CreateHudView(_fbb, ptr, _rehasher).Union();
+    }
     default: return 0;
   }
 }
@@ -8196,6 +9841,10 @@ inline MessageUnion::MessageUnion(const MessageUnion &u) : type(u.type), value(n
     }
     case Message_VideoSettingsRequest: {
       value = new cdda::ipc::VideoSettingsRequestT(*reinterpret_cast<cdda::ipc::VideoSettingsRequestT *>(u.value));
+      break;
+    }
+    case Message_HudView: {
+      value = new cdda::ipc::HudViewT(*reinterpret_cast<cdda::ipc::HudViewT *>(u.value));
       break;
     }
     default:
@@ -8302,6 +9951,11 @@ inline void MessageUnion::Reset() {
     }
     case Message_VideoSettingsRequest: {
       auto ptr = reinterpret_cast<cdda::ipc::VideoSettingsRequestT *>(value);
+      delete ptr;
+      break;
+    }
+    case Message_HudView: {
+      auto ptr = reinterpret_cast<cdda::ipc::HudViewT *>(value);
       delete ptr;
       break;
     }

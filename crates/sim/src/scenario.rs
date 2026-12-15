@@ -863,6 +863,12 @@ fn describe(msg: &MessageT) -> String {
             v.mode,
             v.resolution.as_ref().map(|r| (r.width, r.height))
         ),
+        MessageT::HudView(h) => format!(
+            "HudView sidebar={} body={} log={}",
+            h.sidebar.as_ref().map_or(0, |v| v.len()),
+            h.body_parts.as_ref().map_or(0, |v| v.len()),
+            h.log.as_ref().map_or(0, |v| v.len())
+        ),
         MessageT::Ping(p) => format!("Ping nonce={}", p.nonce),
         MessageT::Pong(p) => format!("Pong nonce={}", p.nonce),
         MessageT::Input(_) => "Input".to_string(),
@@ -1734,6 +1740,7 @@ fn message_kind_name(msg: &MessageT) -> &'static str {
         MessageT::MenuView(_) => "MenuView",
         MessageT::VideoState(_) => "VideoState",
         MessageT::VideoSettingsRequest(_) => "VideoSettingsRequest",
+        MessageT::HudView(_) => "HudView",
         MessageT::Input(_) => "Input",
         MessageT::Ping(_) => "Ping",
         MessageT::Pong(_) => "Pong",

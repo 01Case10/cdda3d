@@ -240,6 +240,7 @@ fn start_session(scene_file: PathBuf, tag: &str) -> Session {
             share: Some(share.clone()),
             ui_share: Some(ui_share.clone()),
             menu_share: None,
+            hud_share: None,
             transient_share: Some(transient_share.clone()),
             clock_start: None,
             captures: None,

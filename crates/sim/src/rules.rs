@@ -351,7 +351,13 @@
 //!   carries actions (the engine sends both for printable
 //!   keys), and the sim's UI states have no text fields — Text
 //!   is accepted and ignored in both modes, so a Key+Text pair
-//!   can never double-drive anything.
+//!   can never double-drive anything. ONE exception (slice
+//!   8): a Text input `menu-action:<element-id>` is a Modern
+//!   document click with no CDDA key (section toggle, tab /
+//!   row / part selection, can-craft checkbox, requirements
+//!   close) and dispatches through the display-model methods
+//!   in the open menu's effective Modern style only; Classic
+//!   ignores it, and every other Text keeps the rule above.
 //! - MouseButton in MapInput: the engine does not forward
 //!   terrain clicks as Inputs (it picks and answers with a
 //!   PickResult message instead — gate 4.11); panel clicks do
@@ -360,10 +366,13 @@
 
 use std::collections::HashMap;
 
-use proto::{EffectEventT, EffectKind, InputKind, InputT, LitLevel, MessageT, UiMode, Vec3iT};
+use proto::{
+    EffectEventT, EffectKind, InputKind, InputT, LitLevel, MessageT, MsgCategory, MsgSegKind,
+    UiMode, Vec3iT,
+};
 
 use crate::defs::{Def, DefRegistry, Kind};
-use crate::ui::{ItemVerb, MsgClass, UiState};
+use crate::ui::{ItemVerb, LogSegment, MsgClass, UiState};
 use crate::visibility;
 use crate::world::World;
 
@@ -847,21 +856,248 @@ impl World {
                 }
                 Vec::new()
             }
-            // Text (see module docs), MouseMove, Focus: accepted,
-            // no effect, no reply.
+            InputKind::Text => {
+                // Slice 8: only the `menu-action:<id>`
+                // prefix is intercepted (Modern document
+                // clicks with no CDDA key). Every other
+                // Text input keeps its old meaning:
+                // accepted, no effect, no reply (the
+                // scenario runner's Text steps rely on
+                // that).
+                match input
+                    .text
+                    .as_deref()
+                    .and_then(|t| t.strip_prefix("menu-action:"))
+                {
+                    Some(id) => {
+                        let id = id.to_string();
+                        self.apply_menu_action(reg, &id)
+                    }
+                    None => Vec::new(),
+                }
+            }
+            // MouseMove, Focus: accepted, no effect, no reply.
             _ => Vec::new(),
         }
     }
 
+    /// Slice 8 click dispatch: a Modern document click
+    /// with no CDDA key arrives as a Text input
+    /// `menu-action:<element-id>` (mouse-only actions:
+    /// section toggles, tab/subtab/row/part selection,
+    /// the can-craft checkbox, requirements close).
+    /// Clicks WITH a CDDA key never come here — the
+    /// payload's `action_keys` send the keys themselves
+    /// (verb buttons Enter+hotkey, Craft Enter,
+    /// favourite `*`, search `/`). Dispatch reuses the
+    /// display-model methods exactly as the engine's
+    /// in-process `forward_*_click` does, per open
+    /// state, and only in that menu's effective Modern
+    /// style — Classic ignores every menu-action (its
+    /// grid clicks are MouseButton inputs, unchanged).
+    /// A change publishes like any other UI input
+    /// (`ui_flush`: HudView/MenuView/verdict + UiFrame);
+    /// a no-op, unknown id, or Classic menu-action
+    /// publishes nothing. Right-click row selection +
+    /// Enter is engine-side (action + Enter key input),
+    /// not here.
+    fn apply_menu_action(
+        &mut self,
+        reg: &DefRegistry,
+        id: &str,
+    ) -> Vec<MessageT> {
+        use crate::ui::{
+            craft_slug, CharacterTab, CraftDisplayRow, MenuId, MenuStyle,
+            INVENTORY_TABS,
+        };
+        let modern = |ui: &crate::ui::Ui, menu: MenuId| {
+            ui.effective_menu_style(menu) == MenuStyle::Modern
+        };
+        let changed = match self.ui.state() {
+            UiState::Inventory if modern(&self.ui, MenuId::Inventory) => {
+                if id == "inv-search" || id == "inv-match-count" {
+                    // Search-box click opens filter entry
+                    // (the `/` key path); already editing
+                    // is a no-op — `/` typed then would
+                    // enter the filter text.
+                    if self.ui.sel_editing() {
+                        false
+                    } else {
+                        let mut input = InputT::default();
+                        input.kind = InputKind::Key;
+                        input.key_code = '/' as i32;
+                        input.pressed = true;
+                        return self.apply_input(reg, &input);
+                    }
+                } else if let Some(name) = id.strip_prefix("tab-") {
+                    match INVENTORY_TABS
+                        .iter()
+                        .position(|t| t.to_ascii_lowercase() == name)
+                    {
+                        Some(tab) if tab != self.ui.inventory_tab() => {
+                            self.ui.set_inventory_tab(tab);
+                            true
+                        }
+                        _ => false,
+                    }
+                } else if let Some(category) = id
+                    .strip_prefix("inv-heading-")
+                    .or_else(|| id.strip_prefix("inv-toggle-"))
+                {
+                    self.ui.toggle_inventory_section(category)
+                } else if let Some(n) = id
+                    .strip_prefix("inv-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    // Respect the selector display model:
+                    // the ordinal must be a visible item
+                    // row (headings/collapsed rows have no
+                    // ordinal), exactly the range j/k walk.
+                    let view = self.ui_view(reg);
+                    self.ui.sel_ensure(&view);
+                    if n < self.ui.sel_item_count() && n != self.ui.cursor() {
+                        self.ui.set_cursor(n);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+            UiState::Crafting if modern(&self.ui, MenuId::Crafting) => {
+                // The requirements menu is modal: Close /
+                // backdrop dismisses, every other action
+                // is swallowed so nothing moves under it
+                // (the in-process forward's rule).
+                if self.ui.craft_requirements_open() {
+                    if id == "craft-req-close" || id == "craft-req-backdrop" {
+                        self.ui.close_craft_requirements()
+                    } else {
+                        false
+                    }
+                } else if id == "craft-search"
+                    || id == "craft-match-count"
+                {
+                    if self.ui.craft_editing() {
+                        false
+                    } else {
+                        let mut input = InputT::default();
+                        input.kind = InputKind::Key;
+                        input.key_code = '/' as i32;
+                        input.pressed = true;
+                        return self.apply_input(reg, &input);
+                    }
+                } else if id == "craft-can-craft" {
+                    let view = self.ui_view(reg);
+                    self.ui.toggle_craft_can_craft_only(&view)
+                } else if id == "craft-req-close"
+                    || id == "craft-req-backdrop"
+                {
+                    self.ui.close_craft_requirements()
+                } else if let Some(slug) = id.strip_prefix("craft-tab-") {
+                    let view = self.ui_view(reg);
+                    let display = self.ui.craft_display(&view);
+                    match display
+                        .tabs
+                        .iter()
+                        .position(|t| craft_slug(&t.id) == slug)
+                    {
+                        Some(tab) => self.ui.select_craft_tab(tab),
+                        None => false,
+                    }
+                } else if let Some(sub) = id
+                    .strip_prefix("craft-sub-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    self.ui.select_craft_sub(sub)
+                } else if let Some(slug) = id
+                    .strip_prefix("craft-heading-")
+                    .or_else(|| id.strip_prefix("craft-toggle-"))
+                {
+                    let view = self.ui_view(reg);
+                    let display = self.ui.craft_display(&view);
+                    let key = display.rows.iter().find_map(|row| match row {
+                        CraftDisplayRow::Heading { key, .. }
+                            if craft_slug(key) == slug =>
+                        {
+                            Some(key.clone())
+                        }
+                        _ => None,
+                    });
+                    match key {
+                        Some(key) => {
+                            self.ui.toggle_craft_section(&key, &view)
+                        }
+                        None => false,
+                    }
+                } else if let Some(n) = id
+                    .strip_prefix("craft-fav-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    // Select the row, then the `*` key
+                    // path (the in-process forward's
+                    // shape) — one favourite toggle,
+                    // through the keyboard rules.
+                    let view = self.ui_view(reg);
+                    self.ui.select_craft_row(n, &view);
+                    let mut input = InputT::default();
+                    input.kind = InputKind::Key;
+                    input.key_code = '*' as i32;
+                    input.pressed = true;
+                    return self.apply_input(reg, &input);
+                } else if let Some(n) = id
+                    .strip_prefix("craft-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.select_craft_row(n, &view)
+                } else {
+                    false
+                }
+            }
+            UiState::Character if modern(&self.ui, MenuId::Character) => {
+                if let Some(slug) = id.strip_prefix("char-tab-") {
+                    match CharacterTab::ALL.iter().find(|t| t.slug() == slug)
+                    {
+                        Some(tab) => self.ui.set_character_tab(*tab),
+                        None => false,
+                    }
+                } else if let Some(key) = id
+                    .strip_prefix("char-heading-")
+                    .or_else(|| id.strip_prefix("char-toggle-"))
+                {
+                    self.ui.toggle_character_section(key)
+                } else if let Some(part) = id
+                    .strip_prefix("char-row-part-")
+                    .or_else(|| id.strip_prefix("char-part-"))
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    self.ui.select_character_part(part)
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
+        if changed {
+            self.ui_flush(reg)
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Publish the UI after a state-machine change: the
-    /// MenuView (Modern only) + its UiFrame, or nothing if
+    /// pre-frame messages (HudView / MenuView / crafting
+    /// verdict, slice 8 order) + their UiFrame, or
+    /// nothing if
     /// the store write failed (`refresh_ui` logs it) — a
     /// MenuView is never sent without its UiFrame, so the
     /// engine's pairing rule cannot strand a stale menu.
     fn ui_flush(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
-        // MenuView (Modern) and the crafting verdict
-        // (Crafting open) ride immediately before their
-        // UiFrame (ui_messages pairing rule).
+        // HudView / MenuView / crafting verdict ride
+        // immediately before their UiFrame, in that
+        // order (ui_messages pairing rule).
         self.ui_messages(reg)
     }
 
@@ -1321,7 +1557,9 @@ impl World {
         };
         let target = [pos[0] + dir.0, pos[1] + dir.1, pos[2]];
         if let Some(zid) = self.creature_id_at(target) {
-            self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
+            let name = self.entity_display_name(reg, zid);
+            let killed = self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
+            self.log_player_hit(&name, PLAYER_MELEE_DAMAGE, killed);
             self.push_effect(hit_flash(target, 0));
             // The scratch runs attacker -> victim (D1); the
             // victim flash above is unchanged.
@@ -1705,7 +1943,15 @@ impl World {
             }
             self.push_effect(hit_flash(target, 0));
             self.push_effect(bash_sound(target));
-            self.log("You smash it.");
+            self.log_entry(
+                MsgClass::Neutral,
+                MsgCategory::PlayerAction,
+                false,
+                vec![
+                    LogSegment::new("You", MsgSegKind::Player),
+                    LogSegment::plain(" smash it."),
+                ],
+            );
             return true;
         }
         // Terrain: no bash_result = unbashable.
@@ -1732,7 +1978,15 @@ impl World {
         self.set_terrain(target, new_id);
         self.push_effect(hit_flash(target, 0));
         self.push_effect(bash_sound(target));
-        self.log("You smash it.");
+        self.log_entry(
+                MsgClass::Neutral,
+                MsgCategory::PlayerAction,
+                false,
+                vec![
+                    LogSegment::new("You", MsgSegKind::Player),
+                    LogSegment::plain(" smash it."),
+                ],
+            );
         true
     }
 
@@ -1758,7 +2012,7 @@ impl World {
         }
         self.carried_add(id);
         let name = Self::item_display_name(reg, id);
-        self.log(format!("You pick up the {name}."));
+        self.log_you_item("pick up", &name, MsgCategory::Item, false);
         true
     }
 
@@ -1784,7 +2038,7 @@ impl World {
         // item unwields it — the M2a carried-model rule).
         self.prune_designations();
         let name = Self::item_display_name(reg, id);
-        self.log(format!("You drop the {name}."));
+        self.log_you_item("drop", &name, MsgCategory::Item, false);
         true
     }
 
@@ -2214,7 +2468,17 @@ impl World {
         let id = self.carried_items()[next].0;
         self.selected_ammo = Some(id);
         let name = Self::item_display_name(reg, id);
-        self.log(format!("You switch to {name}."));
+        self.log_entry(
+            MsgClass::Neutral,
+            MsgCategory::Item,
+            false,
+            vec![
+                LogSegment::new("You", MsgSegKind::Player),
+                LogSegment::plain(" switch to "),
+                LogSegment::new(name.clone(), MsgSegKind::Item),
+                LogSegment::plain("."),
+            ],
+        );
         self.ui_flush(reg)
     }
 
@@ -2503,7 +2767,7 @@ impl World {
         if result_id != 0 {
             self.carried_add(result_id);
         }
-        self.log(format!("You craft the {}.", recipe.result_name));
+        self.log_you_item("craft", &recipe.result_name, MsgCategory::PlayerAction, false);
         let secs = recipe.time_seconds.unwrap_or(1).clamp(1, 86_400);
         self.set_turn_seconds(secs as i32);
         // The list must rebuild against the new inventory
@@ -2554,7 +2818,7 @@ impl World {
         };
         self.set_wielded(None);
         let name = Self::item_display_name(reg, wid);
-        self.log(format!("You unwield the {name}."));
+        self.log_you_item("unwield", &name, MsgCategory::Item, false);
         true
     }
 
@@ -2600,7 +2864,7 @@ impl World {
                     return false;
                 }
                 self.set_wielded(Some(id));
-                self.log(format!("You wield the {name}."));
+                self.log_you_item("wield", &name, MsgCategory::Item, false);
                 true
             }
             ItemVerb::Wear => {
@@ -2612,7 +2876,7 @@ impl World {
                     return false;
                 }
                 self.set_worn(id, true);
-                self.log(format!("You wear the {name}."));
+                self.log_you_item("wear", &name, MsgCategory::Item, false);
                 true
             }
             ItemVerb::TakeOff => {
@@ -2620,7 +2884,7 @@ impl World {
                     return false;
                 }
                 self.set_worn(id, false);
-                self.log(format!("You take off the {name}."));
+                self.log_you_item("take off", &name, MsgCategory::Item, false);
                 true
             }
             ItemVerb::Consume => {
@@ -2639,8 +2903,18 @@ impl World {
                 }
                 self.prune_designations();
                 match kcal {
-                    Some(k) => self.log(format!("You {word} the {name} ({k} kcal).")),
-                    None => self.log(format!("You {word} the {name}.")),
+                    Some(k) => self.log_entry(
+                        MsgClass::Neutral,
+                        MsgCategory::Item,
+                        false,
+                        vec![
+                            LogSegment::new("You", MsgSegKind::Player),
+                            LogSegment::plain(format!(" {word} the ")),
+                            LogSegment::new(name.clone(), MsgSegKind::Item),
+                            LogSegment::plain(format!(" ({k} kcal).")),
+                        ],
+                    ),
+                    None => self.log_you_item(word, &name, MsgCategory::Item, false),
                 }
                 true
             }
@@ -2662,7 +2936,7 @@ impl World {
                     }
                     self.prune_designations();
                 }
-                self.log(format!("You use the {name}."));
+                self.log_you_item("use", &name, MsgCategory::PlayerAction, false);
                 true
             }
             ItemVerb::Read => {
@@ -2671,7 +2945,7 @@ impl World {
                     return false;
                 };
                 let secs = book.time_seconds.unwrap_or(60);
-                self.log(format!("You read the {name}."));
+                self.log_you_item("read", &name, MsgCategory::PlayerAction, false);
                 self.set_turn_seconds(secs.clamp(1, 86_400) as i32);
                 true
             }
@@ -2703,7 +2977,7 @@ impl World {
                     }
                 }
                 self.prune_designations();
-                self.log(format!("You disassemble the {name}."));
+                self.log_you_item("disassemble", &name, MsgCategory::PlayerAction, false);
                 true
             }
             ItemVerb::Throw | ItemVerb::Drop => false,
@@ -2752,8 +3026,13 @@ impl World {
                 flight_ms,
             ));
         }
+        // Action line before the result line (BG3 log
+        // order: fire/throw, then the hit it caused).
+        self.log_you_item("throw", &name, MsgCategory::PlayerAction, true);
         if let Some(zid) = creature {
-            self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
+            let target_name = self.entity_display_name(reg, zid);
+            let killed = self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
+            self.log_player_hit(&target_name, PLAYER_MELEE_DAMAGE, killed);
             self.push_effect(hit_flash(target, flight_ms));
         }
         // The thrown item lands on the target tile — on a
@@ -2763,7 +3042,6 @@ impl World {
             self.carried_add(id);
         }
         self.prune_designations();
-        self.log(format!("You throw the {name}."));
         true
     }
 
@@ -2830,17 +3108,35 @@ impl World {
                 flight_ms,
             ));
         }
-        if let Some(zid) = self.creature_id_at(target) {
-            for _ in 0..fired {
-                self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
-            }
-            self.push_effect(hit_flash(target, flight_ms));
-        }
+        // Action line before the result line (above).
         let name = Self::item_display_name(reg, wid);
         if fired > 1 {
-            self.log(format!("You fire a burst from the {name}. ({fired} rounds)"));
+            self.log_entry(
+                MsgClass::Neutral,
+                MsgCategory::PlayerAction,
+                true,
+                vec![
+                    LogSegment::new("You", MsgSegKind::Player),
+                    LogSegment::plain(" fire a burst from the "),
+                    LogSegment::new(name.clone(), MsgSegKind::Item),
+                    LogSegment::plain(format!(". ({fired} rounds)")),
+                ],
+            );
         } else {
-            self.log(format!("You fire the {name}."));
+            self.log_you_item("fire", &name, MsgCategory::PlayerAction, true);
+        }
+        if let Some(zid) = self.creature_id_at(target) {
+            let target_name = self.entity_display_name(reg, zid);
+            let mut killed = false;
+            for _ in 0..fired {
+                killed |= self.damage_entity(reg, zid, PLAYER_MELEE_DAMAGE);
+            }
+            self.log_player_hit(
+                &target_name,
+                PLAYER_MELEE_DAMAGE * fired as i32,
+                killed,
+            );
+            self.push_effect(hit_flash(target, flight_ms));
         }
         true
     }
@@ -3318,7 +3614,15 @@ impl World {
                     // engine) — only speed and cruise die;
                     // releasing is '^'s job.
                     self.push_effect(hit_flash(at, 0));
-                    self.log_class(format!("The {name} crashes!"), MsgClass::Bad);
+                    self.log_entry(
+                        MsgClass::Bad,
+                        MsgCategory::Ambient,
+                        false,
+                        vec![LogSegment::new(
+                            format!("The {name} crashes!"),
+                            MsgSegKind::Ambient,
+                        )],
+                    );
                     crashed = true;
                     break;
                 }
@@ -3410,6 +3714,9 @@ impl World {
                     .and_then(|e| reg.def_by_id(Kind::Monster, e.type_def))
                     .map_or(0, |d| d.melee_expected());
                 self.damage_entity(reg, player_id, dmg);
+                if dmg > 0 {
+                    self.log_creature_hit(reg, id, dmg);
+                }
                 self.push_effect(hit_flash(player_pos, 0));
                 self.push_effect(melee_sound(pos, player_pos));
                 if melee_visible(player_pos, self.player_pos(), &self.visible_tiles()) {

@@ -87,8 +87,9 @@ fn main() -> ExitCode {
     // the app drops, the channel closes, and the session ends
     // cleanly (drain + Shutdown) — joined below, bounded by
     // the client's own drain cap.
-    let mut live_session: Option<std::thread::JoinHandle<Result<engine::client::ConnectReport, String>>> =
-        None;
+    let mut live_session: Option<
+        std::thread::JoinHandle<Result<engine::client::ConnectReport, String>>,
+    > = None;
     let live_link = match value_after(&args, "--connect-window") {
         Some(socket) => {
             let (tx, rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
@@ -100,6 +101,10 @@ fn main() -> ExitCode {
             // Blitz menu the session publishes per UiFrame.
             let menu_share: engine::client::SharedMenuView =
                 std::sync::Arc::new(std::sync::Mutex::new(None));
+            // HudView share (slice 8): the paired Modern HUD
+            // the session publishes per UiFrame.
+            let hud_share: engine::client::SharedHudView =
+                std::sync::Arc::new(std::sync::Mutex::new(None));
             // Slice 4: the transient share + the session-clock
             // epoch. The clock is created here (not inside the
             // session) so the app's frame clock and the
@@ -108,8 +113,7 @@ fn main() -> ExitCode {
                 std::sync::Arc::new(std::sync::Mutex::new(None));
             // Video options (slice 2): the session forwards
             // Options picks here; the app applies + echoes.
-            let (video_tx, video_rx) =
-                std::sync::mpsc::channel::<proto::VideoSettingsRequestT>();
+            let (video_tx, video_rx) = std::sync::mpsc::channel::<proto::VideoSettingsRequestT>();
             let session_clock = std::time::Instant::now();
             live_session = Some(engine::client::spawn_connect(
                 std::path::Path::new(&socket),
@@ -118,6 +122,7 @@ fn main() -> ExitCode {
                     share: Some(share.clone()),
                     ui_share: Some(ui_share.clone()),
                     menu_share: Some(menu_share.clone()),
+                    hud_share: Some(hud_share.clone()),
                     transient_share: Some(transient_share.clone()),
                     clock_start: Some(session_clock),
                     captures: None,
@@ -125,8 +130,7 @@ fn main() -> ExitCode {
                     // doubles as the furniture model table
                     // source for the live world (the same dir
                     // the fixture paths load materials from).
-                    models_dir: value_after(&args, "--textures")
-                        .map(std::path::PathBuf::from),
+                    models_dir: value_after(&args, "--textures").map(std::path::PathBuf::from),
                     // The same voxelizer dir holds the sprite
                     // atlas (`sprites.json`/`sprites.png` +
                     // `tile_sprites.json`): seat it for the
@@ -135,8 +139,7 @@ fn main() -> ExitCode {
                     // world draw the same entity billboards. The
                     // App seats its own copy for the live frame
                     // (see `App::new`).
-                    billboards_dir: value_after(&args, "--textures")
-                        .map(std::path::PathBuf::from),
+                    billboards_dir: value_after(&args, "--textures").map(std::path::PathBuf::from),
                     video_requests: Some(video_tx),
                 },
             ));
@@ -144,6 +147,7 @@ fn main() -> ExitCode {
                 share,
                 ui_share,
                 menu_share,
+                hud_share,
                 transient_share,
                 clock_start: session_clock,
                 input: tx,
@@ -264,6 +268,9 @@ struct LiveWindowLink {
     /// `MenuView` into (slice 1B follow-up — the live Blitz
     /// menu source).
     menu_share: engine::client::SharedMenuView,
+    /// The shared slot the session publishes its paired
+    /// `HudView` into (slice 8 — the live Blitz HUD source).
+    hud_share: engine::client::SharedHudView,
     /// The shared slot the session thread publishes its live
     /// transient snapshot into (slice 4).
     transient_share: engine::client::SharedTransients,
@@ -471,6 +478,8 @@ fn headless_main(args: &[String]) -> ExitCode {
             && m != "crafting-req-materials"
             && m != "crafting-req-skill"
             && m != "character"
+            && m != "hud"
+            && m != "hud-moved"
             && m != "pickup"
             && m != "transfer"
             && m != "transfer-amount"
@@ -480,7 +489,7 @@ fn headless_main(args: &[String]) -> ExitCode {
             && m != "main-menu"
         {
             eprintln!(
-                "headless-capture: --blitz-menu must be options, options-video, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, pickup, transfer, transfer-amount, palette, look, targeting or main-menu (got '{m}')"
+"headless-capture: --blitz-menu must be options, options-video, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, hud, hud-moved, pickup, transfer, transfer-amount, palette, look, targeting or main-menu (got '{m}')"
             );
             return ExitCode::from(2);
         }
@@ -588,7 +597,26 @@ struct LiveBlitzMenu {
     doc: blitz_html::HtmlDocument,
     renderer: engine::blitz_menu::BlitzMenuRenderer,
     size: (u32, u32),
-    hover_row: Option<usize>,
+    /// The hovered payload element id (slice 8: any
+    /// tab/row/button, not just Options rows) — re-render
+    /// only when it changes.
+    hover_id: Option<String>,
+}
+
+/// The live Blitz HUD (slice 8): the document and
+/// renderer built from the published `HudView` alone.
+/// Rebuilt when the view or the window size changes; its
+/// texture seats `frame_args.blitz_hud`, composited under
+/// any Blitz menu — and seating it suppresses the sim
+/// grid UI, so a Modern frame has no sim-drawn layer.
+struct LiveBlitzHud {
+    view: proto::HudViewT,
+    renderer: engine::blitz_menu::BlitzMenuRenderer,
+    size: (u32, u32),
+    /// Layout the seated document was built at (HUD
+    /// redesign: movable/resizable windows — a layout
+    /// change rebuilds exactly like a view change).
+    layout: engine::blitz_menu::HudLayout,
 }
 
 struct App {
@@ -647,6 +675,42 @@ struct App {
     /// not retried until the published view changes (the
     /// grid menu shows meanwhile — the fallback).
     live_blitz_failed: Option<proto::MenuViewT>,
+    /// The session's paired `HudView` share (slice 8),
+    /// polled per frame into the Blitz HUD below. `None`
+    /// outside a live session.
+    live_hud_share: Option<engine::client::SharedHudView>,
+    /// The live Blitz HUD: document + renderer built from
+    /// the published `HudView` alone. `Some` exactly while
+    /// the global style is Modern; its texture seats
+    /// `frame_args.blitz_hud`.
+    live_hud: Option<LiveBlitzHud>,
+    /// The last `HudView` whose Blitz build/render failed:
+    /// not retried until the published view changes.
+    live_hud_failed: Option<(proto::HudViewT, engine::blitz_menu::HudLayout)>,
+    /// Session HUD layout (mockup 03 default until the
+    /// user moves/resizes a window; session-only, D5).
+    hud_layout: engine::blitz_menu::HudLayout,
+    /// True once the user customises the layout: before
+    /// that, the layout re-derives from the window size
+    /// so the default anchors hold at any resolution.
+    hud_layout_customized: bool,
+    /// In-flight HUD window drag: the press, the grab
+    /// point, and the layout at grab time (deltas apply
+    /// from that base, never accumulate). While set,
+    /// cursor moves drag the window — no camera orbit,
+    /// no pan, no game input.
+    hud_drag: Option<(
+        engine::blitz_menu::HudPress,
+        (f64, f64),
+        engine::blitz_menu::HudLayout,
+    )>,
+    /// True while a right-button press was consumed by a
+    /// Modern UI surface (HUD window / inventory row): its
+    /// release is swallowed wherever it lands, so a
+    /// consumed press never pairs with a forwarded
+    /// release (Joey 2026-12-14: right clicks must not
+    /// reach the ground behind the menu).
+    right_press_consumed: bool,
     /// The session thread's published transient snapshot,
     /// polled per frame into `frame_args.transients` (slice 4
     /// — the live scratch/tracer source). Re-stamped to the
@@ -778,17 +842,17 @@ impl App {
             live_share,
             live_ui_share,
             live_menu_share,
+            live_hud_share,
             live_transient_share,
             live_clock_start,
             live_input,
             live_video_requests,
-        ) =
-            match cfg.live {
-                Some(link) => {
-                    frame_args.sky = None;
-                    frame_args.lighting = None;
-                    frame_args.vehicles = None;
-                    frame_args.transients = None;
+        ) = match cfg.live {
+            Some(link) => {
+                frame_args.sky = None;
+                frame_args.lighting = None;
+                frame_args.vehicles = None;
+                frame_args.transients = None;
                 // Entity billboards (the player included): seat
                 // an empty scene over the sprite atlas from the
                 // textures dir — the same dir the session loads
@@ -823,13 +887,14 @@ impl App {
                     Some(link.share),
                     Some(link.ui_share),
                     Some(link.menu_share),
+                    Some(link.hud_share),
                     Some(link.transient_share),
                     Some(link.clock_start),
                     Some(link.input),
                     Some(link.video_requests),
                 )
             }
-            None => (None, None, None, None, None, None, None),
+            None => (None, None, None, None, None, None, None, None),
         };
         // Stub UI: a fixed 640x360 synthetic frame in an in-memory
         // store (the compositor stretches it to the window).
@@ -885,6 +950,13 @@ impl App {
             live_menu_share,
             live_blitz: None,
             live_blitz_failed: None,
+            live_hud_share,
+            live_hud: None,
+            live_hud_failed: None,
+            hud_layout: engine::blitz_menu::HudLayout::default_for((1280, 720)),
+            hud_layout_customized: false,
+            hud_drag: None,
+            right_press_consumed: false,
             live_transient_share,
             live_clock_start,
             frame_scratch: engine::frame::FrameScratch::new(),
@@ -1126,8 +1198,23 @@ impl App {
         if let Some(share) = &self.live_menu_share {
             let published = share.lock().expect("menu share lock").clone();
             let seated = self.live_blitz.as_ref().map(|b| &b.view);
-            if published.as_ref() != seated
-                && published.as_ref() != self.live_blitz_failed.as_ref()
+            if published.as_ref() != seated && published.as_ref() != self.live_blitz_failed.as_ref()
+            {
+                changed = true;
+            }
+        }
+        if let Some(share) = &self.live_hud_share {
+            let published = share.lock().expect("hud share lock").clone();
+            let seated = self.live_hud.as_ref().map(|b| &b.view);
+            let layout_stale = self
+                .live_hud
+                .as_ref()
+                .is_some_and(|b| b.layout != self.hud_layout);
+            if (published.as_ref() != seated || layout_stale)
+                && self
+                    .live_hud_failed
+                    .as_ref()
+                    .is_none_or(|(v, l)| Some(v) != published.as_ref() || *l != self.hud_layout)
             {
                 changed = true;
             }
@@ -1201,7 +1288,7 @@ impl App {
         };
         let built = renderer.and_then(|mut renderer| {
             let mut doc = engine::blitz_menu::build_menu_document(&view, size.0, size.1);
-            let hover_row = engine::blitz_menu::row_at_point_in(
+            let hover_id = engine::blitz_menu::element_at_point_in(
                 &mut doc,
                 &view,
                 self.cursor.0 as f32,
@@ -1213,7 +1300,7 @@ impl App {
                 doc,
                 renderer,
                 size,
-                hover_row,
+                hover_id,
             })
         });
         match built {
@@ -1235,23 +1322,115 @@ impl App {
         }
     }
 
+    /// Sync the live Blitz HUD from the paired `HudView`
+    /// share (slice 8), mirroring `sync_blitz_menu`:
+    /// build/rebuild when the published view or the window
+    /// size changes, render on the engine's own device,
+    /// seat its texture in `frame_args.blitz_hud`. A
+    /// cleared share (Classic, fork peer) drops the HUD and
+    /// the grid sidebar shows again. A build/render failure
+    /// is logged once per view and not retried until the
+    /// view changes.
+    fn sync_blitz_hud(&mut self) {
+        let Some(share) = &self.live_hud_share else {
+            return;
+        };
+        let published = share.lock().expect("hud share lock").clone();
+        let Some(view) = published else {
+            if self.live_hud.is_some() {
+                self.live_hud = None;
+                self.frame_args.blitz_hud = None;
+            }
+            self.live_hud_failed = None;
+            return;
+        };
+        let Some(gpu) = &self.gpu else { return };
+        let size = gpu.size;
+        if !self.hud_layout_customized {
+            self.hud_layout = engine::blitz_menu::HudLayout::default_for(size);
+        } else {
+            self.hud_layout.clamp(size);
+        }
+        if self
+            .live_hud_failed
+            .as_ref()
+            .is_some_and(|(v, l)| *v == view && *l == self.hud_layout)
+        {
+            return;
+        }
+        let layout = self.hud_layout.clone();
+        let current = self
+            .live_hud
+            .as_ref()
+            .is_some_and(|b| b.view == view && b.size == size && b.layout == layout);
+        if current {
+            return;
+        }
+        let (instance, adapter, device, queue) = (
+            gpu.instance.clone(),
+            gpu.adapter.clone(),
+            gpu.device.clone(),
+            gpu.queue.clone(),
+        );
+        let reusable = self
+            .live_hud
+            .take()
+            .filter(|b| b.size == size)
+            .map(|b| b.renderer);
+        let renderer = match reusable {
+            Some(r) => Ok(r),
+            None => engine::blitz_menu::BlitzMenuRenderer::new(
+                &instance, &adapter, &device, &queue, size.0, size.1,
+            ),
+        };
+        let built = renderer.and_then(|mut renderer| {
+            let mut doc =
+                engine::blitz_menu::build_hud_document_with_layout(&view, &layout, size.0, size.1);
+            renderer.render(&mut doc)?;
+            Ok(LiveBlitzHud {
+                view: view.clone(),
+                renderer,
+                size,
+                layout: layout.clone(),
+            })
+        });
+        match built {
+            Ok(hud) => {
+                self.frame_args.blitz_hud = Some(engine::frame::BlitzUiFrame {
+                    texture: hud.renderer.texture().clone(),
+                    view: hud.renderer.srgb_view().clone(),
+                    size,
+                });
+                self.live_hud = Some(hud);
+                self.live_hud_failed = None;
+            }
+            Err(e) => {
+                eprintln!("voxel-engine: Blitz HUD build failed ({e}); grid sidebar shows");
+                self.live_hud = None;
+                self.frame_args.blitz_hud = None;
+                self.live_hud_failed = Some((view, layout));
+            }
+        }
+    }
+
     /// Hover for the live Blitz menu: a cursor move updates
     /// `:hover` in the document and re-renders only when
-    /// the hovered row actually changes.
+    /// the hovered element (any payload tab/row/button,
+    /// slice 8) actually changes.
     fn blitz_hover(&mut self) {
         let Some(blitz) = &mut self.live_blitz else {
             return;
         };
-        let row = engine::blitz_menu::row_at_point_in(
+        let id = engine::blitz_menu::element_at_point_in(
             &mut blitz.doc,
             &blitz.view,
             self.cursor.0 as f32,
             self.cursor.1 as f32,
         );
-        if row == blitz.hover_row {
+        if id == blitz.hover_id {
             return;
         }
-        blitz.hover_row = row;
+        blitz.hover_id = id;
         if let Err(e) = blitz.renderer.render(&mut blitz.doc) {
             eprintln!("voxel-engine: Blitz menu hover render failed ({e})");
             return;
@@ -1268,6 +1447,24 @@ impl App {
     /// template before a redraw.
     fn sync_frame_args(&mut self) {
         self.sync_blitz_menu();
+        self.sync_blitz_hud();
+        // Fallback coherence: if the Blitz menu build failed
+        // for the current view, the grid menu is the fallback
+        // — unseat the HUD texture so the grid (menu +
+        // sidebar) actually shows instead of being suppressed
+        // under a HUD with no menu. Reseats when the menu
+        // builds or closes.
+        if self.live_blitz_failed.is_some() {
+            self.frame_args.blitz_hud = None;
+        } else if self.frame_args.blitz_hud.is_none() {
+            if let Some(hud) = &self.live_hud {
+                self.frame_args.blitz_hud = Some(engine::frame::BlitzUiFrame {
+                    texture: hud.renderer.texture().clone(),
+                    view: hud.renderer.srgb_view().clone(),
+                    size: hud.size,
+                });
+            }
+        }
         // Live UI: seat the session's latest published UI
         // frame (menus included) whenever a newer one lands.
         // UI frames arrive on their own cadence (per sim
@@ -1334,17 +1531,16 @@ impl App {
                     // first publish takes the same path, so a
                     // pan made before the first Snapshot
                     // survives it too.
-                    if let Some(player) = w.entities.iter().find(|e| {
-                        e.sprite_id == "player_male" || e.sprite_id == "player_female"
-                    }) {
+                    if let Some(player) = w
+                        .entities
+                        .iter()
+                        .find(|e| e.sprite_id == "player_male" || e.sprite_id == "player_female")
+                    {
                         let p = player.pos;
                         if self.last_follow_tile != Some(p) {
                             self.last_follow_tile = Some(p);
-                            let player_world = Vec3::new(
-                                p[0] as f32 + 0.5,
-                                1.0,
-                                -(p[1] as f32 + 0.5),
-                            );
+                            let player_world =
+                                Vec3::new(p[0] as f32 + 0.5, 1.0, -(p[1] as f32 + 0.5));
                             self.camera.follow(player_world + self.pan_offset);
                             self.cutaway.player_z = p[2];
                         }
@@ -1424,8 +1620,7 @@ impl App {
                     a.camera_target.1.floor() as i32,
                     self.cutaway.player_z,
                 ];
-                sky.cave_factor =
-                    engine::frame::SkyScene::cave_factor_for(exposure, target);
+                sky.cave_factor = engine::frame::SkyScene::cave_factor_for(exposure, target);
             }
         }
         let t = self.started.elapsed().as_secs_f32();
@@ -1611,6 +1806,31 @@ impl App {
     /// the router's mode does (the stub frame is MapInput);
     /// with neither, the map is showing, so panning is
     /// allowed.
+    /// Is the cursor over a seated HUD window (mockup
+    /// 03)? Presses/wheel there belong to the window:
+    /// no camera drag/pan/zoom, no game input. A modal
+    /// Blitz menu above the HUD takes precedence.
+    fn cursor_on_hud(&self) -> bool {
+        self.live_blitz.is_none() && self.cursor_on_hud_window()
+    }
+
+    /// Is the cursor over a seated HUD window, regardless
+    /// of a modal menu above it? Right-click routing uses
+    /// this (with the menu-panel hit-test for precedence):
+    /// a right press on the HUD behind a menu is the
+    /// HUD's, consumed — it neither backs the menu out
+    /// nor reaches the ground (Joey 2026-12-14).
+    fn cursor_on_hud_window(&self) -> bool {
+        self.live_hud.is_some()
+            && self.gpu.as_ref().is_some_and(|gpu| {
+                engine::blitz_menu::hud_press(
+                    &self.hud_layout,
+                    (self.cursor.0 as f32, self.cursor.1 as f32),
+                    gpu.size,
+                ) != engine::blitz_menu::HudPress::Outside
+            })
+    }
+
     fn pan_allowed(&self) -> bool {
         if self.live_input.is_some() {
             self.live_mode == proto::UiMode::MapInput
@@ -1703,24 +1923,76 @@ impl App {
         // last rendered frame (publishes do not wait for
         // renders — `poll_live`).
         self.poll_live();
-        // Blitz menu (slice 1B follow-up): a published
-        // MenuView means a Modern menu is open — the click
-        // hit-tests the document and forwards exactly the
-        // grid click for that row. A click hitting no row is
-        // the menu's (modal): never a camera drag. If the
-        // Blitz build failed, fall through to the grid path
-        // (the fallback menu is what's on screen).
+        // Blitz menu (slice 1B follow-up, slice 8 click
+        // routing): a published MenuView means a Modern menu
+        // is open — the click hit-tests the document and
+        // forwards ALL inputs it resolves to (action_keys,
+        // the Options grid click, or menu-action:<id>). A
+        // click hitting no element is the menu's (modal):
+        // never a camera drag. If the Blitz build failed,
+        // fall through to the grid path (the fallback menu
+        // is what's on screen).
         self.sync_blitz_menu();
         if let Some(blitz) = &mut self.live_blitz {
-            if let Some((_row, input)) = engine::blitz_menu::menu_click_input(
+            if let Some(inputs) = engine::blitz_menu::menu_click_inputs(
                 &mut blitz.doc,
                 &blitz.view,
                 self.cursor.0 as f32,
                 self.cursor.1 as f32,
+                0,
             ) {
-                let _ = tx.send(engine::client::LiveInput::Input(input));
+                for input in inputs {
+                    let _ = tx.send(engine::client::LiveInput::Input(input));
+                }
             }
             return;
+        }
+        // HUD windows (mockup 03 movable/resizable): in
+        // gameplay (MapInput, no modal menu above), a
+        // press on a HUD window is the HUD's — drag,
+        // resize, tab, expand, reset, or swallowed
+        // inside. It never starts a camera drag and
+        // never sends a game input. Outside both windows
+        // the gameplay path below proceeds as today.
+        if self.live_mode == proto::UiMode::MapInput {
+            self.sync_blitz_hud();
+            if self.live_hud.is_some() {
+                if let Some(gpu) = &self.gpu {
+                    let size = gpu.size;
+                    let press = engine::blitz_menu::hud_press(
+                        &self.hud_layout,
+                        (self.cursor.0 as f32, self.cursor.1 as f32),
+                        size,
+                    );
+                    use engine::blitz_menu::HudPress;
+                    match press {
+                        HudPress::Drag(_) => {
+                            self.hud_drag = Some((press, self.cursor, self.hud_layout.clone()));
+                            return;
+                        }
+                        HudPress::Tab(tab) => {
+                            self.hud_layout.log_tab = tab;
+                            self.hud_layout_customized = true;
+                            self.pacer.mark_world_dirty();
+                            return;
+                        }
+                        HudPress::Expand => {
+                            self.hud_layout.toggle_expand(size);
+                            self.hud_layout_customized = true;
+                            self.pacer.mark_world_dirty();
+                            return;
+                        }
+                        HudPress::Reset => {
+                            self.hud_layout.reset(size);
+                            self.hud_layout_customized = false;
+                            self.pacer.mark_world_dirty();
+                            return;
+                        }
+                        HudPress::Inside => return,
+                        HudPress::Outside => {}
+                    }
+                }
+            }
         }
         let Some(prepared) = self.live_ui_prepared() else {
             // No UI frame yet: mode is the MapInput default.
@@ -1916,22 +2188,19 @@ impl ApplicationHandler for App {
             apply_limit_buckets: false,
         }))
         .expect("no wgpu adapter available for windowed mode");
-        let (device, queue) = pollster::block_on(adapter.request_device(
-            &wgpu::DeviceDescriptor {
-                label: Some("windowed-device"),
-                required_features: wgpu::Features::empty(),
-                required_limits: treebuild::render::rt_device_limits(),
-                memory_hints: Default::default(),
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-                trace: wgpu::Trace::Off,
-            },
-        ))
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("windowed-device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: treebuild::render::rt_device_limits(),
+            memory_hints: Default::default(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        }))
         .expect("request device");
         // The RT dispatch cap follows the adapter: uncapped on
         // hardware, capped on software rasterisers (llvmpipe's
         // large-dispatch segfault — see treebuild::render).
-        self.rt_dispatch_cap =
-            treebuild::render::dispatch_cap_for_adapter(&adapter.get_info());
+        self.rt_dispatch_cap = treebuild::render::dispatch_cap_for_adapter(&adapter.get_info());
         let caps = surface.get_capabilities(&adapter);
         let format = caps
             .formats
@@ -2072,6 +2341,25 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 let prev = self.cursor;
                 self.cursor = (position.x, position.y);
+                // HUD window drag (mockup 03): the window
+                // follows the cursor from the grab-time
+                // base layout — no orbit, no pan, no hover,
+                // no game input while it lasts.
+                if let Some((press, grab, base)) = self.hud_drag.clone() {
+                    if let Some(gpu) = &self.gpu {
+                        let size = gpu.size;
+                        let mut layout = base;
+                        layout.drag_to(
+                            press,
+                            (grab.0 as f32, grab.1 as f32),
+                            (self.cursor.0 as f32, self.cursor.1 as f32),
+                            size,
+                        );
+                        self.hud_layout = layout;
+                        self.hud_layout_customized = true;
+                        self.pacer.mark_world_dirty();
+                    }
+                } else
                 // Middle-drag pan (mouse-camera lane): grab
                 // the world and move it with the cursor — NOT
                 // an orbit, NOT a pick, NOT forwarded to the
@@ -2115,7 +2403,10 @@ impl ApplicationHandler for App {
                                 self.handle_click_press();
                             }
                         }
-                        ElementState::Released => self.drag_from = None,
+                        ElementState::Released => {
+                            self.drag_from = None;
+                            self.hud_drag = None;
+                        }
                     },
                     // Middle: pan anchor in MapInput only — a
                     // menu open (UiInput) ignores the press
@@ -2128,7 +2419,9 @@ impl ApplicationHandler for App {
                             if self.live_input.is_some() {
                                 self.poll_live();
                             }
-                            if self.pan_allowed() {
+                            // A middle press on a HUD window
+                            // is the window's, not a pan.
+                            if !self.cursor_on_hud() && self.pan_allowed() {
                                 self.pan_from = Some(self.cursor);
                             }
                         }
@@ -2137,12 +2430,74 @@ impl ApplicationHandler for App {
                     // Right: forward press AND release as a
                     // MouseButton Input (button 2, balanced
                     // state — the fork distinguishes them) in
-                    // BOTH modes. Live sessions send it to the
-                    // sim; the stub fixture sinks it.
+                    // BOTH modes — except a press that lands
+                    // on a Modern UI surface, which that
+                    // surface consumes: it must not reach
+                    // the ground behind the menu (Joey
+                    // 2026-12-14; no tile pick, no context
+                    // dropdown on the tile behind, no
+                    // gameplay right-click). Live sessions
+                    // send forwarded presses to the sim; the
+                    // stub fixture sinks them. Slice 8: a
+                    // right-click press on a row of the live
+                    // Blitz Inventory menu is the row's
+                    // action + Enter (mockup 01:
+                    // right-click = actions); a press on
+                    // menu panel (empty area included) keeps
+                    // the grid path (back out, as Escape —
+                    // CDDA MOUSE_RIGHT); a press on a HUD
+                    // window not covered by the panel is
+                    // the HUD's, menu open or not.
                     MouseButton::Right => {
                         let pressed = state == ElementState::Pressed;
                         if let Some(tx) = self.live_input.clone() {
+                            // Fresh mode + seated surfaces
+                            // FIRST: deciding on stale
+                            // live_mode / unseated HUD let a
+                            // press on a just-published HUD
+                            // fall through to the sim.
                             self.poll_live();
+                            self.sync_blitz_menu();
+                            self.sync_blitz_hud();
+                            if pressed {
+                                let inputs = self.live_blitz.as_mut().and_then(|blitz| {
+                                    engine::blitz_menu::menu_click_inputs(
+                                        &mut blitz.doc,
+                                        &blitz.view,
+                                        self.cursor.0 as f32,
+                                        self.cursor.1 as f32,
+                                        2,
+                                    )
+                                });
+                                if let Some(inputs) = inputs {
+                                    self.right_press_consumed = true;
+                                    for input in inputs {
+                                        let _ = tx.send(engine::client::LiveInput::Input(input));
+                                    }
+                                    return;
+                                }
+                            }
+                            let on_menu_panel = self.live_blitz.as_mut().is_some_and(|blitz| {
+                                engine::blitz_menu::point_on_menu_panel(
+                                    &mut blitz.doc,
+                                    self.cursor.0 as f32,
+                                    self.cursor.1 as f32,
+                                )
+                            });
+                            let route = right_click_route(
+                                pressed,
+                                self.right_press_consumed,
+                                self.cursor_on_hud_window(),
+                                on_menu_panel,
+                            );
+                            if pressed {
+                                self.right_press_consumed = route == RightClickRoute::Consumed;
+                            } else {
+                                self.right_press_consumed = false;
+                            }
+                            if route == RightClickRoute::Consumed {
+                                return;
+                            }
                             if let (Some(prepared), Some(window)) = (
                                 self.live_ui_prepared(),
                                 self.gpu.as_ref().map(|g| ui_share::Size2 {
@@ -2161,8 +2516,7 @@ impl ApplicationHandler for App {
                                     window,
                                     ui_size,
                                 ) {
-                                    let _ =
-                                        tx.send(engine::client::LiveInput::Input(input));
+                                    let _ = tx.send(engine::client::LiveInput::Input(input));
                                 }
                             }
                         } else {
@@ -2173,6 +2527,12 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if self.live_input.is_some()
+                    && self.live_mode == proto::UiMode::MapInput
+                    && self.cursor_on_hud()
+                {
+                    return;
+                }
                 // Menu-mouse + mouse-camera lane: in a live
                 // session with a menu open, the wheel scrolls
                 // the sim's selection; on the map it zooms the
@@ -2191,11 +2551,9 @@ impl ApplicationHandler for App {
                         h: g.size.1,
                     });
                     if let Some(window) = window {
-                        let ui_size = self.live_ui_prepared().map_or(window, |p| {
-                            ui_share::Size2 {
-                                w: p.size.0,
-                                h: p.size.1,
-                            }
+                        let ui_size = self.live_ui_prepared().map_or(window, |p| ui_share::Size2 {
+                            w: p.size.0,
+                            h: p.size.1,
                         });
                         match live_wheel_input(self.live_mode, delta, self.cursor, window, ui_size)
                         {
@@ -2209,12 +2567,10 @@ impl ApplicationHandler for App {
                             None => {}
                         }
                     }
-                } else if let Some(window) =
-                    self.gpu.as_ref().map(|g| ui_share::Size2 {
-                        w: g.size.0,
-                        h: g.size.1,
-                    })
-                {
+                } else if let Some(window) = self.gpu.as_ref().map(|g| ui_share::Size2 {
+                    w: g.size.0,
+                    h: g.size.1,
+                }) {
                     let ui_size = ui_share::Size2 { w: 640, h: 360 };
                     if let Some(LiveWheelAction::Zoom(d)) = live_wheel_input(
                         proto::UiMode::MapInput,
@@ -2286,9 +2642,7 @@ impl ApplicationHandler for App {
                                 | ((state.control_key() as u32) << 1)
                                 | ((state.alt_key() as u32) << 2)
                                 | ((state.super_key() as u32) << 3);
-                            if tx
-                                .send(engine::client::LiveInput::Input(input))
-                                .is_err()
+                            if tx.send(engine::client::LiveInput::Input(input)).is_err()
                                 && key_debug_enabled()
                             {
                                 eprintln!("key-debug: forward of {code} failed: channel closed");
@@ -2405,9 +2759,7 @@ fn live_wake_delay(presenting: bool) -> Option<std::time::Duration> {
 /// default; no behaviour change when off.
 fn key_debug_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        std::env::var_os("CDDA_VOXEL_KEY_DEBUG").is_some_and(|v| v != "0")
-    })
+    *ON.get_or_init(|| std::env::var_os("CDDA_VOXEL_KEY_DEBUG").is_some_and(|v| v != "0"))
 }
 
 /// The character a key event names, from its LOGICAL key
@@ -2601,11 +2953,8 @@ fn live_click_action(
     if mode != proto::UiMode::UiInput {
         return LiveClickAction::DragStart;
     }
-    let viewport = ui_share::scaling::compute_viewport(
-        window,
-        ui_size,
-        ui_share::ScalingMode::StretchNearest,
-    );
+    let viewport =
+        ui_share::scaling::compute_viewport(window, ui_size, ui_share::ScalingMode::StretchNearest);
     let (mx, my) = (cursor_window.0 as f32, cursor_window.1 as f32);
     if let Some(rect) = terrain_rect {
         if let Some((ux, uy)) = ui_share::scaling::window_click_to_ui(mx, my, &viewport, ui_size) {
@@ -2710,11 +3059,8 @@ fn live_wheel_input(
     window: ui_share::Size2,
     ui_size: ui_share::Size2,
 ) -> Option<LiveWheelAction> {
-    let viewport = ui_share::scaling::compute_viewport(
-        window,
-        ui_size,
-        ui_share::ScalingMode::StretchNearest,
-    );
+    let viewport =
+        ui_share::scaling::compute_viewport(window, ui_size, ui_share::ScalingMode::StretchNearest);
     let lines = live_wheel_lines(delta, viewport.scale_y, LIVE_UI_CELL_H_PX);
     if lines == 0 {
         return None;
@@ -2736,6 +3082,44 @@ fn live_wheel_input(
     )))
 }
 
+/// Where a live right-button press/release goes (Joey
+/// 2026-12-14: right clicks must not reach the ground
+/// behind the menu). A press on a HUD window that is not
+/// also on a menu panel is Consumed by the HUD — no game
+/// input, no tile pick, no backing a menu out from behind
+/// it. A press on a menu panel (empty area included) or
+/// on bare world Forwards as before (sim backs out of a
+/// menu; gameplay right-click is the sim's — slice 9's
+/// context dropdown once merged). An inventory-row press
+/// is resolved before this and never reaches it. The
+/// release pairs with its press, so button state stays
+/// balanced in both directions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RightClickRoute {
+    Consumed,
+    Forward,
+}
+
+fn right_click_route(
+    pressed: bool,
+    press_consumed: bool,
+    on_hud: bool,
+    on_menu_panel: bool,
+) -> RightClickRoute {
+    if !pressed {
+        return if press_consumed {
+            RightClickRoute::Consumed
+        } else {
+            RightClickRoute::Forward
+        };
+    }
+    if on_hud && !on_menu_panel {
+        RightClickRoute::Consumed
+    } else {
+        RightClickRoute::Forward
+    }
+}
+
 /// What a live-window right-button press/release should do:
 /// forward a MouseButton Input (button 2, balanced press /
 /// release) in display-buffer coordinates, in BOTH modes —
@@ -2752,11 +3136,8 @@ fn live_right_button_action(
     ui_size: ui_share::Size2,
 ) -> Option<proto::InputT> {
     let _ = mode;
-    let viewport = ui_share::scaling::compute_viewport(
-        window,
-        ui_size,
-        ui_share::ScalingMode::StretchNearest,
-    );
+    let viewport =
+        ui_share::scaling::compute_viewport(window, ui_size, ui_share::ScalingMode::StretchNearest);
     let (ux, uy) = ui_share::scaling::window_click_to_ui(
         cursor_window.0 as f32,
         cursor_window.1 as f32,
@@ -2876,18 +3257,17 @@ mod app_wiring_tests {
             let instance = wgpu::Instance::new(instance_desc);
             let adapter = instance
                 .request_adapter(&wgpu::RequestAdapterOptions::default())
-                .await.ok()?;
+                .await
+                .ok()?;
             adapter
-                .request_device(
-                    &wgpu::DeviceDescriptor {
-                        label: Some("app-wiring-test"),
-                        required_features: wgpu::Features::empty(),
-                        required_limits: treebuild::render::rt_device_limits(),
-                        memory_hints: Default::default(),
-                        experimental_features: wgpu::ExperimentalFeatures::disabled(),
-                        trace: wgpu::Trace::Off,
-                    },
-                )
+                .request_device(&wgpu::DeviceDescriptor {
+                    label: Some("app-wiring-test"),
+                    required_features: wgpu::Features::empty(),
+                    required_limits: treebuild::render::rt_device_limits(),
+                    memory_hints: Default::default(),
+                    experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                    trace: wgpu::Trace::Off,
+                })
                 .await
                 .ok()
         });
@@ -2931,8 +3311,8 @@ mod app_wiring_tests {
     /// into and the player never rendered.
     #[test]
     fn live_app_seats_the_wire_player_billboard() {
-        let ultica = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../assets/ultica_run1");
+        let ultica =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/ultica_run1");
         if !ultica.join("sprites.json").exists() {
             eprintln!("SKIP live billboard seating test: real UltiCa atlas absent");
             return;
@@ -2956,6 +3336,7 @@ mod app_wiring_tests {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 clock_start: std::time::Instant::now(),
                 input: tx,
@@ -3005,32 +3386,74 @@ mod app_wiring_tests {
         let map = proto::UiMode::MapInput;
         let fwd = |c: KeyCode, t: Option<char>| live_key_action(map, c, t);
         // Movement + verbs that the pre-fix filter ate.
-        assert_eq!(fwd(KeyCode::KeyW, Some('w')), LiveKeyAction::Forward('w' as i32));
-        assert_eq!(fwd(KeyCode::KeyA, Some('a')), LiveKeyAction::Forward('a' as i32));
-        assert_eq!(fwd(KeyCode::KeyS, Some('s')), LiveKeyAction::Forward('s' as i32));
-        assert_eq!(fwd(KeyCode::KeyD, Some('d')), LiveKeyAction::Forward('d' as i32));
-        assert_eq!(fwd(KeyCode::KeyB, Some('b')), LiveKeyAction::Forward('b' as i32));
+        assert_eq!(
+            fwd(KeyCode::KeyW, Some('w')),
+            LiveKeyAction::Forward('w' as i32)
+        );
+        assert_eq!(
+            fwd(KeyCode::KeyA, Some('a')),
+            LiveKeyAction::Forward('a' as i32)
+        );
+        assert_eq!(
+            fwd(KeyCode::KeyS, Some('s')),
+            LiveKeyAction::Forward('s' as i32)
+        );
+        assert_eq!(
+            fwd(KeyCode::KeyD, Some('d')),
+            LiveKeyAction::Forward('d' as i32)
+        );
+        assert_eq!(
+            fwd(KeyCode::KeyB, Some('b')),
+            LiveKeyAction::Forward('b' as i32)
+        );
         // Menus.
-        assert_eq!(fwd(KeyCode::KeyI, Some('i')), LiveKeyAction::Forward('i' as i32));
-        assert_eq!(fwd(KeyCode::Escape, None), LiveKeyAction::Forward(KEY_ESCAPE));
+        assert_eq!(
+            fwd(KeyCode::KeyI, Some('i')),
+            LiveKeyAction::Forward('i' as i32)
+        );
+        assert_eq!(
+            fwd(KeyCode::Escape, None),
+            LiveKeyAction::Forward(KEY_ESCAPE)
+        );
         // Arrows: no character, the code carries them.
-        assert_eq!(fwd(KeyCode::ArrowDown, None), LiveKeyAction::Forward(KEY_DOWN));
-        assert_eq!(fwd(KeyCode::ArrowLeft, None), LiveKeyAction::Forward(KEY_LEFT));
+        assert_eq!(
+            fwd(KeyCode::ArrowDown, None),
+            LiveKeyAction::Forward(KEY_DOWN)
+        );
+        assert_eq!(
+            fwd(KeyCode::ArrowLeft, None),
+            LiveKeyAction::Forward(KEY_LEFT)
+        );
         // ';' (look) forwards — round 1 keyed it on
         // `event.text`, which winit does not guarantee.
-        assert_eq!(fwd(KeyCode::Semicolon, Some(';')), LiveKeyAction::Forward(';' as i32));
+        assert_eq!(
+            fwd(KeyCode::Semicolon, Some(';')),
+            LiveKeyAction::Forward(';' as i32)
+        );
         // Local-only keys in MapInput: Q yaw (Shift+Q = the
         // other way), PgUp/PgDn cutaway. E is NOT local: it
         // is the game's examine key (E-key fix, 2026-11-30 —
         // these two assertions fail on the pre-fix routing).
-        assert_eq!(fwd(KeyCode::KeyQ, Some('q')), LiveKeyAction::CameraYaw(-2.0));
+        assert_eq!(
+            fwd(KeyCode::KeyQ, Some('q')),
+            LiveKeyAction::CameraYaw(-2.0)
+        );
         assert_eq!(fwd(KeyCode::KeyQ, Some('Q')), LiveKeyAction::CameraYaw(2.0));
-        assert_eq!(fwd(KeyCode::KeyE, Some('e')), LiveKeyAction::Forward('e' as i32));
-        assert_eq!(fwd(KeyCode::KeyE, Some('E')), LiveKeyAction::Forward('E' as i32));
+        assert_eq!(
+            fwd(KeyCode::KeyE, Some('e')),
+            LiveKeyAction::Forward('e' as i32)
+        );
+        assert_eq!(
+            fwd(KeyCode::KeyE, Some('E')),
+            LiveKeyAction::Forward('E' as i32)
+        );
         assert_eq!(fwd(KeyCode::PageUp, None), LiveKeyAction::CutawayUp);
         assert_eq!(fwd(KeyCode::PageDown, None), LiveKeyAction::CutawayDown);
         // The round-1 shim still agrees in MapInput mode.
-        assert_eq!(live_forward_code(KeyCode::KeyW, Some("w")), Some('w' as i32));
+        assert_eq!(
+            live_forward_code(KeyCode::KeyW, Some("w")),
+            Some('w' as i32)
+        );
         assert_eq!(live_forward_code(KeyCode::KeyQ, Some("q")), None);
         assert_eq!(live_forward_code(KeyCode::PageUp, None), None);
     }
@@ -3121,7 +3544,11 @@ mod app_wiring_tests {
             LiveKeyAction::Forward('e' as i32),
             "on the map, e is the sim's examine key — it is not camera yaw (E-key fix)"
         );
-        for (code, ch) in [(KeyCode::KeyP, 'P'), (KeyCode::KeyG, 'g'), (KeyCode::KeyD, 'd')] {
+        for (code, ch) in [
+            (KeyCode::KeyP, 'P'),
+            (KeyCode::KeyG, 'g'),
+            (KeyCode::KeyD, 'd'),
+        ] {
             assert_eq!(
                 live_key_action(map, code, Some(ch)),
                 LiveKeyAction::Forward(ch as i32),
@@ -3153,10 +3580,7 @@ mod app_wiring_tests {
         // resolves KEY_F* when its adapter lands; the sim
         // ignores unknown codes today).
         assert_eq!(fwd(map, KeyCode::F1), LiveKeyAction::Forward(KEY_F1));
-        assert_eq!(
-            fwd(map, KeyCode::F12),
-            LiveKeyAction::Forward(KEY_F1 + 11)
-        );
+        assert_eq!(fwd(map, KeyCode::F12), LiveKeyAction::Forward(KEY_F1 + 11));
         assert_eq!(fwd(ui, KeyCode::F1), LiveKeyAction::Forward(KEY_F1));
         // Navigation keys.
         assert_eq!(fwd(map, KeyCode::Home), LiveKeyAction::Forward(KEY_HOME));
@@ -3233,15 +3657,9 @@ mod app_wiring_tests {
             Some('j'),
             "a logical character with NO text still names the key"
         );
+        assert_eq!(key_char(&Key::Character(";".into()), Some(";")), Some(';'));
         assert_eq!(
-            key_char(&Key::Character(";".into()), Some(";")),
-            Some(';')
-        );
-        assert_eq!(
-            key_char(
-                &Key::Named(winit::keyboard::NamedKey::ArrowDown),
-                None
-            ),
+            key_char(&Key::Named(winit::keyboard::NamedKey::ArrowDown), None),
             None,
             "named keys have no character (the code path carries them)"
         );
@@ -3287,6 +3705,7 @@ mod app_wiring_tests {
                 share: share.clone(),
                 ui_share: ui_share.clone(),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 clock_start: std::time::Instant::now(),
                 input: tx,
@@ -3360,6 +3779,7 @@ mod app_wiring_tests {
                 share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 clock_start: std::time::Instant::now(),
                 input: tx,
@@ -3452,6 +3872,7 @@ mod app_wiring_tests {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 clock_start: std::time::Instant::now(),
                 input: tx,
@@ -3518,6 +3939,7 @@ mod app_wiring_tests {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 clock_start: std::time::Instant::now(),
                 input: tx,
@@ -3594,6 +4016,7 @@ mod app_wiring_tests {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 clock_start: std::time::Instant::now(),
                 input: tx,
@@ -3661,6 +4084,7 @@ mod app_wiring_tests {
                 share: share2.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 clock_start: std::time::Instant::now(),
                 input: tx2,
@@ -3746,7 +4170,13 @@ mod app_wiring_tests {
         // MapInput: a Zoom, not an Input — down zooms out
         // (+2.0), up zooms in (-2.0).
         assert_eq!(
-            live_wheel_input(proto::UiMode::MapInput, down, (200.0, 100.0), window, ui_size),
+            live_wheel_input(
+                proto::UiMode::MapInput,
+                down,
+                (200.0, 100.0),
+                window,
+                ui_size
+            ),
             Some(LiveWheelAction::Zoom(2.0)),
             "scroll down on the map zooms out one step"
         );
@@ -3772,9 +4202,13 @@ mod app_wiring_tests {
         );
         let mut cam = OrbitCamera::default();
         for _ in 0..200 {
-            if let Some(LiveWheelAction::Zoom(d)) =
-                live_wheel_input(proto::UiMode::MapInput, down, (200.0, 100.0), window, ui_size)
-            {
+            if let Some(LiveWheelAction::Zoom(d)) = live_wheel_input(
+                proto::UiMode::MapInput,
+                down,
+                (200.0, 100.0),
+                window,
+                ui_size,
+            ) {
                 cam.orbit(0.0, 0.0, d);
             }
         }
@@ -3785,7 +4219,13 @@ mod app_wiring_tests {
         );
         // UiInput: a Wheel Input, +1 (selection down), at the
         // cursor converted through the 2x viewport — unchanged.
-        match live_wheel_input(proto::UiMode::UiInput, down, (200.0, 100.0), window, ui_size) {
+        match live_wheel_input(
+            proto::UiMode::UiInput,
+            down,
+            (200.0, 100.0),
+            window,
+            ui_size,
+        ) {
             Some(LiveWheelAction::Forward(input)) => {
                 assert_eq!(input.kind, proto::InputKind::Wheel);
                 assert_eq!(input.wheel_delta, 1, "scroll down = selection down");
@@ -3811,11 +4251,13 @@ mod app_wiring_tests {
             assert_eq!(press.button, 2, "right button is button 2");
             assert!(press.pressed);
             assert_eq!((press.mouse_x, press.mouse_y), (100, 50));
-            let release =
-                live_right_button_action(mode, false, (200.0, 100.0), window, ui_size)
-                    .expect("right release forwards");
+            let release = live_right_button_action(mode, false, (200.0, 100.0), window, ui_size)
+                .expect("right release forwards");
             assert_eq!(release.button, 2);
-            assert!(!release.pressed, "release is the balanced pair of the press");
+            assert!(
+                !release.pressed,
+                "release is the balanced pair of the press"
+            );
             assert_eq!((release.mouse_x, release.mouse_y), (100, 50));
         }
         // A letterboxed click converts to nothing.
@@ -3829,6 +4271,39 @@ mod app_wiring_tests {
             ),
             None
         );
+    }
+
+    /// Joey 2026-12-14: right clicks must not reach the
+    /// ground behind the menu. Routing table: a press on
+    /// a HUD window (status/log, any sub-surface) is
+    /// consumed — no game input, no tile pick — even with
+    /// a menu open above it; a press on a menu panel
+    /// forwards (CDDA MOUSE_RIGHT backs out; an inventory
+    /// row is handled before this); a press on bare world
+    /// forwards exactly as before. The release pairs with
+    /// its press: a consumed press swallows its release
+    /// wherever it lands, a forwarded press forwards its
+    /// release even over the HUD (balanced button state).
+    #[test]
+    fn right_click_never_falls_through_ui_to_ground() {
+        use RightClickRoute::{Consumed, Forward};
+        // Press on HUD, no menu: consumed.
+        assert_eq!(right_click_route(true, false, true, false), Consumed);
+        // Press on HUD behind an open menu (not on the
+        // panel): consumed, does not back the menu out.
+        assert_eq!(right_click_route(true, false, true, false), Consumed);
+        // Press on menu panel (incl. empty panel area,
+        // incl. panel overlapping the HUD): forwards —
+        // the sim backs out, no ground pick either way.
+        assert_eq!(right_click_route(true, false, false, true), Forward);
+        assert_eq!(right_click_route(true, false, true, true), Forward);
+        // Press on bare world: forwards as before.
+        assert_eq!(right_click_route(true, false, false, false), Forward);
+        // Release pairs with its press.
+        assert_eq!(right_click_route(false, true, false, false), Consumed);
+        assert_eq!(right_click_route(false, true, true, false), Consumed);
+        assert_eq!(right_click_route(false, false, true, false), Forward);
+        assert_eq!(right_click_route(false, false, false, false), Forward);
     }
 
     /// Mouse-camera lane: a middle-drag step pans in the
@@ -3846,12 +4321,18 @@ mod app_wiring_tests {
         // drag down 10 px -> target -z by 10k.
         let step = middle_pan_step(&cam, (100.0, 100.0), (110.0, 100.0), height)
             .expect("a rightward move is a pan step");
-        assert!((step.0 - -10.0 * k).abs() < 1e-6, "drag right: target moves -right");
+        assert!(
+            (step.0 - -10.0 * k).abs() < 1e-6,
+            "drag right: target moves -right"
+        );
         assert_eq!(step.1, 0.0);
         let step = middle_pan_step(&cam, (100.0, 100.0), (100.0, 110.0), height)
             .expect("a downward move is a pan step");
         assert_eq!(step.0, 0.0);
-        assert!((step.1 - 10.0 * k).abs() < 1e-6, "drag down: target moves +forward");
+        assert!(
+            (step.1 - 10.0 * k).abs() < 1e-6,
+            "drag down: target moves +forward"
+        );
         // Yaw 90 (right is -z, forward is -x): drag right
         // moves the target +z, drag down moves it -x.
         cam.yaw_deg = 90.0;
@@ -3860,12 +4341,18 @@ mod app_wiring_tests {
         assert!((step.0 - -10.0 * k).abs() < 1e-6);
         let mut panned = cam;
         panned.pan(step.0, step.1);
-        assert!((panned.target.z - 10.0 * k).abs() < 1e-6, "yaw 90: drag right moves +z");
+        assert!(
+            (panned.target.z - 10.0 * k).abs() < 1e-6,
+            "yaw 90: drag right moves +z"
+        );
         let step = middle_pan_step(&cam, (100.0, 100.0), (100.0, 110.0), height)
             .expect("a downward move is a pan step");
         let mut panned = cam;
         panned.pan(step.0, step.1);
-        assert!((panned.target.x - -10.0 * k).abs() < 1e-6, "yaw 90: drag down moves -x");
+        assert!(
+            (panned.target.x - -10.0 * k).abs() < 1e-6,
+            "yaw 90: drag down moves -x"
+        );
         // The step grows with distance (zoomed out, one pixel
         // covers more world).
         let mut far = OrbitCamera::default();
@@ -3880,8 +4367,14 @@ mod app_wiring_tests {
             "double the distance doubles the pan step"
         );
         // No movement, or no window to scale against: no step.
-        assert_eq!(middle_pan_step(&cam, (100.0, 100.0), (100.0, 100.0), height), None);
-        assert_eq!(middle_pan_step(&cam, (100.0, 100.0), (110.0, 100.0), 0.0), None);
+        assert_eq!(
+            middle_pan_step(&cam, (100.0, 100.0), (100.0, 100.0), height),
+            None
+        );
+        assert_eq!(
+            middle_pan_step(&cam, (100.0, 100.0), (110.0, 100.0), 0.0),
+            None
+        );
     }
 
     /// Mouse-camera lane: the pan anchor is a MapInput-only
@@ -3906,6 +4399,7 @@ mod app_wiring_tests {
                 share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 clock_start: std::time::Instant::now(),
                 input: tx,
@@ -3956,17 +4450,31 @@ mod app_wiring_tests {
         // MapInput: today's behaviour — a drag start, nothing
         // forwarded to the sim.
         assert_eq!(
-            live_click_action(proto::UiMode::MapInput, None, (200.0, 100.0), window, ui_size),
+            live_click_action(
+                proto::UiMode::MapInput,
+                None,
+                (200.0, 100.0),
+                window,
+                ui_size
+            ),
             LiveClickAction::DragStart,
             "a map click must not forward to the sim"
         );
         // UiInput WITH a terrain rect (LookAround): a click
         // inside the rect is a terrain pick in UI coords; a
         // click on the panel forwards as a UI click.
-        let rect = ui_share::TerrainRect { x: 0, y: 0, w: 853, h: 720 };
+        let rect = ui_share::TerrainRect {
+            x: 0,
+            y: 0,
+            w: 853,
+            h: 720,
+        };
         assert_eq!(
             live_click_action(ui, Some(rect), (200.0, 100.0), window, ui_size),
-            LiveClickAction::Pick { ui_x: 100, ui_y: 50 },
+            LiveClickAction::Pick {
+                ui_x: 100,
+                ui_y: 50
+            },
             "a LookAround terrain click picks"
         );
         match live_click_action(ui, Some(rect), (2000.0, 100.0), window, ui_size) {
@@ -4008,6 +4516,7 @@ mod app_wiring_tests {
                 share,
                 ui_share: ui_share.clone(),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 clock_start: std::time::Instant::now(),
                 input: tx,
@@ -4030,7 +4539,11 @@ mod app_wiring_tests {
             .as_ref()
             .expect("the published UI frame is seated for compositing");
         assert_eq!(ui.seq, 42);
-        assert_eq!(ui.mode, proto::UiMode::UiInput, "the inventory-mode frame lands");
+        assert_eq!(
+            ui.mode,
+            proto::UiMode::UiInput,
+            "the inventory-mode frame lands"
+        );
         // Look cursor (2026-11-30): the seated frame's cursor
         // tile lands in the frame args alongside the UI.
         assert_eq!(
@@ -4050,8 +4563,7 @@ mod app_wiring_tests {
     #[test]
     fn video_pick_drains_applies_and_echoes() {
         let (tx, rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
-        let (video_tx, video_rx) =
-            std::sync::mpsc::channel::<proto::VideoSettingsRequestT>();
+        let (video_tx, video_rx) = std::sync::mpsc::channel::<proto::VideoSettingsRequestT>();
         let mut app = App::new(WindowConfig {
             renderer_kind: RendererKind::Raster,
             textures_dir: None,
@@ -4068,6 +4580,7 @@ mod app_wiring_tests {
                 share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 clock_start: std::time::Instant::now(),
                 input: tx,
@@ -4083,11 +4596,9 @@ mod app_wiring_tests {
             req.resolution = Some(Box::new(res));
             req
         };
-        let echo = |rx: &std::sync::mpsc::Receiver<engine::client::LiveInput>| {
-            match rx.try_recv() {
-                Ok(engine::client::LiveInput::VideoState(state)) => state,
-                other => panic!("expected VideoState echo, got {:?}", other.map(|_| ())),
-            }
+        let echo = |rx: &std::sync::mpsc::Receiver<engine::client::LiveInput>| match rx.try_recv() {
+            Ok(engine::client::LiveInput::VideoState(state)) => state,
+            other => panic!("expected VideoState echo, got {:?}", other.map(|_| ())),
         };
 
         video_tx

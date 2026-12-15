@@ -4,12 +4,11 @@
 //! cross-language golden checks so all sides assert against the same data.
 
 use crate::{
-    CraftRequirementKind, CraftRequirementMissingT, CraftRequirementsViewT, DeltaT,
-    EffectEventT, EffectKind, EffectsT, EntityT, EnvironmentUpdateT, Facing,
-    FieldOnTileT, HelloAckT, HelloT, InputKind, InputT, LightUpdateT, LitLevel,
-    MenuRowKind, MenuRowT, MenuViewT, MessageT, PickResultT, PingT, PongT, ResizeT,
-    ShutdownT, SnapshotT, SubmapBlockT, TileChangeT, TileDefT, TileDefsT, TileKind,
-    UiFrameT, UiMode, VehiclePartStateT, VehicleT, VideoResolutionT,
+    CraftRequirementKind, CraftRequirementMissingT, CraftRequirementsViewT, DeltaT, EffectEventT,
+    EffectKind, EffectsT, EntityT, EnvironmentUpdateT, Facing, FieldOnTileT, HelloAckT, HelloT,
+    InputKind, InputT, LightUpdateT, LitLevel, MenuRowKind, MenuRowT, MenuViewT, MessageT,
+    PickResultT, PingT, PongT, ResizeT, ShutdownT, SnapshotT, SubmapBlockT, TileChangeT, TileDefT,
+    TileDefsT, TileKind, UiFrameT, UiMode, VehiclePartStateT, VehicleT, VideoResolutionT,
     VideoSettingsRequestT, VideoStateT, WindowMode, PROTOCOL_VERSION,
 };
 
@@ -745,6 +744,9 @@ pub fn sample_menu_view() -> MenuViewT {
             checked_text: Some(checked.into()),
             grid_row,
             enabled: true,
+            // Slice 8 appended fields: schema defaults, so
+            // the sample's wire bytes are unchanged.
+            ..Default::default()
         }
     };
     MenuViewT {
@@ -821,6 +823,9 @@ pub fn sample_menu_view() -> MenuViewT {
         footer: Some("j/k move   Enter: select   t: Settings   Esc: back".into()),
         cell_w: 10,
         cell_h: 19,
+        // Slice 8 appended fields: schema defaults, so
+        // the sample's wire bytes are unchanged.
+        ..Default::default()
     }
 }
 

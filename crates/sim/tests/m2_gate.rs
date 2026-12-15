@@ -750,8 +750,11 @@ fn m2_sleep_picker_advances_clock_as_long_wait() {
     let t0 = world.game_turn;
     key(&mut world, &reg, '3'); // 5 minutes
     assert_eq!(world.game_turn, t0 + 300, "sleep advances the clock like a long wait");
+    // The yard zombie reaches the sleeper and its hits
+    // now log (HUD redesign combat lines), so the sleep
+    // line is in the log but not necessarily last.
     assert!(
-        last_log(&world).contains("asleep"),
+        world.messages.iter().any(|m| m.text.contains("asleep")),
         "sleep logs: {}",
         last_log(&world)
     );

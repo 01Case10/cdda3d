@@ -381,6 +381,7 @@ fn connect_session_captures_live_wire_world() {
             share: Some(share.clone()),
             ui_share: None,
             menu_share: None,
+            hud_share: None,
             transient_share: None,
             clock_start: None,
             captures: Some(ConnectCaptures {

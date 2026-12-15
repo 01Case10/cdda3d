@@ -575,6 +575,44 @@ enum MenuRowKind : ubyte {
   Radio = 0,
   Row = 1,
   Button = 2,
+  /// Slice 8 (live-loop publish): a collapsible section
+  /// heading (inventory category / crafting section /
+  /// character section). `collapsed` + `count` ride on
+  /// the row; the heading's item rows follow it in
+  /// `rows` unless collapsed (then they are absent,
+  /// exactly as in the sim display model).
+  Heading = 3,
+  /// Slice 8: a plain text line (character section
+  /// lines, empty-list messages). Not selectable
+  /// unless `selected` marks it (body-part lines).
+  Text = 4,
+}
+
+/// One label/value line inside a MenuDetail / MenuGroup /
+/// HudView (slice 8). The sim publishes DATA, never
+/// pixels: in Modern the engine draws these lines via
+/// Blitz, so every fact a Modern document shows must
+/// ride in a line/row/detail field like this one.
+/// `ok` is meaningful only when `has_ok` (requirement
+/// lines: met vs missing); `id` is the document element
+/// id when the line is clickable (body-part lines),
+/// absent/empty otherwise.
+table MenuLine {
+  label: string;
+  value: string;
+  ok: bool;
+  has_ok: bool;
+  id: string;
+  selected: bool;
+}
+
+/// A titled group of lines (slice 8): the worn pane,
+/// the body-part panel, SKILLS/COMPONENTS/TOOLS/RESULT
+/// in the crafting detail, ARMOR/EFFECTS in the
+/// character detail.
+table MenuGroup {
+  title: string;
+  lines: [MenuLine];
 }
 
 table MenuRow {
@@ -604,6 +642,61 @@ table MenuRow {
   /// infer state by parsing display text. Default true:
   /// rows from senders predating this field are enabled.
   enabled: bool = true;
+  /// Slice 8 appended fields (additive; old readers
+  /// ignore them, old data reads as absent/default):
+  /// extra display columns after the label, formatted
+  /// sim-side exactly as the in-process document
+  /// formats them (inventory weight/volume columns).
+  columns: [string];
+  /// Heading rows: the section is collapsed (its item
+  /// rows are absent from `rows`).
+  collapsed: bool;
+  /// Heading rows: stacks/recipes/lines in the section
+  /// (the collapsed heading's count). Item rows: the
+  /// stack count (the " xN" suffix when > 1).
+  count: int32;
+  /// Recipe rows: session favourite (the star).
+  favorite: bool;
+  /// Recipe rows: requirements met (the craftable
+  /// status dot / class).
+  craftable: bool;
+  /// Item/recipe/tab ordinal in the sim display model
+  /// (the cursor's range for item/recipe rows); the
+  /// row `id` carries the same number for click
+  /// dispatch. -1 = no ordinal.
+  ordinal: int32 = -1;
+  /// Button rows: the key inputs a click sends, in
+  /// order (key codes as in Input.key_code: printable
+  /// chars are their code points, Enter is 0x1002).
+  /// Absent/empty = the click is a mouse-only
+  /// `menu-action:<id>` Text input (section toggles,
+  /// tab/row/part selection) or inert (Examine).
+  action_keys: [int32];
+}
+
+/// The detail pane of a Modern menu (slice 8): the
+/// cursor item / recipe / body part, structured. Every
+/// datum the in-process detail pane reads rides here;
+/// the engine template renders it verbatim.
+table MenuDetail {
+  title: string;
+  description: string;
+  /// Head verdict text (crafting), meaningful only
+  /// when `has_verdict`; `verdict_ok` is its met/missing
+  /// class.
+  verdict: string;
+  verdict_ok: bool;
+  has_verdict: bool;
+  /// Label/value stat lines, in display order.
+  stats: [MenuLine];
+  /// Titled line groups (SKILLS/.../RESULT,
+  /// ARMOR ON THIS PART / EFFECTS), in display order.
+  groups: [MenuGroup];
+  /// Clickable buttons (item verbs, favourite, Craft);
+  /// each carries its `action_keys`.
+  buttons: [MenuRow];
+  /// Footnote lines under the buttons, verbatim.
+  notes: [string];
 }
 
 table MenuView {
@@ -621,6 +714,119 @@ table MenuView {
   /// no sim font metrics of its own.
   cell_w: uint32;
   cell_h: uint32;
+  /// Slice 8 appended fields (additive): everything the
+  /// Modern Inventory/Crafting/Character documents read
+  /// beyond `rows`, so the live-loop document built
+  /// from this payload alone equals the in-process one.
+  /// Category tabs (id/label/selected/ordinal).
+  tabs: [MenuRow];
+  /// Subcategory tabs (crafting).
+  subtabs: [MenuRow];
+  /// Search-box text (the effective filter; empty =
+  /// placeholder).
+  search_text: string;
+  /// Search matches before collapse hides rows.
+  /// -1 = no search box (Character).
+  match_count: int32 = -1;
+  /// The detail pane for the cursor selection.
+  detail: MenuDetail;
+  /// Side panels (inventory worn pane, character body
+  /// panel), in display order.
+  panels: [MenuGroup];
+  /// Named boolean states the template keys off
+  /// (e.g. "can_craft_only", "body_map").
+  flags: [string];
+  /// Header line above/below the list (inventory
+  /// capacity line), verbatim.
+  header_line: string;
+  /// Note under the list (crafting window note /
+  /// empty-list message), verbatim; absent/empty = none.
+  list_note: string;
+  /// The crafting requirements verdict for the cursor
+  /// recipe, riding in the payload (the standalone
+  /// CraftRequirementsView message still precedes the
+  /// UiFrame as before; this is the same evaluation).
+  requirements: CraftRequirementsView;
+}
+
+/// Message-log entry category (HUD redesign, mockup 03
+/// BG3 combat log): what kind of event a log line is, as
+/// sim data — the engine colours/filters by category and
+/// segment kind, never by parsing the text. `Ambient` is
+/// the default (old payloads / uncategorised lines).
+enum MsgCategory : ubyte {
+  Ambient = 0,
+  System = 1,
+  PlayerAction = 2,
+  EnemyAction = 3,
+  DamageDealt = 4,
+  DamageTaken = 5,
+  Kill = 6,
+  Item = 7,
+}
+
+/// One coloured span of a log entry (mockup 03 inline
+/// highlighting): the sim marks actor/target/number/item
+/// spans when it logs the event. Segments concatenate to
+/// the entry's plain `text` exactly.
+enum MsgSegKind : ubyte {
+  Plain = 0,
+  Player = 1,
+  Enemy = 2,
+  DamageDealt = 3,
+  DamageTaken = 4,
+  Kill = 5,
+  Item = 6,
+  Ambient = 7,
+}
+
+table HudLogSegment {
+  text: string;
+  kind: MsgSegKind;
+}
+
+/// One structured message-log entry for the Modern HUD
+/// combat log: category + segments + repeat count. The
+/// plain `text` is the same line Classic shows (without
+/// the " x N" suffix; `count` carries it).
+table HudLogEntry {
+  category: MsgCategory;
+  /// True when the entry belongs on the COMBAT tab
+  /// (attacks, hits, kills — including a missed shot,
+  /// whose category is PlayerAction).
+  combat: bool;
+  text: string;
+  count: int32;
+  segments: [HudLogSegment];
+}
+
+/// The Modern gameplay HUD (slice 8): the sidebar facts
+/// as data. Sent immediately BEFORE its UiFrame (ahead
+/// of any MenuView) whenever the global menu style is
+/// Modern, in any state; a UiFrame with no preceding
+/// HudView means Classic — the sim-drawn grid sidebar
+/// stands. In Modern the sim publishes data, never
+/// pixels: the engine draws the HUD via Blitz from this
+/// payload and the grid sidebar is not shown.
+table HudView {
+  /// Sidebar label/value lines in Classic sidebar
+  /// order (Stam..Weight), then one "minimap" line per
+  /// minimap glyph row (value = the glyph row string).
+  sidebar: [MenuLine];
+  /// Per-body-part HP lines (label = part name,
+  /// value = HP), in body-part index order.
+  body_parts: [MenuLine];
+  /// Recent message-log lines, oldest first, with
+  /// repeat counts (the sidebar tail).
+  log: [string];
+  /// The sim grid's cell size, as on MenuView.
+  cell_w: uint32;
+  cell_h: uint32;
+  /// HUD redesign appended field (additive): the same
+  /// recent messages as structured entries (category +
+  /// segments) for the BG3 combat log. Old readers keep
+  /// using `log`; the engine prefers entries when present.
+  log_entries: [HudLogEntry];
 }
 
 // ---------------------------------------------------------------------------
@@ -808,6 +1014,11 @@ union Message {
   // (game -> engine) — union ids are positional.
   VideoState,
   VideoSettingsRequest,
+  // Slice 8 (2026-12-14, live-loop publish + Modern
+  // HUD): appended last for the same reason. Old
+  // readers see an unknown member and ignore it (the
+  // grid sidebar still renders).
+  HudView,
 }
 
 table Envelope {

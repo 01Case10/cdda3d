@@ -62,8 +62,8 @@ use std::path::PathBuf;
 
 use proto::{
     DeltaT, DisplayedFieldT, EffectEventT, EffectsT, EntityT, EnvironmentUpdateT, Facing,
-    FieldOnTileT, LightUpdateT, LitLevel, MessageT, PickResultT, SnapshotT, SubmapBlockT,
-    TileChangeT, UiFrameT, Vec3iT, VehiclePartStateT, VehicleT,
+    FieldOnTileT, LightUpdateT, LitLevel, MessageT, MsgCategory, MsgSegKind, PickResultT,
+    SnapshotT, SubmapBlockT, TileChangeT, UiFrameT, Vec3iT, VehiclePartStateT, VehicleT,
 };
 use ui_share::store::UiShmStore;
 
@@ -72,7 +72,7 @@ use crate::environment::{self, WeatherState};
 use crate::rules::PendingAction;
 use crate::scenes::{LightSpec, Scene, WeatherStep, SUBMAP};
 use crate::ui::{
-    CellGrid, LookLine, MsgClass, Ui, UiDescTabs, UiMessage, UiState, UiView,
+    CellGrid, LogSegment, LookLine, MsgClass, Ui, UiDescTabs, UiMessage, UiState, UiView,
     DEFAULT_UI_SIZE,
 };
 use crate::visibility::{self, BlockVis};
@@ -404,6 +404,14 @@ pub struct LogMessage {
     pub class: MsgClass,
     pub text: String,
     pub count: u32,
+    /// HUD redesign (mockup 03): the structured form —
+    /// category, COMBAT-tab membership, and coloured
+    /// segments concatenating to `text`. Plain `log()`
+    /// lines are System/Plain; combat and item call
+    /// sites log structured entries via `log_entry`.
+    pub category: MsgCategory,
+    pub combat: bool,
+    pub segments: Vec<LogSegment>,
 }
 
 impl LogMessage {
@@ -2044,6 +2052,28 @@ impl World {
     /// timestamp instead of appending a new record).
     pub fn log_class(&mut self, text: impl Into<String>, class: MsgClass) {
         let text = text.into();
+        self.log_entry(
+            class,
+            MsgCategory::System,
+            false,
+            vec![LogSegment::plain(text)],
+        );
+    }
+
+    /// Append a structured message (HUD redesign, mockup
+    /// 03): category + combat flag + coloured segments.
+    /// The plain text Classic shows is the segments
+    /// concatenated — one source, two renderers.
+    /// Coalescing matches `log_class` (same text+class
+    /// within 3 turns bumps the count).
+    pub fn log_entry(
+        &mut self,
+        class: MsgClass,
+        category: MsgCategory,
+        combat: bool,
+        segments: Vec<LogSegment>,
+    ) {
+        let text: String = segments.iter().map(|s| s.text.as_str()).collect();
         let turn = self.game_turn;
         if let Some(last) = self.messages.last_mut() {
             if last.text == text && last.class == class && turn - last.turn <= 3 {
@@ -2057,7 +2087,106 @@ impl World {
             class,
             text,
             count: 1,
+            category,
+            combat,
+            segments,
         });
+    }
+
+    /// "You {verb} the {item}." as a structured entry:
+    /// player span cyan, item span gold (mockup 03).
+    /// `category` is Item for handling, PlayerAction for
+    /// use/craft/fire/throw; `combat` marks fire/throw
+    /// for the COMBAT tab.
+    pub fn log_you_item(
+        &mut self,
+        verb: &str,
+        item: &str,
+        category: MsgCategory,
+        combat: bool,
+    ) {
+        self.log_entry(
+            MsgClass::Neutral,
+            category,
+            combat,
+            vec![
+                LogSegment::new("You", MsgSegKind::Player),
+                LogSegment::plain(format!(" {verb} the ")),
+                LogSegment::new(item.to_string(), MsgSegKind::Item),
+                LogSegment::plain("."),
+            ],
+        );
+    }
+
+    /// Display name of a creature entity (its monster
+    /// def's name), for combat log lines.
+    pub fn entity_display_name(&self, reg: &DefRegistry, id: u64) -> String {
+        self.entities
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| reg.def_by_id(Kind::Monster, e.type_def))
+            .map(|d| def_display_name(Some(d), d.id))
+            .unwrap_or_else(|| "creature".to_string())
+    }
+
+    /// Combat log: the player dealt `damage` to a
+    /// creature (bump/throw/fire hit), plus the kill
+    /// line when it died. CDDA logs these lines; the
+    /// sim previously dealt the damage silently.
+    /// `name` is captured by the caller BEFORE the
+    /// damage lands: a kill removes the entity, so the
+    /// name is unrecoverable afterwards.
+    pub fn log_player_hit(&mut self, name: &str, damage: i32, killed: bool) {
+        let name = name.to_string();
+        self.log_entry(
+            MsgClass::Good,
+            MsgCategory::DamageDealt,
+            true,
+            vec![
+                LogSegment::new("You", MsgSegKind::Player),
+                LogSegment::plain(" hit the "),
+                LogSegment::new(name.clone(), MsgSegKind::Enemy),
+                LogSegment::plain(" for "),
+                LogSegment::new(damage.to_string(), MsgSegKind::DamageDealt),
+                LogSegment::plain(" damage."),
+            ],
+        );
+        if killed {
+            self.log_entry(
+                MsgClass::Good,
+                MsgCategory::Kill,
+                true,
+                vec![
+                    LogSegment::new("You", MsgSegKind::Player),
+                    LogSegment::plain(" kill the "),
+                    LogSegment::new(name, MsgSegKind::Enemy),
+                    LogSegment::new("!", MsgSegKind::Kill),
+                ],
+            );
+        }
+    }
+
+    /// Combat log: a creature hit the player.
+    pub fn log_creature_hit(&mut self, reg: &DefRegistry, attacker: u64, damage: i32) {
+        let name = self.entity_display_name(reg, attacker);
+        let mut chars = name.chars();
+        let name = match chars.next() {
+            Some(f) => f.to_uppercase().collect::<String>() + chars.as_str(),
+            None => name,
+        };
+        self.log_entry(
+            MsgClass::Bad,
+            MsgCategory::DamageTaken,
+            true,
+            vec![
+                LogSegment::new(name, MsgSegKind::Enemy),
+                LogSegment::plain(" hits "),
+                LogSegment::new("you", MsgSegKind::Player),
+                LogSegment::plain(" for "),
+                LogSegment::new(damage.to_string(), MsgSegKind::DamageTaken),
+                LogSegment::plain(" damage."),
+            ],
+        );
     }
 
     /// CDDA's time-of-day stamp for a calendar turn
@@ -2379,6 +2508,9 @@ impl World {
                     class: m.class,
                     text: m.text.clone(),
                     count: m.count,
+                    category: m.category,
+                    combat: m.combat,
+                    segments: m.segments.clone(),
                 })
                 .collect(),
             motd: reg.motd().map(str::to_string),
@@ -2968,21 +3100,105 @@ impl World {
     }
 
     /// The pre-UiFrame wire messages for one UI publish, in
-    /// order: `MenuView` when the open menu is Modern (slice
-    /// 1B follow-up — a `UiFrame` with no preceding `MenuView`
-    /// clears the Blitz menu), then `CraftRequirementsView`
-    /// while Crafting is open (slice 3 — requirements met or
-    /// not, over the wire). Classic with no crafting verdict
-    /// is exactly the one `UiFrame` it always was. Every
-    /// publish point goes through here so the pairing can
-    /// never split.
+    /// order (slice 8): `HudView` when the global menu
+    /// style is Modern in Gameplay or an 8a menu state
+    /// (Options/Inventory/Crafting/Character — 8b states
+    /// publish no HUD yet, so their grid mirror still
+    /// draws instead of being suppressed under a HUD
+    /// with no menu document; interim, named) — the
+    /// engine draws the
+    /// HUD via Blitz; a `UiFrame` with no preceding
+    /// `HudView` means Classic and the grid sidebar
+    /// stands), then `MenuView` when the open menu is
+    /// Modern (Options under global Modern, as slice 1B;
+    /// Inventory/Crafting/Character under their effective
+    /// style, overrides included — a `UiFrame` with no
+    /// preceding `MenuView` clears the Blitz menu), then
+    /// `CraftRequirementsView` while Crafting is open
+    /// (slice 3 — requirements met or not, over the wire,
+    /// both styles). Classic global with no Modern menu
+    /// and no crafting verdict is exactly the one
+    /// `UiFrame` it always was. Every publish point goes
+    /// through here so the pairing can never split.
     pub fn ui_pre_frame_messages(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
-        let mut msgs = Vec::new();
-        if let Some(view) = self.ui.menu_view() {
-            msgs.push(MessageT::MenuView(Box::new(view)));
+        use crate::ui::{MenuId, MenuStyle};
+        // The crafting payload/verdict need the crafting
+        // index; install it exactly as
+        // `craft_requirements_message` / `refresh_ui` do,
+        // so a standalone pre-frame call (no refresh
+        // first) still publishes the real display model.
+        if self.ui.state() == UiState::Crafting
+            && !self.ui.has_crafting_index()
+            && reg.recipe_count() > 0
+        {
+            self.ui.set_crafting_index(std::sync::Arc::new(
+                crate::ui::CraftingIndex::build(reg),
+            ));
         }
-        if let Some(verdict) = self.craft_requirements_message(reg) {
-            msgs.push(verdict);
+        let global_modern = self.ui.menu_style() == MenuStyle::Modern;
+        let menu_modern = match self.ui.state() {
+            UiState::Options => global_modern,
+            UiState::Inventory => {
+                self.ui.effective_menu_style(MenuId::Inventory)
+                    == MenuStyle::Modern
+            }
+            UiState::Crafting => {
+                self.ui.effective_menu_style(MenuId::Crafting)
+                    == MenuStyle::Modern
+            }
+            UiState::Character => {
+                self.ui.effective_menu_style(MenuId::Character)
+                    == MenuStyle::Modern
+            }
+            _ => false,
+        };
+        let crafting = self.ui.state() == UiState::Crafting;
+        if !global_modern && !menu_modern && !crafting {
+            return Vec::new();
+        }
+        // One view build feeds HUD, menu payload and the
+        // crafting verdict (the verdict evaluation is
+        // `craft_requirements_message`'s, on this view).
+        let view = self.ui_view(reg);
+        let mut msgs = Vec::new();
+        let hud_state = matches!(
+            self.ui.state(),
+            UiState::Gameplay
+                | UiState::Options
+                | UiState::Inventory
+                | UiState::Crafting
+                | UiState::Character
+        );
+        if global_modern && hud_state {
+            msgs.push(MessageT::HudView(Box::new(self.ui.hud_view(&view))));
+        }
+        if menu_modern {
+            let payload = match self.ui.state() {
+                UiState::Options => self.ui.options_menu_view(),
+                UiState::Inventory => {
+                    // Verb entries for the cursor item,
+                    // after the display model settles (the
+                    // builder re-ensures; cursor_source
+                    // must read the settled model).
+                    self.ui.sel_ensure(&view);
+                    let entries = match self.ui.cursor_source() {
+                        Some(src) => self.item_action_entries(reg, src),
+                        None => Vec::new(),
+                    };
+                    self.ui.inventory_menu_view(&view, &entries)
+                }
+                UiState::Crafting => self.ui.crafting_menu_view(&view),
+                UiState::Character => self.ui.character_menu_view(&view),
+                _ => unreachable!("menu_modern gates the states above"),
+            };
+            msgs.push(MessageT::MenuView(Box::new(payload)));
+        }
+        if crafting {
+            if let Some(verdict) = self.ui.craft_verdict_view(&view) {
+                msgs.push(MessageT::CraftRequirementsView(Box::new(
+                    verdict.to_proto(),
+                )));
+            }
         }
         msgs
     }

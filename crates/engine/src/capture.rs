@@ -128,12 +128,21 @@ pub struct CaptureArgs {
     /// post-processed world. `None` = no UI pass.
     pub ui: Option<crate::frame::UiPrepared>,
     /// Slice 1B retry: a Blitz-rendered menu texture composited
-    /// last, over the post-processed world (and over the grid UI,
-    /// if one is also seated — they are mutually exclusive in
-    /// practice: a Modern menu renders Blitz, a Classic menu the
-    /// grid). `None` = no Blitz pass, byte-for-byte the pre-1B
-    /// frame. The texture must be in the ui-share `FORMAT`.
+    /// last, over the post-processed world. Slice 8: seating
+    /// this (or `blitz_hud`) SUPPRESSES the sim grid UI — in
+    /// Modern the sim publishes data, never pixels, and no
+    /// sim-drawn grid/sidebar/log composites under a Blitz
+    /// menu or HUD (Joey's rule). Classic (neither seated)
+    /// draws the grid exactly as before. `None` = no Blitz
+    /// menu pass. The texture must be in the ui-share
+    /// `FORMAT`.
     pub blitz_ui: Option<crate::frame::BlitzUiFrame>,
+    /// Slice 8: a Blitz-rendered Modern HUD texture (sidebar
+    /// + message log from the `HudView` payload), composited
+    /// over the world and under `blitz_ui`. Seating it
+    /// suppresses the sim grid UI, as `blitz_ui` does.
+    /// `None` = no HUD pass (Classic).
+    pub blitz_hud: Option<crate::frame::BlitzUiFrame>,
     /// Slice 1B retry: request a Blitz menu render for this
     /// capture (`--blitz-menu options`): `run_capture` builds the
     /// named menu's document from a live sim world, renders it
@@ -203,6 +212,7 @@ impl Default for CaptureArgs {
             billboards: None,
             ui: None,
             blitz_ui: None,
+            blitz_hud: None,
             blitz_menu: None,
             look_cursor: None,
             vehicles: None,
@@ -336,7 +346,14 @@ async fn run_capture_async(args: &CaptureArgs) -> Result<CaptureOutcome, Capture
             args.size,
         )
         .map_err(CaptureError::Device)?;
-        args.blitz_ui = Some(frame);
+        // The HUD seats as blitz_hud (under any menu, and
+        // suppressing the grid like it); menus seat as
+        // blitz_ui.
+        if name == "hud" {
+            args.blitz_hud = Some(frame);
+        } else {
+            args.blitz_ui = Some(frame);
+        }
     }
     let args = &args;
 

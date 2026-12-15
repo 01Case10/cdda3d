@@ -2292,11 +2292,16 @@ fn composite_overlays(
     }
 
     // -- UI (last pass, over the post-processed world) -----------
-    // Slice 1B retry: a Blitz menu texture, when seated, draws
-    // after the grid UI through the same UiPass pipeline
-    // (draw_view) — over it, so it wins if both are ever seated.
-    // With neither seated this block is a no-op, byte-for-byte.
-    if args.ui.is_some() || args.blitz_ui.is_some() {
+    // Slice 8 (Joey's rule): in Modern the sim publishes
+    // DATA, never pixels — when a Blitz HUD or menu is
+    // seated, the sim grid UI is NOT drawn at all (no
+    // sim-drawn grid/sidebar/log under Modern); the HUD
+    // draws first, then the menu over it. Classic (neither
+    // seated) draws the grid exactly as before,
+    // byte-for-byte. With nothing seated this block is a
+    // no-op, byte-for-byte.
+    let modern_blitz = args.blitz_hud.is_some() || args.blitz_ui.is_some();
+    if (args.ui.is_some() && !modern_blitz) || modern_blitz {
         // Drain the world passes' queued work first: gate 4.12
         // budgets the UI *stage* (upload + composite), and timing
         // a poll over an undrained queue would charge the whole
@@ -2308,12 +2313,26 @@ fn composite_overlays(
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
         let t0 = Instant::now();
         let mut pass = ui_share::UiPass::new(device, CAPTURE_FORMAT);
-        if let Some(ui) = &args.ui {
-            pass.upload(device, queue, &ui.tight, ui.size, None);
+        if !modern_blitz {
+            if let Some(ui) = &args.ui {
+                pass.upload(device, queue, &ui.tight, ui.size, None);
+                let view = current.create_view(&Default::default());
+                pass.draw(
+                    device,
+                    queue,
+                    &view,
+                    size,
+                    ui_share::ScalingMode::StretchNearest,
+                );
+            }
+        }
+        if let Some(hud) = &args.blitz_hud {
             let view = current.create_view(&Default::default());
-            pass.draw(
+            pass.draw_view(
                 device,
                 queue,
+                &hud.view,
+                hud.size,
                 &view,
                 size,
                 ui_share::ScalingMode::StretchNearest,

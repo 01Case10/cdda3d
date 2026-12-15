@@ -69,7 +69,8 @@ use std::path::PathBuf;
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use proto::{
-    MenuRowKind, MenuRowT, MenuViewT, UiFrameT, UiMode, VideoResolutionT,
+    HudLogEntryT, HudLogSegmentT, HudViewT, MenuDetailT, MenuGroupT, MenuLineT, MenuRowKind,
+    MenuRowT, MenuViewT, MsgCategory, MsgSegKind, UiFrameT, UiMode, VideoResolutionT,
     VideoSettingsRequestT, VideoStateT, WindowMode,
 };
 use ui_share::frame::frame_notification;
@@ -198,17 +199,50 @@ impl MsgClass {
     }
 }
 
+/// One coloured span of a message-log entry (HUD
+/// redesign, mockup 03 BG3 combat log): the sim marks
+/// actor/target/number/item spans when it logs the
+/// event, so the Modern HUD's inline highlighting is
+/// data-driven — the engine never parses message text
+/// to guess what to colour. Segments concatenate to
+/// the entry's plain text exactly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogSegment {
+    pub text: String,
+    pub kind: MsgSegKind,
+}
+
+impl LogSegment {
+    pub fn plain(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            kind: MsgSegKind::Plain,
+        }
+    }
+    pub fn new(text: impl Into<String>, kind: MsgSegKind) -> Self {
+        Self {
+            text: text.into(),
+            kind,
+        }
+    }
+}
+
 /// One message-log record as the renderer sees it (plain
 /// data, world-assembled like the rest of UiView): the
 /// game-time-of-day stamp, the class, the bare text, and
 /// the repeat count (CDDA's coalescing — the renderer
 /// appends " x N" the way `get_with_count` does).
+/// `category`/`combat`/`segments` are the HUD redesign's
+/// structured form (mockup 03); Classic renders `text`.
 #[derive(Debug, Clone)]
 pub struct UiMessage {
     pub time: String,
     pub class: MsgClass,
     pub text: String,
     pub count: u32,
+    pub category: MsgCategory,
+    pub combat: bool,
+    pub segments: Vec<LogSegment>,
 }
 
 impl UiMessage {
@@ -2926,6 +2960,58 @@ fn litres(ml: u64) -> f64 {
     ml as f64 / 1000.0
 }
 
+/// Grams → kilograms (slice 8 payload columns/stats,
+/// the engine document's `kg`).
+fn kg(grams: u64) -> f64 {
+    grams as f64 / 1000.0
+}
+
+/// Slug for a document element id (slice 8): lowercase,
+/// non-alphanumerics to `-`, the wildcard category
+/// `CC_*` slugging to `cc-star` via the explicit `*`
+/// handling. Replicates the engine document builder's
+/// `craft_slug` so payload ids match the in-process
+/// document's ids exactly; click dispatch
+/// (rules.rs) resolves slugs back through this.
+pub fn craft_slug(id: &str) -> String {
+    let mut out = String::new();
+    for c in id.chars() {
+        match c {
+            '*' => out.push_str("star"),
+            c if c.is_ascii_alphanumeric() => {
+                out.push(c.to_ascii_lowercase())
+            }
+            _ => out.push('-'),
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+/// One payload label/value line (slice 8).
+fn menu_line(label: &str, value: &str) -> MenuLineT {
+    let mut line = MenuLineT::default();
+    line.label = Some(label.to_string());
+    line.value = Some(value.to_string());
+    line
+}
+
+/// One payload requirement line: the text in `value`,
+/// met/missing in `ok` (slice 8).
+fn menu_ok_line(text: &str, ok: bool) -> MenuLineT {
+    let mut line = menu_line("", text);
+    line.ok = ok;
+    line.has_ok = true;
+    line
+}
+
+/// One payload titled line group (slice 8).
+fn menu_group(title: &str, lines: Vec<MenuLineT>) -> MenuGroupT {
+    let mut group = MenuGroupT::default();
+    group.title = Some(title.to_string());
+    group.lines = Some(lines);
+    group
+}
+
 pub struct Ui {
     state: UiState,
     /// Menu presentation style (menu redesign, slice 1):
@@ -4325,6 +4411,853 @@ impl Ui {
         view.cell_h = self.font.cell_h;
         view
     }
+    // -----------------------------------------------------------------
+    // Slice 8 (live-loop publish + Modern HUD): the sim
+    // publishes DATA, never pixels. These builders mirror
+    // exactly what the engine's in-process document
+    // builders read today (`inventory_html` /
+    // `crafting_html` / `character_html` in
+    // crates/engine/src/blitz_menu.rs, and
+    // `render_gameplay` above for the HUD), so an engine
+    // template fed only the payload produces the same
+    // document. Conventions the template relies on:
+    // - Text is raw data, never HTML-escaped; the
+    //   template escapes. The in-process builders'
+    //   `&nbsp;` separators ride as U+00A0 characters and
+    //   their `<br>` as '\n' (footer/header_line).
+    // - Count suffixes are NOT baked into labels where a
+    //   `count` field exists (item rows); the detail
+    //   title has no count field, so it carries the full
+    //   "name xN" the pane's <h1> shows.
+    // - A button row's `selected` marks the inventory
+    //   detail's primary (first) verb, as the document's
+    //   `primary` class does.
+    // - Clicks with `action_keys` send those keys;
+    //   clicks without send `menu-action:<id>` Text
+    //   inputs (World::apply_input dispatch, rules.rs).
+    // -----------------------------------------------------------------
+
+    /// The Modern Inventory screen as a `MenuView`
+    /// (slice 8), mirroring `inventory_html`: tabs,
+    /// search + match count, the selector display model
+    /// as heading/item rows, the pinned worn pane, the
+    /// capacity header line, and the cursor item's
+    /// detail pane with exactly `verb_entries` (the
+    /// world's `item_action_entries` for the cursor
+    /// item — the same set Enter's item-action menu
+    /// shows) plus the inert Examine button.
+    pub fn inventory_menu_view(
+        &mut self,
+        view: &UiView,
+        verb_entries: &[ActionEntry],
+    ) -> MenuViewT {
+        self.sel_ensure(view);
+        let cursor = self.cursor;
+        let tabs: Vec<MenuRowT> = INVENTORY_TABS
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let mut row = MenuRowT::default();
+                row.id = Some(format!("tab-{}", name.to_ascii_lowercase()));
+                row.label = Some(name.to_string());
+                row.kind = MenuRowKind::Row;
+                row.selected = i == self.inv_tab;
+                row.ordinal = i as i32;
+                row
+            })
+            .collect();
+        let mut rows: Vec<MenuRowT> = Vec::new();
+        let mut ordinal = 0usize;
+        for row in self.sel_rows.clone() {
+            match row {
+                SelRow::Heading {
+                    name,
+                    category,
+                    collapsed,
+                    count,
+                } => {
+                    let mut r = MenuRowT::default();
+                    r.id = Some(format!(
+                        "inv-heading-{}",
+                        category.to_ascii_lowercase()
+                    ));
+                    r.label = Some(name);
+                    r.kind = MenuRowKind::Heading;
+                    r.collapsed = collapsed;
+                    r.count = count as i32;
+                    rows.push(r);
+                }
+                SelRow::Item(src) => {
+                    if let Some(item) = view.carried_rows.get(src) {
+                        let mut r = MenuRowT::default();
+                        r.id = Some(format!("inv-row-{ordinal}"));
+                        r.label = Some(item.name.clone());
+                        r.kind = MenuRowKind::Row;
+                        r.selected = ordinal == cursor;
+                        r.count = item.count as i32;
+                        r.ordinal = ordinal as i32;
+                        r.columns = Some(vec![
+                            format!(
+                                "{:.2} kg",
+                                kg(item.weight_g * item.count as u64)
+                            ),
+                            format!(
+                                "{:.2} L",
+                                item.volume_ml as f64 * item.count as f64 / 1000.0
+                            ),
+                        ]);
+                        rows.push(r);
+                    }
+                    ordinal += 1;
+                }
+            }
+        }
+        let worn_lines: Vec<MenuLineT> = if view.worn_names.is_empty() {
+            vec![menu_line("(none worn)", "")]
+        } else {
+            view.worn_names
+                .iter()
+                .map(|name| menu_line(name, ""))
+                .collect()
+        };
+        let vol_ml: u64 = view
+            .carried_rows
+            .iter()
+            .map(|x| x.volume_ml * x.count as u64)
+            .sum();
+        let longest_mm = view
+            .carried_rows
+            .iter()
+            .map(|x| x.length_mm)
+            .max()
+            .unwrap_or(0);
+        // The capacity line verbatim; the document's
+        // &nbsp; separators are U+00A0 in the payload.
+        let header_line = format!(
+            "Weight {:.1} / {:.1} lbs\u{a0}\u{a0}\u{a0}Volume {:.2} L\u{a0}\u{a0}\u{a0}Longest {} in",
+            lbs(view.carried_weight_g),
+            lbs(view.weight_capacity_g),
+            vol_ml as f64 / 1000.0,
+            (longest_mm as f64 / 25.4).round() as i64
+        );
+        let detail = match self
+            .cursor_source()
+            .and_then(|src| view.carried_rows.get(src))
+        {
+            Some(item) => {
+                // MenuDetail has no count field: the full
+                // "name xN" rides in the title, exactly
+                // the pane's <h1>.
+                let title = if item.count > 1 {
+                    format!("{} x{}", item.name, item.count)
+                } else {
+                    item.name.clone()
+                };
+                let description = if item.description.is_empty() {
+                    "(no description in defs)".to_string()
+                } else {
+                    item.description.clone()
+                };
+                let category = view
+                    .item_categories
+                    .iter()
+                    .find(|(id, _, _)| id == &item.category)
+                    .map(|c| c.1.clone())
+                    .unwrap_or_else(|| item.category.clone());
+                let mut stats = vec![
+                    menu_line(
+                        "Weight",
+                        &format!(
+                            "{:.2} kg each, {:.2} kg total",
+                            kg(item.weight_g),
+                            kg(item.weight_g * item.count as u64)
+                        ),
+                    ),
+                    menu_line(
+                        "Volume",
+                        &format!(
+                            "{:.2} L each, {:.2} L total",
+                            item.volume_ml as f64 / 1000.0,
+                            item.volume_ml as f64 * item.count as f64 / 1000.0
+                        ),
+                    ),
+                ];
+                if item.length_mm > 0 {
+                    stats.push(menu_line(
+                        "Length",
+                        &format!("{:.1} in", item.length_mm as f64 / 25.4),
+                    ));
+                }
+                stats.push(menu_line("Category", &category));
+                // Data gap, declared (as in the document):
+                // item melee damage is not in the defs.
+                stats.push(menu_line("Damage", "not in def data"));
+                if view.wielded_name.as_deref() == Some(item.name.as_str()) {
+                    stats.push(menu_line("Status", "wielded"));
+                }
+                if view.worn_names.iter().any(|n| n == &item.name) {
+                    stats.push(menu_line("Status", "worn"));
+                }
+                let mut buttons: Vec<MenuRowT> = verb_entries
+                    .iter()
+                    .enumerate()
+                    .map(|(i, entry)| {
+                        let mut label = entry.verb.menu_label().to_string();
+                        if let Some(first) = label.get_mut(0..1) {
+                            first.make_ascii_uppercase();
+                        }
+                        let mut b = MenuRowT::default();
+                        b.id = Some(format!(
+                            "verb-{}",
+                            entry.verb.menu_label().replace(' ', "-")
+                        ));
+                        b.label = Some(format!("{label} ({})", entry.key));
+                        b.kind = MenuRowKind::Button;
+                        // The document's `primary` class.
+                        b.selected = i == 0;
+                        b.action_keys =
+                            Some(vec![KEY_ENTER, entry.key as i32]);
+                        b
+                    })
+                    .collect();
+                // Examine: the detail pane IS the
+                // examination; no action keys, no turn.
+                let mut examine = MenuRowT::default();
+                examine.id = Some("verb-examine".to_string());
+                examine.label = Some("Examine".to_string());
+                examine.kind = MenuRowKind::Button;
+                buttons.push(examine);
+                let mut d = MenuDetailT::default();
+                d.title = Some(title);
+                d.description = Some(description);
+                d.stats = Some(stats);
+                d.buttons = Some(buttons);
+                d.notes = Some(vec![format!(
+                    "Only verbs that apply to {} are listed.",
+                    item.name
+                )]);
+                d
+            }
+            None => {
+                let mut d = MenuDetailT::default();
+                d.title = Some("(no item selected)".to_string());
+                d
+            }
+        };
+        let mut out = MenuViewT::default();
+        out.menu_id = Some("inventory".to_string());
+        out.title = Some("Inventory".to_string());
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "j/k move\u{a0}\u{a0}/ search\u{a0}\u{a0}Enter: actions\u{a0}\u{a0}Esc: back\u{a0}\u{a0}Right-click: actions"
+                .to_string(),
+        );
+        out.cell_w = self.font.cell_w;
+        out.cell_h = self.font.cell_h;
+        out.tabs = Some(tabs);
+        out.search_text = Some(self.sel_filter_text().to_string());
+        out.match_count = self.sel_match_count as i32;
+        out.detail = Some(Box::new(detail));
+        out.panels = Some(vec![menu_group(
+            "WORN - pinned, always visible",
+            worn_lines,
+        )]);
+        out.flags = Some(Vec::new());
+        out.header_line = Some(header_line);
+        out
+    }
+
+    /// The Modern Crafting screen as a `MenuView`
+    /// (slice 8), mirroring `crafting_html`: category +
+    /// subcategory tabs, search + match count, the
+    /// can-craft flag, the display rows windowed to the
+    /// document's PAGE around the cursor, the window
+    /// note, and the selected recipe's detail (verdict,
+    /// stats, SKILLS/COMPONENTS/TOOLS/RESULT groups,
+    /// favourite + Craft buttons, notes) with the
+    /// requirements verdict riding in the payload.
+    /// The empty-list message rides in `list_note`
+    /// (the document's craft-empty div is under the
+    /// rows, where the window note also sits); only if
+    /// a window note already occupies `list_note` does
+    /// it become a trailing Text row instead.
+    pub fn crafting_menu_view(&mut self, view: &UiView) -> MenuViewT {
+        let display = self.craft_display(view);
+        let tabs: Vec<MenuRowT> = display
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("craft-tab-{}", craft_slug(&tab.id)));
+                r.label = Some(tab.label.clone());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == display.tab;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let subtabs: Vec<MenuRowT> = display
+            .tabs
+            .get(display.tab)
+            .map(|tab| {
+                tab.subs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (_, label))| {
+                        let mut r = MenuRowT::default();
+                        r.id = Some(format!("craft-sub-{i}"));
+                        r.label = Some(label.clone());
+                        r.kind = MenuRowKind::Row;
+                        r.selected = i == display.sub;
+                        r.ordinal = i as i32;
+                        r
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Window the display rows around the cursor,
+        // exactly as the document does (PAGE = 34).
+        const PAGE: usize = 34;
+        let cursor_line = display
+            .rows
+            .iter()
+            .position(|row| {
+                matches!(row, CraftDisplayRow::Recipe(r) if r.ordinal == display.cursor)
+            })
+            .unwrap_or(0);
+        let mut start = cursor_line.saturating_sub(PAGE / 3);
+        if start + PAGE > display.rows.len() {
+            start = display.rows.len().saturating_sub(PAGE);
+        }
+        // Keep the section heading with its first
+        // windowed row.
+        if start > 0
+            && matches!(display.rows.get(start), Some(CraftDisplayRow::Recipe(_)))
+        {
+            if let Some(h) = display.rows[..start]
+                .iter()
+                .rposition(|row| matches!(row, CraftDisplayRow::Heading { .. }))
+            {
+                start = h;
+            }
+        }
+        let end = (start + PAGE).min(display.rows.len());
+        let mut rows: Vec<MenuRowT> = Vec::new();
+        for row in &display.rows[start..end] {
+            match row {
+                CraftDisplayRow::Heading {
+                    key,
+                    label,
+                    collapsed,
+                    count,
+                } => {
+                    let mut r = MenuRowT::default();
+                    r.id = Some(format!("craft-heading-{}", craft_slug(key)));
+                    r.label = Some(label.clone());
+                    r.kind = MenuRowKind::Heading;
+                    r.collapsed = *collapsed;
+                    r.count = *count as i32;
+                    rows.push(r);
+                }
+                CraftDisplayRow::Recipe(rec) => {
+                    let mut sub_parts: Vec<String> = Vec::new();
+                    match (&rec.skill_used, rec.difficulty) {
+                        (Some(skill), Some(diff)) => {
+                            sub_parts.push(format!("{skill} {diff}"))
+                        }
+                        (Some(skill), None) => sub_parts.push(skill.clone()),
+                        _ => sub_parts.push("no skill".to_string()),
+                    }
+                    if let Some(t) = &rec.time_text {
+                        sub_parts.push(t.clone());
+                    }
+                    sub_parts.push(rec.verdict.clone());
+                    let mut r = MenuRowT::default();
+                    r.id = Some(format!("craft-row-{}", rec.ordinal));
+                    r.label = Some(rec.name.clone());
+                    r.detail = Some(sub_parts.join(" · "));
+                    r.kind = MenuRowKind::Row;
+                    r.selected = rec.ordinal == display.cursor;
+                    r.favorite = rec.favorite;
+                    r.craftable = rec.can_craft;
+                    r.ordinal = rec.ordinal as i32;
+                    rows.push(r);
+                }
+            }
+        }
+        let mut list_note = if display.rows.len() > end - start {
+            format!(
+                "Showing part of {} matches — search, tabs or collapse sections to narrow.",
+                display.match_count
+            )
+        } else {
+            String::new()
+        };
+        if let Some(msg) = &display.empty_message {
+            if list_note.is_empty() {
+                list_note = msg.clone();
+            } else {
+                let mut r = MenuRowT::default();
+                r.id = Some("craft-empty".to_string());
+                r.label = Some(msg.clone());
+                r.kind = MenuRowKind::Text;
+                rows.push(r);
+            }
+        }
+        let (detail, requirements) = match &display.selected {
+            Some(d) => {
+                let skill = match (&d.skill_used, d.difficulty) {
+                    (Some(s), Some(diff)) => format!("{s} {diff}"),
+                    (Some(s), None) => s.clone(),
+                    _ => "none".to_string(),
+                };
+                let mut stats = vec![menu_line("Skill", &skill)];
+                if let Some(t) = &d.time_text {
+                    stats.push(menu_line("Time", t));
+                }
+                stats.push(menu_line("Craftable in the dark?", d.dark_text));
+                stats.push(menu_line("Nearby", &d.nearby.to_string()));
+                let req_group = |title: &str, reqs: &[CraftRequirement]| {
+                    let lines = if reqs.is_empty() {
+                        vec![menu_ok_line("none required", true)]
+                    } else {
+                        reqs.iter()
+                            .map(|r| menu_ok_line(&r.text, r.ok))
+                            .collect()
+                    };
+                    menu_group(title, lines)
+                };
+                let mut result_lines: Vec<MenuLineT> = Vec::new();
+                if !d.materials.is_empty() {
+                    result_lines.push(menu_line(
+                        "Material",
+                        &d.materials.join(", "),
+                    ));
+                }
+                for (label, value) in [
+                    ("Volume", &d.volume_text),
+                    ("Weight", &d.weight_text),
+                    ("Length", &d.length_text),
+                    ("Category", &d.category),
+                    ("Price", &d.price_text),
+                ] {
+                    if let Some(v) = value {
+                        result_lines.push(menu_line(label, v));
+                    }
+                }
+                let description = if d.description.is_empty() {
+                    "(no description in defs)".to_string()
+                } else {
+                    d.description.clone()
+                };
+                let mut favorite = MenuRowT::default();
+                favorite.id = Some("craft-favorite".to_string());
+                favorite.label = Some(
+                    if d.favorite {
+                        "★ Favorite"
+                    } else {
+                        "☆ Favorite"
+                    }
+                    .to_string(),
+                );
+                favorite.kind = MenuRowKind::Button;
+                favorite.favorite = d.favorite;
+                favorite.action_keys = Some(vec!['*' as i32]);
+                let mut craft = MenuRowT::default();
+                craft.id = Some("craft-button".to_string());
+                // The button text is "[ Enter ] Craft
+                // {name}"; the payload label is the name,
+                // the template adds the fixed prefix and
+                // the disabled class from the verdict.
+                craft.label = Some(d.name.clone());
+                craft.kind = MenuRowKind::Button;
+                craft.craftable = d.can_craft;
+                craft.action_keys = Some(vec![KEY_ENTER]);
+                let note = if d.can_craft {
+                    "Requirements met. Crafting takes the recipe time."
+                        .to_string()
+                } else {
+                    format!(
+                        "Missing: {}. Attempting the craft lists what is missing.",
+                        d.missing.join(", ")
+                    )
+                };
+                let mut detail = MenuDetailT::default();
+                detail.title = Some(d.name.clone());
+                detail.description = Some(description);
+                detail.verdict = Some(d.verdict.clone());
+                detail.verdict_ok = d.can_craft;
+                detail.has_verdict = true;
+                detail.stats = Some(stats);
+                detail.groups = Some(vec![
+                    req_group("SKILLS", &d.skills),
+                    req_group("COMPONENTS", &d.components),
+                    req_group("TOOLS", &d.tools),
+                    menu_group("RESULT", result_lines),
+                ]);
+                detail.buttons = Some(vec![favorite, craft]);
+                detail.notes = Some(vec![
+                    note,
+                    "Failure chance and learned state are not simulated."
+                        .to_string(),
+                ]);
+                (detail, Some(Box::new(d.verdict_view.to_proto())))
+            }
+            None => {
+                let mut detail = MenuDetailT::default();
+                detail.title = Some("(no recipe selected)".to_string());
+                (detail, None)
+            }
+        };
+        let mut out = MenuViewT::default();
+        out.menu_id = Some("crafting".to_string());
+        out.title = Some("Crafting".to_string());
+        out.rows = Some(rows);
+        out.cursor = display.cursor as i32;
+        out.footer = Some(
+            "j/k move\u{a0}\u{a0}/ search\u{a0}\u{a0}* favorite\u{a0}\u{a0}Tab: category\u{a0}\u{a0}Left/Right: subcategory\nEnter: craft\u{a0}\u{a0}Esc: back"
+                .to_string(),
+        );
+        out.cell_w = self.font.cell_w;
+        out.cell_h = self.font.cell_h;
+        out.tabs = Some(tabs);
+        out.subtabs = Some(subtabs);
+        out.search_text = Some(display.filter.clone());
+        out.match_count = display.match_count as i32;
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(if display.can_craft_only {
+            vec!["can_craft_only".to_string()]
+        } else {
+            Vec::new()
+        });
+        out.list_note = Some(list_note);
+        out.requirements = requirements;
+        out
+    }
+
+    /// The Modern Character screen as a `MenuView`
+    /// (slice 8), mirroring `character_html`: the seven
+    /// tabs, the body-part panel (rendered as the body
+    /// map on Stats/Encumbrance — the `body_map` flag),
+    /// the shared sections as heading/text rows
+    /// (collapsed sections carry no lines, as in the
+    /// document), and the selected part's detail pane.
+    /// Body-panel lines are in the document's map
+    /// layout order (head; l-arm, torso, r-arm; l-leg,
+    /// r-leg); each line's id carries its part index.
+    pub fn character_menu_view(&mut self, view: &UiView) -> MenuViewT {
+        let tab = self.char_tab;
+        let selected_part = self.char_part;
+        let parts = view.body_parts.unwrap_or([0; 6]);
+        let tabs: Vec<MenuRowT> = CharacterTab::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("char-tab-{}", t.slug()));
+                r.label = Some(t.name().to_string());
+                r.kind = MenuRowKind::Row;
+                r.selected = *t == tab;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let body_lines: Vec<MenuLineT> = [
+            crate::world::BP_HEAD,
+            crate::world::BP_L_ARM,
+            crate::world::BP_TORSO,
+            crate::world::BP_R_ARM,
+            crate::world::BP_L_LEG,
+            crate::world::BP_R_LEG,
+        ]
+        .iter()
+        .map(|&part| {
+            let mut line = menu_line(
+                crate::world::BODY_PART_NAMES[part],
+                &format!("{}%", parts[part]),
+            );
+            line.id = Some(format!("char-part-{part}"));
+            line.selected = part == selected_part;
+            line
+        })
+        .collect();
+        let mut rows: Vec<MenuRowT> = Vec::new();
+        for sec in self.character_sections(view) {
+            let collapsed = self.character_section_collapsed(&sec.key);
+            let mut heading = MenuRowT::default();
+            heading.id = Some(format!("char-heading-{}", sec.key));
+            heading.label = Some(sec.title.clone());
+            heading.kind = MenuRowKind::Heading;
+            heading.collapsed = collapsed;
+            heading.count = sec.lines.len() as i32;
+            rows.push(heading);
+            if !collapsed {
+                for line in &sec.lines {
+                    let mut r = MenuRowT::default();
+                    r.id = Some(match line.part {
+                        Some(part) => format!("char-row-part-{part}"),
+                        None => String::new(),
+                    });
+                    r.label = Some(line.text.clone());
+                    r.kind = MenuRowKind::Text;
+                    r.selected = line.part == Some(selected_part);
+                    if let Some(part) = line.part {
+                        r.ordinal = part as i32;
+                    }
+                    rows.push(r);
+                }
+            }
+        }
+        // Detail pane: selected part, stats, armor worn
+        // on the part, effects — the document's facts.
+        let hp = parts[selected_part];
+        let enc = character_encumbrance(view)[selected_part];
+        let mut armor_lines: Vec<MenuLineT> = Vec::new();
+        for item in &view.character.worn_armor {
+            for portion in &item.portions {
+                if portion
+                    .covers
+                    .iter()
+                    .any(|c| body_part_index(c) == Some(selected_part))
+                {
+                    let cov = portion
+                        .coverage
+                        .map(|c| format!("coverage {c}%"))
+                        .unwrap_or_else(|| {
+                            "coverage not in defs".to_string()
+                        });
+                    let enc_txt = match (
+                        portion.encumbrance_min,
+                        portion.encumbrance_max,
+                    ) {
+                        (Some(lo), Some(hi)) => {
+                            format!("encumbrance {lo}-{hi}")
+                        }
+                        (Some(v), None) | (None, Some(v)) => {
+                            format!("encumbrance {v}")
+                        }
+                        (None, None) => {
+                            "encumbrance not in defs".to_string()
+                        }
+                    };
+                    armor_lines.push(menu_line(
+                        "",
+                        &format!("{} - {cov}, {enc_txt}", item.name),
+                    ));
+                }
+            }
+        }
+        if armor_lines.is_empty() {
+            armor_lines.push(menu_line("", "No armor worn on this part"));
+        }
+        let effect_lines: Vec<MenuLineT> =
+            if view.character.effects.is_empty() {
+                vec![menu_line("", "No active effects")]
+            } else {
+                view.character
+                    .effects
+                    .iter()
+                    .map(|e| {
+                        menu_line(
+                            "",
+                            &format!(
+                                "{} - intensity {}",
+                                e.name, e.intensity
+                            ),
+                        )
+                    })
+                    .collect()
+            };
+        let st = view.stats;
+        let v = view.character.vitals;
+        let mut detail = MenuDetailT::default();
+        detail.title = Some(format!(
+            "{} - {}%",
+            crate::world::BODY_PART_NAMES[selected_part],
+            hp
+        ));
+        detail.stats = Some(vec![
+            menu_line("Str", &st.strength.to_string()),
+            menu_line("Dex", &st.dexterity.to_string()),
+            menu_line("Int", &st.intelligence.to_string()),
+            menu_line("Per", &st.perception.to_string()),
+            menu_line("Speed", &view.speed.to_string()),
+            menu_line(
+                "Encumbrance (def range)",
+                &format!("{}-{}", enc.min, enc.max),
+            ),
+            menu_line("Focus", &v.focus.to_string()),
+            menu_line("Mood", &v.mood.to_string()),
+            menu_line("Pain", &v.pain.to_string()),
+            menu_line("Thirst", &v.thirst.to_string()),
+            menu_line("Hunger", &v.hunger.to_string()),
+            menu_line("Weariness", &v.weariness.to_string()),
+        ]);
+        detail.groups = Some(vec![
+            menu_group("ARMOR ON THIS PART", armor_lines),
+            menu_group("EFFECTS", effect_lines),
+        ]);
+        let mut out = MenuViewT::default();
+        out.menu_id = Some("character".to_string());
+        out.title = Some("Character".to_string());
+        out.rows = Some(rows);
+        out.cursor = selected_part as i32;
+        out.footer = Some(
+            "Tab: next tab\u{a0}\u{a0}j/k: body part\u{a0}\u{a0}Esc: back"
+                .to_string(),
+        );
+        out.cell_w = self.font.cell_w;
+        out.cell_h = self.font.cell_h;
+        out.tabs = Some(tabs);
+        out.detail = Some(Box::new(detail));
+        out.panels = Some(vec![menu_group("", body_lines)]);
+        out.flags = Some(
+            if matches!(tab, CharacterTab::Stats | CharacterTab::Encumbrance) {
+                vec!["body_map".to_string()]
+            } else {
+                Vec::new()
+            },
+        );
+        out
+    }
+
+    /// The Modern HUD as a `HudView` (slice 8): every
+    /// fact `render_gameplay`'s Classic sidebar shows,
+    /// derived from the same `UiView` fields, as
+    /// label/value lines — sidebar fields in sidebar
+    /// order, minimap glyph rows as "minimap" lines,
+    /// per-part HP, and the recent-message tail (last
+    /// 20, with repeat counts).
+    pub fn hud_view(&self, view: &UiView) -> HudViewT {
+        let s = view.stats;
+        let v = view.character.vitals;
+        let mut sidebar: Vec<MenuLineT> = vec![
+            menu_line("Stam", &format!("{}%", v.stamina_percent)),
+            menu_line("Speed", &view.speed.to_string()),
+            menu_line(
+                "Move",
+                &if view.in_vehicle {
+                    format!("{}", view.move_balance)
+                } else {
+                    format!("{}(W)", view.move_balance)
+                },
+            ),
+            menu_line("Str", &s.strength.to_string()),
+            menu_line("Dex", &s.dexterity.to_string()),
+            menu_line(
+                "Power",
+                &format!(
+                    "{}/{}",
+                    view.character.power.0, view.character.power.1
+                ),
+            ),
+            menu_line("Int", &s.intelligence.to_string()),
+            menu_line("Per", &s.perception.to_string()),
+            menu_line("Safe", if v.safe_mode { "On" } else { "Off" }),
+            menu_line("Focus", &v.focus.to_string()),
+            menu_line("Mood", &v.mood.to_string()),
+            menu_line("Weariness", &v.weariness.to_string()),
+            // The sim has no activity system, so "None"
+            // is true by construction (as in the sidebar).
+            menu_line("Activity", "None"),
+            menu_line("Pain", &v.pain.to_string()),
+            menu_line("Thirst", &v.thirst.to_string()),
+            menu_line("Rest", &v.rest.to_string()),
+            menu_line("Hunger", &v.hunger.to_string()),
+            menu_line("Weary Malus", &v.weariness.to_string()),
+        ];
+        if let Some(name) = &view.wielded_name {
+            sidebar.push(menu_line("Wielding", name));
+        }
+        let weather = {
+            let mut ch = view.weather.chars();
+            match ch.next() {
+                Some(f) => f.to_uppercase().collect::<String>() + ch.as_str(),
+                None => String::new(),
+            }
+        };
+        // view.clock is "Day {n}  {hh}:{mm}".
+        let (day, tod) = view
+            .clock
+            .split_once("  ")
+            .map_or((view.clock.as_str(), ""), |(d, t)| (d, t));
+        // The sidebar's own lbs divisor (render_gameplay
+        // divides by 453.592, not lbs()'s 453.59237) so
+        // the HUD weight matches Classic exactly.
+        let sidebar_lbs = |grams: u64| grams as f64 / 453.592;
+        sidebar.push(menu_line("Place", &view.place_name));
+        sidebar.push(menu_line("Lighting", view.lighting));
+        sidebar.push(menu_line("Weather", &weather));
+        sidebar.push(menu_line("Moon", &view.character.moon_phase));
+        sidebar.push(menu_line("Date", day));
+        sidebar.push(menu_line("Time", tod));
+        sidebar.push(menu_line(
+            "Weight",
+            &format!(
+                "{:.1}/{:.1} lbs",
+                sidebar_lbs(view.carried_weight_g),
+                sidebar_lbs(view.weight_capacity_g)
+            ),
+        ));
+        for row in &view.minimap {
+            let glyphs: String = row.iter().map(|&(ch, _)| ch).collect();
+            sidebar.push(menu_line("minimap", &glyphs));
+        }
+        let body_parts: Vec<MenuLineT> = match view.body_parts {
+            Some(parts) => (0..6)
+                .map(|part| {
+                    menu_line(
+                        crate::world::BODY_PART_NAMES[part],
+                        &parts[part].to_string(),
+                    )
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        let log_start = view.messages.len().saturating_sub(20);
+        let log: Vec<String> = view.messages[log_start..]
+            .iter()
+            .map(|m| m.with_count())
+            .collect();
+        // Structured entries for the BG3 combat log
+        // (mockup 03): a deeper tail than the plain
+        // sidebar strings, so the expanded log window
+        // has history to show.
+        let entry_start = view.messages.len().saturating_sub(60);
+        let log_entries: Vec<HudLogEntryT> = view.messages[entry_start..]
+            .iter()
+            .map(|m| {
+                let mut entry = HudLogEntryT::default();
+                entry.category = m.category;
+                entry.combat = m.combat;
+                entry.text = Some(m.text.clone());
+                entry.count = m.count as i32;
+                entry.segments = Some(
+                    m.segments
+                        .iter()
+                        .map(|s| {
+                            let mut seg = HudLogSegmentT::default();
+                            seg.text = Some(s.text.clone());
+                            seg.kind = s.kind;
+                            seg
+                        })
+                        .collect(),
+                );
+                entry
+            })
+            .collect();
+        let mut out = HudViewT::default();
+        out.sidebar = Some(sidebar);
+        out.body_parts = Some(body_parts);
+        out.log = Some(log);
+        out.log_entries = Some(log_entries);
+        out.cell_w = self.font.cell_w;
+        out.cell_h = self.font.cell_h;
+        out
+    }
+
     pub fn look_cursor(&self) -> [i32; 3] {
         self.look_cursor
     }

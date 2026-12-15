@@ -20,13 +20,32 @@
 //!   shared slot when its `UiFrame` arrives; a `UiFrame` with no
 //!   preceding `MenuView` clears the slot (menu closed, or switched
 //!   back to Classic — the grid takes over again).
+//!
+//! Slice 8 (live-loop publish + Modern HUD) extends the gate:
+//!
+//! - Publish order HudView -> MenuView ->
+//!   CraftRequirementsView -> UiFrame; HudView iff global
+//!   Modern; Classic is a single UiFrame.
+//! - Inventory/Crafting/Character payloads round-trip and
+//!   the document from the decoded payload alone is
+//!   byte-identical to the in-process document.
+//! - Click routing through the payload document
+//!   (`menu_click_inputs`): tab/heading/part via
+//!   `menu-action:<id>`, verbs/Craft via `action_keys`,
+//!   Examine inert, right-click row = action + Enter —
+//!   applied to the sim with world effects (the live loop:
+//!   publish -> pairing -> shares -> document -> click ->
+//!   sim apply).
+//! - HUD facts == Classic sidebar facts (dual-drive), and
+//!   Modern suppression at pixel level: with a Blitz HUD or
+//!   menu seated, the sim grid UI does not draw.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use blitz_test_harness::Harness;
+use blitz_test_harness::{Harness, HarnessOptions};
 use engine::blitz_menu;
-use engine::client::{MenuViewPairing, SharedMenuView};
+use engine::client::{MenuViewPairing, SharedHudView, SharedMenuView};
 use proto::{decode_message, encode_message, InputKind, InputT, MenuRowKind, MessageT};
 use sim::ui::MenuStyle;
 use sim::{DefRegistry, Scene, World};
@@ -88,17 +107,26 @@ fn modern_options_flush_publishes_menu_view_before_ui_frame() {
     let (mut world, reg) = open_options();
     assert_eq!(world.ui.menu_style(), MenuStyle::Classic);
     // Enter on the Modern radio (cursor starts there) flips to
-    // Modern; that flush must carry the MenuView, before its UiFrame.
+    // Modern; that flush carries HudView (global Modern,
+    // slice 8) then the MenuView, before its UiFrame.
     let msgs = world.apply_input(&reg, &enter_input());
     assert_eq!(world.ui.menu_style(), MenuStyle::Modern);
-    assert_eq!(msgs.len(), 2, "MenuView + UiFrame, nothing else: {msgs:?}");
-    let view = match &msgs[0] {
+    assert_eq!(
+        msgs.len(),
+        3,
+        "HudView + MenuView + UiFrame, nothing else: {msgs:?}"
+    );
+    assert!(
+        matches!(msgs[0], MessageT::HudView(_)),
+        "first message is the HudView (slice 8 order)"
+    );
+    let view = match &msgs[1] {
         MessageT::MenuView(v) => &**v,
-        other => panic!("first message must be MenuView, got {other:?}"),
+        other => panic!("second message must be MenuView, got {other:?}"),
     };
     assert!(
-        matches!(msgs[1], MessageT::UiFrame(_)),
-        "second message is the accompanying UiFrame"
+        matches!(msgs[2], MessageT::UiFrame(_)),
+        "third message is the accompanying UiFrame"
     );
     assert_eq!(view.menu_id.as_deref(), Some("options"));
     assert_eq!(view.title.as_deref(), Some("Options / Interface"));
@@ -168,8 +196,8 @@ fn modern_options_flush_publishes_menu_view_before_ui_frame() {
     assert_eq!(grid_rows, [5, 8, 14, 15, 16, 19, 20]);
 
     // The payload survives the wire: encode/decode round-trip.
-    let decoded = decode_message(&encode_message(&msgs[0])).expect("MenuView decodes");
-    assert_eq!(decoded, msgs[0], "MenuView round-trips byte-semantically");
+    let decoded = decode_message(&encode_message(&msgs[1])).expect("MenuView decodes");
+    assert_eq!(decoded, msgs[1], "MenuView round-trips byte-semantically");
 
     // Cursor moves publish a fresh MenuView with the new cursor.
     let msgs = world.apply_input(&reg, &key_input('j'));
@@ -286,7 +314,8 @@ fn document_from_menu_view_alone_matches_and_click_flips() {
 #[test]
 fn menu_view_pairing_publishes_and_clears() {
     let share: SharedMenuView = Arc::new(Mutex::new(None));
-    let mut pairing = MenuViewPairing::new(Some(share.clone()));
+    let hud_share: SharedHudView = Arc::new(Mutex::new(None));
+    let mut pairing = MenuViewPairing::new(Some(share.clone()), Some(hud_share.clone()));
     let mut view = proto::MenuViewT::default();
     view.menu_id = Some("options".to_string());
     // MenuView alone does not publish: it pairs with its UiFrame.
@@ -300,9 +329,688 @@ fn menu_view_pairing_publishes_and_clears() {
     );
     // A UiFrame with no preceding MenuView clears the slot.
     pairing.ingest_frame();
-    assert!(share.lock().unwrap().is_none(), "unaccompanied UiFrame clears");
+    assert!(
+        share.lock().unwrap().is_none(),
+        "unaccompanied UiFrame clears"
+    );
     // A fresh pair republishes.
     pairing.ingest_menu(view);
     pairing.ingest_frame();
     assert!(share.lock().unwrap().is_some());
+    // Slice 8: the HudView pairs the same way, and each
+    // slot clears independently — a frame with only a
+    // HudView clears the menu, and vice versa.
+    let mut hud = proto::HudViewT::default();
+    hud.cell_w = 8;
+    pairing.ingest_hud(hud.clone());
+    assert!(hud_share.lock().unwrap().is_none(), "unpaired HudView held");
+    pairing.ingest_frame();
+    assert_eq!(
+        hud_share.lock().unwrap().as_ref().map(|v| v.cell_w),
+        Some(8),
+        "paired HudView published on its UiFrame"
+    );
+    assert!(
+        share.lock().unwrap().is_none(),
+        "frame with no MenuView clears the menu slot"
+    );
+    pairing.ingest_frame();
+    assert!(
+        hud_share.lock().unwrap().is_none(),
+        "unaccompanied UiFrame clears the HUD slot (Classic)"
+    );
+}
+
+// ---------------------------------------------------------------------
+// Slice 8: live-loop publish + Modern HUD.
+// ---------------------------------------------------------------------
+
+const W: u32 = 1280;
+const H: u32 = 720;
+
+fn center(html: &str, selector: &str) -> (f32, f32) {
+    let harness = Harness::from_html_with(
+        html,
+        HarnessOptions {
+            width: W,
+            height: H,
+            ..Default::default()
+        },
+    );
+    harness.center_of(selector)
+}
+
+fn hud_views(msgs: &[MessageT]) -> Vec<&proto::HudViewT> {
+    msgs.iter()
+        .filter_map(|m| match m {
+            MessageT::HudView(v) => Some(&**v),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Publish through the sim's message path and decode the
+/// MenuView back off the wire (round-trip asserted).
+fn published_menu_view(world: &mut World, reg: &DefRegistry) -> proto::MenuViewT {
+    let msgs = world.ui_messages(reg);
+    let view = menu_views(&msgs)[0].clone();
+    let decoded = decode_message(&encode_message(&MessageT::MenuView(Box::new(view.clone()))))
+        .expect("MenuView decodes");
+    assert_eq!(
+        decoded,
+        MessageT::MenuView(Box::new(view.clone())),
+        "MenuView round-trips byte-semantically"
+    );
+    view
+}
+
+fn carried_count(world: &World, reg: &DefRegistry, sid: &str) -> u16 {
+    let id = reg.id_of(sim::defs::Kind::Item, sid);
+    world
+        .carried_items()
+        .iter()
+        .filter(|(s, _)| *s == id)
+        .map(|(_, n)| *n)
+        .sum()
+}
+
+#[test]
+fn inventory_payload_document_matches_in_process() {
+    let (mut world, reg) =
+        blitz_menu::open_inventory_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("inventory staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("inventory"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::inventory_html(&mut world, &reg),
+        "payload document == in-process document (inventory)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "inv-search",
+        "inv-match-count",
+        "tab-all",
+        "inv-row-0",
+        "inv-worn",
+        "inv-capacity",
+        "verb-examine",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+}
+
+#[test]
+fn crafting_payload_document_matches_in_process() {
+    let (mut world, reg) = blitz_menu::open_crafting_world(&defs_path(), &scene_path("parity_lab"))
+        .expect("crafting staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("crafting"));
+    assert!(
+        view.requirements.is_some(),
+        "requirements verdict rides in the payload"
+    );
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::crafting_html(&mut world, &reg),
+        "payload document == in-process document (crafting)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "craft-search",
+        "craft-match-count",
+        "craft-can-craft",
+        "craft-favorite",
+        "craft-button",
+        "craft-verdict",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(
+        html.contains("[ Enter ] Craft pebble"),
+        "craft button from the verdict: {html}"
+    );
+}
+
+#[test]
+fn character_payload_document_matches_in_process() {
+    let (mut world, reg) =
+        blitz_menu::open_character_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("character staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("character"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::character_html(&mut world, &reg),
+        "payload document == in-process document (character)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "char-tabs",
+        "char-tab-stats",
+        "char-sections",
+        "char-detail",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+}
+
+#[test]
+fn publish_ordering_modern_and_classic_single_frame() {
+    // Modern gameplay: HudView + UiFrame, no MenuView.
+    let (mut world, reg) =
+        blitz_menu::open_hud_world(&defs_path(), &scene_path("parity_lab")).expect("hud staging");
+    let msgs = world.ui_messages(&reg);
+    assert_eq!(msgs.len(), 2, "HudView + UiFrame: {msgs:?}");
+    assert!(matches!(msgs[0], MessageT::HudView(_)));
+    assert!(matches!(msgs[1], MessageT::UiFrame(_)));
+    // HudView round-trips.
+    let hud = hud_views(&msgs)[0].clone();
+    let decoded = decode_message(&encode_message(&MessageT::HudView(Box::new(hud.clone()))))
+        .expect("HudView decodes");
+    assert_eq!(decoded, MessageT::HudView(Box::new(hud)));
+
+    // Modern inventory: HudView -> MenuView -> UiFrame.
+    let (mut world, reg) =
+        blitz_menu::open_inventory_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("inventory staging");
+    let msgs = world.ui_messages(&reg);
+    assert_eq!(msgs.len(), 3, "Hud + Menu + Frame: {msgs:?}");
+    assert!(matches!(msgs[0], MessageT::HudView(_)));
+    assert!(matches!(msgs[1], MessageT::MenuView(_)));
+    assert!(matches!(msgs[2], MessageT::UiFrame(_)));
+
+    // Modern crafting: HudView -> MenuView -> verdict -> UiFrame.
+    let (mut world, reg) = blitz_menu::open_crafting_world(&defs_path(), &scene_path("parity_lab"))
+        .expect("crafting staging");
+    let msgs = world.ui_messages(&reg);
+    assert_eq!(msgs.len(), 4, "Hud + Menu + Verdict + Frame: {msgs:?}");
+    assert!(matches!(msgs[0], MessageT::HudView(_)));
+    assert!(matches!(msgs[1], MessageT::MenuView(_)));
+    assert!(matches!(msgs[2], MessageT::CraftRequirementsView(_)));
+    assert!(matches!(msgs[3], MessageT::UiFrame(_)));
+
+    // Classic gameplay and Classic inventory: a single
+    // UiFrame, nothing else (the grid stands).
+    let reg = DefRegistry::load(&defs_path()).expect("registry loads");
+    let scene = Scene::load_file(&scene_path("parity_lab")).expect("parity_lab loads");
+    let mut world = World::from_scene(&reg, &scene).expect("world builds");
+    world.snapshot(&reg);
+    assert_eq!(world.ui.menu_style(), MenuStyle::Classic);
+    let msgs = world.ui_messages(&reg);
+    assert_eq!(msgs.len(), 1, "Classic gameplay is one UiFrame: {msgs:?}");
+    assert!(matches!(msgs[0], MessageT::UiFrame(_)));
+    world.apply_input(&reg, &key_input('i'));
+    assert_eq!(world.ui_state(), sim::ui::UiState::Inventory);
+    let msgs = world.ui_messages(&reg);
+    assert_eq!(msgs.len(), 1, "Classic inventory is one UiFrame: {msgs:?}");
+    assert!(matches!(msgs[0], MessageT::UiFrame(_)));
+}
+
+/// The live loop end to end for Inventory: sim publish ->
+/// client pairing -> shares -> document from the share ->
+/// click inputs -> sim apply -> world effect. Tab and
+/// heading clicks route via `menu-action:<id>`, the verb
+/// button via its `action_keys`, Examine is inert, search
+/// is the documented menu-action follow-up, and a
+/// right-click row is action + Enter.
+#[test]
+fn live_loop_inventory_click_routing() {
+    let (mut world, reg) =
+        blitz_menu::open_inventory_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("inventory staging");
+    let menu_share: SharedMenuView = Arc::new(Mutex::new(None));
+    let hud_share: SharedHudView = Arc::new(Mutex::new(None));
+    let mut pairing = MenuViewPairing::new(Some(menu_share.clone()), Some(hud_share.clone()));
+    // Feed the published sequence through the pairing in
+    // stream order, as the client session does.
+    for msg in world.ui_messages(&reg) {
+        match msg {
+            MessageT::HudView(v) => pairing.ingest_hud(*v),
+            MessageT::MenuView(v) => pairing.ingest_menu(*v),
+            MessageT::UiFrame(_) => pairing.ingest_frame(),
+            _ => {}
+        }
+    }
+    assert!(
+        hud_share.lock().unwrap().is_some(),
+        "HUD published to share"
+    );
+    let view = menu_share
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("menu published to share");
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let click = |doc: &mut blitz_html::HtmlDocument, sel: &str, button: u8| {
+        let (x, y) = center(&html, sel);
+        blitz_menu::menu_click_inputs(doc, &view, x, y, button)
+    };
+
+    // Tab click: menu-action, applied -> tab switches.
+    let inputs = click(&mut doc, "#tab-tools", 0).expect("tab click resolves");
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0].kind, InputKind::Text);
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:tab-tools"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui.inventory_tab(), 3, "Tools tab applied");
+    world.apply_input(&reg, &{
+        let mut input = InputT::default();
+        input.kind = InputKind::Text;
+        input.text = Some("menu-action:tab-all".to_string());
+        input.pressed = true;
+        input
+    });
+    assert_eq!(world.ui.inventory_tab(), 0, "back to All");
+
+    // Heading toggle click: menu-action with the toggle id,
+    // applied -> the section collapses in the republish.
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let heading_id = view
+        .rows
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|r| r.kind == MenuRowKind::Heading)
+        .and_then(|r| r.id.clone())
+        .expect("a heading row");
+    let toggle_id = heading_id.replacen("inv-heading-", "inv-toggle-", 1);
+    let (x, y) = center(&html, &format!("#{toggle_id}"));
+    let inputs =
+        blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0).expect("toggle click resolves");
+    assert_eq!(
+        inputs[0].text.as_deref(),
+        Some(format!("menu-action:{toggle_id}").as_str())
+    );
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    let view = published_menu_view(&mut world, &reg);
+    let heading = view
+        .rows
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|r| r.id.as_deref() == Some(heading_id.as_str()))
+        .expect("heading still published");
+    assert!(heading.collapsed, "section collapsed after toggle click");
+    // Expand again for the verb leg.
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+
+    // Examine: consumed, no input. Search: menu-action
+    // (the '/' key is unsafe while editing — sim-lane
+    // follow-up, see menu_click_inputs).
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#verb-examine");
+    assert_eq!(
+        blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0),
+        Some(Vec::new()),
+        "Examine click is inert"
+    );
+    let (x, y) = center(&html, "#inv-search");
+    let inputs =
+        blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0).expect("search click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:inv-search"));
+
+    // Right-click a row: action + Enter -> item-action opens.
+    let (x, y) = center(&html, "#inv-row-0");
+    let inputs =
+        blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 2).expect("right-click row resolves");
+    assert_eq!(inputs.len(), 2, "action + Enter: {inputs:?}");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:inv-row-0"));
+    assert_eq!(inputs[1].kind, InputKind::Key);
+    assert_eq!(inputs[1].key_code, KEY_ENTER);
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(
+        world.ui_state(),
+        sim::ui::UiState::ItemAction,
+        "right-click opened item-action"
+    );
+    // Back to Inventory, cursor to the rock (row order as
+    // staged: Glock first after the right-click select).
+    world.apply_input(&reg, &{
+        let mut input = InputT::default();
+        input.kind = InputKind::Key;
+        input.key_code = 0x1001; // KEY_ESCAPE
+        input.pressed = true;
+        input
+    });
+    assert_eq!(world.ui_state(), sim::ui::UiState::Inventory);
+    for _ in 0..5 {
+        world.apply_input(&reg, &key_input('j'));
+    }
+
+    // Verb button via action_keys executes: Drop a rock —
+    // carried rocks decrease by one.
+    assert_eq!(carried_count(&world, &reg, "rock"), 3);
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    assert!(html.contains("id=\"verb-drop\""), "Drop offered: {html}");
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#verb-drop");
+    let inputs =
+        blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0).expect("verb click resolves");
+    assert_eq!(inputs.len(), 2, "Enter + verb hotkey: {inputs:?}");
+    assert_eq!(inputs[0].key_code, KEY_ENTER);
+    assert_eq!(inputs[1].kind, InputKind::Key);
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(
+        carried_count(&world, &reg, "rock"),
+        2,
+        "Drop verb executed through action_keys (one rock of the stack dropped)"
+    );
+}
+
+/// Craft button via action_keys executes the craft;
+/// character tab/part clicks route via menu-action.
+#[test]
+fn live_loop_crafting_and_character_click_routing() {
+    let (mut world, reg) = blitz_menu::open_crafting_world(&defs_path(), &scene_path("parity_lab"))
+        .expect("crafting staging");
+    assert_eq!(carried_count(&world, &reg, "pebble"), 0);
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#craft-button");
+    let inputs =
+        blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0).expect("craft button resolves");
+    assert_eq!(inputs.len(), 1, "Craft sends Enter: {inputs:?}");
+    assert_eq!(inputs[0].key_code, KEY_ENTER);
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(
+        carried_count(&world, &reg, "pebble"),
+        1,
+        "craft executed through the payload button"
+    );
+
+    // Character: Stats tab (body map shown), part + tab clicks.
+    let reg = DefRegistry::load(&defs_path()).expect("registry loads");
+    let scene = Scene::load_file(&scene_path("parity_lab")).expect("parity_lab loads");
+    let mut world = World::from_scene(&reg, &scene).expect("world builds");
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    world.apply_input(&reg, &key_input('@'));
+    assert_eq!(world.ui_state(), sim::ui::UiState::Character);
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    assert!(html.contains("id=\"char-body-map\""), "body map on Stats");
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#char-part-0");
+    let inputs =
+        blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0).expect("part click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:char-part-0"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui.character_part(), 0, "head part selected");
+    let (x, y) = center(&html, "#char-tab-skills");
+    let inputs =
+        blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0).expect("tab click resolves");
+    assert_eq!(
+        inputs[0].text.as_deref(),
+        Some("menu-action:char-tab-skills")
+    );
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(
+        world.ui.character_tab(),
+        sim::ui::CharacterTab::Skills,
+        "Skills tab applied"
+    );
+}
+
+/// HUD facts == Classic sidebar facts: the same staging
+/// driven Classic (grid sidebar) and Modern (HudView) —
+/// every sidebar fact the Classic grid shows still rides
+/// in the HudView payload; the HUD document shows the
+/// mockup-03 essentials subset (the dropped fields live
+/// on Character/Look, minimap dropped outright).
+#[test]
+fn hud_facts_match_classic_sidebar() {
+    // Modern leg.
+    let (mut modern, reg) =
+        blitz_menu::open_hud_world(&defs_path(), &scene_path("parity_lab")).expect("hud staging");
+    let msgs = modern.ui_messages(&reg);
+    let hud = hud_views(&msgs)[0].clone();
+    let hud_html = blitz_menu::hud_html(&hud);
+    // Classic leg: same wear staging, Classic style.
+    let reg_c = DefRegistry::load(&defs_path()).expect("registry loads");
+    let scene = Scene::load_file(&scene_path("parity_lab")).expect("parity_lab loads");
+    let mut classic = World::from_scene(&reg_c, &scene).expect("world builds");
+    classic.snapshot(&reg_c);
+    for _ in 0..2 {
+        classic.apply_input(&reg_c, &key_input('W'));
+        classic.apply_input(&reg_c, &enter_input());
+    }
+    assert_eq!(classic.ui.menu_style(), MenuStyle::Classic);
+    let _ = classic.ui_messages(&reg_c);
+    let grid = classic.ui_grid().row_strings().join("\n");
+
+    let sidebar = hud.sidebar.as_ref().expect("sidebar lines");
+    assert!(!sidebar.is_empty(), "sidebar facts published");
+    // Essentials (mockup 03) in the document; dropped
+    // fields published but not drawn.
+    for label in ["Stam", "Move", "Weight", "Place", "Time"] {
+        let line = sidebar
+            .iter()
+            .find(|l| l.label.as_deref() == Some(label))
+            .unwrap_or_else(|| panic!("{label} in HudView sidebar"));
+        let value = line.value.as_deref().unwrap_or("");
+        assert!(
+            hud_html.contains(label) && hud_html.contains(value),
+            "HUD document carries essential {label}={value}"
+        );
+    }
+    for label in ["Str", "Dex", "Int", "Per", "Weather", "Moon", "Weariness"] {
+        assert!(
+            sidebar.iter().any(|l| l.label.as_deref() == Some(label)),
+            "{label} still published in payload"
+        );
+        assert!(
+            !hud_html.contains(label),
+            "dropped field {label} not in HUD document"
+        );
+    }
+    assert!(
+        sidebar.iter().any(|l| l.label.as_deref() == Some("minimap")),
+        "minimap rows still published"
+    );
+    assert!(!hud_html.contains("hud-minimap"), "minimap not drawn");
+    // The headline sidebar facts are in the Classic grid
+    // too — same facts, two renderers.
+    for label in ["Stam", "Speed", "Str", "Dex", "Int", "Per", "Weight"] {
+        let line = sidebar
+            .iter()
+            .find(|l| l.label.as_deref() == Some(label))
+            .unwrap_or_else(|| panic!("{label} in HudView sidebar"));
+        let value = line.value.as_deref().unwrap_or("");
+        assert!(grid.contains(label), "Classic grid shows {label}:\n{grid}");
+        assert!(
+            grid.contains(value),
+            "Classic grid shows {label} value {value}:\n{grid}"
+        );
+    }
+    // Body parts + log ride in the document.
+    let parts = hud.body_parts.as_ref().expect("body parts");
+    assert_eq!(parts.len(), 6, "six body parts");
+    for part in parts {
+        assert!(hud_html.contains(part.label.as_deref().unwrap_or("")));
+        assert!(hud_html.contains(part.value.as_deref().unwrap_or("")));
+    }
+    // Structured entries: every segment's text rides in
+    // the document (spans break contiguity by design).
+    let entries = hud.log_entries.as_ref().expect("structured log entries");
+    assert!(!entries.is_empty(), "log entries published");
+    for entry in entries {
+        for seg in entry.segments.as_ref().expect("segments") {
+            let text = seg.text.as_deref().unwrap_or("");
+            assert!(
+                hud_html.contains(text),
+                "log segment in HUD: {text:?}"
+            );
+        }
+    }
+    assert!(hud_html.contains("id=\"hud-sidebar\""));
+    assert!(hud_html.contains("id=\"hud-log\""));
+}
+
+/// Modern suppression, pixel level: with a Blitz HUD (or
+/// menu) seated, the sim grid UI does not draw — the
+/// frame with grid+HUD is byte-identical to HUD alone,
+/// while Classic (grid alone) differs. GPU gate: skips
+/// loudly with no adapter.
+#[test]
+fn modern_frame_suppresses_sim_grid_pixels() {
+    let gpu = pollster::block_on(async {
+        let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        instance_desc.backends = wgpu::Backends::all();
+        let instance = wgpu::Instance::new(instance_desc);
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::default(),
+                compatible_surface: None,
+                force_fallback_adapter: false,
+                apply_limit_buckets: false,
+            })
+            .await
+            .ok()?;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("menu-view-gate-device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: treebuild::render::rt_device_limits(),
+                memory_hints: Default::default(),
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                trace: wgpu::Trace::Off,
+            })
+            .await
+            .ok()?;
+        Some((instance, adapter, device, queue))
+    });
+    let Some((instance, adapter, device, queue)) = gpu else {
+        eprintln!(
+            "================================================================\n\
+             modern_frame_suppresses_sim_grid_pixels: NOT RUN — no wgpu adapter.\n\
+             This run proves NOTHING about Modern suppression.\n\
+             ================================================================"
+        );
+        return;
+    };
+    let size = (640, 360);
+    // A real HudView payload + HUD texture.
+    let (mut world, reg) =
+        blitz_menu::open_hud_world(&defs_path(), &scene_path("parity_lab")).expect("hud staging");
+    let msgs = world.ui_messages(&reg);
+    let hud = hud_views(&msgs)[0].clone();
+    let mut renderer =
+        blitz_menu::BlitzMenuRenderer::new(&instance, &adapter, &device, &queue, size.0, size.1)
+            .expect("blitz renderer");
+    let mut hud_doc = blitz_menu::build_hud_document(&hud, size.0, size.1);
+    renderer.render(&mut hud_doc).expect("hud render");
+    let hud_frame = engine::frame::BlitzUiFrame {
+        texture: renderer.texture().clone(),
+        view: renderer.srgb_view().clone(),
+        size,
+    };
+    // The sim grid UI (stub sidebar frame).
+    let (store, note) = engine::frame::stub_ui_store(size.0, size.1, false).expect("stub ui");
+    let prepared = engine::frame::prepare_ui(&store, &note).expect("prepare ui");
+
+    let render = |args: &engine::capture::CaptureArgs| -> Vec<u8> {
+        let outcome = engine::frame::render_frame(&device, &queue, args).expect("render_frame");
+        let (img, _) =
+            engine::frame::readback_rgba(&device, &queue, &outcome.texture, outcome.size)
+                .expect("readback");
+        img.into_raw()
+    };
+    let mut base = engine::capture::CaptureArgs::default();
+    base.size = size;
+
+    let mut classic = base.clone();
+    classic.ui = Some(prepared.clone());
+    let classic_px = render(&classic);
+
+    let mut hud_only = base.clone();
+    hud_only.blitz_hud = Some(hud_frame.clone());
+    let hud_px = render(&hud_only);
+
+    let mut modern = base.clone();
+    modern.ui = Some(prepared.clone());
+    modern.blitz_hud = Some(hud_frame.clone());
+    let modern_px = render(&modern);
+
+    assert_eq!(
+        modern_px, hud_px,
+        "grid+HUD == HUD alone: the sim grid does not draw under Modern"
+    );
+    assert_ne!(
+        classic_px, modern_px,
+        "Classic grid frame differs from the Modern HUD frame"
+    );
+
+    // Same for a seated Blitz menu (no HUD).
+    let mut menu_only = base.clone();
+    menu_only.blitz_ui = Some(hud_frame.clone());
+    let menu_px = render(&menu_only);
+    let mut menu_and_grid = base.clone();
+    menu_and_grid.ui = Some(prepared);
+    menu_and_grid.blitz_ui = Some(hud_frame);
+    assert_eq!(
+        render(&menu_and_grid),
+        menu_px,
+        "grid+menu == menu alone: suppression holds for blitz_ui too"
+    );
+}
+
+#[test]
+fn right_click_menu_panel_is_menu_owned_not_ground() {
+    // Joey 2026-12-14: a right-click on an open Blitz menu
+    // panel — including empty panel area with no element —
+    // is the menu's (back out, CDDA MOUSE_RIGHT), never a
+    // ground pick. The panel hit-test is what lets the
+    // engine tell panel from HUD-behind-menu and bare
+    // world.
+    let (mut world, reg) =
+        blitz_menu::open_inventory_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("inventory staging");
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    // A row and the detail panel are menu-owned.
+    for sel in ["#inv-row-0", "#inv-detail", "#inv-list-panel"] {
+        let (x, y) = center(&html, sel);
+        assert!(
+            blitz_menu::point_on_menu_panel(&mut doc, x, y),
+            "{sel} centre ({x}, {y}) is on a menu panel"
+        );
+    }
+    // Empty panel area: no element resolves for button 2,
+    // but the point is still panel-owned, so the engine
+    // forwards the grid right-button (back out) instead
+    // of treating it as HUD/ground.
+    let (x, y) = center(&html, "#inv-detail");
+    assert_eq!(
+        blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 2),
+        None,
+        "empty detail panel resolves no right-click element"
+    );
+    assert!(blitz_menu::point_on_menu_panel(&mut doc, x, y));
+    // Bare world corner: not panel-owned.
+    assert!(!blitz_menu::point_on_menu_panel(&mut doc, 4.0, 4.0));
 }
