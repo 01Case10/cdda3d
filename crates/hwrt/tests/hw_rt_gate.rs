@@ -8,7 +8,9 @@
 //! and never silently succeed with garbage.
 
 use hwrt::shader::HW_RT_WGSL;
-use hwrt::{probe_support, render_voxel_world, HwRtCamera, HwRtConfig, HwRtError};
+use hwrt::{
+    probe_caps, probe_support, render_voxel_world, FsrSupport, HwRtCamera, HwRtConfig, HwRtError,
+};
 use treebuild::world::{VoxelCell, VoxelWorld};
 
 fn scene() -> VoxelWorld {
@@ -318,7 +320,9 @@ fn async_ring_returns_previous_frame_camera() {
             assert_eq!(second.camera, cam_a, "ring should lag one frame");
             assert_eq!(second.rgba, first.rgba);
             // Next call collects B.
-            let third = renderer.render(&config, &cam_b, (64, 64)).expect("catch up");
+            let third = renderer
+                .render(&config, &cam_b, (64, 64))
+                .expect("catch up");
             assert_eq!(third.camera, cam_b);
             assert_ne!(third.rgba, first.rgba, "moved camera, same image?");
         }
@@ -326,5 +330,46 @@ fn async_ring_returns_previous_frame_camera() {
             eprintln!("hwrt unsupported here (expected off RT hardware): {msg}");
         }
         Err(other) => panic!("renderer build failed unexpectedly: {other}"),
+    }
+}
+
+#[test]
+fn probe_caps_lands_on_a_sane_rung() {
+    // On this VM: llvmpipe (CPU, non-AMD, no FSR DLL beside the
+    // test binary) => hw_rt true in software, FSR None with the
+    // DLL reason. On other machines assert only ladder
+    // coherence: FSR ML implies no FSR reason, hw_rt implies
+    // probe_support agrees.
+    match probe_caps() {
+        Ok(caps) => {
+            eprintln!("caps: {}", caps.summary());
+            for reason in &caps.reasons {
+                eprintln!("caps: {reason}");
+            }
+            if caps.adapter_name.contains("llvmpipe") {
+                assert!(caps.hw_rt, "llvmpipe exposes RT features in software");
+                assert_eq!(caps.fsr, FsrSupport::None);
+                assert!(
+                    caps.reasons.iter().any(|r| r.contains("DLL not found")),
+                    "expected DLL reason, got {:?}",
+                    caps.reasons
+                );
+            }
+            if caps.fsr == FsrSupport::Ml {
+                assert!(
+                    !caps.reasons.iter().any(|r| r.contains("FSR")),
+                    "ML rung must not carry an FSR failure reason: {:?}",
+                    caps.reasons
+                );
+            }
+            if caps.hw_rt {
+                let support = probe_support().expect("probe_support");
+                assert!(support.is_supported());
+            }
+        }
+        Err(HwRtError::Unsupported(msg)) => {
+            eprintln!("no Vulkan adapter here (expected off GPU): {msg}");
+        }
+        Err(other) => panic!("probe_caps failed unexpectedly: {other}"),
     }
 }

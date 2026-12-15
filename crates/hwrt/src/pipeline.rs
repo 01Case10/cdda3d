@@ -53,6 +53,34 @@ async fn pick_adapter() -> Result<wgpu::Adapter, HwRtError> {
         .ok_or_else(|| HwRtError::Unsupported("no Vulkan adapter found".to_string()))
 }
 
+/// Full capability ladder for the best Vulkan adapter: RT
+/// rungs from adapter features, FSR rungs from vendor/device
+/// type and signed-DLL presence. Creates no device.
+pub fn probe_caps() -> Result<crate::HwCaps, HwRtError> {
+    let adapter = pollster::block_on(pick_adapter())?;
+    let info = adapter.get_info();
+    let features = adapter.features();
+    let dll = crate::fsr_dll_path();
+    Ok(crate::caps_from_inputs(&crate::CapsInputs {
+        adapter_name: info.name.clone(),
+        backend: format!("{:?}", info.backend),
+        device_type: format!("{:?}", info.device_type),
+        vendor: info.vendor,
+        driver: if info.driver_info.is_empty() {
+            info.driver.clone()
+        } else {
+            format!("{} {}", info.driver, info.driver_info)
+        },
+        ray_tracing_pipelines: features
+            .contains(wgpu::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES),
+        ray_query: features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY),
+        primitive_index: features.contains(wgpu::Features::PRIMITIVE_INDEX),
+        max_ray_recursion_depth: adapter.limits().max_ray_recursion_depth,
+        fsr_dll_present: dll.is_some(),
+        fsr_dll_path: dll.map(|p| p.display().to_string()),
+    }))
+}
+
 pub fn probe_support() -> Result<HwRtSupport, HwRtError> {
     let adapter = pollster::block_on(pick_adapter())?;
     let info = adapter.get_info();

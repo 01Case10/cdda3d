@@ -41,6 +41,7 @@
 //! expose the features in software, which is how the gate test
 //! traces for real.)
 
+pub mod caps;
 pub mod geometry;
 mod pipeline;
 pub mod shader;
@@ -50,8 +51,9 @@ use std::fmt;
 use treebuild::render::RtCamera;
 use treebuild::world::VoxelWorld;
 
+pub use caps::{caps_from_inputs, fsr_dll_path, CapsInputs, FsrSupport, HwCaps};
 pub use geometry::{geometry_from_world, geometry_from_worlds, FaceRecord, HwGeometry};
-pub use pipeline::HwRtRenderer;
+pub use pipeline::{probe_caps, HwRtRenderer};
 
 /// Caller-facing switch + shading inputs for the hardware path.
 ///

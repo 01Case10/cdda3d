@@ -891,6 +891,26 @@ fn hw_rt_env_override() -> Option<bool> {
     parse_hw_rt_env(std::env::var("CDDA_VOXEL_HW_RT").ok().as_deref())
 }
 
+/// Log the hardware capability ladder once, at the first hw
+/// attempt: summary + one line per failed rung, so a PC run's
+/// console says exactly which of RT/shadows/FSR are live and
+/// why the rest are not.
+fn log_hw_caps_once() {
+    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    match hwrt::probe_caps() {
+        Ok(caps) => {
+            eprintln!("[hwrt] caps: {}", caps.summary());
+            for reason in &caps.reasons {
+                eprintln!("[hwrt] caps: {reason}");
+            }
+        }
+        Err(error) => eprintln!("[hwrt] caps probe failed: {error}"),
+    }
+}
+
 fn log_hw_rt_fallback_once(error: &hwrt::HwRtError) {
     static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -922,6 +942,7 @@ fn try_render_hw_rt(
         config.sun_direction = [sky.sun_dir[0], sky.sun_dir[1], sky.sun_dir[2]];
         config.sky_color = sky.zenith;
     }
+    log_hw_caps_once();
     let frame = {
         let mut hw = built.hw.lock().expect("hw state lock");
         if matches!(*hw, HwState::NotTried) {

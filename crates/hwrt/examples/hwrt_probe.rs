@@ -9,7 +9,7 @@
 //! prints the graceful `Unsupported` reason and exits 0 — that
 //! is the fallback contract, not a failure.
 
-use hwrt::{probe_support, render_voxel_world, HwRtCamera, HwRtConfig};
+use hwrt::{probe_caps, probe_support, render_voxel_world, HwRtCamera, HwRtConfig};
 use treebuild::world::{VoxelCell, VoxelWorld};
 
 fn scene() -> VoxelWorld {
@@ -39,6 +39,16 @@ fn main() {
         .get(2)
         .cloned()
         .unwrap_or_else(|| "hwrt_probe.ppm".into());
+
+    match probe_caps() {
+        Ok(caps) => {
+            println!("caps: {}", caps.summary());
+            for reason in &caps.reasons {
+                println!("caps: {reason}");
+            }
+        }
+        Err(e) => println!("caps probe: {e}"),
+    }
 
     match probe_support() {
         Ok(support) => {
