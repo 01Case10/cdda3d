@@ -2121,3 +2121,171 @@ fn t_keyboard_matches_cdda() {
     world.apply_input(&reg, &key_code_input(0x1003)); // KEY_TAB
     assert_ne!(world.ui_grid().row_strings(), rows, "Tab still cycles inventory tabs");
 }
+
+// ---------------------------------------------------------------------
+// Slice 9: right-click contextual dropdown (Modern only).
+// The engine forwards the right-button press (button 2, UI
+// coords = the dropdown anchor) and the terrain pick
+// (PickResult = the tile); the sim opens the dropdown in
+// Modern Gameplay and ignores both in Classic, exactly as
+// Classic right-click behaved before.
+// ---------------------------------------------------------------------
+
+fn right_click_tile(world: &mut World, reg: &DefRegistry, tile: [i32; 3]) -> Vec<MessageT> {
+    let mut input = InputT::default();
+    input.kind = InputKind::MouseButton;
+    input.mouse_x = 500;
+    input.mouse_y = 300;
+    input.button = 2;
+    input.pressed = true;
+    let mut msgs = world.apply_input(reg, &input);
+    let mut pick = proto::PickResultT::default();
+    pick.request_id = 99;
+    pick.hit = true;
+    pick.pos = Some(proto::Vec3iT { x: tile[0], y: tile[1], z: tile[2] });
+    msgs.extend(world.apply_pick_result(reg, &pick));
+    msgs
+}
+
+#[test]
+fn t_ctx_valid_actions_and_classic_right_click() {
+    use sim::ui::TileAction::*;
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    // Hammer pile adjacent west (7,8): look/pick up/drop/
+    // bash/throw; no gun wielded (no Fire), floor carries a
+    // bash_result in the sim's defs (Bash mirrors bash_tile).
+    let acts = world.tile_actions(&reg, [7, 8, 0]);
+    assert_eq!(acts, vec![Look, PickUp, Drop, Bash, ThrowAt], "hammer tile actions");
+    // Empty floor north (8,7).
+    let acts = world.tile_actions(&reg, [8, 7, 0]);
+    assert_eq!(acts, vec![Look, Drop, Bash, ThrowAt], "empty floor actions");
+    // Zombie outdoors (18,12): in throw range, not adjacent.
+    let acts = world.tile_actions(&reg, [18, 12, 0]);
+    assert_eq!(acts, vec![Look, ThrowAt], "creature tile actions");
+    // Table (5,4) from beside it: examine + bash join.
+    drive(&mut world, &reg, "hhhkkk");
+    assert_eq!(world.player_pos(), Some([5, 5, 0]));
+    let acts = world.tile_actions(&reg, [5, 4, 0]);
+    assert_eq!(acts, vec![Look, Examine, Drop, Bash, ThrowAt], "table actions");
+    // Closed door (8,10) from beside it: open + bash.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    drive(&mut world, &reg, "j");
+    let acts = world.tile_actions(&reg, [8, 10, 0]);
+    assert!(acts.contains(&Open), "door offers Open: {acts:?}");
+    assert!(acts.contains(&Bash), "door offers Bash: {acts:?}");
+    assert!(!acts.contains(&PickUp), "door has no pile: {acts:?}");
+    assert!(!acts.contains(&Close), "closed door offers no Close: {acts:?}");
+
+    // Modern right-click opens the dropdown, no turn; Esc
+    // closes, no turn; click elsewhere closes, no turn.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let turn = world.game_turn;
+    let msgs = right_click_tile(&mut world, &reg, [7, 8, 0]);
+    assert_eq!(world.ui_state(), sim::ui::UiState::ContextMenu, "dropdown opens");
+    assert!(!has_delta(&msgs), "opening is not a turn");
+    assert_eq!(world.game_turn, turn);
+    let rows = world.ui_grid().row_strings();
+    for token in ["Look", "Pick up", "Drop", "Bash", "Throw at"] {
+        assert!(contains(&rows, token), "grid mirror lists {token}: {rows:?}");
+    }
+    world.apply_input(&reg, &esc_input());
+    assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay, "Esc closes");
+    assert_eq!(world.game_turn, turn, "Esc costs no turn");
+    right_click_tile(&mut world, &reg, [7, 8, 0]);
+    let mut click = InputT::default();
+    click.kind = InputKind::MouseButton;
+    click.mouse_x = 4;
+    click.mouse_y = 4;
+    click.button = 0;
+    click.pressed = true;
+    world.apply_input(&reg, &click);
+    assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay, "click elsewhere closes");
+    assert_eq!(world.game_turn, turn, "click elsewhere costs no turn");
+
+    // Classic right-click: unchanged — no dropdown, no turn,
+    // no messages that move the world.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    let msgs = right_click_tile(&mut world, &reg, [7, 8, 0]);
+    assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay, "Classic: no dropdown");
+    assert!(!has_delta(&msgs), "Classic right-click is not a turn");
+    assert_eq!(world.game_turn, turn);
+}
+
+#[test]
+fn t_ctx_dropdown_pickup_bash_look_throw() {
+    // Pick up: Modern dropdown on the hammer pile opens the
+    // transfer screen preset to that tile; Enter takes the
+    // hammer in one turn. Classic `g` on the tile + Enter
+    // takes it in the same one turn (the step onto the tile
+    // is Classic's extra, named).
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    right_click_tile(&mut modern, &reg, [7, 8, 0]);
+    click_text(&mut modern, &reg, "Pick up");
+    assert_eq!(modern.ui_state(), sim::ui::UiState::DropAdjacent, "transfer preset opens");
+    assert_eq!(modern.ui.transfer_target(), Some([7, 8, 0]), "preset to clicked tile");
+    let turn = modern.game_turn;
+    modern.apply_input(&reg, &enter_input());
+    assert_eq!(modern.game_turn, turn + 1, "Modern take costs one turn");
+    assert!(modern.tile_stacks([7, 8, 0]).is_empty(), "hammer left the ground");
+    let modern_carried = modern.carried_items().to_vec();
+
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut classic, &reg, "hg");
+    let turn = classic.game_turn;
+    classic.apply_input(&reg, &enter_input());
+    assert_eq!(classic.game_turn, turn + 1, "Classic pickup confirm costs one turn");
+    assert!(classic.tile_stacks([7, 8, 0]).is_empty(), "Classic hammer left the ground");
+    assert_eq!(classic.carried_items(), modern_carried.as_slice(), "same carried outcome");
+
+    // Bash: dropdown Bash on the table == Classic `s`+dir.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    drive(&mut modern, &reg, "hhhkkk");
+    let furn_before = modern.furniture_at([5, 4, 0]);
+    assert!(furn_before.is_some_and(|f| f != 0), "table stands");
+    right_click_tile(&mut modern, &reg, [5, 4, 0]);
+    let turn = modern.game_turn;
+    click_text(&mut modern, &reg, "Bash");
+    assert_eq!(modern.game_turn, turn + 1, "dropdown bash costs one turn");
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay, "bash returns to gameplay");
+
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut classic, &reg, "hhhkkk");
+    let turn = classic.game_turn;
+    drive(&mut classic, &reg, "sk");
+    assert_eq!(classic.game_turn, turn + 1, "Classic smash costs one turn");
+    assert_eq!(
+        classic.furniture_at([5, 4, 0]),
+        modern.furniture_at([5, 4, 0]),
+        "same bash outcome"
+    );
+
+    // Look: dropdown Look lands the look cursor on the tile.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let turn = modern.game_turn;
+    right_click_tile(&mut modern, &reg, [8, 10, 0]);
+    click_text(&mut modern, &reg, "Look");
+    assert_eq!(modern.ui_state(), sim::ui::UiState::LookAround);
+    assert_eq!(modern.ui.look_cursor(), [8, 10, 0], "cursor on clicked tile");
+    assert_eq!(modern.game_turn, turn, "look costs no turn");
+
+    // Throw at: opens the throw selector preset to the tile
+    // (blind-throw shape); Enter throws, one turn.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    right_click_tile(&mut modern, &reg, [7, 8, 0]);
+    click_text(&mut modern, &reg, "Throw at");
+    assert_eq!(modern.ui_state(), sim::ui::UiState::VerbSelect, "throw selector opens");
+    assert_eq!(modern.ui.blind_throw_target(), Some([7, 8, 0]), "preset to clicked tile");
+    let turn = modern.game_turn;
+    modern.apply_input(&reg, &enter_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay, "throw executed");
+    assert_eq!(modern.game_turn, turn + 1, "throw costs one turn");
+
+    // Keyboard inside the dropdown: j/k + Enter execute
+    // (CDDA menu navigation); no invented bindings.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    right_click_tile(&mut modern, &reg, [7, 8, 0]);
+    drive(&mut modern, &reg, "j");
+    modern.apply_input(&reg, &enter_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::DropAdjacent, "j+Enter picks Pick up");
+}

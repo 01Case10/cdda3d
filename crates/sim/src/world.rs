@@ -3289,6 +3289,16 @@ impl World {
         pick: &PickResultT,
     ) -> Vec<MessageT> {
         self.last_pick = Some(pick.clone());
+        // Slice 9: a hit pick in Modern Gameplay is the
+        // right-clicked tile — open its contextual dropdown
+        // (the button-2 press parked the anchor first).
+        // Classic Gameplay picks still only record.
+        if self.ui.state() == UiState::Gameplay && pick.hit && self.ui.modern_selectors() {
+            if let Some(pos) = &pick.pos {
+                return self.open_context_menu(reg, [pos.x, pos.y, pos.z]);
+            }
+            return Vec::new();
+        }
         if self.ui.state() != UiState::LookAround || !pick.hit {
             return Vec::new();
         }

@@ -487,9 +487,10 @@ fn headless_main(args: &[String]) -> ExitCode {
             && m != "look"
             && m != "targeting"
             && m != "main-menu"
+            && m != "context"
         {
             eprintln!(
-"headless-capture: --blitz-menu must be options, options-video, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, hud, hud-moved, pickup, transfer, transfer-amount, palette, look, targeting or main-menu (got '{m}')"
+                "headless-capture: --blitz-menu must be options, options-video, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, hud, hud-moved, pickup, transfer, transfer-amount, palette, look, targeting, main-menu or context (got '{m}')"
             );
             return ExitCode::from(2);
         }
@@ -2448,6 +2449,15 @@ impl ApplicationHandler for App {
                     // CDDA MOUSE_RIGHT); a press on a HUD
                     // window not covered by the panel is
                     // the HUD's, menu open or not.
+                    // Slice 9: a forwarded press in MapInput
+                    // also runs the terrain pick and sends
+                    // the PickResult after the button press
+                    // — in Modern the sim opens the tile's
+                    // contextual dropdown at the click
+                    // anchor; in Classic the sim records and
+                    // ignores it. Consumed presses return
+                    // before the pick, so the dropdown never
+                    // opens on the tile behind UI.
                     MouseButton::Right => {
                         let pressed = state == ElementState::Pressed;
                         if let Some(tx) = self.live_input.clone() {
@@ -2516,7 +2526,26 @@ impl ApplicationHandler for App {
                                     window,
                                     ui_size,
                                 ) {
-                                    let _ = tx.send(engine::client::LiveInput::Input(input));
+                                    let (mx, my) = (input.mouse_x, input.mouse_y);
+                                    let _ =
+                                        tx.send(engine::client::LiveInput::Input(input));
+                                    if pressed && self.live_mode == proto::UiMode::MapInput {
+                                        let rect = prepared.terrain_rect.unwrap_or(
+                                            ui_share::TerrainRect {
+                                                x: 0,
+                                                y: 0,
+                                                w: prepared.size.0 as i32,
+                                                h: prepared.size.1 as i32,
+                                            },
+                                        );
+                                        if let Some(pick) =
+                                            self.live_look_pick(Some(rect), mx, my)
+                                        {
+                                            let _ = tx.send(
+                                                engine::client::LiveInput::Pick(Box::new(pick)),
+                                            );
+                                        }
+                                    }
                                 }
                             }
                         } else {
@@ -4297,7 +4326,12 @@ mod app_wiring_tests {
         // the sim backs out, no ground pick either way.
         assert_eq!(right_click_route(true, false, false, true), Forward);
         assert_eq!(right_click_route(true, false, true, true), Forward);
-        // Press on bare world: forwards as before.
+        // Press on bare world: forwards as before — and
+        // only this forwarded MapInput press runs the
+        // slice-9 terrain pick that opens the context
+        // dropdown; every Consumed route above returns
+        // before the pick (handler order), so the
+        // dropdown never opens behind HUD/menu.
         assert_eq!(right_click_route(true, false, false, false), Forward);
         // Release pairs with its press.
         assert_eq!(right_click_route(false, true, false, false), Consumed);

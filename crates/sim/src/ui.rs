@@ -1949,6 +1949,13 @@ pub enum UiState {
     /// popup on `|` (sleep on `$` — the same list; sleep is
     /// a flag on the Ui).
     WaitMenu,
+    /// Contextual dropdown (slice 9): right-click a tile in
+    /// Modern Gameplay — every action valid for that tile
+    /// (Joey 2026-12-09). Modern only; Classic right-click
+    /// is unchanged (no dropdown state is ever entered).
+    /// Entries are the valid-actions query's result
+    /// (`World::tile_actions`), stored on the Ui at open.
+    ContextMenu,
     /// Command palette (slice 5, mockup 04): F4 in Modern
     /// style, over Gameplay or any UiInput state (F4 has
     /// no CDDA action bound in any context — Joey
@@ -1957,6 +1964,47 @@ pub enum UiState {
     /// an entry runs exactly its key's path. Classic has
     /// no palette — F4 there does nothing, as in CDDA.
     Palette,
+}
+
+/// One contextual-dropdown entry (slice 9): an action valid
+/// for the right-clicked tile. The set is computed by the
+/// sim's valid-actions query (`World::tile_actions`, the
+/// single source of truth) and executed by
+/// `World::execute_tile_action` through the same rules path
+/// and turn cost as the action's key/menu equivalent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TileAction {
+    Look,
+    Examine,
+    PickUp,
+    Drop,
+    Open,
+    Close,
+    Bash,
+    Attack,
+    ThrowAt,
+    FireAt,
+    Descend,
+    Ascend,
+}
+
+impl TileAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            TileAction::Look => "Look",
+            TileAction::Examine => "Examine",
+            TileAction::PickUp => "Pick up",
+            TileAction::Drop => "Drop",
+            TileAction::Open => "Open",
+            TileAction::Close => "Close",
+            TileAction::Bash => "Bash",
+            TileAction::Attack => "Attack",
+            TileAction::ThrowAt => "Throw at",
+            TileAction::FireAt => "Fire at",
+            TileAction::Descend => "Descend",
+            TileAction::Ascend => "Ascend",
+        }
+    }
 }
 
 impl UiState {
@@ -2010,6 +2058,7 @@ impl UiState {
             UiState::Targeting => "targeting",
             UiState::WaitMenu => "wait_menu",
             UiState::Palette => "palette",
+            UiState::ContextMenu => "context_menu",
         }
     }
 
@@ -3263,6 +3312,18 @@ pub struct Ui {
     palette_query: String,
     palette_cursor: usize,
     palette_prev: UiState,
+    /// Contextual dropdown (slice 9): the right-clicked
+    /// tile, its header name, the valid-actions entries,
+    /// the click anchor in UI pixels (the box opens there),
+    /// a pending grid-click execution request, and the
+    /// anchor a right-button press parked while its terrain
+    /// pick is in flight. Modern view state only.
+    context_tile: [i32; 3],
+    context_title: String,
+    context_entries: Vec<TileAction>,
+    context_anchor: (i32, i32),
+    context_click: Option<usize>,
+    pending_context_anchor: Option<(i32, i32)>,
 }
 
 impl std::fmt::Debug for Ui {
@@ -3359,6 +3420,12 @@ impl Ui {
             palette_query: String::new(),
             palette_cursor: 0,
             palette_prev: UiState::Gameplay,
+            context_tile: [0, 0, 0],
+            context_title: String::new(),
+            context_entries: Vec::new(),
+            context_anchor: (0, 0),
+            context_click: None,
+            pending_context_anchor: None,
         }
     }
 
@@ -3476,9 +3543,86 @@ impl Ui {
         target: [i32; 3],
         player_pos: Option<[i32; 3]>,
     ) {
+        self.open_transfer_at(target, player_pos, TransferSide::Inventory);
+    }
+
+    /// Open the transfer screen on `target` with `focus`
+    /// (slice 9: the dropdown's Pick up focuses the ground
+    /// pile, Drop focuses the bag — same screen, same rules).
+    pub fn open_transfer_at(
+        &mut self,
+        target: [i32; 3],
+        player_pos: Option<[i32; 3]>,
+        focus: TransferSide,
+    ) {
         self.open(UiState::DropAdjacent, player_pos);
         self.transfer_target = Some(target);
-        self.transfer_focus = TransferSide::Inventory;
+        self.transfer_focus = focus;
+    }
+
+    /// Open the contextual dropdown (slice 9) on `tile`
+    /// with the query's `entries`, anchored at the click.
+    pub fn open_context_menu(
+        &mut self,
+        tile: [i32; 3],
+        title: String,
+        entries: Vec<TileAction>,
+        anchor: (i32, i32),
+    ) {
+        self.open(UiState::ContextMenu, None);
+        self.context_tile = tile;
+        self.context_title = title;
+        self.context_entries = entries;
+        self.context_anchor = anchor;
+        self.context_click = None;
+    }
+
+    pub fn context_tile(&self) -> [i32; 3] {
+        self.context_tile
+    }
+    pub fn context_title(&self) -> &str {
+        &self.context_title
+    }
+    pub fn context_entries(&self) -> &[TileAction] {
+        &self.context_entries
+    }
+    pub fn context_anchor(&self) -> (i32, i32) {
+        self.context_anchor
+    }
+    /// Take a pending dropdown grid-click execution request.
+    pub fn take_context_click(&mut self) -> Option<usize> {
+        self.context_click.take()
+    }
+    /// Park the right-click anchor while its pick flies.
+    pub fn set_pending_context_anchor(&mut self, anchor: (i32, i32)) {
+        self.pending_context_anchor = Some(anchor);
+    }
+    pub fn take_pending_context_anchor(&mut self) -> Option<(i32, i32)> {
+        self.pending_context_anchor.take()
+    }
+
+    /// The dropdown box geometry in cells: (x0, y0, w, h),
+    /// at the click anchor, clamped into the grid. Shared
+    /// by the grid renderer and the grid click handler so
+    /// they can never disagree.
+    fn context_window(&self, layout: &Layout) -> (usize, usize, usize, usize) {
+        let w = self
+            .context_entries
+            .iter()
+            .map(|a| a.label().chars().count())
+            .max()
+            .unwrap_or(0)
+            .max(self.context_title.chars().count())
+            .max("Click an action. Esc: close".len())
+            + 4;
+        let h = self.context_entries.len() + 4;
+        let cell_w = layout.cell_w.max(1) as i32;
+        let cell_h = layout.cell_h.max(1) as i32;
+        let want_x = (self.context_anchor.0 / cell_w).max(0) as usize;
+        let want_y = (self.context_anchor.1 / cell_h).max(0) as usize;
+        let x0 = want_x.min(layout.cols.saturating_sub(w));
+        let y0 = want_y.min(layout.rows.saturating_sub(h));
+        (x0, y0, w, h)
     }
 
     pub fn transfer_focus(&self) -> TransferSide {
@@ -5306,6 +5450,7 @@ impl Ui {
         self.transfer_target = None;
         self.transfer_click = None;
         self.remaining_click = None;
+        self.context_click = None;
         if state == UiState::Character {
             self.char_tab = CharacterTab::Stats;
         }
@@ -6095,6 +6240,7 @@ impl Ui {
             UiState::WaitMenu => _view.wait_entries.len(),
             UiState::Crafting => self.craft_list_len(),
             UiState::Palette => self.palette_entries().len(),
+            UiState::ContextMenu => self.context_entries.len(),
             UiState::MainMenu => MENU_TABS.len(),
             _ => 0,
         }
@@ -7041,6 +7187,27 @@ impl Ui {
         if self.is_transfer() {
             return self.apply_transfer_click(x, y, view);
         }
+        // Contextual dropdown (slice 9): a click on an entry
+        // executes it (pending request the world runs); a
+        // click anywhere else closes, no turn.
+        if self.state == UiState::ContextMenu {
+            let layout = self.layout();
+            let (x0, y0, w, h) = self.context_window(&layout);
+            let cx = (x.max(0) as usize) / layout.cell_w.max(1) as usize;
+            let cy = (y.max(0) as usize) / layout.cell_h.max(1) as usize;
+            if cx >= x0 && cx < x0 + w && cy >= y0 + 2 && cy < y0 + 2 + self.context_entries.len()
+            {
+                let idx = cy - (y0 + 2);
+                self.cursor = idx;
+                self.context_click = Some(idx);
+                return true;
+            }
+            if cx >= x0 && cx < x0 + w && cy >= y0 && cy < y0 + h {
+                return false; // header/footer: keep open
+            }
+            self.state = UiState::Gameplay;
+            return true;
+        }
         // Command palette (slice 5): a click selects the
         // entry row (execution is Enter / the Blitz row
         // click, world-intercepted).
@@ -7552,6 +7719,7 @@ impl Ui {
             UiState::Targeting => self.render_look(view, &layout),
             UiState::WaitMenu => self.render_wait_menu(view, &layout),
             UiState::Palette => self.render_palette(view, &layout),
+            UiState::ContextMenu => self.render_context_menu(view, &layout),
         }
     }
 
@@ -10951,6 +11119,31 @@ impl Ui {
     /// Command palette grid fallback (slice 5, mockup 04):
     /// centred panel over the gameplay frame, query line,
     /// filtered entries with key hints.
+    /// The contextual dropdown grid mirror (slice 9): box
+    /// at the click anchor over the gameplay frame, tile
+    /// name header, one row per valid action, no key
+    /// letters (mouse-first; j/k + Enter also work — CDDA
+    /// menu navigation).
+    fn render_context_menu(&mut self, view: &UiView, layout: &Layout) {
+        self.render_gameplay(view, layout);
+        let (x0, y0, w, h) = self.context_window(layout);
+        let g = &mut self.grid;
+        g.fill_bg(x0, y0, w, h, COL_BG);
+        g.border(x0, y0, w, h, COL_FG, COL_BG);
+        g.text_bold(x0 + 2, y0 + 1, &self.context_title.clone(), COL_ACCENT, COL_BG);
+        for (i, action) in self.context_entries.clone().iter().enumerate() {
+            let y = y0 + 2 + i;
+            let selected = i == self.cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(x0 + 1, y, w - 2, 1, COL_HILITE_BG);
+            }
+            let fg = if selected { COL_ACCENT } else { COL_FG };
+            g.text(x0 + 2, y, action.label(), fg, bg);
+        }
+        g.text(x0 + 2, y0 + h - 1, "Click an action. Esc: close", COL_DIM, COL_BG);
+    }
+
     fn render_palette(&mut self, view: &UiView, layout: &Layout) {
         self.render_gameplay(view, layout);
         let (t, l, b, r) = self.palette_window(layout);
