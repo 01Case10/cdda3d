@@ -877,6 +877,7 @@ fn t2_torn_frame_race() {
                 volume_capacity_ml: 0,
                 adv_panes: Default::default(),
                 contents: None,
+                overmap: None,
             };
             ui.publish(&view).expect("publish");
             if n % 3 == 0 {

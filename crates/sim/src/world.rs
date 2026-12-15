@@ -692,6 +692,12 @@ pub struct World {
     /// the sim's stand-in for the game consuming the
     /// terrain/furniture itself (bash chains are S6).
     pub burned: HashSet<[i32; 3]>,
+    /// Overmap state (Classic-menus slice 4): notes /
+    /// danger marks / destination / explored overrides,
+    /// keyed by omt cell. The derived cells themselves
+    /// are computed per publish (`overmap_view`), never
+    /// stored — the scene tiles are the truth.
+    pub overmap: crate::overmap::OvermapState,
 }
 
 /// The avatar's max HP (S5 sim constant). CDDA tracks HP per
@@ -1554,6 +1560,7 @@ impl World {
             rng: Rng::new(scene.seed),
             effects: Vec::new(),
             burned: HashSet::new(),
+            overmap: crate::overmap::OvermapState::default(),
         };
         world.recompute_visibility(reg);
         // Publish the initial UI frame into the store (the
@@ -3305,6 +3312,13 @@ impl World {
             .ui
             .contents_for()
             .map(|id| self.contents_view(reg, id));
+        // Slice 4 overmap publish (sprite-id view; only
+        // built while the Overmap state is up).
+        let overmap = if self.ui.state() == UiState::Overmap {
+            Some(self.overmap_view(reg))
+        } else {
+            None
+        };
         UiView {
             scene_name: self.name.clone(),
             player_pos,
@@ -3396,6 +3410,153 @@ impl World {
             volume_capacity_ml: self.volume_capacity_ml(reg),
             adv_panes,
             contents,
+            overmap,
+        }
+    }
+
+
+    /// The note at an omt cell, if any (slice 4 gate /
+    /// info accessor).
+    pub fn overmap_note(&self, pos: [i32; 3]) -> Option<crate::overmap::OvermapNote> {
+        self.overmap.notes.get(&pos).cloned()
+    }
+
+    /// Build the published overmap view (slice 4): cells
+    /// derived from the world extent at the cursor's z,
+    /// plus a margin ring, with sprite ids + overlays
+    /// (overmap.rs module docs declare the model and the
+    /// engine sprite-layer remainder). Explored = any
+    /// tile memory / visibility in the cell, flipped by a
+    /// TOGGLE_EXPLORED override; unexplored cells publish
+    /// as CDDA's `unexplored` whatever lies beneath.
+    pub fn overmap_view(&self, reg: &DefRegistry) -> crate::overmap::OvermapView {
+        use crate::overmap::{classify, note_display, omt_of, oter_info, CellCounts, OMT_TILES};
+        let player = self.player_pos().map(omt_of).unwrap_or([0, 0, 0]);
+        let cursor = self.ui.overmap_cursor();
+        let z = cursor[2];
+        // Omt extent of blocks at this z, widened to cover
+        // cursor/player/destination/notes, plus margin.
+        let (mut lo, mut hi) = ([i32::MAX, i32::MAX], [i32::MIN, i32::MIN]);
+        let cover = |p: [i32; 3], lo: &mut [i32; 2], hi: &mut [i32; 2]| {
+            lo[0] = lo[0].min(p[0]); lo[1] = lo[1].min(p[1]);
+            hi[0] = hi[0].max(p[0]); hi[1] = hi[1].max(p[1]);
+        };
+        for b in &self.blocks {
+            if b.origin.z == z {
+                cover(omt_of([b.origin.x, b.origin.y, z]), &mut lo, &mut hi);
+                cover(
+                    omt_of([b.origin.x + SUBMAP as i32 - 1, b.origin.y + SUBMAP as i32 - 1, z]),
+                    &mut lo, &mut hi,
+                );
+            }
+        }
+        cover(cursor, &mut lo, &mut hi);
+        cover(player, &mut lo, &mut hi);
+        if let Some(d) = self.overmap.destination {
+            if d[2] == z { cover(d, &mut lo, &mut hi); }
+        }
+        for pos in self.overmap.notes.keys() {
+            if pos[2] == z { cover(*pos, &mut lo, &mut hi); }
+        }
+        if lo[0] == i32::MAX { lo = [player[0], player[1]]; hi = lo; }
+        let margin = 3;
+        lo = [lo[0] - margin, lo[1] - margin];
+        hi = [hi[0] + margin, hi[1] + margin];
+
+        // Per-cell tile-category counts + explored, from
+        // real tiles at this z.
+        let mut counts: HashMap<[i32; 3], CellCounts> = HashMap::new();
+        for b in &self.blocks {
+            if b.origin.z != z { continue; }
+            for (i, t) in b.tiles.iter().enumerate() {
+                let pos = [
+                    b.origin.x + (i % SUBMAP) as i32,
+                    b.origin.y + (i / SUBMAP) as i32,
+                    z,
+                ];
+                let c = counts.entry(omt_of(pos)).or_default();
+                c.total += 1;
+                let ter = reg.string_of(Kind::Terrain, t.terrain).unwrap_or("");
+                let furn = reg.string_of(Kind::Furniture, t.furniture).unwrap_or("");
+                let id = if furn.is_empty() { ter } else { furn };
+                if ter.contains("wall") || ter.contains("floor") || ter.contains("door")
+                    || ter.contains("window") || ter.contains("roof")
+                    || ter.contains("counter") || furn.contains("table")
+                {
+                    c.building += 1;
+                }
+                if ter.contains("floor") { c.floor += 1; }
+                if ter.contains("water") || ter.contains("swamp") { c.water += 1; }
+                if id.contains("tree") || ter.contains("forest") { c.trees += 1; }
+                if ter.contains("pavement") || ter.contains("asphalt")
+                    || ter.contains("road") || ter.contains("sidewalk")
+                {
+                    c.road += 1;
+                }
+                if ter.contains("rock") || ter.contains("stone") { c.rock += 1; }
+            }
+        }
+        let explored_of = |cell: [i32; 3]| -> bool {
+            let base = self.memory.keys().chain(self.visible.iter()).any(|p| {
+                p[2] == z && omt_of(*p) == cell
+            });
+            self.overmap
+                .explored_override
+                .get(&cell)
+                .copied()
+                .unwrap_or(base)
+        };
+
+        let mut cells = Vec::new();
+        for cy in lo[1]..=hi[1] {
+            for cx in lo[0]..=hi[0] {
+                let pos = [cx, cy, z];
+                let explored = explored_of(pos);
+                let derived = classify(counts.get(&pos).unwrap_or(&CellCounts::default()), z);
+                // Unexplored ground cells publish as
+                // unexplored; open_air/solid_earth are
+                // structural (no ground to explore).
+                let oter_id = if !explored && z == 0 { "unexplored" } else { derived };
+                let info = oter_info(oter_id);
+                let note = self.overmap.notes.get(&pos);
+                cells.push(crate::overmap::OvermapCellView {
+                    pos,
+                    oter_id: info.id.to_string(),
+                    sprite_id: info.id.to_string(),
+                    sprite_fallback: info.sprite_fallback.map(str::to_string),
+                    name: info.name.to_string(),
+                    glyph: info.glyph,
+                    color: crate::ui::cdda_color(info.color),
+                    land_use_glyph: info.land_use_glyph,
+                    explored,
+                    note: note.map(|n| n.text.clone()),
+                    note_glyph: note.map(|n| note_display(&n.text).0),
+                    danger_radius: note.and_then(|n| n.danger_radius),
+                    is_player: pos == player,
+                    is_cursor: pos == cursor,
+                    is_destination: self.overmap.destination == Some(pos),
+                });
+                let _ = OMT_TILES;
+            }
+        }
+        let mut notes: Vec<([i32; 3], crate::overmap::OvermapNote)> = self
+            .overmap
+            .notes
+            .iter()
+            .filter(|(pos, _)| pos[2] == z)
+            .map(|(pos, n)| (*pos, n.clone()))
+            .collect();
+        notes.sort_by_key(|(pos, _)| *pos);
+        crate::overmap::OvermapView {
+            cells,
+            cursor,
+            player,
+            destination: self.overmap.destination,
+            place_name: self
+                .place_name
+                .clone()
+                .unwrap_or_else(|| self.name.clone()),
+            notes,
         }
     }
 
@@ -4002,7 +4163,8 @@ impl World {
             | UiState::Compare
             | UiState::RelatedRecipes
             | UiState::RepairSelect
-            | UiState::AdvancedInventory => false,
+            | UiState::AdvancedInventory
+            | UiState::Overmap => false,
             UiState::Inventory => {
                 self.ui.effective_menu_style(MenuId::Inventory)
                     == MenuStyle::Modern
@@ -4081,7 +4243,8 @@ impl World {
                 | UiState::Compare
                 | UiState::RelatedRecipes
                 | UiState::RepairSelect
-                | UiState::AdvancedInventory => {
+                | UiState::AdvancedInventory
+                | UiState::Overmap => {
                     unreachable!("menu_modern gates these states out")
                 }
             };

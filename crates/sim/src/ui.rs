@@ -294,6 +294,12 @@ fn tag_color(name: &str) -> Option<[u8; 4]> {
     })
 }
 
+/// CDDA colour name -> sim palette (overmap oter colours,
+/// slice 4); unknown names fall back to the foreground.
+pub fn cdda_color(name: &str) -> [u8; 4] {
+    tag_color(name).unwrap_or(COL_FG)
+}
+
 /// Parse CDDA `<color_...>` markup into per-char coloured
 /// cells: `<color_x>` pushes a colour, `</color>` pops
 /// back to the enclosing one (or `base`); other tags are
@@ -2066,6 +2072,14 @@ pub enum UiState {
     /// remains Modern's Pickup/Drop screen; advanced
     /// inventory has no Modern renderer yet.
     AdvancedInventory,
+    /// Overmap (Classic-menus slice 4): CDDA `m` /
+    /// OVERMAP context over the synthetic scene-derived
+    /// overmap (overmap.rs). Interim Classic, as above —
+    /// Classic glyph grid in both styles, no MenuView /
+    /// HudView publish; the engine sprite layer over the
+    /// published sprite ids is the named remainder
+    /// (overmap.rs module docs).
+    Overmap,
     /// Command palette (slice 5, mockup 04): F4 in Modern
     /// style, over Gameplay or any UiInput state (F4 has
     /// no CDDA action bound in any context — Joey
@@ -2146,6 +2160,7 @@ impl UiState {
             "advanced-inventory" | "advanced_inventory" | "advinv" => {
                 Some(UiState::AdvancedInventory)
             }
+            "overmap" | "map" => Some(UiState::Overmap),
             "list-items" | "list_items" | "listitems" => Some(UiState::ListItems),
             "action-menu" | "action_menu" | "actions" => Some(UiState::ActionMenu),
             "pickup" => Some(UiState::Pickup),
@@ -2182,6 +2197,7 @@ impl UiState {
             UiState::RelatedRecipes => "related_recipes",
             UiState::RepairSelect => "repair_select",
             UiState::AdvancedInventory => "advanced_inventory",
+            UiState::Overmap => "overmap",
             UiState::ListItems => "list_items",
             UiState::ActionMenu => "action_menu",
             UiState::Palette => "palette",
@@ -2220,6 +2236,7 @@ impl UiState {
                 | UiState::RelatedRecipes
                 | UiState::RepairSelect
                 | UiState::AdvancedInventory
+                | UiState::Overmap
         )
     }
 
@@ -2637,6 +2654,7 @@ pub const PALETTE_ACTIONS: &[(&str, &str, char, &str)] = &[
     ("Help", "searchable keybinding list", '?', "keybindings keys help"),
     ("List items", "items and monsters around you", 'V', "nearby ground list monsters"),
     ("Compare items", "compare two carried items", 'I', "compare side by side stats"),
+    ("Overmap", "view the map", 'm', "overmap map notes travel"),
 ];
 
 
@@ -2683,7 +2701,7 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("DEFAULTMODE", "V", "List all items around the player", true),
     ("DEFAULTMODE", "Y", "Zones manager", false),
     ("DEFAULTMODE", "@", "View player info", true),
-    ("DEFAULTMODE", "m", "View map", false),
+    ("DEFAULTMODE", "m", "View map", true),
     ("DEFAULTMODE", "M", "View missions", false),
     ("DEFAULTMODE", "#", "View factions", false),
     ("DEFAULTMODE", "P", "View message log", true),
@@ -2786,6 +2804,33 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("ADVANCED_INVENTORY", "v", "Toggle vehicle", true),
     ("ADVANCED_INVENTORY", "/ or f", "Filter", true),
     ("ADVANCED_INVENTORY", "r", "Reset filter", true),
+    ("OVERMAP", "h/j/k/l/y/u/b/n", "Move cursor", true),
+    ("OVERMAP", "0", "Center on character", true),
+    ("OVERMAP", "N", "Create/edit note", true),
+    ("OVERMAP", "D", "Delete note", true),
+    ("OVERMAP", "R", "Mark danger", true),
+    ("OVERMAP", "L", "List notes", true),
+    ("OVERMAP", "/", "Search", true),
+    ("OVERMAP", "O", "Toggle overlays", true),
+    ("OVERMAP", "C", "Toggle city labels", true),
+    ("OVERMAP", "G", "Toggle map notes", true),
+    ("OVERMAP", "A", "Toggle land use codes", true),
+    ("OVERMAP", "V", "Toggle highlighting map reveals", true),
+    ("OVERMAP", "H", "Toggle hordes", true),
+    ("OVERMAP", "w", "Toggle visible weather", true),
+    ("OVERMAP", "T", "Toggle forest trails", true),
+    ("OVERMAP", "B", "Toggle blinking", true),
+    ("OVERMAP", "E", "Toggle explored", true),
+    ("OVERMAP", "x", "Toggle fast travel", true),
+    ("OVERMAP", "f", "Toggle fast scroll", true),
+    ("OVERMAP", "z / Z", "Zoom in / out", true),
+    ("OVERMAP", "< / >", "Go up / down a level", true),
+    ("OVERMAP", "W", "Choose destination", true),
+    ("OVERMAP", "g", "Go to destination", true),
+    ("OVERMAP", "c", "Center on destination", true),
+    ("OVERMAP", "M", "View missions", false),
+    ("OVERMAP", ";", "Look around", true),
+    ("OVERMAP", "m / Esc / q", "Close map", true),
 ];
 
 /// A text filter with CDDA's FILTER edit shape (shared
@@ -3061,6 +3106,7 @@ pub const ACTION_CATEGORIES: &[(&str, &[(&str, char)])] = &[
         &[
             ("Look around", ';'),
             ("List all items around the player", 'V'),
+            ("View map", 'm'),
         ],
     ),
     (
@@ -3601,6 +3647,10 @@ pub struct UiView {
     /// Examine-contents overlay (slice 3; built while the
     /// Ui's contents overlay is open).
     pub contents: Option<ContentsView>,
+    /// Overmap publish (slice 4; only built while the
+    /// Overmap state is up): derived cells with sprite
+    /// ids + overlays (overmap.rs).
+    pub overmap: Option<crate::overmap::OvermapView>,
 }
 
 /// Layout numbers shared by the renderer and the click
@@ -3922,6 +3972,40 @@ fn strip_markup_tags(text: &str) -> String {
         }
     }
     out
+}
+
+/// Overmap execution request (slice 4): keys that mutate
+/// world state (notes/danger/destination/explored) or
+/// need a world refusal (travel/missions) are the world's,
+/// dispatched centrally in rules.rs
+/// `execute_overmap_action` — the AdvAction shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OvermapAction {
+    SetNote { pos: [i32; 3], text: String },
+    DeleteNote { pos: [i32; 3] },
+    MarkDanger { pos: [i32; 3], radius: Option<i32> },
+    ToggleExplored { pos: [i32; 3] },
+    ChooseDestination { pos: [i32; 3] },
+    GoToDestination,
+    Missions,
+    Look { pos: [i32; 3] },
+}
+
+/// Overmap sub-mode (slice 4): CDDA's modal prompts over
+/// the map — string input (create/edit note, search),
+/// query_int (danger radius), query_yn (delete / remove
+/// danger), the notes list (OVERMAP_NOTES context), and
+/// search-result cycling. Esc cancels back to the map
+/// (or the list) exactly as CDDA's popups do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OvermapMode {
+    Map,
+    NoteEntry { pos: [i32; 3], buf: String, then_danger: bool, from_list: bool },
+    DangerRadius { pos: [i32; 3], buf: String, from_list: bool },
+    Confirm { prompt: String, action: OvermapAction, from_list: bool },
+    NotesList { cursor: usize },
+    SearchEntry { buf: String },
+    SearchResults { term: String, results: Vec<[i32; 3]>, idx: usize, prev_cursor: [i32; 3] },
 }
 
 pub struct Ui {
@@ -4256,6 +4340,15 @@ pub struct Ui {
     /// AdvancedInventory. Esc closes the overlay only.
     contents_for: Option<u32>,
     contents_cursor: usize,
+    /// Overmap (slice 4): cursor omt cell, uistate
+    /// toggles (session state, survives close/reopen like
+    /// CDDA's), zoom level (0..=2 glyph-grid scale),
+    /// modal sub-mode, and the legend notice line.
+    overmap_cursor: [i32; 3],
+    overmap_toggles: crate::overmap::OvermapToggles,
+    overmap_zoom: usize,
+    overmap_mode: OvermapMode,
+    overmap_notice: String,
 }
 
 impl std::fmt::Debug for Ui {
@@ -4388,6 +4481,11 @@ impl Ui {
             adv_detail: false,
             contents_for: None,
             contents_cursor: 0,
+            overmap_cursor: [0, 0, 0],
+            overmap_toggles: crate::overmap::OvermapToggles::default(),
+            overmap_zoom: 0,
+            overmap_mode: OvermapMode::Map,
+            overmap_notice: String::new(),
         }
     }
 
@@ -7439,6 +7537,15 @@ impl Ui {
         self.adv_detail = false;
         self.contents_for = None;
         self.contents_cursor = 0;
+        // Slice 4: overmap opens centred on the player
+        // (CDDA origin_pos); toggles/zoom are session
+        // uistate and survive, the modal sub-mode does not.
+        self.overmap_mode = OvermapMode::Map;
+        self.overmap_notice.clear();
+        if state == UiState::Overmap {
+            self.overmap_cursor =
+                crate::overmap::omt_of(player_pos.unwrap_or([0, 0, 0]));
+        }
         if state == UiState::LookAround || state == UiState::Targeting {
             self.look_cursor = player_pos.unwrap_or([0, 0, 0]);
         }
@@ -7575,6 +7682,7 @@ impl Ui {
         // Slice 3: Help over advinv returns to the same
         // panes (CDDA registers HELP_KEYBINDINGS in
         // ADVANCED_INVENTORY); `open` would reset them.
+        let om_cursor = self.overmap_cursor;
         let adv = (
             self.adv_sources,
             self.adv_parents.clone(),
@@ -7584,6 +7692,9 @@ impl Ui {
         );
         self.open(UiState::Help, None);
         self.help_prev = prev;
+        if prev == UiState::Overmap {
+            self.overmap_cursor = om_cursor;
+        }
         if prev == UiState::AdvancedInventory {
             self.adv_sources = adv.0;
             self.adv_parents = adv.1;
@@ -9714,6 +9825,12 @@ impl Ui {
         if self.state == UiState::AdvancedInventory {
             return self.apply_adv_key(key_code, view);
         }
+        if self.state == UiState::Overmap {
+            // World-mutating keys are intercepted in
+            // rules.rs before this; a bare Ui applies the
+            // view half and drops the action.
+            return self.apply_overmap_key(key_code, view).0;
+        }
         // Crafting has its own key set too (Parity P4: tabs,
         // subtabs, filter entry, favourites — CDDA's CRAFTING
         // keybindings context), handled wholesale below.
@@ -10858,6 +10975,20 @@ impl Ui {
         if self.state == UiState::LookAround {
             return false;
         }
+        // Overmap wheel = zoom (mouse only; z/Z are the
+        // CDDA keys). +1 = down = zoom out.
+        if self.state == UiState::Overmap {
+            if self.overmap_capturing() {
+                return false;
+            }
+            let before = self.overmap_zoom;
+            if delta > 0 {
+                self.overmap_zoom = self.overmap_zoom.saturating_sub(1);
+            } else {
+                self.overmap_zoom = (self.overmap_zoom + 1).min(2);
+            }
+            return self.overmap_zoom != before;
+        }
         // Transfer screen: the wheel moves the focused
         // panel's cursor.
         if self.is_transfer() {
@@ -11077,6 +11208,7 @@ impl Ui {
             UiState::RelatedRecipes => self.render_related(view, &layout),
             UiState::RepairSelect => self.render_repair(view, &layout),
             UiState::AdvancedInventory => self.render_adv(view, &layout),
+            UiState::Overmap => self.render_overmap(view, &layout),
             UiState::ListItems => self.render_list_items(view, &layout),
             UiState::ActionMenu => self.render_actions_menu(view, &layout),
             UiState::Palette => self.render_palette(view, &layout),
@@ -15244,6 +15376,943 @@ impl Ui {
     /// the focused pane is bracketed. Rows show favorite /
     /// condition / worn / wielded / container-contents /
     /// auto-pickup markers and stack weight/volume.
+    // ---- Classic-menus slice 4: Overmap ------------------
+
+    pub fn overmap_cursor(&self) -> [i32; 3] {
+        self.overmap_cursor
+    }
+    pub fn overmap_toggles(&self) -> crate::overmap::OvermapToggles {
+        self.overmap_toggles
+    }
+    pub fn overmap_mode(&self) -> &OvermapMode {
+        &self.overmap_mode
+    }
+    /// True while a modal prompt (string input / query)
+    /// captures keys — `?` help must not open over it.
+    pub fn overmap_capturing(&self) -> bool {
+        !matches!(self.overmap_mode, OvermapMode::Map)
+    }
+
+    /// Map-area geometry: (map width cells, map height
+    /// cells, legend x). CDDA's legend sidebar is
+    /// OVERMAP_LEGEND_WIDTH = clamp(TERMX/5, 28, 55).
+    fn overmap_geometry(&self, layout: &Layout) -> (usize, usize, usize) {
+        let legend_w = (layout.cols / 5).clamp(28, 55).min(layout.cols.saturating_sub(10));
+        let map_w = layout.cols.saturating_sub(legend_w + 1).max(1);
+        let map_h = layout.rows.saturating_sub(2).max(1);
+        (map_w, map_h, map_w + 1)
+    }
+    fn overmap_scale(&self) -> (i32, i32) {
+        match self.overmap_zoom {
+            0 => (1, 1),
+            1 => (2, 1),
+            _ => (3, 2),
+        }
+    }
+
+    /// Overmap keys: CDDA 0.I-1 OVERMAP context exactly
+    /// (keybindings.json OVERMAP + overmap_ui.cpp
+    /// display()). Returns (changed, world action).
+    /// Uppercase toggle/note keys are shift bindings
+    /// (keyboard_char), so lowercase vi-keys stay
+    /// directions. No turn anywhere here.
+    pub fn apply_overmap_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<OvermapAction>) {
+        use crate::overmap::{FAST_SCROLL_OFFSET, OVERMAP_DEPTH, OVERMAP_HEIGHT};
+        let ch = char::from_u32(key_code as u32);
+        // Modal sub-modes first.
+        match self.overmap_mode.clone() {
+            OvermapMode::NoteEntry { pos, mut buf, then_danger, from_list } => {
+                match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.overmap_mode = if from_list {
+                            OvermapMode::NotesList { cursor: self.cursor }
+                        } else {
+                            OvermapMode::Map
+                        };
+                        return (true, None);
+                    }
+                    k if k == KEY_BACKSPACE => {
+                        buf.pop();
+                        self.overmap_mode = OvermapMode::NoteEntry { pos, buf, then_danger, from_list };
+                        return (true, None);
+                    }
+                    k if k == KEY_ENTER => {
+                        let existing = view
+                            .overmap
+                            .as_ref()
+                            .and_then(|v| v.notes.iter().find(|(p, _)| *p == pos))
+                            .map(|(_, n)| n.text.clone());
+                        if buf.is_empty() {
+                            if existing.is_some() && !then_danger {
+                                // CDDA: empty edit of an
+                                // existing note asks to delete.
+                                self.overmap_mode = OvermapMode::Confirm {
+                                    prompt: "Really delete note?".to_string(),
+                                    action: OvermapAction::DeleteNote { pos },
+                                    from_list,
+                                };
+                                return (true, None);
+                            }
+                            self.overmap_mode = if from_list {
+                                OvermapMode::NotesList { cursor: self.cursor }
+                            } else {
+                                OvermapMode::Map
+                            };
+                            return (true, None);
+                        }
+                        if then_danger {
+                            self.overmap_mode = OvermapMode::DangerRadius {
+                                pos,
+                                buf: String::new(),
+                                from_list,
+                            };
+                        } else {
+                            self.overmap_mode = if from_list {
+                                OvermapMode::NotesList { cursor: self.cursor }
+                            } else {
+                                OvermapMode::Map
+                            };
+                        }
+                        return (true, Some(OvermapAction::SetNote { pos, text: buf }));
+                    }
+                    k if (32..127).contains(&k) => {
+                        if let Some(c) = ch {
+                            buf.push(c);
+                        }
+                        self.overmap_mode = OvermapMode::NoteEntry { pos, buf, then_danger, from_list };
+                        return (true, None);
+                    }
+                    _ => return (false, None),
+                }
+            }
+            OvermapMode::DangerRadius { pos, mut buf, from_list } => {
+                match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.overmap_mode = if from_list {
+                            OvermapMode::NotesList { cursor: self.cursor }
+                        } else {
+                            OvermapMode::Map
+                        };
+                        return (true, None);
+                    }
+                    k if k == KEY_BACKSPACE => {
+                        buf.pop();
+                        self.overmap_mode = OvermapMode::DangerRadius { pos, buf, from_list };
+                        return (true, None);
+                    }
+                    k if k == KEY_ENTER => {
+                        let radius: i32 = buf.parse().unwrap_or(0).clamp(0, 20);
+                        self.overmap_mode = if from_list {
+                            OvermapMode::NotesList { cursor: self.cursor }
+                        } else {
+                            OvermapMode::Map
+                        };
+                        return (true, Some(OvermapAction::MarkDanger { pos, radius: Some(radius) }));
+                    }
+                    _ => {
+                        if let Some(c) = ch.filter(|c| c.is_ascii_digit()) {
+                            if buf.len() < 2 {
+                                buf.push(c);
+                            }
+                            self.overmap_mode = OvermapMode::DangerRadius { pos, buf, from_list };
+                            return (true, None);
+                        }
+                        return (false, None);
+                    }
+                }
+            }
+            OvermapMode::Confirm { action, from_list, .. } => {
+                match ch {
+                    Some('y' | 'Y') => {
+                        self.overmap_mode = if from_list {
+                            OvermapMode::NotesList { cursor: self.cursor }
+                        } else {
+                            OvermapMode::Map
+                        };
+                        return (true, Some(action));
+                    }
+                    Some('n' | 'N' | 'q') => {
+                        self.overmap_mode = if from_list {
+                            OvermapMode::NotesList { cursor: self.cursor }
+                        } else {
+                            OvermapMode::Map
+                        };
+                        return (true, None);
+                    }
+                    _ if key_code == KEY_ESCAPE => {
+                        self.overmap_mode = if from_list {
+                            OvermapMode::NotesList { cursor: self.cursor }
+                        } else {
+                            OvermapMode::Map
+                        };
+                        return (true, None);
+                    }
+                    _ => return (false, None),
+                }
+            }
+            OvermapMode::NotesList { cursor } => {
+                let notes = view.overmap.as_ref().map(|v| v.notes.clone()).unwrap_or_default();
+                let len = notes.len();
+                let cur = cursor.min(len.saturating_sub(1));
+                self.cursor = cur;
+                match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.overmap_mode = OvermapMode::Map;
+                        return (true, None);
+                    }
+                    k if k == KEY_ENTER => {
+                        if let Some((pos, _)) = notes.get(cur) {
+                            self.overmap_cursor = *pos;
+                        }
+                        self.overmap_mode = OvermapMode::Map;
+                        return (true, None);
+                    }
+                    k if k == KEY_DOWN => {
+                        if cur + 1 < len {
+                            self.overmap_mode = OvermapMode::NotesList { cursor: cur + 1 };
+                            return (true, None);
+                        }
+                        return (false, None);
+                    }
+                    k if k == KEY_UP => {
+                        if cur > 0 {
+                            self.overmap_mode = OvermapMode::NotesList { cursor: cur - 1 };
+                            return (true, None);
+                        }
+                        return (false, None);
+                    }
+                    _ => {}
+                }
+                return match ch {
+                    Some('q' | 'Q') => {
+                        self.overmap_mode = OvermapMode::Map;
+                        (true, None)
+                    }
+                    Some('j') if cur + 1 < len => {
+                        self.overmap_mode = OvermapMode::NotesList { cursor: cur + 1 };
+                        (true, None)
+                    }
+                    Some('k') if cur > 0 => {
+                        self.overmap_mode = OvermapMode::NotesList { cursor: cur - 1 };
+                        (true, None)
+                    }
+                    // OVERMAP_NOTES: EDIT_NOTE E, DELETE_NOTE
+                    // D, MARK_DANGER R on the selected note.
+                    Some('E') => match notes.get(cur) {
+                        Some((pos, note)) => {
+                            self.overmap_mode = OvermapMode::NoteEntry {
+                                pos: *pos,
+                                buf: note.text.clone(),
+                                then_danger: false,
+                                from_list: true,
+                            };
+                            (true, None)
+                        }
+                        None => (false, None),
+                    },
+                    Some('D') => match notes.get(cur) {
+                        Some((pos, _)) => {
+                            self.overmap_mode = OvermapMode::Confirm {
+                                prompt: "Really delete note?".to_string(),
+                                action: OvermapAction::DeleteNote { pos: *pos },
+                                from_list: true,
+                            };
+                            (true, None)
+                        }
+                        None => (false, None),
+                    },
+                    Some('R') => match notes.get(cur) {
+                        Some((pos, note)) => {
+                            if note.danger_radius.is_some() {
+                                self.overmap_mode = OvermapMode::Confirm {
+                                    prompt: "Remove dangerous mark?".to_string(),
+                                    action: OvermapAction::MarkDanger { pos: *pos, radius: None },
+                                    from_list: true,
+                                };
+                            } else {
+                                self.overmap_mode = OvermapMode::DangerRadius {
+                                    pos: *pos,
+                                    buf: String::new(),
+                                    from_list: true,
+                                };
+                            }
+                            (true, None)
+                        }
+                        None => (false, None),
+                    },
+                    _ => (false, None),
+                }
+            }
+            OvermapMode::SearchEntry { mut buf } => {
+                match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.overmap_mode = OvermapMode::Map;
+                        return (true, None);
+                    }
+                    k if k == KEY_BACKSPACE => {
+                        buf.pop();
+                        self.overmap_mode = OvermapMode::SearchEntry { buf };
+                        return (true, None);
+                    }
+                    k if k == KEY_ENTER => {
+                        if buf.is_empty() {
+                            self.overmap_mode = OvermapMode::Map;
+                            return (true, None);
+                        }
+                        // CDDA search(): notes + seen terrain
+                        // names matching the term (comma =
+                        // any, -term = exclude; bounded to
+                        // the published cells).
+                        let term = buf.to_lowercase();
+                        let mut results: Vec<[i32; 3]> = Vec::new();
+                        if let Some(v) = &view.overmap {
+                            for cell in &v.cells {
+                                let hay = format!(
+                                    "{} {}",
+                                    cell.name,
+                                    cell.note.as_deref().unwrap_or("")
+                                )
+                                .to_lowercase();
+                                if cell.explored && hay.contains(&term) {
+                                    results.push(cell.pos);
+                                }
+                            }
+                            for (pos, note) in &v.notes {
+                                if note.text.to_lowercase().contains(&term)
+                                    && !results.contains(pos)
+                                {
+                                    results.push(*pos);
+                                }
+                            }
+                        }
+                        results.sort_by_key(|p| {
+                            (p[0] - self.overmap_cursor[0]).abs()
+                                + (p[1] - self.overmap_cursor[1]).abs()
+                        });
+                        if results.is_empty() {
+                            self.overmap_notice =
+                                format!("No results found for \"{buf}\".");
+                            self.overmap_mode = OvermapMode::Map;
+                            return (true, None);
+                        }
+                        let prev_cursor = self.overmap_cursor;
+                        self.overmap_cursor = results[0];
+                        self.overmap_mode = OvermapMode::SearchResults {
+                            term: buf,
+                            results,
+                            idx: 0,
+                            prev_cursor,
+                        };
+                        return (true, None);
+                    }
+                    k if (32..127).contains(&k) => {
+                        if let Some(c) = ch {
+                            buf.push(c);
+                        }
+                        self.overmap_mode = OvermapMode::SearchEntry { buf };
+                        return (true, None);
+                    }
+                    _ => return (false, None),
+                }
+            }
+            OvermapMode::SearchResults { term, results, idx, prev_cursor } => {
+                match key_code {
+                    k if k == KEY_ENTER => {
+                        self.overmap_mode = OvermapMode::Map;
+                        return (true, None);
+                    }
+                    k if k == KEY_ESCAPE => {
+                        self.overmap_cursor = prev_cursor;
+                        self.overmap_mode = OvermapMode::Map;
+                        return (true, None);
+                    }
+                    k if k == KEY_TAB => {
+                        let next = (idx + 1) % results.len();
+                        self.overmap_cursor = results[next];
+                        self.overmap_mode = OvermapMode::SearchResults {
+                            term,
+                            results,
+                            idx: next,
+                            prev_cursor,
+                        };
+                        return (true, None);
+                    }
+                    _ => return (false, None),
+                }
+            }
+            OvermapMode::Map => {}
+        }
+
+        // Map mode.
+        let step = if self.overmap_toggles.fast_scroll { FAST_SCROLL_OFFSET } else { 1 };
+        let dir = match key_code {
+            k if k == KEY_LEFT => Some((-1, 0)),
+            k if k == KEY_RIGHT => Some((1, 0)),
+            k if k == KEY_UP => Some((0, -1)),
+            k if k == KEY_DOWN => Some((0, 1)),
+            k => keypad_dir(k),
+        }
+        .or_else(|| match ch {
+            Some('h') => Some((-1, 0)),
+            Some('j') => Some((0, 1)),
+            Some('k') => Some((0, -1)),
+            Some('l') => Some((1, 0)),
+            Some('y') => Some((-1, -1)),
+            Some('u') => Some((1, -1)),
+            Some('b') => Some((-1, 1)),
+            Some('n') => Some((1, 1)),
+            _ => None,
+        });
+        if let Some((dx, dy)) = dir {
+            self.overmap_cursor[0] += dx * step;
+            self.overmap_cursor[1] += dy * step;
+            return (true, None);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE || k == KEY_ENTER => {
+                // QUIT (Esc) / CONFIRM (Enter) close the map.
+                self.state = UiState::Gameplay;
+                return (true, None);
+            }
+            k if k == KEY_KEYPAD_0 => {
+                if let Some(v) = &view.overmap {
+                    self.overmap_cursor = v.player;
+                }
+                return (true, None);
+            }
+            k if k == KEY_PAGE_UP => {
+                self.overmap_cursor[2] =
+                    (self.overmap_cursor[2] + 1).min(OVERMAP_HEIGHT);
+                return (true, None);
+            }
+            k if k == KEY_PAGE_DOWN => {
+                self.overmap_cursor[2] =
+                    (self.overmap_cursor[2] - 1).max(-OVERMAP_DEPTH);
+                return (true, None);
+            }
+            _ => {}
+        }
+        let Some(c) = ch else { return (false, None) };
+        let t = &mut self.overmap_toggles;
+        match c {
+            // QUIT: m / q / Q / Space.
+            'm' | 'q' | 'Q' | ' ' => {
+                self.state = UiState::Gameplay;
+                (true, None)
+            }
+            // CENTER (0): on the player.
+            '0' => {
+                if let Some(v) = &view.overmap {
+                    self.overmap_cursor = v.player;
+                }
+                (true, None)
+            }
+            // LEVEL_UP / LEVEL_DOWN.
+            '<' => {
+                self.overmap_cursor[2] =
+                    (self.overmap_cursor[2] + 1).min(OVERMAP_HEIGHT);
+                (true, None)
+            }
+            '>' => {
+                self.overmap_cursor[2] =
+                    (self.overmap_cursor[2] - 1).max(-OVERMAP_DEPTH);
+                (true, None)
+            }
+            // zoom_in / zoom_out (glyph-grid scale).
+            'z' => {
+                self.overmap_zoom = (self.overmap_zoom + 1).min(2);
+                (true, None)
+            }
+            'Z' => {
+                self.overmap_zoom = self.overmap_zoom.saturating_sub(1);
+                (true, None)
+            }
+            // look (;): look around at the cursor cell.
+            ';' => (true, Some(OvermapAction::Look { pos: self.overmap_cursor })),
+            // CREATE_NOTE (N): create/edit at cursor.
+            'N' => {
+                let pos = self.overmap_cursor;
+                let buf = view
+                    .overmap
+                    .as_ref()
+                    .and_then(|v| v.notes.iter().find(|(p, _)| *p == pos))
+                    .map(|(_, n)| n.text.clone())
+                    .unwrap_or_default();
+                self.overmap_mode = OvermapMode::NoteEntry {
+                    pos,
+                    buf,
+                    then_danger: false,
+                    from_list: false,
+                };
+                (true, None)
+            }
+            // DELETE_NOTE (D): query_yn when a note exists.
+            'D' => {
+                let pos = self.overmap_cursor;
+                let has = view
+                    .overmap
+                    .as_ref()
+                    .is_some_and(|v| v.notes.iter().any(|(p, _)| *p == pos));
+                if has {
+                    self.overmap_mode = OvermapMode::Confirm {
+                        prompt: "Really delete note?".to_string(),
+                        action: OvermapAction::DeleteNote { pos },
+                        from_list: false,
+                    };
+                    (true, None)
+                } else {
+                    (false, None)
+                }
+            }
+            // MARK_DANGER (R): remove (query_yn), radius
+            // prompt, or create a danger note first.
+            'R' => {
+                let pos = self.overmap_cursor;
+                let note = view
+                    .overmap
+                    .as_ref()
+                    .and_then(|v| v.notes.iter().find(|(p, _)| *p == pos))
+                    .map(|(_, n)| n.clone());
+                match note {
+                    Some(n) if n.danger_radius.is_some() => {
+                        self.overmap_mode = OvermapMode::Confirm {
+                            prompt: "Remove dangerous mark?".to_string(),
+                            action: OvermapAction::MarkDanger { pos, radius: None },
+                            from_list: false,
+                        };
+                    }
+                    Some(_) => {
+                        self.overmap_mode = OvermapMode::DangerRadius {
+                            pos,
+                            buf: String::new(),
+                            from_list: false,
+                        };
+                    }
+                    None => {
+                        self.overmap_mode = OvermapMode::NoteEntry {
+                            pos,
+                            buf: String::new(),
+                            then_danger: true,
+                            from_list: false,
+                        };
+                    }
+                }
+                (true, None)
+            }
+            // LIST_NOTES (L).
+            'L' => {
+                let notes = view.overmap.as_ref().map(|v| &v.notes);
+                let cursor = notes
+                    .and_then(|ns| ns.iter().position(|(p, _)| *p == self.overmap_cursor))
+                    .unwrap_or(0);
+                self.cursor = cursor;
+                self.overmap_mode = OvermapMode::NotesList { cursor };
+                (true, None)
+            }
+            // SEARCH (/).
+            '/' => {
+                self.overmap_mode = OvermapMode::SearchEntry { buf: String::new() };
+                (true, None)
+            }
+            // Toggles. CDDA blinking/overlays interplay:
+            // turning blinking off forces overlays on;
+            // toggling overlays while blinking turns
+            // blinking off (overmap_ui.cpp). The sim has
+            // no blink timer: overlays render in their
+            // shown phase (declared).
+            'B' => {
+                t.blinking = !t.blinking;
+                if !t.blinking {
+                    t.overlays = true;
+                }
+                self.overmap_notice =
+                    format!("Blinking: {}", if t.blinking { "on" } else { "off" });
+                (true, None)
+            }
+            'O' => {
+                if t.blinking {
+                    t.blinking = false;
+                    t.overlays = false;
+                } else {
+                    t.overlays = !t.overlays;
+                }
+                self.overmap_notice =
+                    format!("Overlays: {}", if t.overlays { "on" } else { "off" });
+                (true, None)
+            }
+            'G' => {
+                t.map_notes = !t.map_notes;
+                self.overmap_notice =
+                    format!("Map notes: {}", if t.map_notes { "on" } else { "off" });
+                (true, None)
+            }
+            'C' => {
+                t.city_labels = !t.city_labels;
+                self.overmap_notice =
+                    format!("City labels: {}", if t.city_labels { "on" } else { "off" });
+                (true, None)
+            }
+            'A' => {
+                t.land_use_codes = !t.land_use_codes;
+                self.overmap_notice = format!(
+                    "Land use codes: {}",
+                    if t.land_use_codes { "on" } else { "off" }
+                );
+                (true, None)
+            }
+            'V' => {
+                t.map_reveals = !t.map_reveals;
+                self.overmap_notice = format!(
+                    "Map reveals: {}",
+                    if t.map_reveals { "on" } else { "off" }
+                );
+                (true, None)
+            }
+            // Layers the sim does not have: toggle state
+            // is real, the legend says there is no such
+            // layer — never faked content.
+            'H' => {
+                t.hordes = !t.hordes;
+                self.overmap_notice = if t.hordes {
+                    "(no horde layer in sim)".to_string()
+                } else {
+                    "Hordes: off".to_string()
+                };
+                (true, None)
+            }
+            'w' => {
+                t.weather = !t.weather;
+                self.overmap_notice = if t.weather {
+                    "(no per-cell weather layer)".to_string()
+                } else {
+                    "Weather: off".to_string()
+                };
+                (true, None)
+            }
+            'T' => {
+                t.forest_trails = !t.forest_trails;
+                self.overmap_notice = if t.forest_trails {
+                    "(no forest-trail layer)".to_string()
+                } else {
+                    "Forest trails: off".to_string()
+                };
+                (true, None)
+            }
+            // TOGGLE_EXPLORED (E): real per-cell state.
+            'E' => (true, Some(OvermapAction::ToggleExplored { pos: self.overmap_cursor })),
+            // TOGGLE_FAST_TRAVEL (x/X): state only.
+            'x' | 'X' => {
+                t.fast_travel = !t.fast_travel;
+                self.overmap_notice = format!(
+                    "Fast travel: {}",
+                    if t.fast_travel { "on" } else { "off" }
+                );
+                (true, None)
+            }
+            // TOGGLE_FAST_SCROLL (f).
+            'f' => {
+                t.fast_scroll = !t.fast_scroll;
+                self.overmap_notice = format!(
+                    "Fast scroll: {}",
+                    if t.fast_scroll { "on" } else { "off" }
+                );
+                (true, None)
+            }
+            // CHOOSE_DESTINATION (W): destination marker.
+            'W' => (true, Some(OvermapAction::ChooseDestination { pos: self.overmap_cursor })),
+            // CENTER_ON_DESTINATION (c).
+            'c' => {
+                if let Some(d) = view.overmap.as_ref().and_then(|v| v.destination) {
+                    self.overmap_cursor = d;
+                    (true, None)
+                } else {
+                    (false, None)
+                }
+            }
+            // GO_TO_DESTINATION (g): world refuses travel
+            // execution (declared, no worldgen travel).
+            'g' => (true, Some(OvermapAction::GoToDestination)),
+            // MISSIONS (M): slice 5; world declares the gap.
+            'M' => (true, Some(OvermapAction::Missions)),
+            _ => (false, None),
+        }
+    }
+
+    /// Overmap (slice 4): Classic glyph grid + legend
+    /// sidebar (CDDA draw_ascii + draw_om_sidebar shape).
+    /// The sprite layer over the published ids is the
+    /// named engine remainder (overmap.rs); this grid is
+    /// the no-tileset fallback + parity oracle, rendered
+    /// in both styles (interim rule).
+    fn render_overmap(&mut self, view: &UiView, layout: &Layout) {
+        let (map_w, map_h, legend_x) = self.overmap_geometry(layout);
+        let (sx, sy) = self.overmap_scale();
+        let toggles = self.overmap_toggles;
+        let cursor = self.overmap_cursor;
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(1, 0, "Overmap", COL_ACCENT, COL_BG);
+        let Some(om) = &view.overmap else {
+            g.text(1, 1, "(no overmap data)", COL_DIM, COL_BG);
+            return;
+        };
+        // Danger-area cells (within a danger note's radius).
+        let danger_cells: Vec<([i32; 3], i32)> = om
+            .notes
+            .iter()
+            .filter_map(|(p, n)| n.danger_radius.map(|r| (*p, r)))
+            .collect();
+        let origin = [
+            cursor[0] - (map_w as i32 / sx) / 2,
+            cursor[1] - (map_h as i32 / sy) / 2,
+        ];
+        for cell in &om.cells {
+            if cell.pos[2] != cursor[2] {
+                continue;
+            }
+            let gx = (cell.pos[0] - origin[0]) * sx;
+            let gy = 1 + (cell.pos[1] - origin[1]) * sy;
+            if gx < 0 || gy < 1 || gx as usize >= map_w || gy as usize > map_h {
+                continue;
+            }
+            let in_danger = toggles.overlays
+                && danger_cells.iter().any(|(p, r)| {
+                    (cell.pos[0] - p[0]).abs().max((cell.pos[1] - p[1]).abs()) <= *r
+                });
+            let mut bg = COL_BG;
+            if in_danger {
+                bg = [90, 30, 30, 255];
+            }
+            if toggles.map_reveals && cell.explored {
+                bg = COL_HILITE_BG;
+            }
+            if cell.is_destination && toggles.overlays {
+                bg = [90, 80, 30, 255];
+            }
+            if cell.is_cursor {
+                bg = COL_HILITE_BG;
+            }
+            let (glyph, fg) = if cell.is_player && toggles.overlays {
+                ('@', COL_WHITE)
+            } else if toggles.overlays && toggles.map_notes && cell.note_glyph.is_some() {
+                (
+                    cell.note_glyph.unwrap(),
+                    if cell.danger_radius.is_some() { COL_LIGHT_RED } else { COL_YELLOW },
+                )
+            } else if toggles.land_use_codes {
+                (cell.land_use_glyph.unwrap_or(cell.glyph), cell.color)
+            } else {
+                (cell.glyph, cell.color)
+            };
+            for dy in 0..sy {
+                for dx in 0..sx {
+                    let ch = if dx == 0 && dy == 0 { glyph } else { ' ' };
+                    g.put((gx + dx) as usize, (gy + dy) as usize, ch, fg, bg);
+                }
+            }
+        }
+        // City label (scene place name at the player cell).
+        if toggles.city_labels && !om.place_name.is_empty() {
+            let gx = (om.player[0] - origin[0]) * sx + 2;
+            let gy = 1 + (om.player[1] - origin[1]) * sy;
+            if gx >= 0 && gy >= 1 && (gx as usize) < map_w && (gy as usize) <= map_h {
+                let label: String = om
+                    .place_name
+                    .chars()
+                    .take(map_w.saturating_sub(gx as usize))
+                    .collect();
+                g.text(gx as usize, gy as usize, &label, COL_LIGHT_GREEN, COL_BG);
+            }
+        }
+        // Legend sidebar.
+        let lx = legend_x;
+        let mut ly = 0usize;
+        let mut line = |g: &mut CellGrid, text: &str, fg: [u8; 4]| {
+            if ly < layout.rows {
+                let text: String = text
+                    .chars()
+                    .take(layout.cols.saturating_sub(lx + 1))
+                    .collect();
+                g.text(lx, ly, &text, fg, COL_BG);
+                ly += 1;
+            }
+        };
+        line(g, &format!("Overmap  z={}", cursor[2]), COL_ACCENT);
+        if toggles.city_labels {
+            line(g, &om.place_name, COL_LIGHT_GREEN);
+        }
+        if let Some(cell) = om.cursor_cell() {
+            line(
+                g,
+                &format!("{} ({}, {}, {})", cell.name, cursor[0], cursor[1], cursor[2]),
+                COL_FG,
+            );
+            line(g, &format!("sprite: {}", cell.sprite_id), COL_DIM);
+            if let Some(note) = &cell.note {
+                let (_, off) = crate::overmap::note_display(note);
+                line(g, &format!("Note: {}", &note[off.min(note.len())..]), COL_YELLOW);
+            }
+            if let Some(r) = cell.danger_radius {
+                line(g, &format!("DANGEROUS AREA! (R={r})"), COL_LIGHT_RED);
+            }
+        }
+        if let Some(d) = om.destination {
+            line(g, &format!("Destination: ({}, {}, {})", d[0], d[1], d[2]), COL_YELLOW);
+        }
+        if toggles.fast_travel {
+            line(g, "Fast travel: on", COL_YELLOW);
+        }
+        if !self.overmap_notice.is_empty() {
+            // Wrap the notice to the legend width.
+            let notice = self.overmap_notice.clone();
+            let width = layout.cols.saturating_sub(lx + 1).max(10);
+            let mut cur = String::new();
+            for word in notice.split_whitespace() {
+                if !cur.is_empty() && cur.len() + 1 + word.len() > width {
+                    line(g, &cur, COL_LIGHT_BLUE);
+                    cur = word.to_string();
+                } else {
+                    if !cur.is_empty() {
+                        cur.push(' ');
+                    }
+                    cur.push_str(word);
+                }
+            }
+            if !cur.is_empty() {
+                line(g, &cur, COL_LIGHT_BLUE);
+            }
+        }
+        line(g, "", COL_DIM);
+        let on_off = |b: bool| if b { "on" } else { "off" };
+        for (label, val) in [
+            ("Overlays", toggles.overlays),
+            ("Blinking", toggles.blinking),
+            ("Map notes", toggles.map_notes),
+            ("City labels", toggles.city_labels),
+            ("Land use codes", toggles.land_use_codes),
+            ("Map reveals", toggles.map_reveals),
+            ("Hordes", toggles.hordes),
+            ("Weather", toggles.weather),
+            ("Forest trails", toggles.forest_trails),
+            ("Fast travel", toggles.fast_travel),
+            ("Fast scroll", toggles.fast_scroll),
+        ] {
+            line(g, &format!("{label}: {}", on_off(val)), COL_DIM);
+        }
+        line(g, "", COL_DIM);
+        for hint in [
+            "hjkl/yubn move  0 center",
+            "N note  D delete  R danger",
+            "L notes  / search  ; look",
+            "W destination  g go  c center",
+            "O/C/G/A/V/H/w/T/B/E toggles",
+            "x fast travel  f fast scroll",
+            "z/Z zoom  </> level",
+            "m/Esc/q close",
+        ] {
+            line(g, hint, COL_DIM);
+        }
+        // Modal sub-mode surfaces.
+        match &self.overmap_mode {
+            OvermapMode::Map => {}
+            OvermapMode::NoteEntry { buf, then_danger, .. } => {
+                let title = if *then_danger { "Create a danger note." } else { "Note:" };
+                let y = layout.rows.saturating_sub(2);
+                g.fill_bg(0, y, layout.cols, 1, COL_HILITE_BG);
+                g.text(1, y, &format!("{title} {buf}_"), COL_YELLOW, COL_HILITE_BG);
+            }
+            OvermapMode::DangerRadius { buf, .. } => {
+                let y = layout.rows.saturating_sub(2);
+                g.fill_bg(0, y, layout.cols, 1, COL_HILITE_BG);
+                g.text(
+                    1,
+                    y,
+                    &format!("Danger radius in overmap squares? (0-20) {buf}_"),
+                    COL_LIGHT_RED,
+                    COL_HILITE_BG,
+                );
+            }
+            OvermapMode::Confirm { prompt, .. } => {
+                let y = layout.rows.saturating_sub(2);
+                g.fill_bg(0, y, layout.cols, 1, COL_HILITE_BG);
+                g.text(1, y, &format!("{prompt} (y/n)"), COL_YELLOW, COL_HILITE_BG);
+            }
+            OvermapMode::SearchEntry { buf } => {
+                let y = layout.rows.saturating_sub(2);
+                g.fill_bg(0, y, layout.cols, 1, COL_HILITE_BG);
+                g.text(1, y, &format!("Search term: {buf}_"), COL_YELLOW, COL_HILITE_BG);
+            }
+            OvermapMode::SearchResults { term, results, idx, .. } => {
+                let y = layout.rows.saturating_sub(2);
+                g.fill_bg(0, y, layout.cols, 1, COL_HILITE_BG);
+                g.text(
+                    1,
+                    y,
+                    &format!(
+                        "Search: {term}  {}/{}  Tab next  Enter confirm  Esc quit",
+                        idx + 1,
+                        results.len()
+                    ),
+                    COL_YELLOW,
+                    COL_HILITE_BG,
+                );
+            }
+            OvermapMode::NotesList { cursor: list_cursor } => {
+                // Notes list over the legend (CDDA uilist).
+                let x0 = legend_x.saturating_sub(20);
+                let w = layout.cols.saturating_sub(x0);
+                g.fill_bg(x0, 0, w, layout.rows, COL_BG);
+                g.text_bold(
+                    x0 + 1,
+                    0,
+                    &format!("Map notes ({})", om.notes.len()),
+                    COL_ACCENT,
+                    COL_BG,
+                );
+                g.text(
+                    x0 + 1,
+                    1,
+                    "Enter center  E edit  R danger  D delete  Esc close",
+                    COL_DIM,
+                    COL_BG,
+                );
+                for (i, (pos, note)) in om.notes.iter().enumerate() {
+                    let y = 3 + i;
+                    if y >= layout.rows.saturating_sub(1) {
+                        break;
+                    }
+                    let (glyph, off) = crate::overmap::note_display(&note.text);
+                    let danger = match note.danger_radius {
+                        Some(r) => format!("  DANGEROUS AREA! (R={r})"),
+                        None => String::new(),
+                    };
+                    let marker = if i == *list_cursor { ">" } else { " " };
+                    let bg = if i == *list_cursor { COL_HILITE_BG } else { COL_BG };
+                    g.fill_bg(x0, y, w, 1, bg);
+                    g.text(
+                        x0 + 1,
+                        y,
+                        &format!(
+                            "{marker} [{glyph}] {}  ({}, {}){danger}",
+                            &note.text[off.min(note.text.len())..],
+                            pos[0],
+                            pos[1]
+                        ),
+                        COL_FG,
+                        bg,
+                    );
+                }
+                if om.notes.is_empty() {
+                    g.text(x0 + 1, 3, "(no map notes)", COL_DIM, COL_BG);
+                }
+            }
+        }
+    }
+
     fn render_adv(&mut self, view: &UiView, layout: &Layout) {
         let mid = layout.cols / 2;
         let page = layout.rows.saturating_sub(7).max(1);
@@ -15550,6 +16619,33 @@ impl Ui {
         let layout = self.layout();
         let col = (x.max(0) as usize) / layout.cell_w.max(1) as usize;
         let row = (y.max(0) as usize) / layout.cell_h.max(1) as usize;
+        // Slice 4 overmap click (CDDA SELECT): move the
+        // cursor to the clicked cell. Mouse only; no
+        // invented keyboard binding.
+        if self.state == UiState::Overmap {
+            if self.overmap_capturing() {
+                return false;
+            }
+            let (map_w, map_h, _) = self.overmap_geometry(&layout);
+            let (sx, sy) = self.overmap_scale();
+            if col >= map_w || row < 1 || row > map_h {
+                return false;
+            }
+            let origin = [
+                self.overmap_cursor[0] - (map_w as i32 / sx) / 2,
+                self.overmap_cursor[1] - (map_h as i32 / sy) / 2,
+            ];
+            let cell = [
+                origin[0] + col as i32 / sx,
+                origin[1] + (row as i32 - 1) / sy,
+                self.overmap_cursor[2],
+            ];
+            if cell == self.overmap_cursor {
+                return false;
+            }
+            self.overmap_cursor = cell;
+            return true;
+        }
         // Slice 3 advinv click (mouse parity): click a
         // pane row to focus/select it; click the selected
         // row to move a single item (world executes).

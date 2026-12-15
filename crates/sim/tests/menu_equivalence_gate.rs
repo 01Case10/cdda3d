@@ -2150,27 +2150,63 @@ fn t_video_confirm_rows_both_styles() {
 }
 
 /// OVM-01/02/06: overmap opens, cursor travels, closes.
-/// SIM-CLASSIC-MISSING: no `m` state or key arm in the sim.
-/// Un-ignore in slice M4 (after the synthetic overmap lands).
+/// Un-ignored in Classic-menus slice 4: Classic `m`
+/// (CDDA DEFAULTMODE "View map") opens the synthetic
+/// scene-derived overmap (OVERMAP context: directions,
+/// CENTER 0, notes/danger/toggles/search/destination —
+/// classic_menus_gate drives the full key set).
+/// INTERIM Modern leg, stated explicitly: the overmap
+/// has no Modern renderer yet, so under global Modern it
+/// renders the Classic glyph grid with no MenuView /
+/// HudView publish. This asserts that interim behaviour,
+/// NOT Modern equivalence; the Modern overmap slice
+/// (engine sprite layer over the published sprite ids,
+/// overmap.rs) must replace leg (b) with a real Modern
+/// screen.
 #[test]
-#[ignore]
 fn t_ovm_open_and_cursor() {
-    // (a) Classic documents the gap: 'm' opens nothing.
+    // (a) Classic: 'm' opens, cursor travels east and
+    // centers back on the player with 0, Esc closes.
+    // No turn anywhere.
     let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let turn = classic.game_turn;
     classic.apply_input(&reg, &key_input('m'));
     assert_eq!(
         classic.ui_state(),
-        sim::ui::UiState::Gameplay,
-        "Classic 'm' is unbound in the sim today"
+        sim::ui::UiState::Overmap,
+        "Classic 'm' opens the overmap"
     );
-    // (b) Modern: an Overmap screen exists.
+    let rows = classic.ui_grid().row_strings();
+    assert!(contains(&rows, "Overmap"), "overmap grid: {rows:?}");
+    assert_eq!(classic.overmap_view(&reg).cursor, [0, 0, 0]);
+    drive(&mut classic, &reg, "ll");
+    assert_eq!(classic.overmap_view(&reg).cursor, [2, 0, 0], "cursor travels");
+    drive(&mut classic, &reg, "0");
+    assert_eq!(classic.overmap_view(&reg).cursor, [0, 0, 0], "CENTER on player");
+    classic.apply_input(&reg, &esc_input());
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
+    assert_eq!(classic.game_turn, turn, "overmap is not a turn");
+
+    // (b) Modern interim: same Classic grid, no publish.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    modern.apply_input(&reg, &key_input('m'));
-    let rows = modern.ui_grid().row_strings();
-    assert!(
-        contains(&rows, "Overmap"),
-        "Modern 'm' opens an Overmap screen: {rows:?}"
+    let msgs = modern.apply_input(&reg, &key_input('m'));
+    assert_eq!(
+        modern.ui_state(),
+        sim::ui::UiState::Overmap,
+        "Modern interim 'm' opens Classic-grid overmap"
     );
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+        "interim: no MenuView for overmap yet"
+    );
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "interim: no HudView seating for overmap yet"
+    );
+    let rows = modern.ui_grid().row_strings();
+    assert!(contains(&rows, "Overmap"), "interim grid: {rows:?}");
+    modern.apply_input(&reg, &esc_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
 }
 
 /// ADV-01..03: advanced inventory opens, picks a source,

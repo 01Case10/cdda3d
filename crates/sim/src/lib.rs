@@ -38,6 +38,7 @@ pub mod defs;
 pub mod environment;
 pub mod measure;
 pub mod mirror;
+pub mod overmap;
 pub mod record;
 pub mod rules;
 pub mod scenario;

@@ -1408,7 +1408,9 @@ impl World {
                 && !self.ui.adv_filter_editing()
                 && !self.ui.adv_detail_open()
                 && self.ui.adv_qty_prompt().is_none()
-                && self.ui.contents_for().is_none()))
+                && self.ui.contents_for().is_none())
+            || (self.ui.state() == UiState::Overmap
+                && !self.ui.overmap_capturing()))
         {
             let prev = self.ui.state();
             self.ui.open_help(prev);
@@ -1656,6 +1658,19 @@ impl World {
                     return self.examine_contents_inventory(reg);
                 }
             }
+            // Slice 4 overmap: view keys are the Ui's,
+            // world-mutating keys dispatch centrally.
+            if self.ui.state() == UiState::Overmap {
+                let view = self.ui_view(reg);
+                let (changed, action) = self.ui.apply_overmap_key(key_code, &view);
+                if let Some(action) = action {
+                    return self.execute_overmap_action(reg, action);
+                }
+                if changed {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
             let view = self.ui_view(reg);
             let bounds = self.look_bounds();
             if self.ui.apply_ui_key(key_code, &view, bounds) {
@@ -1797,7 +1812,7 @@ impl World {
         if self.controlling_vehicle.is_some()
             && key_code != ui_share::input::KEY_ENTER
             && key_code != ui_share::input::KEY_KEYPAD_0
-            && !matches!(key, 'i' | 'I' | '&' | ';' | 'x' | 'P' | '@' | '?' | '0' | 'V' | '/')
+            && !matches!(key, 'i' | 'I' | '&' | ';' | 'x' | 'P' | '@' | '?' | '0' | 'V' | '/' | 'm')
         {
             if let Some(dir) = arrow_dir.or_else(|| direction_for_key(key)) {
                 self.pldrive(dir);
@@ -1878,6 +1893,13 @@ impl World {
             '/' => {
                 self.ui
                     .open(UiState::AdvancedInventory, self.player_pos());
+                self.ui_flush(reg)
+            }
+            // Overmap (CDDA DEFAULTMODE `m` "View map",
+            // slice 4): synthetic scene-derived overmap,
+            // not a turn.
+            'm' => {
+                self.ui.open(UiState::Overmap, self.player_pos());
                 self.ui_flush(reg)
             }
             // Examine (Lane P5, decision D3=A; "examine" =
@@ -2707,6 +2729,101 @@ impl World {
         self.ui.clamp_transfer_cursors(&view);
         msgs.extend(self.ui_flush(reg));
         msgs
+    }
+
+    // -------------------------------------------------------------
+    // Classic-menus slice 4: overmap execution.
+    //
+    // One centralized dispatcher for every overmap key
+    // that mutates world state or needs a world refusal.
+    // Notes/danger/destination/explored are real bounded
+    // sim state (overmap.rs); travel execution and
+    // missions are declared refusals (no worldgen travel;
+    // missions are slice 5) — never faked. Nothing here
+    // is a turn.
+    // -------------------------------------------------------------
+
+    fn execute_overmap_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::ui::OvermapAction,
+    ) -> Vec<MessageT> {
+        use crate::ui::OvermapAction;
+        match action {
+            OvermapAction::SetNote { pos, text } => {
+                let entry = self
+                    .overmap
+                    .notes
+                    .entry(pos)
+                    .or_insert(crate::overmap::OvermapNote {
+                        text: String::new(),
+                        danger_radius: None,
+                    });
+                entry.text = text;
+            }
+            OvermapAction::DeleteNote { pos } => {
+                self.overmap.notes.remove(&pos);
+            }
+            OvermapAction::MarkDanger { pos, radius } => {
+                if let Some(note) = self.overmap.notes.get_mut(&pos) {
+                    note.danger_radius = radius;
+                }
+            }
+            OvermapAction::ToggleExplored { pos } => {
+                let view = self.overmap_view(reg);
+                let current = view.cell(pos).is_some_and(|c| c.explored);
+                self.overmap.explored_override.insert(pos, !current);
+            }
+            OvermapAction::ChooseDestination { pos } => {
+                if self.overmap.destination == Some(pos) {
+                    // CDDA: choosing the same destination
+                    // again starts travel. Declared refusal:
+                    // the sim has no worldgen travel, so the
+                    // marker stands and nothing moves.
+                    self.log(
+                        "You cannot travel there: overmap travel is not simulated (no worldgen)."
+                            .to_string(),
+                    );
+                } else {
+                    self.overmap.destination = Some(pos);
+                }
+            }
+            OvermapAction::GoToDestination => {
+                if self.overmap.destination.is_some() {
+                    self.log(
+                        "You cannot travel there: overmap travel is not simulated (no worldgen)."
+                            .to_string(),
+                    );
+                }
+            }
+            OvermapAction::Missions => {
+                // Slice 5 not landed: named gap, no fake
+                // missions screen.
+                self.log(
+                    "Your missions are not simulated yet (Classic-menus slice 5).".to_string(),
+                );
+            }
+            OvermapAction::Look { pos } => {
+                // CDDA `look` in OVERMAP opens look_around
+                // at the cursor cell; the sim's look cursor
+                // is a map tile, so land on the cell centre
+                // clamped to the world extent.
+                let centre = [
+                    pos[0] * crate::overmap::OMT_TILES + crate::overmap::OMT_TILES / 2,
+                    pos[1] * crate::overmap::OMT_TILES + crate::overmap::OMT_TILES / 2,
+                    pos[2],
+                ];
+                let bounds = self.look_bounds();
+                let clamped = [
+                    centre[0].clamp(bounds.0[0], bounds.1[0]),
+                    centre[1].clamp(bounds.0[1], bounds.1[1]),
+                    centre[2].clamp(bounds.0[2], bounds.1[2]),
+                ];
+                self.ui.open(UiState::LookAround, self.player_pos());
+                self.ui.set_look_cursor(clamped);
+            }
+        }
+        self.ui_flush(reg)
     }
 
     // -------------------------------------------------------------

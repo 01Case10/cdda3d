@@ -1247,3 +1247,230 @@ fn interim_modern_advinv_uses_classic_grid() {
     drive(&mut world, &reg, "q");
     assert_eq!(state(&world), "Gameplay");
 }
+
+// ---- Classic-menus slice 4: Overmap (`m`) -----------------
+// CDDA 0.I-1 OVERMAP context (data/raw/keybindings.json +
+// src/overmap_ui.cpp display()): directions hjklyubn/arrows/
+// keypad, CENTER 0, CREATE_NOTE N (create/edit), DELETE_NOTE
+// D, MARK_DANGER R, LIST_NOTES L (EDIT_NOTE E inside the
+// list), SEARCH /, toggles O/C/G/A/V/H/w/T/B/E, fast travel
+// x, fast scroll f, zoom z/Z, levels </>, CHOOSE_DESTINATION
+// W, GO_TO_DESTINATION g, CENTER_ON_DESTINATION c, MISSIONS
+// M, look ;, QUIT m/Esc/q/Q/Space, CONFIRM Enter.
+// Interim Modern: Classic grid, no MenuView/HudView.
+
+#[test]
+fn overmap_opens_cursor_center_and_closes_without_a_turn() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "m");
+    assert_eq!(state(&world), "Overmap", "{:?}", rows(&world));
+    assert!(contains(&world, "Overmap"), "{:?}", rows(&world));
+    // parity_lab is 24x24 = one overmap tile; the roofed
+    // room makes its derived cell a house, cursor on player.
+    assert!(contains(&world, "house"), "derived cell name: {:?}", rows(&world));
+    let view = world.overmap_view(&reg);
+    assert_eq!(view.cursor, view.player, "cursor starts on player");
+    assert_eq!(view.player, [0, 0, 0]);
+    // Cursor east into unexplored, then CENTER (0) returns.
+    drive(&mut world, &reg, "l");
+    assert_eq!(world.overmap_view(&reg).cursor, [1, 0, 0]);
+    assert!(contains(&world, "Unexplored"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "0");
+    assert_eq!(world.overmap_view(&reg).cursor, [0, 0, 0]);
+    // Fast scroll (f, FAST_SCROLL_OFFSET=5) scales steps.
+    drive(&mut world, &reg, "fl");
+    assert_eq!(world.overmap_view(&reg).cursor, [5, 0, 0]);
+    drive(&mut world, &reg, "f0");
+    assert_eq!(world.overmap_view(&reg).cursor, [0, 0, 0]);
+    // Levels: < up, > down (LEVEL_UP/DOWN).
+    drive(&mut world, &reg, "<");
+    assert_eq!(world.overmap_view(&reg).cursor, [0, 0, 1]);
+    drive(&mut world, &reg, ">");
+    assert_eq!(world.overmap_view(&reg).cursor, [0, 0, 0]);
+    assert_eq!(world.game_turn, turn, "overmap navigation is not a turn");
+    // QUIT keys: m / q / Space / Esc; CONFIRM Enter closes.
+    for closer in ["m", "q", " ", "Q"] {
+        drive(&mut world, &reg, closer);
+        assert_eq!(state(&world), "Gameplay", "closer {closer:?}");
+        drive(&mut world, &reg, "m");
+        assert_eq!(state(&world), "Overmap");
+    }
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Gameplay");
+    drive(&mut world, &reg, "m");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Gameplay", "CONFIRM closes");
+    assert_eq!(world.game_turn, turn);
+}
+
+#[test]
+fn overmap_notes_create_edit_list_danger_delete() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "m");
+    // CREATE_NOTE: string entry, Enter commits.
+    drive(&mut world, &reg, "NBase");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    let note = world.overmap_note([0, 0, 0]).expect("note stored");
+    assert_eq!(note.text, "Base");
+    assert!(contains(&world, "Base"), "note in info: {:?}", rows(&world));
+    // Esc cancels an edit; the old text stands.
+    drive(&mut world, &reg, "Nxyz");
+    world.apply_input(&reg, &code(KEY_ESCAPE));
+    assert_eq!(state(&world), "Overmap", "Esc cancels entry, not the map");
+    assert_eq!(world.overmap_note([0, 0, 0]).unwrap().text, "Base");
+    // LIST_NOTES: Enter centers+closes; E edits in-list.
+    drive(&mut world, &reg, "llL");
+    assert!(contains(&world, "Map notes (1)"), "{:?}", rows(&world));
+    assert!(contains(&world, "Base"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "E2");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert!(contains(&world, "Base2"), "edited in list: {:?}", rows(&world));
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.overmap_view(&reg).cursor, [0, 0, 0], "list Enter centers");
+    // MARK_DANGER on a noted cell: radius prompt (0-20).
+    drive(&mut world, &reg, "R3");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.overmap_note([0, 0, 0]).unwrap().danger_radius, Some(3));
+    assert!(contains(&world, "DANGEROUS"), "{:?}", rows(&world));
+    // R again: query_yn remove; n keeps, y removes.
+    drive(&mut world, &reg, "Rn");
+    assert_eq!(world.overmap_note([0, 0, 0]).unwrap().danger_radius, Some(3));
+    drive(&mut world, &reg, "Ry");
+    assert_eq!(world.overmap_note([0, 0, 0]).unwrap().danger_radius, None);
+    // DELETE_NOTE: query_yn; n keeps, y deletes.
+    drive(&mut world, &reg, "Dn");
+    assert!(world.overmap_note([0, 0, 0]).is_some());
+    drive(&mut world, &reg, "Dy");
+    assert!(world.overmap_note([0, 0, 0]).is_none());
+    // MARK_DANGER on an unnoted cell creates a danger note
+    // first (CDDA create_note "Create a danger note.").
+    drive(&mut world, &reg, "lRmine");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    drive(&mut world, &reg, "2");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    let danger = world.overmap_note([1, 0, 0]).expect("danger note");
+    assert_eq!(danger.text, "mine");
+    assert_eq!(danger.danger_radius, Some(2));
+    assert_eq!(world.game_turn, turn, "notes are not turns");
+}
+
+#[test]
+fn overmap_toggles_destination_search_and_refusals() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let turn = world.game_turn;
+    drive(&mut world, &reg, "mNBase");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    // Every CDDA toggle flips real state and the legend
+    // reports it; layers the sim lacks say so honestly.
+    // B before O: CDDA's overlays toggle while blinking
+    // turns blinking off first (overmap_ui.cpp).
+    for (key, token) in [
+        ("B", "Blinking: off"),
+        ("O", "Overlays: off"),
+        ("C", "City labels: off"),
+        ("G", "Map notes: off"),
+        ("A", "Land use codes: on"),
+        ("V", "Map reveals: on"),
+        ("H", "no horde layer"),
+        ("w", "no per-cell weather layer"),
+        ("T", "no forest-trail layer"),
+        ("x", "Fast travel: on"),
+    ] {
+        drive(&mut world, &reg, key);
+        assert!(contains(&world, token), "{key} -> {token}: {:?}", rows(&world));
+    }
+    // TOGGLE_EXPLORED (E) flips the cursor cell's explored
+    // state for real: house -> Unexplored -> house.
+    drive(&mut world, &reg, "E");
+    assert!(contains(&world, "Unexplored"), "explored off: {:?}", rows(&world));
+    drive(&mut world, &reg, "E");
+    assert!(contains(&world, "house"), "explored on: {:?}", rows(&world));
+    // SEARCH (/): find the note by text from elsewhere.
+    drive(&mut world, &reg, "lll/Base");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(world.overmap_view(&reg).cursor, [0, 0, 0], "search lands on note");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    assert_eq!(state(&world), "Overmap", "search CONFIRM stays on map");
+    // Destination: W marks, c centers on it, g refuses
+    // travel execution honestly (no worldgen travel).
+    drive(&mut world, &reg, "llW");
+    assert_eq!(world.overmap_view(&reg).destination, Some([2, 0, 0]));
+    drive(&mut world, &reg, "0c");
+    assert_eq!(world.overmap_view(&reg).cursor, [2, 0, 0], "center on destination");
+    drive(&mut world, &reg, "g");
+    assert_eq!(state(&world), "Overmap", "travel refused, map stays");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("travel")),
+        "named travel refusal: {:?}",
+        world.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    // MISSIONS (M): slice 5 not landed — declared refusal,
+    // no fake screen.
+    drive(&mut world, &reg, "M");
+    assert_eq!(state(&world), "Overmap");
+    assert!(
+        world.messages.iter().any(|m| m.text.contains("missions")),
+        "named missions gap"
+    );
+    assert_eq!(world.game_turn, turn);
+}
+
+#[test]
+fn overmap_sprite_ids_resolve_with_declared_fallbacks() {
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    drive(&mut world, &reg, "m");
+    let view = world.overmap_view(&reg);
+    assert!(!view.cells.is_empty());
+    let player = view
+        .cells
+        .iter()
+        .find(|c| c.pos == view.player)
+        .expect("player cell published");
+    // CDDA tileset id = oter type id (get_tileset_id strips
+    // "om#"); house_01 is a real oter with an UltiCa entry.
+    assert_eq!(player.oter_id, "house_01");
+    assert_eq!(player.sprite_id, "house_01");
+    assert!(player.explored);
+    for cell in &view.cells {
+        assert!(!cell.sprite_id.is_empty(), "every cell publishes a sprite id");
+        assert!(
+            sim::overmap::sprite_resolves(&cell.sprite_id)
+                || cell
+                    .sprite_fallback
+                    .as_deref()
+                    .is_some_and(sim::overmap::sprite_resolves)
+                || cell.oter_id == "unexplored",
+            "cell {:?} id {} fallback {:?} must resolve or be the declared glyph-only unexplored",
+            cell.pos,
+            cell.sprite_id,
+            cell.sprite_fallback
+        );
+    }
+    // Note/danger/cursor overlays ride the published view.
+    drive(&mut world, &reg, "NBase");
+    world.apply_input(&reg, &code(KEY_ENTER));
+    let view = world.overmap_view(&reg);
+    let noted = view.cells.iter().find(|c| c.pos == [0, 0, 0]).unwrap();
+    assert_eq!(noted.note.as_deref(), Some("Base"));
+    assert_eq!(noted.note_glyph, Some('N'));
+}
+
+#[test]
+fn interim_modern_overmap_uses_classic_grid() {
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let msgs = world.apply_input(&reg, &key('m'));
+    assert_eq!(state(&world), "Overmap", "{:?}", rows(&world));
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+        "no MenuView for interim overmap"
+    );
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "no HudView seating for interim overmap"
+    );
+    assert!(contains(&world, "Overmap"), "{:?}", rows(&world));
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
+}
