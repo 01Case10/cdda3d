@@ -236,3 +236,39 @@ fn hud_tabs_expand_reset_and_press_routing() {
     layout.reset(viewport);
     assert_eq!(layout, HudLayout::default_for(viewport));
 }
+
+#[test]
+fn hud_right_click_surfaces_are_all_hud_owned() {
+    // Joey 2026-12-14: right clicks must not reach the
+    // ground behind the menu. Every sub-surface of both
+    // HUD windows (status body/grip, log header/tabs/body/
+    // scrollbar/grip) hit-tests as HUD-owned, never
+    // Outside — the engine consumes right press/release
+    // there and sends no game input / tile pick.
+    let viewport = (1280, 720);
+    let layout = HudLayout::default_for(viewport);
+    let (s, l) = (layout.status, layout.log);
+    let points = [
+        ("status body", (s.x + 40.0, s.y + 40.0)),
+        ("status grip", (s.x + s.w - 4.0, s.y + s.h - 4.0)),
+        ("status edge", (s.x + 1.0, s.y + s.h - 1.0)),
+        ("log header", (l.x + 240.0, l.y + 10.0)),
+        ("log ALL tab", (l.x + 20.0, l.y + 10.0)),
+        ("log COMBAT tab", (l.x + 70.0, l.y + 10.0)),
+        ("log DIALOGUE tab", (l.x + 150.0, l.y + 10.0)),
+        ("log expand", (l.x + l.w - 14.0, l.y + 10.0)),
+        ("log reset", (l.x + l.w - 50.0, l.y + 10.0)),
+        ("log body", (l.x + 100.0, l.y + 100.0)),
+        ("log scrollbar", (l.x + l.w - 4.0, l.y + 100.0)),
+        ("log grip", (l.x + l.w - 4.0, l.y + l.h - 4.0)),
+    ];
+    for (name, point) in points {
+        assert_ne!(
+            hud_press(&layout, point, viewport),
+            HudPress::Outside,
+            "{name} at {point:?} is HUD-owned"
+        );
+    }
+    // Bare world between the windows is not the HUD's.
+    assert_eq!(hud_press(&layout, (640.0, 300.0), viewport), HudPress::Outside);
+}

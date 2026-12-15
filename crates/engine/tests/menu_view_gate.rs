@@ -941,3 +941,40 @@ fn modern_frame_suppresses_sim_grid_pixels() {
         "grid+menu == menu alone: suppression holds for blitz_ui too"
     );
 }
+
+#[test]
+fn right_click_menu_panel_is_menu_owned_not_ground() {
+    // Joey 2026-12-14: a right-click on an open Blitz menu
+    // panel — including empty panel area with no element —
+    // is the menu's (back out, CDDA MOUSE_RIGHT), never a
+    // ground pick. The panel hit-test is what lets the
+    // engine tell panel from HUD-behind-menu and bare
+    // world.
+    let (mut world, reg) =
+        blitz_menu::open_inventory_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("inventory staging");
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    // A row and the detail panel are menu-owned.
+    for sel in ["#inv-row-0", "#inv-detail", "#inv-list-panel"] {
+        let (x, y) = center(&html, sel);
+        assert!(
+            blitz_menu::point_on_menu_panel(&mut doc, x, y),
+            "{sel} centre ({x}, {y}) is on a menu panel"
+        );
+    }
+    // Empty panel area: no element resolves for button 2,
+    // but the point is still panel-owned, so the engine
+    // forwards the grid right-button (back out) instead
+    // of treating it as HUD/ground.
+    let (x, y) = center(&html, "#inv-detail");
+    assert_eq!(
+        blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 2),
+        None,
+        "empty detail panel resolves no right-click element"
+    );
+    assert!(blitz_menu::point_on_menu_panel(&mut doc, x, y));
+    // Bare world corner: not panel-owned.
+    assert!(!blitz_menu::point_on_menu_panel(&mut doc, 4.0, 4.0));
+}

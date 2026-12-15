@@ -665,6 +665,13 @@ struct App {
         (f64, f64),
         engine::blitz_menu::HudLayout,
     )>,
+    /// True while a right-button press was consumed by a
+    /// Modern UI surface (HUD window / inventory row): its
+    /// release is swallowed wherever it lands, so a
+    /// consumed press never pairs with a forwarded
+    /// release (Joey 2026-12-14: right clicks must not
+    /// reach the ground behind the menu).
+    right_press_consumed: bool,
     /// The session thread's published transient snapshot,
     /// polled per frame into `frame_args.transients` (slice 4
     /// — the live scratch/tracer source). Re-stamped to the
@@ -894,6 +901,7 @@ impl App {
             hud_layout: engine::blitz_menu::HudLayout::default_for((1280, 720)),
             hud_layout_customized: false,
             hud_drag: None,
+            right_press_consumed: false,
             live_transient_share,
             live_clock_start,
             frame_scratch: engine::frame::FrameScratch::new(),
@@ -1580,8 +1588,17 @@ impl App {
     /// no camera drag/pan/zoom, no game input. A modal
     /// Blitz menu above the HUD takes precedence.
     fn cursor_on_hud(&self) -> bool {
+        self.live_blitz.is_none() && self.cursor_on_hud_window()
+    }
+
+    /// Is the cursor over a seated HUD window, regardless
+    /// of a modal menu above it? Right-click routing uses
+    /// this (with the menu-panel hit-test for precedence):
+    /// a right press on the HUD behind a menu is the
+    /// HUD's, consumed — it neither backs the menu out
+    /// nor reaches the ground (Joey 2026-12-14).
+    fn cursor_on_hud_window(&self) -> bool {
         self.live_hud.is_some()
-            && self.live_blitz.is_none()
             && self.gpu.as_ref().is_some_and(|gpu| {
                 engine::blitz_menu::hud_press(
                     &self.hud_layout,
@@ -2078,32 +2095,36 @@ impl ApplicationHandler for App {
                     // Right: forward press AND release as a
                     // MouseButton Input (button 2, balanced
                     // state — the fork distinguishes them) in
-                    // BOTH modes. Live sessions send it to the
-                    // sim; the stub fixture sinks it. Slice 8
-                    // exception: a right-click press on a row
-                    // of the live Blitz Inventory menu is the
-                    // row's action + Enter (mockup 01:
-                    // right-click = actions), forwarded
-                    // instead of the grid right-button; every
-                    // other right-click keeps the grid path
-                    // (back out, as Escape).
+                    // BOTH modes — except a press that lands
+                    // on a Modern UI surface, which that
+                    // surface consumes: it must not reach
+                    // the ground behind the menu (Joey
+                    // 2026-12-14; no tile pick, no context
+                    // dropdown on the tile behind, no
+                    // gameplay right-click). Live sessions
+                    // send forwarded presses to the sim; the
+                    // stub fixture sinks them. Slice 8: a
+                    // right-click press on a row of the live
+                    // Blitz Inventory menu is the row's
+                    // action + Enter (mockup 01:
+                    // right-click = actions); a press on
+                    // menu panel (empty area included) keeps
+                    // the grid path (back out, as Escape —
+                    // CDDA MOUSE_RIGHT); a press on a HUD
+                    // window not covered by the panel is
+                    // the HUD's, menu open or not.
                     MouseButton::Right => {
                         let pressed = state == ElementState::Pressed;
-                        // A right press/release on a HUD
-                        // window in gameplay is the
-                        // window's: no game input (the
-                        // modal-menu path below still wins
-                        // when a menu is open).
-                        if self.live_input.is_some()
-                            && self.live_mode == proto::UiMode::MapInput
-                            && self.cursor_on_hud()
-                        {
-                            return;
-                        }
                         if let Some(tx) = self.live_input.clone() {
+                            // Fresh mode + seated surfaces
+                            // FIRST: deciding on stale
+                            // live_mode / unseated HUD let a
+                            // press on a just-published HUD
+                            // fall through to the sim.
                             self.poll_live();
+                            self.sync_blitz_menu();
+                            self.sync_blitz_hud();
                             if pressed {
-                                self.sync_blitz_menu();
                                 let inputs = self.live_blitz.as_mut().and_then(|blitz| {
                                     engine::blitz_menu::menu_click_inputs(
                                         &mut blitz.doc,
@@ -2114,6 +2135,7 @@ impl ApplicationHandler for App {
                                     )
                                 });
                                 if let Some(inputs) = inputs {
+                                    self.right_press_consumed = true;
                                     for input in inputs {
                                         let _ = tx.send(
                                             engine::client::LiveInput::Input(input),
@@ -2121,6 +2143,29 @@ impl ApplicationHandler for App {
                                     }
                                     return;
                                 }
+                            }
+                            let on_menu_panel =
+                                self.live_blitz.as_mut().is_some_and(|blitz| {
+                                    engine::blitz_menu::point_on_menu_panel(
+                                        &mut blitz.doc,
+                                        self.cursor.0 as f32,
+                                        self.cursor.1 as f32,
+                                    )
+                                });
+                            let route = right_click_route(
+                                pressed,
+                                self.right_press_consumed,
+                                self.cursor_on_hud_window(),
+                                on_menu_panel,
+                            );
+                            if pressed {
+                                self.right_press_consumed =
+                                    route == RightClickRoute::Consumed;
+                            } else {
+                                self.right_press_consumed = false;
+                            }
+                            if route == RightClickRoute::Consumed {
+                                return;
                             }
                             if let (Some(prepared), Some(window)) = (
                                 self.live_ui_prepared(),
@@ -2718,6 +2763,44 @@ fn live_wheel_input(
         lines,
         ui_share::input::Modifiers::default(),
     )))
+}
+
+/// Where a live right-button press/release goes (Joey
+/// 2026-12-14: right clicks must not reach the ground
+/// behind the menu). A press on a HUD window that is not
+/// also on a menu panel is Consumed by the HUD — no game
+/// input, no tile pick, no backing a menu out from behind
+/// it. A press on a menu panel (empty area included) or
+/// on bare world Forwards as before (sim backs out of a
+/// menu; gameplay right-click is the sim's — slice 9's
+/// context dropdown once merged). An inventory-row press
+/// is resolved before this and never reaches it. The
+/// release pairs with its press, so button state stays
+/// balanced in both directions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RightClickRoute {
+    Consumed,
+    Forward,
+}
+
+fn right_click_route(
+    pressed: bool,
+    press_consumed: bool,
+    on_hud: bool,
+    on_menu_panel: bool,
+) -> RightClickRoute {
+    if !pressed {
+        return if press_consumed {
+            RightClickRoute::Consumed
+        } else {
+            RightClickRoute::Forward
+        };
+    }
+    if on_hud && !on_menu_panel {
+        RightClickRoute::Consumed
+    } else {
+        RightClickRoute::Forward
+    }
 }
 
 /// What a live-window right-button press/release should do:
@@ -3797,6 +3880,39 @@ mod app_wiring_tests {
             ),
             None
         );
+    }
+
+    /// Joey 2026-12-14: right clicks must not reach the
+    /// ground behind the menu. Routing table: a press on
+    /// a HUD window (status/log, any sub-surface) is
+    /// consumed — no game input, no tile pick — even with
+    /// a menu open above it; a press on a menu panel
+    /// forwards (CDDA MOUSE_RIGHT backs out; an inventory
+    /// row is handled before this); a press on bare world
+    /// forwards exactly as before. The release pairs with
+    /// its press: a consumed press swallows its release
+    /// wherever it lands, a forwarded press forwards its
+    /// release even over the HUD (balanced button state).
+    #[test]
+    fn right_click_never_falls_through_ui_to_ground() {
+        use RightClickRoute::{Consumed, Forward};
+        // Press on HUD, no menu: consumed.
+        assert_eq!(right_click_route(true, false, true, false), Consumed);
+        // Press on HUD behind an open menu (not on the
+        // panel): consumed, does not back the menu out.
+        assert_eq!(right_click_route(true, false, true, false), Consumed);
+        // Press on menu panel (incl. empty panel area,
+        // incl. panel overlapping the HUD): forwards —
+        // the sim backs out, no ground pick either way.
+        assert_eq!(right_click_route(true, false, false, true), Forward);
+        assert_eq!(right_click_route(true, false, true, true), Forward);
+        // Press on bare world: forwards as before.
+        assert_eq!(right_click_route(true, false, false, false), Forward);
+        // Release pairs with its press.
+        assert_eq!(right_click_route(false, true, false, false), Consumed);
+        assert_eq!(right_click_route(false, true, true, false), Consumed);
+        assert_eq!(right_click_route(false, false, true, false), Forward);
+        assert_eq!(right_click_route(false, false, false, false), Forward);
     }
 
     /// Mouse-camera lane: a middle-drag step pans in the

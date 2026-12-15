@@ -2451,6 +2451,42 @@ pub fn element_at_point_in(
     None
 }
 
+/// Is the point on a menu PANEL surface (Joey 2026-12-14:
+/// right clicks must not reach the ground behind the
+/// menu)? True when the hit node or an ancestor is a
+/// `.panel`, the Options sheet (`#options`), or the
+/// requirements overlay/backdrop. This distinguishes
+/// empty panel area (the menu's — right-click backs out)
+/// from HUD windows behind the menu and from bare world,
+/// neither of which resolves a known element either.
+pub fn point_on_menu_panel(doc: &mut HtmlDocument, x: f32, y: f32) -> bool {
+    doc.set_hover_to(x, y);
+    let Some(hit) = doc.hit(x, y) else {
+        return false;
+    };
+    let mut node = hit.node_id;
+    for _ in 0..16 {
+        let Some(current) = doc.get_node(node) else {
+            return false;
+        };
+        if let Some(id) = current.attr("id".into()) {
+            if matches!(id, "options" | "craft-req-backdrop" | "craft-req-menu") {
+                return true;
+            }
+        }
+        if let Some(class) = current.attr("class".into()) {
+            if class.split_whitespace().any(|c| c == "panel") {
+                return true;
+            }
+        }
+        let Some(parent) = current.parent_node() else {
+            return false;
+        };
+        node = parent.id;
+    }
+    false
+}
+
 /// A mouse-only document click as a wire input: Text
 /// `menu-action:<element-id>` (the sim's slice-8 dispatch
 /// for clicks with no CDDA key).
