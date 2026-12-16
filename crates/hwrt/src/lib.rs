@@ -204,13 +204,32 @@ pub struct HwRtFrame {
     /// Per-pixel motion vectors in render-resolution pixels,
     /// `prev_pixel - curr_pixel` (camera reprojection from
     /// depth; sky pixels reproject by rotation at max depth).
-    /// Empty when FSR is off — no MV buffer is read back then.
+    /// Jitter-free (FSR slice 0): the current frame's sub-pixel
+    /// jitter is subtracted in raygen, so a static camera
+    /// yields MVs of ~0, not ~jitter — the convention FSR
+    /// expects unless its jitter-cancellation flag is set.
+    /// Camera motion only; moving objects rely on the reactive
+    /// mask in v1. Empty when FSR is off — no MV buffer is
+    /// read back then.
     pub motion_vectors: Vec<[f32; 2]>,
+    /// Per-pixel transparent-overlay alpha (the nearer
+    /// transparent surface's coverage, 0 where the opaque/
+    /// cutout hit won) — the hwrt contribution to FSR's
+    /// reactive mask, clamped to 0.9 by the engine when it
+    /// writes the mask texture. Empty when FSR is off.
+    pub reactive_alpha: Vec<f32>,
     /// Sub-pixel jitter applied to this frame, in
     /// render-resolution pixels. `[0, 0]` when FSR is off.
     pub jitter: [f32; 2],
     /// FSR mode this frame was traced for.
     pub fsr_mode: FsrMode,
+    /// Temporal history must be discarded for this frame
+    /// (FSR `reset`): first frame of a renderer, resize, FSR
+    /// mode change, no previous camera, or the ring's prime
+    /// duplicate (identical content to the frame before it —
+    /// dispatching both into FSR history would double-count
+    /// one temporal sample).
+    pub reset: bool,
     pub stats: HwRtStats,
 }
 

@@ -71,37 +71,59 @@ Camera is grid space, mirroring `treebuild::render::RtCamera`
 (`HwRtCamera: From<RtCamera>`); the engine keeps converting
 world → grid exactly once.
 
-## FSR-ready inputs (slice 2)
+## FSR-ready inputs (slice 2; dispatch plan slices 0-1, 2026-12-15)
 
 `HwRtConfig::fsr_mode` (`FsrMode`, default `Off` — Joey D1:
 off until toggled). When on, the renderer applies Halton(2,3)
 sub-pixel jitter (phase count `8*scale^2`) and emits per-pixel
 motion vectors in the frame (`prev_pixel - curr_pixel`,
 render-resolution pixels, camera reprojection from depth in
-raygen; sky reprojects at max depth). MVs ride the readback
-ring only when FSR is on (16 B/px vs 8); FSR off is
-byte-identical to the pre-FSR path. `FsrMode::render_size`
-gives the trace resolution per mode (Quality 1.5x, Balanced
-1.7x, Performance 2.0x, Ultra Performance 3.0x). Dispatch is
-slice 3.
+raygen; sky reprojects at max depth). MVs are jitter-free
+(slice 0: the current sample position includes jitter, so a
+static camera yields MV = 0) and camera-only — moving
+objects carry no object motion in v1; the reactive mask is
+the mitigation. Transparent-overlay alpha rides the ring as
+`reactive_alpha` (the mask seed). `HwRtFrame::reset` marks
+frames with no usable history (first frame, resize, mode
+toggle, and the ring's prime duplicate, which must never be
+dispatched as a second temporal sample). MVs + reactive ride
+the readback ring only when FSR is on (20 B/px vs 8); FSR off
+is byte-identical to the pre-FSR path.
+`FsrMode::render_size` gives the trace resolution per mode
+(Quality 1.5x, Balanced 1.7x, Performance 2.0x, Ultra
+Performance 3.0x).
 
-## FSR dispatch (slice 3, declared stub)
+## FSR engine plumbing (dispatch plan slice 1) + dispatch stub
 
-`crates/engine/src/fsr.rs`: `CDDA_VOXEL_FSR=off|quality|
-balanced|performance|ultra` (default off, D1; the Options
-row belongs to the video lane). The caps ladder decides;
-when it allows dispatch, AMD's signed DLL is loaded at
-runtime (`libloading`) and the documented ffx entry points
-are presence-checked — then a declared `Unsupported` is
+`CaptureArgs::fsr_mode`, env `CDDA_VOXEL_FSR=off|quality|
+balanced|performance|ultra` overrides it (default off; the
+Options row is dispatch-plan slice 4). With FSR on and the
+RT renderer, the frame composes at render resolution
+(world + fields/billboards/effect quads/cursor, D1=A),
+overlay passes max-blend their alpha (clamped 0.9) into an
+R8Unorm reactive mask seeded from the transparent-overlay
+alpha, and pooled input textures are built in
+`FrameScratch`: Rg16Float MVs, R32Float inverted-infinite
+depth (`near/view_z`, near 0.1, sky = 0). A pass-through
+bilinear upscale stands in for dispatch; post/UI run at
+display size over a nearest-upscaled display depth. FSR on
+forces `render_scale = 1` (D4=A). The raster renderer and
+the software tracer force the native path (logged once,
+latched in the scratch). FSR implies the hardware path
+unless `CDDA_VOXEL_HW_RT=0`.
+
+Dispatch itself is still the declared stub
+(`crates/engine/src/fsr.rs`): the caps ladder decides; when
+it allows dispatch, AMD's signed DLL is loaded at runtime
+(`libloading`) and the documented ffx entry points are
+presence-checked — then a declared `Unsupported` is
 returned, because the ffx struct signatures cannot be
-verified from local sources and must not be invented. Every
-on-mode therefore falls back to native-resolution tracing
-today, logged once with the rung reason. PC work remaining:
-verify signatures against the SDK 2.4 headers with the
-signed DLL beside the exe, fill in context/dispatch, hal
-image interop on the engine device, trace at
-`FsrMode::render_size` and upscale. Frame generation is out
-(D2).
+verified from local sources and must not be invented. PC
+work remaining (dispatch plan slices 2-3): verify signatures
+against the SDK 2.4 headers with the signed DLL beside the
+exe, fill in context/dispatch, wgpu-hal image interop on
+the engine device, replace the pass-through upscale.
+Frame generation is out.
 
 ## Parity slices (2026-12-15, branch rt-parity)
 

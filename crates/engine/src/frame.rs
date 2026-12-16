@@ -98,6 +98,15 @@ pub enum FramePass {
     /// their input is present); when it runs it sits between
     /// Billboards and Post, in canonical position.
     EffectQuads,
+    /// FSR upscale (dispatch plan slice 1): render-resolution
+    /// composition -> display resolution. Conditional like
+    /// [`FramePass::EffectQuads`] (FSR off = no upscale pass),
+    /// so NOT in [`FRAME_ORDER`]; when it runs it sits after
+    /// the world overlays (fields/billboards/quads/cursor at
+    /// render res, D1=A) and before Post/UI at display res.
+    /// Until slice 3 dispatch it is the declared pass-through
+    /// bilinear stand-in.
+    Upscale,
     Post,
     Ui,
 }
@@ -105,10 +114,11 @@ pub enum FramePass {
 /// The canonical frame order. [`render_frame`] executes its steps
 /// in exactly this sequence and records the executed steps in
 /// [`FrameStats::passes`]; the gate asserts the two agree.
-/// [`FramePass::EffectQuads`] is the one exception: it is a
-/// conditional overlay that records itself in `passes` in its
-/// canonical position (after Billboards, before Post) only on
-/// frames that seat oriented transients.
+/// [`FramePass::EffectQuads`] and [`FramePass::Upscale`] are
+/// the conditional exceptions: each records itself in `passes`
+/// in its canonical position (EffectQuads after Billboards,
+/// Upscale after the world overlays, both before Post) only
+/// on frames where it runs.
 pub const FRAME_ORDER: [FramePass; 5] = [
     FramePass::World,
     FramePass::Fields,
@@ -1391,6 +1401,9 @@ pub struct FrameScratch {
     pub atlas_cache: billboard::render::AtlasTextureCache,
     pub field_instances: Vec<fx::render::FieldInstGpu>,
     pub quad_instances: Vec<fx::render::EffectQuadGpu>,
+    /// FSR input textures + pipelines, pooled across frames
+    /// (dispatch plan slice 1; see `crate::fsr::FsrScratch`).
+    pub fsr: crate::fsr::FsrScratch,
 }
 
 impl FrameScratch {
@@ -1427,6 +1440,24 @@ pub struct FrameStats {
     /// Look-cursor overlay (2026-11-30): the marker was drawn
     /// this frame (between billboards and post).
     pub look_cursor: bool,
+    /// FSR frame info when the upscale branch ran (dispatch
+    /// plan slice 1); `None` on native/render_scale frames.
+    pub fsr: Option<FsrFrameInfo>,
+    /// FSR was requested but the frame fell back to native
+    /// (software tracer / raster): `render_frame_scaled`
+    /// re-renders at display size and latches the fallback in
+    /// the scratch. Internal signal, not a presented frame.
+    pub fsr_fell_back: bool,
+}
+
+/// What the FSR branch did this frame (gate + log surface).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FsrFrameInfo {
+    pub mode: hwrt::FsrMode,
+    pub render_size: (u32, u32),
+    pub display_size: (u32, u32),
+    pub jitter: [f32; 2],
+    pub reset: bool,
 }
 
 /// One composed frame: the final color texture (post-UI), ready
@@ -1595,11 +1626,78 @@ fn render_frame_scaled(
     queue: &wgpu::Queue,
     args: &CaptureArgs,
     mut rt_cache: Option<&mut Option<crate::rt::RtSceneCache>>,
-    scratch: Option<&mut FrameScratch>,
+    mut scratch: Option<&mut FrameScratch>,
 ) -> Result<FrameOutcome, CaptureError> {
+    // FSR internal resolution (dispatch plan slice 1): the
+    // second internal-resolution branch beside render_scale.
+    // Display size stays args.size; the world + overlays
+    // compose at fsr_mode.render_size(display) inside
+    // render_frame_inner, which upscales and runs post/UI at
+    // display size (D1=A). FSR on forces render_scale = 1
+    // (D4=A: never stack). FSR is hw-RT-only: the raster
+    // renderer, a latched fallback, or a software-tracer
+    // frame (signalled via stats.fsr_fell_back) forces the
+    // native path, logged once.
+    let fsr_mode = crate::fsr::effective_mode(args.fsr_mode);
+    if fsr_mode.is_on() {
+        let latched = scratch.as_deref().is_some_and(|s| s.fsr.native_fallback);
+        if args.renderer != RendererKind::Rt {
+            crate::fsr::log_native_fallback_once(
+                "FSR requested with the raster renderer (FSR is hw-RT-only)",
+            );
+        } else if !latched {
+            let display_size = (args.size.0.max(1), args.size.1.max(1));
+            let mut inner_args = args.clone();
+            inner_args.size = fsr_mode.render_size(display_size);
+            inner_args.render_scale = 1;
+            inner_args.fsr_mode = fsr_mode;
+            // The pooled FSR inputs live in the scratch; a
+            // one-shot caller without one gets a local.
+            let mut owned_scratch;
+            let scratch_ref: &mut FrameScratch = match scratch.as_deref_mut() {
+                Some(s) => s,
+                None => {
+                    owned_scratch = FrameScratch::new();
+                    &mut owned_scratch
+                }
+            };
+            let outcome = render_frame_inner(
+                device,
+                queue,
+                &inner_args,
+                rt_cache.as_mut().map(|c| &mut **c),
+                Some(scratch_ref),
+                Some(display_size),
+            )?;
+            if !outcome.stats.fsr_fell_back {
+                return Ok(outcome);
+            }
+            // Software tracer produced the frame: latch and
+            // re-render native at display size below.
+            scratch_ref.fsr.native_fallback = true;
+            let mut native_args = args.clone();
+            native_args.size = display_size;
+            native_args.render_scale = 1;
+            native_args.fsr_mode = hwrt::FsrMode::Off;
+            return render_frame_inner(
+                device,
+                queue,
+                &native_args,
+                rt_cache,
+                Some(scratch_ref),
+                None,
+            );
+        }
+        // FSR requested but native: render_scale stays forced
+        // to 1 (D4) and the tracer must not jitter.
+        let mut native_args = args.clone();
+        native_args.render_scale = 1;
+        native_args.fsr_mode = hwrt::FsrMode::Off;
+        return render_frame_inner(device, queue, &native_args, rt_cache, scratch, None);
+    }
     let scale = args.render_scale.max(1);
     if scale == 1 {
-        return render_frame_inner(device, queue, args, rt_cache, scratch);
+        return render_frame_inner(device, queue, args, rt_cache, scratch, None);
     }
     let mut inner_args = args.clone();
     inner_args.size = ((args.size.0 / scale).max(1), (args.size.1 / scale).max(1));
@@ -1610,6 +1708,7 @@ fn render_frame_scaled(
         &inner_args,
         rt_cache.as_mut().map(|c| &mut **c),
         scratch,
+        None,
     )?;
     let (width, height) = (args.size.0.max(1), args.size.1.max(1));
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -1641,12 +1740,18 @@ fn render_frame_scaled(
     })
 }
 
+/// `fsr_display`: `Some(display_size)` runs the FSR branch —
+/// `args.size` is the render size, the world + overlays
+/// compose there, then upscale to `display_size` for post/UI
+/// (D1=A). The caller (`render_frame_scaled`) guarantees the
+/// RT renderer and a scratch for the pooled inputs.
 fn render_frame_inner(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     args: &CaptureArgs,
     rt_cache: Option<&mut Option<crate::rt::RtSceneCache>>,
-    scratch: Option<&mut FrameScratch>,
+    mut scratch: Option<&mut FrameScratch>,
+    fsr_display: Option<(u32, u32)>,
 ) -> Result<FrameOutcome, CaptureError> {
     let defs = fx_defs(args)?;
     let mut stats = FrameStats::default();
@@ -1770,11 +1875,14 @@ fn render_frame_inner(
         queue.submit([encoder.finish()]);
         stats.passes.push(FramePass::World);
 
+        // FSR branch: depth is always needed (overlay tests at
+        // render res + display depth for post, D1=A).
         let needs_depth = defs.is_some()
             || args.billboards.is_some()
             || args.transients.is_some()
             || args.look_cursor.is_some()
-            || args.ao_mode == crate::video::AoMode::Gtao;
+            || args.ao_mode == crate::video::AoMode::Gtao
+            || fsr_display.is_some();
         let depth = if needs_depth {
             let (depth_texture, depth_view) = render::create_depth_texture(device, (width, height));
             crate::fxwire::RtDepthConvert::new(device).draw(
@@ -1798,6 +1906,103 @@ fn render_frame_inner(
                 .flat_map(|m| m.parts.iter().map(|p| p.abs_pos))
                 .collect();
             stats.vehicle_tiles = tiles.len();
+        }
+        // FSR branch (dispatch plan slice 1): build the input
+        // textures from the hwrt frame, composite overlays at
+        // render res writing the reactive mask, upscale, then
+        // post/UI at display res (D1=A). A software-tracer
+        // frame (fsr_mode Off, no MVs) signals fell_back; the
+        // caller re-renders native and latches.
+        if let Some(display_size) = fsr_display {
+            if !frame.fsr_mode.is_on() || frame.motion_vectors.is_empty() {
+                crate::fsr::log_native_fallback_once(
+                    "FSR requested but the software tracer produced the frame \
+                     (hardware RT unavailable or forced off)",
+                );
+                stats.fsr_fell_back = true;
+                return Ok(FrameOutcome {
+                    texture: color_texture,
+                    size: (width, height),
+                    quads: frame.leaves,
+                    rt_nodes: frame.nodes,
+                    rt_build_ms: frame.build_ms,
+                    rt_culled_chunks: frame.culled_chunks,
+                    stats,
+                });
+            }
+            let scratch_ref = scratch
+                .as_deref_mut()
+                .expect("FSR branch requires a FrameScratch for pooled inputs");
+            scratch_ref
+                .fsr
+                .prepare_inputs(device, queue, &frame, display_size, CAPTURE_FORMAT);
+            let reactive_view = scratch_ref
+                .fsr
+                .inputs
+                .as_ref()
+                .expect("inputs prepared")
+                .reactive_view();
+            stats.fsr = Some(FsrFrameInfo {
+                mode: frame.fsr_mode,
+                render_size: (width, height),
+                display_size,
+                jitter: frame.jitter,
+                reset: frame.reset,
+            });
+            // Slice 4 (plan D3=A): overlays reuse the frustum
+            // declared above — same camera, same aspect.
+            let composed = composite_world_overlays(
+                device,
+                queue,
+                args,
+                defs.as_deref(),
+                &camera,
+                &frustum,
+                color_texture,
+                depth.as_ref(),
+                (width, height),
+                &mut stats,
+                Some(&mut *scratch_ref),
+                Some(&reactive_view),
+            )?;
+            let upscaled = scratch_ref.fsr.upscale_pass_through(
+                device,
+                queue,
+                &composed,
+                display_size,
+                CAPTURE_FORMAT,
+            );
+            stats.passes.push(FramePass::Upscale);
+            let display_depth_view = depth.as_ref().map(|(_, view)| {
+                scratch_ref.fsr.display_depth_view(
+                    device,
+                    queue,
+                    view,
+                    (width, height),
+                    display_size,
+                    CAPTURE_FORMAT,
+                )
+            });
+            let texture = composite_post_ui(
+                device,
+                queue,
+                args,
+                defs.as_deref(),
+                &camera,
+                upscaled,
+                display_depth_view.as_ref(),
+                display_size,
+                &mut stats,
+            )?;
+            return Ok(FrameOutcome {
+                texture,
+                size: display_size,
+                quads: frame.leaves,
+                rt_nodes: frame.nodes,
+                rt_build_ms: frame.build_ms,
+                rt_culled_chunks: frame.culled_chunks,
+                stats,
+            });
         }
         // Slice 4 (plan D3=A): the overlays reuse the frustum
         // declared above for the slice-2 tree prune — same
@@ -2054,6 +2259,12 @@ fn render_frame_inner(
 /// needs it can run. Returns the final texture (the post output
 /// when post ran, otherwise the world color texture with the
 /// overlays drawn into it).
+///
+/// Split for FSR (dispatch plan slice 1, D1=A):
+/// [`composite_world_overlays`] (fields..cursor, render res,
+/// reactive-mask writes) and [`composite_post_ui`] (post + UI,
+/// display res) are the two halves; this wrapper runs both at
+/// one size, exactly the pre-FSR composition.
 #[allow(clippy::too_many_arguments)]
 fn composite_overlays(
     device: &wgpu::Device,
@@ -2067,6 +2278,52 @@ fn composite_overlays(
     size: (u32, u32),
     stats: &mut FrameStats,
     scratch: Option<&mut FrameScratch>,
+) -> Result<wgpu::Texture, CaptureError> {
+    let composed = composite_world_overlays(
+        device,
+        queue,
+        args,
+        defs,
+        camera,
+        frustum,
+        color,
+        depth.as_ref(),
+        size,
+        stats,
+        scratch,
+        None,
+    )?;
+    composite_post_ui(
+        device,
+        queue,
+        args,
+        defs,
+        camera,
+        composed,
+        depth.as_ref().map(|(_, view)| view),
+        size,
+        stats,
+    )
+}
+
+/// The world overlays: fields, billboards, effect quads, look
+/// cursor — everything before FSR upscale / post. With
+/// `reactive` seated (FSR branch), each pass also max-blends
+/// its alpha into the reactive mask.
+#[allow(clippy::too_many_arguments)]
+fn composite_world_overlays(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    args: &CaptureArgs,
+    defs: Option<&[fx::effect::EffectDef]>,
+    camera: &OrbitCamera,
+    frustum: &Frustum,
+    color: wgpu::Texture,
+    depth: Option<&(wgpu::Texture, wgpu::TextureView)>,
+    size: (u32, u32),
+    stats: &mut FrameStats,
+    scratch: Option<&mut FrameScratch>,
+    reactive: Option<&wgpu::TextureView>,
 ) -> Result<wgpu::Texture, CaptureError> {
     let (width, height) = size;
     let aspect = width as f32 / height as f32;
@@ -2143,7 +2400,7 @@ fn composite_overlays(
         // before the stable sort preserves the kept instances'
         // back-to-front order exactly.
         instances.retain(|inst| crate::fxwire::field_instance_visible(inst, frustum));
-        if let Some((depth_texture, depth_view)) = &depth {
+        if let Some((depth_texture, depth_view)) = depth {
             if !instances.is_empty() {
                 // One combined back-to-front sort: with fields
                 // only, this reproduces the pre-wiring order
@@ -2193,7 +2450,12 @@ fn composite_overlays(
                 queue.submit([encoder.finish()]);
 
                 let color_view = current.create_view(&Default::default());
-                let pass = fx::passes::FieldPass::new(device, CAPTURE_FORMAT, render::DEPTH_FORMAT);
+                let pass = fx::passes::FieldPass::new_with_reactive(
+                    device,
+                    CAPTURE_FORMAT,
+                    render::DEPTH_FORMAT,
+                    reactive.map(|_| wgpu::TextureFormat::R8Unorm),
+                );
                 let uniforms = fx::passes::FieldUniforms::new(
                     camera.view_projection(aspect),
                     camera.eye(),
@@ -2201,7 +2463,14 @@ fn composite_overlays(
                     fx::passes::soft_fade_z(camera.distance, 0.35),
                 );
                 let prepared = pass.prepare(device, &instances, &uniforms, &depth_copy_view);
-                pass.draw(device, queue, &prepared, &color_view, depth_view);
+                pass.draw_with_reactive(
+                    device,
+                    queue,
+                    &prepared,
+                    &color_view,
+                    depth_view,
+                    reactive,
+                );
             }
         }
         if fields_ran || stats.transients > 0 {
@@ -2212,7 +2481,6 @@ fn composite_overlays(
     // -- Billboards (shadows, then sprites; world-depth tested) --
     if let Some(scene) = &args.billboards {
         let (_, depth_view) = depth
-            .as_ref()
             .expect("billboards require world depth (raster depth texture or converted RT depth)");
         let color_view = current.create_view(&Default::default());
         stats.billboards = draw_billboards(
@@ -2226,6 +2494,7 @@ fn composite_overlays(
             size,
             billboard_pack,
             atlas_cache,
+            reactive,
         )?;
         stats.passes.push(FramePass::Billboards);
     }
@@ -2242,11 +2511,16 @@ fn composite_overlays(
         let quads = quad_instances;
         quads.extend(crate::fxwire::effect_quad_instances(&ts.emitters, ts.now_ms));
         if !quads.is_empty() {
-            let (_, depth_view) = depth
-                .as_ref()
-                .expect("effect quads require world depth (raster depth texture or converted RT depth)");
+            let (_, depth_view) = depth.expect(
+                "effect quads require world depth (raster depth texture or converted RT depth)",
+            );
             let color_view = current.create_view(&Default::default());
-            let pass = fx::passes::EffectQuadPass::new(device, CAPTURE_FORMAT, render::DEPTH_FORMAT);
+            let pass = fx::passes::EffectQuadPass::new_with_reactive(
+                device,
+                CAPTURE_FORMAT,
+                render::DEPTH_FORMAT,
+                reactive.map(|_| wgpu::TextureFormat::R8Unorm),
+            );
             let uniforms = fx::passes::FieldUniforms::new(
                 camera.view_projection(aspect),
                 camera.eye(),
@@ -2254,7 +2528,7 @@ fn composite_overlays(
                 fx::passes::soft_fade_z(camera.distance, 0.35),
             );
             let prepared = pass.prepare(device, &quads, &uniforms);
-            pass.draw(device, queue, &prepared, &color_view, depth_view);
+            pass.draw_with_reactive(device, queue, &prepared, &color_view, depth_view, reactive);
             stats.effect_quads = quads.len();
             stats.passes.push(FramePass::EffectQuads);
         }
@@ -2268,26 +2542,57 @@ fn composite_overlays(
     // scene rebuild. Runs between billboards and post, so the
     // post stack treats it like the rest of the world.
     if let Some(tile) = args.look_cursor {
-        let (_, depth_view) = depth
-            .as_ref()
-            .expect("look cursor requires world depth (raster depth texture or converted RT depth)");
+        let (_, depth_view) = depth.expect(
+            "look cursor requires world depth (raster depth texture or converted RT depth)",
+        );
         let color_view = current.create_view(&Default::default());
-        let pass = crate::cursor::CursorPass::new(device, CAPTURE_FORMAT, render::DEPTH_FORMAT);
-        pass.draw(
+        let pass = crate::cursor::CursorPass::new_with_reactive(
+            device,
+            CAPTURE_FORMAT,
+            render::DEPTH_FORMAT,
+            reactive.map(|_| wgpu::TextureFormat::R8Unorm),
+        );
+        pass.draw_with_reactive(
             device,
             queue,
             tile,
             camera.view_projection(aspect),
             &color_view,
             depth_view,
+            reactive,
         );
         stats.look_cursor = true;
     }
 
+    Ok(current)
+}
+
+/// Post + UI: the display-resolution half of the composition
+/// (FSR D1=A — post and UI never enter FSR history, so they
+/// run after upscale at display size; on the native path this
+/// is simply the tail of [`composite_overlays`] at the same
+/// size). `depth_view` is the projected depth post's DoF
+/// consumes (render-res depth natively, nearest-upscaled
+/// display depth under FSR).
+#[allow(clippy::too_many_arguments)]
+fn composite_post_ui(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    args: &CaptureArgs,
+    defs: Option<&[fx::effect::EffectDef]>,
+    camera: &OrbitCamera,
+    color: wgpu::Texture,
+    depth_view: Option<&wgpu::TextureView>,
+    size: (u32, u32),
+    stats: &mut FrameStats,
+) -> Result<wgpu::Texture, CaptureError> {
+    let (width, height) = size;
+    let mut current = color;
+
     // -- Post (HD-2D stack; the final world pass) ----------------
     if let Some(_defs) = defs {
         if args.fx_post {
-            let (_, depth_view) = depth.as_ref().expect("post requires world depth");
+            let depth_view = depth_view.expect("post requires world depth");
             let out_tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("frame-post-out"),
                 size: wgpu::Extent3d {
@@ -2575,6 +2880,7 @@ fn draw_billboards(
     size: (u32, u32),
     pack: Option<&mut billboard::scene::BillboardPack>,
     atlas_cache: Option<&mut billboard::render::AtlasTextureCache>,
+    reactive: Option<&wgpu::TextureView>,
 ) -> Result<usize, CaptureError> {
     // Instance generation (sorting, bob, shadows) reads the eye
     // through billboard's camera type; the projection the pass
@@ -2592,9 +2898,13 @@ fn draw_billboards(
     // scene.entities — both run, neither replaces the other.
     let visible = filter_billboard_entities(scene, frustum, camera.eye());
     let mut built = match pack {
-        Some(pack) => {
-            billboard::scene::build_frame_cached(pack, &scene.atlas, &visible, &bb_cam, scene.time_s)
-        }
+        Some(pack) => billboard::scene::build_frame_cached(
+            pack,
+            &scene.atlas,
+            &visible,
+            &bb_cam,
+            scene.time_s,
+        ),
         None => billboard::scene::build_frame(&scene.atlas, &visible, &bb_cam, scene.time_s),
     };
     // Stand the creatures on the surface the scene's world
@@ -2609,8 +2919,12 @@ fn draw_billboards(
     let aspect = size.0 as f32 / size.1.max(1) as f32;
     let view_proj = camera.view_projection(aspect);
     let eye = camera.eye();
-    let mut pass =
-        billboard::render::BillboardPass::new(device, CAPTURE_FORMAT, render::DEPTH_FORMAT);
+    let mut pass = billboard::render::BillboardPass::new_with_reactive(
+        device,
+        CAPTURE_FORMAT,
+        render::DEPTH_FORMAT,
+        reactive.map(|_| wgpu::TextureFormat::R8Unorm),
+    );
     let mut count = 0usize;
 
     match atlas_cache {
@@ -2643,7 +2957,7 @@ fn draw_billboards(
             );
         }
     }
-    draw_billboard_pass(device, queue, &pass, color_view, depth_view);
+    draw_billboard_pass(device, queue, &pass, color_view, depth_view, reactive);
     count += built.instances.len();
 
     if let Some(items) = &scene.items {
@@ -2662,7 +2976,7 @@ fn draw_billboards(
                 &inst,
                 &[],
             );
-            draw_billboard_pass(device, queue, &pass, color_view, depth_view);
+            draw_billboard_pass(device, queue, &pass, color_view, depth_view, reactive);
             count += inst.len();
         }
     }
@@ -2689,7 +3003,7 @@ fn draw_billboards(
                 &inst,
                 &[],
             );
-            draw_billboard_pass(device, queue, &pass, color_view, depth_view);
+            draw_billboard_pass(device, queue, &pass, color_view, depth_view, reactive);
             count += inst.len();
         }
     }
@@ -2704,22 +3018,35 @@ fn draw_billboard_pass(
     pass: &billboard::render::BillboardPass,
     color_view: &wgpu::TextureView,
     depth_view: &wgpu::TextureView,
+    reactive: Option<&wgpu::TextureView>,
 ) {
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("frame-billboard-encoder"),
     });
+    let mut attachments = vec![Some(wgpu::RenderPassColorAttachment {
+        view: color_view,
+        resolve_target: None,
+        ops: wgpu::Operations {
+            load: wgpu::LoadOp::Load,
+            store: wgpu::StoreOp::Store,
+        },
+        depth_slice: None,
+    })];
+    if let Some(view) = reactive {
+        attachments.push(Some(wgpu::RenderPassColorAttachment {
+            view,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Load,
+                store: wgpu::StoreOp::Store,
+            },
+            depth_slice: None,
+        }));
+    }
     {
         let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("frame-billboard-pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: color_view,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-                depth_slice: None,
-            })],
+            color_attachments: &attachments,
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: depth_view,
                 depth_ops: Some(wgpu::Operations {

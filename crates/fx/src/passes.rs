@@ -162,6 +162,56 @@ pub fn build_instances(
         .collect()
 }
 
+/// FSR reactive-mask variant of an overlay shader (dispatch
+/// plan slice 1): rename the fragment entry to a helper and
+/// wrap it so the pass also writes `min(alpha, 0.9)` to a
+/// second `R8Unorm` target (max-blended by the pipeline, so
+/// overlapping overlays keep the strongest coverage). The
+/// color output is the helper's return verbatim — reactive
+/// writing never changes the composed color. Panics if the
+/// anchor is missing, like [`soft_field_shader`].
+pub fn reactive_shader(shader: &str) -> String {
+    let anchor = "@fragment fn fs_main(";
+    assert!(shader.contains(anchor), "reactive shader anchor missing");
+    let mut s = shader.replacen(anchor, "fn fs_color(", 1);
+    // The helper is no longer an entry point: its return
+    // loses the @location attribute (naga rejects it there).
+    let ret = "-> @location(0) vec4<f32>";
+    assert!(s.contains(ret), "reactive shader return anchor missing");
+    s = s.replacen(ret, "-> vec4<f32>", 1);
+    s.push_str(
+        r#"
+struct ReactiveOut { @location(0) color: vec4<f32>, @location(1) reactive: f32 };
+@fragment fn fs_main(input: VsOut) -> ReactiveOut {
+    let c = fs_color(input);
+    return ReactiveOut(c, min(c.a, 0.9));
+}
+"#,
+    );
+    s
+}
+
+/// The reactive target state: max blending so the mask holds
+/// the strongest overlay coverage at each pixel.
+pub fn reactive_target(format: wgpu::TextureFormat) -> wgpu::ColorTargetState {
+    wgpu::ColorTargetState {
+        format,
+        blend: Some(wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Max,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Max,
+            },
+        }),
+        write_mask: wgpu::ColorWrites::RED,
+    }
+}
+
 /// The instanced field-volume pass (soft-particle variant),
 /// drawn into an existing color+depth pair with Load ops.
 pub struct FieldPass {
@@ -180,6 +230,17 @@ impl FieldPass {
         device: &wgpu::Device,
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+    ) -> Self {
+        Self::new_with_reactive(device, color_format, depth_format, None)
+    }
+
+    /// With `reactive_format`, the pass also writes the FSR
+    /// reactive mask (second target, max-blended alpha).
+    pub fn new_with_reactive(
+        device: &wgpu::Device,
+        color_format: wgpu::TextureFormat,
+        depth_format: wgpu::TextureFormat,
+        reactive_format: Option<wgpu::TextureFormat>,
     ) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("fx-field-soft-layout"),
@@ -216,10 +277,22 @@ impl FieldPass {
                 },
             ],
         });
+        let shader_src = match reactive_format {
+            Some(_) => reactive_shader(&soft_field_shader()),
+            None => soft_field_shader(),
+        };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("fx-field-soft-shader"),
-            source: wgpu::ShaderSource::Wgsl(soft_field_shader().into()),
+            source: wgpu::ShaderSource::Wgsl(shader_src.into()),
         });
+        let mut targets = vec![Some(wgpu::ColorTargetState {
+            format: color_format,
+            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
+        if let Some(format) = reactive_format {
+            targets.push(Some(reactive_target(format)));
+        }
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("fx-field-soft-pipeline"),
             layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -236,11 +309,7 @@ impl FieldPass {
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: color_format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &targets,
                 compilation_options: Default::default(),
             }),
             primitive: wgpu::PrimitiveState {
@@ -342,24 +411,52 @@ impl FieldPass {
         color_view: &wgpu::TextureView,
         depth_view: &wgpu::TextureView,
     ) {
+        self.draw_with_reactive(device, queue, prepared, color_view, depth_view, None);
+    }
+
+    /// [`draw`](Self::draw) plus the FSR reactive mask as a
+    /// second loaded attachment (requires
+    /// [`new_with_reactive`](Self::new_with_reactive)).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_with_reactive(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        prepared: &PreparedFields,
+        color_view: &wgpu::TextureView,
+        depth_view: &wgpu::TextureView,
+        reactive_view: Option<&wgpu::TextureView>,
+    ) {
         if prepared.count == 0 {
             return;
         }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("fx-field-soft-encoder"),
         });
+        let mut attachments = vec![Some(wgpu::RenderPassColorAttachment {
+            view: color_view,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Load,
+                store: wgpu::StoreOp::Store,
+            },
+            depth_slice: None,
+        })];
+        if let Some(view) = reactive_view {
+            attachments.push(Some(wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            }));
+        }
         {
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("fx-field-soft-pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: color_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                    depth_slice: None,
-                })],
+                color_attachments: &attachments,
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: depth_view,
                     depth_ops: Some(wgpu::Operations {
@@ -403,6 +500,17 @@ impl EffectQuadPass {
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
     ) -> Self {
+        Self::new_with_reactive(device, color_format, depth_format, None)
+    }
+
+    /// With `reactive_format`, the pass also writes the FSR
+    /// reactive mask (second target, max-blended alpha).
+    pub fn new_with_reactive(
+        device: &wgpu::Device,
+        color_format: wgpu::TextureFormat,
+        depth_format: wgpu::TextureFormat,
+        reactive_format: Option<wgpu::TextureFormat>,
+    ) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("fx-effect-quad-layout"),
             entries: &[
@@ -428,10 +536,22 @@ impl EffectQuadPass {
                 },
             ],
         });
+        let shader_src = match reactive_format {
+            Some(_) => reactive_shader(crate::render::EFFECT_QUAD_SHADER),
+            None => crate::render::EFFECT_QUAD_SHADER.to_string(),
+        };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("fx-effect-quad-shader"),
-            source: wgpu::ShaderSource::Wgsl(crate::render::EFFECT_QUAD_SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(shader_src.into()),
         });
+        let mut targets = vec![Some(wgpu::ColorTargetState {
+            format: color_format,
+            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
+        if let Some(format) = reactive_format {
+            targets.push(Some(reactive_target(format)));
+        }
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("fx-effect-quad-pipeline"),
             layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -448,11 +568,7 @@ impl EffectQuadPass {
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: color_format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &targets,
                 compilation_options: Default::default(),
             }),
             primitive: wgpu::PrimitiveState {
@@ -542,24 +658,52 @@ impl EffectQuadPass {
         color_view: &wgpu::TextureView,
         depth_view: &wgpu::TextureView,
     ) {
+        self.draw_with_reactive(device, queue, prepared, color_view, depth_view, None);
+    }
+
+    /// [`draw`](Self::draw) plus the FSR reactive mask as a
+    /// second loaded attachment (requires
+    /// [`new_with_reactive`](Self::new_with_reactive)).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_with_reactive(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        prepared: &PreparedQuads,
+        color_view: &wgpu::TextureView,
+        depth_view: &wgpu::TextureView,
+        reactive_view: Option<&wgpu::TextureView>,
+    ) {
         if prepared.count == 0 {
             return;
         }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("fx-effect-quad-encoder"),
         });
+        let mut attachments = vec![Some(wgpu::RenderPassColorAttachment {
+            view: color_view,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Load,
+                store: wgpu::StoreOp::Store,
+            },
+            depth_slice: None,
+        })];
+        if let Some(view) = reactive_view {
+            attachments.push(Some(wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            }));
+        }
         {
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("fx-effect-quad-pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: color_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                    depth_slice: None,
-                })],
+                color_attachments: &attachments,
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: depth_view,
                     depth_ops: Some(wgpu::Operations {
@@ -763,6 +907,25 @@ mod tests {
         assert!(soft.contains("soft_fade"));
         // The base shader stays texture-free (gate 2b.2's object).
         assert!(!FIELD_SHADER.contains("texture"));
+    }
+
+    #[test]
+    fn reactive_shader_derivation_anchors_hold() {
+        for base in [
+            soft_field_shader(),
+            crate::render::EFFECT_QUAD_SHADER.to_string(),
+        ] {
+            let reactive = reactive_shader(&base);
+            assert!(reactive.contains("fn fs_color("));
+            // The helper return carries no @location (naga
+            // rejects it on non-entry functions).
+            assert!(reactive.contains("-> vec4<f32>"));
+            assert!(!reactive.contains("-> @location(0) vec4<f32>"));
+            assert!(reactive.contains("@location(1) reactive: f32"));
+            assert!(reactive.contains("min(c.a, 0.9)"));
+            // Exactly one fragment entry point remains.
+            assert_eq!(reactive.matches("@fragment").count(), 1);
+        }
     }
 
     #[test]
