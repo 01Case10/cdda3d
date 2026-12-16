@@ -1694,12 +1694,20 @@ impl World {
                             false
                         } else {
                             self.ui.set_sub_cursor(n);
-                            // Settings > Options opens on
-                            // click (Enter's path); other
-                            // entries select only.
-                            if self.ui.cursor()
+                            // Settings > Options/managers
+                            // and New Game / World entries
+                            // open on click (Enter's path,
+                            // the Classic grid click's
+                            // shape); Load/Tutorial stay
+                            // display-only (save excluded).
+                            if (self.ui.cursor()
                                 == crate::ui::TAB_SETTINGS
-                                && matches!(n, 0 | 2 | 3 | 4)
+                                && matches!(n, 0 | 2 | 3 | 4))
+                                || matches!(
+                                    self.ui.cursor(),
+                                    crate::ui::TAB_NEW_GAME
+                                        | crate::ui::TAB_WORLD
+                                )
                             {
                                 let mut input = InputT::default();
                                 input.kind = InputKind::Key;
@@ -2660,6 +2668,402 @@ impl World {
                         || (!self.ui.diary_capturing()
                             && matches!(id, "dia-yes" | "dia-no"))
                     {
+                        false
+                    } else {
+                        return self.replay_key(reg, key);
+                    }
+                } else {
+                    false
+                }
+            }
+            // M8 Chargen + worldgen clicks (global Modern
+            // only): step/category tabs, row choose,
+            // steppers, search, collapse and modal rows
+            // are mouse-only selection through Ui methods;
+            // every world mutation returns a NewGameAction
+            // for the centralized executor; detail verbs
+            // with a Classic key replay that key. Modal
+            // text/confirm capture guards key replays so a
+            // click behind a popup never types.
+            UiState::CharGen
+            | UiState::WorldGen
+            | UiState::WorldGenMods
+            | UiState::WorldGenOptions
+            | UiState::TemplateSelect
+            | UiState::WorldManage
+                if self.ui.modern_remaining() =>
+            {
+                let view = self.ui_view(reg);
+                // Modal rows/buttons first.
+                if let Some(idx) = id
+                    .strip_prefix("cg-loc-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    match self.ui.cg_click_location(&view, idx) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if let Some(step) = match id {
+                    "cg-step-scenario" => Some(0usize),
+                    "cg-step-profession" => Some(1),
+                    "cg-step-stats" => Some(2),
+                    "cg-step-traits" => Some(3),
+                    "cg-step-skills" => Some(4),
+                    "cg-step-review" => Some(5),
+                    _ => None,
+                } {
+                    self.ui.cg_click_step(&view, step)
+                } else if let Some(tab) = match id {
+                    "cg-sub-scenario" => Some(1usize),
+                    "cg-sub-points" => Some(0),
+                    "cg-sub-profession" => Some(2),
+                    "cg-sub-background" => Some(3),
+                    _ => None,
+                } {
+                    self.ui.cg_click_subtab(&view, tab)
+                } else if id == "cg-search" {
+                    self.ui.cg_open_search()
+                } else if let Some(section) = match id {
+                    "cg-heading-positive" => Some("positive"),
+                    "cg-heading-negative" => Some("negative"),
+                    "cg-heading-neutral" => Some("neutral"),
+                    _ => None,
+                } {
+                    self.ui.cg_toggle_trait_section(section)
+                } else if let Some(rest) = id.strip_prefix("cg-stat-") {
+                    // Derived stepper ids cg-stat-{i}-minus/plus.
+                    let parsed = rest
+                        .strip_suffix("-minus")
+                        .map(|n| (n, -1))
+                        .or_else(|| rest.strip_suffix("-plus").map(|n| (n, 1)))
+                        .and_then(|(n, dir)| {
+                            n.parse::<usize>().ok().map(|i| (i, dir))
+                        });
+                    match parsed
+                        .and_then(|(i, dir)| self.ui.cg_click_stat_stepper(i, dir))
+                    {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if let Some(rest) = id.strip_prefix("cg-skill-") {
+                    let parsed = rest
+                        .strip_suffix("-minus")
+                        .map(|n| (n, -1))
+                        .or_else(|| rest.strip_suffix("-plus").map(|n| (n, 1)))
+                        .and_then(|(n, dir)| {
+                            n.parse::<usize>().ok().map(|i| (i, dir))
+                        });
+                    match parsed.and_then(|(i, dir)| {
+                        self.ui.cg_click_skill_stepper(&view, i, dir)
+                    }) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if let Some(idx) = id
+                    .strip_prefix("cg-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    match self.ui.cg_click_row(&view, idx) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        // Stats/skills select-only click.
+                        None => true,
+                    }
+                } else if id == "cg-stat-minus" || id == "cg-stat-plus" {
+                    let dir = if id.ends_with("minus") { -1 } else { 1 };
+                    // Cursor stat stepper (detail button).
+                    let idx = self
+                        .ui
+                        .chargen_menu_view(&view)
+                        .cursor
+                        .clamp(0, 3) as usize;
+                    match self.ui.cg_click_stat_stepper(idx, dir) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if id == "cg-skill-minus" || id == "cg-skill-plus" {
+                    let dir = if id.ends_with("minus") { -1 } else { 1 };
+                    let idx = self
+                        .ui
+                        .chargen_menu_view(&view)
+                        .cursor
+                        .max(0) as usize;
+                    match self.ui.cg_click_skill_stepper(&view, idx, dir) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if id == "cg-randomize" {
+                    match self.ui.cg_randomize_action(&view) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if id == "cg-reset" {
+                    match self.ui.cg_reset_action() {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if id == "cg-name-edit" {
+                    self.ui.cg_edit_name(&view)
+                } else if let Some(tab) = match id {
+                    "wg-tab-world" => Some(0usize),
+                    "wg-tab-cities" => Some(1),
+                    "wg-tab-monsters" => Some(2),
+                    "wg-tab-items" => Some(3),
+                    "wg-tab-mods" => Some(4),
+                    _ => None,
+                } {
+                    let (changed, action) = self.ui.wg_click_tab(tab);
+                    match action {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => changed,
+                    }
+                } else if id == "wg-search" {
+                    self.ui.wg_open_search()
+                } else if let Some(rest) = id.strip_prefix("wg-slider-") {
+                    let parsed = rest
+                        .strip_suffix("-minus")
+                        .map(|n| (n, -1))
+                        .or_else(|| rest.strip_suffix("-plus").map(|n| (n, 1)))
+                        .and_then(|(n, dir)| {
+                            n.parse::<usize>().ok().map(|i| (i, dir))
+                        });
+                    match parsed.and_then(|(i, dir)| {
+                        self.ui.wg_click_slider_stepper(i, dir)
+                    }) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if let Some(rest) = id.strip_prefix("wg-opt-") {
+                    if rest == "minus" || rest == "plus" {
+                        let dir = if rest == "minus" { -1 } else { 1 };
+                        let row = self
+                            .ui
+                            .worldgen_menu_view(&view)
+                            .cursor
+                            .clamp(0, 16) as usize;
+                        match self.ui.wg_click_option_stepper(row, dir) {
+                            Some(action) => {
+                                return self.execute_new_game_action(reg, action)
+                            }
+                            None => false,
+                        }
+                    } else {
+                        let parsed = rest
+                            .strip_suffix("-minus")
+                            .map(|n| (n, -1))
+                            .or_else(|| {
+                                rest.strip_suffix("-plus").map(|n| (n, 1))
+                            })
+                            .and_then(|(n, dir)| {
+                                n.parse::<usize>().ok().map(|i| (i, dir))
+                            });
+                        match parsed {
+                            Some((row, dir)) => {
+                                match self.ui.wg_click_option_stepper(row, dir)
+                                {
+                                    Some(action) => {
+                                        return self
+                                            .execute_new_game_action(reg, action)
+                                    }
+                                    None => false,
+                                }
+                            }
+                            None => match rest.parse::<usize>() {
+                                Ok(row) => self.ui.wg_click_option(row),
+                                Err(_) => false,
+                            },
+                        }
+                    }
+                } else if id == "wg-seed-minus" || id == "wg-seed-plus" {
+                    let dir = if id.ends_with("minus") { -1 } else { 1 };
+                    match self.ui.wg_click_option_stepper(16, dir) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if id == "wg-slider-minus" || id == "wg-slider-plus" {
+                    let dir = if id.ends_with("minus") { -1 } else { 1 };
+                    let cursor = self
+                        .ui
+                        .worldgen_menu_view(&view)
+                        .cursor
+                        .clamp(1, 3) as usize;
+                    match self.ui.wg_click_slider_stepper(cursor - 1, dir) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if let Some(idx) = match id {
+                    "wg-name" => Some(0usize),
+                    "wg-slider-0" => Some(1),
+                    "wg-slider-1" => Some(2),
+                    "wg-slider-2" => Some(3),
+                    "wg-action-finish" => Some(4),
+                    "wg-action-reset" => Some(5),
+                    "wg-action-randomize" => Some(6),
+                    _ => None,
+                } {
+                    match self.ui.wg_click_basic(&view, idx) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => true,
+                    }
+                } else if id == "wg-seed" {
+                    // Seed row: jump to its advanced row.
+                    let (changed, _) = self.ui.wg_click_tab(1);
+                    self.ui.wg_click_option(16);
+                    changed || true
+                } else if id == "wg-create" {
+                    self.ui.wg_click_finish(&view)
+                } else if id == "wg-reset" {
+                    self.ui.wg_click_reset()
+                } else if let Some(idx) = id
+                    .strip_prefix("tmpl-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    match self.ui.tmpl_click_row(&view, idx) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => true,
+                    }
+                } else if let Some(idx) = id
+                    .strip_prefix("wg-manage-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    match self.ui.manage_click_row(idx) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => true,
+                    }
+                } else if let Some(key) = match id {
+                    // Detail verbs replay their Classic key.
+                    "cg-choose" | "wg-opt-edit" | "wg-name-edit"
+                    | "wg-mod-toggle" | "tmpl-choose"
+                    | "cg-edit-confirm" | "wg-edit-confirm"
+                    | "tmpl-edit-confirm" | "cg-date-confirm"
+                    | "wg-date-confirm" => Some(ui_share::input::KEY_ENTER),
+                    "cg-next" | "cg-begin" => Some(ui_share::input::KEY_TAB),
+                    "cg-quit" | "wg-abort" | "wg-back" | "tmpl-back"
+                    | "wg-manage-back" | "cg-edit-cancel"
+                    | "wg-edit-cancel" | "tmpl-edit-cancel"
+                    | "cg-loc-cancel" | "cg-date-cancel"
+                    | "wg-date-cancel" => Some(ui_share::input::KEY_ESCAPE),
+                    "cg-sort" => Some('s' as i32),
+                    "cg-filter-reset" => Some('r' as i32),
+                    "cg-gender" => Some('@' as i32),
+                    "cg-outfit" => Some('$' as i32),
+                    "cg-random-name" => Some('n' as i32),
+                    "cg-random-desc" => Some('*' as i32),
+                    "cg-save-template" => Some('!' as i32),
+                    "cg-location" => Some('/' as i32),
+                    "cg-date-cataclysm" => Some('#' as i32),
+                    "cg-date-game" => Some('&' as i32),
+                    "cg-reset-calendar" => Some('~' as i32),
+                    "cg-reroll" => Some('%' as i32),
+                    "cg-reroll-scenario" => Some('^' as i32),
+                    "wg-random-name" => Some('*' as i32),
+                    "wg-randomize" => Some('a' as i32),
+                    "wg-advanced" => Some('s' as i32),
+                    "wg-mods" => Some('m' as i32),
+                    "wg-mod-save-default" => Some('s' as i32),
+                    "wg-mod-description" => Some('v' as i32),
+                    "cg-confirm-yes" | "wg-confirm-yes"
+                    | "tmpl-confirm-yes" => Some('y' as i32),
+                    "cg-confirm-no" | "wg-confirm-no"
+                    | "tmpl-confirm-no" => Some('n' as i32),
+                    "cg-template-load" | "tmpl-template-load" => {
+                        Some('l' as i32)
+                    }
+                    "cg-template-delete" | "tmpl-template-delete" => {
+                        Some('d' as i32)
+                    }
+                    "cg-template-cancel" | "tmpl-template-cancel" => {
+                        Some('c' as i32)
+                    }
+                    "cg-date-day-minus" | "wg-date-day-minus" => {
+                        Some(ui_share::input::KEY_LEFT)
+                    }
+                    "cg-date-day-plus" | "wg-date-day-plus" => {
+                        Some(ui_share::input::KEY_RIGHT)
+                    }
+                    "cg-date-week-minus" | "wg-date-week-minus" => {
+                        Some(ui_share::input::KEY_PAGE_UP)
+                    }
+                    "cg-date-week-plus" | "wg-date-week-plus" => {
+                        Some(ui_share::input::KEY_PAGE_DOWN)
+                    }
+                    "cg-date-hour-minus" | "wg-date-hour-minus" => {
+                        Some(ui_share::input::KEY_DOWN)
+                    }
+                    "cg-date-hour-plus" | "wg-date-hour-plus" => {
+                        Some(ui_share::input::KEY_UP)
+                    }
+                    "cg-date-reset" | "wg-date-reset" => Some('~' as i32),
+                    "wg-manage-choose" => {
+                        // Cursor entry's hotkey.
+                        let cursor = self
+                            .ui
+                            .world_manage_menu_view(&view)
+                            .cursor
+                            .clamp(0, 5) as usize;
+                        Some(['m', 's', 't', 'c', 'd', 'r'][cursor] as i32)
+                    }
+                    _ => None,
+                } {
+                    // Capturing guards: filter entry takes
+                    // printable keys as text; modal modes
+                    // only answer their own buttons (the
+                    // ids above that belong to the modal).
+                    let modal = self.ui.cg_capturing()
+                        && !self.ui.cg_filter_editing()
+                        && !self.ui.wg_search_capturing();
+                    let modal_button = [
+                        "-confirm-yes", "-confirm-no", "-edit-confirm",
+                        "-edit-cancel", "-template-load",
+                        "-template-delete", "-template-cancel",
+                        "-loc-cancel", "-date-day-minus",
+                        "-date-day-plus", "-date-week-minus",
+                        "-date-week-plus", "-date-hour-minus",
+                        "-date-hour-plus", "-date-confirm",
+                        "-date-cancel", "-date-reset",
+                    ]
+                    .iter()
+                    .any(|suffix| id.ends_with(suffix));
+                    if (self.ui.cg_filter_editing()
+                        || self.ui.wg_search_capturing())
+                        && key != ui_share::input::KEY_ESCAPE
+                        && key != ui_share::input::KEY_ENTER
+                    {
+                        false
+                    } else if modal && !modal_button {
+                        false
+                    } else if !modal && modal_button {
+                        // Modal buttons only exist inside
+                        // their modal.
                         false
                     } else {
                         return self.replay_key(reg, key);
@@ -6442,6 +6846,81 @@ impl World {
                 self.ui_flush(reg)
             }
             NewGameAction::ManageWorld(idx) => self.manage_world(reg, idx),
+            NewGameAction::ResetChargenStep(tab) => {
+                // M8 step reset: that Classic tab's
+                // choices back to the default build's.
+                if let Some(session) = &mut self.new_game {
+                    let default = CharBuild::default_build();
+                    match tab {
+                        0 => session.pool = session.world.initial_pool(),
+                        1 => {
+                            session.build.scenario = default.scenario;
+                            session.build.location = None;
+                            session.build.start_cataclysm =
+                                default.start_cataclysm;
+                            session.build.start_game = default.start_game;
+                        }
+                        2 => session.build.profession = default.profession,
+                        3 => session.build.hobbies = default.hobbies,
+                        4 => session.build.stats = default.stats,
+                        5 => session.build.traits.clear(),
+                        6 => session.build.skills.clear(),
+                        _ => {
+                            session.build.name = default.name;
+                            session.build.male = default.male;
+                            session.build.outfit_male = default.outfit_male;
+                            session.build.age = default.age;
+                            session.build.height_cm = default.height_cm;
+                            session.build.blood = default.blood;
+                            session.build.location = None;
+                        }
+                    }
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::RandomizeStats => {
+                if let Some(session) = &mut self.new_game {
+                    let mut rng = crate::world::Rng::new(
+                        session.world.seed ^ (self.game_turn + 0x57a7),
+                    );
+                    session.build.stats = [
+                        6 + rng.below(7) as i32,
+                        6 + rng.below(7) as i32,
+                        6 + rng.below(7) as i32,
+                        6 + rng.below(7) as i32,
+                    ];
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::RandomizeSkills => {
+                if let Some(session) = &mut self.new_game {
+                    let mut rng = crate::world::Rng::new(
+                        session.world.seed ^ (self.game_turn + 0x51c1),
+                    );
+                    session.build.skills.clear();
+                    let skills: Vec<String> = reg
+                        .skills()
+                        .iter()
+                        .filter(|sk| {
+                            sk.display_category.as_deref() != Some("none")
+                        })
+                        .map(|sk| sk.id.clone())
+                        .collect();
+                    for _ in 0..3 {
+                        if skills.is_empty() {
+                            break;
+                        }
+                        let id =
+                            skills[rng.below(skills.len() as u64) as usize]
+                                .clone();
+                        session
+                            .build
+                            .skills
+                            .insert(id, 1 + rng.below(3) as i32);
+                    }
+                }
+                self.ui_flush(reg)
+            }
         }
     }
 

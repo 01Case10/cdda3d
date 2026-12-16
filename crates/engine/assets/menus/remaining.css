@@ -310,3 +310,34 @@ main.m1-wrap {
   margin-bottom: 6px;
   font-size: 13px;
 }
+
+/* M8 Chargen (mockup 20) + Worldgen (mockup 21):
+   points header, inline steppers, stat bars. */
+.m8-points { color: #6fc3ff; font-size: 15px; }
+.m8-stepper {
+  display: inline-block;
+  padding: 1px 7px;
+  margin: 0 4px;
+  border: 1px solid #3a4452;
+  border-radius: 3px;
+  color: #c8d4e4;
+}
+.m8-stepper:hover { background: #24344a; color: #ffffff; }
+.m8-value { display: inline-block; min-width: 44px; text-align: center; }
+.m8-bar {
+  display: inline-block;
+  width: 150px;
+  height: 10px;
+  margin-left: 10px;
+  border: 1px solid #3a4452;
+  vertical-align: middle;
+}
+.m8-bar-fill { display: block; height: 100%; background: #4da3e8; }
+.m8-detail { width: 340px; }
+.m8-detail .m1-btns .rem-btn {
+  width: 150px;
+  padding: 5px 8px;
+  margin-right: 6px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}

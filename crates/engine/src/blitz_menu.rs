@@ -175,6 +175,12 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
         // M7 Managers hub + Diary (mockups 13/14).
         Some("managers") => return managers_view_html(view),
         Some("diary") => return diary_view_html(view),
+        // M8 Chargen + worldgen (mockups 20/21).
+        Some("chargen") => return chargen_view_html(view),
+        Some("worldgen") => return worldgen_view_html(view),
+        Some("templates") | Some("world-manage") => {
+            return m8_list_view_html(view)
+        }
         _ => {}
     }
     let rows = view.rows.as_deref().unwrap_or(&[]);
@@ -1743,6 +1749,193 @@ fn diary_view_html(view: &MenuViewT) -> String {
         m7_rows_html(view),
         esc(pstr(&view.footer)),
         m1_detail_html_class(view, "m7-diary-detail")
+    ))
+}
+
+/// M8 row rendering: headings with collapse marks,
+/// inline [-]/[+] steppers (derived ids the hit-test
+/// knows: cg-stat-{i}-minus/plus, cg-skill-{i}-minus/
+/// plus, wg-slider-{i}-minus/plus, wg-opt-{row}-minus/
+/// plus, wg-seed-minus/plus) and stat bars from the
+/// payload columns. `steppers` names the row family.
+fn m8_rows_html(view: &MenuViewT) -> String {
+    let rows = view.rows.as_deref().unwrap_or(&[]);
+    let note = pstr(&view.list_note);
+    let mut out = String::new();
+    if !note.is_empty() {
+        out.push_str(&format!(
+            r#"<div class="rem-line rem-dim m6-empty">{}</div>"#,
+            esc(note)
+        ));
+    }
+    let flags = view.flags.as_deref().unwrap_or(&[]);
+    let has_flag = |f: &str| flags.iter().any(|x| x == f);
+    for row in rows {
+        if row.kind == MenuRowKind::Heading {
+            let mark = if row.collapsed { "[+]" } else { "[-]" };
+            let count = if row.count > 0 {
+                format!(" ({})", row.count)
+            } else {
+                String::new()
+            };
+            out.push_str(&format!(
+                r#"<div class="m1-heading" id="{}">{mark} {}{count}</div>"#,
+                escape_html(pstr(&row.id)),
+                esc(pstr(&row.label))
+            ));
+            continue;
+        }
+        let sel = if row.selected { " selected" } else { "" };
+        let disabled = if row.enabled { "" } else { " m1-row-disabled" };
+        let detail = pstr(&row.detail);
+        let detail_html = if detail.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<span class="m3-row-detail">{}</span>"#, esc(detail))
+        };
+        let cols = row.columns.as_deref().unwrap_or(&[]);
+        let col = |i: usize| cols.get(i).map(|s| s.as_str()).unwrap_or("");
+        let id = pstr(&row.id);
+        // Inline stepper + bar/value cell per family.
+        let right = if has_flag("step:stats") && id.starts_with("cg-row-") {
+            let pct: i32 = col(1).parse().unwrap_or(0);
+            format!(
+                r#"<span class="m8-stepper" id="cg-stat-{0}-minus">[-]</span><span class="m8-value">{1}</span><span class="m8-stepper" id="cg-stat-{0}-plus">[+]</span><span class="m8-bar"><span class="m8-bar-fill" style="width:{pct}%"></span></span>"#,
+                row.ordinal,
+                esc(col(0))
+            )
+        } else if has_flag("step:skills") && id.starts_with("cg-row-") {
+            format!(
+                r#"<span class="m8-stepper" id="cg-skill-{0}-minus">[-]</span><span class="m8-value">{1}</span><span class="m8-stepper" id="cg-skill-{0}-plus">[+]</span>"#,
+                row.ordinal,
+                esc(pstr(&row.checked_text))
+            )
+        } else if id.starts_with("wg-slider-") {
+            let slider = row.ordinal - 1;
+            format!(
+                r#"<span class="m8-stepper" id="wg-slider-{slider}-minus">[-]</span><span class="m8-value">{}</span><span class="m8-stepper" id="wg-slider-{slider}-plus">[+]</span>"#,
+                esc(pstr(&row.checked_text))
+            )
+        } else if id == "wg-seed" {
+            format!(
+                r#"<span class="m8-stepper" id="wg-seed-minus">[-]</span><span class="m8-value">{}</span><span class="m8-stepper" id="wg-seed-plus">[+]</span>"#,
+                esc(pstr(&row.checked_text))
+            )
+        } else if id.starts_with("wg-opt-") {
+            format!(
+                r#"<span class="m8-stepper" id="wg-opt-{0}-minus">[-]</span><span class="m8-value">{1}</span><span class="m8-stepper" id="wg-opt-{0}-plus">[+]</span>"#,
+                row.ordinal,
+                esc(pstr(&row.checked_text))
+            )
+        } else {
+            format!(
+                r#"<span class="m1-col">{}</span>"#,
+                esc(pstr(&row.checked_text))
+            )
+        };
+        out.push_str(&format!(
+            r#"<div class="rem-row{sel}{disabled}" id="{}"><span class="grow">{} {detail_html}</span>{right}</div>"#,
+            escape_html(id),
+            esc(pstr(&row.label))
+        ));
+    }
+    out
+}
+
+/// M8 search box (chargen list steps / worldgen
+/// options): fixed template id, match count.
+fn m8_search_html(view: &MenuViewT, search_id: &str, placeholder: &str) -> String {
+    let editing = view
+        .flags
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .any(|f| f == "editing");
+    let search = pstr(&view.search_text);
+    let shown = if search.is_empty() && !editing {
+        format!(r#"<span class="rem-dim">{placeholder}</span>"#)
+    } else {
+        format!("{}{}", esc(search), if editing { "▌" } else { "" })
+    };
+    format!(
+        r#"<div class="rem-search" id="{search_id}">Search: {shown} <span class="rem-dim">({} matches)</span></div>"#,
+        view.match_count
+    )
+}
+
+/// The Chargen document from its payload alone (M8,
+/// mockup 20, D5): six step tabs (+ Classic subtabs),
+/// points header always visible, search on list steps,
+/// stat/skill steppers + bars, traits collapse
+/// headings, detail with applicable verbs, Review
+/// verdict. Name/modal text entry rides edit_text.
+fn chargen_view_html(view: &MenuViewT) -> String {
+    let flags = view.flags.as_deref().unwrap_or(&[]);
+    let classic_tab = flags
+        .iter()
+        .find_map(|f| f.strip_prefix("classic-tab:"))
+        .unwrap_or("");
+    let search = if matches!(classic_tab, "1" | "2" | "3" | "5") {
+        m8_search_html(view, "cg-search", "filter...")
+    } else {
+        String::new()
+    };
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="m8-points">{}</span></div>
+{}{}{}{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m3_tabs_html(view),
+        m7_subtabs_html(view),
+        search,
+        m7_edit_html(view),
+        m8_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m8-detail")
+    ))
+}
+
+/// The Worldgen document from its payload alone (M8,
+/// mockup 21): World/Cities/Monsters/Items/Mods tabs,
+/// search across options, slider/option steppers,
+/// detail description + range, reset defaults +
+/// Create world buttons.
+fn worldgen_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m3_tabs_html(view),
+        m8_search_html(view, "wg-search", "options..."),
+        m7_edit_html(view),
+        m8_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m8-detail")
+    ))
+}
+
+/// M8 Preset Character / World manage documents:
+/// clickable entry list + detail (Classic verbs).
+fn m8_list_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m7_edit_html(view),
+        m8_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m8-detail")
     ))
 }
 
@@ -4703,11 +4896,14 @@ pub fn render_menu_frame(
         "managers" => open_managers_world(&defs, &scene, false)?,
         "managers-safemode" => open_managers_world(&defs, &scene, true)?,
         "diary" => open_diary_world(&defs, &scene)?,
+        "chargen-stats" => open_chargen_world(&defs, &scene, "stats")?,
+        "chargen-traits" => open_chargen_world(&defs, &scene, "traits")?,
+        "worldgen" => open_worldgen_world(&defs, &scene)?,
         "two-source-adjacent" => open_two_source_world(&defs, &scene, false)?,
         "two-source-vehicle" => open_two_source_world(&defs, &scene, true)?,
         other => {
             return Err(format!(
-                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-repair\", \"inventory-collapsed\", \"crafting\", \"crafting-batch\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\", \"list-items\", \"bionics\", \"mutations\", \"medical\", \"construction\", \"zones\", \"overmap\", \"missions\", \"missions-populated\", \"factions\", \"dialogue\", \"trade\", \"managers\", \"managers-safemode\", \"diary\", \"two-source-adjacent\", \"two-source-vehicle\", \"equipment\" or \"equipment-empty\")"
+                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-repair\", \"inventory-collapsed\", \"crafting\", \"crafting-batch\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\", \"list-items\", \"bionics\", \"mutations\", \"medical\", \"construction\", \"zones\", \"overmap\", \"missions\", \"missions-populated\", \"factions\", \"dialogue\", \"trade\", \"managers\", \"managers-safemode\", \"diary\", \"chargen-stats\", \"chargen-traits\", \"worldgen\", \"two-source-adjacent\", \"two-source-vehicle\", \"equipment\" or \"equipment-empty\")"
             ))
         }
     };
@@ -4959,7 +5155,9 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
         // M6 fixed template ids: Missions/Factions search.
         | "mis-search" | "fac-search"
         // M7 fixed template ids: Managers hub search.
-        | "mgr-search" => {
+        | "mgr-search"
+        // M8 fixed template ids: chargen/worldgen search.
+        | "cg-search" | "wg-search" => {
             return true
         }
         _ => {}
@@ -4990,6 +5188,57 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
             .unwrap_or(&[])
             .iter()
             .any(|slot| pstr(&slot.slot_id) == slug);
+    }
+    // M8 inline steppers: cg-stat-{i}-minus/plus and
+    // cg-skill-{i}-minus/plus ride their rows;
+    // wg-slider-{i}-minus/plus, wg-opt-{row}-minus/plus
+    // and wg-seed-minus/plus likewise.
+    if matches!(id, "wg-seed-minus" | "wg-seed-plus") {
+        return view
+            .rows
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .any(|row| pstr(&row.id) == "wg-seed");
+    }
+    for (prefix, row_prefix) in [
+        ("cg-stat-", "cg-row-"),
+        ("cg-skill-", "cg-row-"),
+        ("wg-opt-", "wg-opt-"),
+    ] {
+        if let Some(rest) = id.strip_prefix(prefix) {
+            let n = rest
+                .strip_suffix("-minus")
+                .or_else(|| rest.strip_suffix("-plus"))
+                .and_then(|n| n.parse::<i32>().ok());
+            return match n {
+                Some(n) => view
+                    .rows
+                    .as_deref()
+                    .unwrap_or(&[])
+                    .iter()
+                    .any(|row| {
+                        row.ordinal == n
+                            && pstr(&row.id).starts_with(row_prefix)
+                    }),
+                None => false,
+            };
+        }
+    }
+    if let Some(rest) = id.strip_prefix("wg-slider-") {
+        let n = rest
+            .strip_suffix("-minus")
+            .or_else(|| rest.strip_suffix("-plus"))
+            .and_then(|n| n.parse::<i32>().ok());
+        return match n {
+            Some(n) => view
+                .rows
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .any(|row| pstr(&row.id) == format!("wg-slider-{n}")),
+            None => false,
+        };
     }
     // Recipe favourite stars: craft-fav-{ordinal}.
     if let Some(n) = id
@@ -6158,6 +6407,26 @@ pub fn build_diary_document(world: &World, reg: &DefRegistry, w: u32, h: u32) ->
     build_remaining_document(&diary_html(world, reg), w, h)
 }
 
+/// M8 Chargen: step tabs + points + steppers.
+pub fn chargen_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.chargen_menu_view(&view))
+}
+
+pub fn build_chargen_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&chargen_html(world, reg), w, h)
+}
+
+/// M8 Worldgen: category tabs + option steppers.
+pub fn worldgen_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.worldgen_menu_view(&view))
+}
+
+pub fn build_worldgen_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&worldgen_html(world, reg), w, h)
+}
+
 pub fn build_zones_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
     build_remaining_document(&zones_html(world, reg), w, h)
 }
@@ -6814,6 +7083,80 @@ pub fn open_diary_world(
     world.apply_input(&reg, &enter_input());
     if world.ui_state() != sim::ui::UiState::Diary {
         return Err("staging did not leave Diary open".to_string());
+    }
+    Ok((world, reg))
+}
+
+
+/// Capture staging (M8): Modern chargen on the Stats
+/// or Traits step, reached through the MainMenu New
+/// Game click path (menu-action item, worldgen Create
+/// confirm, step tab click, stat steppers for the
+/// mockup-20 shape).
+pub fn open_chargen_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+    step: &str,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let mut scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    scene.ui_start = Some("main-menu".to_string());
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    let action = |world: &mut World, id: &str| {
+        let mut input = InputT::default();
+        input.kind = InputKind::Text;
+        input.text = Some(format!("menu-action:{id}"));
+        input.pressed = true;
+        world.apply_input(&reg, &input);
+    };
+    world.apply_input(&reg, &key_input('n'));
+    action(&mut world, "rem-menu-item-0");
+    action(&mut world, "wg-create");
+    action(&mut world, "wg-confirm-yes");
+    if world.ui_state() != sim::ui::UiState::CharGen {
+        return Err("staging did not leave CharGen open".to_string());
+    }
+    action(&mut world, &format!("cg-step-{step}"));
+    if step == "stats" {
+        action(&mut world, "cg-stat-0-plus");
+        action(&mut world, "cg-stat-0-plus");
+        action(&mut world, "cg-stat-1-plus");
+        action(&mut world, "cg-stat-1-plus");
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M8): Modern worldgen on the
+/// Monsters tab (advanced options + steppers, mockup
+/// 21 shape), via the MainMenu World click path.
+pub fn open_worldgen_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let mut scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    scene.ui_start = Some("main-menu".to_string());
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    let action = |world: &mut World, id: &str| {
+        let mut input = InputT::default();
+        input.kind = InputKind::Text;
+        input.text = Some(format!("menu-action:{id}"));
+        input.pressed = true;
+        world.apply_input(&reg, &input);
+    };
+    world.apply_input(&reg, &key_input('w'));
+    action(&mut world, "rem-menu-item-0");
+    if world.ui_state() != sim::ui::UiState::WorldGen {
+        return Err("staging did not leave WorldGen open".to_string());
+    }
+    action(&mut world, "wg-slider-0-plus");
+    action(&mut world, "wg-tab-monsters");
+    if world.ui_state() != sim::ui::UiState::WorldGenOptions {
+        return Err("staging did not leave advanced options open".to_string());
     }
     Ok((world, reg))
 }

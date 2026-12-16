@@ -6177,12 +6177,8 @@ impl World {
             // M4: Construction/Zones follow the global
             // style (Modern documents, mockups 09/10).
             | UiState::SortArmor
-            | UiState::WorldGen
-            | UiState::WorldGenMods
-            | UiState::WorldGenOptions
-            | UiState::CharGen
-            | UiState::TemplateSelect
-            | UiState::WorldManage
+            // M8: chargen/worldgen/templates/manage
+            // follow the global style (mockups 20/21).
             | UiState::DebugMenu
             | UiState::DebugMode
             | UiState::DebugPick
@@ -6326,15 +6322,22 @@ impl World {
                 UiState::Diary | UiState::Scores => {
                     self.ui.diary_menu_view(&view)
                 }
+                // M8 Chargen + worldgen (mockups 20/21).
+                UiState::CharGen => self.ui.chargen_menu_view(&view),
+                UiState::WorldGen
+                | UiState::WorldGenMods
+                | UiState::WorldGenOptions => {
+                    self.ui.worldgen_menu_view(&view)
+                }
+                UiState::TemplateSelect => {
+                    self.ui.templates_menu_view(&view)
+                }
+                UiState::WorldManage => {
+                    self.ui.world_manage_menu_view(&view)
+                }
                 UiState::Gameplay
                 | UiState::ActionMenu
                 | UiState::SortArmor
-                | UiState::WorldGen
-                | UiState::WorldGenMods
-                | UiState::WorldGenOptions
-                | UiState::CharGen
-                | UiState::TemplateSelect
-                | UiState::WorldManage
                 | UiState::DebugMenu
                 | UiState::DebugMode
                 | UiState::DebugPick

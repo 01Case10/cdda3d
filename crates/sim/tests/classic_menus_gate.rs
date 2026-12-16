@@ -3668,8 +3668,8 @@ fn aim_unaimed_shot_misses_seeded() {
 // POINTS/SCENARIO/PROFESSION/BACKGROUND/STATS/TRAITS/SKILLS/
 // DESCRIPTION (Tab/Shift+Tab), finishing with Tab on DESCRIPTION
 // (query_yn). Load/Tutorial stay display-only (save system
-// excluded). Interim Modern: the new states render the Classic
-// grid under global Modern with no MenuView/HudView publish.
+// excluded). M8 Modern: step-tab chargen + worldgen documents
+// publish MenuView/HudView; Classic grid is the parity oracle.
 // ---------------------------------------------------------------------
 
 const KEY_UP10: i32 = 0x1012;
@@ -4011,16 +4011,26 @@ fn play_now_and_world_tab_and_templates() {
 }
 
 #[test]
-fn interim_modern_slice10_classic_grid_no_publish() {
+fn modern_slice10_worldgen_chargen_publish() {
+    // M8: interim removed — Modern worldgen/chargen
+    // publish MenuView + seated HudView (mockups
+    // 20/21); the Classic grid still renders beneath
+    // (parity oracle), the engine draws the document.
     let (mut world, reg) = build_menu(MenuStyle::Modern);
     drive(&mut world, &reg, "n");
     let msgs = world.apply_input(&reg, &code(KEY_ENTER));
-    assert_eq!(state(&world), "WorldGen", "Modern New Game enters worldgen interim");
+    assert_eq!(state(&world), "WorldGen", "Modern New Game enters worldgen");
     assert!(contains(&world, "< Create World >"), "Classic grid: {:?}", rows(&world));
     assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_) | MessageT::HudView(_))),
-        "interim: no MenuView/HudView publish: {msgs:?}"
+        msgs.iter().any(|m| matches!(m, MessageT::MenuView(_)))
+            && msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "M8: MenuView/HudView publish: {msgs:?}"
     );
+    let view = msgs.iter().find_map(|m| match m {
+        MessageT::MenuView(v) => Some(&**v),
+        _ => None,
+    }).expect("worldgen MenuView");
+    assert_eq!(view.menu_id.as_deref(), Some("worldgen"));
     finish_worldgen(&mut world, &reg);
     assert!(contains(&world, "[POINTS]"), "chargen Classic grid under Modern: {:?}", rows(&world));
 }

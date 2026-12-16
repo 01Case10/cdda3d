@@ -2184,22 +2184,27 @@ pub enum UiState {
     /// `show_worldgen_basic` (worldfactory.cpp) -- world
     /// name + the three WORLDGEN sliders, [m] mods, [s]
     /// advanced, [f] finish, [a] randomize, [r] reset.
-    /// Interim Classic (chargen.rs module docs).
+    /// M8: Modern publishes the worldgen document
+    /// (mockup 21, World tab); Classic grid unchanged.
     WorldGen,
-    /// Mod manager (slice 10): CDDA MODMANAGER_DIALOG
-    /// over the core-only mod corpus. Interim Classic.
+    /// Mod manager (slice 10; M8 Mods tab): CDDA
+    /// MODMANAGER_DIALOG over the core-only mod corpus.
     WorldGenMods,
-    /// Worldgen advanced settings (slice 10): CDDA
-    /// world_default options. Interim Classic.
+    /// Worldgen advanced settings (slice 10; M8
+    /// Cities/Monsters/Items tabs): CDDA world_default
+    /// options.
     WorldGenOptions,
-    /// Character creation (slice 10): CDDA
-    /// `avatar::create` eight tabs. Interim Classic.
+    /// Character creation (slice 10; M8 step tabs,
+    /// mockup 20/D5): CDDA `avatar::create` eight tabs
+    /// mapped onto six clickable steps.
     CharGen,
-    /// Preset Character template list (slice 10):
-    /// in-memory templates (save excluded). Interim.
+    /// Preset Character template list (slice 10; M8
+    /// Modern document): in-memory templates (save
+    /// excluded).
     TemplateSelect,
-    /// World tab manage-world uilist (slice 10):
-    /// main_menu.cpp world_tab entries. Interim.
+    /// World tab manage-world uilist (slice 10; M8
+    /// Modern document): main_menu.cpp world_tab
+    /// entries.
     WorldManage,
     /// Slice 11 (Modern M6): the `C` chat menu
     /// (game::chat uilist, "What do you want to do?").
@@ -2467,12 +2472,10 @@ impl UiState {
                 // M4: Construction/Zones publish Modern
                 // documents (mockups 09/10).
                 | UiState::SortArmor
-                | UiState::WorldGen
-                | UiState::WorldGenMods
-                | UiState::WorldGenOptions
-                | UiState::CharGen
-                | UiState::TemplateSelect
-                | UiState::WorldManage
+                // M8: WorldGen/WorldGenMods/
+                // WorldGenOptions/CharGen/TemplateSelect/
+                // WorldManage publish Modern documents
+                // (mockups 20/21); Classic grids unchanged.
                 | UiState::DebugMenu
                 | UiState::DebugMode
                 | UiState::DebugPick
@@ -6339,6 +6342,14 @@ pub struct Ui {
     adv_cursor: usize,
     tmpl_cursor: usize,
     manage_cursor: usize,
+    /// M8 Modern worldgen category tab (0 World,
+    /// 1 Cities, 2 Monsters, 3 Items, 4 Mods) and its
+    /// mouse-opened option search (Classic advanced
+    /// settings have no FILTER binding; the mgr_filter
+    /// shape). Traits section collapse (Modern only).
+    wg_tab: usize,
+    wg_filter: TextFilter,
+    cg_trait_collapsed: std::collections::HashSet<&'static str>,
 }
 
 /// Slice 10 modal sub-modes (query_yn / string_input /
@@ -6628,6 +6639,9 @@ impl Ui {
             adv_cursor: 0,
             tmpl_cursor: 0,
             manage_cursor: 0,
+            wg_tab: 0,
+            wg_filter: TextFilter::default(),
+            cg_trait_collapsed: std::collections::HashSet::new(),
         }
     }
 
@@ -15165,6 +15179,1686 @@ impl Ui {
         out
     }
 
+    // ---- M8 Chargen + worldgen (mockups 20/21) ----
+    // Chargen: six clickable step tabs (D5) over the
+    // Classic eight tabs, mapped honestly — Scenario
+    // step carries SCENARIO + POINTS subtabs, Profession
+    // carries PROFESSION + BACKGROUND, Review is
+    // DESCRIPTION. Points ride header_line on every
+    // step; stat/skill rows carry [-]/[+] steppers and
+    // bars (columns: value, bar pct, descriptor);
+    // traits collapse by point sign; Review's verdict
+    // names an invalid build. Worldgen: one document
+    // over basic/advanced/mods with World/Cities/
+    // Monsters/Items/Mods tabs (advanced rows grouped
+    // under category headings so Classic j/k walks the
+    // same 17 rows), option steppers, detail
+    // description+range, search across options.
+    // Templates/world-manage publish their own small
+    // documents. No payload schema change
+    // (tabs/subtabs/rows/detail/edit_text carry it);
+    // clicks dispatch through the centralized
+    // execute_new_game_action (rules.rs).
+
+    /// Classic chargen tab -> Modern step index.
+    fn cg_step_of(tab: usize) -> usize {
+        match tab {
+            0 | 1 => 0,
+            2 | 3 => 1,
+            4 => 2,
+            5 => 3,
+            6 => 4,
+            _ => 5,
+        }
+    }
+
+    pub fn cg_click_step(&mut self, view: &UiView, step: usize) -> bool {
+        if self.cg_mode != CgMode::Normal || step > 5 {
+            return false;
+        }
+        let tab = [1usize, 2, 4, 5, 6, 7][step];
+        self.cg_goto_tab(view, tab)
+    }
+
+    pub fn cg_click_subtab(&mut self, view: &UiView, tab: usize) -> bool {
+        if self.cg_mode != CgMode::Normal || tab > 3 {
+            return false;
+        }
+        self.cg_goto_tab(view, tab)
+    }
+
+    /// List/pool/review row click: select + activate
+    /// (the Classic Enter path for that row). Stats and
+    /// skills rows select only — their steppers adjust.
+    pub fn cg_click_row(
+        &mut self,
+        view: &UiView,
+        idx: usize,
+    ) -> Option<crate::chargen::NewGameAction> {
+        if self.cg_mode != CgMode::Normal || idx >= self.cg_list_len(view) {
+            return None;
+        }
+        self.cg_cursors[self.cg_tab] = idx;
+        if matches!(self.cg_tab, 4 | 6) {
+            return None;
+        }
+        let (_, action) = self.cg_activate(view);
+        action
+    }
+
+    pub fn cg_click_stat_stepper(
+        &mut self,
+        index: usize,
+        dir: i32,
+    ) -> Option<crate::chargen::NewGameAction> {
+        if self.cg_mode != CgMode::Normal || index >= 4 {
+            return None;
+        }
+        self.cg_cursors[4] = index;
+        Some(crate::chargen::NewGameAction::StatAdjust { index, dir })
+    }
+
+    pub fn cg_click_skill_stepper(
+        &mut self,
+        view: &UiView,
+        idx: usize,
+        dir: i32,
+    ) -> Option<crate::chargen::NewGameAction> {
+        if self.cg_mode != CgMode::Normal {
+            return None;
+        }
+        let skill = view.chargen.skills.get(idx)?;
+        self.cg_cursors[6] = idx;
+        Some(crate::chargen::NewGameAction::SkillAdjust {
+            id: skill.id.clone(),
+            dir,
+        })
+    }
+
+    /// Search-box click on a list step: Classic FILTER
+    /// entry (`f` path), no-op while already editing.
+    pub fn cg_open_search(&mut self) -> bool {
+        if self.cg_mode != CgMode::Normal {
+            return false;
+        }
+        match Self::cg_filter_slot(self.cg_tab) {
+            Some(slot) if !self.cg_filters[slot].editing() => {
+                self.cg_filters[slot].open_edit()
+            }
+            _ => false,
+        }
+    }
+
+    pub fn cg_filter_editing(&self) -> bool {
+        Self::cg_filter_slot(self.cg_tab)
+            .is_some_and(|slot| self.cg_filters[slot].editing())
+    }
+
+    pub fn cg_toggle_trait_section(&mut self, section: &'static str) -> bool {
+        if !self.cg_trait_collapsed.remove(section) {
+            self.cg_trait_collapsed.insert(section);
+        }
+        true
+    }
+
+    /// Detail Randomize button: Classic `*` on list
+    /// tabs, whole-description random on Review, pool
+    /// cycle on POINTS, seeded stat/skill randomize
+    /// (M8 actions) on Stats/Skills.
+    pub fn cg_randomize_action(
+        &self,
+        view: &UiView,
+    ) -> Option<crate::chargen::NewGameAction> {
+        use crate::chargen::NewGameAction;
+        if self.cg_mode != CgMode::Normal {
+            return None;
+        }
+        Some(match self.cg_tab {
+            0 => {
+                let session = view.chargen.session.as_ref()?;
+                let offered = session.world.offered_pools();
+                let at = offered.iter().position(|p| *p == session.pool).unwrap_or(0);
+                NewGameAction::SetPool(offered[(at + 1) % offered.len()])
+            }
+            1 => NewGameAction::RandomizeScenario,
+            2 => NewGameAction::RandomizeProfession,
+            3 => NewGameAction::RandomizeHobby,
+            4 => NewGameAction::RandomizeStats,
+            5 => NewGameAction::RandomizeTraits,
+            6 => NewGameAction::RandomizeSkills,
+            _ => NewGameAction::RandomDescription,
+        })
+    }
+
+    pub fn cg_reset_action(&self) -> Option<crate::chargen::NewGameAction> {
+        if self.cg_mode != CgMode::Normal {
+            return None;
+        }
+        Some(crate::chargen::NewGameAction::ResetChargenStep(self.cg_tab))
+    }
+
+    /// Location-picker row click (modal): select +
+    /// Enter, the Classic picker path.
+    pub fn cg_click_location(
+        &mut self,
+        view: &UiView,
+        idx: usize,
+    ) -> Option<crate::chargen::NewGameAction> {
+        if !matches!(self.cg_mode, CgMode::LocationSelect { .. })
+            || idx > view.chargen.locations.len()
+        {
+            return None;
+        }
+        self.cg_mode = CgMode::LocationSelect { cursor: idx };
+        let (_, action) = self.apply_new_game_key(KEY_ENTER, 0, view);
+        action
+    }
+
+    /// Modal detail override shared by the M8
+    /// documents: (detail, edit_text, edit_prompt,
+    /// rows override). None in Normal mode.
+    fn cg_modal_detail(
+        &self,
+        view: &UiView,
+        prefix: &str,
+    ) -> Option<(
+        MenuDetailT,
+        Option<String>,
+        Option<String>,
+        Option<Vec<MenuRowT>>,
+    )> {
+        let mut detail = MenuDetailT::default();
+        match &self.cg_mode {
+            CgMode::Normal => None,
+            CgMode::Confirm { prompt, .. } => {
+                detail.title = Some(prompt.clone());
+                detail.description = Some("(y)es / (n)o".to_string());
+                detail.buttons = Some(vec![
+                    menu_button(
+                        &format!("{prefix}-confirm-yes"),
+                        "Yes (y)",
+                        &['y' as i32],
+                    ),
+                    menu_button(
+                        &format!("{prefix}-confirm-no"),
+                        "No (n)",
+                        &['n' as i32],
+                    ),
+                ]);
+                Some((detail, None, None, None))
+            }
+            CgMode::TextEdit { title, buf, .. } => {
+                detail.title = Some(title.clone());
+                detail.description =
+                    Some("Type, Enter confirms, Esc cancels.".to_string());
+                detail.buttons = Some(vec![
+                    menu_button(
+                        &format!("{prefix}-edit-confirm"),
+                        "Confirm (Enter)",
+                        &[KEY_ENTER],
+                    ),
+                    menu_button(
+                        &format!("{prefix}-edit-cancel"),
+                        "Cancel (Esc)",
+                        &[KEY_ESCAPE],
+                    ),
+                ]);
+                Some((detail, Some(buf.clone()), Some(title.clone()), None))
+            }
+            CgMode::LocationSelect { cursor } => {
+                detail.title = Some("Choose starting location".to_string());
+                detail.description =
+                    Some("Click a location; Esc cancels.".to_string());
+                detail.buttons = Some(vec![menu_button(
+                    &format!("{prefix}-loc-cancel"),
+                    "Cancel (Esc)",
+                    &[KEY_ESCAPE],
+                )]);
+                let mut rows = Vec::new();
+                let mut mk = |i: usize, label: &str| {
+                    let mut r = MenuRowT::default();
+                    r.id = Some(format!("{prefix}-loc-{i}"));
+                    r.label = Some(label.to_string());
+                    r.kind = MenuRowKind::Row;
+                    r.selected = i == *cursor;
+                    r.ordinal = i as i32;
+                    rows.push(r);
+                };
+                mk(0, "Random location");
+                for (i, (_, name)) in view.chargen.locations.iter().enumerate() {
+                    mk(i + 1, name);
+                }
+                Some((detail, None, None, Some(rows)))
+            }
+            CgMode::DateEdit { game, date } => {
+                detail.title = Some(
+                    if *game {
+                        "Game start date"
+                    } else {
+                        "Cataclysm start date"
+                    }
+                    .to_string(),
+                );
+                detail.description = Some(date.label());
+                detail.buttons = Some(vec![
+                    menu_button(&format!("{prefix}-date-day-minus"), "Day - (Left)", &[KEY_LEFT]),
+                    menu_button(&format!("{prefix}-date-day-plus"), "Day + (Right)", &[KEY_RIGHT]),
+                    menu_button(&format!("{prefix}-date-week-minus"), "Week - (PgUp)", &[KEY_PAGE_UP]),
+                    menu_button(&format!("{prefix}-date-week-plus"), "Week + (PgDn)", &[KEY_PAGE_DOWN]),
+                    menu_button(&format!("{prefix}-date-hour-minus"), "Hour - (Down)", &[KEY_DOWN]),
+                    menu_button(&format!("{prefix}-date-hour-plus"), "Hour + (Up)", &[KEY_UP]),
+                    menu_button(&format!("{prefix}-date-reset"), "Reset (~)", &['~' as i32]),
+                    menu_button(&format!("{prefix}-date-confirm"), "Confirm (Enter)", &[KEY_ENTER]),
+                    menu_button(&format!("{prefix}-date-cancel"), "Cancel (Esc)", &[KEY_ESCAPE]),
+                ]);
+                Some((detail, None, None, None))
+            }
+            CgMode::TemplateChoice { name } => {
+                detail.title = Some(name.clone());
+                detail.description =
+                    Some("(l)oad / (d)elete / (c)ancel".to_string());
+                detail.buttons = Some(vec![
+                    menu_button(&format!("{prefix}-template-load"), "Load (l)", &['l' as i32]),
+                    menu_button(&format!("{prefix}-template-delete"), "Delete (d)", &['d' as i32]),
+                    menu_button(&format!("{prefix}-template-cancel"), "Cancel (c)", &['c' as i32]),
+                ]);
+                Some((detail, None, None, None))
+            }
+        }
+    }
+
+    pub fn chargen_menu_view(&self, view: &UiView) -> MenuViewT {
+        let tab = self.cg_tab;
+        let step = Self::cg_step_of(tab);
+        let session = view.chargen.session.clone();
+        let build = session.as_ref().map(|s| &s.build);
+        let cursor = self.cg_cursor(view);
+        let tabs: Vec<MenuRowT> = [
+            "1 Scenario", "2 Profession", "3 Stats", "4 Traits", "5 Skills",
+            "6 Review",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, label)| {
+            let slug = ["scenario", "profession", "stats", "traits", "skills", "review"][i];
+            let mut r = menu_button(&format!("cg-step-{slug}"), label, &[]);
+            r.selected = i == step;
+            r.ordinal = i as i32;
+            r
+        })
+        .collect();
+        let subtabs: Vec<MenuRowT> = match step {
+            0 => vec![(1usize, "cg-sub-scenario", "Scenario"), (0, "cg-sub-points", "Points (pool)")],
+            1 => vec![(2usize, "cg-sub-profession", "Profession"), (3, "cg-sub-background", "Background")],
+            _ => Vec::new(),
+        }
+        .into_iter()
+        .map(|(t, id, label)| {
+            let mut r = menu_button(id, label, &[]);
+            r.selected = t == tab;
+            r.ordinal = t as i32;
+            r
+        })
+        .collect();
+        let prof_name = build
+            .and_then(|b| {
+                view.chargen
+                    .professions
+                    .iter()
+                    .find(|r| r.id == b.profession)
+                    .map(|r| r.name.clone())
+            })
+            .unwrap_or_default();
+        let header = match build {
+            Some(b) => format!(
+                "{} · {} / {}",
+                view.chargen.points_line,
+                if b.name.is_empty() { "(unnamed)" } else { &b.name },
+                prof_name
+            ),
+            None => view.chargen.points_line.clone(),
+        };
+        // Rows + detail per Classic tab.
+        let mut rows: Vec<MenuRowT> = Vec::new();
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        let mut list_note = String::new();
+        let mut match_count = -1i32;
+        let key_btn = |id: &str, label: &str, key: i32, enabled: bool| {
+            let mut b = menu_button(id, label, &[key]);
+            b.enabled = enabled;
+            b
+        };
+        let act_btn = |id: &str, label: &str, enabled: bool| {
+            let mut b = menu_button(id, label, &[]);
+            b.enabled = enabled;
+            b
+        };
+        let mk_row = |idx: usize,
+                      label: String,
+                      row_detail: String,
+                      checked: String,
+                      selected: bool,
+                      columns: Vec<String>| {
+            let mut r = MenuRowT::default();
+            r.id = Some(format!("cg-row-{idx}"));
+            r.label = Some(label);
+            r.detail = Some(row_detail);
+            r.kind = MenuRowKind::Row;
+            r.selected = selected;
+            r.checked_text = Some(checked);
+            r.ordinal = idx as i32;
+            if !columns.is_empty() {
+                r.columns = Some(columns);
+            }
+            r
+        };
+        if let (Some(session), Some(build)) = (&session, build) {
+            match tab {
+                0 => {
+                    let offered = session.world.offered_pools();
+                    match_count = offered.len() as i32;
+                    for (i, pool) in offered.iter().enumerate() {
+                        rows.push(mk_row(
+                            i,
+                            pool.label().to_string(),
+                            pool.description().to_string(),
+                            if *pool == session.pool { "selected".into() } else { String::new() },
+                            i == cursor,
+                            Vec::new(),
+                        ));
+                    }
+                    if let Some(pool) = offered.get(cursor) {
+                        detail.title = Some(pool.label().to_string());
+                        detail.description = Some(pool.description().to_string());
+                        detail.stats = Some(vec![menu_line(
+                            "Points",
+                            &view.chargen.points_line,
+                        )]);
+                    }
+                }
+                1 | 2 | 3 | 5 => {
+                    let display = self.cg_display(view, tab);
+                    match_count = display.len() as i32;
+                    if display.is_empty() {
+                        list_note = "No matches for this search.".to_string();
+                    }
+                    // Traits: collapse sections by point
+                    // sign (display order is points
+                    // descending, so sections are runs).
+                    let section_of = |points: i32| -> &'static str {
+                        if points > 0 {
+                            "positive"
+                        } else if points < 0 {
+                            "negative"
+                        } else {
+                            "neutral"
+                        }
+                    };
+                    let mut full: Vec<MenuRowT> = Vec::new();
+                    let mut cursor_pos = 0usize;
+                    let mut last_section = "";
+                    for (pos, &idx) in display.iter().enumerate() {
+                        if tab == 5 {
+                            let section = section_of(view.chargen.traits[idx].points);
+                            if section != last_section {
+                                last_section = section;
+                                let count = display
+                                    .iter()
+                                    .filter(|&&i| {
+                                        section_of(view.chargen.traits[i].points)
+                                            == section
+                                    })
+                                    .count();
+                                let collapsed =
+                                    self.cg_trait_collapsed.contains(section);
+                                let mut h = MenuRowT::default();
+                                h.id = Some(format!("cg-heading-{section}"));
+                                h.label = Some(format!(
+                                    "{} traits",
+                                    match section {
+                                        "positive" => "Positive",
+                                        "negative" => "Negative",
+                                        _ => "Neutral",
+                                    }
+                                ));
+                                h.kind = MenuRowKind::Heading;
+                                h.collapsed = collapsed;
+                                h.count = count as i32;
+                                h.ordinal = -1;
+                                full.push(h);
+                            }
+                            if self.cg_trait_collapsed.contains(section) {
+                                continue;
+                            }
+                        }
+                        if pos == cursor {
+                            cursor_pos = full.len();
+                        }
+                        let (label, row_detail, checked) = match tab {
+                            1 => {
+                                let r = &view.chargen.scenarios[idx];
+                                (
+                                    r.name.clone(),
+                                    r.start_name.clone(),
+                                    format!(
+                                        "{} pts{}",
+                                        r.points,
+                                        if r.id == build.scenario { " · selected" } else { "" }
+                                    ),
+                                )
+                            }
+                            2 => {
+                                let r = &view.chargen.professions[idx];
+                                (
+                                    r.name.clone(),
+                                    String::new(),
+                                    format!(
+                                        "{} pts{}",
+                                        r.points,
+                                        if r.id == build.profession { " · selected" } else { "" }
+                                    ),
+                                )
+                            }
+                            3 => {
+                                let r = &view.chargen.hobbies[idx];
+                                (
+                                    r.name.clone(),
+                                    String::new(),
+                                    format!(
+                                        "{} {} pts",
+                                        if build.hobbies.contains(&r.id) { "[x]" } else { "[ ]" },
+                                        r.points
+                                    ),
+                                )
+                            }
+                            _ => {
+                                let r = &view.chargen.traits[idx];
+                                let locked =
+                                    view.chargen.locked_traits.contains(&r.id);
+                                (
+                                    r.name.clone(),
+                                    if locked { "locked".into() } else { String::new() },
+                                    format!(
+                                        "{} {:+} pts{}",
+                                        if build.traits.contains(&r.id) || locked {
+                                            "[x]"
+                                        } else {
+                                            "[ ]"
+                                        },
+                                        r.points,
+                                        if locked { " · locked" } else { "" }
+                                    ),
+                                )
+                            }
+                        };
+                        full.push(mk_row(pos, label, row_detail, checked, pos == cursor, Vec::new()));
+                    }
+                    let page = 18usize;
+                    let top = if cursor_pos >= page {
+                        cursor_pos + 1 - page
+                    } else {
+                        0
+                    };
+                    rows = full.into_iter().skip(top).take(page).collect();
+                    // Detail for the cursor row.
+                    if let Some(&idx) = display.get(cursor) {
+                        match tab {
+                            1 => {
+                                let r = &view.chargen.scenarios[idx];
+                                detail.title = Some(r.name.clone());
+                                detail.description = Some(r.description.clone());
+                                detail.stats = Some(vec![
+                                    menu_line("Points", &r.points.to_string()),
+                                    menu_line("Start", &r.start_name),
+                                    menu_line(
+                                        "Selected",
+                                        if r.id == build.scenario { "yes" } else { "no" },
+                                    ),
+                                ]);
+                            }
+                            2 | 3 => {
+                                let r = if tab == 2 {
+                                    &view.chargen.professions[idx]
+                                } else {
+                                    &view.chargen.hobbies[idx]
+                                };
+                                detail.title = Some(r.name.clone());
+                                detail.description = Some(r.description.clone());
+                                detail.stats = Some(vec![
+                                    menu_line("Points", &r.points.to_string()),
+                                    menu_line(
+                                        if tab == 2 { "Selected" } else { "Chosen" },
+                                        if (tab == 2 && r.id == build.profession)
+                                            || (tab == 3 && build.hobbies.contains(&r.id))
+                                        {
+                                            "yes"
+                                        } else {
+                                            "no"
+                                        },
+                                    ),
+                                ]);
+                                let mut groups = Vec::new();
+                                if !r.skills.is_empty() {
+                                    groups.push(menu_group(
+                                        "Skills",
+                                        r.skills
+                                            .iter()
+                                            .map(|(id, lvl)| {
+                                                menu_line(id, &lvl.to_string())
+                                            })
+                                            .collect(),
+                                    ));
+                                }
+                                if !r.traits.is_empty() {
+                                    groups.push(menu_group(
+                                        "Traits",
+                                        r.traits
+                                            .iter()
+                                            .map(|t| menu_line(t, ""))
+                                            .collect(),
+                                    ));
+                                }
+                                if !r.items.is_empty() {
+                                    groups.push(menu_group(
+                                        "Gear",
+                                        r.items
+                                            .iter()
+                                            .take(16)
+                                            .map(|i| menu_line(i, ""))
+                                            .collect(),
+                                    ));
+                                }
+                                if !groups.is_empty() {
+                                    detail.groups = Some(groups);
+                                }
+                            }
+                            _ => {
+                                let r = &view.chargen.traits[idx];
+                                let locked =
+                                    view.chargen.locked_traits.contains(&r.id);
+                                detail.title = Some(r.name.clone());
+                                detail.description = Some(r.description.clone());
+                                detail.stats = Some(vec![
+                                    menu_line("Points", &format!("{:+}", r.points)),
+                                    menu_line(
+                                        "State",
+                                        if locked {
+                                            "locked by scenario/profession"
+                                        } else if build.traits.contains(&r.id) {
+                                            "chosen"
+                                        } else {
+                                            "not chosen"
+                                        },
+                                    ),
+                                ]);
+                            }
+                        }
+                    }
+                }
+                4 => {
+                    let names = ["Strength", "Dexterity", "Intelligence", "Perception"];
+                    let max = if session.pool == crate::chargen::PoolType::Freeform {
+                        20
+                    } else {
+                        14
+                    };
+                    for (i, name) in names.iter().enumerate() {
+                        let value = build.stats[i];
+                        let desc = match value {
+                            v if v >= 20 => "inhuman",
+                            v if v > 14 => "extraordinary",
+                            v if v > 12 => "top 1%",
+                            v if v > 10 => "top 10%",
+                            v if v > 8 => "above average",
+                            8 => "average human",
+                            v if v > 6 => "below average",
+                            v if v > 4 => "impaired",
+                            _ => "incapacitated",
+                        };
+                        let pct = ((value - 4) * 100 / (max - 4).max(1)).clamp(0, 100);
+                        let mut r = mk_row(
+                            i,
+                            name.to_string(),
+                            desc.to_string(),
+                            format!("{value}"),
+                            i == cursor,
+                            vec![value.to_string(), pct.to_string(), desc.to_string()],
+                        );
+                        r.count = value;
+                        rows.push(r);
+                    }
+                    let value = build.stats[cursor.min(3)];
+                    detail.title =
+                        Some(format!("{} {}", names[cursor.min(3)], value));
+                    detail.description = Some(format!(
+                        "Stats range 4..{max} in this pool. Raising past 12 costs an extra point per point (Classic stat cost)."
+                    ));
+                    detail.stats = Some(vec![
+                        menu_line("Value", &value.to_string()),
+                        menu_line(
+                            "Cost of next point",
+                            &(1 + i32::from(value >= 12)).to_string(),
+                        ),
+                        menu_line("Points", &view.chargen.points_line),
+                    ]);
+                    buttons.push(act_btn("cg-stat-minus", "[-] Lower stat", value > 4));
+                    buttons.push(act_btn("cg-stat-plus", "[+] Raise stat", value < max));
+                }
+                6 => {
+                    // Profession/hobby skill bonuses.
+                    let mut bonus: std::collections::HashMap<String, i32> =
+                        Default::default();
+                    if let Some(prof) = view
+                        .chargen
+                        .professions
+                        .iter()
+                        .find(|r| r.id == build.profession)
+                    {
+                        for (id, lvl) in &prof.skills {
+                            *bonus.entry(id.clone()).or_default() += lvl;
+                        }
+                    }
+                    for hobby in &build.hobbies {
+                        if let Some(prof) =
+                            view.chargen.hobbies.iter().find(|r| &r.id == hobby)
+                        {
+                            for (id, lvl) in &prof.skills {
+                                *bonus.entry(id.clone()).or_default() += lvl;
+                            }
+                        }
+                    }
+                    match_count = view.chargen.skills.len() as i32;
+                    let mut full: Vec<MenuRowT> = Vec::new();
+                    for (i, skill) in view.chargen.skills.iter().enumerate() {
+                        let allocated =
+                            build.skills.get(&skill.id).copied().unwrap_or(0);
+                        let extra = bonus.get(&skill.id).copied().unwrap_or(0);
+                        let mut r = mk_row(
+                            i,
+                            skill.name.clone(),
+                            skill.id.clone(),
+                            if extra > 0 {
+                                format!("{allocated} (+{extra})")
+                            } else {
+                                format!("{allocated}")
+                            },
+                            i == cursor,
+                            vec![
+                                allocated.to_string(),
+                                extra.to_string(),
+                                (allocated + extra).to_string(),
+                            ],
+                        );
+                        r.count = allocated;
+                        full.push(r);
+                    }
+                    let page = 18usize;
+                    let top = if cursor >= page { cursor + 1 - page } else { 0 };
+                    rows = full.into_iter().skip(top).take(page).collect();
+                    if let Some(skill) = view.chargen.skills.get(cursor) {
+                        let allocated =
+                            build.skills.get(&skill.id).copied().unwrap_or(0);
+                        let extra = bonus.get(&skill.id).copied().unwrap_or(0);
+                        detail.title = Some(skill.name.clone());
+                        detail.description = Some(skill.description.clone());
+                        detail.stats = Some(vec![
+                            menu_line("Allocated", &allocated.to_string()),
+                            menu_line("Profession/background bonus", &extra.to_string()),
+                            menu_line("Total", &(allocated + extra).to_string()),
+                            menu_line("Points", &view.chargen.points_line),
+                        ]);
+                        buttons.push(act_btn("cg-skill-minus", "[-] Lower skill", allocated > 0));
+                        buttons.push(act_btn("cg-skill-plus", "[+] Raise skill", allocated < 10));
+                    }
+                }
+                _ => {
+                    // Review = Classic DESCRIPTION.
+                    let location = match &build.location {
+                        Some(id) => view
+                            .chargen
+                            .locations
+                            .iter()
+                            .find(|(lid, _)| lid == id)
+                            .map(|(_, name)| name.clone())
+                            .unwrap_or_else(|| id.clone()),
+                        None => "Random location".to_string(),
+                    };
+                    let fields = [
+                        ("Name", build.name.clone()),
+                        ("Gender", if build.male { "Male".into() } else { "Female".into() }),
+                        ("Outfit", if build.outfit_male { "Male".into() } else { "Female".into() }),
+                        ("Height", format!("{} cm", build.height_cm)),
+                        ("Age", build.age.to_string()),
+                        ("Blood", build.blood.clone()),
+                        ("Location", location),
+                    ];
+                    for (i, (label, value)) in fields.iter().enumerate() {
+                        rows.push(mk_row(
+                            i,
+                            label.to_string(),
+                            String::new(),
+                            value.clone(),
+                            i == cursor,
+                            vec![value.clone()],
+                        ));
+                    }
+                    let scenario_name = view
+                        .chargen
+                        .scenarios
+                        .iter()
+                        .find(|r| r.id == build.scenario)
+                        .map(|r| r.name.clone())
+                        .unwrap_or_else(|| build.scenario.clone());
+                    detail.title = Some("Review".to_string());
+                    detail.description = Some(
+                        "Begin starts the game with this character. No save is written (save system excluded)."
+                            .to_string(),
+                    );
+                    let (verdict, ok) = if let Some(popup) = &view.chargen.overspend {
+                        (format!("Invalid build: {popup}"), false)
+                    } else if view.chargen.unspent {
+                        (
+                            "Valid build. Remaining points will be discarded."
+                                .to_string(),
+                            true,
+                        )
+                    } else {
+                        ("Valid build.".to_string(), true)
+                    };
+                    detail.verdict = Some(verdict);
+                    detail.verdict_ok = ok;
+                    detail.has_verdict = true;
+                    detail.stats = Some(vec![
+                        menu_line("Name", if build.name.is_empty() { "(random on Begin)" } else { &build.name }),
+                        menu_line("Scenario", &scenario_name),
+                        menu_line("Profession", &prof_name),
+                        menu_line(
+                            "Stats",
+                            &format!(
+                                "STR {} DEX {} INT {} PER {}",
+                                build.stats[0], build.stats[1], build.stats[2],
+                                build.stats[3]
+                            ),
+                        ),
+                        menu_line("Points", &view.chargen.points_line),
+                        menu_line("World", &session.world.name),
+                        menu_line("Cataclysm", &build.start_cataclysm.label()),
+                        menu_line("Game start", &build.start_game.label()),
+                    ]);
+                    let mut begin = key_btn("cg-begin", "Begin (Tab)", KEY_TAB, true);
+                    begin.selected = true;
+                    buttons.push(begin);
+                    buttons.push(act_btn("cg-name-edit", "Edit name…", true));
+                    buttons.push(key_btn("cg-random-name", "Random name (n)", 'n' as i32, true));
+                    buttons.push(key_btn("cg-random-desc", "Random description (*)", '*' as i32, true));
+                    buttons.push(key_btn("cg-save-template", "Save template (!)", '!' as i32, true));
+                    buttons.push(key_btn("cg-location", "Choose location (/)", '/' as i32, true));
+                    buttons.push(key_btn("cg-date-cataclysm", "Cataclysm date (#)", '#' as i32, true));
+                    buttons.push(key_btn("cg-date-game", "Game start date (&)", '&' as i32, true));
+                    buttons.push(key_btn("cg-reset-calendar", "Reset calendar (~)", '~' as i32, true));
+                    buttons.push(key_btn(
+                        "cg-reroll",
+                        "Reroll character (%)",
+                        '%' as i32,
+                        session.allow_reroll,
+                    ));
+                    buttons.push(key_btn(
+                        "cg-reroll-scenario",
+                        "Reroll character + scenario (^)",
+                        '^' as i32,
+                        session.allow_reroll,
+                    ));
+                }
+            }
+            // Shared detail buttons (applicable verbs).
+            if matches!(tab, 0 | 1 | 2 | 3 | 5) {
+                let choose_label = match tab {
+                    0 => "Choose pool (Enter)",
+                    1 => "Choose scenario (Enter)",
+                    2 => "Choose profession (Enter)",
+                    3 => "Toggle background (Enter)",
+                    _ => "Toggle trait (Enter)",
+                };
+                let mut choose = key_btn("cg-choose", choose_label, KEY_ENTER, !rows.is_empty());
+                choose.selected = true;
+                buttons.insert(0, choose);
+            }
+            if matches!(tab, 1 | 2 | 3 | 5) {
+                buttons.push(key_btn("cg-sort", "Sort (s)", 's' as i32, true));
+                let slot = Self::cg_filter_slot(tab).unwrap();
+                buttons.push(key_btn(
+                    "cg-filter-reset",
+                    "Reset filter (r)",
+                    'r' as i32,
+                    !self.cg_filters[slot].effective().is_empty(),
+                ));
+            }
+            if matches!(tab, 1 | 2 | 3 | 7) {
+                buttons.push(key_btn("cg-gender", "Change gender (@)", '@' as i32, true));
+                buttons.push(key_btn("cg-outfit", "Change outfit ($)", '$' as i32, true));
+            }
+            buttons.push(act_btn(
+                "cg-randomize",
+                match tab {
+                    4 => "Randomize stats",
+                    6 => "Randomize skills",
+                    7 => "Randomize description",
+                    0 => "Cycle pool",
+                    _ => "Randomize (*)",
+                },
+                true,
+            ));
+            buttons.push(act_btn("cg-reset", "Reset step", true));
+            if tab != 7 {
+                let next = Self::CG_TABS[(tab + 1) % 8];
+                buttons.push(key_btn(
+                    "cg-next",
+                    &format!("Next: {next} (Tab)"),
+                    KEY_TAB,
+                    true,
+                ));
+            }
+            buttons.push(key_btn("cg-quit", "Quit to main menu (Esc)", KEY_ESCAPE, true));
+            if let Some(popup) = &view.chargen.overspend {
+                if tab != 7 {
+                    notes.push(format!("Invalid build: {popup}"));
+                }
+            }
+            if !self.cg_notice.is_empty() {
+                notes.push(self.cg_notice.clone());
+            }
+        } else {
+            detail.title = Some("New character".to_string());
+            detail.description = Some("(no chargen session)".to_string());
+            list_note = "(no chargen session)".to_string();
+        }
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let (mut edit_text, mut edit_prompt) = (None, None);
+        if let Some((modal, et, ep, modal_rows)) = self.cg_modal_detail(view, "cg") {
+            detail = modal;
+            edit_text = et;
+            edit_prompt = ep;
+            if let Some(modal_rows) = modal_rows {
+                rows = modal_rows;
+            }
+        }
+        let footer = match tab {
+            0 => "Tab next step   Enter choose pool   Esc quit",
+            4 => "Tab/click step   arrows adjust   Enter next   Esc quit",
+            6 => "Tab/click step   Left/Right allocate   Esc quit",
+            7 => "Enter edit   @ gender   $ outfit   ! template   n name   Tab Begin   Esc quit",
+            _ => "Tab/click step   Enter choose   f filter   r reset filter   s sort   * random   Esc quit",
+        };
+        let mut out = self.menu_view_base("chargen", "New character");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(footer.to_string());
+        out.tabs = Some(tabs);
+        out.subtabs = Some(subtabs);
+        out.search_text = Some(
+            Self::cg_filter_slot(tab)
+                .map(|slot| self.cg_filters[slot].effective().to_string())
+                .unwrap_or_default(),
+        );
+        out.match_count = match_count;
+        out.detail = Some(Box::new(detail));
+        let mut flags = vec![
+            format!(
+                "step:{}",
+                ["scenario", "profession", "stats", "traits", "skills", "review"][step]
+            ),
+            format!("classic-tab:{tab}"),
+        ];
+        if self.cg_filter_editing() || edit_text.is_some() {
+            flags.push("editing".to_string());
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(header);
+        out.list_note = Some(list_note);
+        out.edit_text = edit_text;
+        out.edit_prompt = edit_prompt;
+        out
+    }
+
+    /// Review name-edit button: DESCRIPTION row 0
+    /// Enter (opens the Classic name text entry).
+    pub fn cg_edit_name(&mut self, view: &UiView) -> bool {
+        if self.cg_mode != CgMode::Normal {
+            return false;
+        }
+        self.cg_goto_tab(view, 7);
+        self.cg_cursors[7] = 0;
+        self.cg_description_activate(view).0
+    }
+
+    // ---- M8 worldgen click dispatch ----
+
+    pub fn wg_search_capturing(&self) -> bool {
+        self.state == UiState::WorldGenOptions
+            && self.modern_remaining()
+            && self.wg_filter.editing()
+    }
+
+    /// Category tab click. World returns to the basic
+    /// screen (BackToWorldGen, origin-aware in rules);
+    /// Cities/Monsters/Items open advanced settings on
+    /// that category's first row; Mods opens the mod
+    /// manager. Classic s/m/Esc keys keep their paths.
+    pub fn wg_click_tab(
+        &mut self,
+        tab: usize,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        if self.cg_mode != CgMode::Normal || tab > 4 {
+            return (false, None);
+        }
+        match tab {
+            0 => {
+                if self.state == UiState::WorldGen {
+                    (false, None)
+                } else {
+                    (true, Some(NewGameAction::BackToWorldGen))
+                }
+            }
+            4 => {
+                if self.state == UiState::WorldGenMods {
+                    (false, None)
+                } else {
+                    self.open(UiState::WorldGenMods, None);
+                    self.wg_tab = 4;
+                    (true, None)
+                }
+            }
+            _ => {
+                let category = ["World", "Cities", "Monsters", "Items"][tab];
+                let first = crate::chargen::ADVANCED_INFO
+                    .iter()
+                    .position(|info| info.category == category)
+                    .unwrap_or(0);
+                if self.state != UiState::WorldGenOptions {
+                    self.open(UiState::WorldGenOptions, None);
+                }
+                self.wg_tab = tab;
+                self.adv_cursor = first;
+                (true, None)
+            }
+        }
+    }
+
+    /// Search-box click: opens advanced settings (if
+    /// needed) and filter entry over all options.
+    pub fn wg_open_search(&mut self) -> bool {
+        if self.cg_mode != CgMode::Normal || self.wg_filter.editing() {
+            return false;
+        }
+        if self.state != UiState::WorldGenOptions {
+            let tab = self.wg_tab;
+            self.open(UiState::WorldGenOptions, None);
+            self.wg_tab = if (1..=3).contains(&tab) { tab } else { 1 };
+        }
+        self.wg_filter.open_edit()
+    }
+
+    /// Advanced rows matching the Modern search.
+    fn wg_visible_options(&self, view: &UiView) -> Vec<usize> {
+        let Some(session) = &view.chargen.session else {
+            return Vec::new();
+        };
+        session
+            .world
+            .advanced_rows()
+            .iter()
+            .enumerate()
+            .filter(|(i, (label, _))| {
+                self.wg_filter.matches(&format!(
+                    "{} {}",
+                    crate::chargen::ADVANCED_INFO[*i].category,
+                    label
+                ))
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Basic-screen row click (wg_cursor value): name
+    /// edits, sliders/seed select (steppers adjust),
+    /// Finish/Reset/Randomize activate (Classic Enter).
+    pub fn wg_click_basic(
+        &mut self,
+        view: &UiView,
+        idx: usize,
+    ) -> Option<crate::chargen::NewGameAction> {
+        if self.cg_mode != CgMode::Normal || idx > 6 {
+            return None;
+        }
+        self.wg_cursor = idx;
+        if matches!(idx, 1 | 2 | 3) {
+            return None;
+        }
+        let (_, action) = self.wg_activate(view);
+        action
+    }
+
+    pub fn wg_click_slider_stepper(
+        &mut self,
+        slider: usize,
+        dir: i32,
+    ) -> Option<crate::chargen::NewGameAction> {
+        if self.cg_mode != CgMode::Normal || slider >= 3 {
+            return None;
+        }
+        self.wg_cursor = slider + 1;
+        Some(crate::chargen::NewGameAction::SliderAdjust { slider, dir })
+    }
+
+    pub fn wg_click_option_stepper(
+        &mut self,
+        row: usize,
+        dir: i32,
+    ) -> Option<crate::chargen::NewGameAction> {
+        if self.cg_mode != CgMode::Normal || row >= crate::chargen::ADVANCED_ROWS {
+            return None;
+        }
+        self.adv_cursor = row;
+        Some(crate::chargen::NewGameAction::AdvancedAdjust { row, dir })
+    }
+
+    pub fn wg_click_option(&mut self, row: usize) -> bool {
+        if self.cg_mode != CgMode::Normal || row >= crate::chargen::ADVANCED_ROWS {
+            return false;
+        }
+        let changed = self.adv_cursor != row;
+        self.adv_cursor = row;
+        changed
+    }
+
+    /// Create/Finish + Reset-defaults buttons from any
+    /// worldgen tab: the Classic confirm queries.
+    pub fn wg_click_finish(&mut self, view: &UiView) -> bool {
+        if self.cg_mode != CgMode::Normal {
+            return false;
+        }
+        self.wg_finish(view).0
+    }
+
+    pub fn wg_click_reset(&mut self) -> bool {
+        if self.cg_mode != CgMode::Normal {
+            return false;
+        }
+        self.cg_confirm(
+            "Are you sure you want to reset this world?",
+            crate::chargen::NewGameAction::ResetWorld,
+        )
+        .0
+    }
+
+    pub fn tmpl_click_row(
+        &mut self,
+        view: &UiView,
+        idx: usize,
+    ) -> Option<crate::chargen::NewGameAction> {
+        if self.cg_mode != CgMode::Normal || idx > view.chargen.templates.len() {
+            return None;
+        }
+        self.tmpl_cursor = idx;
+        let (_, action) = self.tmpl_activate(view);
+        action
+    }
+
+    pub fn manage_click_row(
+        &mut self,
+        idx: usize,
+    ) -> Option<crate::chargen::NewGameAction> {
+        if self.cg_mode != CgMode::Normal || idx >= 6 {
+            return None;
+        }
+        let (_, action) = self.manage_activate(idx);
+        action
+    }
+
+    pub fn worldgen_menu_view(&self, view: &UiView) -> MenuViewT {
+        let session = view.chargen.session.clone();
+        let selected_tab = match self.state {
+            UiState::WorldGenMods => 4,
+            UiState::WorldGenOptions => {
+                match crate::chargen::ADVANCED_INFO
+                    .get(self.adv_cursor)
+                    .map(|i| i.category)
+                {
+                    Some("Cities") => 1,
+                    Some("Monsters") => 2,
+                    Some("Items") => 3,
+                    _ => 0,
+                }
+            }
+            _ => 0,
+        };
+        let tabs: Vec<MenuRowT> = ["World", "Cities", "Monsters", "Items", "Mods"]
+            .iter()
+            .enumerate()
+            .map(|(i, label)| {
+                let slug = label.to_ascii_lowercase();
+                let mut r = menu_button(&format!("wg-tab-{slug}"), label, &[]);
+                r.selected = i == selected_tab;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut rows: Vec<MenuRowT> = Vec::new();
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        let mut list_note = String::new();
+        let key_btn = |id: &str, label: &str, key: i32, enabled: bool| {
+            let mut b = menu_button(id, label, &[key]);
+            b.enabled = enabled;
+            b
+        };
+        let act_btn = |id: &str, label: &str, enabled: bool| {
+            let mut b = menu_button(id, label, &[]);
+            b.enabled = enabled;
+            b
+        };
+        let create_label = match session.as_ref().map(|s| s.origin) {
+            Some(crate::chargen::SessionOrigin::CreateWorld) => "Create world (f)",
+            _ => "Finish world (f)",
+        };
+        let mut cursor = 0usize;
+        if let Some(session) = &session {
+            let world = &session.world;
+            match self.state {
+                UiState::WorldGenOptions => {
+                    cursor = self.adv_cursor;
+                    let visible = self.wg_visible_options(view);
+                    if visible.is_empty() {
+                        list_note = "No options match this search.".to_string();
+                    }
+                    let adv = world.advanced_rows();
+                    let mut full: Vec<MenuRowT> = Vec::new();
+                    let mut cursor_pos = 0usize;
+                    let mut last_category = "";
+                    // Classic row order interleaves
+                    // categories; headings repeat per run
+                    // (unique ids), count on first run.
+                    let mut seen_categories: Vec<&str> = Vec::new();
+                    for &i in &visible {
+                        let info = &crate::chargen::ADVANCED_INFO[i];
+                        if info.category != last_category {
+                            last_category = info.category;
+                            let first = !seen_categories
+                                .contains(&info.category);
+                            if first {
+                                seen_categories.push(info.category);
+                            }
+                            let mut h = MenuRowT::default();
+                            h.id = Some(format!(
+                                "wg-heading-{}-{i}",
+                                info.category.to_ascii_lowercase()
+                            ));
+                            h.label = Some(info.category.to_string());
+                            h.kind = MenuRowKind::Heading;
+                            h.count = if first {
+                                visible
+                                    .iter()
+                                    .filter(|&&j| {
+                                        crate::chargen::ADVANCED_INFO[j].category
+                                            == info.category
+                                    })
+                                    .count() as i32
+                            } else {
+                                0
+                            };
+                            h.ordinal = -1;
+                            full.push(h);
+                        }
+                        if i == self.adv_cursor {
+                            cursor_pos = full.len();
+                        }
+                        let (label, value) = &adv[i];
+                        let mut r = MenuRowT::default();
+                        r.id = Some(format!("wg-opt-{i}"));
+                        r.label = Some(label.clone());
+                        r.detail = Some(info.category.to_string());
+                        r.kind = MenuRowKind::Row;
+                        r.selected = i == self.adv_cursor;
+                        r.checked_text = Some(value.clone());
+                        r.ordinal = i as i32;
+                        r.columns = Some(vec![value.clone()]);
+                        full.push(r);
+                    }
+                    let page = 20usize;
+                    let top = if cursor_pos >= page {
+                        cursor_pos + 1 - page
+                    } else {
+                        0
+                    };
+                    rows = full.into_iter().skip(top).take(page).collect();
+                    let i = self.adv_cursor.min(crate::chargen::ADVANCED_ROWS - 1);
+                    let info = &crate::chargen::ADVANCED_INFO[i];
+                    let (label, value) = &adv[i];
+                    detail.title = Some(label.clone());
+                    detail.description = Some(info.description.to_string());
+                    detail.stats = Some(vec![
+                        menu_line("Value", value),
+                        menu_line("Range", info.range),
+                        menu_line(
+                            "At game start",
+                            if info.honored {
+                                "honored"
+                            } else {
+                                "state only (named remainder)"
+                            },
+                        ),
+                        menu_line("Category", info.category),
+                    ]);
+                    buttons.push(act_btn("wg-opt-minus", "[-] Decrease", true));
+                    buttons.push(act_btn("wg-opt-plus", "[+] Increase", true));
+                    if crate::chargen::WorldOptions::advanced_is_numeric(i) {
+                        buttons.push(key_btn("wg-opt-edit", "Edit value… (Enter)", KEY_ENTER, true));
+                    }
+                }
+                UiState::WorldGenMods => {
+                    cursor = 0;
+                    let mut r = MenuRowT::default();
+                    r.id = Some("wg-mod-dda".to_string());
+                    r.label = Some("Dark Days Ahead (dda)".to_string());
+                    r.detail = Some("core".to_string());
+                    r.kind = MenuRowKind::Row;
+                    r.selected = true;
+                    r.checked_text = Some("[x] active".to_string());
+                    r.ordinal = 0;
+                    rows.push(r);
+                    list_note =
+                        "Only core content is imported in the sim's def corpus; other mods are unavailable (declared)."
+                            .to_string();
+                    detail.title = Some("Dark Days Ahead".to_string());
+                    detail.description = Some(
+                        "Core content for Cataclysm-DDA. The core mod cannot be disabled."
+                            .to_string(),
+                    );
+                    detail.stats = Some(vec![
+                        menu_line("State", "active (core)"),
+                        menu_line(
+                            "Saved as default",
+                            if world.mods_default_saved { "yes" } else { "no" },
+                        ),
+                    ]);
+                    buttons.push(key_btn("wg-mod-toggle", "Toggle (Enter)", KEY_ENTER, true));
+                    buttons.push(key_btn("wg-mod-save-default", "Save as default mods (s)", 's' as i32, true));
+                    buttons.push(key_btn("wg-mod-description", "Description (v)", 'v' as i32, true));
+                }
+                _ => {
+                    // Basic: name, sliders, seed, actions.
+                    cursor = self.wg_cursor;
+                    let mk = |id: String,
+                                  label: String,
+                                  row_detail: String,
+                                  checked: String,
+                                  ordinal: usize,
+                                  columns: Vec<String>| {
+                        let mut r = MenuRowT::default();
+                        r.id = Some(id);
+                        r.label = Some(label);
+                        r.detail = Some(row_detail);
+                        r.kind = MenuRowKind::Row;
+                        r.selected = ordinal == self.wg_cursor;
+                        r.checked_text = Some(checked);
+                        r.ordinal = ordinal as i32;
+                        if !columns.is_empty() {
+                            r.columns = Some(columns);
+                        }
+                        r
+                    };
+                    rows.push(mk(
+                        "wg-name".into(),
+                        "World name".into(),
+                        String::new(),
+                        world.name.clone(),
+                        0,
+                        vec![world.name.clone()],
+                    ));
+                    for (i, slider) in crate::chargen::SLIDERS.iter().enumerate() {
+                        let level = world.sliders[i];
+                        rows.push(mk(
+                            format!("wg-slider-{i}"),
+                            slider.name.to_string(),
+                            if world.custom {
+                                "Custom (advanced options changed)".into()
+                            } else {
+                                slider.levels[level].description.to_string()
+                            },
+                            world.slider_level_name(i).to_string(),
+                            i + 1,
+                            vec![
+                                world.slider_level_name(i).to_string(),
+                                level.to_string(),
+                                slider.levels.len().to_string(),
+                            ],
+                        ));
+                    }
+                    // Seed rides as its own row (Classic
+                    // basic shows it; advanced row 16).
+                    let mut seed_row = MenuRowT::default();
+                    seed_row.id = Some("wg-seed".to_string());
+                    seed_row.label = Some("World seed".to_string());
+                    seed_row.detail =
+                        Some("advanced options; reseeds the world RNG".to_string());
+                    seed_row.kind = MenuRowKind::Row;
+                    seed_row.checked_text = Some(world.seed.to_string());
+                    seed_row.ordinal = 16;
+                    seed_row.columns = Some(vec![world.seed.to_string()]);
+                    rows.push(seed_row);
+                    for (idx, id, label) in [
+                        (4usize, "wg-action-finish", create_label),
+                        (5, "wg-action-reset", "Reset (r)"),
+                        (6, "wg-action-randomize", "Randomize (a)"),
+                    ] {
+                        rows.push(mk(id.into(), label.into(), String::new(), String::new(), idx, Vec::new()));
+                    }
+                    match self.wg_cursor {
+                        0 => {
+                            detail.title = Some("World name".to_string());
+                            detail.description = Some(
+                                "Enter edits the name; * picks a random name."
+                                    .to_string(),
+                            );
+                            detail.stats =
+                                Some(vec![menu_line("Name", &world.name)]);
+                            buttons.push(key_btn("wg-name-edit", "Edit name… (Enter)", KEY_ENTER, true));
+                            buttons.push(key_btn("wg-random-name", "Random name (*)", '*' as i32, true));
+                        }
+                        1..=3 => {
+                            let i = self.wg_cursor - 1;
+                            let slider = &crate::chargen::SLIDERS[i];
+                            let level = world.sliders[i];
+                            detail.title = Some(format!(
+                                "{}: {}",
+                                slider.name,
+                                world.slider_level_name(i)
+                            ));
+                            detail.description = Some(if world.custom {
+                                "Custom (advanced options changed). Moving a slider re-applies slider values."
+                                    .to_string()
+                            } else {
+                                slider.levels[level].description.to_string()
+                            });
+                            detail.stats = Some(vec![
+                                menu_line("Level", &format!("{} of {}", level + 1, slider.levels.len())),
+                                menu_line(
+                                    "Range",
+                                    &slider
+                                        .levels
+                                        .iter()
+                                        .map(|l| l.name)
+                                        .collect::<Vec<_>>()
+                                        .join(" / "),
+                                ),
+                            ]);
+                            buttons.push(act_btn("wg-slider-minus", "[-] Previous level", level > 0));
+                            buttons.push(act_btn(
+                                "wg-slider-plus",
+                                "[+] Next level",
+                                level + 1 < slider.levels.len(),
+                            ));
+                        }
+                        4 => {
+                            detail.title = Some(create_label.to_string());
+                            detail.description = Some(
+                                "Finish world generation (Classic f, with its confirm query)."
+                                    .to_string(),
+                            );
+                        }
+                        5 => {
+                            detail.title = Some("Reset".to_string());
+                            detail.description = Some(
+                                "Reset world options and mods to defaults (Classic r, with its confirm query). Name and seed are kept."
+                                    .to_string(),
+                            );
+                        }
+                        _ => {
+                            detail.title = Some("Randomize".to_string());
+                            detail.description = Some(
+                                "Randomize the three sliders (Classic a).".to_string(),
+                            );
+                        }
+                    }
+                }
+            }
+            // Shared worldgen buttons.
+            if self.state != UiState::WorldGen {
+                buttons.push(key_btn("wg-back", "Back (Esc)", KEY_ESCAPE, true));
+            }
+            let mut create = act_btn("wg-create", create_label, true);
+            create.selected = true;
+            buttons.push(create);
+            buttons.push(act_btn("wg-reset", "Reset to defaults (r)", true));
+            if self.state == UiState::WorldGen {
+                buttons.push(key_btn("wg-randomize", "Randomize sliders (a)", 'a' as i32, true));
+                buttons.push(key_btn("wg-advanced", "Advanced options (s)", 's' as i32, true));
+                buttons.push(key_btn("wg-mods", "Open mod manager (m)", 'm' as i32, true));
+                buttons.push(key_btn("wg-abort", "Abort world generation (Esc)", KEY_ESCAPE, true));
+            }
+            if !self.cg_notice.is_empty() {
+                notes.push(self.cg_notice.clone());
+            }
+        } else {
+            detail.title = Some("Create World".to_string());
+            detail.description = Some("(no worldgen session)".to_string());
+            list_note = "(no worldgen session)".to_string();
+        }
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let (mut edit_text, mut edit_prompt) = (None, None);
+        if let Some((modal, et, ep, modal_rows)) = self.cg_modal_detail(view, "wg") {
+            detail = modal;
+            edit_text = et;
+            edit_prompt = ep;
+            if let Some(modal_rows) = modal_rows {
+                rows = modal_rows;
+            }
+        }
+        let header = match &session {
+            Some(s) => format!(
+                "World: {} · Seed {}{}",
+                s.world.name,
+                s.world.seed,
+                if s.world.custom { " · Custom options" } else { "" }
+            ),
+            None => String::new(),
+        };
+        let footer = match self.state {
+            UiState::WorldGenOptions => {
+                "j/k move   Left/Right adjust   Enter edit/cycle   Esc back"
+            }
+            UiState::WorldGenMods => {
+                "Enter toggle   s save as default   v description   Esc back"
+            }
+            _ => "Up/Down select   Left/Right slider   Enter edit/activate   f finish   r reset   a randomize   Esc abort",
+        };
+        let mut out = self.menu_view_base("worldgen", "World options");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(footer.to_string());
+        out.tabs = Some(tabs);
+        out.search_text = Some(self.wg_filter.effective().to_string());
+        out.match_count = self.wg_visible_options(view).len() as i32;
+        out.detail = Some(Box::new(detail));
+        let mut flags = vec![
+            format!(
+                "state:{}",
+                match self.state {
+                    UiState::WorldGenOptions => "advanced",
+                    UiState::WorldGenMods => "mods",
+                    _ => "basic",
+                }
+            ),
+            format!(
+                "tab:{}",
+                ["world", "cities", "monsters", "items", "mods"][selected_tab]
+            ),
+        ];
+        if self.wg_filter.editing() || edit_text.is_some() {
+            flags.push("editing".to_string());
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(header);
+        out.list_note = Some(list_note);
+        out.edit_text = edit_text;
+        out.edit_prompt = edit_prompt;
+        out
+    }
+
+    pub fn templates_menu_view(&self, view: &UiView) -> MenuViewT {
+        let templates = &view.chargen.templates;
+        let cursor = self.tmpl_cursor.min(templates.len());
+        let mut rows: Vec<MenuRowT> = templates
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("tmpl-row-{i}"));
+                r.label = Some(name.clone());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut back = MenuRowT::default();
+        back.id = Some(format!("tmpl-row-{}", templates.len()));
+        back.label = Some("<- Back to Main Menu".to_string());
+        back.kind = MenuRowKind::Row;
+        back.selected = cursor == templates.len();
+        back.ordinal = templates.len() as i32;
+        rows.push(back);
+        let mut detail = MenuDetailT::default();
+        detail.title = Some("Preset Character".to_string());
+        detail.description = Some(
+            "Templates are in-memory (save system excluded). Enter loads or deletes the selected template."
+                .to_string(),
+        );
+        detail.buttons = Some(vec![
+            menu_button("tmpl-choose", "Load / delete… (Enter)", &[KEY_ENTER]),
+            menu_button("tmpl-back", "Back (Esc)", &[KEY_ESCAPE]),
+        ]);
+        let (mut edit_text, mut edit_prompt) = (None, None);
+        if let Some((modal, et, ep, modal_rows)) = self.cg_modal_detail(view, "tmpl") {
+            detail = modal;
+            edit_text = et;
+            edit_prompt = ep;
+            if let Some(modal_rows) = modal_rows {
+                rows = modal_rows;
+            }
+        }
+        let mut out = self.menu_view_base("templates", "Preset Character");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some("Up/Down select   Enter load/delete   q back".to_string());
+        out.match_count = templates.len() as i32;
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(vec!["state:templates".to_string()]);
+        out.header_line = Some(format!("{} template(s)", templates.len()));
+        out.list_note = Some(if templates.is_empty() {
+            "No templates found!".to_string()
+        } else {
+            String::new()
+        });
+        out.edit_text = edit_text;
+        out.edit_prompt = edit_prompt;
+        out
+    }
+
+    pub fn world_manage_menu_view(&self, view: &UiView) -> MenuViewT {
+        let name = view
+            .chargen
+            .session
+            .as_ref()
+            .map(|s| s.world.name.clone())
+            .unwrap_or_else(|| view.scene_name.clone());
+        let compression = view
+            .chargen
+            .session
+            .as_ref()
+            .is_some_and(|s| s.world.compression);
+        let entries: [(&str, char, &str); 6] = [
+            ("Show World Mods", 'm', "Open the mod manager for this world."),
+            ("Copy World Settings", 's', "Edit this world's advanced options."),
+            (
+                "Character to Template",
+                't',
+                "Needs a saved character (save system excluded).",
+            ),
+            (
+                "Toggle World Compression",
+                'c',
+                "Toggle save compression for this world.",
+            ),
+            ("Delete World", 'd', "Delete this world (confirm query first)."),
+            ("Reset World", 'r', "Reset this world to default options (confirm query first)."),
+        ];
+        let rows: Vec<MenuRowT> = entries
+            .iter()
+            .enumerate()
+            .map(|(i, (label, hot, _))| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("wg-manage-{i}"));
+                r.label = Some(label.to_string());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == self.manage_cursor;
+                r.checked_text = Some(if i == 3 {
+                    format!("({hot}) {}", if compression { "on" } else { "off" })
+                } else {
+                    format!("({hot})")
+                });
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        let (label, hot, desc) = entries[self.manage_cursor.min(5)];
+        detail.title = Some(label.to_string());
+        detail.description = Some(desc.to_string());
+        detail.buttons = Some(vec![
+            menu_button(
+                "wg-manage-choose",
+                &format!("{label} ({hot})"),
+                &[hot as i32],
+            ),
+            menu_button("wg-manage-back", "Back (Esc)", &[KEY_ESCAPE]),
+        ]);
+        if !self.cg_notice.is_empty() {
+            detail.notes = Some(vec![self.cg_notice.clone()]);
+        }
+        let (mut edit_text, mut edit_prompt) = (None, None);
+        let mut rows = rows;
+        if let Some((modal, et, ep, modal_rows)) = self.cg_modal_detail(view, "wg") {
+            detail = modal;
+            edit_text = et;
+            edit_prompt = ep;
+            if let Some(modal_rows) = modal_rows {
+                rows = modal_rows;
+            }
+        }
+        let mut out = self.menu_view_base("world-manage", &format!("World: {name}"));
+        out.rows = Some(rows);
+        out.cursor = self.manage_cursor as i32;
+        out.footer = Some("Up/Down select   Enter confirm   q back".to_string());
+        out.match_count = 6;
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(vec!["state:manage".to_string()]);
+        out.header_line = Some(format!("World: {name}"));
+        out.edit_text = edit_text;
+        out.edit_prompt = edit_prompt;
+        out
+    }
+
     pub fn palette_menu_view(&self) -> MenuViewT {
         let entries = self.palette_entries();
         let cursor = self.palette_cursor;
@@ -16211,6 +17905,9 @@ impl Ui {
             self.adv_cursor = 0;
             self.tmpl_cursor = 0;
             self.manage_cursor = 0;
+            self.wg_tab = 0;
+            self.wg_filter = TextFilter::default();
+            self.cg_trait_collapsed.clear();
         }
     }
 
@@ -16236,6 +17933,7 @@ impl Ui {
     pub fn cg_capturing(&self) -> bool {
         self.cg_mode != CgMode::Normal
             || self.cg_filters.iter().any(|f| f.editing())
+            || self.wg_search_capturing()
     }
 
     // ---- Slice 8 managers -----------------------------------
@@ -21455,6 +23153,15 @@ impl Ui {
                     | UiState::AutoNotes
                     | UiState::Distraction
                     | UiState::Colors
+                    // M8: left interim; Classic grid
+                    // click kept in both styles (document
+                    // clicks arrive as menu-actions).
+                    | UiState::WorldGen
+                    | UiState::WorldGenMods
+                    | UiState::WorldGenOptions
+                    | UiState::CharGen
+                    | UiState::TemplateSelect
+                    | UiState::WorldManage
             )
         {
             return self.apply_classic_click(x, y, view);
@@ -35774,6 +37481,41 @@ impl Ui {
     ) -> (bool, Option<crate::chargen::NewGameAction>) {
         if let Some(result) = self.cg_modal_key(key_code, view) {
             return result;
+        }
+        // M8 Modern worldgen search capture (mouse-opened;
+        // Classic advanced keys unchanged when not
+        // editing): typing filters live, Enter commits,
+        // Esc clears and stays; arrows walk matches
+        // (j/k type — option names contain them).
+        if self.wg_search_capturing() {
+            let visible = self.wg_visible_options(view);
+            match key_code {
+                k if k == KEY_UP || k == KEY_DOWN => {
+                    if visible.is_empty() {
+                        return (false, None);
+                    }
+                    let at = visible
+                        .iter()
+                        .position(|i| *i == self.adv_cursor)
+                        .unwrap_or(0);
+                    let next = if k == KEY_DOWN {
+                        visible[(at + 1) % visible.len()]
+                    } else {
+                        visible[(at + visible.len() - 1) % visible.len()]
+                    };
+                    let changed = next != self.adv_cursor;
+                    self.adv_cursor = next;
+                    return (changed, None);
+                }
+                _ => {}
+            }
+            if self.wg_filter.apply_edit_key(key_code) {
+                if let Some(first) = self.wg_visible_options(view).first() {
+                    self.adv_cursor = *first;
+                }
+                return (true, None);
+            }
+            return (false, None);
         }
         match self.state {
             UiState::WorldGen => self.apply_worldgen_key(key_code, view),

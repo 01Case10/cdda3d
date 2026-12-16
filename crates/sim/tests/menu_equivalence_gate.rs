@@ -1628,12 +1628,14 @@ fn t_mnu_main_menu_modern() {
     assert_eq!(world.ui_state(), sim::ui::UiState::Options, "Settings > Options opens");
     world.apply_input(&reg, &esc_input());
     assert_eq!(world.ui_state(), sim::ui::UiState::MainMenu, "Esc back to main menu");
-    // Slice 10: New Game is functional; under global
-    // Modern worldgen is interim Classic (no MenuView /
-    // HudView publish), gated in classic_menus_gate.
+    // Slice 10 + M8: New Game is functional; under
+    // global Modern worldgen publishes its document
+    // (MenuView + HudView), gated in t_worldgen_options.
     world.apply_input(&reg, &key_input('n'));
-    world.apply_input(&reg, &enter_input());
-    assert_eq!(world.ui_state(), sim::ui::UiState::WorldGen, "New Game opens worldgen interim");
+    let msgs = world.apply_input(&reg, &enter_input());
+    assert_eq!(world.ui_state(), sim::ui::UiState::WorldGen, "New Game opens worldgen");
+    assert_eq!(published_menu(&msgs).and_then(|v| v.menu_id.as_deref()),
+        Some("worldgen"), "Modern worldgen publishes");
 }
 
 /// MNU-04: the Menu style control (mockup 05, slice 1).
@@ -4941,4 +4943,317 @@ fn t_zone_edit() {
     classic.apply_input(&reg, &esc_input());
     drive(&mut classic, &reg, "y");
     assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
+}
+
+/// M8 chargen (mockup 20, D5 step tabs): the same build
+/// via Classic keys and via Modern clicks (step tabs,
+/// stat/skill steppers, profession search+choose, traits
+/// search/collapse/randomize/reset, name edit_text,
+/// Review Begin) applies the same character. Review
+/// names an invalid (overspent legacy-pool) build
+/// instead of silently blocking. Classic leg is the
+/// slice-10 oracle; save system excluded (Begin starts
+/// gameplay, Load stays display-only).
+#[test]
+fn t_chargen_build() {
+    const KEY_TAB: i32 = 0x1003;
+    const KEY_RIGHT: i32 = 0x1011;
+    let tab = |w: &mut World, reg: &DefRegistry| {
+        w.apply_input(reg, &key_code_input(KEY_TAB));
+    };
+    let character = |w: &World| {
+        let mut skills: Vec<(String, i32)> =
+            w.player_skills.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        skills.sort();
+        let mut traits: Vec<String> =
+            w.player_traits.iter().map(|t| t.id.clone()).collect();
+        traits.sort();
+        let mut carried = w.carried_items().to_vec();
+        carried.sort();
+        (
+            w.player_name.clone(),
+            w.player_profession.clone(),
+            w.player_scenario.clone(),
+            [
+                w.player_stats.strength,
+                w.player_stats.dexterity,
+                w.player_stats.intelligence,
+                w.player_stats.perception,
+            ],
+            skills,
+            traits,
+            carried,
+        )
+    };
+
+    // Modern leg first (its profession pick names the
+    // Classic leg's filter text).
+    let (mut w, reg) = build_lab_ui_start(MenuStyle::Modern, "main-menu");
+    let turn = w.game_turn;
+    drive(&mut w, &reg, "n");
+    let msgs = menu_action(&mut w, &reg, "rem-menu-item-0");
+    assert_eq!(w.ui_state(), sim::ui::UiState::WorldGen, "New Game click enters worldgen");
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::HudView(_))), "HUD seated");
+    let view = published_menu(&msgs).expect("Modern worldgen publishes");
+    assert_eq!(view.menu_id.as_deref(), Some("worldgen"));
+    let msgs = menu_action(&mut w, &reg, "wg-create");
+    let view = published_menu(&msgs).expect("finish confirm publishes");
+    assert!(format!("{:?}", view.detail).contains("Are you SURE"),
+        "finish query in detail: {:?}", view.detail);
+    let msgs = menu_action(&mut w, &reg, "wg-confirm-yes");
+    assert_eq!(w.ui_state(), sim::ui::UiState::CharGen, "chargen opens");
+    let view = published_menu(&msgs).expect("Modern chargen publishes");
+    assert_eq!(view.menu_id.as_deref(), Some("chargen"));
+    let tabs: Vec<&str> = view.tabs.as_deref().unwrap_or(&[]).iter()
+        .filter_map(|t| t.label.as_deref()).collect();
+    assert_eq!(tabs,
+        ["1 Scenario", "2 Profession", "3 Stats", "4 Traits", "5 Skills", "6 Review"],
+        "D5 step tabs");
+    assert!(view.header_line.as_deref().unwrap_or("").contains("Survivor"),
+        "points always visible: {:?}", view.header_line);
+    // Profession step: search + click chooses; detail
+    // carries gear/skills.
+    let msgs = menu_action(&mut w, &reg, "cg-step-profession");
+    let view = published_menu(&msgs).expect("profession step publishes");
+    assert!(view.match_count > 100, "profession corpus: {}", view.match_count);
+    let detail = format!("{:?}", view.detail);
+    assert!(detail.contains("Skills") || detail.contains("Gear"),
+        "profession detail: {detail}");
+    let prof_name = view.rows.as_deref().unwrap_or(&[]).get(1)
+        .and_then(|r| r.label.clone()).expect("second profession row");
+    menu_action(&mut w, &reg, "cg-search");
+    for c in prof_name.chars() {
+        w.apply_input(&reg, &key_input(c));
+    }
+    let msgs = w.apply_input(&reg, &enter_input());
+    let view = published_menu(&msgs).expect("search commit publishes");
+    assert!(view.rows.as_deref().unwrap_or(&[]).iter()
+        .any(|r| r.label.as_deref() == Some(prof_name.as_str())),
+        "searched profession listed");
+    menu_action(&mut w, &reg, "cg-row-0");
+    // Stats step: reset, then steppers STR+2 DEX+1.
+    let msgs = menu_action(&mut w, &reg, "cg-step-stats");
+    let view = published_menu(&msgs).expect("stats step publishes");
+    assert_eq!(view.rows.as_deref().map_or(0, |r| r.len()), 4, "four stats");
+    menu_action(&mut w, &reg, "cg-reset");
+    menu_action(&mut w, &reg, "cg-stat-0-plus");
+    menu_action(&mut w, &reg, "cg-stat-0-plus");
+    let msgs = menu_action(&mut w, &reg, "cg-stat-1-plus");
+    let view = published_menu(&msgs).expect("stepper publishes");
+    let cols: Vec<String> = view.rows.as_deref().unwrap_or(&[]).iter()
+        .map(|r| r.columns.as_deref().unwrap_or(&[]).first().cloned().unwrap_or_default())
+        .collect();
+    assert_eq!(cols, ["10", "9", "8", "8"], "stat values after steppers");
+    // Traits step: search no-match, collapse, randomize+reset.
+    let msgs = menu_action(&mut w, &reg, "cg-step-traits");
+    let view = published_menu(&msgs).expect("traits step publishes");
+    assert!(view.rows.as_deref().unwrap_or(&[]).iter()
+        .any(|r| r.id.as_deref() == Some("cg-heading-positive")),
+        "traits collapse headings");
+    menu_action(&mut w, &reg, "cg-heading-positive");
+    let msgs = menu_action(&mut w, &reg, "cg-heading-positive");
+    let view = published_menu(&msgs).expect("collapse toggle publishes");
+    assert!(view.rows.as_deref().unwrap_or(&[]).iter()
+        .any(|r| r.id.as_deref() == Some("cg-heading-positive") && !r.collapsed),
+        "positive section re-expanded");
+    menu_action(&mut w, &reg, "cg-search");
+    let mut msgs = Vec::new();
+    for c in "zzqq".chars() {
+        msgs = w.apply_input(&reg, &key_input(c));
+    }
+    let view = published_menu(&msgs).expect("traits search publishes");
+    assert!(view.list_note.as_deref().unwrap_or("").contains("match"),
+        "no-match note: {:?}", view.list_note);
+    w.apply_input(&reg, &esc_input());
+    menu_action(&mut w, &reg, "cg-randomize");
+    menu_action(&mut w, &reg, "cg-reset");
+    // Skills step: first skill +1 via stepper.
+    menu_action(&mut w, &reg, "cg-step-skills");
+    menu_action(&mut w, &reg, "cg-skill-0-plus");
+    // Review: name via edit_text, valid verdict, Begin.
+    let msgs = menu_action(&mut w, &reg, "cg-step-review");
+    let view = published_menu(&msgs).expect("review publishes");
+    let detail = format!("{:?}", view.detail);
+    assert!(detail.contains("Valid"), "review verdict: {detail}");
+    let msgs = menu_action(&mut w, &reg, "cg-name-edit");
+    let view = published_menu(&msgs).expect("name edit publishes");
+    assert!(view.edit_text.is_some(), "name edit_text");
+    drive(&mut w, &reg, "Ada Test");
+    w.apply_input(&reg, &enter_input());
+    let msgs = menu_action(&mut w, &reg, "cg-begin");
+    let view = published_menu(&msgs).expect("begin confirm publishes");
+    assert!(format!("{:?}", view.detail).contains("Are you SURE"),
+        "begin query: {:?}", view.detail);
+    menu_action(&mut w, &reg, "cg-confirm-yes");
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay, "Begin starts gameplay");
+    let _ = turn;
+    let modern_turn = w.game_turn; // calendar start date
+    let modern_character = character(&w);
+
+    // Classic leg: same build via CDDA keys.
+    let (mut c, reg) = build_lab_ui_start(MenuStyle::Classic, "main-menu");
+    drive(&mut c, &reg, "n");
+    c.apply_input(&reg, &enter_input());
+    assert_eq!(c.ui_state(), sim::ui::UiState::WorldGen);
+    drive(&mut c, &reg, "fy");
+    assert_eq!(c.ui_state(), sim::ui::UiState::CharGen);
+    tab(&mut c, &reg); // SCENARIO
+    tab(&mut c, &reg); // PROFESSION
+    drive(&mut c, &reg, "f");
+    for ch in prof_name.chars() {
+        c.apply_input(&reg, &key_input(ch));
+    }
+    c.apply_input(&reg, &enter_input()); // commit filter
+    c.apply_input(&reg, &enter_input()); // choose cursor row
+    tab(&mut c, &reg); // BACKGROUND
+    tab(&mut c, &reg); // STATS
+    c.apply_input(&reg, &key_code_input(KEY_RIGHT));
+    c.apply_input(&reg, &key_code_input(KEY_RIGHT));
+    drive(&mut c, &reg, "j");
+    c.apply_input(&reg, &key_code_input(KEY_RIGHT));
+    tab(&mut c, &reg); // TRAITS (none chosen)
+    tab(&mut c, &reg); // SKILLS
+    c.apply_input(&reg, &key_code_input(KEY_RIGHT));
+    tab(&mut c, &reg); // DESCRIPTION
+    c.apply_input(&reg, &enter_input()); // name edit
+    drive(&mut c, &reg, "Ada Test");
+    c.apply_input(&reg, &enter_input());
+    tab(&mut c, &reg); // finish
+    drive(&mut c, &reg, "y");
+    assert_eq!(c.ui_state(), sim::ui::UiState::Gameplay, "Classic finish starts");
+    assert_eq!(character(&c), modern_character,
+        "keys vs clicks: same character");
+    assert_eq!(c.game_turn, modern_turn, "same calendar start");
+
+    // Invalid build named on Review (legacy multipool
+    // overspend): Begin refuses with the Classic text.
+    let (mut w, reg) = build_lab_ui_start(MenuStyle::Modern, "main-menu");
+    drive(&mut w, &reg, "n");
+    menu_action(&mut w, &reg, "rem-menu-item-0");
+    menu_action(&mut w, &reg, "wg-advanced");
+    menu_action(&mut w, &reg, "wg-opt-3-plus"); // point pools -> Legacy Multipool
+    menu_action(&mut w, &reg, "wg-create");
+    menu_action(&mut w, &reg, "wg-confirm-yes");
+    assert_eq!(w.ui_state(), sim::ui::UiState::CharGen);
+    menu_action(&mut w, &reg, "cg-step-stats");
+    for i in 0..4 {
+        for _ in 0..6 {
+            menu_action(&mut w, &reg, &format!("cg-stat-{i}-plus"));
+        }
+    }
+    let msgs = menu_action(&mut w, &reg, "cg-step-review");
+    let view = published_menu(&msgs).expect("invalid review publishes");
+    let detail = format!("{:?}", view.detail);
+    assert!(detail.contains("Too many"), "invalid named: {detail}");
+    assert!(view.header_line.as_deref().unwrap_or("").contains("Points left"),
+        "legacy points visible: {:?}", view.header_line);
+    menu_action(&mut w, &reg, "cg-begin");
+    assert_eq!(w.ui_state(), sim::ui::UiState::CharGen,
+        "overspend Begin refuses, stays in chargen");
+}
+
+/// M8 worldgen options (mockup 21): tabs
+/// World/Cities/Monsters/Items/Mods + search, slider and
+/// option steppers, detail description+range, reset
+/// defaults (confirm), Create world — same world options
+/// via Classic keys and Modern clicks. Honored vs
+/// state-only options are named in the detail.
+#[test]
+fn t_worldgen_options() {
+    const KEY_RIGHT: i32 = 0x1011;
+    const KEY_DOWN: i32 = 0x1013;
+    let options = |w: &World| {
+        let o = w.world_options.clone().expect("world created");
+        (
+            o.name, o.seed, o.sliders, o.custom, o.city_size, o.city_spacing,
+            o.spawn_density, o.item_spawnrate, o.monster_speed,
+            o.monster_resilience, o.point_pools,
+        )
+    };
+
+    // Modern leg: World tab Create World entry click.
+    let (mut w, reg) = build_lab_ui_start(MenuStyle::Modern, "main-menu");
+    drive(&mut w, &reg, "w");
+    let msgs = menu_action(&mut w, &reg, "rem-menu-item-0");
+    assert_eq!(w.ui_state(), sim::ui::UiState::WorldGen, "Create World click");
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::HudView(_))), "HUD seated");
+    let view = published_menu(&msgs).expect("Modern worldgen publishes");
+    assert_eq!(view.menu_id.as_deref(), Some("worldgen"));
+    let tabs: Vec<&str> = view.tabs.as_deref().unwrap_or(&[]).iter()
+        .filter_map(|t| t.label.as_deref()).collect();
+    assert_eq!(tabs, ["World", "Cities", "Monsters", "Items", "Mods"], "worldgen tabs");
+    let rows = format!("{:?}", view.rows);
+    for token in ["World name", "Cities", "Difficulty", "Random NPCs"] {
+        assert!(rows.contains(token), "basic rows carry {token}: {rows}");
+    }
+    // Slider steppers: Cities +1, Difficulty +2.
+    menu_action(&mut w, &reg, "wg-slider-0-plus");
+    menu_action(&mut w, &reg, "wg-slider-1-plus");
+    let msgs = menu_action(&mut w, &reg, "wg-slider-1-plus");
+    let view = published_menu(&msgs).expect("slider stepper publishes");
+    let detail = format!("{:?}", view.detail);
+    assert!(detail.contains("Punish me"), "slider level detail: {detail}");
+    // Monsters tab: advanced options, detail range, stepper.
+    let msgs = menu_action(&mut w, &reg, "wg-tab-monsters");
+    assert_eq!(w.ui_state(), sim::ui::UiState::WorldGenOptions);
+    let view = published_menu(&msgs).expect("advanced publishes");
+    let detail = format!("{:?}", view.detail);
+    assert!(detail.contains("Range"), "option range in detail: {detail}");
+    menu_action(&mut w, &reg, "wg-opt-7-plus");
+    menu_action(&mut w, &reg, "wg-opt-7-plus");
+    // Search across options.
+    menu_action(&mut w, &reg, "wg-search");
+    let mut msgs = Vec::new();
+    for c in "seed".chars() {
+        msgs = w.apply_input(&reg, &key_input(c));
+    }
+    let view = published_menu(&msgs).expect("worldgen search publishes");
+    assert!(format!("{:?}", view.rows).contains("World seed"),
+        "search finds seed row: {:?}", view.rows);
+    w.apply_input(&reg, &esc_input());
+    // Mods tab: core mod cannot be disabled (named).
+    let msgs = menu_action(&mut w, &reg, "wg-tab-mods");
+    assert_eq!(w.ui_state(), sim::ui::UiState::WorldGenMods);
+    let view = published_menu(&msgs).expect("mods publishes");
+    assert!(format!("{:?}", view.rows).contains("Dark Days Ahead"),
+        "core mod row: {:?}", view.rows);
+    let msgs = menu_action(&mut w, &reg, "wg-mod-toggle");
+    let view = published_menu(&msgs).expect("mod toggle publishes");
+    assert!(format!("{:?}", view.detail).contains("cannot be disabled"),
+        "core mod refusal named: {:?}", view.detail);
+    // Back to World tab; reset defaults declined; create.
+    menu_action(&mut w, &reg, "wg-tab-world");
+    assert_eq!(w.ui_state(), sim::ui::UiState::WorldGen);
+    menu_action(&mut w, &reg, "wg-reset");
+    menu_action(&mut w, &reg, "wg-confirm-no");
+    assert_eq!(w.ui_state(), sim::ui::UiState::WorldGen, "reset declined stays");
+    menu_action(&mut w, &reg, "wg-create");
+    menu_action(&mut w, &reg, "wg-confirm-yes");
+    assert_eq!(w.ui_state(), sim::ui::UiState::MainMenu, "Create world returns to menu");
+    let modern_options = options(&w);
+    assert_eq!(modern_options.4, 12, "Cityscape city size honored in options");
+    assert!((modern_options.6 - 2.2).abs() < 0.01,
+        "spawn density slider+steppers: {}", modern_options.6);
+
+    // Classic leg: same options via CDDA keys.
+    let (mut c, reg) = build_lab_ui_start(MenuStyle::Classic, "main-menu");
+    drive(&mut c, &reg, "w");
+    c.apply_input(&reg, &enter_input());
+    assert_eq!(c.ui_state(), sim::ui::UiState::WorldGen);
+    drive(&mut c, &reg, "j"); // Cities slider
+    c.apply_input(&reg, &key_code_input(KEY_RIGHT));
+    drive(&mut c, &reg, "j"); // Difficulty slider
+    c.apply_input(&reg, &key_code_input(KEY_RIGHT));
+    c.apply_input(&reg, &key_code_input(KEY_RIGHT));
+    drive(&mut c, &reg, "s"); // advanced
+    for _ in 0..7 {
+        c.apply_input(&reg, &key_code_input(KEY_DOWN));
+    }
+    c.apply_input(&reg, &key_code_input(KEY_RIGHT));
+    c.apply_input(&reg, &key_code_input(KEY_RIGHT));
+    c.apply_input(&reg, &esc_input());
+    drive(&mut c, &reg, "fy");
+    assert_eq!(c.ui_state(), sim::ui::UiState::MainMenu);
+    assert_eq!(options(&c), modern_options,
+        "keys vs clicks: same world options");
 }

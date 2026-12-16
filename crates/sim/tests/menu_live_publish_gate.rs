@@ -1177,3 +1177,101 @@ fn m7_managers_diary_publish_and_dispatch() {
     assert!(msgs.is_empty(), "Classic ignores menu-action");
     assert_eq!(world.ui_state(), sim::ui::UiState::Diary);
 }
+
+/// M8 Chargen + worldgen publish: HudView + MenuView
+/// + UiFrame in order from the MainMenu New Game /
+/// World entries, step/category tab + stepper/search
+/// dispatch through the centralized executor, Classic
+/// publishes one UiFrame and ignores menu-actions.
+/// (No sim grid in Modern: the engine draws the
+/// document from this payload — menu_view_gate.)
+#[test]
+fn m8_chargen_worldgen_publish_and_dispatch() {
+    let build_menu = |style: MenuStyle| {
+        let reg = DefRegistry::load(&defs_path()).expect("registry loads");
+        let mut scene =
+            Scene::load_file(&scene_path("parity_lab")).expect("parity_lab loads");
+        scene.ui_start = Some("main-menu".to_string());
+        let mut world = World::from_scene(&reg, &scene).expect("world builds");
+        world.snapshot(&reg);
+        world.ui.set_menu_style(style);
+        (world, reg)
+    };
+    // World entry -> worldgen document -> Monsters tab
+    // -> search -> Mods tab -> back -> create.
+    let (mut world, reg) = build_menu(MenuStyle::Modern);
+    world.apply_input(&reg, &key_input('w'));
+    let msgs = world.apply_input(&reg, &menu_action("rem-menu-item-0"));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert_eq!(world.ui_state(), sim::ui::UiState::WorldGen);
+    let view = menu(&msgs);
+    assert_eq!(view.menu_id.as_deref(), Some("worldgen"));
+    assert_eq!(view.tabs.as_deref().map_or(0, |t| t.len()), 5);
+    let msgs = world.apply_input(&reg, &menu_action("wg-tab-monsters"));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert_eq!(world.ui_state(), sim::ui::UiState::WorldGenOptions);
+    assert!(menu(&msgs).flags.as_deref().unwrap_or(&[])
+        .iter().any(|f| f == "tab:monsters"));
+    world.apply_input(&reg, &menu_action("wg-search"));
+    let mut msgs = Vec::new();
+    for c in "seed".chars() {
+        msgs = world.apply_input(&reg, &key_input(c));
+    }
+    assert_eq!(menu(&msgs).search_text.as_deref(), Some("seed"));
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    let msgs = world.apply_input(&reg, &menu_action("wg-tab-mods"));
+    assert_eq!(world.ui_state(), sim::ui::UiState::WorldGenMods);
+    assert!(menu(&msgs).flags.as_deref().unwrap_or(&[])
+        .iter().any(|f| f == "tab:mods"));
+    world.apply_input(&reg, &menu_action("wg-tab-world"));
+    assert_eq!(world.ui_state(), sim::ui::UiState::WorldGen);
+    world.apply_input(&reg, &menu_action("wg-create"));
+    let msgs = world.apply_input(&reg, &menu_action("wg-confirm-yes"));
+    assert_eq!(world.ui_state(), sim::ui::UiState::MainMenu);
+    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("main-menu"));
+
+    // New Game entry -> worldgen -> chargen steps ->
+    // stat stepper dispatch.
+    world.apply_input(&reg, &key_input('n'));
+    world.apply_input(&reg, &menu_action("rem-menu-item-0"));
+    world.apply_input(&reg, &menu_action("wg-create"));
+    let msgs = world.apply_input(&reg, &menu_action("wg-confirm-yes"));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert_eq!(world.ui_state(), sim::ui::UiState::CharGen);
+    let view = menu(&msgs);
+    assert_eq!(view.menu_id.as_deref(), Some("chargen"));
+    assert_eq!(view.tabs.as_deref().map_or(0, |t| t.len()), 6);
+    let msgs = world.apply_input(&reg, &menu_action("cg-step-stats"));
+    assert!(menu(&msgs).flags.as_deref().unwrap_or(&[])
+        .iter().any(|f| f == "step:stats"));
+    let msgs = world.apply_input(&reg, &menu_action("cg-stat-0-plus"));
+    let view = menu(&msgs);
+    assert_eq!(
+        view.rows.as_deref().unwrap_or(&[])[0]
+            .columns.as_deref().unwrap_or(&[])[0],
+        "9",
+        "stepper dispatch raises STR"
+    );
+    // Templates + world-manage documents publish too.
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    world.apply_input(&reg, &key_input('y'));
+    assert_eq!(world.ui_state(), sim::ui::UiState::MainMenu);
+    world.apply_input(&reg, &key_input('n'));
+    let msgs = world.apply_input(&reg, &menu_action("rem-menu-item-1"));
+    assert_eq!(world.ui_state(), sim::ui::UiState::TemplateSelect);
+    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("templates"));
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    world.apply_input(&reg, &key_input('w'));
+    let msgs = world.apply_input(&reg, &menu_action("rem-menu-item-1"));
+    assert_eq!(world.ui_state(), sim::ui::UiState::WorldManage);
+    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("world-manage"));
+
+    // Classic: single UiFrame, menu-actions ignored.
+    let (mut world, reg) = build_menu(MenuStyle::Classic);
+    world.apply_input(&reg, &key_input('n'));
+    let msgs = world.apply_input(&reg, &key_code_input(KEY_ENTER));
+    assert_eq!(kinds(&msgs), ["UiFrame"], "Classic worldgen single frame");
+    let msgs = world.apply_input(&reg, &menu_action("wg-tab-monsters"));
+    assert!(msgs.is_empty(), "Classic ignores menu-action");
+    assert_eq!(world.ui_state(), sim::ui::UiState::WorldGen);
+}

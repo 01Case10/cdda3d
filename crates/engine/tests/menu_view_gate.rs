@@ -2791,3 +2791,143 @@ fn m7_managers_diary_payload_documents_match_and_clicks_route() {
     let view = published_menu_view(&mut world, &reg);
     assert!(view.list_note.as_deref().unwrap_or("").contains("no kills"));
 }
+
+/// M8 Chargen + worldgen documents (mockups 20/21):
+/// payload document == in-process document for the
+/// Stats/Traits steps and the Monsters options tab;
+/// click routing — step tab, inline stat stepper,
+/// slider stepper, category tab (menu-actions) and
+/// Begin (Tab key) — mutates the sim through the
+/// centralized dispatchers; no sim grid in Modern.
+#[test]
+fn m8_chargen_worldgen_doc_payload_clicks() {
+    // Worldgen staging (Monsters tab).
+    let (mut world, reg) =
+        blitz_menu::open_worldgen_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("worldgen staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("worldgen"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::worldgen_html(&world, &reg),
+        "worldgen payload document == in-process document"
+    );
+    let html = blitz_menu::worldgen_html(&world, &reg);
+    for id in [
+        "wg-tab-world", "wg-tab-monsters", "wg-tab-mods",
+        "wg-search", "wg-opt-7-minus", "wg-opt-7-plus",
+        "wg-create", "wg-reset",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "worldgen html has #{id}");
+    }
+    assert!(html.contains(">Range<"), "detail range verbatim");
+    // Option stepper click raises spawn density.
+    let opt_value = |view: &proto::MenuViewT, id: &str| {
+        view.rows.as_deref().unwrap_or(&[]).iter()
+            .find(|r| r.id.as_deref() == Some(id))
+            .and_then(|r| r.checked_text.clone())
+            .unwrap_or_default()
+    };
+    let before = opt_value(&view, "wg-opt-7");
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#wg-opt-7-plus");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("option stepper click resolves");
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0].text.as_deref(),
+        Some("menu-action:wg-opt-7-plus"));
+    world.apply_input(&reg, &inputs[0]);
+    let view2 = published_menu_view(&mut world, &reg);
+    assert_ne!(opt_value(&view2, "wg-opt-7"), before,
+        "option stepper click dispatches");
+    // World tab click returns to basic worldgen.
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#wg-tab-world");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("world tab click resolves");
+    world.apply_input(&reg, &inputs[0]);
+    assert_eq!(world.ui_state(), sim::ui::UiState::WorldGen);
+    // Slider stepper click.
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    let before = opt_value(&view, "wg-slider-0");
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#wg-slider-0-plus");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("slider stepper click resolves");
+    assert_eq!(inputs[0].text.as_deref(),
+        Some("menu-action:wg-slider-0-plus"));
+    world.apply_input(&reg, &inputs[0]);
+    let view2 = published_menu_view(&mut world, &reg);
+    assert_ne!(opt_value(&view2, "wg-slider-0"), before,
+        "slider stepper click dispatches");
+
+    // Chargen staging (Stats step, STR/DEX raised).
+    let (mut world, reg) =
+        blitz_menu::open_chargen_world(&defs_path(), &scene_path("parity_lab"), "stats")
+            .expect("chargen staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("chargen"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::chargen_html(&world, &reg),
+        "chargen payload document == in-process document"
+    );
+    let html = blitz_menu::chargen_html(&world, &reg);
+    for id in [
+        "cg-step-scenario", "cg-step-stats", "cg-step-review",
+        "cg-stat-0-minus", "cg-stat-0-plus", "cg-randomize",
+        "cg-reset", "cg-next",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "chargen html has #{id}");
+    }
+    assert!(html.contains("Survivor"), "points always visible");
+    assert!(html.contains("m8-bar"), "stat bars render");
+    // Inline stepper click raises STR 10 -> 11.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#cg-stat-0-plus");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("stat stepper click resolves");
+    assert_eq!(inputs[0].text.as_deref(),
+        Some("menu-action:cg-stat-0-plus"));
+    world.apply_input(&reg, &inputs[0]);
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(
+        view.rows.as_deref().unwrap_or(&[])[0]
+            .columns.as_deref().unwrap_or(&[])[0],
+        "11"
+    );
+    // Traits step: search + collapse headings.
+    let (mut world, reg) =
+        blitz_menu::open_chargen_world(&defs_path(), &scene_path("parity_lab"), "traits")
+            .expect("chargen traits staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::chargen_html(&world, &reg),
+        "traits payload document == in-process document"
+    );
+    let html = blitz_menu::chargen_html(&world, &reg);
+    assert!(html.contains("id=\"cg-search\""), "traits search");
+    assert!(html.contains("id=\"cg-heading-positive\""),
+        "traits collapse heading");
+    // Review step Begin sends the Classic Tab key.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#cg-step-review");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("review step click resolves");
+    assert_eq!(inputs[0].text.as_deref(),
+        Some("menu-action:cg-step-review"));
+    world.apply_input(&reg, &inputs[0]);
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    assert!(html.contains("Valid build"), "review verdict named");
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#cg-begin");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("begin click resolves");
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0].key_code, 0x1003, "Begin is Classic Tab");
+}
