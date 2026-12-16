@@ -399,6 +399,17 @@ pub struct DiagramCell {
     pub hp_frac: u8,
     pub part_count: usize,
     pub is_cursor: bool,
+    /// Slice 5 (Modern diagram): tileset sprite id of the
+    /// displayed part, resolved as the game resolves it
+    /// (`vp_<part>_<variant>` when a variant is set, else
+    /// `vp_<part>`; engine falls back to the base sprite,
+    /// then the glyph — never invented art), and the
+    /// displayed part's name for the cell label/title.
+    pub sprite_id: String,
+    pub part_name: String,
+    /// Displayed part's string id (engine sprite
+    /// fallback resolution base).
+    pub part_id: String,
 }
 
 /// One part at the cursor mount, display-ready data.
@@ -429,6 +440,11 @@ pub struct VehPartRow {
     pub variant_label: String,
     /// Variants the part offers (>1 = shape can change).
     pub variant_count: usize,
+    /// Slice 5 (Modern detail pane, mockup PROPERTIES):
+    /// install item, categories, fuel type.
+    pub item: Option<String>,
+    pub categories: Vec<String>,
+    pub fuel_type: Option<String>,
 }
 
 /// One shape-chooser row (upstream veh_menu item):
@@ -567,6 +583,13 @@ pub struct VehEditView {
     /// entry prompt/buffer). Empty/None outside their mode.
     pub mode: VehEditMode,
     pub install_candidates: Vec<InstallCandidate>,
+    /// Slice 5: every install candidate at the cursor
+    /// mount with only the text filter applied (no
+    /// category-tab filter) — the Modern install list
+    /// groups these under collapsible categories with a
+    /// search box (approved mockup), while Classic keeps
+    /// the upstream tab-filtered `install_candidates`.
+    pub install_all: Vec<InstallCandidate>,
     pub install_cursor: usize,
     pub install_filter: String,
     pub confirm: Option<ConfirmSummary>,
@@ -653,6 +676,30 @@ fn part_row(reg: &DefRegistry, vehicle: &VehicleState, index: usize) -> VehPartR
             .and_then(|d| d.vpart.as_ref())
             .map(|info| info.variants.len())
             .unwrap_or(0),
+        item: def
+            .and_then(|d| d.vpart.as_ref())
+            .and_then(|v| v.item.clone()),
+        categories: def
+            .and_then(|d| d.vpart.as_ref())
+            .map(|v| v.categories.clone())
+            .unwrap_or_default(),
+        fuel_type: def
+            .and_then(|d| d.vpart.as_ref())
+            .and_then(|v| v.fuel_type.clone()),
+    }
+}
+
+/// Tileset sprite id for a part state (slice 5): the
+/// game's own lookup order head — variant sprite first
+/// (lowercased, tileset ids are lowercase), base sprite
+/// otherwise. The engine tries the base id as fallback
+/// when the variant sprite does not exist.
+pub fn part_sprite_id(def: Option<&Def>, p: &VehiclePartState) -> String {
+    let Some(def) = def else { return String::new() };
+    if p.variant.is_empty() {
+        format!("vp_{}", def.string_id)
+    } else {
+        format!("vp_{}_{}", def.string_id, p.variant.to_lowercase())
     }
 }
 
@@ -1981,6 +2028,9 @@ pub fn build_view(
             cell.glyph = part_glyph(def, p);
             cell.color = def.and_then(|d| d.color.clone());
             cell.broken = p.hp <= 0;
+            cell.sprite_id = part_sprite_id(def, p);
+            cell.part_name = def.map(def_name).unwrap_or_default();
+            cell.part_id = def.map(|d| d.string_id.clone()).unwrap_or_default();
             continue;
         }
         cells.push(DiagramCell {
@@ -1991,6 +2041,9 @@ pub fn build_view(
             hp_frac: p.hp_frac(),
             part_count: 1,
             is_cursor: xy == [cursor_mount[0], cursor_mount[1]],
+            sprite_id: part_sprite_id(def, p),
+            part_name: def.map(def_name).unwrap_or_default(),
+            part_id: def.map(|d| d.string_id.clone()).unwrap_or_default(),
         });
         cell_rank.push(rank);
     }
@@ -2368,6 +2421,19 @@ pub fn build_view(
     } else {
         Vec::new()
     };
+    let install_all = if mode == VehEditMode::InstallList {
+        self::install_candidates(
+            reg,
+            vehicle,
+            cursor_mount,
+            skills,
+            have,
+            qualities,
+            session.map(|s| s.install_filter.as_str()).unwrap_or(""),
+        )
+    } else {
+        Vec::new()
+    };
     let confirm = if mode == VehEditMode::Confirm {
         session.and_then(|s| s.pending.as_ref()).and_then(|p| {
             build_confirm(reg, vehicle, cursor_mount, p, skills, have, qualities, moving)
@@ -2412,6 +2478,7 @@ pub fn build_view(
             .map(|s| s.install_filter.clone())
             .unwrap_or_default(),
         install_candidates,
+        install_all,
         confirm,
         text_prompt,
         contents: session.and_then(|s| build_contents(reg, vehicle, s, have)),

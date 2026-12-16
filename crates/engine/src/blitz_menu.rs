@@ -45,6 +45,7 @@ pub const CHARACTER_CSS: &str = include_str!("../assets/menus/character.css");
 pub const HUD_CSS: &str = include_str!("../assets/menus/hud.css");
 pub const SELECTORS_CSS: &str = include_str!("../assets/menus/selectors.css");
 pub const PALETTE_CSS: &str = include_str!("../assets/menus/palette.css");
+pub const VEHICLE_CSS: &str = include_str!("../assets/menus/vehicle.css");
 
 /// Escape wire text for the document. Menu labels are sim
 /// data, not markup — a label containing `<` must render as
@@ -133,6 +134,7 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
         Some("message-log") => return log_view_html(view),
         Some("main-menu") => return main_menu_view_html(view),
         Some("context") => return context_view_html(view),
+        Some("vehicle-interact") => return vehicle_view_html(view),
         _ => {}
     }
     let rows = view.rows.as_deref().unwrap_or(&[]);
@@ -1098,6 +1100,658 @@ fn inventory_detail_html(detail: Option<&MenuDetailT>) -> String {
     )
 }
 
+/// The Modern vehicle-interact document from its payload
+/// alone (vehicle editing slice 5; Joey-approved mockups
+/// 2026-12-15): overview strip, clickable mount diagram
+/// front-up with real UltiCa sprites (HP-coloured border
+/// + %, broken crack overlay, footprint-only with the
+/// cursor padding cell appearing when stepped into),
+/// centre parts/install/confirm/contents/shape/text pane
+/// with collapsible [-]/[+] sections and durability bars,
+/// right detail + applicable-only actions (rename/label
+/// combined row, crew footnote). The sim publishes data,
+/// the engine draws; clicks resolve through payload ids /
+/// action_keys to the same sim dispatch as the keys.
+fn vehicle_view_html(view: &MenuViewT) -> String {
+    let flags = view.flags.as_deref().unwrap_or(&[]);
+    let flag_val = |prefix: &str| -> Option<&str> {
+        flags.iter().find_map(|f| f.strip_prefix(prefix))
+    };
+    let mode = flag_val("veh-mode:").unwrap_or("browse");
+    let collapsed = |key: &str| {
+        flags
+            .iter()
+            .any(|f| f.strip_prefix("veh-collapsed:") == Some(key))
+    };
+    let hp_class = |pct: i32| {
+        if pct >= 90 {
+            "hp-good"
+        } else if pct >= 50 {
+            "hp-mid"
+        } else {
+            "hp-low"
+        }
+    };
+    // Diagram: panels[0] lines, footprint from flags.
+    // Front is +mount-x and draws UP (Q2): rows run from
+    // max mount-x (front) to min (rear), columns mount-y.
+    let footprint: Vec<i32> = flag_val("veh-footprint:")
+        .unwrap_or("0,0,0,0")
+        .split(',')
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    let (fp_min, fp_max) = if footprint.len() == 4 {
+        ([footprint[0], footprint[1]], [footprint[2], footprint[3]])
+    } else {
+        ([0, 0], [0, 0])
+    };
+    let cursor_xy: Vec<i32> = flag_val("veh-cursor:")
+        .unwrap_or("0,0")
+        .split(',')
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    let (cursor_x, cursor_y) = if cursor_xy.len() == 2 {
+        (cursor_xy[0], cursor_xy[1])
+    } else {
+        (0, 0)
+    };
+    let diagram_lines = view
+        .panels
+        .as_deref()
+        .and_then(|p| p.first())
+        .and_then(|p| p.lines.as_deref())
+        .unwrap_or(&[]);
+    let cell_html = |x: i32, y: i32| -> String {
+        let id = format!("veh-cell-{x}-{y}");
+        let line = diagram_lines.iter().find(|l| pstr(&l.id) == id);
+        let Some(line) = line else {
+            return format!(r#"<div class="veh-cell empty" id="{id}"></div>"#);
+        };
+        // label = "<sprite_id>|<part_id>",
+        // value = "<hp_pct>|<broken>|<glyph>|<count>|<name>".
+        let (sprite_id, part_id) = pstr(&line.label)
+            .split_once('|')
+            .unwrap_or((pstr(&line.label), ""));
+        let fields: Vec<&str> = pstr(&line.value).split('|').collect();
+        let pct: i32 = fields.first().and_then(|n| n.parse().ok()).unwrap_or(-1);
+        let broken = fields.get(1) == Some(&"1");
+        let glyph = fields.get(2).copied().unwrap_or("+");
+        let name = fields.get(4).copied().unwrap_or("");
+        let cursor = if line.selected { " cursor" } else { "" };
+        if pct < 0 {
+            return format!(
+                r#"<div class="veh-cell empty{cursor}" id="{id}"><div class="veh-glyph">+</div><div class="veh-cell-hp">empty</div></div>"#
+            );
+        }
+        let art = match veh_sprite_data_uri(sprite_id, part_id, broken) {
+            Some(uri) => format!(
+                r#"<img src="{uri}" alt="{}">"#,
+                escape_html(name)
+            ),
+            None => format!(
+                r#"<div class="veh-glyph">{}</div>"#,
+                escape_html(glyph)
+            ),
+        };
+        let hp_text = if broken {
+            "broken".to_string()
+        } else {
+            format!("{pct}%")
+        };
+        format!(
+            r#"<div class="veh-cell {}{cursor}" id="{id}">{art}<div class="veh-cell-hp">{hp_text}</div></div>"#,
+            hp_class(pct)
+        )
+    };
+    // Row range covers the footprint plus the cursor
+    // padding cell when stepped into (Q4).
+    let row_max = fp_max[0].max(cursor_x);
+    let row_min = fp_min[0].min(cursor_x);
+    let col_min = fp_min[1].min(cursor_y);
+    let col_max = fp_max[1].max(cursor_y);
+    let mut diagram = String::new();
+    for x in (row_min..=row_max).rev() {
+        diagram.push_str(r#"<div class="veh-diagram-row">"#);
+        for y in col_min..=col_max {
+            if x >= fp_min[0] && x <= fp_max[0] && y >= fp_min[1] && y <= fp_max[1]
+                || (x == cursor_x && y == cursor_y)
+            {
+                diagram.push_str(&cell_html(x, y));
+            } else {
+                diagram.push_str(r#"<div class="veh-cell empty"></div>"#);
+            }
+        }
+        diagram.push_str("</div>");
+    }
+    // Centre pane rows.
+    let mut centre = String::new();
+    if mode == "install" {
+        let matches = view.match_count.max(0);
+        let match_word = if matches == 1 { "match" } else { "matches" };
+        let search = pstr(&view.search_text);
+        let search_inner = if search.is_empty() {
+            r#"<span class="placeholder">Search installable (carried items)...</span>"#.to_string()
+        } else {
+            escape_html(search)
+        };
+        centre.push_str(&format!(
+            r#"<div class="search-row"><span class="search-label">Search</span><div id="veh-search">{search_inner}<span id="veh-match-count">{matches} {match_word}</span></div></div>"#
+        ));
+    }
+    for row in view.rows.as_deref().unwrap_or(&[]) {
+        match row.kind {
+            MenuRowKind::Heading => {
+                let glyph = if row.collapsed { "[+]" } else { "[-]" };
+                let count_txt = if row.collapsed {
+                    format!(" ({})", row.count)
+                } else {
+                    String::new()
+                };
+                let toggle_id =
+                    pstr(&row.id).replacen("veh-heading-", "veh-toggle-", 1);
+                centre.push_str(&format!(
+                    r#"<h3 class="veh-heading" id="{}"><span class="section-toggle" id="{}">{glyph}</span> {}{count_txt}</h3>"#,
+                    escape_html(pstr(&row.id)),
+                    escape_html(&toggle_id),
+                    escape_html(pstr(&row.label))
+                ));
+            }
+            MenuRowKind::Text => {
+                let sel = if row.selected { " selected" } else { "" };
+                centre.push_str(&format!(
+                    r#"<div class="veh-text-row{sel}" id="{}">{}</div>"#,
+                    escape_html(pstr(&row.id)),
+                    escape_html(pstr(&row.label))
+                ));
+            }
+            _ => {
+                let sel = if row.selected { " selected" } else { "" };
+                let disabled = if row.enabled { "" } else { " disabled" };
+                let columns = row.columns.as_deref().unwrap_or(&[]);
+                // Browse part rows carry [pct, "hp / dur"]:
+                // the durability bar + % every row shows
+                // (mockup). Other modes show plain columns.
+                let right = if mode == "browse" && columns.len() >= 2 {
+                    let pct: i32 =
+                        columns[0].parse().unwrap_or(100).clamp(0, 100);
+                    format!(
+                        r#"<div class="veh-bar"><div class="veh-bar-fill {}" style="width:{}%"></div></div><span class="veh-row-hp">{}%<br>{}</span>"#,
+                        hp_class(pct),
+                        pct,
+                        pct,
+                        escape_html(&columns[1])
+                    )
+                } else if columns.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        r#"<span class="veh-row-cols">{}</span>"#,
+                        escape_html(&columns.join(" · "))
+                    )
+                };
+                centre.push_str(&format!(
+                    r#"<div class="veh-row{sel}{disabled}" id="{}"><div class="veh-row-main"><div class="veh-row-name">{}</div><div class="veh-row-detail">{}</div></div>{right}</div>"#,
+                    escape_html(pstr(&row.id)),
+                    escape_html(pstr(&row.label)),
+                    escape_html(pstr(&row.detail))
+                ));
+            }
+        }
+    }
+    // Mount summary under the centre list (browse mockup),
+    // collapsible like every Modern section.
+    if mode == "browse" {
+        let summary = view.panels.as_deref().and_then(|p| p.get(1));
+        if let Some(summary) = summary {
+            let is_collapsed = collapsed("summary");
+            let glyph = if is_collapsed { "[+]" } else { "[-]" };
+            centre.push_str(&format!(
+                r#"<section id="veh-summary"><h3 class="veh-heading" id="veh-heading-summary"><span class="section-toggle" id="veh-toggle-summary">{glyph}</span> {}</h3>"#,
+                escape_html(pstr(&summary.title))
+            ));
+            if !is_collapsed {
+                for line in summary.lines.as_deref().unwrap_or(&[]) {
+                    centre.push_str(&format!(
+                        r#"<div class="veh-summary-line">{}: <span class="stat-value">{}</span></div>"#,
+                        escape_html(pstr(&line.label)),
+                        escape_html(pstr(&line.value))
+                    ));
+                }
+            }
+            centre.push_str("</section>");
+        }
+    }
+    // Detail pane.
+    let detail_html = vehicle_detail_html(view.detail.as_deref());
+    let centre_title = match mode {
+        "install" => "INSTALL AT CURSOR MOUNT",
+        "confirm" => "CONFIRM",
+        "contents-list" | "contents-amount" => "CONTENTS",
+        "shape" => "SHAPE",
+        "text" => "TEXT ENTRY",
+        _ => "PARTS AT CURSOR",
+    };
+    format!(
+        r#"<!DOCTYPE html>
+<html><head><style>{VEHICLE_CSS}</style></head>
+<body><main id="vehicle">
+  <div id="veh-overview">{}</div>
+  <div id="veh-panes">
+    <section id="veh-diagram-panel" class="panel">
+      <h2 class="veh-pane-title">MOUNT DIAGRAM</h2>
+      <div class="veh-front">^ FRONT</div>
+      <div id="veh-diagram">{diagram}</div>
+      <div class="veh-rear">REAR</div>
+      <div class="veh-diagram-note">Click a mount. Border = worst part HP at mount. Empty mounts are install targets.</div>
+    </section>
+    <section id="veh-centre-panel" class="panel">
+      <h2 class="veh-pane-title">{centre_title}</h2>
+      {centre}
+      <footer class="veh-footer">{}</footer>
+    </section>
+    <aside id="veh-detail-panel" class="panel">{detail_html}</aside>
+  </div>
+</main></body></html>"#,
+        escape_html(pstr(&view.header_line)),
+        escape_html(pstr(&view.footer)),
+    )
+}
+
+/// The vehicle detail pane from the payload detail:
+/// description, PROPERTIES stats, requirement groups,
+/// verdict, applicable-only action buttons (rename/label
+/// render as one combined row, Q3), and notes (crew
+/// footnote). Buttons carry their CDDA keys in the
+/// payload; the document only draws them.
+fn vehicle_detail_html(detail: Option<&MenuDetailT>) -> String {
+    let Some(detail) = detail else {
+        return "<h1>(no part selected)</h1>".to_string();
+    };
+    let mut html = format!(
+        "<h1>{}</h1>",
+        escape_html(pstr(&detail.title))
+    );
+    if !pstr(&detail.description).is_empty() {
+        html.push_str(&format!(
+            r#"<p id="veh-description">{}</p>"#,
+            escape_html(pstr(&detail.description))
+        ));
+    }
+    if detail.has_verdict {
+        let class = if detail.verdict_ok { "ok" } else { "missing" };
+        html.push_str(&format!(
+            r#"<div class="veh-verdict {class}">{}</div>"#,
+            escape_html(pstr(&detail.verdict))
+        ));
+    }
+    let stats: String = detail
+        .stats
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .map(stat_line)
+        .collect();
+    if !stats.is_empty() {
+        html.push_str(&format!(
+            r#"<div class="veh-group-title">PROPERTIES</div><div class="detail-stats">{stats}</div>"#
+        ));
+    }
+    for group in detail.groups.as_deref().unwrap_or(&[]) {
+        html.push_str(&format!(
+            r#"<div class="veh-group-title">{}</div>"#,
+            escape_html(pstr(&group.title))
+        ));
+        for line in group.lines.as_deref().unwrap_or(&[]) {
+            let class = if line.has_ok && !line.ok {
+                "veh-req-line missing"
+            } else {
+                "veh-req-line"
+            };
+            let text = if pstr(&line.label).is_empty() {
+                pstr(&line.value).to_string()
+            } else {
+                format!("{}: {}", pstr(&line.label), pstr(&line.value))
+            };
+            html.push_str(&format!(
+                r#"<div class="{class}">{}</div>"#,
+                escape_html(&text)
+            ));
+        }
+    }
+    let buttons = detail.buttons.as_deref().unwrap_or(&[]);
+    if !buttons.is_empty() {
+        html.push_str(r#"<div class="veh-group-title">ACTIONS (applicable only)</div><div id="veh-actions">"#);
+        let mut i = 0;
+        while i < buttons.len() {
+            let button = &buttons[i];
+            // Rename + Label: one combined row (Q3), each
+            // half its own click target with its own key.
+            if pstr(&button.id) == "veh-verb-rename"
+                && buttons
+                    .get(i + 1)
+                    .is_some_and(|b| pstr(&b.id) == "veh-verb-label")
+            {
+                html.push_str(r#"<div class="veh-action-combined">"#);
+                html.push_str(&veh_action_html(button));
+                html.push_str(&veh_action_html(&buttons[i + 1]));
+                html.push_str("</div>");
+                i += 2;
+                continue;
+            }
+            html.push_str(&veh_action_html(button));
+            i += 1;
+        }
+        html.push_str("</div>");
+    }
+    for note in detail.notes.as_deref().unwrap_or(&[]) {
+        html.push_str(&format!(
+            r#"<p class="veh-note">{}</p>"#,
+            escape_html(note)
+        ));
+    }
+    html
+}
+
+fn veh_action_html(button: &MenuRowT) -> String {
+    let disabled = if button.enabled { "" } else { " disabled" };
+    let detail = if pstr(&button.detail).is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"<div class="veh-action-detail">{}</div>"#,
+            escape_html(pstr(&button.detail))
+        )
+    };
+    format!(
+        r#"<div class="veh-action{disabled}" id="{}"><div class="veh-action-name">{}</div>{detail}</div>"#,
+        escape_html(pstr(&button.id)),
+        escape_html(pstr(&button.label))
+    )
+}
+
+/// Resolve a diagram cell's sprite to a PNG data URI from
+/// the generated UltiCa pack (`assets/ultica_run1`, the
+/// same pack the voxelizer materials come from), trying
+/// the variant sprite first, then the composer's own
+/// candidate order (`voxelizer::resolve_part_sprite`:
+/// `vp_<part>`, wheel/turret shapes, fallback map, bare
+/// name last). Broken cells composite the tileset's crack
+/// overlay. `None` (pack absent / no sprite) = the
+/// document draws the Classic glyph instead — declared
+/// fallback, never invented art. Pack dir:
+/// `$CDDA_VOXEL_ULTICA_DIR`, else `assets/ultica_run1`
+/// beside the workspace root / cwd ancestors.
+fn veh_sprite_data_uri(
+    sprite_id: &str,
+    part_id: &str,
+    broken: bool,
+) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> =
+        OnceLock::new();
+    let key = format!("{sprite_id}|{part_id}|{broken}");
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(hit) = guard.get(&key) {
+            return hit.clone();
+        }
+    }
+    let resolved = veh_sprite_data_uri_uncached(sprite_id, part_id, broken);
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(key, resolved.clone());
+    }
+    resolved
+}
+
+fn veh_sprite_data_uri_uncached(
+    sprite_id: &str,
+    part_id: &str,
+    broken: bool,
+) -> Option<String> {
+    // Lookup order: decomposed tileset PNGs by file stem
+    // (fork-src UltimateCataclysm: vp_wheel.png etc.),
+    // then the generated pack's sprites.json sheet crop
+    // when sheets are present.
+    let lookup = |name: &str| -> Option<image::RgbaImage> {
+        if let Some(path) = veh_tileset_sprite_file(name) {
+            if let Ok(img) = image::open(&path) {
+                return Some(img.to_rgba8());
+            }
+        }
+        let pack = veh_ultica_pack_dir()?;
+        let sprites = veh_pack_sprites(&pack)?;
+        let entry = sprites.get(name)?;
+        let sheet = veh_pack_sheet(&pack, &entry.4)?;
+        let (x, y, w, h) = (entry.0, entry.1, entry.2, entry.3);
+        if x + w > sheet.width() || y + h > sheet.height() || w == 0 || h == 0 {
+            return None;
+        }
+        Some(image::imageops::crop_imm(&*sheet, x, y, w, h).to_image())
+    };
+    let mut img = lookup(sprite_id).or_else(|| {
+        voxelizer::vehicle::resolve_part_sprite(part_id, &lookup)
+            .map(|(_, img)| img)
+    })?;
+    if broken {
+        if let Some(crack) = lookup("crack_metal_center") {
+            let crack = image::imageops::resize(
+                &crack,
+                img.width(),
+                img.height(),
+                image::imageops::FilterType::Nearest,
+            );
+            image::imageops::overlay(&mut img, &crack, 0, 0);
+        }
+    }
+    let mut png: Vec<u8> = Vec::new();
+    img.write_to(
+        &mut std::io::Cursor::new(&mut png),
+        image::ImageFormat::Png,
+    )
+    .ok()?;
+    Some(format!(
+        "data:image/png;base64,{}",
+        veh_base64(&png)
+    ))
+}
+
+/// Decomposed tileset sprite file by stem, indexed once
+/// per process. Tileset dir: `$CDDA_VOXEL_TILESET_DIR`,
+/// else `fork-src/tilesets/gfx/UltimateCataclysm` under
+/// a workspace ancestor (exe/cwd/manifest). The live
+/// bundle ships the tileset beside the game data; when
+/// absent the diagram falls back to glyphs (declared).
+fn veh_tileset_sprite_file(name: &str) -> Option<std::path::PathBuf> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static INDEX: OnceLock<Mutex<Option<HashMap<String, std::path::PathBuf>>>> =
+        OnceLock::new();
+    let cell = INDEX.get_or_init(|| Mutex::new(None));
+    let mut guard = cell.lock().ok()?;
+    if guard.is_none() {
+        let mut index = HashMap::new();
+        if let Some(root) = veh_tileset_dir() {
+            let mut stack = vec![root];
+            while let Some(dir) = stack.pop() {
+                let Ok(entries) = std::fs::read_dir(&dir) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        stack.push(path);
+                    } else if path.extension().is_some_and(|e| e == "png") {
+                        if let Some(stem) =
+                            path.file_stem().and_then(|s| s.to_str())
+                        {
+                            index
+                                .entry(stem.to_string())
+                                .or_insert(path);
+                        }
+                    }
+                }
+            }
+        }
+        *guard = Some(index);
+    }
+    guard.as_ref()?.get(name).cloned()
+}
+
+fn veh_tileset_dir() -> Option<std::path::PathBuf> {
+    if let Ok(dir) = std::env::var("CDDA_VOXEL_TILESET_DIR") {
+        let path = std::path::PathBuf::from(dir);
+        if path.is_dir() {
+            return Some(path);
+        }
+    }
+    let mut starts: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        starts.push(exe);
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        starts.push(cwd);
+    }
+    starts.push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+    for start in starts {
+        let mut dir = Some(start.as_path());
+        while let Some(d) = dir {
+            let candidate =
+                d.join("fork-src/tilesets/gfx/UltimateCataclysm");
+            if candidate.is_dir() {
+                return Some(candidate);
+            }
+            dir = d.parent();
+        }
+    }
+    None
+}
+
+fn veh_ultica_pack_dir() -> Option<std::path::PathBuf> {
+    if let Ok(dir) = std::env::var("CDDA_VOXEL_ULTICA_DIR") {
+        let path = std::path::PathBuf::from(dir);
+        if path.join("sprites.json").exists() {
+            return Some(path);
+        }
+    }
+    let mut starts: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        starts.push(exe);
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        starts.push(cwd);
+    }
+    starts.push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+    for start in starts {
+        let mut dir = Some(start.as_path());
+        while let Some(d) = dir {
+            let candidate = d.join("assets/ultica_run1");
+            if candidate.join("sprites.json").exists() {
+                return Some(candidate);
+            }
+            dir = d.parent();
+        }
+    }
+    None
+}
+
+/// sprites.json index: name -> (x, y, w, h, sheet).
+#[allow(clippy::type_complexity)]
+fn veh_pack_sprites(
+    pack: &std::path::Path,
+) -> Option<
+    std::sync::Arc<
+        std::collections::HashMap<String, (u32, u32, u32, u32, String)>,
+    >,
+> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static INDEX: OnceLock<
+        Mutex<
+            Option<(
+                std::path::PathBuf,
+                std::sync::Arc<HashMap<String, (u32, u32, u32, u32, String)>>,
+            )>,
+        >,
+    > = OnceLock::new();
+    let cell = INDEX.get_or_init(|| Mutex::new(None));
+    let mut guard = cell.lock().ok()?;
+    if let Some((dir, index)) = guard.as_ref() {
+        if dir == pack {
+            return Some(index.clone());
+        }
+    }
+    let text = std::fs::read_to_string(pack.join("sprites.json")).ok()?;
+    let parsed: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let mut index = HashMap::new();
+    for entry in parsed.as_array()? {
+        let name = entry.get("name")?.as_str()?.to_string();
+        let num = |k: &str| entry.get(k).and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        let sheet = entry
+            .get("sheet")
+            .and_then(|v| v.as_str())
+            .unwrap_or("normal.png")
+            .to_string();
+        index.insert(
+            name,
+            (num("x"), num("y"), num("width"), num("height"), sheet),
+        );
+    }
+    let index = std::sync::Arc::new(index);
+    *guard = Some((pack.to_path_buf(), index.clone()));
+    Some(index)
+}
+
+fn veh_pack_sheet(
+    pack: &std::path::Path,
+    sheet: &str,
+) -> Option<std::sync::Arc<image::RgbaImage>> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static SHEETS: OnceLock<
+        Mutex<HashMap<std::path::PathBuf, std::sync::Arc<image::RgbaImage>>>,
+    > = OnceLock::new();
+    let path = pack.join(sheet);
+    let cell = SHEETS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cell.lock() {
+        if let Some(hit) = guard.get(&path) {
+            return Some(hit.clone());
+        }
+    }
+    let img = std::sync::Arc::new(image::open(&path).ok()?.to_rgba8());
+    if let Ok(mut guard) = cell.lock() {
+        guard.insert(path, img.clone());
+    }
+    Some(img)
+}
+
+fn veh_base64(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0] as u32,
+            *chunk.get(1).unwrap_or(&0) as u32,
+            *chunk.get(2).unwrap_or(&0) as u32,
+        ];
+        let n = (b[0] << 16) | (b[1] << 8) | b[2];
+        out.push(TABLE[(n >> 18) as usize & 63] as char);
+        out.push(TABLE[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
 /// The Modern Crafting document from its payload alone
 /// (slice 8): search + match count, category +
 /// subcategory tabs, the can-craft checkbox, recipe rows
@@ -2026,6 +2680,75 @@ pub fn build_hud_document_with_layout(
 /// out for a `width` x `height` viewport (the texture it
 /// will render into). Styles and layout are resolved before
 /// returning. The live loop's builder: no sim in scope.
+
+/// Net provider serving only `data:` URLs (slice 5
+/// diagram sprites ride as PNG data URIs; Blitz's default
+/// DummyNetProvider never delivers, so without this the
+/// <img> cells stay blank). Synchronous: the bytes are
+/// already in the document. Every other scheme errors —
+/// menu documents fetch nothing from the network/filesystem.
+struct DataUriNetProvider;
+
+impl blitz_traits::net::NetProvider for DataUriNetProvider {
+    fn fetch(
+        &self,
+        _doc_id: usize,
+        request: blitz_traits::net::Request,
+        handler: Box<dyn blitz_traits::net::NetHandler>,
+    ) {
+        let url = request.url.to_string();
+        let decoded = url
+            .strip_prefix("data:")
+            .and_then(|rest| rest.split_once(";base64,"))
+            .and_then(|(_, b64)| veh_base64_decode(b64));
+        match decoded {
+            Some(bytes) => handler.bytes(
+                url,
+                blitz_traits::net::Bytes::from(bytes),
+            ),
+            None => handler.error(url, "unsupported menu resource".to_string()),
+        }
+    }
+}
+
+fn veh_base64_decode(text: &str) -> Option<Vec<u8>> {
+    fn val(c: u8) -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some((c - b'A') as u32),
+            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let bytes: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    for chunk in bytes.chunks(4) {
+        if chunk.len() < 2 {
+            return None;
+        }
+        let mut n: u32 = 0;
+        let mut pad = 0;
+        for i in 0..4 {
+            n <<= 6;
+            match chunk.get(i) {
+                Some(b'=') => pad += 1,
+                Some(&c) => n |= val(c)?,
+                None => pad += 1,
+            }
+        }
+        out.push((n >> 16) as u8);
+        if pad < 2 {
+            out.push((n >> 8) as u8);
+        }
+        if pad < 1 {
+            out.push(n as u8);
+        }
+    }
+    Some(out)
+}
+
 pub fn build_menu_document(view: &MenuViewT, width: u32, height: u32) -> HtmlDocument {
     let config = DocumentConfig {
         viewport: Some(Viewport {
@@ -2034,6 +2757,7 @@ pub fn build_menu_document(view: &MenuViewT, width: u32, height: u32) -> HtmlDoc
             zoom: 1.0,
             ..Default::default()
         }),
+        net_provider: Some(std::sync::Arc::new(DataUriNetProvider)),
         ..Default::default()
     };
     let mut doc = HtmlDocument::from_html(&menu_view_html(view), config);
@@ -2874,6 +3598,50 @@ pub fn open_hud_combat_world(
     Ok((world, reg))
 }
 
+
+/// Drive a live sim world to the Modern vehicle-interact
+/// screen for the headless capture (vehicle editing
+/// slice 5): driving_yard car, Modern style, mechanics 3
+/// and installable part items carried (staging fixture,
+/// named here), examine east onto the trunk tile, cursor
+/// to the engine mount. `install` then opens the install
+/// list with `i`. Every state shown is the sim's own.
+pub fn open_vehicle_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+    install: bool,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    world.set_player_skill("mechanics", 3);
+    for item in ["car_headlight", "wheel", "seat", "battery_car", "solar_panel"] {
+        let id = reg.id_of(sim::defs::Kind::Item, item);
+        if id == 0 {
+            return Err(format!("{item} def missing"));
+        }
+        world.carried_add(id);
+    }
+    // Examine east (trunk tile), then cursor +x twice to
+    // the engine mount (frame/headlight/engine_inline4).
+    world.apply_input(&reg, &key_input('e'));
+    world.apply_input(&reg, &key_input('l'));
+    if world.ui_state() != sim::ui::UiState::VehicleInteract {
+        return Err("staging did not open vehicle interact".to_string());
+    }
+    world.apply_input(&reg, &key_input('l'));
+    world.apply_input(&reg, &key_input('l'));
+    if install {
+        world.apply_input(&reg, &key_input('i'));
+    }
+    if world.ui_state() != sim::ui::UiState::VehicleInteract {
+        return Err("staging did not leave vehicle interact open".to_string());
+    }
+    Ok((world, reg))
+}
+
 /// Resolve the workspace root by walking up from the current exe
 /// (then the working directory): the directory holding the
 /// workspace `Cargo.toml` this repo belongs to. The headless
@@ -2999,9 +3767,14 @@ pub fn render_menu_frame(
         "log" => open_log_world(&defs, &scene)?,
         "main-menu" => open_main_menu_world(&defs, &scene)?,
         "context" => open_context_world(&defs, &scene)?,
+        "vehicle" | "vehicle-install" => open_vehicle_world(
+            &defs,
+            &root.join("crates/sim/scenes/driving_yard.toml"),
+            name == "vehicle-install",
+        )?,
         other => {
             return Err(format!(
-                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-collapsed\", \"crafting\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\" or \"context\")"
+                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-collapsed\", \"crafting\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"vehicle\" or \"vehicle-install\")"
             ))
         }
     };
@@ -3213,7 +3986,7 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
         // Slice 8b fixed template ids: selector search,
         // the amount popup (modal backdrop), log search.
         | "sel-search" | "sel-match-count" | "tr-prompt-backdrop" | "tr-prompt"
-        | "rem-log-search" => {
+        | "rem-log-search" | "veh-search" | "veh-match-count" => {
             return true
         }
         _ => {}
@@ -3225,6 +3998,7 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
         ("craft-toggle-", "craft-heading-"),
         ("char-toggle-", "char-heading-"),
         ("sel-toggle-", "sel-heading-"),
+        ("veh-toggle-", "veh-heading-"),
     ] {
         if let Some(slug) = id.strip_prefix(toggle) {
             let heading_id = format!("{heading}{slug}");
@@ -3235,6 +4009,9 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
                 .iter()
                 .any(|row| pstr(&row.id) == heading_id);
         }
+    }
+    if id == "veh-toggle-summary" || id == "veh-heading-summary" {
+        return view.menu_id.as_deref() == Some("vehicle-interact");
     }
     // Recipe favourite stars: craft-fav-{ordinal}.
     if let Some(n) = id

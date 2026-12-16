@@ -1,0 +1,238 @@
+/* Slice 5 — Modern vehicle-interact stylesheet (Blitz,
+   real CSS). Joey-approved mockups 2026-12-15
+   (vehicle-edit-mockups-2026-12-15): overview strip,
+   clickable mount diagram front-up with real UltiCa
+   sprites and HP-coloured borders, parts-at-cursor with
+   durability bars, detail + applicable-only actions.
+   Palette follows the mockups / inventory.css. Body
+   transparent so the world shows around the panels. */
+body {
+  background: transparent;
+  color: #d8dde2;
+  font-family: sans-serif;
+  font-size: 15px;
+  margin: 0;
+}
+
+main#vehicle {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 24px;
+}
+
+#veh-overview {
+  background: #1a2029;
+  border: 1px solid #5a6a7a;
+  border-radius: 6px;
+  padding: 10px 16px;
+  font-size: 16px;
+}
+
+#veh-panes {
+  display: flex;
+  flex-direction: row;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.panel {
+  background: #12161d;
+  border: 1px solid #5a6a7a;
+  border-radius: 6px;
+  padding: 14px 16px;
+}
+
+#veh-diagram-panel { min-width: 300px; }
+#veh-centre-panel { flex-grow: 1; min-width: 380px; }
+#veh-detail-panel { flex-grow: 1; min-width: 360px; background: #161c24; }
+
+h2.veh-pane-title {
+  color: #56b4ff;
+  font-size: 16px;
+  margin: 0 0 10px 0;
+  letter-spacing: 1px;
+}
+
+.veh-front, .veh-rear {
+  text-align: center;
+  color: #a0a8af;
+  font-weight: bold;
+  margin: 4px 0;
+}
+
+#veh-diagram {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: center;
+}
+
+.veh-diagram-row {
+  display: flex;
+  flex-direction: row;
+  gap: 4px;
+}
+
+.veh-cell {
+  width: 76px;
+  height: 76px;
+  border: 2px solid #3a4450;
+  background: #1a2029;
+  position: relative;
+  text-align: center;
+}
+
+.veh-cell.hp-good { border-color: #6edc82; }
+.veh-cell.hp-mid { border-color: #ffbe50; }
+.veh-cell.hp-low { border-color: #ff6e64; }
+.veh-cell.empty { border-color: #2c343e; color: #697078; }
+.veh-cell.cursor { border-color: #56b4ff; background: #24344a; }
+
+.veh-cell img {
+  width: 56px;
+  height: 56px;
+  margin-top: 4px;
+}
+
+.veh-cell .veh-glyph {
+  font-size: 30px;
+  line-height: 56px;
+  color: #d8dde2;
+}
+
+.veh-cell .veh-cell-hp {
+  font-size: 13px;
+  font-weight: bold;
+  text-align: left;
+  padding-left: 4px;
+}
+
+.hp-good .veh-cell-hp { color: #6edc82; }
+.hp-mid .veh-cell-hp { color: #ffbe50; }
+.hp-low .veh-cell-hp { color: #ff6e64; }
+
+.veh-diagram-note {
+  color: #a0a8af;
+  font-size: 13px;
+  margin-top: 10px;
+}
+
+.search-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.search-label { color: #a0a8af; }
+
+#veh-search {
+  flex-grow: 1;
+  background: #0c0f14;
+  border: 1px solid #5a6a7a;
+  padding: 6px 10px;
+  min-height: 20px;
+}
+
+#veh-search .placeholder { color: #697078; }
+#veh-match-count { color: #a0a8af; float: right; }
+
+h3.veh-heading {
+  color: #56b4ff;
+  font-size: 15px;
+  margin: 14px 0 6px 0;
+  letter-spacing: 1px;
+}
+
+.section-toggle { color: #56b4ff; }
+
+.veh-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+}
+
+.veh-row.selected { background: #34548c; }
+.veh-row.disabled { color: #697078; }
+
+.veh-row-main { flex-grow: 1; }
+.veh-row-name { font-size: 16px; }
+.veh-row.selected .veh-row-name { font-weight: bold; }
+.veh-row-detail { color: #a0a8af; font-size: 13px; }
+.veh-row.disabled .veh-row-detail { color: #ffbe50; }
+
+.veh-bar {
+  width: 110px;
+  height: 12px;
+  border: 1px solid #5a6a7a;
+  background: #0c0f14;
+}
+
+.veh-bar-fill { height: 12px; }
+.veh-bar-fill.hp-good { background: #6edc82; }
+.veh-bar-fill.hp-mid { background: #ffbe50; }
+.veh-bar-fill.hp-low { background: #ff6e64; }
+
+.veh-row-hp { min-width: 92px; font-size: 13px; }
+.veh-row-cols { color: #a0a8af; font-size: 13px; min-width: 70px; text-align: right; }
+
+.veh-text-row { padding: 4px 10px; color: #d8dde2; }
+.veh-text-row.selected { background: #34548c; }
+
+#veh-summary { margin-top: 16px; }
+.veh-summary-line { color: #a0a8af; padding: 2px 0 2px 18px; }
+.veh-summary-line .stat-value { color: #d8dde2; }
+
+#veh-detail-panel h1 { font-size: 22px; margin: 0 0 6px 0; }
+#veh-description { color: #a0a8af; margin: 0 0 10px 0; }
+
+.detail-stats div { padding: 2px 0; color: #a0a8af; }
+.detail-stats .stat-value { color: #d8dde2; }
+
+.veh-group-title {
+  color: #56b4ff;
+  font-size: 14px;
+  letter-spacing: 1px;
+  margin: 14px 0 6px 0;
+}
+
+.veh-req-line { padding: 2px 0; color: #d8dde2; }
+.veh-req-line.missing { color: #ffbe50; }
+
+.veh-verdict { font-weight: bold; margin: 8px 0; }
+.veh-verdict.ok { color: #6edc82; }
+.veh-verdict.missing { color: #ffbe50; }
+
+#veh-actions { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+
+.veh-action {
+  border: 1px solid #5a6a7a;
+  padding: 8px 12px;
+  background: #1a2029;
+}
+
+.veh-action.disabled { color: #697078; }
+.veh-action-name { font-size: 16px; font-weight: bold; }
+.veh-action-detail { color: #a0a8af; font-size: 13px; }
+.veh-action.disabled .veh-action-detail { color: #ffbe50; }
+
+.veh-action-combined {
+  display: flex;
+  flex-direction: row;
+  gap: 8px;
+}
+
+.veh-action-combined .veh-action { flex-grow: 1; }
+
+.veh-note { color: #697078; font-size: 13px; margin-top: 10px; }
+
+footer.veh-footer {
+  color: #a0a8af;
+  font-size: 13px;
+  margin-top: 14px;
+}

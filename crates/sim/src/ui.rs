@@ -5576,6 +5576,11 @@ pub struct Ui {
     /// session, present exactly while VehicleInteract is
     /// open. Cleared on close and on any other `open`.
     veh_edit: Option<crate::veh_edit::VehEditSession>,
+    /// Slice 5: collapsed Modern vehicle-interact section
+    /// keys ("parts" / "summary" / install category ids) —
+    /// session view state like the inventory's; Classic
+    /// never reads it.
+    veh_collapsed: std::collections::HashSet<String>,
     /// Classic-menus slice 1: Help filter + the state
     /// Esc returns to (Gameplay, or Look/List/Action when
     /// `?` opened it over one of those — CDDA registers
@@ -5936,6 +5941,7 @@ impl Ui {
             context_click: None,
             pending_context_anchor: None,
             veh_edit: None,
+            veh_collapsed: std::collections::HashSet::new(),
             dialogue_history: Vec::new(),
             dialogue_scroll: 0,
             trade_focus_npc: true,
@@ -8761,16 +8767,47 @@ impl Ui {
         out
     }
 
-    /// Vehicle interact as a `MenuView` (slice 1 INTERIM
-    /// seating): menu_id "vehicle-interact" has no engine
-    /// template yet, so the engine's generic title+rows+
-    /// footer rendering shows these real rows — the 8b
-    /// invariant (every Modern state publishes, grid never
-    /// composites) holds without building slice 5's Blitz
-    /// document. Rows: parts at cursor (selected marked),
-    /// then the 12 verbs with enabled = verdict CanDo.
-    /// Slice 5 replaces this payload shape + template.
+    /// Vehicle interact as a `MenuView` (slice 5: the
+    /// Modern Blitz document payload, Joey-approved
+    /// mockups 2026-12-15). No schema change — the slice-8
+    /// payload shape carries it, as 8b's menus did:
+    /// - `flags`: `veh-mode:<mode>`, `veh-cursor:<x>,<y>`,
+    ///   `veh-footprint:<minx>,<miny>,<maxx>,<maxy>`
+    ///   (unpadded mount extent, Q4 footprint-only),
+    ///   `veh-collapsed:<key>` per collapsed section,
+    ///   `veh-editing` while text/filter/amount entry is
+    ///   live.
+    /// - `header_line`: the overview strip (parts, broken,
+    ///   engine, fuel totals, cargo stacks, status).
+    /// - `panels[0]`: the mount diagram — one line per
+    ///   footprint cell (plus the cursor cell when it steps
+    ///   into the padding ring, Q4): line `id` is the
+    ///   click target `veh-cell-<x>-<y>`, `label` the
+    ///   tileset sprite id (`vp_<part>[_<variant>]`,
+    ///   resolved as the game resolves it), `value`
+    ///   `<hp_pct>|<broken>|<glyph>|<part_count>|<name>`
+    ///   (hp_pct -1 = empty install mount), `selected` =
+    ///   cursor cell. Front is +mount-x; the document
+    ///   draws front up (Q2).
+    /// - `panels[1]`: mount summary lines (occupied/free
+    ///   slots, contents, label).
+    /// - `rows`: centre pane — parts at cursor under a
+    ///   collapsible heading (browse), install candidates
+    ///   grouped under collapsible category headings with
+    ///   greyed verdict reasons (install; search rides
+    ///   `search_text`/`match_count`), confirm lines,
+    ///   contents options, shape options, text prompt.
+    /// - `detail`: right pane — selected part / candidate
+    ///   description + PROPERTIES stats (durability always,
+    ///   Joey 2026-12-15) + applicable-only action buttons
+    ///   (D10=A; rename/label combined row Q3; crew
+    ///   footnote in `notes` naming the NPC programme).
+    /// Clicks: verb buttons carry their CDDA key in
+    /// `action_keys` (same dispatch as keyboard); diagram
+    /// cells / part rows / install rows / section toggles
+    /// are mouse-only `menu-action:veh-*` (rules.rs).
     pub fn vehicle_interact_menu_view(&self, view: &UiView) -> MenuViewT {
+        use crate::veh_edit::{CantDoReason, VehEditMode, VehVerb};
         let Some(v) = &view.veh_edit else {
             let mut out = self.menu_view_base("vehicle-interact", "Vehicle");
             out.footer = Some("Esc: back".to_string());
@@ -8781,38 +8818,524 @@ impl Ui {
         } else {
             format!("Vehicle: {}", v.name)
         };
-        let mut rows: Vec<MenuRowT> = Vec::new();
-        // Slice 2 sub-modes ride the same interim payload:
-        // install candidates (greyed = verdict), confirm
-        // summary lines + Enter/Esc buttons, text prompt.
-        match v.mode {
-            crate::veh_edit::VehEditMode::InstallList => {
-                for (i, c) in v.install_candidates.iter().enumerate() {
-                    let mut r = menu_button(
-                        &format!("veh-install-{i}"),
-                        &c.name,
-                        &[ui_share::input::KEY_ENTER],
-                    );
-                    r.kind = MenuRowKind::Row;
-                    r.selected = i == v.install_cursor;
-                    r.ordinal = i as i32;
-                    r.enabled =
-                        c.reason == crate::veh_edit::CantDoReason::CanDo;
-                    if !c.detail.is_empty() {
-                        r.detail = Some(c.detail.clone());
+        let mode_name = match v.mode {
+            VehEditMode::Browse => "browse",
+            VehEditMode::InstallList => "install",
+            VehEditMode::Confirm => "confirm",
+            VehEditMode::TextEntry => "text",
+            VehEditMode::ContentsList => "contents-list",
+            VehEditMode::ContentsAmount => "contents-amount",
+            VehEditMode::ShapeList => "shape",
+        };
+        // Footprint = padded bounds inset by one (Q4).
+        let fp_min = [v.bounds_min[0] + 1, v.bounds_min[1] + 1];
+        let fp_max = [v.bounds_max[0] - 1, v.bounds_max[1] - 1];
+        let mut flags = vec![
+            format!("veh-mode:{mode_name}"),
+            format!("veh-cursor:{},{}", v.cursor_mount[0], v.cursor_mount[1]),
+            format!(
+                "veh-footprint:{},{},{},{}",
+                fp_min[0], fp_min[1], fp_max[0], fp_max[1]
+            ),
+        ];
+        for key in &self.veh_collapsed {
+            flags.push(format!("veh-collapsed:{key}"));
+        }
+        if v.install_filter_editing
+            || v.mode == VehEditMode::TextEntry
+            || v.mode == VehEditMode::ContentsAmount
+        {
+            flags.push("veh-editing".to_string());
+        }
+        // Overview strip (mockup header): real counts only.
+        let fuel_text = if v.overview.fuel_totals.is_empty() {
+            "fuel: none".to_string()
+        } else {
+            v.overview
+                .fuel_totals
+                .iter()
+                .map(|(item, n)| format!("{item} {n} charges"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let header_line = format!(
+            "{}    parts {}    broken {}    engine {}    {}    cargo stacks {}    {}",
+            if v.name.is_empty() { "vehicle" } else { &v.name },
+            v.overview.part_count,
+            v.overview.broken_count,
+            if v.overview.engine_on { "on" } else { "off" },
+            fuel_text,
+            v.overview.cargo_stacks,
+            v.overview.status_text,
+        );
+        // Diagram panel: footprint cells + cursor padding
+        // cell when outside the footprint (Q4).
+        let mut cell_lines: Vec<MenuLineT> = Vec::new();
+        let mut push_cell = |x: i32, y: i32, lines: &mut Vec<MenuLineT>| {
+            let cell = v.cells.iter().find(|c| c.mount_xy == [x, y]);
+            let mut line = MenuLineT::default();
+            line.id = Some(format!("veh-cell-{x}-{y}"));
+            line.selected = [x, y] == [v.cursor_mount[0], v.cursor_mount[1]];
+            match cell {
+                Some(c) => {
+                    line.label = Some(format!("{}|{}", c.sprite_id, c.part_id));
+                    line.value = Some(format!(
+                        "{}|{}|{}|{}|{}",
+                        c.hp_frac as i32 * 100 / 255,
+                        if c.broken { 1 } else { 0 },
+                        c.glyph,
+                        c.part_count,
+                        c.part_name
+                    ));
+                }
+                None => {
+                    line.label = Some(String::new());
+                    line.value = Some("-1|0|+|0|empty".to_string());
+                }
+            }
+            lines.push(line);
+        };
+        for y in fp_min[1]..=fp_max[1] {
+            for x in fp_min[0]..=fp_max[0] {
+                push_cell(x, y, &mut cell_lines);
+            }
+        }
+        let (cx, cy) = (v.cursor_mount[0], v.cursor_mount[1]);
+        if cx < fp_min[0] || cx > fp_max[0] || cy < fp_min[1] || cy > fp_max[1] {
+            push_cell(cx, cy, &mut cell_lines);
+        }
+        // Mount summary panel.
+        let occupied: Vec<String> = {
+            let mut occ: Vec<String> = Vec::new();
+            for p in &v.parts_at_cursor {
+                if let Some(loc) = &p.location {
+                    if !occ.contains(loc) {
+                        occ.push(loc.clone());
                     }
+                }
+            }
+            occ
+        };
+        // Assistant default: the headline slots the mockup
+        // summary names; exotic locations (on_seat etc.)
+        // show under Occupied when present.
+        let free: Vec<&str> = [
+            "under",
+            "structure",
+            "center",
+            "engine_block",
+            "armor",
+            "roof",
+            "on_roof",
+        ]
+        .into_iter()
+        .filter(|s| !occupied.iter().any(|o| o == s))
+        .collect();
+        let contents_text = {
+            let mut bits: Vec<String> = Vec::new();
+            for p in &v.parts_at_cursor {
+                if let Some(f) = &p.contents.fuel {
+                    bits.push(format!("{} {} charges", f.item, f.charges));
+                }
+                if let Some(a) = &p.contents.ammo {
+                    bits.push(format!("{} {} rounds", a.item, a.charges));
+                }
+                for (item, n) in &p.contents.cargo {
+                    bits.push(format!("{item} x{n}"));
+                }
+            }
+            if bits.is_empty() {
+                "none".to_string()
+            } else {
+                bits.join(", ")
+            }
+        };
+        let label_text = v
+            .parts_at_cursor
+            .get(v.selected)
+            .and_then(|p| p.label.clone())
+            .unwrap_or_else(|| "none".to_string());
+        let summary = menu_group(
+            "MOUNT SUMMARY",
+            vec![
+                menu_line(
+                    "Occupied",
+                    &if occupied.is_empty() {
+                        "none".to_string()
+                    } else {
+                        occupied.join(", ")
+                    },
+                ),
+                menu_line("Free slots here", &free.join(", ")),
+                menu_line("Contents at mount", &contents_text),
+                menu_line("Label", &label_text),
+            ],
+        );
+        let panels = vec![menu_group("MOUNT DIAGRAM", cell_lines), summary];
+
+        let pct = |hp: i32, dur: i32| -> i32 {
+            if dur > 0 {
+                (hp.max(0) * 100 / dur).min(100)
+            } else {
+                100
+            }
+        };
+        let mut rows: Vec<MenuRowT> = Vec::new();
+        let mut detail = MenuDetailT::default();
+        let mut footer = String::new();
+        let mut search_text: Option<String> = None;
+        let mut match_count: i32 = -1;
+        let mut cursor: i32 = 0;
+
+        match v.mode {
+            VehEditMode::Browse => {
+                let collapsed = self.veh_section_collapsed("parts");
+                let mut heading = menu_button(
+                    "veh-heading-parts",
+                    &format!(
+                        "MOUNT [{}, {}]",
+                        v.cursor_mount[0], v.cursor_mount[1]
+                    ),
+                    &[],
+                );
+                heading.kind = MenuRowKind::Heading;
+                heading.collapsed = collapsed;
+                heading.count = v.parts_at_cursor.len() as i32;
+                rows.push(heading);
+                if !collapsed {
+                    for (i, p) in v.parts_at_cursor.iter().enumerate() {
+                        let mut r = menu_button(
+                            &format!("veh-part-{i}"),
+                            &p.name,
+                            &[],
+                        );
+                        r.kind = MenuRowKind::Row;
+                        r.selected = i == v.selected;
+                        r.ordinal = i as i32;
+                        r.columns = Some(vec![
+                            format!("{}", pct(p.hp, p.durability)),
+                            format!("{} / {}", p.hp, p.durability),
+                        ]);
+                        let mut bits = vec![format!(
+                            "slot: {}",
+                            p.location.as_deref().unwrap_or("-")
+                        )];
+                        if let Some(l) = &p.label {
+                            bits.push(l.clone());
+                        }
+                        if p.variant_count > 1 {
+                            bits.push(p.variant_label.clone());
+                        }
+                        if p.broken {
+                            bits.push("broken".to_string());
+                        }
+                        r.detail = Some(bits.join(" · "));
+                        rows.push(r);
+                    }
+                    if v.parts_at_cursor.is_empty() {
+                        let mut r = menu_button("veh-part-none", "Empty mount", &[]);
+                        r.kind = MenuRowKind::Text;
+                        r.detail = Some("install target".to_string());
+                        rows.push(r);
+                    }
+                }
+                cursor = v.selected as i32;
+                // Detail: selected part + applicable actions.
+                let sel = v.parts_at_cursor.get(v.selected);
+                match sel {
+                    Some(p) => {
+                        detail.title = Some(p.name.clone());
+                        detail.description = p.description.clone();
+                        let mut stats = vec![
+                            menu_line(
+                                "Durability",
+                                &format!(
+                                    "{} / {}  {}%",
+                                    p.hp,
+                                    p.durability,
+                                    pct(p.hp, p.durability)
+                                ),
+                            ),
+                            menu_line(
+                                "Slot",
+                                p.location.as_deref().unwrap_or("-"),
+                            ),
+                        ];
+                        if let Some(f) = &p.fuel_type {
+                            stats.push(menu_line("Fuel", f));
+                        }
+                        if let Some(item) = &p.item {
+                            stats.push(menu_line("Install item", item));
+                        }
+                        if !p.categories.is_empty() {
+                            stats.push(menu_line(
+                                "Category",
+                                &p.categories.join(", "),
+                            ));
+                        }
+                        if !p.flags.is_empty() {
+                            stats.push(menu_line("Flags", &p.flags.join(", ")));
+                        }
+                        stats.push(menu_line("Contents", &contents_text));
+                        if p.variant_count > 1 {
+                            stats.push(menu_line(
+                                "Variant",
+                                &format!(
+                                    "{} ({} variants)",
+                                    p.variant_label, p.variant_count
+                                ),
+                            ));
+                        }
+                        if let Some(l) = &p.label {
+                            stats.push(menu_line("Label", l));
+                        }
+                        detail.stats = Some(stats);
+                    }
+                    None => {
+                        detail.title = Some("Empty mount".to_string());
+                        detail.description = Some(
+                            "No parts at this mount. Install here to extend the vehicle."
+                                .to_string(),
+                        );
+                        detail.stats = Some(vec![menu_line(
+                            "Mount",
+                            &format!(
+                                "[{}, {}, {}]",
+                                v.cursor_mount[0], v.cursor_mount[1], v.cursor_mount[2]
+                            ),
+                        )]);
+                    }
+                }
+                // Applicable-only actions (D10=A): a verb
+                // whose verdict is InvalidTarget is absent,
+                // not greyed — except Install, which is
+                // applicable to the mount itself and greys
+                // with its reason when nothing is on hand.
+                let mut buttons: Vec<MenuRowT> = Vec::new();
+                let mut absent: Vec<&str> = Vec::new();
+                for verdict in &v.verbs {
+                    let verb = verdict.verb;
+                    if matches!(verb, VehVerb::Back | VehVerb::Crew) {
+                        continue;
+                    }
+                    let applicable = verdict.reason != CantDoReason::InvalidTarget
+                        || verb == VehVerb::Install;
+                    if !applicable {
+                        absent.push(verb.label());
+                        continue;
+                    }
+                    let label = match verb {
+                        VehVerb::Install => {
+                            format!("Install here ({})", verb.key())
+                        }
+                        VehVerb::Rename => {
+                            format!("Rename vehicle ({})", verb.key())
+                        }
+                        VehVerb::Label => {
+                            format!("Label part ({})", verb.key())
+                        }
+                        _ => {
+                            let mut l = verb.label().to_string();
+                            l[..1].make_ascii_uppercase();
+                            format!("{l} ({})", verb.key())
+                        }
+                    };
+                    let mut b = menu_button(
+                        &format!("veh-verb-{}", verb.label()),
+                        &label,
+                        &[verb.key() as i32],
+                    );
+                    b.enabled = verdict.reason == CantDoReason::CanDo;
+                    b.detail = Some(if !verdict.detail.is_empty() {
+                        verdict.detail.clone()
+                    } else {
+                        match verb {
+                            VehVerb::Remove => sel
+                                .and_then(|p| p.item.as_ref())
+                                .map(|i| format!("returns {i}"))
+                                .unwrap_or_default(),
+                            VehVerb::Rename | VehVerb::Label => {
+                                "text entry, no turn".to_string()
+                            }
+                            VehVerb::Repair => "restore durability".to_string(),
+                            _ => String::new(),
+                        }
+                    });
+                    buttons.push(b);
+                }
+                detail.buttons = Some(buttons);
+                let mut notes = Vec::new();
+                if !absent.is_empty() {
+                    notes.push(format!(
+                        "Not applicable here: {} — absent, not greyed.",
+                        absent.join(" / ")
+                    ));
+                }
+                notes.push(
+                    "crew (w): arrives with the NPC programme — shown disabled \
+                     with reason, never hidden or faked."
+                        .to_string(),
+                );
+                detail.notes = Some(notes);
+                footer = "hjkl/arrows move cursor   i install   r repair   o remove   \
+                          e rename   a label   q/Esc close"
+                    .to_string();
+            }
+            VehEditMode::InstallList => {
+                search_text = Some(v.install_filter.clone());
+                match_count = v.install_all.len() as i32;
+                // Selected candidate: the Classic tab-list
+                // cursor's candidate, matched by id into the
+                // grouped list (keyboard and mouse agree).
+                let selected_id = v
+                    .install_candidates
+                    .get(v.install_cursor)
+                    .map(|c| c.string_id.clone());
+                // Group by category in INSTALL_TABS order;
+                // a candidate with several categories rides
+                // under its first (assistant default — the
+                // mockup shows each part once).
+                for (cat_id, cat_name, _) in
+                    crate::veh_edit::INSTALL_TABS.iter().skip(1).take(10)
+                {
+                    let members: Vec<(usize, &crate::veh_edit::InstallCandidate)> = v
+                        .install_all
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| {
+                            c.categories.first().map(|s| s.as_str())
+                                == Some(cat_id)
+                                || (c.categories.is_empty()
+                                    && *cat_id == "other")
+                        })
+                        .collect();
+                    if members.is_empty() {
+                        continue;
+                    }
+                    let collapsed = self.veh_section_collapsed(cat_id);
+                    let mut heading = menu_button(
+                        &format!("veh-heading-{cat_id}"),
+                        &cat_name.to_uppercase(),
+                        &[],
+                    );
+                    heading.kind = MenuRowKind::Heading;
+                    heading.collapsed = collapsed;
+                    heading.count = members.len() as i32;
+                    rows.push(heading);
+                    if collapsed {
+                        continue;
+                    }
+                    for (i, c) in members {
+                        let mut r = menu_button(
+                            &format!("veh-install-{}", c.string_id),
+                            &c.name,
+                            &[],
+                        );
+                        r.kind = MenuRowKind::Row;
+                        r.ordinal = i as i32;
+                        r.selected = selected_id.as_deref()
+                            == Some(c.string_id.as_str());
+                        r.enabled = c.reason == CantDoReason::CanDo;
+                        r.columns = Some(vec![
+                            c.durability
+                                .map(|d| d.to_string())
+                                .unwrap_or_else(|| "-".to_string()),
+                            format!("{}s", c.time_seconds),
+                        ]);
+                        r.detail = Some(if c.reason == CantDoReason::CanDo {
+                            format!(
+                                "slot: {} · consumes {}",
+                                c.location.as_deref().unwrap_or("-"),
+                                c.item
+                            )
+                        } else {
+                            c.detail.clone()
+                        });
+                        rows.push(r);
+                    }
+                }
+                if v.install_all.is_empty() {
+                    let mut r =
+                        menu_button("veh-install-none", "No installable part item on hand", &[]);
+                    r.kind = MenuRowKind::Text;
                     rows.push(r);
                 }
-                let mut out = self.menu_view_base("vehicle-interact", &title);
-                out.rows = Some(rows);
-                out.cursor = v.install_cursor as i32;
-                out.footer = Some(format!(
-                    "Install here — filter \"{}\"  Enter: choose  /: filter  Esc: back",
-                    v.install_filter
-                ));
-                return out;
+                cursor = v.install_cursor as i32;
+                // Detail: selected candidate + requirements.
+                let sel = v
+                    .install_candidates
+                    .get(v.install_cursor)
+                    .or_else(|| v.install_all.first());
+                if let Some(c) = sel {
+                    detail.title = Some(c.name.clone());
+                    detail.description = c.description.clone();
+                    let mut stats = Vec::new();
+                    if let Some(d) = c.durability {
+                        stats.push(menu_line("Durability", &d.to_string()));
+                    }
+                    stats.push(menu_line(
+                        "Slot",
+                        c.location.as_deref().unwrap_or("-"),
+                    ));
+                    if let Some(f) = &c.fuel_type {
+                        stats.push(menu_line("Fuel", f));
+                    }
+                    stats.push(menu_line("Install item", &c.item));
+                    if !c.categories.is_empty() {
+                        stats.push(menu_line(
+                            "Category",
+                            &c.categories.join(", "),
+                        ));
+                    }
+                    if !c.flags.is_empty() {
+                        stats.push(menu_line("Flags", &c.flags.join(", ")));
+                    }
+                    detail.stats = Some(stats);
+                    let mut req_lines: Vec<MenuLineT> = Vec::new();
+                    for (skill, yours, need) in &c.skills {
+                        req_lines.push(menu_ok_line(
+                            &format!("{skill} {yours} / {need} required"),
+                            yours >= need,
+                        ));
+                    }
+                    for l in &c.component_lines {
+                        req_lines.push(menu_ok_line(
+                            &format!("Consumes: {l}"),
+                            c.reason == CantDoReason::CanDo,
+                        ));
+                    }
+                    for l in &c.tool_lines {
+                        req_lines.push(menu_line("", &format!("Tool: {l}")));
+                    }
+                    for l in &c.quality_lines {
+                        req_lines.push(menu_line("", &format!("Quality: {l}")));
+                    }
+                    req_lines.push(menu_line(
+                        "Time",
+                        &format!("{}s", c.time_seconds),
+                    ));
+                    if c.reason != CantDoReason::CanDo && !c.detail.is_empty() {
+                        req_lines.push(menu_ok_line(&c.detail, false));
+                    }
+                    detail.groups = Some(vec![menu_group(
+                        "INSTALL REQUIREMENTS",
+                        req_lines,
+                    )]);
+                    let mut install = menu_button(
+                        "veh-install-confirm",
+                        "Install (Enter)",
+                        &[ui_share::input::KEY_ENTER],
+                    );
+                    install.enabled = c.reason == CantDoReason::CanDo;
+                    detail.buttons = Some(vec![
+                        install,
+                        menu_button("veh-back", "Back (Esc)", &[KEY_ESCAPE]),
+                    ]);
+                }
+                footer = "j/k move   Tab category   / filter   Enter choose   Esc back"
+                    .to_string();
             }
-            crate::veh_edit::VehEditMode::Confirm => {
+            VehEditMode::Confirm => {
                 if let Some(c) = &v.confirm {
                     let mut lines = vec![c.title.clone()];
                     for (skill, yours, need) in &c.skills {
@@ -8835,31 +9358,50 @@ impl Ui {
                         lines.push(c.detail.clone());
                     }
                     for (i, l) in lines.iter().enumerate() {
-                        let mut r = menu_button(&format!("veh-confirm-{i}"), l, &[]);
+                        let mut r =
+                            menu_button(&format!("veh-confirm-{i}"), l, &[]);
                         r.kind = MenuRowKind::Text;
                         r.ordinal = i as i32;
                         rows.push(r);
                     }
+                    detail.title = Some(c.part_name.clone());
+                    detail.description = c.description.clone();
+                    let mut stats = Vec::new();
+                    if let Some(d) = c.durability {
+                        stats.push(menu_line("Durability", &d.to_string()));
+                    }
+                    if let Some(f) = &c.fuel_type {
+                        stats.push(menu_line("Fuel", f));
+                    }
+                    if !c.flags.is_empty() {
+                        stats.push(menu_line("Flags", &c.flags.join(", ")));
+                    }
+                    stats.push(menu_line(
+                        "Time",
+                        &format!("{}s", c.time_seconds),
+                    ));
+                    detail.stats = Some(stats);
+                    detail.verdict = Some(if c.reason == CantDoReason::CanDo {
+                        "Requirements met".to_string()
+                    } else {
+                        c.detail.clone()
+                    });
+                    detail.verdict_ok = c.reason == CantDoReason::CanDo;
+                    detail.has_verdict = true;
                     let mut yes = menu_button(
                         "veh-confirm-yes",
-                        "Confirm",
+                        "Confirm (Enter)",
                         &[ui_share::input::KEY_ENTER],
                     );
-                    yes.enabled =
-                        c.reason == crate::veh_edit::CantDoReason::CanDo;
-                    rows.push(yes);
-                    rows.push(menu_button(
-                        "veh-confirm-no",
-                        "Cancel",
-                        &[KEY_ESCAPE],
-                    ));
+                    yes.enabled = c.reason == CantDoReason::CanDo;
+                    detail.buttons = Some(vec![
+                        yes,
+                        menu_button("veh-confirm-no", "Cancel (Esc)", &[KEY_ESCAPE]),
+                    ]);
                 }
-                let mut out = self.menu_view_base("vehicle-interact", &title);
-                out.rows = Some(rows);
-                out.footer = Some("Enter: confirm  Esc: cancel".to_string());
-                return out;
+                footer = "Enter confirm   Esc cancel".to_string();
             }
-            crate::veh_edit::VehEditMode::TextEntry => {
+            VehEditMode::TextEntry => {
                 if let Some((prompt, buffer)) = &v.text_prompt {
                     let mut r = menu_button(
                         "veh-text",
@@ -8867,56 +9409,89 @@ impl Ui {
                         &[],
                     );
                     r.kind = MenuRowKind::Text;
+                    r.selected = true;
                     rows.push(r);
+                    detail.title = Some(prompt.clone());
+                    detail.description = Some(
+                        "Type the new text. Enter confirms, Esc cancels; no turn."
+                            .to_string(),
+                    );
+                    detail.stats = Some(vec![menu_line("Text", buffer)]);
+                    detail.buttons = Some(vec![
+                        menu_button(
+                            "veh-text-confirm",
+                            "Confirm (Enter)",
+                            &[ui_share::input::KEY_ENTER],
+                        ),
+                        menu_button("veh-text-cancel", "Cancel (Esc)", &[KEY_ESCAPE]),
+                    ]);
                 }
-                let mut out = self.menu_view_base("vehicle-interact", &title);
-                out.rows = Some(rows);
-                out.footer = Some("Enter: confirm  Esc: cancel".to_string());
-                return out;
+                footer = "Enter confirm   Esc cancel".to_string();
             }
-            crate::veh_edit::VehEditMode::ContentsList
-            | crate::veh_edit::VehEditMode::ContentsAmount => {
+            VehEditMode::ContentsList | VehEditMode::ContentsAmount => {
                 if let Some(c) = &v.contents {
                     for (i, o) in c.options.iter().enumerate() {
                         let mut r = menu_button(
                             &format!("veh-contents-{i}"),
-                            &format!("{} (max {})", o.name, o.max_amount),
-                            &[ui_share::input::KEY_ENTER],
+                            &o.name,
+                            &[],
                         );
                         r.kind = MenuRowKind::Row;
                         r.selected = i == c.cursor;
                         r.ordinal = i as i32;
+                        r.columns =
+                            Some(vec![format!("max {}", o.max_amount)]);
                         r.detail = Some(o.detail.clone());
                         rows.push(r);
                     }
-                    if let Some((prompt, buffer, _max)) = &c.amount {
+                    cursor = c.cursor as i32;
+                    detail.title = Some(c.title.clone());
+                    if let Some((prompt, buffer, max)) = &c.amount {
                         let mut r = menu_button(
                             "veh-contents-amount",
                             &format!("{prompt} {buffer}"),
                             &[],
                         );
                         r.kind = MenuRowKind::Text;
+                        r.selected = true;
                         rows.push(r);
+                        detail.stats = Some(vec![
+                            menu_line("Amount", if buffer.is_empty() {
+                                "max"
+                            } else {
+                                buffer.as_str()
+                            }),
+                            menu_line("Maximum", &max.to_string()),
+                        ]);
+                        detail.description = Some(
+                            "Type an amount (empty = max). Enter confirms, Esc backs out."
+                                .to_string(),
+                        );
+                    } else if let Some(o) = c.options.get(c.cursor) {
+                        detail.stats = Some(vec![
+                            menu_line("Available", &o.available.to_string()),
+                            menu_line("Maximum transfer", &o.max_amount.to_string()),
+                        ]);
+                        detail.description = Some(o.detail.clone());
                     }
+                    detail.buttons = Some(vec![
+                        menu_button(
+                            "veh-contents-confirm",
+                            "Confirm (Enter)",
+                            &[ui_share::input::KEY_ENTER],
+                        ),
+                        menu_button("veh-back", "Back (Esc)", &[KEY_ESCAPE]),
+                    ]);
                 }
-                let mut out = self.menu_view_base("vehicle-interact", &title);
-                out.rows = Some(rows);
-                out.cursor = v.contents.as_ref().map(|c| c.cursor as i32).unwrap_or(0);
-                out.footer = Some(
-                    "Enter: choose/confirm  Esc: back".to_string(),
-                );
-                return out;
+                footer = "j/k move   Enter choose/confirm   Esc back".to_string();
             }
-            crate::veh_edit::VehEditMode::ShapeList => {
-                // Shape slice interim rows: upstream
-                // "Choose cosmetic variant:" options with
-                // symbol + current marker.
+            VehEditMode::ShapeList => {
                 if let Some(sh) = &v.shape {
                     for (i, o) in sh.options.iter().enumerate() {
                         let mut r = menu_button(
                             &format!("veh-shape-{i}"),
                             &format!("{} {}", o.symbol, o.label),
-                            &[ui_share::input::KEY_ENTER],
+                            &[],
                         );
                         r.kind = MenuRowKind::Row;
                         r.selected = i == sh.cursor;
@@ -8926,54 +9501,36 @@ impl Ui {
                         }
                         rows.push(r);
                     }
+                    cursor = sh.cursor as i32;
+                    detail.title =
+                        Some(format!("Choose cosmetic variant: {}", sh.part_name));
+                    detail.description = Some(
+                        "Enter commits instantly (no turn, upstream); Esc reverts."
+                            .to_string(),
+                    );
+                    detail.buttons = Some(vec![
+                        menu_button(
+                            "veh-shape-confirm",
+                            "Confirm (Enter)",
+                            &[ui_share::input::KEY_ENTER],
+                        ),
+                        menu_button("veh-back", "Revert (Esc)", &[KEY_ESCAPE]),
+                    ]);
                 }
-                let mut out = self.menu_view_base("vehicle-interact", &title);
-                out.rows = Some(rows);
-                out.cursor = v.shape.as_ref().map(|sh| sh.cursor as i32).unwrap_or(0);
-                out.footer = Some(
-                    "Choose cosmetic variant:  Enter: confirm  Esc: revert".to_string(),
-                );
-                return out;
+                footer = "j/k move   Enter confirm   Esc revert".to_string();
             }
-            crate::veh_edit::VehEditMode::Browse => {}
         }
-        for (i, p) in v.parts_at_cursor.iter().enumerate() {
-            let mut r = menu_button(
-                &format!("veh-part-{i}"),
-                &format!("{} {}/{} HP", p.name, p.hp, p.durability),
-                &[],
-            );
-            r.kind = MenuRowKind::Row;
-            r.selected = i == v.selected;
-            r.ordinal = i as i32;
-            r.detail = match (&p.label, p.variant_count > 1) {
-                (Some(l), true) => Some(format!("{l} · {}", p.variant_label)),
-                (Some(l), false) => Some(l.clone()),
-                (None, true) => Some(p.variant_label.clone()),
-                (None, false) => None,
-            };
-            rows.push(r);
-        }
-        for verdict in &v.verbs {
-            let mut r = menu_button(
-                &format!("veh-verb-{}", verdict.verb.label()),
-                verdict.verb.label(),
-                &[verdict.verb.key() as i32],
-            );
-            r.kind = MenuRowKind::Row;
-            r.enabled = verdict.reason == crate::veh_edit::CantDoReason::CanDo;
-            if !verdict.detail.is_empty() {
-                r.detail = Some(verdict.detail.clone());
-            }
-            rows.push(r);
-        }
+
         let mut out = self.menu_view_base("vehicle-interact", &title);
         out.rows = Some(rows);
-        out.cursor = v.selected as i32;
-        out.footer = Some(format!(
-            "Mount [{}, {}, {}] — {} parts. Esc: back",
-            v.cursor_mount[0], v.cursor_mount[1], v.cursor_mount[2], v.overview.part_count
-        ));
+        out.cursor = cursor;
+        out.footer = Some(footer);
+        out.header_line = Some(header_line);
+        out.panels = Some(panels);
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(flags);
+        out.search_text = search_text;
+        out.match_count = match_count;
         out
     }
 
@@ -11023,6 +11580,19 @@ impl Ui {
     pub fn close_vehicle_interact(&mut self) {
         self.veh_edit = None;
         self.state = UiState::Gameplay;
+    }
+
+    /// Slice 5: toggle a Modern vehicle-interact section's
+    /// collapse (mouse-only `veh-toggle-<key>` dispatch).
+    pub fn toggle_veh_section(&mut self, key: &str) -> bool {
+        if !self.veh_collapsed.remove(key) {
+            self.veh_collapsed.insert(key.to_string());
+        }
+        true
+    }
+
+    pub fn veh_section_collapsed(&self, key: &str) -> bool {
+        self.veh_collapsed.contains(key)
     }
 
     // ---- Classic-menus slice 1: Help / ListItems /
