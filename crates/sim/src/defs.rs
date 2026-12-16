@@ -268,6 +268,59 @@ pub struct VPartInfo {
     pub breaks_into: Vec<BreaksInto>,
     #[serde(default)]
     pub requirements: Option<VPartRequirements>,
+    /// Shape slice: cosmetic variants (veh_type.cpp
+    /// vpart_variant), finalize-generated set sorted by id
+    /// (upstream std::map order). Every part has >= 1.
+    #[serde(default)]
+    pub variants: Vec<VPartVariant>,
+    /// Upstream variant_default: first loaded variant id.
+    #[serde(default)]
+    pub variant_default: String,
+}
+
+/// One cosmetic variant of a vehicle part (upstream
+/// vpart_variant): id + label ("" = Default in menus),
+/// 1-or-8-char symbol strings per facing dir8, broken set
+/// likewise.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct VPartVariant {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub symbols: String,
+    #[serde(default)]
+    pub symbols_broken: String,
+}
+
+impl VPartVariant {
+    /// Menu label: upstream uilist shows "Default" for the
+    /// empty label (do_change_shape_menu).
+    pub fn display_label(&self) -> &str {
+        if self.label.is_empty() {
+            "Default"
+        } else {
+            &self.label
+        }
+    }
+    /// Diagram symbol at 0 degrees (veh_interact display
+    /// uses get_symbol_curses(0_degrees, broken)): dir8 0,
+    /// a 1-char string fills all facings.
+    pub fn symbol(&self, broken: bool) -> char {
+        let s = if broken {
+            &self.symbols_broken
+        } else {
+            &self.symbols
+        };
+        s.chars().next().unwrap_or('?')
+    }
+}
+
+impl VPartInfo {
+    pub fn variant(&self, id: &str) -> Option<&VPartVariant> {
+        self.variants.iter().find(|v| v.id == id)
+    }
 }
 
 /// One armor portion of an item (P1): body parts covered,

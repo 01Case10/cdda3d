@@ -515,7 +515,7 @@ fn broken_part_remove_yields_breaks_into() {
 }
 
 #[test]
-fn mend_crew_shape_contents_refuse_declared() {
+fn mend_crew_contents_refuse_declared_shape_opens() {
     let mut drv = Driver::new("");
     drv.open();
     let t0 = drv.world.game_turn;
@@ -523,8 +523,12 @@ fn mend_crew_shape_contents_refuse_declared() {
     assert_eq!(drv.last_log(), "No faulty parts require mending.");
     drv.key('w');
     assert!(drv.last_log().contains("NPC programme"), "{}", drv.last_log());
+    // Shape slice: 'p' on the frame (19 variants) opens
+    // the cosmetic-variant chooser; Esc reverts, no turn.
     drv.key('p');
-    assert!(drv.last_log().contains("own slice"), "{}", drv.last_log());
+    assert_eq!(drv.mode(), VehEditMode::ShapeList);
+    drv.key_code(KEY_ESCAPE);
+    assert_eq!(drv.mode(), VehEditMode::Browse);
     drv.key('f'); // slice 4: refill targets selected part (frame)
     assert!(
         drv.last_log().contains("No parts can currently be refilled"),
@@ -539,7 +543,7 @@ fn mend_crew_shape_contents_refuse_declared() {
     let crew = view.verbs.iter().find(|v| v.verb == VehVerb::Crew).unwrap();
     assert!(crew.detail.contains("NPC programme"));
     let shape = view.verbs.iter().find(|v| v.verb == VehVerb::Shape).unwrap();
-    assert!(shape.detail.contains("own slice"));
+    assert_eq!(shape.reason, CantDoReason::CanDo);
 }
 
 #[test]

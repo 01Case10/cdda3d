@@ -8907,6 +8907,34 @@ impl Ui {
                 );
                 return out;
             }
+            crate::veh_edit::VehEditMode::ShapeList => {
+                // Shape slice interim rows: upstream
+                // "Choose cosmetic variant:" options with
+                // symbol + current marker.
+                if let Some(sh) = &v.shape {
+                    for (i, o) in sh.options.iter().enumerate() {
+                        let mut r = menu_button(
+                            &format!("veh-shape-{i}"),
+                            &format!("{} {}", o.symbol, o.label),
+                            &[ui_share::input::KEY_ENTER],
+                        );
+                        r.kind = MenuRowKind::Row;
+                        r.selected = i == sh.cursor;
+                        r.ordinal = i as i32;
+                        if o.current {
+                            r.detail = Some("current".to_string());
+                        }
+                        rows.push(r);
+                    }
+                }
+                let mut out = self.menu_view_base("vehicle-interact", &title);
+                out.rows = Some(rows);
+                out.cursor = v.shape.as_ref().map(|sh| sh.cursor as i32).unwrap_or(0);
+                out.footer = Some(
+                    "Choose cosmetic variant:  Enter: confirm  Esc: revert".to_string(),
+                );
+                return out;
+            }
             crate::veh_edit::VehEditMode::Browse => {}
         }
         for (i, p) in v.parts_at_cursor.iter().enumerate() {
@@ -8918,7 +8946,12 @@ impl Ui {
             r.kind = MenuRowKind::Row;
             r.selected = i == v.selected;
             r.ordinal = i as i32;
-            r.detail = p.label.clone();
+            r.detail = match (&p.label, p.variant_count > 1) {
+                (Some(l), true) => Some(format!("{l} · {}", p.variant_label)),
+                (Some(l), false) => Some(l.clone()),
+                (None, true) => Some(p.variant_label.clone()),
+                (None, false) => None,
+            };
             rows.push(r);
         }
         for verdict in &v.verbs {
@@ -13908,6 +13941,34 @@ impl Ui {
                 }
                 let cur = session.contents_cursor.min(count - 1) as i32;
                 session.contents_cursor = (cur + delta).rem_euclid(count as i32) as usize;
+                true
+            };
+            return match key_code {
+                k if k == KEY_UP => step(session, -1),
+                k if k == KEY_DOWN => step(session, 1),
+                _ => match ch {
+                    Some('k') => step(session, -1),
+                    Some('j') => step(session, 1),
+                    _ => false,
+                },
+            };
+        }
+        if session.mode == VehEditMode::ShapeList {
+            // Shape chooser navigation: arrows / vi j-k,
+            // wrap like the other veh lists. Enter commits
+            // (rules-intercepted), Esc/q reverts above.
+            let count = view
+                .veh_edit
+                .as_ref()
+                .and_then(|v| v.shape.as_ref())
+                .map(|sh| sh.options.len())
+                .unwrap_or(0);
+            let step = |session: &mut crate::veh_edit::VehEditSession, delta: i32| {
+                if count == 0 {
+                    return false;
+                }
+                let cur = session.shape_cursor.min(count - 1) as i32;
+                session.shape_cursor = (cur + delta).rem_euclid(count as i32) as usize;
                 true
             };
             return match key_code {

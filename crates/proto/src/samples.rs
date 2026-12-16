@@ -314,6 +314,7 @@ pub fn sample_vehicle() -> VehicleT {
             mount: Some(v3(0, 0, 0)),
             hp_frac: 255,
             flags: 4,
+            variant: None,
         }]),
     }
 }

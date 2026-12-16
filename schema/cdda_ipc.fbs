@@ -253,6 +253,10 @@ table VehiclePartState {
   hp_frac: ubyte;
   /// Bit flags: open, broken, roof, ...
   flags: uint32;
+  /// Cosmetic variant id (upstream vehicle_part.variant,
+  /// shape verb). Additive: absent = default variant.
+  /// Tileset sprite is vp_<part>_<variant> when present.
+  variant: string;
 }
 
 table Vehicle {

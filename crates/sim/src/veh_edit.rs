@@ -151,6 +151,12 @@ pub enum VehEditMode {
     /// (upstream liquid-handler number prompt shape).
     ContentsList,
     ContentsAmount,
+    /// Shape slice: upstream "Choose cosmetic variant:"
+    /// chooser (veh_shape.cpp change_part_shape) seated as
+    /// a session sub-mode. Enter commits, Esc/q reverts
+    /// (upstream cancel keeps the old variant). Instant:
+    /// upstream runs no activity for shape.
+    ShapeList,
 }
 
 /// A verb awaiting Confirm-mode commitment. Exactly one
@@ -207,6 +213,10 @@ pub struct VehEditSession {
     pub contents_cursor: usize,
     pub contents_item: Option<String>,
     pub amount_buffer: String,
+    /// Shape slice: target part store index + chooser
+    /// cursor (index into the sorted variant options).
+    pub shape_part_index: Option<usize>,
+    pub shape_cursor: usize,
 }
 
 impl VehEditSession {
@@ -233,6 +243,8 @@ impl VehEditSession {
             contents_cursor: 0,
             contents_item: None,
             amount_buffer: String::new(),
+            shape_part_index: None,
+            shape_cursor: 0,
         }
     }
 
@@ -252,6 +264,8 @@ impl VehEditSession {
         self.contents_cursor = 0;
         self.contents_item = None;
         self.amount_buffer.clear();
+        self.shape_part_index = None;
+        self.shape_cursor = 0;
     }
 }
 
@@ -326,8 +340,9 @@ impl VehVerb {
 /// Upstream `task_reason` (veh_interact.h), bounded to the
 /// reasons the sim can honestly compute. LowMorale/LowLight
 /// are declared out (no morale/light model — plan §2.6);
-/// DeclaredDisabled is crew/shape (D1=A: no NPC crew, no
-/// shape variants — shown disabled with reason, not faked).
+/// DeclaredDisabled is crew only (shape simulated in its
+/// slice, Joey 2026-12-15; crew arrives with the NPC
+/// programme — shown disabled with reason, not faked).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CantDoReason {
     CanDo,
@@ -363,13 +378,12 @@ pub struct VerbVerdict {
 }
 
 /// One diagram cell: a mount (x, y) in frame coords.
-/// `glyph` is a declared assistant default — the first
-/// letter of the displayed part's name. Upstream draws
-/// the part variant's symbol (veh_type.cpp get_symbol,
-/// JSON `variants[].symbols` / `symbols_broken`); variant
-/// symbols were NOT imported by slice 0 and importing
-/// them is a defs-lane change, so Classic declares the
-/// gap rather than faking symbols (slice 3 report).
+/// `glyph` is the displayed part's variant symbol at
+/// 0 degrees (upstream veh_interact display:
+/// get_symbol_curses(0_degrees, broken); shape slice
+/// imported variants[].symbols/symbols_broken), falling
+/// back to the name's first letter only when the def
+/// carries no variant data.
 /// `color` is the displayed part def's CDDA colour name
 /// (imported; upstream vpart_info.color, color_broken
 /// when broken — broken_color is likewise not imported,
@@ -409,6 +423,65 @@ pub struct VehPartRow {
     pub description: Option<String>,
     pub flags: Vec<String>,
     pub size_ml: Option<i64>,
+    /// Shape slice: current variant id + display label
+    /// ("" label reads "Default", upstream menu shape).
+    pub variant: String,
+    pub variant_label: String,
+    /// Variants the part offers (>1 = shape can change).
+    pub variant_count: usize,
+}
+
+/// One shape-chooser row (upstream veh_menu item):
+/// variant id, label, diagram symbol, current marker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShapeOption {
+    pub variant_id: String,
+    pub label: String,
+    pub symbol: char,
+    pub current: bool,
+}
+
+/// Shape sub-mode view: upstream title + sorted options.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShapeView {
+    pub part_index: usize,
+    pub part_name: String,
+    pub options: Vec<ShapeOption>,
+    pub cursor: usize,
+}
+
+/// Variant options in upstream chooser order: veh_shape
+/// sorts by line-drawing symbol order (LINE_XOXO first
+/// ... LINE_OOXX last, other symbols by codepoint after
+/// the line set). Symbols here are the unicode forms of
+/// those ACS codes.
+pub fn shape_options(def: &Def, current_variant: &str) -> Vec<ShapeOption> {
+    fn rank(sym: char) -> (usize, u32) {
+        // │ ─ ┌ ┐ ┼ ┘ └ = LINE_XOXO/OXOX/XOOX/XXOO/XXXX/OXXO/OOXX
+        let order = ['\u{2502}', '\u{2500}', '\u{250c}', '\u{2510}',
+                     '\u{253c}', '\u{2518}', '\u{2514}'];
+        match order.iter().position(|&c| c == sym) {
+            Some(i) => (i, 0),
+            None => (order.len(), sym as u32),
+        }
+    }
+    let mut opts: Vec<ShapeOption> = def
+        .vpart
+        .as_ref()
+        .map(|info| {
+            info.variants
+                .iter()
+                .map(|v| ShapeOption {
+                    variant_id: v.id.clone(),
+                    label: v.display_label().to_string(),
+                    symbol: v.symbol(false),
+                    current: v.id == current_variant,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    opts.sort_by_key(|o| rank(o.symbol));
+    opts
 }
 
 /// One overview-pane row (upstream calc_overview part
@@ -500,6 +573,8 @@ pub struct VehEditView {
     pub text_prompt: Option<(String, String)>,
     /// Slice 4 contents sub-mode data.
     pub contents: Option<ContentsView>,
+    /// Shape slice chooser data (ShapeList mode only).
+    pub shape: Option<ShapeView>,
     /// Slice 3 Classic pane state, mirrored from the
     /// session for the renderer.
     pub install_tab: usize,
@@ -568,6 +643,16 @@ fn part_row(reg: &DefRegistry, vehicle: &VehicleState, index: usize) -> VehPartR
         description: def.and_then(|d| d.description.clone()),
         flags: def.map(|d| d.flags.clone()).unwrap_or_default(),
         size_ml: def.and_then(|d| d.vpart.as_ref()).and_then(|v| v.size_ml),
+        variant: p.variant.clone(),
+        variant_label: def
+            .and_then(|d| d.vpart.as_ref())
+            .and_then(|info| info.variant(&p.variant))
+            .map(|v| v.display_label().to_string())
+            .unwrap_or_else(|| "Default".into()),
+        variant_count: def
+            .and_then(|d| d.vpart.as_ref())
+            .map(|info| info.variants.len())
+            .unwrap_or(0),
     }
 }
 
@@ -1809,6 +1894,45 @@ pub fn build_contents(
     })
 }
 
+/// Diagram glyph for a part: its variant's symbol
+/// (broken set when broken), name-initial fallback only
+/// for defs without variant data.
+fn part_glyph(def: Option<&Def>, p: &VehiclePartState) -> char {
+    if let Some(v) = def
+        .and_then(|d| d.vpart.as_ref())
+        .and_then(|info| info.variant(&p.variant))
+    {
+        return v.symbol(p.hp <= 0);
+    }
+    def.map(|d| def_name(d).chars().next().unwrap_or('?'))
+        .unwrap_or('?')
+}
+
+/// Build the shape chooser view, or None outside
+/// ShapeList / stale target.
+pub fn build_shape(
+    reg: &DefRegistry,
+    vehicle: &VehicleState,
+    session: &VehEditSession,
+) -> Option<ShapeView> {
+    if session.mode != VehEditMode::ShapeList {
+        return None;
+    }
+    let idx = session.shape_part_index?;
+    let part = vehicle.parts.get(idx)?;
+    let def = reg.def_by_id(Kind::VehiclePart, part.vpart)?;
+    let options = shape_options(def, &part.variant);
+    if options.is_empty() {
+        return None;
+    }
+    Some(ShapeView {
+        part_index: idx,
+        part_name: def_name(def),
+        cursor: session.shape_cursor.min(options.len() - 1),
+        options,
+    })
+}
+
 /// Build the view model. `controlling` is whether the
 /// player currently controls this vehicle (upstream
 /// cant_do: controlling counts as moving).
@@ -1854,18 +1978,14 @@ pub fn build_view(
             }
             cell_rank[idx] = rank;
             let cell = &mut cells[idx];
-            cell.glyph = def
-                .map(|d| def_name(d).chars().next().unwrap_or('?'))
-                .unwrap_or('?');
+            cell.glyph = part_glyph(def, p);
             cell.color = def.and_then(|d| d.color.clone());
             cell.broken = p.hp <= 0;
             continue;
         }
         cells.push(DiagramCell {
             mount_xy: xy,
-            glyph: def
-                .map(|d| def_name(d).chars().next().unwrap_or('?'))
-                .unwrap_or('?'),
+            glyph: part_glyph(def, p),
             color: def.and_then(|d| d.color.clone()),
             broken: p.hp <= 0,
             hp_frac: p.hp_frac(),
@@ -2031,15 +2151,52 @@ pub fn build_view(
     for verb in VehVerb::ALL {
         let v = match verb {
             VehVerb::Back | VehVerb::Rename => verdict(verb, CantDoReason::CanDo, String::new()),
-            VehVerb::Crew | VehVerb::Shape => verdict(
+            VehVerb::Crew => verdict(
                 verb,
                 CantDoReason::DeclaredDisabled,
-                if verb == VehVerb::Crew {
-                    "crew arrives with the NPC programme".into()
-                } else {
-                    "shape variants arrive in their own slice".into()
-                },
+                "crew arrives with the NPC programme".into(),
             ),
+            VehVerb::Shape if moving => verdict(
+                verb,
+                CantDoReason::MovingVehicle,
+                "vehicle is moving".into(),
+            ),
+            VehVerb::Shape => {
+                // Upstream cant_do 'p': valid when a part is
+                // at the cursor; the veh_shape part chooser
+                // then disables <=1-variant parts with
+                // "Only one shape". Selected-part targeting
+                // (slice-2 precedent) folds both checks onto
+                // the selected part — declared.
+                match (sel_part, sel_def) {
+                    (Some(p), Some(def)) => {
+                        let opts = shape_options(def, &p.variant);
+                        if opts.len() <= 1 {
+                            verdict(
+                                verb,
+                                CantDoReason::InvalidTarget,
+                                "Only one shape".into(),
+                            )
+                        } else {
+                            let cur = opts
+                                .iter()
+                                .find(|o| o.current)
+                                .map(|o| o.label.clone())
+                                .unwrap_or_else(|| "Default".into());
+                            verdict(
+                                verb,
+                                CantDoReason::CanDo,
+                                format!("{} variants, current: {cur}", opts.len()),
+                            )
+                        }
+                    }
+                    _ => verdict(
+                        verb,
+                        CantDoReason::InvalidTarget,
+                        "no part here to change shape".into(),
+                    ),
+                }
+            }
             _ if moving => verdict(
                 verb,
                 CantDoReason::MovingVehicle,
@@ -2258,6 +2415,7 @@ pub fn build_view(
         confirm,
         text_prompt,
         contents: session.and_then(|s| build_contents(reg, vehicle, s, have)),
+        shape: session.and_then(|s| build_shape(reg, vehicle, s)),
         install_tab,
         install_filter_editing: session
             .map(|s| s.install_filter_editing)

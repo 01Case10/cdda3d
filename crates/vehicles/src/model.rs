@@ -25,7 +25,7 @@ pub struct PartKey {
 }
 
 /// One vehicle part, exactly as exported.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PartModel {
     pub key: PartKey,
     /// Absolute tile position, computed game-side from the
@@ -36,6 +36,9 @@ pub struct PartModel {
     pub open: bool,
     pub broken: bool,
     pub roof: bool,
+    /// Cosmetic variant id (wire `variant`, shape verb);
+    /// "" when absent/default. Sprite vp_<part>_<variant>.
+    pub variant: String,
 }
 
 impl PartModel {
@@ -60,6 +63,7 @@ impl PartModel {
             open: p.flags & FLAG_OPEN != 0,
             broken: p.flags & FLAG_BROKEN != 0,
             roof: p.flags & FLAG_ROOF != 0,
+            variant: p.variant.clone().unwrap_or_default(),
         }
     }
 

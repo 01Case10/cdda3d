@@ -326,7 +326,8 @@ fn verb_verdicts_computed_not_executed() {
             .reason
     };
     assert_eq!(reason(VehVerb::Crew), CantDoReason::DeclaredDisabled);
-    assert_eq!(reason(VehVerb::Shape), CantDoReason::DeclaredDisabled);
+    // Shape slice: frame has 19 variants, so shape is CanDo.
+    assert_eq!(reason(VehVerb::Shape), CantDoReason::CanDo);
     assert_eq!(reason(VehVerb::Rename), CantDoReason::CanDo);
     // Selected part is the frame (first at cursor): other
     // parts share its mount, so removal is not-free (or a
@@ -355,8 +356,13 @@ fn moving_vehicle_verdicts_and_driving_examine() {
             VehVerb::Back | VehVerb::Rename => {
                 assert_eq!(verdict.reason, CantDoReason::CanDo, "{:?}", verdict.verb)
             }
-            VehVerb::Crew | VehVerb::Shape => {
+            VehVerb::Crew => {
                 assert_eq!(verdict.reason, CantDoReason::DeclaredDisabled)
+            }
+            // Shape slice: moving refuses shape (upstream
+            // cant_do 'p' falls through to the moving check).
+            VehVerb::Shape => {
+                assert_eq!(verdict.reason, CantDoReason::MovingVehicle)
             }
             _ => assert_eq!(
                 verdict.reason,

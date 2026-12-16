@@ -133,6 +133,7 @@ fn part(vpart: u32, mount: [i32; 3], abs: [i32; 3], roof: bool, open: bool) -> P
         open,
         broken: false,
         roof,
+        variant: String::new(),
     }
 }
 

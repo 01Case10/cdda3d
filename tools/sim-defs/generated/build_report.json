@@ -319,6 +319,7 @@
  },
  "vehicle_editing_slice0": {
   "vpart_location_empty": 2,
+  "vpart_multi_variant": 70,
   "vparts_with_block": 699,
   "vparts_with_breaks_into": 679,
   "vparts_with_categories": 699,

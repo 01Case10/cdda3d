@@ -55,6 +55,7 @@ fn build_model(id: u64, name: &str, pivot: [i32; 3], parts: &[(i32, i32, u32, bo
                 open: false,
                 broken: false,
                 roof,
+                variant: String::new(),
             })
             .collect(),
     }

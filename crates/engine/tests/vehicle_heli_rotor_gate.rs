@@ -59,6 +59,7 @@ fn heli_scene(turns: u8) -> VehicleScene {
             open: false,
             broken: false,
             roof: f[4] == "1",
+            variant: String::new(),
         });
     }
     VehicleScene {
