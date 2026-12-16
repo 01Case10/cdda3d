@@ -2036,17 +2036,18 @@ pub enum UiState {
     /// to `display_menu()`) merged with DEFAULTMODE
     /// `help` (`0` / KEYPAD_0, `display_help()`): one
     /// searchable keybinding list over the audited table.
-    /// INTERIM (assistant default, documented for Joey):
-    /// no Modern renderer / MenuView publish yet — under
-    /// global Modern this renders the Classic grid with
-    /// no HudView seating, exactly as in Classic, until
-    /// its Modern slice lands. Same for ListItems and
-    /// ActionMenu below.
+    /// M1: Modern presentation live-published (mockup
+    /// 12 — search, context tabs, collapsible context
+    /// sections, detail + open-that-menu); Classic grid
+    /// unchanged. ActionMenu below stays interim.
     Help,
     /// List items/monsters (slice 1): CDDA `listitems`
     /// (`V` in DEFAULTMODE, `V` LIST_ITEMS in LOOK) —
     /// visible ground stacks / creatures, Tab switches,
     /// `s` cycles sort, `e` examines, FILTER search.
+    /// M1: Modern presentation live-published (mockup
+    /// 11 — search, Items/Monsters/Both tabs, distance
+    /// columns, tile highlight, detail buttons).
     ListItems,
     /// Action menu (slice 1): CDDA `action_menu`
     /// (Enter / KEYPAD_ENTER in DEFAULTMODE) — category
@@ -2421,17 +2422,17 @@ impl UiState {
     /// a filtered row set) and the item-action menu (which
     /// keeps the inventory's display model alive beneath
     /// its popup).
-    /// Classic-menus slice 1 interim states: Classic grid
-    /// in BOTH styles, no MenuView publish and no HudView
+    /// Classic-menus interim states: Classic grid in
+    /// BOTH styles, no MenuView publish and no HudView
     /// seating/suppression under global Modern, until
     /// their Modern renderers land (Joey 2026-12-15:
-    /// Classic first, Modern mockups before Modern build).
+    /// Classic first, Modern mockups before Modern
+    /// build). Help / ListItems left this set in M1
+    /// (Modern publish + HUD seated, mockups 11/12).
     pub fn is_classic_interim(&self) -> bool {
         matches!(
             self,
-            UiState::Help
-                | UiState::ListItems
-                | UiState::ActionMenu
+            UiState::ActionMenu
                 | UiState::CompareSelect
                 | UiState::Compare
                 | UiState::RelatedRecipes
@@ -3480,6 +3481,9 @@ pub struct UiListEntry {
     /// Examine detail: def description when the defs
     /// carry one, else "" (never invented prose).
     pub description: String,
+    /// M1: which Both-tab section this entry belongs to
+    /// (false = ground stack, true = creature).
+    pub monster: bool,
 }
 
 /// ListItems sort modes (CDDA `list_item_sort_mode`
@@ -3514,12 +3518,40 @@ impl ListSort {
 }
 
 /// Which ListItems tab is up (CDDA `vmenu_show_items`;
-/// Tab / NEXT_TAB switches).
+/// Tab / NEXT_TAB switches Items <-> Monsters exactly
+/// as Classic). `Both` is the Modern mockup-11 third
+/// tab, mouse-only: no CDDA key reaches it, and Tab
+/// from Both returns to Items (the Classic cycle).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ListTab {
     #[default]
     Items,
     Monsters,
+    Both,
+}
+
+/// Modern Help context tabs (M1, mockup 12): the audited
+/// table grouped coarsely — every context, gameplay
+/// (DEFAULTMODE) only, or the menu contexts. Mouse-only;
+/// Classic Help has no tabs and its keys are unchanged.
+/// Rows still group under collapsible per-context
+/// headings inside each tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HelpTab {
+    #[default]
+    All,
+    Gameplay,
+    Menus,
+}
+
+impl HelpTab {
+    pub fn includes(self, context: &str) -> bool {
+        match self {
+            HelpTab::All => true,
+            HelpTab::Gameplay => context == "DEFAULTMODE",
+            HelpTab::Menus => context != "DEFAULTMODE",
+        }
+    }
 }
 
 /// Where Options returns on Esc/`q` (slice 1): the
@@ -5582,6 +5614,10 @@ pub struct Ui {
     /// HELP_KEYBINDINGS in those contexts too).
     help_filter: TextFilter,
     help_prev: UiState,
+    /// M1 Modern Help: context tab + collapsed context
+    /// sections (mouse-only; Classic ignores both).
+    help_tab: HelpTab,
+    help_collapsed: std::collections::HashSet<String>,
     /// ListItems: filter, tab, sort, return state (Look
     /// when opened with `V` from Look, else Gameplay),
     /// and whether the examine detail line is up.
@@ -5590,6 +5626,10 @@ pub struct Ui {
     list_sort: ListSort,
     list_prev: UiState,
     list_detail: bool,
+    /// M1 Modern ListItems Both-tab section collapse
+    /// (mouse-only; Classic never reaches Both).
+    list_items_collapsed: bool,
+    list_monsters_collapsed: bool,
     /// Slice 11 dialogue history (speaker, text) +
     /// infobox scroll offset; trade focus/cursors/marks/
     /// notice/deal-query; npc-menu detail lines; chat
@@ -5954,11 +5994,15 @@ impl Ui {
             minigame: MinigameUi::default(),
             help_filter: TextFilter::default(),
             help_prev: UiState::Gameplay,
+            help_tab: HelpTab::All,
+            help_collapsed: std::collections::HashSet::new(),
             list_filter: TextFilter::default(),
             list_tab: ListTab::Items,
             list_sort: ListSort::Distance,
             list_prev: UiState::Gameplay,
             list_detail: false,
+            list_items_collapsed: false,
+            list_monsters_collapsed: false,
             action_category: None,
             options_origin: OptionsOrigin::MainMenu,
             craft_batch_recipe: None,
@@ -8489,6 +8533,415 @@ impl Ui {
         out
     }
 
+    /// Help as a `MenuView` (M1, mockup 12): search text
+    /// (+ editing flag), context tabs (All / Gameplay /
+    /// Menus, mouse-only), collapsible per-context
+    /// heading rows with their visible match rows
+    /// (label = action, `checked_text` = key, disabled =
+    /// not yet in sim), windowed around the cursor, and
+    /// the cursor row's detail with the "open that menu"
+    /// button when the row's key opens one (assistant
+    /// default §8.5; execution is the palette path).
+    pub fn help_menu_view(&self) -> MenuViewT {
+        let visible = self.help_rows();
+        let cursor = self.cursor.min(visible.len().saturating_sub(1));
+        // Display rows in context order (first table
+        // appearance among matches): a heading per
+        // context, its visible rows under it, or just
+        // the collapsed heading with the hidden count.
+        let mut contexts: Vec<&str> = Vec::new();
+        for (ctx, key, name, _) in KEYBINDINGS.iter() {
+            if !contexts.contains(ctx)
+                && self.help_tab.includes(ctx)
+                && self
+                    .help_filter
+                    .matches(&format!("{ctx} {key} {name}"))
+            {
+                contexts.push(ctx);
+            }
+        }
+        let mut display: Vec<MenuRowT> = Vec::new();
+        let mut cursor_display = 0usize;
+        for ctx in contexts {
+            let collapsed =
+                self.modern_remaining() && self.help_collapsed.contains(ctx);
+            let count = if collapsed {
+                KEYBINDINGS
+                    .iter()
+                    .filter(|(c, k, n, _)| {
+                        *c == ctx
+                            && self
+                                .help_filter
+                                .matches(&format!("{c} {k} {n}"))
+                    })
+                    .count()
+            } else {
+                visible.iter().filter(|r| r.0 == ctx).count()
+            };
+            let mut h = MenuRowT::default();
+            h.id = Some(format!("help-heading-{}", ctx.to_ascii_lowercase()));
+            h.label = Some(ctx.to_string());
+            h.kind = MenuRowKind::Heading;
+            h.collapsed = collapsed;
+            h.count = count as i32;
+            h.ordinal = -1;
+            display.push(h);
+            if collapsed {
+                continue;
+            }
+            for (i, (rctx, key, name, implemented)) in
+                visible.iter().enumerate()
+            {
+                if *rctx != ctx {
+                    continue;
+                }
+                if i == cursor {
+                    cursor_display = display.len();
+                }
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("help-row-{i}"));
+                r.label = Some(name.to_string());
+                r.detail = Some(ctx.to_string());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor && !visible.is_empty();
+                r.checked_text = Some(key.to_string());
+                r.enabled = *implemented;
+                r.ordinal = i as i32;
+                display.push(r);
+            }
+        }
+        // Window around the cursor (palette/log shape).
+        let page = 20usize;
+        let top = if cursor_display >= page {
+            cursor_display + 1 - page
+        } else {
+            0
+        };
+        let rows: Vec<MenuRowT> =
+            display.into_iter().skip(top).take(page).collect();
+        let tabs: Vec<MenuRowT> = [
+            (HelpTab::All, "help-tab-all", "All"),
+            (HelpTab::Gameplay, "help-tab-gameplay", "Gameplay"),
+            (HelpTab::Menus, "help-tab-menus", "Menus"),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, (tab, id, label))| {
+            let mut r = menu_button(id, label, &[]);
+            r.selected = *tab == self.help_tab;
+            r.ordinal = i as i32;
+            r
+        })
+        .collect();
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        if let Some((ctx, key, name, implemented)) = visible.get(cursor) {
+            detail.title = Some(format!("{name} - {key}"));
+            detail.description = Some(if *implemented {
+                format!(
+                    "CDDA keybinding, {ctx} context. The binding is CDDA's, unchanged in Modern."
+                )
+            } else {
+                format!(
+                    "CDDA keybinding, {ctx} context. Not yet in sim - the key does nothing here yet."
+                )
+            });
+            detail.stats = Some(vec![
+                menu_line("Context", ctx),
+                menu_line("Key", key),
+            ]);
+            if let Some(open_key) = self.help_open_key() {
+                let label = PALETTE_ACTIONS
+                    .iter()
+                    .find(|(_, _, k, _)| *k == open_key)
+                    .map(|(label, _, _, _)| *label)
+                    .unwrap_or(name);
+                buttons.push(menu_button(
+                    "help-open",
+                    &format!("Open {label}"),
+                    &[],
+                ));
+            } else {
+                detail.notes = Some(vec![
+                    "No menu to open from this row.".to_string(),
+                ]);
+            }
+        } else {
+            detail.title = Some("Help".to_string());
+            detail.description =
+                Some("No keybindings match the search.".to_string());
+        }
+        buttons.push(menu_button("help-clear", "Clear search (r)", &['r' as i32]));
+        buttons.push(menu_button("help-close", "Close (Esc)", &[KEY_ESCAPE]));
+        detail.buttons = Some(buttons);
+        let mut out = self.menu_view_base("help", "Help - Keybindings");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "/ filter   j/k move   r reset   Esc/q close".to_string(),
+        );
+        out.tabs = Some(tabs);
+        out.search_text = Some(self.help_filter.effective().to_string());
+        out.match_count = self.help_match_count() as i32;
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(if self.help_filter.editing() {
+            vec!["editing".to_string()]
+        } else {
+            Vec::new()
+        });
+        out.list_note = Some(if visible.is_empty() {
+            "(no matching keybindings)".to_string()
+        } else {
+            String::new()
+        });
+        out
+    }
+
+    /// List items/monsters as a `MenuView` (M1, mockup
+    /// 11): search, Items/Monsters/Both tabs (Both is
+    /// mouse-only, sectioned ITEMS NEARBY / MONSTERS
+    /// NEARBY with collapsible headings), distance
+    /// columns, the selected tile in `flags`
+    /// (`highlight:x,y,z`, also the UiFrame carrier),
+    /// and the cursor entry's detail. Examine (`e`) and
+    /// Sort (`s`) carry their Classic keys; Compare and
+    /// Walk-to are not bound in Classic ListItems
+    /// (declared gaps) and ride disabled with the reason
+    /// in the detail notes, never faked.
+    pub fn list_menu_view(&self, view: &UiView) -> MenuViewT {
+        let entries = self.list_display_entries(view);
+        let cursor = self.cursor.min(entries.len().saturating_sub(1));
+        let mut display: Vec<MenuRowT> = Vec::new();
+        let mut cursor_display = 0usize;
+        let mut last_monster: Option<bool> = None;
+        for (i, e) in entries.iter().enumerate() {
+            if self.list_tab == ListTab::Both && last_monster != Some(e.monster) {
+                last_monster = Some(e.monster);
+                let count =
+                    entries.iter().filter(|x| x.monster == e.monster).count();
+                let mut h = MenuRowT::default();
+                h.id = Some(
+                    if e.monster {
+                        "list-heading-monsters"
+                    } else {
+                        "list-heading-items"
+                    }
+                    .to_string(),
+                );
+                h.label = Some(
+                    if e.monster {
+                        "MONSTERS NEARBY"
+                    } else {
+                        "ITEMS NEARBY"
+                    }
+                    .to_string(),
+                );
+                h.kind = MenuRowKind::Heading;
+                h.collapsed = false;
+                h.count = count as i32;
+                h.ordinal = -1;
+                display.push(h);
+            }
+            if i == cursor {
+                cursor_display = display.len();
+            }
+            let mut r = MenuRowT::default();
+            r.id = Some(format!("list-row-{i}"));
+            r.label = Some(if e.count > 1 {
+                format!("{} x{}", e.name, e.count)
+            } else {
+                e.name.clone()
+            });
+            r.detail = Some(if e.monster {
+                "monster".to_string()
+            } else {
+                e.category.clone()
+            });
+            r.kind = MenuRowKind::Row;
+            r.selected = i == cursor && !entries.is_empty();
+            r.columns = Some(vec![if e.distance == 0 {
+                "here".to_string()
+            } else if e.distance == 1 {
+                format!("1 tile {}", e.direction)
+            } else {
+                format!("{} tiles {}", e.distance, e.direction)
+            }]);
+            r.count = e.count as i32;
+            r.ordinal = i as i32;
+            display.push(r);
+        }
+        // Collapsed Both sections keep their heading.
+        if self.list_tab == ListTab::Both {
+            for monsters in [false, true] {
+                if !self.list_section_collapsed(monsters) {
+                    continue;
+                }
+                let src = if monsters {
+                    &view.nearby_monsters
+                } else {
+                    &view.nearby_items
+                };
+                let count = src
+                    .iter()
+                    .filter(|e| {
+                        self.list_filter
+                            .matches(&format!("{} {}", e.name, e.category))
+                    })
+                    .count();
+                let mut h = MenuRowT::default();
+                h.id = Some(
+                    if monsters {
+                        "list-heading-monsters"
+                    } else {
+                        "list-heading-items"
+                    }
+                    .to_string(),
+                );
+                h.label = Some(
+                    if monsters {
+                        "MONSTERS NEARBY"
+                    } else {
+                        "ITEMS NEARBY"
+                    }
+                    .to_string(),
+                );
+                h.kind = MenuRowKind::Heading;
+                h.collapsed = true;
+                h.count = count as i32;
+                h.ordinal = -1;
+                // Items heading stays above monsters.
+                if monsters {
+                    display.push(h);
+                } else {
+                    display.insert(0, h);
+                    cursor_display += 1;
+                }
+            }
+        }
+        let page = 18usize;
+        let top = if cursor_display >= page {
+            cursor_display + 1 - page
+        } else {
+            0
+        };
+        let rows: Vec<MenuRowT> =
+            display.into_iter().skip(top).take(page).collect();
+        let tabs: Vec<MenuRowT> = [
+            (ListTab::Items, "list-tab-items", "Items"),
+            (ListTab::Monsters, "list-tab-monsters", "Monsters"),
+            (ListTab::Both, "list-tab-both", "Both"),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, (tab, id, label))| {
+            let mut r = menu_button(id, label, &[]);
+            r.selected = *tab == self.list_tab;
+            r.ordinal = i as i32;
+            r
+        })
+        .collect();
+        let mut detail = MenuDetailT::default();
+        let selected = entries.get(cursor);
+        if let Some(e) = selected {
+            detail.title = Some(if e.count > 1 {
+                format!("{} x{}", e.name, e.count)
+            } else {
+                e.name.clone()
+            });
+            detail.description = Some(if !self.list_detail {
+                "Examine (e) for details. Selecting a row highlights its tile in the world."
+                    .to_string()
+            } else if e.description.is_empty() {
+                format!(
+                    "Examine: {} - {} tiles {} (no description in defs)",
+                    e.name, e.distance, e.direction
+                )
+            } else {
+                e.description.clone()
+            });
+            let mut stats = vec![
+                menu_line(
+                    "Distance",
+                    &if e.distance == 1 {
+                        format!("1 tile {}", e.direction)
+                    } else {
+                        format!("{} tiles {}", e.distance, e.direction)
+                    },
+                ),
+                menu_line("Tile", &format!("[{}, {}, {}]", e.pos[0], e.pos[1], e.pos[2])),
+            ];
+            if !e.category.is_empty() {
+                stats.push(menu_line("Category", &e.category));
+            }
+            detail.stats = Some(stats);
+        } else {
+            detail.title = Some("Nothing nearby".to_string());
+            detail.description = Some(
+                "No visible entries match. Clear the search or switch tabs."
+                    .to_string(),
+            );
+        }
+        detail.notes = Some(vec![
+            "Compare and Walk to are not bound in Classic List items (declared gaps), so they are disabled here rather than faked."
+                .to_string(),
+        ]);
+        let mut examine = menu_button("list-examine", "Examine (e)", &['e' as i32]);
+        examine.enabled = selected.is_some();
+        let mut sort = menu_button(
+            "list-sort",
+            &format!("Sort: {} (s)", self.list_sort.label()),
+            &['s' as i32],
+        );
+        sort.enabled = self.list_tab != ListTab::Monsters;
+        let mut compare = menu_button("list-compare", "Compare (I)", &[]);
+        compare.enabled = false;
+        let mut walk = menu_button("list-walk", "Walk to (T)", &[]);
+        walk.enabled = false;
+        detail.buttons = Some(vec![
+            examine,
+            compare,
+            walk,
+            sort,
+            menu_button("list-close", "Close (Esc)", &[KEY_ESCAPE]),
+        ]);
+        let title = match self.list_tab {
+            ListTab::Items => "List items",
+            ListTab::Monsters => "List monsters",
+            ListTab::Both => "Nearby",
+        };
+        let mut out = self.menu_view_base("list-items", title);
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "Tab items/monsters   s sort   e examine   / filter   Esc/q close"
+                .to_string(),
+        );
+        out.tabs = Some(tabs);
+        out.search_text = Some(self.list_filter.effective().to_string());
+        out.match_count = self.list_match_count(view) as i32;
+        out.detail = Some(Box::new(detail));
+        let mut flags: Vec<String> = Vec::new();
+        if self.list_filter.editing() {
+            flags.push("editing".to_string());
+        }
+        if let Some(e) = selected {
+            flags.push(format!("highlight:{},{},{}", e.pos[0], e.pos[1], e.pos[2]));
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(format!("sort: {}", self.list_sort.label()));
+        out.list_note = Some(if entries.is_empty() {
+            match self.list_tab {
+                ListTab::Items => "(You don't see any items around you!)",
+                ListTab::Monsters => "(You don't see any monsters around you!)",
+                ListTab::Both => "(You don't see any items or monsters around you!)",
+            }
+            .to_string()
+        } else {
+            String::new()
+        });
+        out
+    }
+
     /// The command palette as a `MenuView` (slice 8b),
     /// mirroring `palette_html`: query text, the filtered
     /// entries windowed to the document's page around the
@@ -9278,7 +9731,11 @@ impl Ui {
         // through the generic path is the MainMenu entry
         // (in-game entry uses `open_options`).
         self.help_filter = TextFilter::default();
+        self.help_tab = HelpTab::All;
+        self.help_collapsed.clear();
         self.list_filter = TextFilter::default();
+        self.list_items_collapsed = false;
+        self.list_monsters_collapsed = false;
         // Slice 2 transient state never survives a screen
         // change (compare/related openers set state
         // directly, not through `open`, so their origin
@@ -11075,15 +11532,93 @@ impl Ui {
     }
 
     /// Help rows under the current filter, in table order.
+    /// Classic: filter only, exactly as slice 1. Modern
+    /// (M1): the context tab and collapsed context
+    /// sections also narrow the visible rows the cursor
+    /// walks (the Inventory collapsed-section rule);
+    /// `help_match_count` keeps the uncollapsed count.
     pub fn help_rows(&self) -> Vec<(&'static str, &'static str, &'static str, bool)> {
+        let modern = self.modern_remaining();
         KEYBINDINGS
             .iter()
             .copied()
             .filter(|(ctx, key, name, _)| {
                 self.help_filter
                     .matches(&format!("{ctx} {key} {name}"))
+                    && (!modern
+                        || (self.help_tab.includes(ctx)
+                            && !self.help_collapsed.contains(*ctx)))
             })
             .collect()
+    }
+
+    /// Filter+tab match count before section collapse
+    /// (Modern search box; Classic subtitle uses rows).
+    pub fn help_match_count(&self) -> usize {
+        KEYBINDINGS
+            .iter()
+            .filter(|(ctx, key, name, _)| {
+                self.help_filter
+                    .matches(&format!("{ctx} {key} {name}"))
+                    && self.help_tab.includes(ctx)
+            })
+            .count()
+    }
+
+    pub fn help_tab(&self) -> HelpTab {
+        self.help_tab
+    }
+
+    /// Modern Help tab click (mouse-only): switch tab,
+    /// cursor back to the first visible row.
+    pub fn set_help_tab(&mut self, tab: HelpTab) -> bool {
+        if self.state != UiState::Help || !self.modern_remaining() || tab == self.help_tab {
+            return false;
+        }
+        self.help_tab = tab;
+        self.cursor = 0;
+        true
+    }
+
+    /// Modern Help section toggle (mouse-only).
+    pub fn toggle_help_section(&mut self, context: &str) -> bool {
+        if self.state != UiState::Help || !self.modern_remaining() {
+            return false;
+        }
+        if !self.help_collapsed.remove(context) {
+            self.help_collapsed.insert(context.to_string());
+        }
+        self.cursor = 0;
+        true
+    }
+
+    pub fn help_section_collapsed(&self, context: &str) -> bool {
+        self.help_collapsed.contains(context)
+    }
+
+    /// The gameplay key the cursor Help row can open
+    /// (M1 "open that menu", assistant default §8.5):
+    /// an implemented DEFAULTMODE row whose single-char
+    /// key is a palette action (the audited gameplay
+    /// action set — movement/pause rows have no menu to
+    /// open), excluding Help itself. Execution goes
+    /// through the centralized menu-action dispatcher,
+    /// exactly the palette path.
+    pub fn help_open_key(&self) -> Option<char> {
+        let rows = self.help_rows();
+        let (ctx, key, _, implemented) = rows.get(self.cursor)?;
+        if !implemented || *ctx != "DEFAULTMODE" {
+            return None;
+        }
+        let mut chars = key.chars();
+        let ch = chars.next()?;
+        if chars.next().is_some() || ch == '?' {
+            return None;
+        }
+        PALETTE_ACTIONS
+            .iter()
+            .any(|(_, _, k, _)| *k == ch)
+            .then_some(ch)
     }
 
     pub fn help_filter(&self) -> &TextFilter {
@@ -11107,18 +11642,100 @@ impl Ui {
     pub fn list_tab(&self) -> ListTab {
         self.list_tab
     }
+    pub fn list_filter_editing(&self) -> bool {
+        self.list_filter.editing()
+    }
     pub fn list_sort(&self) -> ListSort {
         self.list_sort
+    }
+
+    /// Modern ListItems tab click (mouse-only; Tab key
+    /// keeps the Classic Items<->Monsters cycle).
+    pub fn set_list_tab(&mut self, tab: ListTab) -> bool {
+        if self.state != UiState::ListItems
+            || !self.modern_remaining()
+            || tab == self.list_tab
+        {
+            return false;
+        }
+        self.list_tab = tab;
+        self.cursor = 0;
+        self.list_detail = false;
+        true
+    }
+
+    /// Modern Both-tab section toggle (mouse-only).
+    pub fn toggle_list_section(&mut self, monsters: bool) -> bool {
+        if self.state != UiState::ListItems || !self.modern_remaining() {
+            return false;
+        }
+        if monsters {
+            self.list_monsters_collapsed = !self.list_monsters_collapsed;
+        } else {
+            self.list_items_collapsed = !self.list_items_collapsed;
+        }
+        self.cursor = 0;
+        true
+    }
+
+    pub fn list_section_collapsed(&self, monsters: bool) -> bool {
+        if monsters {
+            self.list_monsters_collapsed
+        } else {
+            self.list_items_collapsed
+        }
+    }
+
+    /// Filter match count across the tab's sources,
+    /// before section collapse (Modern search box).
+    pub fn list_match_count(&self, view: &UiView) -> usize {
+        let count = |src: &[UiListEntry]| {
+            src.iter()
+                .filter(|e| {
+                    self.list_filter
+                        .matches(&format!("{} {}", e.name, e.category))
+                })
+                .count()
+        };
+        match self.list_tab {
+            ListTab::Items => count(&view.nearby_items),
+            ListTab::Monsters => count(&view.nearby_monsters),
+            ListTab::Both => {
+                count(&view.nearby_items) + count(&view.nearby_monsters)
+            }
+        }
     }
 
     /// ListItems rows for the current tab, filtered and
     /// sorted (CDDA sort cycle; monsters sort by
     /// distance/name — category modes collapse to those).
     pub fn list_display_entries(&self, view: &UiView) -> Vec<UiListEntry> {
+        // M1 Both tab (Modern, mouse-only): items section
+        // then monsters section, each sorted below as one
+        // list per section; a collapsed section's rows are
+        // hidden from the cursor walk (Inventory rule).
+        if self.list_tab == ListTab::Both {
+            let mut out = Vec::new();
+            if !self.list_items_collapsed {
+                out.extend(self.list_sorted_entries(&view.nearby_items));
+            }
+            if !self.list_monsters_collapsed {
+                out.extend(self.list_sorted_entries(&view.nearby_monsters));
+            }
+            return out;
+        }
         let src = match self.list_tab {
             ListTab::Items => &view.nearby_items,
             ListTab::Monsters => &view.nearby_monsters,
+            ListTab::Both => unreachable!("handled above"),
         };
+        self.list_sorted_entries(src)
+    }
+
+    /// One ListItems source filtered + sorted (CDDA sort
+    /// cycle; monsters sort by distance/name — category
+    /// modes collapse to those).
+    fn list_sorted_entries(&self, src: &[UiListEntry]) -> Vec<UiListEntry> {
         let mut rows: Vec<UiListEntry> = src
             .iter()
             .filter(|e| {
@@ -12276,9 +12893,11 @@ impl Ui {
                 return true;
             }
             k if k == KEY_TAB => {
+                // Classic cycle; Both is mouse-only (M1),
+                // Tab from Both returns to Items.
                 self.list_tab = match self.list_tab {
                     ListTab::Items => ListTab::Monsters,
-                    ListTab::Monsters => ListTab::Items,
+                    ListTab::Monsters | ListTab::Both => ListTab::Items,
                 };
                 self.cursor = 0;
                 self.list_detail = false;
@@ -12291,7 +12910,7 @@ impl Ui {
                 self.state = self.list_prev;
                 true
             }
-            Some('s' | 'S') if self.list_tab == ListTab::Items => {
+            Some('s' | 'S') if self.list_tab != ListTab::Monsters => {
                 self.list_sort = self.list_sort.next();
                 self.cursor = 0;
                 true
@@ -14287,7 +14906,13 @@ impl Ui {
     /// the menus have no activation semantics, so a click
     /// never confirms anything.
     pub fn apply_click(&mut self, x: i32, y: i32, view: &UiView) -> bool {
-        if self.state.is_classic_interim() {
+        // Help / ListItems left the interim set in M1 but
+        // keep the Classic grid click (row select) in both
+        // styles: Classic behaviour is byte-unchanged, and
+        // Modern document clicks arrive as menu-actions.
+        if self.state.is_classic_interim()
+            || matches!(self.state, UiState::Help | UiState::ListItems)
+        {
             return self.apply_classic_click(x, y, view);
         }
         // Crafting (Parity P4) has tab/subtab/list geometry
@@ -14810,6 +15435,14 @@ impl Ui {
         // the same cursor, so it carries it too.
         let look_cursor = match self.state {
             UiState::LookAround | UiState::Targeting => Some(self.look_cursor),
+            // M1: Modern ListItems selection highlights its
+            // tile in the world (mockup 11) through the same
+            // carrier; Classic list frames carry none, as
+            // before. The MenuView flag names the tile too.
+            UiState::ListItems if self.modern_remaining() => self
+                .list_display_entries(view)
+                .get(self.cursor)
+                .map(|e| e.pos),
             _ => None,
         };
         self.prev_grid = Some(self.grid.clone());
@@ -18852,7 +19485,8 @@ impl Ui {
     }
 
     /// Help (slice 1): searchable keybinding list.
-    /// Classic grid in both styles (interim rule).
+    /// Classic grid; in Modern this is the grid mirror
+    /// under the published Blitz document (M1).
     fn render_help(&mut self, _view: &UiView, layout: &Layout) {
         let rows: Vec<String> = self
             .help_rows()
@@ -18885,7 +19519,7 @@ impl Ui {
     }
 
     /// ListItems (slice 1): visible items/monsters.
-    /// Classic grid in both styles (interim rule).
+    /// Classic grid; Modern grid mirror (M1, as Help).
     fn render_list_items(&mut self, view: &UiView, layout: &Layout) {
         let entries = self.list_display_entries(view);
         let rows: Vec<String> = entries
@@ -18912,6 +19546,11 @@ impl Ui {
             ListTab::Monsters => {
                 ("Monsters", "(You don't see any monsters around you!)")
             }
+            // M1 Modern Both tab: grid mirror only.
+            ListTab::Both => (
+                "Items and monsters",
+                "(You don't see any items or monsters around you!)",
+            ),
         };
         let filter = self.list_filter.effective().to_string();
         let subtitle = format!(

@@ -395,6 +395,24 @@ fn f4_input() -> InputT {
 
 /// Click the centre of the first grid cell run containing
 /// `token` (mouse path for footer buttons etc.).
+/// A Modern document click with no CDDA key (slice 8
+/// dispatch): Text `menu-action:<element-id>`.
+fn menu_action(world: &mut World, reg: &DefRegistry, id: &str) -> Vec<MessageT> {
+    let mut input = InputT::default();
+    input.kind = InputKind::Text;
+    input.text = Some(format!("menu-action:{id}"));
+    input.pressed = true;
+    world.apply_input(reg, &input)
+}
+
+/// The MenuView a flush published, if any (M1 gates).
+fn published_menu(msgs: &[MessageT]) -> Option<&proto::MenuViewT> {
+    msgs.iter().find_map(|m| match m {
+        MessageT::MenuView(v) => Some(&**v),
+        _ => None,
+    })
+}
+
 fn click_text(world: &mut World, reg: &DefRegistry, token: &str) {
     let rows = world.ui_grid().row_strings();
     let layout = world.ui.layout();
@@ -2465,24 +2483,27 @@ fn t_mis_stubs_open() {
     }
 }
 
-/// HLP-01/02: searchable Help (keybinding list) and
-/// in-game Options. Un-ignored in Classic-menus slice 1:
-/// Classic Help is real (`?` = CDDA HELP_KEYBINDINGS,
-/// `0` = DEFAULTMODE help; FILTER search), and Options
-/// is reachable in-game (Enter action menu / palette)
-/// with a Gameplay return. INTERIM Modern leg, stated
-/// explicitly: Help has no Modern renderer/MenuView yet,
-/// so under global Modern it renders the Classic grid
-/// with no HudView seating — this asserts that interim
-/// behaviour, NOT Modern equivalence. The Modern Help
-/// slice must replace leg (b) with a real Modern screen.
+/// HLP-01/02: searchable Help (keybinding list).
+/// Classic leg: `?` = CDDA HELP_KEYBINDINGS, FILTER
+/// search. Modern leg (M1): the same state publishes a
+/// live MenuView + seated HudView (no Classic grid
+/// composite), search narrows the same rows, context
+/// tabs + collapsible context sections are mouse-only,
+/// and the detail pane's "open that menu" button runs
+/// the row key's own path. Same information, same
+/// refusals, no turn either style.
 #[test]
 fn t_hlp_searchable_help() {
     // (a) Classic: '?' opens searchable Help; '/' filters.
     let (mut classic, reg) = build_lab(MenuStyle::Classic);
     let turn = classic.game_turn;
-    classic.apply_input(&reg, &key_input('?'));
+    let msgs = classic.apply_input(&reg, &key_input('?'));
     assert_eq!(classic.ui_state(), sim::ui::UiState::Help);
+    assert!(
+        published_menu(&msgs).is_none()
+            && !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "Classic Help publishes no MenuView/HudView"
+    );
     let rows = drive(&mut classic, &reg, "/inventory");
     assert!(contains(&rows, "Open inventory"), "{rows:?}");
     assert!(!contains(&rows, "List all items"), "filtered: {rows:?}");
@@ -2490,23 +2511,354 @@ fn t_hlp_searchable_help() {
     classic.apply_input(&reg, &esc_input()); // close
     assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
     assert_eq!(classic.game_turn, turn, "help is not a turn");
-    // (b) Modern interim: same Classic grid, no publish.
+
+    // (b) Modern: born live-published, HUD seated.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let turn = modern.game_turn;
     let msgs = modern.apply_input(&reg, &key_input('?'));
     assert_eq!(modern.ui_state(), sim::ui::UiState::Help);
     assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-        "interim: no MenuView for Help yet"
+        msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "Modern Help seats the HUD"
     );
+    let view = published_menu(&msgs).expect("Modern Help publishes a MenuView");
+    assert_eq!(view.menu_id.as_deref(), Some("help"));
+    let tabs: Vec<&str> = view
+        .tabs
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|t| t.label.as_deref())
+        .collect();
+    assert_eq!(tabs, ["All", "Gameplay", "Menus"], "context tabs");
+    assert!(view.match_count > 100, "whole audited table: {}", view.match_count);
+    let rows = view.rows.as_deref().unwrap_or(&[]);
+    assert!(
+        rows.iter().any(|r| r.kind == proto::MenuRowKind::Heading),
+        "context sections present"
+    );
+    // Search click opens filter entry; typing narrows to
+    // the same rows Classic's filter shows.
+    menu_action(&mut modern, &reg, "help-search");
+    let mut msgs = Vec::new();
+    for c in "inventory".chars() {
+        msgs = modern.apply_input(&reg, &key_input(c));
+    }
+    let view = published_menu(&msgs).expect("search republishes");
+    assert_eq!(view.search_text.as_deref(), Some("inventory"));
+    let labels: Vec<&str> = view
+        .rows
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|r| r.label.as_deref())
+        .collect();
+    assert!(labels.contains(&"Open inventory"), "{labels:?}");
+    assert!(!labels.contains(&"List all items around the player"), "{labels:?}");
+    // Match rows show their key; the detail pane names it.
+    let inv_row = view
+        .rows
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .find(|r| r.label.as_deref() == Some("Open inventory"))
+        .expect("inventory row");
+    assert_eq!(inv_row.checked_text.as_deref(), Some("i"));
+    let ordinal = inv_row.ordinal;
+    let msgs = menu_action(&mut modern, &reg, &format!("help-row-{ordinal}"));
+    let view = published_menu(&msgs).expect("row click republishes");
+    let detail = view.detail.as_deref().expect("detail pane");
+    assert!(
+        detail.title.as_deref().unwrap_or("").contains("Open inventory"),
+        "detail follows selection: {:?}",
+        detail.title
+    );
+    // "Open that menu" runs the key's own path: Inventory
+    // opens, exactly as Classic `i` from Gameplay, no turn.
+    let msgs = menu_action(&mut modern, &reg, "help-open");
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Inventory);
+    assert_eq!(
+        published_menu(&msgs).and_then(|v| v.menu_id.as_deref()),
+        Some("inventory")
+    );
+    assert_eq!(modern.game_turn, turn, "opening from Help is not a turn");
+    modern.apply_input(&reg, &esc_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
+
+    // Context tab + section collapse are mouse-only and
+    // change only what is shown, never the table.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    modern.apply_input(&reg, &key_input('?'));
+    let msgs = menu_action(&mut modern, &reg, "help-tab-menus");
+    let view = published_menu(&msgs).expect("tab click republishes");
+    let contexts: Vec<&str> = view
+        .rows
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter(|r| r.kind == proto::MenuRowKind::Heading)
+        .filter_map(|r| r.label.as_deref())
+        .collect();
+    assert!(!contexts.contains(&"DEFAULTMODE"), "Menus tab hides gameplay rows: {contexts:?}");
+    let heading_id = view
+        .rows
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .find(|r| r.kind == proto::MenuRowKind::Heading)
+        .and_then(|r| r.id.clone())
+        .expect("a context heading");
+    let before = view.match_count;
+    let msgs = menu_action(&mut modern, &reg, &heading_id);
+    let view = published_menu(&msgs).expect("collapse republishes");
+    assert_eq!(view.match_count, before, "collapse hides rows, not matches");
+    assert!(
+        view.rows
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .any(|r| r.id.as_deref() == Some(heading_id.as_str()) && r.collapsed),
+        "section collapsed"
+    );
+    // Classic ignores every Help menu-action.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    classic.apply_input(&reg, &key_input('?'));
+    assert!(menu_action(&mut classic, &reg, "help-tab-menus").is_empty());
+    assert!(menu_action(&mut classic, &reg, "help-open").is_empty());
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Help);
+}
+
+/// M1 List items: Classic `V` + `e` examine vs Modern
+/// publish + Examine button — same entries, same detail
+/// information, same sort/tab/search effects, no turn.
+/// Compare / Walk-to are not bound in Classic ListItems
+/// (declared gaps), so Modern shows them disabled with
+/// the reason instead of faking the verbs.
+#[test]
+fn t_list_examine() {
+    // (a) Classic: V lists real stacks; e examines.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let turn = classic.game_turn;
+    let msgs = classic.apply_input(&reg, &key_input('V'));
+    assert_eq!(classic.ui_state(), sim::ui::UiState::ListItems);
+    assert!(published_menu(&msgs).is_none(), "Classic list publishes no MenuView");
+    let rows = classic.ui_grid().row_strings();
+    for name in ["hammer", "apple", "rock"] {
+        assert!(contains(&rows, name), "Classic lists {name}: {rows:?}");
+    }
+    drive(&mut classic, &reg, "e");
+    let rows = classic.ui_grid().row_strings();
+    assert!(contains(&rows, "Examine:"), "Classic examine detail: {rows:?}");
+    classic.apply_input(&reg, &esc_input());
+    assert_eq!(classic.game_turn, turn, "listing is not a turn");
+
+    // (b) Modern: live publish, HUD seated, distance
+    // columns, Both tab with sections, tile highlight.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let turn = modern.game_turn;
+    let msgs = modern.apply_input(&reg, &key_input('V'));
+    assert_eq!(modern.ui_state(), sim::ui::UiState::ListItems);
+    assert!(
+        msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "Modern list seats the HUD"
+    );
+    let view = published_menu(&msgs).expect("Modern list publishes a MenuView");
+    assert_eq!(view.menu_id.as_deref(), Some("list-items"));
+    let tabs: Vec<&str> = view
+        .tabs
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|t| t.label.as_deref())
+        .collect();
+    assert_eq!(tabs, ["Items", "Monsters", "Both"]);
+    let labels: Vec<&str> = view
+        .rows
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|r| r.label.as_deref())
+        .collect();
+    assert!(labels.iter().any(|l| l.contains("hammer")), "{labels:?}");
+    let hammer = view
+        .rows
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .find(|r| r.label.as_deref().unwrap_or("").contains("hammer"))
+        .expect("hammer row");
+    assert!(
+        hammer
+            .columns
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .any(|c| c.contains("tile")),
+        "distance column: {:?}",
+        hammer.columns
+    );
+    // Selecting the hammer highlights its tile (7,8,0):
+    // flag convention + the UiFrame look-cursor carrier.
+    let ordinal = hammer.ordinal;
+    let msgs = menu_action(&mut modern, &reg, &format!("list-row-{ordinal}"));
+    let view = published_menu(&msgs).expect("select republishes");
+    assert!(
+        view.flags
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .any(|f| f == "highlight:7,8,0"),
+        "highlight flag: {:?}",
+        view.flags
+    );
+    let frame = ui_frames(&msgs).into_iter().next().expect("UiFrame");
+    assert!(frame.look_cursor_active, "highlight carrier active");
+    assert_eq!((frame.look_cursor_x, frame.look_cursor_y, frame.look_cursor_z), (7, 8, 0));
+    // Examine button carries Classic's `e` key; pressing
+    // it reveals the same detail Classic shows.
+    let detail = view.detail.as_deref().expect("detail pane");
+    let buttons = detail.buttons.as_deref().unwrap_or(&[]);
+    let examine = buttons
+        .iter()
+        .find(|b| b.id.as_deref() == Some("list-examine"))
+        .expect("Examine button");
+    assert_eq!(examine.action_keys.as_deref(), Some(&['e' as i32][..]));
+    for id in ["list-compare", "list-walk"] {
+        let b = buttons
+            .iter()
+            .find(|b| b.id.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("{id} button present (disabled, honest)"));
+        assert!(!b.enabled, "{id} disabled: Classic does not bind it");
+    }
+    let msgs = modern.apply_input(&reg, &key_input('e'));
+    let view = published_menu(&msgs).expect("examine republishes");
+    let detail = view.detail.as_deref().expect("detail pane");
+    assert!(
+        detail.title.as_deref().unwrap_or("").contains("hammer"),
+        "detail names the hammer: {:?}",
+        detail.title
+    );
+    assert!(
+        !detail.description.as_deref().unwrap_or("").is_empty(),
+        "examine reveals real detail text"
+    );
+    // Sort button carries `s`; Both tab sections the list.
+    let msgs = modern.apply_input(&reg, &key_input('s'));
+    let view = published_menu(&msgs).expect("sort republishes");
+    assert!(
+        view.header_line.as_deref().unwrap_or("").contains("name"),
+        "sort cycled to name like Classic: {:?}",
+        view.header_line
+    );
+    let msgs = menu_action(&mut modern, &reg, "list-tab-both");
+    let view = published_menu(&msgs).expect("Both tab republishes");
+    let headings: Vec<&str> = view
+        .rows
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter(|r| r.kind == proto::MenuRowKind::Heading)
+        .filter_map(|r| r.label.as_deref())
+        .collect();
+    assert!(headings.contains(&"ITEMS NEARBY"), "{headings:?}");
+    assert!(headings.contains(&"MONSTERS NEARBY"), "{headings:?}");
+    // Search narrows like Classic's filter.
+    menu_action(&mut modern, &reg, "list-search");
+    let mut msgs = Vec::new();
+    for c in "hammer".chars() {
+        msgs = modern.apply_input(&reg, &key_input(c));
+    }
+    let view = published_menu(&msgs).expect("search republishes");
+    assert_eq!(view.match_count, 1, "only the hammer matches");
+    modern.apply_input(&reg, &esc_input()); // clear filter
+    modern.apply_input(&reg, &esc_input()); // close
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
+    assert_eq!(modern.game_turn, turn, "Modern listing is not a turn");
+    // Classic ignores list menu-actions.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    classic.apply_input(&reg, &key_input('V'));
+    assert!(menu_action(&mut classic, &reg, "list-tab-both").is_empty());
+    assert_eq!(classic.ui_state(), sim::ui::UiState::ListItems);
+}
+
+/// M1 in-game Options entry: F4 palette "Options" opens
+/// the Options screen over gameplay, Esc returns to the
+/// game, and a style switch re-renders in the new style
+/// on the same row. Classic reaches the same screen via
+/// the Enter action menu (no palette in Classic).
+#[test]
+fn t_options_in_game() {
+    // Modern: palette entry exists and opens Options.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let turn = modern.game_turn;
+    modern.apply_input(&reg, &key_code_input(0x1104)); // F4
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Palette);
+    drive(&mut modern, &reg, "options");
+    let msgs = modern.ui_messages(&reg);
+    let view = published_menu(&msgs).expect("palette publishes");
+    assert!(
+        view.rows
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .any(|r| r.label.as_deref() == Some("Options")),
+        "palette indexes Options"
+    );
+    let msgs = modern.apply_input(&reg, &enter_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Options);
+    let view = published_menu(&msgs).expect("Options publishes over gameplay");
+    assert_eq!(view.menu_id.as_deref(), Some("options"));
+    assert!(
+        msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "HUD seated under in-game Options"
+    );
+    // Style switch: cursor to the Classic radio, select
+    // it; the screen re-renders Classic on the same row
+    // (no MenuView/HudView), Esc returns to the game.
+    drive(&mut modern, &reg, "j");
+    let cursor = modern.ui.cursor();
+    let msgs = modern.apply_input(&reg, &enter_input());
+    assert_eq!(modern.ui.menu_style(), MenuStyle::Classic);
+    assert_eq!(modern.ui.cursor(), cursor, "same row after style switch");
+    assert!(published_menu(&msgs).is_none(), "Classic Options: no MenuView");
     assert!(
         !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-        "interim: no HudView seating for Help yet"
+        "Classic Options: no HUD seating"
     );
-    let rows = modern.ui_grid().row_strings();
-    assert!(
-        contains(&rows, "Keybindings"),
-        "Modern interim '?' opens Classic-grid Help: {rows:?}"
+    modern.apply_input(&reg, &esc_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay, "Esc returns to game");
+    assert_eq!(modern.game_turn, turn, "Options is not a turn");
+    // Help now renders the Classic grid (style switch took).
+    let msgs = modern.apply_input(&reg, &key_input('?'));
+    assert!(published_menu(&msgs).is_none(), "Classic Help after switch");
+    modern.apply_input(&reg, &esc_input());
+    // Switch back via the action menu (Classic has no
+    // palette): Enter, click Options, Modern radio.
+    modern.apply_input(&reg, &enter_input());
+    click_text(&mut modern, &reg, "Options");
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Options);
+    // Cursor opens on the Modern radio (row 0).
+    assert_eq!(modern.ui.cursor(), 0);
+    let msgs = modern.apply_input(&reg, &enter_input());
+    assert_eq!(modern.ui.menu_style(), MenuStyle::Modern);
+    assert_eq!(
+        published_menu(&msgs).and_then(|v| v.menu_id.as_deref()),
+        Some("options"),
+        "Modern Options republishes on switch back"
     );
+    modern.apply_input(&reg, &esc_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
+    assert_eq!(modern.game_turn, turn);
+
+    // Classic leg: action-menu Options, Esc to game.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let turn = classic.game_turn;
+    classic.apply_input(&reg, &enter_input());
+    click_text(&mut classic, &reg, "Options");
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Options);
+    classic.apply_input(&reg, &esc_input());
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
+    assert_eq!(classic.game_turn, turn);
 }
 
 /// Keyboard = CDDA exactly (Joey 2026-12-09): every

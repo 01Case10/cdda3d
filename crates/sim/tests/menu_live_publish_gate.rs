@@ -551,3 +551,78 @@ fn modern_8b_publish_and_dispatch_classic_unchanged() {
     let msgs = world.apply_input(&reg, &key_input(';'));
     assert_eq!(kinds(&msgs), ["UiFrame"], "Classic look grid stands");
 }
+
+/// M1: Help + List items publish HudView + MenuView +
+/// UiFrame under global Modern (born live-published,
+/// HUD seated, no Classic grid composite), dispatch
+/// their mouse-only actions, and publish exactly one
+/// UiFrame in Classic where menu-actions are ignored.
+/// In-game Options via the palette publishes over
+/// gameplay and Esc returns to the game.
+#[test]
+fn modern_m1_help_list_options_publish_and_dispatch() {
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let msgs = world.apply_input(&reg, &key_input('?'));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    let v = menu(&msgs);
+    assert_eq!(v.menu_id.as_deref(), Some("help"));
+    assert_eq!(v.tabs.as_deref().map_or(0, |t| t.len()), 3);
+    assert!(v.match_count > 100);
+    assert!(
+        v.rows
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .any(|r| r.kind == MenuRowKind::Heading),
+        "context headings ride the payload"
+    );
+    let msgs = world.apply_input(&reg, &menu_action("help-tab-gameplay"));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert!(menu(&msgs).tabs.as_deref().unwrap()[1].selected);
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+
+    let msgs = world.apply_input(&reg, &key_input('V'));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    let v = menu(&msgs);
+    assert_eq!(v.menu_id.as_deref(), Some("list-items"));
+    assert_eq!(v.tabs.as_deref().map_or(0, |t| t.len()), 3);
+    assert!(
+        v.flags
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .any(|f| f.starts_with("highlight:")),
+        "selected tile highlight flag: {:?}",
+        v.flags
+    );
+    let msgs = world.apply_input(&reg, &menu_action("list-tab-both"));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert!(menu(&msgs).tabs.as_deref().unwrap()[2].selected);
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+
+    // Palette Options over gameplay; Esc back to game.
+    world.apply_input(&reg, &key_code_input(0x1104));
+    for c in "options".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    let msgs = world.apply_input(&reg, &key_code_input(KEY_ENTER));
+    assert_eq!(world.ui_state(), sim::ui::UiState::Options);
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("options"));
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay);
+
+    // Classic twins: single UiFrame, menu-action ignored.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let msgs = world.apply_input(&reg, &key_input('?'));
+    assert_eq!(kinds(&msgs), ["UiFrame"], "Classic Help grid stands");
+    assert!(world
+        .apply_input(&reg, &menu_action("help-tab-menus"))
+        .is_empty());
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    let msgs = world.apply_input(&reg, &key_input('V'));
+    assert_eq!(kinds(&msgs), ["UiFrame"], "Classic list grid stands");
+    assert!(world
+        .apply_input(&reg, &menu_action("list-tab-both"))
+        .is_empty());
+}

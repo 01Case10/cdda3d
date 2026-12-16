@@ -494,9 +494,11 @@ fn headless_main(args: &[String]) -> ExitCode {
             && m != "log"
             && m != "main-menu"
             && m != "context"
+            && m != "help"
+            && m != "list-items"
         {
             eprintln!(
-                "headless-capture: --blitz-menu must be options, options-video, options-video-confirm, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, hud, hud-moved, pickup, transfer, transfer-amount, selector, item-action, palette, look, extended-desc, targeting, wait, log, main-menu or context (got '{m}')"
+                "headless-capture: --blitz-menu must be options, options-video, options-video-confirm, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, hud, hud-moved, pickup, transfer, transfer-amount, selector, item-action, palette, look, extended-desc, targeting, wait, log, main-menu, context, help or list-items (got '{m}')"
             );
             return ExitCode::from(2);
         }

@@ -1516,6 +1516,106 @@ impl World {
                     None => false,
                 }
             }
+            // M1: Help + List items (global Modern only;
+            // Classic ignores every menu-action). Search
+            // clicks open filter entry through the `/` key
+            // path when not already editing (log shape);
+            // tabs/headings/rows are mouse-only selection;
+            // Help's "open that menu" executes through the
+            // centralized dispatcher, exactly the palette.
+            UiState::Help if self.ui.modern_remaining() => {
+                if id == "help-search" {
+                    if self.ui.help_filter().editing() {
+                        false
+                    } else {
+                        let mut input = InputT::default();
+                        input.kind = InputKind::Key;
+                        input.key_code = '/' as i32;
+                        input.pressed = true;
+                        return self.apply_input(reg, &input);
+                    }
+                } else if id == "help-open" {
+                    match self.ui.help_open_key() {
+                        Some(key) => {
+                            return self.execute_menu_action(
+                                reg,
+                                crate::ui::PaletteAction::Key(key),
+                            );
+                        }
+                        None => false,
+                    }
+                } else if let Some(tab) = match id {
+                    "help-tab-all" => Some(crate::ui::HelpTab::All),
+                    "help-tab-gameplay" => Some(crate::ui::HelpTab::Gameplay),
+                    "help-tab-menus" => Some(crate::ui::HelpTab::Menus),
+                    _ => None,
+                } {
+                    self.ui.set_help_tab(tab)
+                } else if let Some(ctx) = id.strip_prefix("help-heading-") {
+                    // Heading ids carry the lowercased
+                    // context; resolve against the table.
+                    match crate::ui::KEYBINDINGS
+                        .iter()
+                        .map(|(c, _, _, _)| *c)
+                        .find(|c| c.to_ascii_lowercase() == ctx)
+                    {
+                        Some(ctx) => self.ui.toggle_help_section(ctx),
+                        None => false,
+                    }
+                } else if let Some(n) = id
+                    .strip_prefix("help-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    if n < self.ui.help_rows().len() {
+                        self.ui.set_cursor(n);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+            UiState::ListItems if self.ui.modern_remaining() => {
+                if id == "list-search" {
+                    if self.ui.list_filter_editing() {
+                        false
+                    } else {
+                        let mut input = InputT::default();
+                        input.kind = InputKind::Key;
+                        input.key_code = '/' as i32;
+                        input.pressed = true;
+                        return self.apply_input(reg, &input);
+                    }
+                } else if let Some(tab) = match id {
+                    "list-tab-items" => Some(crate::ui::ListTab::Items),
+                    "list-tab-monsters" => Some(crate::ui::ListTab::Monsters),
+                    "list-tab-both" => Some(crate::ui::ListTab::Both),
+                    _ => None,
+                } {
+                    self.ui.set_list_tab(tab)
+                } else if id == "list-heading-items" {
+                    self.ui.toggle_list_section(false)
+                } else if id == "list-heading-monsters" {
+                    self.ui.toggle_list_section(true)
+                } else if let Some(n) = id
+                    .strip_prefix("list-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    if n < self.ui.list_display_entries(&view).len() {
+                        self.ui.set_cursor(n);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    // list-compare / list-walk: disabled
+                    // (Classic does not bind them) — a
+                    // click is an honest no-op.
+                    false
+                }
+            }
             UiState::ContextMenu if self.ui.modern_selectors() => {
                 // Entry click executes through the sim's
                 // tile-action path (the in-process

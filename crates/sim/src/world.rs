@@ -3298,6 +3298,7 @@ impl World {
                     pos,
                     category: row.category,
                     description: row.description,
+                    monster: false,
                 });
             }
         }
@@ -3338,6 +3339,7 @@ impl World {
                 pos,
                 category: String::new(),
                 description,
+                monster: true,
             });
         }
         (items, monsters)
@@ -5535,15 +5537,14 @@ impl World {
         };
         let menu_modern = match self.ui.state() {
             UiState::Gameplay => false,
-            // Classic-menus interim (slices 1-2): Help /
-            // ListItems / ActionMenu / Compare / Related
-            // render the Classic
-            // grid under global Modern with NO MenuView
-            // publish and NO HudView seating/suppression
-            // until their Modern slices land.
-            UiState::Help
-            | UiState::ListItems
-            | UiState::ActionMenu
+            // Classic-menus interim: these render the
+            // Classic grid under global Modern with NO
+            // MenuView publish and NO HudView
+            // seating/suppression until their Modern
+            // slices land. Help / ListItems left in M1
+            // (mockups 11/12): they follow the global
+            // style below like the slice-8b menus.
+            UiState::ActionMenu
             | UiState::CompareSelect
             | UiState::Compare
             | UiState::RelatedRecipes
@@ -5655,12 +5656,13 @@ impl World {
                 UiState::MessageLog => self.ui.log_menu_view(&view),
                 UiState::MainMenu => self.ui.main_menu_menu_view(&view),
                 UiState::ContextMenu => self.ui.context_menu_view(),
+                // M1: Help + List items, born live-published.
+                UiState::Help => self.ui.help_menu_view(),
+                UiState::ListItems => self.ui.list_menu_view(&view),
                 // Vehicle editing slice 1: interim generic
                 // rows (slice 5 builds the real document).
                 UiState::VehicleInteract => self.ui.vehicle_interact_menu_view(&view),
                 UiState::Gameplay
-                | UiState::Help
-                | UiState::ListItems
                 | UiState::ActionMenu
                 | UiState::CompareSelect
                 | UiState::Compare

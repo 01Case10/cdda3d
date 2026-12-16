@@ -133,6 +133,9 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
         Some("message-log") => return log_view_html(view),
         Some("main-menu") => return main_menu_view_html(view),
         Some("context") => return context_view_html(view),
+        // M1: Help + List items (mockups 12/11).
+        Some("help") => return help_view_html(view),
+        Some("list-items") => return list_view_html(view),
         _ => {}
     }
     let rows = view.rows.as_deref().unwrap_or(&[]);
@@ -932,6 +935,185 @@ fn context_view_html(view: &MenuViewT) -> String {
         esc(pstr(&view.title)),
         esc(pstr(&view.footer)),
     )
+}
+
+/// Shared M1 detail pane (Help mockup 12 / List mockup
+/// 11): title, description, stat lines, buttons
+/// (disabled = honest refusal), notes.
+fn m1_detail_html(view: &MenuViewT) -> String {
+    let Some(detail) = view.detail.as_deref() else {
+        return String::new();
+    };
+    let mut stats = String::new();
+    for line in detail.stats.as_deref().unwrap_or(&[]) {
+        stats.push_str(&format!(
+            r#"<div class="m1-stat"><span class="grow">{}</span><span>{}</span></div>"#,
+            esc(pstr(&line.label)),
+            esc(pstr(&line.value))
+        ));
+    }
+    let mut buttons = String::new();
+    for b in detail.buttons.as_deref().unwrap_or(&[]) {
+        let primary = if matches!(pstr(&b.id), "help-open" | "list-examine") && b.enabled {
+            " primary"
+        } else {
+            ""
+        };
+        let disabled = if b.enabled { "" } else { " disabled" };
+        buttons.push_str(&format!(
+            r#"<div class="rem-btn{primary}{disabled}" id="{}">{}</div>"#,
+            escape_html(pstr(&b.id)),
+            esc(pstr(&b.label))
+        ));
+    }
+    let mut notes = String::new();
+    for note in detail.notes.as_deref().unwrap_or(&[]) {
+        notes.push_str(&format!(r#"<div class="m1-note">{}</div>"#, esc(note)));
+    }
+    format!(
+        r#"<section class="rem-panel m1-detail">
+<div class="m1-detail-title">{}</div>
+<div class="m1-detail-desc">{}</div>
+{stats}
+<div class="m1-btns">{buttons}</div>
+{notes}
+</section>"#,
+        esc(pstr(&detail.title)),
+        esc(pstr(&detail.description))
+    )
+}
+
+/// Shared M1 search + tabs header. `search_id` is the
+/// template-fixed search box id (menu-action dispatch
+/// opens filter entry, the log shape).
+fn m1_header_html(view: &MenuViewT, search_id: &str, placeholder: &str) -> String {
+    let editing = view
+        .flags
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .any(|f| f == "editing");
+    let search = pstr(&view.search_text);
+    let shown = if search.is_empty() && !editing {
+        format!(r#"<span class="rem-dim">{placeholder}</span>"#)
+    } else {
+        format!("{}{}", esc(search), if editing { "▌" } else { "" })
+    };
+    let mut tabs = String::new();
+    for tab in view.tabs.as_deref().unwrap_or(&[]) {
+        let sel = if tab.selected { " selected" } else { "" };
+        tabs.push_str(&format!(
+            r#"<div class="rem-tab{sel}" id="{}">{}</div>"#,
+            escape_html(pstr(&tab.id)),
+            esc(pstr(&tab.label))
+        ));
+    }
+    format!(
+        r#"<div class="rem-search" id="{search_id}">Search: {shown} <span class="rem-dim">({} matches)</span></div>
+<div class="rem-tabs">{tabs}</div>"#,
+        view.match_count
+    )
+}
+
+/// The Help document from its payload alone (M1,
+/// mockup 12): search + context tabs, collapsible
+/// context headings, match rows with their key at the
+/// right, detail pane with "open that menu".
+fn help_view_html(view: &MenuViewT) -> String {
+    let mut rows = String::new();
+    let note = pstr(&view.list_note);
+    if !note.is_empty() {
+        rows.push_str(&format!(
+            r#"<div class="rem-line rem-dim">{}</div>"#,
+            esc(note)
+        ));
+    }
+    for row in view.rows.as_deref().unwrap_or(&[]) {
+        if row.kind == MenuRowKind::Heading {
+            let mark = if row.collapsed { "[+]" } else { "[-]" };
+            rows.push_str(&format!(
+                r#"<div class="m1-heading" id="{}">{mark} {} ({})</div>"#,
+                escape_html(pstr(&row.id)),
+                esc(pstr(&row.label)),
+                row.count
+            ));
+        } else {
+            let sel = if row.selected { " selected" } else { "" };
+            let disabled = if row.enabled { "" } else { " m1-row-disabled" };
+            let suffix = if row.enabled { "" } else { " (not yet in sim)" };
+            rows.push_str(&format!(
+                r#"<div class="rem-row{sel}{disabled}" id="{}"><span class="grow">{}{suffix}</span><span class="m1-key">{}</span></div>"#,
+                escape_html(pstr(&row.id)),
+                esc(pstr(&row.label)),
+                esc(pstr(&row.checked_text))
+            ));
+        }
+    }
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{}</div>
+{}{rows}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        m1_header_html(view, "help-search", "keybindings..."),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// The List items document from its payload alone (M1,
+/// mockup 11): search + Items/Monsters/Both tabs,
+/// section headings on Both, distance columns, detail
+/// pane with Examine/Compare/Walk-to/Sort.
+fn list_view_html(view: &MenuViewT) -> String {
+    let mut rows = String::new();
+    let note = pstr(&view.list_note);
+    if !note.is_empty() {
+        rows.push_str(&format!(
+            r#"<div class="rem-line rem-dim">{}</div>"#,
+            esc(note)
+        ));
+    }
+    for row in view.rows.as_deref().unwrap_or(&[]) {
+        if row.kind == MenuRowKind::Heading {
+            let mark = if row.collapsed { "[+]" } else { "[-]" };
+            rows.push_str(&format!(
+                r#"<div class="m1-heading" id="{}">{mark} {} ({})</div>"#,
+                escape_html(pstr(&row.id)),
+                esc(pstr(&row.label)),
+                row.count
+            ));
+        } else {
+            let sel = if row.selected { " selected" } else { "" };
+            let monster = pstr(&row.detail) == "monster";
+            let name_class = if monster { " rem-warn" } else { "" };
+            let col = row
+                .columns
+                .as_deref()
+                .and_then(|c| c.first())
+                .map(|c| c.as_str())
+                .unwrap_or("");
+            rows.push_str(&format!(
+                r#"<div class="rem-row{sel}" id="{}"><span class="grow{name_class}">{}</span><span class="m1-col">{}</span></div>"#,
+                escape_html(pstr(&row.id)),
+                esc(pstr(&row.label)),
+                esc(col)
+            ));
+        }
+    }
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">({})</span></div>
+{}{rows}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m1_header_html(view, "list-search", "nearby..."),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
 }
 
 /// The Modern Inventory document from its payload alone
@@ -2999,9 +3181,11 @@ pub fn render_menu_frame(
         "log" => open_log_world(&defs, &scene)?,
         "main-menu" => open_main_menu_world(&defs, &scene)?,
         "context" => open_context_world(&defs, &scene)?,
+        "help" => open_help_world(&defs, &scene)?,
+        "list-items" => open_list_world(&defs, &scene)?,
         other => {
             return Err(format!(
-                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-collapsed\", \"crafting\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\" or \"context\")"
+                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-collapsed\", \"crafting\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\" or \"list-items\")"
             ))
         }
     };
@@ -3213,7 +3397,9 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
         // Slice 8b fixed template ids: selector search,
         // the amount popup (modal backdrop), log search.
         | "sel-search" | "sel-match-count" | "tr-prompt-backdrop" | "tr-prompt"
-        | "rem-log-search" => {
+        | "rem-log-search"
+        // M1 fixed template ids: Help/List search boxes.
+        | "help-search" | "list-search" => {
             return true
         }
         _ => {}
@@ -4218,6 +4404,26 @@ pub fn build_log_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> H
     build_remaining_document(&log_html(world, reg), w, h)
 }
 
+/// M1 Help: search + context tabs + detail pane.
+pub fn help_html(world: &World, _reg: &DefRegistry) -> String {
+    menu_view_html(&world.ui.help_menu_view())
+}
+
+pub fn build_help_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&help_html(world, reg), w, h)
+}
+
+/// M1 List items: search + tabs + distance columns +
+/// detail pane.
+pub fn list_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.list_menu_view(&view))
+}
+
+pub fn build_list_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&list_html(world, reg), w, h)
+}
+
 
 
 /// Main menu: same tabs/sub-items/text as Classic,
@@ -4445,6 +4651,54 @@ pub fn open_targeting_world(
     }
     if world.ui_state() != sim::ui::UiState::Targeting {
         return Err("staging did not leave Targeting open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M1): Modern Help, searched for
+/// "drop" so the match rows + detail pane show real
+/// filtered content (mockup 12 shape).
+pub fn open_help_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    for c in "?/drop".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input());
+    if world.ui_state() != sim::ui::UiState::Help {
+        return Err("staging did not leave Help open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M1): Modern List items on the Both
+/// tab with the cursor entry examined (mockup 11
+/// shape); the Both tab goes through the real
+/// menu-action path, examine through its key.
+pub fn open_list_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    world.apply_input(&reg, &key_input('V'));
+    let mut both = InputT::default();
+    both.kind = InputKind::Text;
+    both.text = Some("menu-action:list-tab-both".to_string());
+    both.pressed = true;
+    world.apply_input(&reg, &both);
+    world.apply_input(&reg, &key_input('e'));
+    if world.ui_state() != sim::ui::UiState::ListItems {
+        return Err("staging did not leave ListItems open".to_string());
     }
     Ok((world, reg))
 }

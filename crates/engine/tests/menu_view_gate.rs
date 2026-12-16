@@ -1780,3 +1780,97 @@ fn modern_8b_frame_suppresses_sim_grid_pixels() {
         "Classic grid frame differs from the Modern transfer frame"
     );
 }
+
+/// M1: Help payload document == in-process document,
+/// and document clicks route (tab/search/row/open)
+/// through menu-action / action_keys to the sim.
+#[test]
+fn help_payload_document_matches_and_clicks_route() {
+    let (mut world, reg) =
+        blitz_menu::open_help_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("help staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("help"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::help_html(&world, &reg),
+        "payload document == in-process document (help)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in ["help-search", "help-tab-all", "help-tab-menus", "help-close"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("Drop"), "searched rows in document: {html}");
+    // Tab click -> menu-action -> tab switches.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#help-tab-menus");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("tab click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:help-tab-menus"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui.help_tab(), sim::ui::HelpTab::Menus);
+    // Search click -> menu-action (sim opens filter entry).
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#help-search");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("search click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:help-search"));
+}
+
+/// M1: List items payload document == in-process
+/// document; Both-tab sections + disabled Compare /
+/// Walk-to render honestly; clicks route.
+#[test]
+fn list_payload_document_matches_and_clicks_route() {
+    let (mut world, reg) =
+        blitz_menu::open_list_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("list staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("list-items"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::list_html(&world, &reg),
+        "payload document == in-process document (list-items)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "list-search",
+        "list-tab-items",
+        "list-tab-both",
+        "list-heading-items",
+        "list-heading-monsters",
+        "list-examine",
+        "list-compare",
+        "list-walk",
+        "list-sort",
+        "list-close",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("ITEMS NEARBY"), "items section: {html}");
+    assert!(html.contains("disabled"), "compare/walk disabled styling");
+    // Items tab click routes and switches.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#list-tab-items");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("tab click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:list-tab-items"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui.list_tab(), sim::ui::ListTab::Items);
+    // Examine button carries Classic's `e` key.
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#list-examine");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("examine click resolves");
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0].kind, InputKind::Key);
+    assert_eq!(inputs[0].key_code, 'e' as i32);
+}

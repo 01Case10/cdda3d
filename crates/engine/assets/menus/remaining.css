@@ -104,3 +104,37 @@ main.rem-side {
 .rem-time { color: #8ac8ff; min-width: 110px; }
 .rem-footer { color: #96968e; margin-top: 14px; line-height: 1.4; }
 .rem-text { white-space: pre-wrap; line-height: 1.4; color: #c8c8be; }
+
+/* M1 Help (mockup 12) + List items (mockup 11):
+   list panel + detail pane over the live world. */
+main.m1-wrap {
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  margin-top: 40px;
+}
+.m1-list { width: 560px; }
+.m1-detail { width: 300px; margin-left: 14px; }
+.m1-heading {
+  color: #6fc3ff;
+  font-weight: bold;
+  padding: 8px 10px 4px 10px;
+}
+.m1-heading:hover { background: #24344a; }
+.m1-key { color: #96968e; min-width: 130px; text-align: right; }
+.m1-col { color: #96968e; min-width: 110px; text-align: right; }
+.m1-row-disabled { color: #6a6a62; }
+.rem-btn.disabled { color: #6a6a62; border-color: #3a4452; }
+.rem-btn.disabled:hover { background: #1c2432; }
+.m1-detail-title {
+  color: #ffffff;
+  font-size: 19px;
+  font-weight: bold;
+  margin-bottom: 8px;
+}
+.m1-detail-desc { color: #c8c8be; line-height: 1.4; margin-bottom: 12px; }
+.m1-stat { display: flex; flex-direction: row; padding: 2px 0; }
+.m1-stat .grow { flex-grow: 1; }
+.m1-note { color: #e0a83c; line-height: 1.4; margin-top: 12px; }
+.m1-btns { display: flex; flex-direction: column; margin-top: 14px; }
+.m1-btns .rem-btn { margin-right: 0; margin-bottom: 8px; }

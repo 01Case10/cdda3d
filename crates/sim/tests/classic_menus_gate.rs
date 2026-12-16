@@ -3,12 +3,12 @@
 //! in-game Options home (Enter action menu + Modern
 //! palette entry), all Classic-first.
 //!
-//! Interim Modern rule (documented in ui.rs): the new
-//! Classic states have NO Modern renderer and NO MenuView
-//! publish yet, so under global Modern they render the
-//! Classic grid with no HudView seating/suppression. The
-//! Modern legs below assert exactly that, explicitly —
-//! they are not Modern-equivalence claims.
+//! Interim Modern rule (documented in ui.rs): Classic
+//! states without a Modern renderer yet render the
+//! Classic grid under global Modern with no MenuView
+//! publish and no HudView seating/suppression. Help and
+//! ListItems left that set in M1 (Modern publish; the
+//! equivalence gate owns those legs).
 
 use std::path::PathBuf;
 
@@ -277,10 +277,13 @@ fn options_origin_is_tracked() {
 /// Interim Modern: new Classic states render the Classic
 /// grid under global Modern and publish NO MenuView and
 /// NO HudView (no HUD seating/suppression) until their
-/// Modern slices land.
+/// Modern slices land. Help (`?`) and ListItems (`V`)
+/// left the interim set in M1 and now publish (asserted
+/// in menu_equivalence_gate t_hlp/t_list); the Enter
+/// action menu is still interim.
 #[test]
 fn interim_modern_renders_classic_grid_without_publish() {
-    for opener in [key('?'), key('V'), code(KEY_ENTER)] {
+    for opener in [code(KEY_ENTER)] {
         let (mut world, reg) = build_lab(MenuStyle::Modern);
         let msgs = world.apply_input(&reg, &opener);
         assert!(
@@ -301,7 +304,7 @@ fn interim_modern_renders_classic_grid_without_publish() {
     classic.apply_input(&reg, &key('?'));
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
     modern.apply_input(&reg, &key('?'));
-    assert_eq!(rows(&classic), rows(&modern), "interim: identical Classic grid");
+    assert_eq!(rows(&classic), rows(&modern), "grid mirror identical in both styles");
 }
 
 // ---- Classic-menus slice 2: crafting/inventory polish ----
