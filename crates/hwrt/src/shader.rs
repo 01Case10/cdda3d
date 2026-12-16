@@ -32,7 +32,8 @@ pub struct HwUniforms {
     pub cam_right: [f32; 4],
     /// xyz: up, w: unused.
     pub cam_up: [f32; 4],
-    /// xy: viewport size, z: shadows enabled (0/1), w: unused.
+    /// xy: viewport size, z: shadows enabled (0/1),
+    /// w: RTAO enabled (0/1; 0 = legacy occupancy AO).
     pub params: [u32; 4],
     /// x: level_blocks (side-face v span), y: textures present
     /// (0/1), z: cone-LOD bias, w: cone-LOD NdotV weight.
@@ -398,7 +399,52 @@ fn closest_hit(
     let face_sky = select(sky_factor, 1.0, normal.z > 0.5 && (face.data.z & 64u) != 0u);
     let hemi = mix(sky_u.ground_col.xyz, sky_u.zenith.xyz, normal.z * 0.5 + 0.5);
     let cap = lit_factor(face.data.y);
-    let ao = 1.0 - 0.10 * f32(face.data.w);
+    // RTAO spike: same 8 fixed cosine-weighted hemisphere
+    // dirs, radius 2, linear falloff, strength 0.85 as SW
+    // shade()'s rtao_ao (assistant defaults). Axis normal
+    // only here (no fine slope tilt — declared hwrt
+    // deviation), so the tangent frame matches SW coarse
+    // hits exactly. Legacy path: precomputed occupancy
+    // count in face.data.w.
+    var ao = 1.0 - 0.10 * f32(face.data.w);
+    if (u.params.w != 0u) {
+        let radius = 2.0;
+        var a = vec3<f32>(0.0, 0.0, 1.0);
+        if (abs(normal.z) > 0.9) {
+            a = vec3<f32>(1.0, 0.0, 0.0);
+        }
+        let t1 = normalize(cross(a, normal));
+        let t2 = cross(normal, t1);
+        let dirs = array<vec4<f32>, 8>(
+            vec4<f32>(0.9063, 0.0, 0.4226, 0.0820),
+            vec4<f32>(-0.9063, 0.0, 0.4226, 0.0820),
+            vec4<f32>(0.0, 0.9063, 0.4226, 0.0820),
+            vec4<f32>(0.0, -0.9063, 0.4226, 0.0820),
+            vec4<f32>(0.3536, 0.3536, 0.8660, 0.1680),
+            vec4<f32>(-0.3536, 0.3536, 0.8660, 0.1680),
+            vec4<f32>(0.3536, -0.3536, 0.8660, 0.1680),
+            vec4<f32>(-0.3536, -0.3536, 0.8660, 0.1680),
+        );
+        var occ = 0.0;
+        for (var i = 0; i < 8; i = i + 1) {
+            let d = dirs[i];
+            let rd = normalize(t1 * d.x + t2 * d.y + normal * d.z);
+            shadow_payload = Payload(vec4<f32>(0.0), 0.0, KIND_SHADOW, 0u, 0u);
+            let desc = RayDesc(
+                FLAG_TERMINATE_ON_FIRST_HIT,
+                0x1u,
+                0.001,
+                radius,
+                hit_point + normal * 0.02,
+                rd,
+            );
+            traceRay(tlas, desc, &shadow_payload);
+            if (shadow_payload.occluded != 0u) {
+                occ = occ + d.w * clamp(1.0 - shadow_payload.depth / radius, 0.0, 1.0);
+            }
+        }
+        ao = 1.0 - 0.85 * occ;
+    }
     var indirect = hemi * sky_u.zenith.w;
     var direct = vec3<f32>(0.0);
     let sun_c = sky_u.sun_color.xyz;

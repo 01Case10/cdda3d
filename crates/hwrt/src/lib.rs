@@ -72,6 +72,13 @@ pub struct HwRtConfig {
     /// Silently inactive when the adapter's max ray recursion
     /// depth is below 2 (reported in [`HwRtStats::shadows_active`]).
     pub shadows: bool,
+    /// RTAO spike (2026-12-15): trace 8 fixed hemisphere AO
+    /// rays per primary hit, replacing the precomputed
+    /// per-face occupancy count (`face.data.w`). Default
+    /// `true` in the spike; `false` is the legacy A/B path.
+    /// Silently inactive when max ray recursion depth < 2
+    /// (same constraint as `shadows`).
+    pub rtao: bool,
     /// Far distance for primary and shadow rays (grid units).
     pub max_distance: f32,
     /// Sky/GI uniforms, grid space — the same
@@ -98,6 +105,7 @@ impl Default for HwRtConfig {
         Self {
             enabled: true,
             shadows: true,
+            rtao: true,
             max_distance: 512.0,
             sky: lighting::SkyUniforms::neutral(),
             fsr_mode: FsrMode::Off,
