@@ -2433,11 +2433,6 @@ impl UiState {
         matches!(
             self,
             UiState::ActionMenu
-                | UiState::CompareSelect
-                | UiState::Compare
-                | UiState::RelatedRecipes
-                | UiState::RepairSelect
-                | UiState::AdvancedInventory
                 | UiState::Overmap
                 | UiState::Missions
                 | UiState::Factions
@@ -2638,6 +2633,57 @@ impl AdvSource {
             AdvSource::Container(_) => "Container".to_string(),
         }
     }
+    /// M2 source identity slug (payload source_a/b).
+    pub fn slug(self) -> &'static str {
+        match self {
+            AdvSource::Inventory => "carried",
+            AdvSource::Worn => "worn",
+            AdvSource::Around => "adjacent",
+            AdvSource::DraggedVehicle => "vehicle",
+            AdvSource::Tile(_, _) => "ground",
+            AdvSource::Container(_) => "container",
+        }
+    }
+}
+
+/// M2 unified inventory browse source (mockup 27):
+/// the sources available now. Adjacent/Vehicle/Container
+/// complete in M4 and publish honest-disabled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InvSource {
+    #[default]
+    Carried,
+    Worn,
+    Ground,
+}
+impl InvSource {
+    pub fn slug(self) -> &'static str {
+        match self { InvSource::Carried => "carried", InvSource::Worn => "worn", InvSource::Ground => "ground" }
+    }
+    pub fn label(self) -> &'static str {
+        match self { InvSource::Carried => "Carried", InvSource::Worn => "Worn", InvSource::Ground => "Ground here" }
+    }
+    pub fn disc(self) -> u8 {
+        match self { InvSource::Carried => 0, InvSource::Worn => 1, InvSource::Ground => 2 }
+    }
+}
+
+/// M2: the repair offer for the browse cursor item,
+/// world-computed from the same repair evaluation the
+/// Classic selector uses (execute_repair dispatcher).
+/// `refusal` Some = damaged+repairable in principle but
+/// tool/material/skill missing: the requirement is
+/// shown, the button disabled. None offer = undamaged
+/// or not repairable (no Repair button, D10=A).
+#[derive(Debug, Clone)]
+pub struct RepairOffer {
+    pub tool_id: u32,
+    pub tool_name: String,
+    pub skill: String,
+    pub component_name: String,
+    pub have: i64,
+    pub need: i64,
+    pub refusal: Option<String>,
 }
 
 /// Advanced-inventory sort modes (slice 3): CDDA
@@ -4299,6 +4345,9 @@ pub struct UiView {
     /// RepairSelect is up): candidate rows, the tool's
     /// name, and CDDA's "Skill used: X (n)" hint part.
     pub repair_rows: Vec<RepairRow>,
+    /// M2: repair offer for the unified browse cursor
+    /// (only built while Inventory is up).
+    pub repair_offer: Option<RepairOffer>,
     pub repair_tool_name: String,
     pub repair_skill_line: String,
     /// Volume capacity accounting (slice 3): used /
@@ -5707,6 +5756,19 @@ pub struct Ui {
     /// AdvancedInventory. Esc closes the overlay only.
     contents_for: Option<u32>,
     contents_cursor: usize,
+    /// M2 unified inventory (Modern presentation state;
+    /// Classic never reads it): browse source + per-entry
+    /// source memory (assistant default), detail verbs
+    /// focused (Enter/%), compare pin + pin mode,
+    /// drop-adjacent destination picker armed, related
+    /// panel collapsed (crafting inset).
+    uni_source: InvSource,
+    uni_source_memory: Vec<(char, InvSource)>,
+    uni_verbs_focused: bool,
+    uni_pin: Option<CompareItem>,
+    uni_compare_mode: bool,
+    uni_dest_armed: bool,
+    uni_related_collapsed: bool,
     /// Overmap (slice 4): cursor omt cell, uistate
     /// toggles (session state, survives close/reopen like
     /// CDDA's), zoom level (0..=2 glyph-grid scale),
@@ -6026,6 +6088,13 @@ impl Ui {
             adv_detail: false,
             contents_for: None,
             contents_cursor: 0,
+            uni_source: InvSource::Carried,
+            uni_source_memory: Vec::new(),
+            uni_verbs_focused: false,
+            uni_pin: None,
+            uni_compare_mode: false,
+            uni_dest_armed: false,
+            uni_related_collapsed: false,
             overmap_cursor: [0, 0, 0],
             overmap_toggles: crate::overmap::OvermapToggles::default(),
             overmap_zoom: 0,
@@ -6329,6 +6398,81 @@ impl Ui {
     }
     pub fn transfer_target(&self) -> Option<[i32; 3]> {
         self.transfer_target
+    }
+    pub fn set_transfer_target(&mut self, target: Option<[i32; 3]>) {
+        self.transfer_target = target;
+        self.transfer_cursor[1] = 0;
+    }
+
+    // -- M2 unified inventory view state -----------------
+    pub fn uni_source(&self) -> InvSource {
+        self.uni_source
+    }
+    /// Set browse source (mouse picker / entry memory);
+    /// cursor resets, display model rebuilds.
+    pub fn set_uni_source(&mut self, source: InvSource) {
+        if self.uni_source != source {
+            self.uni_source = source;
+            self.cursor = 0;
+            self.sel_top = 0;
+            self.sel_rows.clear();
+            self.sel_cache_key = None;
+        }
+    }
+    /// Per-entry source memory (assistant default):
+    /// reopening via the same key restores its source.
+    pub fn uni_entry_source(&mut self, key: char) -> InvSource {
+        self.uni_source_memory
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, s)| *s)
+            .unwrap_or(InvSource::Carried)
+    }
+    pub fn uni_remember_source(&mut self, key: char, source: InvSource) {
+        self.uni_source_memory.retain(|(k, _)| *k != key);
+        self.uni_source_memory.push((key, source));
+    }
+    pub fn uni_verbs_focused(&self) -> bool {
+        self.uni_verbs_focused
+    }
+    pub fn set_uni_verbs_focused(&mut self, v: bool) {
+        self.uni_verbs_focused = v;
+    }
+    pub fn uni_pin(&self) -> Option<&CompareItem> {
+        self.uni_pin.as_ref()
+    }
+    pub fn set_uni_pin(&mut self, pin: Option<CompareItem>) {
+        self.uni_pin = pin;
+    }
+    pub fn uni_compare_mode(&self) -> bool {
+        self.uni_compare_mode
+    }
+    pub fn set_uni_compare_mode(&mut self, v: bool) {
+        self.uni_compare_mode = v;
+    }
+    pub fn uni_dest_armed(&self) -> bool {
+        self.uni_dest_armed
+    }
+    pub fn set_uni_dest_armed(&mut self, v: bool) {
+        self.uni_dest_armed = v;
+    }
+    pub fn uni_related_collapsed(&self) -> bool {
+        self.uni_related_collapsed
+    }
+    pub fn toggle_uni_related_collapsed(&mut self) {
+        self.uni_related_collapsed = !self.uni_related_collapsed;
+    }
+    /// Favorite toggle by item string id (shared by the
+    /// `*` key and the detail-pane star button).
+    pub fn toggle_item_favorite(&mut self, string_id: &str) {
+        if !self.item_favorites.remove(string_id) {
+            self.item_favorites.insert(string_id.to_string());
+        }
+        self.sel_rows.clear();
+        self.sel_cache_key = None;
+    }
+    pub fn item_favorite_ids(&self) -> &std::collections::HashSet<String> {
+        &self.item_favorites
     }
     /// Take a pending grid-click execution request.
     pub fn take_transfer_click(&mut self) -> Option<TransferClick> {
@@ -7382,13 +7526,182 @@ impl Ui {
     /// world's `item_action_entries` for the cursor
     /// item — the same set Enter's item-action menu
     /// shows) plus the inert Examine button.
+
+    /// M2: durability percent from Classic raw damage
+    /// (0..=4000; 100 = undamaged).
+    pub fn durability_pct(damage: i32) -> i32 {
+        (100 - damage.clamp(0, 4000) * 100 / 4000).clamp(0, 100)
+    }
+    /// M2: condition label from the Classic property
+    /// lines ("Condition: || fully intact (damage ..)").
+    pub fn damage_label(item: &UiItemRow) -> String {
+        for line in &item.props {
+            if let Some(rest) = line.strip_prefix("Condition: ") {
+                let rest = rest.split(" (damage").next().unwrap_or(rest);
+                // Drop the indicator glyphs, keep the words.
+                let words: Vec<&str> = rest
+                    .split_whitespace()
+                    .filter(|w| w.chars().any(|c| c.is_alphabetic()))
+                    .collect();
+                if !words.is_empty() {
+                    return words.join(" ");
+                }
+            }
+        }
+        if item.damage <= 0 { "fully intact".into() } else { "damaged".into() }
+    }
+    /// M2 source picker rows (subtabs): Carried/Worn/
+    /// Ground live; Adjacent/Vehicle/Container honest-
+    /// disabled until M4 (declared, not faked).
+    fn uni_source_picker(&self) -> Vec<MenuRowT> {
+        let mut rows: Vec<MenuRowT> = [InvSource::Carried, InvSource::Worn, InvSource::Ground]
+            .iter()
+            .map(|src| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("uni-src-{}", src.slug()));
+                r.label = Some(src.label().to_string());
+                r.kind = MenuRowKind::Row;
+                r.selected = *src == self.uni_source;
+                r
+            })
+            .collect();
+        for (slug, label) in [
+            ("adjacent", "Adjacent (M4)"),
+            ("vehicle", "Vehicle (M4)"),
+            ("container", "Container (M4)"),
+        ] {
+            let mut r = MenuRowT::default();
+            r.id = Some(format!("uni-src-{slug}"));
+            r.label = Some(label.to_string());
+            r.kind = MenuRowKind::Row;
+            r.enabled = false;
+            r.detail = Some("source completes in M4".to_string());
+            rows.push(r);
+        }
+        rows
+    }
+    /// M2 PROPERTIES group from the Classic property
+    /// lines (real def/material values; "(not in defs)"
+    /// stays honest where defs lack a property).
+    fn uni_properties_group(item: &UiItemRow) -> MenuGroupT {
+        let mut lines = vec![menu_line(
+            "Durability",
+            &format!("{}% ({})", Self::durability_pct(item.damage), Self::damage_label(item)),
+        )];
+        for line in &item.props {
+            if line.starts_with("Condition:") {
+                continue;
+            }
+            match line.split_once(": ") {
+                Some((k, v)) => lines.push(menu_line(k.trim(), v)),
+                None => lines.push(menu_line("", line)),
+            }
+        }
+        if item.props.is_empty() {
+            lines.push(menu_line("Properties", "(not in defs)"));
+        }
+        menu_group("PROPERTIES", lines)
+    }
+    /// M2 COMPARE group: pin vs cursor (protection/
+    /// warmth ride the property lines; durability,
+    /// weight, volume explicit).
+    fn uni_compare_group(&self, item: &UiItemRow) -> Option<MenuGroupT> {
+        let pin = self.uni_pin.as_ref()?;
+        let prop = |props: &[String], key: &str| -> String {
+            props
+                .iter()
+                .find(|l| l.trim_start().starts_with(key))
+                .and_then(|l| l.split_once(": "))
+                .map(|(_, v)| v.to_string())
+                .unwrap_or_else(|| "(not in defs)".to_string())
+        };
+        let lines = vec![
+            menu_line("", &format!("{}  |  {}", pin.name, item.name)),
+            menu_line("Durability", &format!("{}%  |  {}%", Self::durability_pct(pin.damage), Self::durability_pct(item.damage))),
+            menu_line("Weight", &format!("{:.2} kg  |  {:.2} kg", kg(pin.weight_g), kg(item.weight_g))),
+            menu_line("Volume", &format!("{:.2} L  |  {:.2} L", pin.volume_ml as f64 / 1000.0, item.volume_ml as f64 / 1000.0)),
+            menu_line("Warmth", &format!("{}  |  {}", prop(&pin.props, "Warmth"), prop(&item.props, "Warmth"))),
+            menu_line("Material", &format!("{}  |  {}", prop(&pin.props, "Material"), prop(&item.props, "Material"))),
+            menu_line("Protection", &format!("{}  |  {}", prop(&pin.props, "Protection"), prop(&item.props, "Protection"))),
+        ];
+        Some(menu_group(&format!("COMPARE: {} vs {}", pin.name, item.name), lines))
+    }
+
     pub fn inventory_menu_view(
         &mut self,
         view: &UiView,
         verb_entries: &[ActionEntry],
     ) -> MenuViewT {
+        // M2 unified browse (mockup 27): source picker,
+        // search, category tabs, collapsible sections,
+        // capacity header, detail pane with applicable-
+        // only verbs (D10=A), durability + properties,
+        // repair, favorite star, compare pin.
+        // M2 container drill-in (o): contents on the
+        // unified screen with a breadcrumb back.
+        if let (Some(_), Some(contents)) = (self.contents_for, &view.contents) {
+            let rows: Vec<MenuRowT> = contents
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(i, item)| {
+                    let mut r = MenuRowT::default();
+                    r.id = Some(format!("uni-container-row-{i}"));
+                    r.label = Some(item.name.clone());
+                    r.kind = MenuRowKind::Row;
+                    r.selected = i == self.contents_cursor;
+                    r.count = item.count as i32;
+                    r.ordinal = i as i32;
+                    r.durability_pct = Self::durability_pct(item.damage);
+                    r.damage_label = Some(Self::damage_label(item));
+                    r.columns = Some(vec![
+                        format!("{:.2} kg", kg(item.weight_g * item.count as u64)),
+                        format!("{:.2} L", item.volume_ml as f64 * item.count as f64 / 1000.0),
+                    ]);
+                    r
+                })
+                .collect();
+            let mut detail = MenuDetailT::default();
+            detail.title = Some(contents.title.clone());
+            detail.description = Some(format!(
+                "Inventory > {} — {:.2} / {:.2} L",
+                contents.title,
+                contents.used_ml as f64 / 1000.0,
+                contents.capacity_ml as f64 / 1000.0
+            ));
+            if let Some(item) = contents.rows.get(self.contents_cursor) {
+                detail.groups = Some(vec![Self::uni_properties_group(item)]);
+            }
+            detail.buttons = Some(vec![menu_button(
+                "uni-container-back",
+                "Back to inventory (Esc)",
+                &[KEY_ESCAPE],
+            )]);
+            let mut out = self.menu_view_base("inventory", "Container");
+            out.rows = Some(rows);
+            out.cursor = self.contents_cursor as i32;
+            out.subtabs = Some(self.uni_source_picker());
+            out.detail = Some(Box::new(detail));
+            out.flags = Some(vec![
+                "mode:container".to_string(),
+                "container-open".to_string(),
+                format!("source-a:{}", self.uni_source.slug()),
+            ]);
+            out.source_a = Some(format!(
+                "{}:{}",
+                self.uni_source.slug(),
+                self.uni_source.label()
+            ));
+            return out;
+        }
         self.sel_ensure(view);
         let cursor = self.cursor;
+        let source = self.uni_source;
+        let src_rows: &[UiItemRow] = if source == InvSource::Ground {
+            &view.ground_rows
+        } else {
+            &view.carried_rows
+        };
         let tabs: Vec<MenuRowT> = INVENTORY_TABS
             .iter()
             .enumerate()
@@ -7424,7 +7737,7 @@ impl Ui {
                     rows.push(r);
                 }
                 SelRow::Item(src) => {
-                    if let Some(item) = view.carried_rows.get(src) {
+                    if let Some(item) = src_rows.get(src) {
                         let mut r = MenuRowT::default();
                         r.id = Some(format!("inv-row-{ordinal}"));
                         r.label = Some(item.name.clone());
@@ -7432,6 +7745,9 @@ impl Ui {
                         r.selected = ordinal == cursor;
                         r.count = item.count as i32;
                         r.ordinal = ordinal as i32;
+                        r.favorite = self.item_favorites.contains(&item.item_id);
+                        r.durability_pct = Self::durability_pct(item.damage);
+                        r.damage_label = Some(Self::damage_label(item));
                         r.columns = Some(vec![
                             format!(
                                 "{:.2} kg",
@@ -7467,8 +7783,6 @@ impl Ui {
             .map(|x| x.length_mm)
             .max()
             .unwrap_or(0);
-        // The capacity line verbatim; the document's
-        // &nbsp; separators are U+00A0 in the payload.
         let header_line = format!(
             "Weight {:.1} / {:.1} lbs\u{a0}\u{a0}\u{a0}Volume {:.2} L\u{a0}\u{a0}\u{a0}Longest {} in",
             lbs(view.carried_weight_g),
@@ -7478,12 +7792,9 @@ impl Ui {
         );
         let detail = match self
             .cursor_source()
-            .and_then(|src| view.carried_rows.get(src))
+            .and_then(|src| src_rows.get(src))
         {
             Some(item) => {
-                // MenuDetail has no count field: the full
-                // "name xN" rides in the title, exactly
-                // the pane's <h1>.
                 let title = if item.count > 1 {
                     format!("{} x{}", item.name, item.count)
                 } else {
@@ -7525,13 +7836,11 @@ impl Ui {
                     ));
                 }
                 stats.push(menu_line("Category", &category));
-                // Data gap, declared (as in the document):
-                // item melee damage is not in the defs.
                 stats.push(menu_line("Damage", "not in def data"));
-                if view.wielded_name.as_deref() == Some(item.name.as_str()) {
+                if item.wielded {
                     stats.push(menu_line("Status", "wielded"));
                 }
-                if view.worn_names.iter().any(|n| n == &item.name) {
+                if item.worn {
                     stats.push(menu_line("Status", "worn"));
                 }
                 let mut buttons: Vec<MenuRowT> = verb_entries
@@ -7549,29 +7858,100 @@ impl Ui {
                         ));
                         b.label = Some(format!("{label} ({})", entry.key));
                         b.kind = MenuRowKind::Button;
-                        // The document's `primary` class.
                         b.selected = i == 0;
                         b.action_keys =
                             Some(vec![KEY_ENTER, entry.key as i32]);
                         b
                     })
                     .collect();
-                // Examine: the detail pane IS the
-                // examination; no action keys, no turn.
                 let mut examine = MenuRowT::default();
                 examine.id = Some("verb-examine".to_string());
                 examine.label = Some("Examine".to_string());
                 examine.kind = MenuRowKind::Button;
                 buttons.push(examine);
+                // M2 repair: only damaged + repairable.
+                let mut notes = vec![format!(
+                    "Only verbs that apply to {} are listed.",
+                    item.name
+                )];
+                if source != InvSource::Ground {
+                    if let Some(offer) = &view.repair_offer {
+                        let mut b = MenuRowT::default();
+                        b.id = Some("uni-repair".to_string());
+                        b.label = Some(format!(
+                            "Repair with {} ({}, {})",
+                            offer.tool_name, offer.skill, offer.component_name
+                        ));
+                        b.kind = MenuRowKind::Button;
+                        b.enabled = offer.refusal.is_none();
+                        buttons.push(b);
+                        notes.push(format!(
+                            "Repair: {} + {} ({}/{}), skill {}.{}",
+                            offer.tool_name,
+                            offer.component_name,
+                            offer.have,
+                            offer.need,
+                            offer.skill,
+                            offer
+                                .refusal
+                                .as_ref()
+                                .map(|r| format!(" {r}"))
+                                .unwrap_or_default()
+                        ));
+                    }
+                } else {
+                    notes.push(
+                        "Ground items: pick up (g) to use or repair them."
+                            .to_string(),
+                    );
+                }
+                // Favorite star + compare pin + container.
+                let fav = self.item_favorites.contains(&item.item_id);
+                let mut b = MenuRowT::default();
+                b.id = Some("uni-favorite".to_string());
+                b.label = Some(if fav {
+                    "★ Favorited (*)".to_string()
+                } else {
+                    "☆ Favorite (*)".to_string()
+                });
+                b.kind = MenuRowKind::Button;
+                buttons.push(b);
+                let mut b = MenuRowT::default();
+                b.id = Some("uni-pin".to_string());
+                b.label = Some(if self.uni_pin.is_some() {
+                    "Unpin compare (I)".to_string()
+                } else {
+                    "Pin for compare (I)".to_string()
+                });
+                b.kind = MenuRowKind::Button;
+                buttons.push(b);
+                if item.container_capacity_ml > 0 {
+                    let mut b = MenuRowT::default();
+                    b.id = Some("uni-open-container".to_string());
+                    b.label = Some(format!(
+                        "Open container (o) — {} inside",
+                        item.contents_units
+                    ));
+                    b.kind = MenuRowKind::Button;
+                    buttons.push(b);
+                }
+                if self.uni_compare_mode {
+                    notes.push(
+                        "Compare: pin an item, then move the cursor to compare."
+                            .to_string(),
+                    );
+                }
+                let mut groups = vec![Self::uni_properties_group(item)];
+                if let Some(cmp) = self.uni_compare_group(item) {
+                    groups.push(cmp);
+                }
                 let mut d = MenuDetailT::default();
                 d.title = Some(title);
                 d.description = Some(description);
                 d.stats = Some(stats);
+                d.groups = Some(groups);
                 d.buttons = Some(buttons);
-                d.notes = Some(vec![format!(
-                    "Only verbs that apply to {} are listed.",
-                    item.name
-                )]);
+                d.notes = Some(notes);
                 d
             }
             None => {
@@ -7580,18 +7960,35 @@ impl Ui {
                 d
             }
         };
+        let mut flags = vec![
+            "mode:browse".to_string(),
+            format!("source-a:{}", source.slug()),
+        ];
+        if self.uni_verbs_focused {
+            flags.push("verbs-focused".to_string());
+        }
+        if self.uni_compare_mode {
+            flags.push("compare-pin".to_string());
+        }
+        if self.uni_pin.is_some() {
+            flags.push("compare-pinned".to_string());
+        }
+        if self.contents_for.is_some() {
+            flags.push("container-open".to_string());
+        }
         let mut out = MenuViewT::default();
         out.menu_id = Some("inventory".to_string());
         out.title = Some("Inventory".to_string());
         out.rows = Some(rows);
         out.cursor = cursor as i32;
         out.footer = Some(
-            "j/k move\u{a0}\u{a0}/ search\u{a0}\u{a0}Enter: actions\u{a0}\u{a0}Esc: back\u{a0}\u{a0}Right-click: actions"
+            "j/k move\u{a0}\u{a0}/ search\u{a0}\u{a0}Enter: actions\u{a0}\u{a0}* favorite\u{a0}\u{a0}I compare\u{a0}\u{a0}o contents\u{a0}\u{a0}Esc: back\u{a0}\u{a0}Right-click: actions"
                 .to_string(),
         );
         out.cell_w = self.font.cell_w;
         out.cell_h = self.font.cell_h;
         out.tabs = Some(tabs);
+        out.subtabs = Some(self.uni_source_picker());
         out.search_text = Some(self.sel_filter_text().to_string());
         out.match_count = self.sel_match_count as i32;
         out.detail = Some(Box::new(detail));
@@ -7599,8 +7996,9 @@ impl Ui {
             "WORN - pinned, always visible",
             worn_lines,
         )]);
-        out.flags = Some(Vec::new());
+        out.flags = Some(flags);
         out.header_line = Some(header_line);
+        out.source_a = Some(format!("{}:{}", source.slug(), source.label()));
         out
     }
 
@@ -7742,6 +8140,14 @@ impl Ui {
                 rows.push(r);
             }
         }
+        // M2 insets: batch size + related recipes for the
+        // selected recipe (same computation as Classic L).
+        let batch_size = self.craft_batch_size();
+        let selected_ri = self.craft_selected_recipe_idx(view);
+        let related: Vec<RelatedRow> = selected_ri
+            .map(|ri| self.related_rows_for(ri))
+            .unwrap_or_default();
+        let related_collapsed = self.uni_related_collapsed;
         let (detail, requirements) = match &display.selected {
             Some(d) => {
                 let skill = match (&d.skill_used, d.difficulty) {
@@ -7827,13 +8233,92 @@ impl Ui {
                 detail.verdict_ok = d.can_craft;
                 detail.has_verdict = true;
                 detail.stats = Some(stats);
-                detail.groups = Some(vec![
+                // M2 batch totals pre-commit: time and
+                // components above are already batch-scaled
+                // by the requirements evaluation; name the
+                // batch and result count explicitly.
+                let mut batch_lines = vec![
+                    menu_line("Batch", &format!("x{batch_size}")),
+                    menu_line("Result", &format!("{} x{}", d.name, batch_size)),
+                ];
+                if let Some(t) = &d.time_text {
+                    batch_lines.push(menu_line("Total time", t));
+                }
+                if !d.components.is_empty() {
+                    batch_lines.push(menu_line(
+                        "Total components",
+                        &d.components
+                            .iter()
+                            .map(|c| c.text.clone())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    ));
+                }
+                let mut groups = vec![
+                    menu_group("BATCH", batch_lines),
                     req_group("SKILLS", &d.skills),
                     req_group("COMPONENTS", &d.components),
                     req_group("TOOLS", &d.tools),
                     menu_group("RESULT", result_lines),
-                ]);
-                detail.buttons = Some(vec![favorite, craft]);
+                ];
+                // M2 related panel (click jumps; L toggles
+                // collapse in Modern, opens Classic screen
+                // in Classic). Capped publish, count named.
+                let related_recipes: Vec<&RelatedRow> = related
+                    .iter()
+                    .filter(|r| r.recipe_idx.is_some())
+                    .collect();
+                let mut related_lines: Vec<MenuLineT> = Vec::new();
+                if related_collapsed {
+                    related_lines.push(menu_line(
+                        "[+] RELATED",
+                        &format!("{} recipes (L to expand)", related_recipes.len()),
+                    ));
+                } else if related_recipes.is_empty() {
+                    related_lines.push(menu_line("RELATED", "none"));
+                } else {
+                    let mut section = "";
+                    for r in related.iter().take(25) {
+                        if r.recipe_idx.is_none() {
+                            section = r.section;
+                            related_lines.push(menu_line(section, ""));
+                        } else {
+                            related_lines.push(menu_line(section, &r.label));
+                        }
+                    }
+                    if related_recipes.len() > 24 {
+                        related_lines.push(menu_line(
+                            "",
+                            &format!("… and {} more (Classic L lists all)", related_recipes.len() - 24),
+                        ));
+                    }
+                }
+                groups.push(menu_group(
+                    if related_collapsed { "[+] RELATED RECIPES" } else { "[-] RELATED RECIPES" },
+                    related_lines,
+                ));
+                detail.groups = Some(groups);
+                let mut buttons = vec![favorite, craft];
+                buttons.push(menu_button("craft-batch-minus", "Batch [-]", &[]));
+                let mut plus = menu_button(
+                    "craft-batch-plus",
+                    &format!("Batch x{batch_size} [+]"),
+                    &[],
+                );
+                plus.selected = batch_size > 1;
+                buttons.push(plus);
+                if !related_collapsed {
+                    for r in related_recipes.iter().take(24) {
+                        if let Some(ri) = r.recipe_idx {
+                            buttons.push(menu_button(
+                                &format!("craft-related-{ri}"),
+                                &format!("{}: {}", r.section.to_lowercase(), r.label),
+                                &[],
+                            ));
+                        }
+                    }
+                }
+                detail.buttons = Some(buttons);
                 detail.notes = Some(vec![
                     note,
                     "Failure chance and learned state are not simulated."
@@ -7853,7 +8338,7 @@ impl Ui {
         out.rows = Some(rows);
         out.cursor = display.cursor as i32;
         out.footer = Some(
-            "j/k move\u{a0}\u{a0}/ search\u{a0}\u{a0}* favorite\u{a0}\u{a0}Tab: category\u{a0}\u{a0}Left/Right: subcategory\nEnter: craft\u{a0}\u{a0}Esc: back"
+            "j/k move\u{a0}\u{a0}/ search\u{a0}\u{a0}* favorite\u{a0}\u{a0}b batch\u{a0}\u{a0}L related\u{a0}\u{a0}Tab: category\u{a0}\u{a0}Left/Right: subcategory\nEnter: craft\u{a0}\u{a0}Esc: back"
                 .to_string(),
         );
         out.cell_w = self.font.cell_w;
@@ -7863,13 +8348,28 @@ impl Ui {
         out.search_text = Some(display.filter.clone());
         out.match_count = display.match_count as i32;
         out.detail = Some(Box::new(detail));
-        out.flags = Some(if display.can_craft_only {
-            vec!["can_craft_only".to_string()]
-        } else {
-            Vec::new()
-        });
+        let mut craft_flags: Vec<String> = Vec::new();
+        if display.can_craft_only {
+            craft_flags.push("can_craft_only".to_string());
+        }
+        craft_flags.push(format!("batch:{batch_size}"));
+        if self.craft_in_batch() {
+            craft_flags.push("batch-mode".to_string());
+        }
+        out.flags = Some(craft_flags);
         out.list_note = Some(list_note);
         out.requirements = requirements;
+        out
+    }
+
+    /// M2: RelatedRecipes state publishes the crafting
+    /// screen with its related panel (cursor restored to
+    /// the recipe the panel belongs to).
+    pub fn related_menu_view(&mut self, view: &UiView) -> MenuViewT {
+        let saved = self.cursor;
+        self.cursor = self.related_saved_cursor;
+        let out = self.crafting_menu_view(view);
+        self.cursor = saved;
         out
     }
 
@@ -8110,8 +8610,13 @@ impl Ui {
     /// prompt buttons in `detail.buttons`, and the amount
     /// popup as a third panel group when open.
     pub fn transfer_menu_view(&self, view: &UiView) -> MenuViewT {
+        // M2 unified transfer mode (mockup 27b): FO4
+        // two-panel preserved; rows = MY INVENTORY (+ worn
+        // section), rows_b = GROUND, source identity per
+        // pane, destination picker when armed (D).
         let focus = self.transfer_focus;
-        let mut rows: Vec<MenuRowT> = Vec::new();
+        let mut left_rows: Vec<MenuRowT> = Vec::new();
+        let mut right_rows: Vec<MenuRowT> = Vec::new();
         let mut panels: Vec<MenuGroupT> = Vec::new();
         for side in [TransferSide::Inventory, TransferSide::Ground] {
             let (slug, title) = match side {
@@ -8121,6 +8626,11 @@ impl Ui {
             let cat = INVENTORY_TABS[self.transfer_category(side)];
             let src = self.transfer_source(view, side);
             let cursor = self.transfer_cursor(side);
+            let dest = if side == TransferSide::Inventory {
+                &mut left_rows
+            } else {
+                &mut right_rows
+            };
             for (ordinal, &src_i) in self.transfer_rows(view, side).iter().enumerate() {
                 let Some(item) = src.get(src_i) else { continue };
                 let mut r = MenuRowT::default();
@@ -8130,6 +8640,9 @@ impl Ui {
                 r.selected = ordinal == cursor;
                 r.count = item.count as i32;
                 r.ordinal = ordinal as i32;
+                r.favorite = self.item_favorites.contains(&item.item_id);
+                r.durability_pct = Self::durability_pct(item.damage);
+                r.damage_label = Some(Self::damage_label(item));
                 r.checked_text = Some(
                     match (item.worn, item.wielded) {
                         (true, true) => "worn wielded",
@@ -8143,7 +8656,41 @@ impl Ui {
                     "{:.2} kg",
                     kg(item.weight_g * item.count as u64)
                 )]);
-                rows.push(r);
+                dest.push(r);
+            }
+            // Worn section (drop-worn directly): clicking a
+            // worn row drops it, unwearing as Classic does.
+            if side == TransferSide::Inventory {
+                let worn: Vec<(usize, &UiItemRow)> = view
+                    .carried_rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, it)| it.worn)
+                    .collect();
+                if !worn.is_empty() {
+                    let mut h = MenuRowT::default();
+                    h.id = Some("uni-worn-heading".to_string());
+                    h.label = Some("WORN — click to drop".to_string());
+                    h.kind = MenuRowKind::Heading;
+                    h.count = worn.len() as i32;
+                    left_rows.push(h);
+                    for (src_i, item) in worn {
+                        let mut r = MenuRowT::default();
+                        r.id = Some(format!("uni-worn-{src_i}"));
+                        r.label = Some(item.name.clone());
+                        r.kind = MenuRowKind::Row;
+                        r.count = item.count as i32;
+                        r.ordinal = src_i as i32;
+                        r.durability_pct = Self::durability_pct(item.damage);
+                        r.damage_label = Some(Self::damage_label(item));
+                        r.checked_text = Some("worn".to_string());
+                        r.columns = Some(vec![format!(
+                            "{:.2} kg",
+                            kg(item.weight_g * item.count as u64)
+                        )]);
+                        left_rows.push(r);
+                    }
+                }
             }
             let foot = match side {
                 TransferSide::Inventory => format!(
@@ -8171,6 +8718,29 @@ impl Ui {
                 ],
             ));
         }
+        // Destination picker (D): 3x3 around the player.
+        if self.state == UiState::DropAdjacent {
+            let target = self.transfer_target;
+            let mut lines = Vec::new();
+            for dy in -1..=1 {
+                let mut cells = Vec::new();
+                for dx in -1..=1 {
+                    let here = view
+                        .player_pos
+                        .map(|p| [p[0] + dx, p[1] + dy, p[2]]);
+                    let mark = if dx == 0 && dy == 0 {
+                        "@"
+                    } else if here.is_some() && here == target {
+                        "X"
+                    } else {
+                        "."
+                    };
+                    cells.push(mark);
+                }
+                lines.push(menu_line("", &cells.join(" ")));
+            }
+            panels.push(menu_group("DESTINATION", lines));
+        }
         let selected = self.transfer_selected(view);
         let mut buttons: Vec<MenuRowT> = Vec::new();
         let detail = match &selected {
@@ -8193,6 +8763,14 @@ impl Ui {
                     menu_line(
                         "Volume",
                         &format!("{:.2} L", item.volume_ml as f64 / 1000.0),
+                    ),
+                    menu_line(
+                        "Durability",
+                        &format!(
+                            "{}% ({})",
+                            Self::durability_pct(item.damage),
+                            Self::damage_label(item)
+                        ),
                     ),
                 ];
                 if let Some(price) = item.price_cents {
@@ -8218,6 +8796,7 @@ impl Ui {
                 d.title = Some(title);
                 d.description = Some(description);
                 d.stats = Some(stats);
+                d.groups = Some(vec![Self::uni_properties_group(item)]);
                 d
             }
             None => {
@@ -8226,6 +8805,9 @@ impl Ui {
                 d
             }
         };
+        // Move one / stack / all / some (FO4 click = stack).
+        buttons.push(menu_button("uni-move-one", "MOVE ONE", &[]));
+        buttons.push(menu_button("uni-move-stack", "MOVE STACK", &[KEY_ENTER]));
         buttons.push(menu_button("tr-transfer", "TRANSFER", &[KEY_ENTER]));
         if let Some((side, _src, item)) = &selected {
             if item.count > 1 {
@@ -8238,11 +8820,37 @@ impl Ui {
                     &format!("{verb} AMOUNT…"),
                     &[],
                 ));
+                buttons.push(menu_button("uni-move-some", "MOVE SOME…", &[]));
             }
         }
         buttons.push(menu_button("tr-take-all", "TAKE ALL", &[]));
+        buttons.push(menu_button("uni-move-all", "MOVE ALL", &[]));
         buttons.push(menu_button("tr-sort", "SORT", &[]));
         buttons.push(menu_button("tr-exit", "EXIT", &[KEY_ESCAPE]));
+        if self.state == UiState::DropAdjacent {
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    if dx == 0 && dy == 0 {
+                        continue;
+                    }
+                    let label = match (dx, dy) {
+                        (0, -1) => "North",
+                        (1, -1) => "Northeast",
+                        (1, 0) => "East",
+                        (1, 1) => "Southeast",
+                        (0, 1) => "South",
+                        (-1, 1) => "Southwest",
+                        (-1, 0) => "West",
+                        _ => "Northwest",
+                    };
+                    buttons.push(menu_button(
+                        &format!("uni-dest-{dx}-{dy}"),
+                        label,
+                        &[],
+                    ));
+                }
+            }
+        }
         if let Some(prompt) = self.transfer_prompt() {
             buttons.push(menu_button("tr-prompt-minus", "-", &['-' as i32]));
             buttons.push(menu_button("tr-prompt-plus", "+", &['+' as i32]));
@@ -8264,24 +8872,34 @@ impl Ui {
             UiState::DropAdjacent => "Drop adjacent",
             _ => "Transfer",
         };
-        let mut out = self.menu_view_base("transfer", title);
-        out.rows = Some(rows);
-        out.cursor = self.transfer_cursor(focus) as i32;
+        let mut out = self.menu_view_base("inventory", title);
+        out.rows = Some(left_rows);
+        out.rows_b = Some(right_rows);
+        out.cursor = self.transfer_cursor(TransferSide::Inventory) as i32;
+        out.cursor_b = self.transfer_cursor(TransferSide::Ground) as i32;
         out.tabs = Some(vec![
             menu_button("tr-cat-left-prev", "<", &[]),
             menu_button("tr-cat-left-next", ">", &[]),
             menu_button("tr-cat-right-prev", "<", &[]),
             menu_button("tr-cat-right-next", ">", &[]),
         ]);
+        out.subtabs = Some(self.uni_source_picker());
         out.detail = Some(Box::new(detail));
         out.panels = Some(panels);
-        out.flags = Some(vec![
+        let mut flags = vec![
+            "mode:transfer".to_string(),
             match focus {
                 TransferSide::Inventory => "focus-left",
                 TransferSide::Ground => "focus-right",
             }
             .to_string(),
-        ]);
+        ];
+        if self.uni_dest_armed {
+            flags.push("destination-armed".to_string());
+        }
+        out.flags = Some(flags);
+        out.source_a = Some("carried:MY INVENTORY".to_string());
+        out.source_b = Some("ground:GROUND".to_string());
         out
     }
 
@@ -8339,6 +8957,9 @@ impl Ui {
                         r.selected = ordinal == cursor;
                         r.count = item.count as i32;
                         r.ordinal = ordinal as i32;
+                        r.favorite = self.item_favorites.contains(&item.item_id);
+                        r.durability_pct = Self::durability_pct(item.damage);
+                        r.damage_label = Some(Self::damage_label(item));
                         if selector {
                             r.checked_text = Some(
                                 if self.is_marked(src_i) {
@@ -8435,6 +9056,7 @@ impl Ui {
                         &format!("{:.2} L each", item.volume_ml as f64 / 1000.0),
                     ),
                 ]);
+                d.groups = Some(vec![Self::uni_properties_group(item)]);
                 d.notes = Some(vec![format!(
                     "{} marked. Enter confirms; quantity costs a turn per unit beyond the first stack.",
                     self.marked_count()
@@ -8465,7 +9087,14 @@ impl Ui {
         } else {
             Vec::new()
         };
-        let mut out = self.menu_view_base("selector", &title);
+        // M2: verb entry is filtered browse on the one
+        // unified screen (verb highlighted in detail);
+        // selector states keep the selector shape.
+        let verb_mode = state == UiState::VerbSelect;
+        let mut out = self.menu_view_base(
+            if verb_mode { "inventory" } else { "selector" },
+            &title,
+        );
         out.rows = Some(rows);
         out.cursor = cursor as i32;
         out.footer = Some(
@@ -8480,11 +9109,21 @@ impl Ui {
         out.match_count = self.sel_match_count as i32;
         out.detail = Some(Box::new(detail));
         out.panels = Some(vec![menu_group("", qty_lines)]);
-        out.flags = Some(if selector {
+        out.flags = Some(if verb_mode {
+            vec![
+                "mode:verb".to_string(),
+                format!("verb:{}", self.verb.menu_label()),
+                "source-a:carried".to_string(),
+            ]
+        } else if selector {
             vec!["selector".to_string()]
         } else {
             Vec::new()
         });
+        if verb_mode {
+            out.subtabs = Some(self.uni_source_picker());
+            out.source_a = Some("carried:Carried".to_string());
+        }
         out.header_line = Some(header_line);
         out
     }
@@ -8530,6 +9169,220 @@ impl Ui {
         out.rows = Some(rows);
         out.cursor = self.action_cursor as i32;
         out.detail = Some(Box::new(detail));
+        out
+    }
+
+    /// M2 compare states on the unified screen: pin vs
+    /// cursor table (Classic CompareSelect/Compare keep
+    /// their state machine; Modern publishes unified).
+    pub fn compare_menu_view(&mut self, view: &UiView) -> MenuViewT {
+        let mut out = self.inventory_menu_view(view, &view.action_entries.clone());
+        out.flags = Some(vec![
+            "mode:browse".to_string(),
+            "compare-pin".to_string(),
+            format!("source-a:{}", self.uni_source.slug()),
+        ]);
+        if let Some(detail) = out.detail.as_mut() {
+            let mut groups = detail.groups.clone().unwrap_or_default();
+            // Classic picked sides, when present, compare
+            // in the detail pane too.
+            if let (Some(a), Some(b)) = (&self.compare_first, &self.compare_second) {
+                groups.push(menu_group(
+                    &format!("COMPARE: {} vs {}", a.name, b.name),
+                    vec![
+                        menu_line("Durability", &format!("{}%  |  {}%", Self::durability_pct(a.damage), Self::durability_pct(b.damage))),
+                        menu_line("Weight", &format!("{:.2} kg  |  {:.2} kg", kg(a.weight_g), kg(b.weight_g))),
+                        menu_line("Volume", &format!("{:.2} L  |  {:.2} L", a.volume_ml as f64 / 1000.0, b.volume_ml as f64 / 1000.0)),
+                    ],
+                ));
+            }
+            detail.groups = Some(groups);
+        }
+        out
+    }
+
+    /// M2 repair selector on the unified screen (Apply
+    /// tool path): candidate rows with durability, the
+    /// tool/skill/component named, Enter repairs through
+    /// the shared execute_repair dispatcher.
+    pub fn repair_menu_view(&self, view: &UiView) -> MenuViewT {
+        let rows: Vec<MenuRowT> = view
+            .repair_rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let mut row = MenuRowT::default();
+                row.id = Some(format!("uni-repair-row-{i}"));
+                row.label = Some(r.name.clone());
+                row.kind = MenuRowKind::Row;
+                row.selected = i == self.cursor;
+                row.ordinal = i as i32;
+                row.durability_pct = Self::durability_pct(r.damage);
+                row.damage_label = Some(if r.condition.is_empty() {
+                    "damaged".to_string()
+                } else {
+                    r.condition.clone()
+                });
+                row.detail = Some(format!(
+                    "{} {} — {} {}/{}",
+                    r.indicator, r.condition, r.component_name, r.have, r.need
+                ));
+                row
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        detail.title = Some(format!("Repair with {}", view.repair_tool_name));
+        detail.description = Some(view.repair_skill_line.clone());
+        detail.buttons = Some(vec![
+            menu_button("uni-repair-confirm", "Repair (Enter)", &[KEY_ENTER]),
+            menu_button("uni-repair-exit", "Back (Esc)", &[KEY_ESCAPE]),
+        ]);
+        detail.notes = Some(vec![
+            "Enter repairs through the same dispatcher as Classic; refusals are named and free."
+                .to_string(),
+        ]);
+        let mut out = self.menu_view_base("inventory", "Repair");
+        out.rows = Some(rows);
+        out.cursor = self.cursor as i32;
+        out.subtabs = Some(self.uni_source_picker());
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(vec!["mode:repair".to_string(), "source-a:carried".to_string()]);
+        out.source_a = Some("carried:Carried".to_string());
+        out
+    }
+
+    /// M2 two-source mode (`/`, mockup 27 two-source):
+    /// the Classic advinv model published on the unified
+    /// screen — rows/rows_b panes, per-pane source
+    /// identity, source pickers (Carried/Worn/Ground
+    /// live; Adjacent/Vehicle/Container honest-disabled
+    /// until M4), move one/stack/all/some buttons.
+    /// Execution stays execute_adv_action (keyboard
+    /// CDDA-exact; mouse buttons send the same actions).
+    pub fn adv_menu_view(&self, view: &UiView) -> MenuViewT {
+        let sources = self.adv_sources;
+        let pane_rows = |pane: usize| -> Vec<MenuRowT> {
+            self.adv_display_rows(view, pane)
+                .iter()
+                .enumerate()
+                .map(|(i, adv)| {
+                    let item = &adv.row;
+                    let mut r = MenuRowT::default();
+                    r.id = Some(format!(
+                        "uni-adv-{}-{i}",
+                        if pane == 0 { "left" } else { "right" }
+                    ));
+                    r.label = Some(item.name.clone());
+                    r.kind = MenuRowKind::Row;
+                    r.selected = i == self.adv_cursors[pane];
+                    r.count = item.count as i32;
+                    r.ordinal = i as i32;
+                    r.favorite = self.item_favorites.contains(&item.item_id);
+                    r.durability_pct = Self::durability_pct(item.damage);
+                    r.damage_label = Some(Self::damage_label(item));
+                    r.checked_text = Some(
+                        if item.worn { "worn" } else { "" }.to_string(),
+                    );
+                    r.columns = Some(vec![
+                        format!("{:.2} kg", kg(item.weight_g * item.count as u64)),
+                        format!("{:.2} L", item.volume_ml as f64 * item.count as f64 / 1000.0),
+                    ]);
+                    r
+                })
+                .collect()
+        };
+        let panels: Vec<MenuGroupT> = (0..2)
+            .map(|pane| {
+                let pv = &view.adv_panes[pane];
+                let cap = pv
+                    .capacity_ml
+                    .map(|c| format!("{:.2} / {:.2} L", pv.used_ml as f64 / 1000.0, c as f64 / 1000.0))
+                    .unwrap_or_else(|| format!("{:.2} L", pv.used_ml as f64 / 1000.0));
+                menu_group(
+                    &sources[pane].label(),
+                    vec![
+                        menu_line("category", sources[pane].slug()),
+                        menu_line("foot", &cap),
+                    ],
+                )
+            })
+            .collect();
+        let selected = self.adv_selected(view);
+        let mut buttons = vec![
+            menu_button("uni-adv-move-one", "MOVE ONE (Enter)", &[KEY_ENTER]),
+            menu_button("uni-adv-move-stack", "MOVE STACK (M)", &['M' as i32]),
+            menu_button("uni-adv-move-all", "MOVE ALL (,)", &[',' as i32]),
+            menu_button("uni-adv-move-some", "MOVE SOME… (m)", &['m' as i32]),
+            menu_button("uni-adv-focus", "SWITCH PANE (Tab)", &[KEY_TAB]),
+            menu_button("uni-adv-exit", "EXIT (Esc)", &[KEY_ESCAPE]),
+        ];
+        // Source picker for the focused pane.
+        for (slug, label) in [
+            ("carried", "Carried"),
+            ("worn", "Worn"),
+            ("ground", "Ground here"),
+        ] {
+            buttons.push(menu_button(
+                &format!("uni-adv-src-{slug}"),
+                &format!("Source: {label}"),
+                &[],
+            ));
+        }
+        for (slug, label) in [
+            ("adjacent", "Adjacent (M4)"),
+            ("vehicle", "Vehicle (M4)"),
+            ("container", "Container (M4)"),
+        ] {
+            let mut b = menu_button(
+                &format!("uni-adv-src-{slug}"),
+                &format!("Source: {label}"),
+                &[],
+            );
+            b.enabled = false;
+            b.detail = Some("source completes in M4".to_string());
+            buttons.push(b);
+        }
+        let mut detail = MenuDetailT::default();
+        match &selected {
+            Some(adv) => {
+                detail.title = Some(adv.row.name.clone());
+                detail.description = Some(if adv.row.description.is_empty() {
+                    "(no description in defs)".to_string()
+                } else {
+                    adv.row.description.clone()
+                });
+                detail.groups = Some(vec![Self::uni_properties_group(&adv.row)]);
+            }
+            None => {
+                detail.title = Some("(nothing selected)".to_string());
+            }
+        }
+        detail.buttons = Some(buttons);
+        let mut notes = Vec::new();
+        if !self.adv_notice.is_empty() {
+            notes.push(self.adv_notice.clone());
+        }
+        notes.push(
+            "Adjacent/vehicle/container sources complete in M4; Carried/Worn/Ground are live."
+                .to_string(),
+        );
+        detail.notes = Some(notes);
+        let mut out = self.menu_view_base("inventory", "Advanced inventory");
+        out.rows = Some(pane_rows(0));
+        out.rows_b = Some(pane_rows(1));
+        out.cursor = self.adv_cursors[0] as i32;
+        out.cursor_b = self.adv_cursors[1] as i32;
+        out.search_text = Some(self.adv_filter.effective().to_string());
+        out.detail = Some(Box::new(detail));
+        out.panels = Some(panels);
+        out.flags = Some(vec![
+            "mode:two-source".to_string(),
+            if self.adv_focus == 0 { "focus-left" } else { "focus-right" }.to_string(),
+            format!("source-a:{}", sources[0].slug()),
+            format!("source-b:{}", sources[1].slug()),
+        ]);
+        out.source_a = Some(format!("{}:{}", sources[0].slug(), sources[0].label()));
+        out.source_b = Some(format!("{}:{}", sources[1].slug(), sources[1].label()));
         out
     }
 
@@ -9024,6 +9877,29 @@ impl Ui {
                         &format!("Mode: {}", t.mode),
                     ));
                 }
+                // M2 aim insets (mockup 17): recoil /
+                // steadiness / turns as Classic reports;
+                // no hit% in Modern presentation.
+                if let Some(a) = &t.aim {
+                    info.push(menu_line(
+                        "rem-accent",
+                        &format!("Recoil: {}", a.recoil_word),
+                    ));
+                    info.push(menu_line(
+                        "rem-accent",
+                        &format!("Steadiness: {}%", a.steadiness_pct),
+                    ));
+                    info.push(menu_line(
+                        "rem-dim",
+                        &format!("Dispersion: {}", a.dispersion),
+                    ));
+                    for (label, key, turns) in &a.aim_rows {
+                        info.push(menu_line(
+                            "rem-dim",
+                            &format!("{label} ({key}): {turns} turn(s) to fire"),
+                        ));
+                    }
+                }
                 info.push(menu_line(
                     if t.in_range { "rem-accent" } else { "rem-warn" },
                     &format!(
@@ -9062,12 +9938,23 @@ impl Ui {
                 menu_button("rem-close", "Cancel", &[KEY_ESCAPE]),
             ]
         } else if targeting {
-            vec![
+            // M2 aim button stack (. a c p) — fire only;
+            // throw targeting has no aim actions upstream.
+            let mut btns = Vec::new();
+            if view.target.as_ref().is_some_and(|t| t.aim.is_some()) {
+                btns.push(menu_button("aim-step", "Aim (.)", &['.' as i32]));
+                btns.push(menu_button("aim-regular", "Aimed shot (a)", &['a' as i32]));
+                btns.push(menu_button("aim-careful", "Careful shot (c)", &['c' as i32]));
+                btns.push(menu_button("aim-precise", "Precise shot (p)", &['p' as i32]));
+                btns.push(menu_button("aim-stop", "Stop aiming (,)", &[',' as i32]));
+            }
+            btns.extend([
                 menu_button("rem-confirm", "Confirm target", &[KEY_ENTER]),
                 menu_button("rem-ammo", "Switch ammo", &['o' as i32]),
                 menu_button("rem-mode", "Switch mode", &['s' as i32]),
                 menu_button("rem-close", "Cancel", &[KEY_ESCAPE]),
-            ]
+            ]);
+            btns
         } else {
             let fs = if self.look_fast_scroll { "on" } else { "off" };
             vec![
@@ -9773,6 +10660,16 @@ impl Ui {
         self.adv_detail = false;
         self.contents_for = None;
         self.contents_cursor = 0;
+        // M2 unified: transient focus/pin/destination
+        // never survive a screen change; browse source
+        // resets to Carried (per-entry memory reapplies
+        // in the entry openers) and related panel state
+        // is session view state.
+        self.uni_source = InvSource::Carried;
+        self.uni_verbs_focused = false;
+        self.uni_pin = None;
+        self.uni_compare_mode = false;
+        self.uni_dest_armed = false;
         // Slice 4: overmap opens centred on the player
         // (CDDA origin_pos); toggles/zoom are session
         // uistate and survive, the modal sub-mode does not.
@@ -11291,6 +12188,60 @@ impl Ui {
         self.action_cursor = 0;
     }
 
+    /// M2: arm the item-action source without leaving
+    /// Inventory (detail-pane verbs focused; execution
+    /// still confirm_action_menu).
+    pub fn set_action_source(&mut self, source: usize) {
+        self.action_source = Some(source);
+        self.action_cursor = 0;
+    }
+
+    /// M2 compare pin: pin/unpin the browse cursor item.
+    pub fn uni_toggle_pin(&mut self, view: &UiView) -> bool {
+        self.sel_ensure(view);
+        if self.uni_pin.is_some() {
+            self.uni_pin = None;
+            return true;
+        }
+        let Some(src) = self.cursor_source() else {
+            return false;
+        };
+        let rows = if self.uni_source == InvSource::Ground {
+            &view.ground_rows
+        } else {
+            &view.carried_rows
+        };
+        let Some(row) = rows.get(src) else {
+            return false;
+        };
+        let category = view
+            .item_categories
+            .iter()
+            .find(|(id, _, _)| id == &row.category)
+            .map(|c| c.1.clone())
+            .unwrap_or_else(|| row.category.clone());
+        self.uni_pin = Some(CompareItem::from_row(row, category));
+        self.uni_compare_mode = true;
+        true
+    }
+
+    /// M2 two-source mouse: focus a pane + select row,
+    /// set focused pane source (Carried/Worn/Ground).
+    pub fn adv_mouse_select(&mut self, pane: usize, row: usize) -> bool {
+        if pane > 1 {
+            return false;
+        }
+        let changed = self.adv_focus != pane || self.adv_cursors[pane] != row;
+        self.adv_focus = pane;
+        self.adv_cursors[pane] = row;
+        changed
+    }
+    pub fn adv_mouse_source(&mut self, view: &UiView, source: AdvSource) -> bool {
+        // Same change_square path as the source keys
+        // (swap-panes included).
+        self.adv_change_source(view, source)
+    }
+
     /// The item-action menu's item (carried SOURCE index).
     pub fn action_source(&self) -> Option<usize> {
         self.action_source
@@ -12073,13 +13024,11 @@ impl Ui {
     /// recipes; the sim has no learned state, declared),
     /// deduped by recipe, name-sorted per section.
     /// False when nothing is related / no selection.
-    pub fn open_related(&mut self, view: &UiView) -> bool {
-        let cursor = self.cursor;
-        let Some(current_idx) = self.craft_ensure_list(view).get(cursor).copied() else {
-            return false;
-        };
+    /// Related rows for a recipe (Classic L screen and
+    /// the M2 Modern related panel share this computation).
+    pub fn related_rows_for(&self, current_idx: usize) -> Vec<RelatedRow> {
         let Some(index) = self.craft_index.clone() else {
-            return false;
+            return Vec::new();
         };
         let current = &index.recipes[current_idx];
         let component_ids: Vec<&str> = current
@@ -12120,7 +13069,7 @@ impl Ui {
                 .any(|(id, _, _)| id == &result_id)
         });
         if components.is_empty() && results.is_empty() {
-            return false;
+            return Vec::new();
         }
         let mut rows = Vec::new();
         if !components.is_empty() {
@@ -12138,6 +13087,18 @@ impl Ui {
                 recipe_idx: None,
             });
             rows.extend(results);
+        }
+        rows
+    }
+
+    pub fn open_related(&mut self, view: &UiView) -> bool {
+        let cursor = self.cursor;
+        let Some(current_idx) = self.craft_ensure_list(view).get(cursor).copied() else {
+            return false;
+        };
+        let rows = self.related_rows_for(current_idx);
+        if rows.is_empty() {
+            return false;
         }
         self.related_rows = rows;
         self.related_saved_cursor = self.cursor;
@@ -12200,6 +13161,12 @@ impl Ui {
         let Some(ri) = row.recipe_idx else {
             return false;
         };
+        self.related_jump_to(view, ri)
+    }
+
+    /// Jump to a recipe by corpus index (related Enter /
+    /// M2 related-panel click share this).
+    pub fn related_jump_to(&mut self, view: &UiView, ri: usize) -> bool {
         let Some(name) = self
             .craft_index
             .as_ref()
@@ -13171,7 +14138,10 @@ impl Ui {
     fn inv_toggle_favorite(&mut self, view: &UiView) -> bool {
         if !matches!(
             self.state,
-            UiState::Inventory | UiState::Drop | UiState::DropAdjacent
+            UiState::Inventory
+                | UiState::Drop
+                | UiState::DropAdjacent
+                | UiState::VerbSelect
         ) {
             return false;
         }
@@ -13179,7 +14149,14 @@ impl Ui {
         let Some(src) = self.cursor_source() else {
             return false;
         };
-        let Some(row) = view.carried_rows.get(src) else {
+        let rows = match self.state {
+            UiState::VerbSelect => &view.verb_rows,
+            UiState::Inventory if self.uni_source == InvSource::Ground => {
+                &view.ground_rows
+            }
+            _ => &view.carried_rows,
+        };
+        let Some(row) = rows.get(src) else {
             return false;
         };
         if row.item_id.is_empty() {
@@ -13300,8 +14277,19 @@ impl Ui {
         if !self.state.is_selector_family() {
             return;
         }
+        // M2 unified browse: Modern Inventory source
+        // picker — Ground reads the ground pile, Worn
+        // filters carried rows below (source indices stay
+        // carried indices), Carried is the classic list.
+        let modern_inv_early = self.state == UiState::Inventory
+            && self.effective_menu_style(MenuId::Inventory) == MenuStyle::Modern;
         let src: &[UiItemRow] = match self.state {
             UiState::Pickup => &view.ground_rows,
+            UiState::Inventory
+                if modern_inv_early && self.uni_source == InvSource::Ground =>
+            {
+                &view.ground_rows
+            }
             // Lane M2: the verb selector's rows are the
             // world's eligibility-filtered set, not the
             // whole carried list.
@@ -13321,9 +14309,16 @@ impl Ui {
             }
             fp = (fp ^ r.weight_g).wrapping_mul(0x100000001b3);
             fp = (fp ^ r.volume_ml).wrapping_mul(0x100000001b3);
+            // M2: damage/worn changes rebuild (durability
+            // bars, Worn source, repair offer cursor).
+            fp = (fp ^ r.damage as u64).wrapping_mul(0x100000001b3);
+            fp = (fp ^ r.worn as u64).wrapping_mul(0x100000001b3);
         }
         let verb_disc = if self.state == UiState::VerbSelect {
             self.verb.disc()
+        } else if modern_inv_early {
+            // Browse source rides the key's disc slot.
+            16 + self.uni_source.disc()
         } else {
             0
         };
@@ -13368,10 +14363,9 @@ impl Ui {
         } else {
             0
         };
-        // Slice 2 favorites pin (Classic selector family
-        // only; Modern presentation not approved yet —
-        // interim): fingerprint so a toggle rebuilds.
-        let pin_active = !modern_inv && !modern_sel;
+        // Slice 2 favorites pin; M2: Modern browse pins
+        // favorites within category too (mockup 27 star).
+        let pin_active = true;
         let fav_fp: u64 = if pin_active {
             let mut ids: Vec<&String> = self.item_favorites.iter().collect();
             ids.sort();
@@ -13399,7 +14393,9 @@ impl Ui {
         }
         self.sel_cache_key = Some(key);
         let filter = self.sel_effective_filter().to_lowercase();
+        let worn_only = modern_inv && self.uni_source == InvSource::Worn;
         let mut idx: Vec<usize> = (0..src.len())
+            .filter(|&i| !worn_only || src[i].worn)
             .filter(|&i| filter.is_empty() || src[i].name.to_lowercase().contains(&filter))
             .filter(|&i| {
                 tab == 0 || inventory_tab_for_category(&src[i].category) == tab
@@ -13420,12 +14416,10 @@ impl Ui {
                 .unwrap_or(i32::MAX)
         };
         // Stable sort by category rank: source order survives
-        // within a group. Slice 2: favorites pin first
-        // within their category group in Classic (bounded
-        // form of CDDA inventory_column::sort_compare,
-        // which puts favorites first in the column;
-        // inventory_ui.cpp). Modern order is unchanged
-        // until its presentation is approved (interim).
+        // within a group. Favorites pin first within their
+        // category group (bounded form of CDDA
+        // inventory_column::sort_compare; M2 extends the
+        // pin to Modern browse).
         if pin_active && !self.item_favorites.is_empty() {
             idx.sort_by_key(|&i| {
                 (
@@ -14155,7 +15149,7 @@ impl Ui {
             '*' if matches!(
                 self.state,
                 UiState::Inventory | UiState::Drop | UiState::DropAdjacent
-            ) =>
+            ) || (self.state == UiState::VerbSelect && self.modern_selectors()) =>
             {
                 self.inv_toggle_favorite(view)
             }
@@ -16017,9 +17011,13 @@ impl Ui {
         // Resolve the cursor row and the worn/category data
         // into owned values first (the grid borrow below is
         // exclusive).
-        let cursor_row: Option<UiItemRow> = self.cursor_source().and_then(|src| {
-            view.carried_rows.get(src).cloned()
-        });
+        let src_rows: &[UiItemRow] = if self.uni_source == InvSource::Ground {
+            &view.ground_rows
+        } else {
+            &view.carried_rows
+        };
+        let cursor_row: Option<UiItemRow> =
+            self.cursor_source().and_then(|src| src_rows.get(src).cloned());
         let vol_ml: u64 = view
             .carried_rows
             .iter()
@@ -16062,7 +17060,17 @@ impl Ui {
         );
         {
             let g = &mut self.grid;
-            g.text_bold(l + 2, t + 1, "Inventory (Modern)", COL_ACCENT, COL_BG);
+            g.text_bold(
+                l + 2,
+                t + 1,
+                &format!(
+                    "Inventory (Modern) [{}]{}",
+                    self.uni_source.label(),
+                    if self.uni_verbs_focused { " verbs" } else { "" }
+                ),
+                COL_ACCENT,
+                COL_BG,
+            );
             g.text(l + 2, t + 2, &capacity, COL_FG, COL_BG);
             g.text(l + 2, t + 3, &filter_line, COL_DIM, COL_BG);
             g.text(l + 2, t + 4, &tabs_line, COL_ACCENT, COL_BG);
@@ -16130,7 +17138,7 @@ impl Ui {
                         g.text(l + 2, y, &name, COL_PINK, COL_BG);
                     }
                     Draw::Item { ordinal, src: si } => {
-                        let Some(row) = view.carried_rows.get(si) else { continue };
+                        let Some(row) = src_rows.get(si) else { continue };
                         let selected = ordinal == self.cursor;
                         let bg = if selected { COL_HILITE_BG } else { COL_BG };
                         if selected && list_right > l + 1 {
@@ -16144,7 +17152,16 @@ impl Ui {
                         // Blitz rows. Classic keeps its
                         // invlets; the invlet key jump
                         // still works invisibly.
-                        let mut line = format!("{marker} {}", row.name);
+                        let star = if self.item_favorites.contains(&row.item_id) {
+                            "★"
+                        } else {
+                            ""
+                        };
+                        let mut line = format!(
+                            "{marker} {star}{} {}%",
+                            row.name,
+                            Self::durability_pct(row.damage)
+                        );
                         if row.count > 1 {
                             line.push_str(&format!(" × {}", row.count));
                         }
@@ -16265,6 +17282,60 @@ impl Ui {
                         put_line(g, dy, "Worn: yes", COL_FG);
                         dy += 1;
                     }
+                    put_line(
+                        g,
+                        dy,
+                        &format!(
+                            "Durability: {}% ({})",
+                            Self::durability_pct(row.damage),
+                            Self::damage_label(row)
+                        ),
+                        COL_FG,
+                    );
+                    dy += 1;
+                    put_line(g, dy, "PROPERTIES", COL_PINK);
+                    dy += 1;
+                    for prop in &row.props {
+                        if dy >= b - 8 {
+                            break;
+                        }
+                        if prop.starts_with("Condition:") {
+                            continue;
+                        }
+                        put_line(g, dy, prop.trim(), COL_FG);
+                        dy += 1;
+                    }
+                    if let Some(offer) = &view.repair_offer {
+                        put_line(
+                            g,
+                            dy,
+                            &format!(
+                                "[Repair with {} ({}, {})]",
+                                offer.tool_name, offer.skill, offer.component_name
+                            ),
+                            COL_ACCENT,
+                        );
+                        dy += 1;
+                        if let Some(refusal) = &offer.refusal {
+                            put_line(g, dy, refusal, COL_DIM);
+                            dy += 1;
+                        }
+                    }
+                    if let Some(pin) = &self.uni_pin {
+                        put_line(
+                            g,
+                            dy,
+                            &format!(
+                                "COMPARE: {} {}% | {} {}%",
+                                pin.name,
+                                Self::durability_pct(pin.damage),
+                                row.name,
+                                Self::durability_pct(row.damage)
+                            ),
+                            COL_PINK,
+                        );
+                        dy += 1;
+                    }
                     // Slice 5: applicable-verb buttons (the
                     // Blitz detail pane's buttons, mirrored):
                     // exactly item_action_entries for the
@@ -16309,7 +17380,7 @@ impl Ui {
         }
         self.sel_footer(
             win,
-            "j/k move  / search  Enter: actions  Esc: back  Right-click: actions",
+            "j/k move  / search  Enter: actions  * favorite  I compare  o contents  Esc: back",
         );
     }
 
@@ -17067,6 +18138,51 @@ impl Ui {
             if let Some(price) = &d.price_text {
                 push(&mut detail_lines, format!("Price: {price}"));
             }
+            // M2 batch stepper + totals + related panel
+            // (grid mirror of the Blitz detail).
+            let batch = self.craft_batch_size();
+            detail_lines.push((
+                format!("BATCH [-] x{batch} [+]  Result: {} x{batch}", d.name),
+                COL_ACCENT,
+                true,
+            ));
+            if let Some(t) = &d.time_text {
+                push(&mut detail_lines, format!("Total time: {t}"));
+            }
+            if !d.components.is_empty() {
+                push(
+                    &mut detail_lines,
+                    format!(
+                        "Total components: {}",
+                        d.components
+                            .iter()
+                            .map(|c| c.text.clone())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                );
+            }
+            detail_lines.push((
+                if self.uni_related_collapsed {
+                    "[+] RELATED RECIPES".to_string()
+                } else {
+                    "[-] RELATED RECIPES".to_string()
+                },
+                COL_PINK,
+                true,
+            ));
+            if !self.uni_related_collapsed {
+                if let Some(ri) = self.craft_selected_recipe_idx(view) {
+                    for r in self.related_rows_for(ri).iter().take(12) {
+                        if r.recipe_idx.is_some() {
+                            push(
+                                &mut detail_lines,
+                                format!("{}: {}", r.section.to_lowercase(), r.label),
+                            );
+                        }
+                    }
+                }
+            }
             detail_lines.push((
                 "Failure chance and learned state are not simulated.".to_string(),
                 COL_DIM,
@@ -17595,6 +18711,35 @@ impl Ui {
         true
     }
 
+    /// M2 batch stepper: set batch size 1..=50 for the
+    /// selected recipe (entering batch mode as `b` does;
+    /// size 1 keeps batch mode armed at x1 so [-]/[+]
+    /// stay symmetric; `b` still cycles out).
+    pub fn craft_set_batch(&mut self, view: &UiView, size: usize) -> bool {
+        let size = size.clamp(1, 50);
+        if self.craft_batch_recipe.is_none() {
+            let cursor = self.cursor;
+            let Some(ri) = self.craft_ensure_list(view).get(cursor).copied() else {
+                return false;
+            };
+            self.craft_batch_recipe = Some(ri);
+        }
+        self.cursor = size - 1;
+        self.craft_detail_scroll = 0;
+        self.craft_cache = None;
+        true
+    }
+    /// Selected recipe corpus index (batch-aware).
+    pub fn craft_selected_recipe_idx(&mut self, view: &UiView) -> Option<usize> {
+        match self.craft_batch_recipe {
+            Some(ri) => Some(ri),
+            None => {
+                let cursor = self.cursor;
+                self.craft_ensure_list(view).get(cursor).copied()
+            }
+        }
+    }
+
     /// Whether filter entry is open (slice 3: Enter
     /// commits the filter while editing, crafts otherwise
     /// — the world intercept keys off this).
@@ -18119,8 +19264,17 @@ impl Ui {
             // CYCLE_BATCH (`b`): toggle batch sizing.
             'b' => self.craft_toggle_batch(view),
             // RELATED_RECIPES (`L`): inert in batch mode
-            // (bounded; b exits batch first).
-            'L' if !self.craft_in_batch() => self.open_related(view),
+            // (bounded; b exits batch first). M2 Modern:
+            // toggles the related panel in place instead
+            // of leaving Crafting.
+            'L' if !self.craft_in_batch() => {
+                if self.craft_modern() {
+                    self.toggle_uni_related_collapsed();
+                    true
+                } else {
+                    self.open_related(view)
+                }
+            }
             'f' | '/' => {
                 // CDDA FILTER exits batch selection first.
                 if self.craft_in_batch() {
@@ -18815,7 +19969,11 @@ impl Ui {
                     g.fill_bg(px, y, pr - px + 1, 1, COL_HILITE_BG);
                 }
                 let marker = if selected { ">" } else { " " };
-                let mut line = format!("{marker} {}", row.name);
+                let mut line = format!(
+                    "{marker} {} {}%",
+                    row.name,
+                    Self::durability_pct(row.damage)
+                );
                 if row.count > 1 {
                     line.push_str(&format!(" ({})", row.count));
                 }
@@ -18886,9 +20044,11 @@ impl Ui {
                 );
             }
             let mut stats = format!(
-                "Weight {:.2} kg   Volume {:.2} L",
+                "Weight {:.2} kg   Volume {:.2} L   Durability {}% ({})",
                 row.weight_g as f64 / 1000.0,
-                litres(row.volume_ml)
+                litres(row.volume_ml),
+                Self::durability_pct(row.damage),
+                Self::damage_label(&row)
             );
             if let Some(price) = row.price_cents {
                 stats.push_str(&format!(
@@ -18899,9 +20059,40 @@ impl Ui {
             }
             g.text(l + 2, b - 2, &stats, COL_DIM, COL_BG);
         }
+        // M2 worn section + destination picker mirror.
+        {
+            let worn: Vec<String> = view
+                .carried_rows
+                .iter()
+                .filter(|r| r.worn)
+                .map(|r| r.name.clone())
+                .collect();
+            let g = &mut self.grid;
+            if !worn.is_empty() {
+                g.text(
+                    lx,
+                    b - 5,
+                    &format!("WORN — click to drop: {}", worn.join(", ")),
+                    COL_PINK,
+                    COL_BG,
+                );
+            }
+            if self.uni_dest_armed {
+                g.text(
+                    lx,
+                    t + 2,
+                    "DESTINATION: Drop where? Choose a direction. [NW][N][NE][W][E][SW][S][SE]",
+                    COL_ACCENT,
+                    COL_BG,
+                );
+            }
+        }
         // FO4 footer on the border row.
         {
-            let footer = self.transfer_footer(view);
+            let footer = format!(
+                "{}   [MOVE ONE] [MOVE STACK] [MOVE ALL]",
+                self.transfer_footer(view)
+            );
             let g = &mut self.grid;
             g.text(l + 2, b, &footer, COL_DIM, COL_BG);
         }
@@ -26657,6 +27848,15 @@ impl Ui {
                     }
                     info.push(format!("Mode: {}", t.mode));
                 }
+                // M2 aim insets in the grid mirror.
+                if let Some(a) = &t.aim {
+                    info.push(format!("Recoil: {}", a.recoil_word));
+                    info.push(format!("Steadiness: {}%", a.steadiness_pct));
+                    for (label, key, turns) in &a.aim_rows {
+                        info.push(format!("[{key}] {label} Aim | {turns} turn(s)"));
+                    }
+                    info.push("[.] Aim  [a] Aimed  [c] Careful  [p] Precise".to_string());
+                }
                 info.push(format!(
                     "Distance: {}.{} / {} tiles{}",
                     t.distance_tenths / 10,
@@ -26678,8 +27878,8 @@ impl Ui {
         // firing mode + ammo, Recoil band, then the aim
         // rows (Steadiness, declared dispersion and hit
         // chance, Regular/Careful/Precise turns-to-fire).
-        // Classic only: the Modern targeting grid above
-        // is unchanged (interim rule).
+        // Classic panel (hit chance stays Classic-only;
+        // Modern aim insets above omit hit%).
         if !modern && state == UiState::Targeting {
             if let Some(t) = &view.target {
                 let mut info: Vec<(String, [u8; 4])> = Vec::new();

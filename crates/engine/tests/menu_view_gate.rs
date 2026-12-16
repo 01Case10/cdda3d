@@ -674,9 +674,10 @@ fn live_loop_inventory_click_routing() {
     }
     assert_eq!(
         world.ui_state(),
-        sim::ui::UiState::ItemAction,
-        "right-click opened item-action"
+        sim::ui::UiState::Inventory,
+        "M2 right-click focuses detail verbs, no separate menu"
     );
+    assert!(world.ui.uni_verbs_focused());
     // Back to Inventory, cursor to the rock (row order as
     // staged: Glock first after the right-click select).
     world.apply_input(&reg, &{
@@ -1105,7 +1106,7 @@ fn transfer_payload_document_and_clicks() {
     assert_eq!(world.ui_state(), sim::ui::UiState::Pickup);
     let turn = world.game_turn;
     let (_hud, view) = published_pair(&mut world, &reg);
-    assert_eq!(view.menu_id.as_deref(), Some("transfer"));
+    assert_eq!(view.menu_id.as_deref(), Some("inventory"), "M2 unified transfer mode");
     assert_eq!(
         blitz_menu::menu_view_html(&view),
         blitz_menu::selector_html(&mut world, &reg),
@@ -1255,7 +1256,7 @@ fn selector_and_item_action_payload_documents_and_clicks() {
     let (mut world, reg) = open_modern("w");
     assert_eq!(world.ui_state(), sim::ui::UiState::VerbSelect);
     let (_hud, view) = published_pair(&mut world, &reg);
-    assert_eq!(view.menu_id.as_deref(), Some("selector"));
+    assert_eq!(view.menu_id.as_deref(), Some("inventory"), "M2 unified verb mode");
     assert_eq!(
         blitz_menu::menu_view_html(&view),
         blitz_menu::selector_html(&mut world, &reg),
@@ -1298,24 +1299,31 @@ fn selector_and_item_action_payload_documents_and_clicks() {
     assert_eq!(inputs[0].key_code, KEY_ENTER);
     assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay, "wield executed");
 
-    // ItemAction: verb buttons carry their hotkeys.
+    // M2: Enter focuses detail verbs (no ItemAction
+    // state in Modern); verb button executes via
+    // Enter+hotkey action_keys.
     let (mut world, reg) =
         blitz_menu::open_inventory_world(&defs_path(), &scene_path("parity_lab"))
             .expect("inventory staging");
     world.apply_input(&reg, &enter_input());
-    assert_eq!(world.ui_state(), sim::ui::UiState::ItemAction);
+    assert_eq!(world.ui_state(), sim::ui::UiState::Inventory);
+    assert!(world.ui.uni_verbs_focused());
     let (_hud, view) = published_pair(&mut world, &reg);
-    assert_eq!(view.menu_id.as_deref(), Some("item-action"));
+    assert_eq!(view.menu_id.as_deref(), Some("inventory"));
     assert_eq!(
         blitz_menu::menu_view_html(&view),
-        blitz_menu::item_action_html(&mut world, &reg),
-        "payload document == in-process document (item-action)"
+        blitz_menu::inventory_html(&mut world, &reg),
+        "payload document == in-process document (unified browse)"
     );
     let html = blitz_menu::menu_view_html(&view);
-    assert!(html.contains("id=\"sel-verb-drop\""), "Drop offered: {html}");
+    assert!(html.contains("id=\"verb-drop\""), "Drop offered: {html}");
+    assert!(html.contains("PROPERTIES"), "properties block: {html}");
+    assert!(html.contains("durability"), "durability bars: {html}");
+    assert!(html.contains("id=\"uni-src-ground\""), "source picker: {html}");
     let rocks = carried_count(&world, &reg, "rock");
-    let inputs = live_click(&mut world, &reg, &view, "#sel-verb-drop");
-    assert_eq!(inputs.len(), 1, "verb button sends its hotkey");
+    // Cursor to rock row first (verb buttons act on cursor).
+    let inputs = live_click(&mut world, &reg, &view, "#verb-drop");
+    assert_eq!(inputs.len(), 1, "focused: verb button sends hotkey only");
     assert_eq!(inputs[0].key_code, 'd' as i32);
     assert_eq!(
         carried_count(&world, &reg, "rock"),
@@ -1361,7 +1369,7 @@ fn palette_payload_document_and_click() {
     world.apply_input(&reg, &key_code_input(0x1104));
     assert_eq!(world.ui_state(), sim::ui::UiState::VerbSelect);
     let (_hud, view) = published_pair(&mut world, &reg);
-    assert_eq!(view.menu_id.as_deref(), Some("selector"));
+    assert_eq!(view.menu_id.as_deref(), Some("inventory"), "M2 unified verb mode");
 }
 
 #[test]
@@ -1585,7 +1593,7 @@ fn context_payload_document_and_clicks() {
     );
     assert_eq!(world.game_turn, turn, "opening costs no turn");
     let (_hud, view) = published_pair(&mut world, &reg);
-    assert_eq!(view.menu_id.as_deref(), Some("transfer"));
+    assert_eq!(view.menu_id.as_deref(), Some("inventory"));
 }
 
 #[test]
@@ -1597,9 +1605,9 @@ fn publish_every_modern_state_and_classic_single_frame() {
         // Crafting publishes Hud+Menu+Verdict+Frame;
         // covered by publish_ordering_modern_and_classic.
         ("@", Some("character")),
-        ("hg", Some("transfer")),
-        ("d", Some("transfer")),
-        ("w", Some("selector")),
+        ("hg", Some("inventory")),
+        ("d", Some("inventory")),
+        ("w", Some("inventory")),
         (";", Some("look")),
         (";e", Some("extended-desc")),
         ("|", Some("wait")),
@@ -1637,11 +1645,11 @@ fn publish_every_modern_state_and_classic_single_frame() {
         assert!(matches!(msgs[0], MessageT::UiFrame(_)));
     }
     // States the key table cannot reach directly.
-    // ItemAction (Enter in Inventory).
+    // M2: Enter in Inventory focuses detail verbs (unified).
     let (mut world, reg) = open_modern("i");
     world.apply_input(&reg, &enter_input());
     let (_hud, view) = published_pair(&mut world, &reg);
-    assert_eq!(view.menu_id.as_deref(), Some("item-action"));
+    assert_eq!(view.menu_id.as_deref(), Some("inventory"));
     // Palette (F4).
     let (mut world, reg) = open_modern("");
     world.apply_input(&reg, &key_code_input(0x1104));

@@ -119,7 +119,19 @@ fn stat_line(line: &MenuLineT) -> String {
 /// blank).
 pub fn menu_view_html(view: &MenuViewT) -> String {
     match view.menu_id.as_deref() {
-        Some("inventory") => return inventory_view_html(view),
+        Some("inventory") => {
+            // M2 unified screen: one menu_id, mode flags
+            // pick the layout (browse/verb/transfer/
+            // two-source/repair/container).
+            let flags = view.flags.as_deref().unwrap_or(&[]);
+            if flags.iter().any(|f| f == "mode:transfer" || f == "mode:two-source") {
+                return transfer_view_html(view);
+            }
+            if flags.iter().any(|f| f == "mode:verb") {
+                return selector_view_html(view);
+            }
+            return inventory_view_html(view);
+        }
         Some("crafting") => return crafting_view_html(view),
         Some("character") => return character_view_html(view),
         // Slice 8b: the remaining Modern menus.
@@ -336,6 +348,66 @@ fn panel_line<'a>(panel: &'a proto::MenuGroupT, label: &str) -> &'a str {
         .unwrap_or("")
 }
 
+/// M2 durability bar+% for an item row (amber <75,
+/// red <40; absent when the row has no condition model).
+fn durability_html(row: &MenuRowT) -> String {
+    if row.durability_pct < 0 {
+        return String::new();
+    }
+    let pct = row.durability_pct.clamp(0, 100);
+    let class = if pct < 40 {
+        "durability critical"
+    } else if pct < 75 {
+        "durability damaged"
+    } else {
+        "durability"
+    };
+    format!(
+        r#"<span class="{class}" title="{}"><span class="durability-fill" style="width: {pct}%"></span></span><span class="durability-pct">{pct}%</span>"#,
+        escape_html(pstr(&row.damage_label))
+    )
+}
+
+/// M2 source picker (subtabs) as a nav row; disabled
+/// sources (M4) render honest-disabled.
+fn source_picker_html(view: &MenuViewT) -> String {
+    let subs = view.subtabs.as_deref().unwrap_or(&[]);
+    if subs.is_empty() {
+        return String::new();
+    }
+    let items: Vec<String> = subs
+        .iter()
+        .map(|tab| {
+            let sel = if tab.selected { " selected" } else { "" };
+            let dis = if tab.enabled { "" } else { " disabled" };
+            format!(
+                r#"<div class="tab source-tab{sel}{dis}" id="{}" title="{}">{}</div>"#,
+                escape_html(pstr(&tab.id)),
+                escape_html(pstr(&tab.detail)),
+                escape_html(pstr(&tab.label))
+            )
+        })
+        .collect();
+    format!(r#"<nav id="uni-sources">{}</nav>"#, items.join("\n"))
+}
+
+/// M2 detail groups (PROPERTIES / COMPARE / BATCH /
+/// RELATED) as titled stat blocks.
+fn detail_groups_html(detail: &MenuDetailT) -> String {
+    let mut out = String::new();
+    for group in detail.groups.as_deref().unwrap_or(&[]) {
+        out.push_str(&format!(
+            "<h2>{}</h2><div class=\"detail-stats\">",
+            escape_html(pstr(&group.title))
+        ));
+        for line in group.lines.as_deref().unwrap_or(&[]) {
+            out.push_str(&stat_line(line));
+        }
+        out.push_str("</div>");
+    }
+    out
+}
+
 /// The FO4 transfer document from its payload alone.
 fn transfer_view_html(view: &MenuViewT) -> String {
     let panels = view.panels.as_deref().unwrap_or(&[]);
@@ -357,16 +429,34 @@ fn transfer_view_html(view: &MenuViewT) -> String {
         } else {
             ""
         };
-        let prefix = format!("tr-row-{slug}-");
-        let side_rows: Vec<&MenuRowT> = rows
-            .iter()
-            .filter(|r| pstr(&r.id).starts_with(&prefix))
-            .collect();
+        // M2: rows = left pane, rows_b = right pane;
+        // legacy flat encoding (prefix filter) fallback.
+        let rows_b = view.rows_b.as_deref().unwrap_or(&[]);
+        let side_rows: Vec<&MenuRowT> = if !rows_b.is_empty() || idx == 0 {
+            if idx == 0 {
+                rows.iter().collect()
+            } else {
+                rows_b.iter().collect()
+            }
+        } else {
+            let prefix = format!("tr-row-{slug}-");
+            rows.iter()
+                .filter(|r| pstr(&r.id).starts_with(&prefix))
+                .collect()
+        };
         let mut rows_html = String::new();
         if side_rows.is_empty() {
             rows_html.push_str(r#"<div class="tr-empty">(empty)</div>"#);
         }
         for row in side_rows {
+            if row.kind == MenuRowKind::Heading {
+                rows_html.push_str(&format!(
+                    r#"<h3 class="category-heading" id="{}">{}</h3>"#,
+                    escape_html(pstr(&row.id)),
+                    escape_html(pstr(&row.label))
+                ));
+                continue;
+            }
             let sel = if row.selected { " selected" } else { "" };
             let count = if row.count > 1 {
                 format!(" ({})", row.count)
@@ -393,10 +483,12 @@ fn transfer_view_html(view: &MenuViewT) -> String {
                 .and_then(|c| c.first())
                 .map(|c| c.as_str())
                 .unwrap_or("");
+            let star = if row.favorite { "★ " } else { "" };
             rows_html.push_str(&format!(
-                r#"<div class="tr-row{sel}" id="{}"><span class="tr-name">{}{count}{tags}</span><span class="tr-weight">{weight}</span></div>"#,
+                r#"<div class="tr-row{sel}" id="{}"><span class="tr-name">{star}{}{count}{tags}</span>{}<span class="tr-weight">{weight}</span></div>"#,
                 escape_html(pstr(&row.id)),
                 escape_html(pstr(&row.label)),
+                durability_html(row),
             ));
         }
         panels_html.push_str(&format!(
@@ -430,18 +522,19 @@ fn transfer_view_html(view: &MenuViewT) -> String {
                 r#"<h1>{}</h1>
 <p id="tr-description">{}</p>
 <div class="detail-stats">{}
-{}{}</div>{amount_option}"#,
+{}{}{}</div>{amount_option}"#,
                 escape_html(pstr(&d.title)),
                 escape_html(pstr(&d.description)),
                 stat("Weight"),
                 stat("Volume"),
                 stat("Value"),
+                stat("Durability"),
             )
         }
         Some(d) => format!("<h1>{}</h1>", escape_html(pstr(&d.title))),
         None => "<h1>(nothing selected)</h1>".to_string(),
     };
-    let prompt_html = match panels.get(2) {
+    let prompt_html = match panels.iter().find(|p| pstr(&p.title) == "prompt") {
         Some(prompt) => format!(
             r#"<div id="tr-prompt-backdrop"><div id="tr-prompt"><div class="tr-prompt-title">{} amount: {}</div>
 <div class="tr-prompt-qty"><span class="qty-button" id="tr-prompt-minus">-</span><span class="tr-prompt-amount">{} / {}</span><span class="qty-button" id="tr-prompt-plus">+</span></div>
@@ -462,15 +555,52 @@ fn transfer_view_html(view: &MenuViewT) -> String {
         ),
         None => String::new(),
     };
+    // M2 extra buttons: move one/stack/all/some,
+    // destination picker, two-source source pickers.
+    let extra_buttons: String = view
+        .detail
+        .as_deref()
+        .and_then(|d| d.buttons.as_deref())
+        .unwrap_or(&[])
+        .iter()
+        .filter(|b| {
+            let id = pstr(&b.id);
+            id.starts_with("uni-move-")
+                || id.starts_with("uni-dest-")
+                || id.starts_with("uni-adv-")
+        })
+        .map(|b| {
+            let dis = if b.enabled { "" } else { " disabled" };
+            format!(
+                r#"<span class="tr-foot{dis}" id="{}">{}</span>"#,
+                escape_html(pstr(&b.id)),
+                escape_html(pstr(&b.label))
+            )
+        })
+        .collect();
+    let dest_armed = view
+        .flags
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .any(|f| f == "destination-armed");
+    let dest_note = if dest_armed {
+        r#"<div id="uni-destination">Drop where? Choose a direction.</div>"#
+    } else {
+        ""
+    };
     format!(
         r#"<!DOCTYPE html>
 <html><head><style>{SELECTORS_CSS}</style></head>
 <body><main id="transfer">
+  {}
+  {dest_note}
   <div id="tr-panels">{panels_html}</div>
   <aside id="tr-detail" class="panel">{detail_html}</aside>
-  <footer id="tr-footer"><span class="tr-foot" id="tr-transfer">{}</span>{amount_foot}<span class="tr-foot" id="tr-take-all">{}</span><span class="tr-foot" id="tr-sort">{}</span><span class="tr-foot" id="tr-exit">{}</span></footer>
+  <footer id="tr-footer"><span class="tr-foot" id="tr-transfer">{}</span>{amount_foot}<span class="tr-foot" id="tr-take-all">{}</span><span class="tr-foot" id="tr-sort">{}</span><span class="tr-foot" id="tr-exit">{}</span>{extra_buttons}</footer>
   {prompt_html}
 </main></body></html>"#,
+        source_picker_html(view),
         button_label(view, "tr-transfer"),
         button_label(view, "tr-take-all"),
         button_label(view, "tr-sort"),
@@ -531,10 +661,12 @@ fn selector_view_html(view: &MenuViewT) -> String {
                 let columns = row.columns.as_deref().unwrap_or(&[]);
                 let weight = columns.first().map(|c| c.as_str()).unwrap_or("");
                 let volume = columns.get(1).map(|c| c.as_str()).unwrap_or("");
+                let star = if row.favorite { "★ " } else { "" };
                 rows_html.push_str(&format!(
-                    r#"<div class="item-row{sel}" id="{}">{check}<span class="item-name">{}{count}{take}</span><span class="item-weight">{weight}</span><span class="item-volume">{volume}</span></div>"#,
+                    r#"<div class="item-row{sel}" id="{}">{check}<span class="item-name">{star}{}{count}{take}</span>{}<span class="item-weight">{weight}</span><span class="item-volume">{volume}</span></div>"#,
                     escape_html(pstr(&row.id)),
                     escape_html(pstr(&row.label)),
+                    durability_html(row),
                 ));
             }
         }
@@ -600,6 +732,7 @@ fn selector_view_html(view: &MenuViewT) -> String {
   <section id="sel-list-panel" class="panel">
     <h1>{}</h1>
     <div class="search-row"><span class="search-label">Search</span><div id="sel-search">{search_inner}<span id="sel-match-count">{matches} {match_word}</span></div></div>
+    {}
     <div class="controls-row">{qty_controls}</div>
     <div class="capacity-line">{}</div>
     <div id="sel-rows">{rows_html}</div>
@@ -608,6 +741,7 @@ fn selector_view_html(view: &MenuViewT) -> String {
   <aside id="sel-detail" class="panel">{detail_html}</aside>
 </main></body></html>"#,
         escape_html(pstr(&view.title)),
+        source_picker_html(view),
         rich_text(pstr(&view.header_line)),
         rich_text(pstr(&view.footer)),
     )
@@ -1179,10 +1313,12 @@ fn inventory_view_html(view: &MenuViewT) -> String {
                     String::new()
                 };
                 let columns = row.columns.as_deref().unwrap_or(&[]);
+                let star = if row.favorite { "★ " } else { "" };
                 rows_html.push_str(&format!(
-                    r#"<div class="item-row{sel}" id="{}"><span class="item-name">{}{count}</span><span class="item-weight">{}</span><span class="item-volume">{}</span></div>"#,
+                    r#"<div class="item-row{sel}" id="{}"><span class="item-name">{star}{}{count}</span>{}<span class="item-weight">{}</span><span class="item-volume">{}</span></div>"#,
                     escape_html(pstr(&row.id)),
                     escape_html(pstr(&row.label)),
+                    durability_html(row),
                     escape_html(columns.first().map(String::as_str).unwrap_or("")),
                     escape_html(columns.get(1).map(String::as_str).unwrap_or("")),
                 ));
@@ -1217,6 +1353,7 @@ fn inventory_view_html(view: &MenuViewT) -> String {
 <body><main id="inventory">
   <section id="inv-list-panel" class="panel">
     <div class="search-row"><span class="search-label">Search</span><div id="inv-search">{search_inner}<span id="inv-match-count">{matches} {match_word}</span></div></div>
+    {}
     <nav id="inv-tabs">{}</nav>
     <div id="inv-rows">{rows_html}</div>
     <section id="inv-worn"><h3>{}</h3>{worn_html}</section>
@@ -1225,6 +1362,7 @@ fn inventory_view_html(view: &MenuViewT) -> String {
   </section>
   <aside id="inv-detail" class="panel">{detail_html}</aside>
 </main></body></html>"#,
+        source_picker_html(view),
         tabs.join("\n"),
         escape_html(worn_title),
         rich_text(pstr(&view.footer)),
@@ -1256,27 +1394,31 @@ fn inventory_detail_html(detail: Option<&MenuDetailT>) -> String {
     let mut verbs = String::new();
     for button in buttons {
         let primary = if button.selected { " primary" } else { "" };
+        let disabled = if button.enabled { "" } else { " disabled" };
         verbs.push_str(&format!(
-            r#"<div class="verb-button{primary}" id="{}">{}</div>"#,
+            r#"<div class="verb-button{primary}{disabled}" id="{}">{}</div>"#,
             escape_html(pstr(&button.id)),
             escape_html(pstr(&button.label))
         ));
     }
-    let note = detail
+    let notes: Vec<String> = detail
         .notes
         .as_deref()
-        .and_then(|n| n.first())
-        .map(String::as_str)
-        .unwrap_or("");
+        .unwrap_or(&[])
+        .iter()
+        .map(|n| format!(r#"<p class="verb-note">{}</p>"#, escape_html(n)))
+        .collect();
     format!(
         r#"<h1>{}</h1>
 <p id="inv-description">{}</p>
 <div class="detail-stats">{stats}</div>
+{}
 <div id="inv-verbs">{verbs}</div>
-<p class="verb-note">{}</p>"#,
+{}"#,
         escape_html(pstr(&detail.title)),
         escape_html(pstr(&detail.description)),
-        escape_html(note),
+        detail_groups_html(detail),
+        notes.join("\n"),
     )
 }
 
@@ -1513,11 +1655,68 @@ fn crafting_detail_html(view: &MenuViewT) -> String {
         .iter()
         .map(|note| format!(r#"<p class="craft-note">{}</p>"#, escape_html(note)))
         .collect();
+    // M2 batch stepper + totals + related panel.
+    let batch_group: String = groups
+        .iter()
+        .find(|g| pstr(&g.title) == "BATCH")
+        .map(|g| {
+            let lines: String = g
+                .lines
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .map(stat_line)
+                .collect();
+            format!(
+                r#"<h2>BATCH</h2><div class="detail-stats">{lines}</div><div class="craft-batch-stepper"><span class="qty-button" id="craft-batch-minus">[-]</span><span class="qty-button" id="craft-batch-plus">{}</span></div>"#,
+                escape_html(
+                    buttons
+                        .iter()
+                        .find(|b| pstr(&b.id) == "craft-batch-plus")
+                        .map(|b| pstr(&b.label))
+                        .unwrap_or("Batch x1 [+]")
+                )
+            )
+        })
+        .unwrap_or_default();
+    let related_group: String = groups
+        .iter()
+        .find(|g| pstr(&g.title).contains("RELATED"))
+        .map(|g| {
+            // Section headers only; items are the jump
+            // buttons below (no duplicate lines).
+            let lines: String = g
+                .lines
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .filter(|l| pstr(&l.value).is_empty())
+                .map(stat_line)
+                .collect();
+            let jumps: String = buttons
+                .iter()
+                .filter(|b| pstr(&b.id).starts_with("craft-related-"))
+                .map(|b| {
+                    format!(
+                        r#"<div class="verb-button" id="{}">{}</div>"#,
+                        escape_html(pstr(&b.id)),
+                        escape_html(pstr(&b.label))
+                    )
+                })
+                .collect();
+            format!(
+                "<h2>{}</h2><div class=\"detail-stats\">{lines}</div>{jumps}",
+                escape_html(pstr(&g.title))
+            )
+        })
+        .unwrap_or_default();
     format!(
         r#"<h1>{}</h1>
 <div id="craft-verdict" class="{verdict_class}">{}</div>
 <div id="craft-favorite">{}</div>
 <div class="detail-stats">{stats}</div>
+{batch_group}
+{related_group}
 <h2>SKILLS</h2>
 {}
 <h2>COMPONENTS</h2>
@@ -2251,15 +2450,31 @@ fn escape_html(text: &str) -> String {
 /// there is no volume capacity (no worn-container model), so
 /// the capacity line carries no volume denominator.
 pub fn inventory_html(world: &mut World, reg: &DefRegistry) -> String {
-    let view = world.ui_view(reg);
+    let mut view = world.ui_view(reg);
     // Verb entries for the cursor item, after the display
     // model settles (the payload builder re-ensures;
     // cursor_source must read the settled model) — the
     // same sequence the sim's publish path uses.
     world.ui.sel_ensure(&view);
-    let entries = match world.ui.cursor_source() {
-        Some(src) => world.item_action_entries(reg, src),
-        None => Vec::new(),
+    // M2: mirror publish — ground source has no carried
+    // verbs; repair offer on the settled cursor.
+    let ground = world.ui.uni_source() == sim::ui::InvSource::Ground;
+    let entries = if ground {
+        Vec::new()
+    } else {
+        match world.ui.cursor_source() {
+            Some(src) => world.item_action_entries(reg, src),
+            None => Vec::new(),
+        }
+    };
+    view.repair_offer = if ground {
+        None
+    } else {
+        world
+            .ui
+            .cursor_source()
+            .and_then(|src| world.carried_items().get(src).copied())
+            .and_then(|(id, _)| world.repair_offer_for(reg, id))
     };
     menu_view_html(&world.ui.inventory_menu_view(&view, &entries))
 }
@@ -3128,6 +3343,8 @@ pub fn render_menu_frame(
             open_options_video_confirm_world(&defs, &scene, size)?
         }
         "inventory" => open_inventory_world(&defs, &scene)?,
+        "inventory-repair" => open_inventory_repair_world(&defs, &scene)?,
+        "crafting-batch" => open_crafting_batch_world(&defs, &scene)?,
         "inventory-collapsed" => {
             let (mut world, reg) = open_inventory_world(&defs, &scene)?;
             world.ui.toggle_inventory_section("spare_parts");
@@ -3185,7 +3402,7 @@ pub fn render_menu_frame(
         "list-items" => open_list_world(&defs, &scene)?,
         other => {
             return Err(format!(
-                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-collapsed\", \"crafting\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\" or \"list-items\")"
+                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-repair\", \"inventory-collapsed\", \"crafting\", \"crafting-batch\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\" or \"list-items\")"
             ))
         }
     };
@@ -3362,6 +3579,7 @@ fn payload_elements(view: &MenuViewT) -> Vec<&MenuRowT> {
     out.extend(view.tabs.as_deref().unwrap_or(&[]));
     out.extend(view.subtabs.as_deref().unwrap_or(&[]));
     out.extend(view.rows.as_deref().unwrap_or(&[]));
+    out.extend(view.rows_b.as_deref().unwrap_or(&[]));
     if let Some(detail) = view.detail.as_deref() {
         out.extend(detail.buttons.as_deref().unwrap_or(&[]));
     }
@@ -3592,6 +3810,20 @@ pub fn menu_click_inputs(
     if let Some(element) = element {
         let keys = element.action_keys.as_deref().unwrap_or(&[]);
         if !keys.is_empty() {
+            // M2: verb buttons carry [Enter, hotkey]; when
+            // detail verbs are already focused, Enter would
+            // execute the first verb — send hotkey only.
+            let focused = view
+                .flags
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .any(|f| f == "verbs-focused");
+            let keys = if focused && keys.len() > 1 && keys[0] == 0x1002 {
+                &keys[1..]
+            } else {
+                keys
+            };
             return Some(keys.iter().map(|&code| key_code_input(code)).collect());
         }
         if element.grid_row >= 0 && view.cell_w > 0 && view.cell_h > 0 {
@@ -3800,7 +4032,9 @@ pub fn forward_inventory_click(
                 .item_action_entries(reg, src)
                 .into_iter()
                 .find(|e| e.verb == verb)?;
-            world.apply_input(reg, &enter_input());
+            if !world.ui.uni_verbs_focused() {
+                world.apply_input(reg, &enter_input());
+            }
             world.apply_input(reg, &key_input(entry.key));
         }
         InventoryHit::Examine => {
@@ -4847,8 +5081,54 @@ pub fn open_item_action_world(
 ) -> Result<(World, DefRegistry), String> {
     let (mut world, reg) = open_inventory_world(defs_path, scene_path)?;
     world.apply_input(&reg, &enter_input());
-    if world.ui_state() != sim::ui::UiState::ItemAction {
-        return Err("staging did not leave ItemAction open".to_string());
+    // M2: Enter focuses detail verbs on the unified
+    // screen (no separate ItemAction state in Modern).
+    if world.ui_state() != sim::ui::UiState::Inventory || !world.ui.uni_verbs_focused() {
+        return Err("staging did not leave unified verbs focused".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// M2 capture staging: unified browse with a damaged
+/// repairable t-shirt (durability/properties/repair
+/// visible), sewing kit + patches carried, tailor skill.
+pub fn open_inventory_repair_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    let tshirt = reg.id_of(sim::Kind::Item, "tshirt");
+    world.carried_add(reg.id_of(sim::Kind::Item, "sewing_kit"));
+    world.carried_add(reg.id_of(sim::Kind::Item, "cotton_patchwork"));
+    world.carried_add(reg.id_of(sim::Kind::Item, "cotton_patchwork"));
+    world.set_item_damage(tshirt, 2000);
+    world.set_player_skill("tailor", 10);
+    world.apply_input(&reg, &key_input('i'));
+    for c in "/t-shirt".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input());
+    if world.ui_state() != sim::ui::UiState::Inventory {
+        return Err(format!("staging did not leave Inventory open: {:?}", world.ui_state()));
+    }
+    Ok((world, reg))
+}
+
+/// M2 capture staging: crafting batch x3 + related panel.
+pub fn open_crafting_batch_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_crafting_world(defs_path, scene_path)?;
+    world.apply_input(&reg, &key_input('b'));
+    world.apply_input(&reg, &key_input('j'));
+    world.apply_input(&reg, &key_input('j'));
+    if world.ui_state() != sim::ui::UiState::Crafting || world.ui.craft_batch_size() != 3 {
+        return Err("staging did not leave batch x3 open".to_string());
     }
     Ok((world, reg))
 }

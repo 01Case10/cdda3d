@@ -2480,6 +2480,79 @@ impl World {
     /// component need and removes one damage step (1000);
     /// a damaging failure adds one step (destroying at the
     /// ceiling) and stops.
+    /// M2 unified inventory: the repair offer for a
+    /// carried item — the same evaluation the Classic
+    /// selector runs, presented in the detail pane.
+    /// None = undamaged or not repairable (no button).
+    /// A refusal offer names the missing tool/material/
+    /// skill honestly instead of a dead button.
+    pub fn repair_offer_for(
+        &self,
+        reg: &DefRegistry,
+        target_id: u32,
+    ) -> Option<crate::ui::RepairOffer> {
+        if self.item_damage(target_id) <= 0
+            || !Self::repairable_type(reg, target_id)
+        {
+            return None;
+        }
+        let mut best: Option<crate::ui::RepairOffer> = None;
+        for &(tool_id, _) in &self.carried {
+            if reg
+                .def_by_id(Kind::Item, tool_id)
+                .and_then(|d| d.item.as_ref())
+                .and_then(|it| it.repair.as_ref())
+                .is_none()
+                || !self.repair_material_match(reg, tool_id, target_id)
+            {
+                continue;
+            }
+            let eval = self.repair_eval(reg, tool_id, target_id);
+            let offer = crate::ui::RepairOffer {
+                tool_id,
+                tool_name: Self::item_display_name(reg, tool_id),
+                skill: eval.skill_id.clone(),
+                component_name: Self::item_display_name(reg, eval.component_id),
+                have: eval.have,
+                need: eval.need,
+                refusal: self.repair_refusal(reg, tool_id, target_id),
+            };
+            if offer.refusal.is_none() {
+                return Some(offer);
+            }
+            if best.is_none() {
+                best = Some(offer);
+            }
+        }
+        if best.is_some() {
+            return best;
+        }
+        // No matching tool carried: name one from the defs
+        // that could repair this item (requirement line).
+        for def in reg.defs() {
+            if def.kind != Kind::Item as i64
+                || def.item.as_ref().and_then(|it| it.repair.as_ref()).is_none()
+                || !self.repair_material_match(reg, def.id, target_id)
+            {
+                continue;
+            }
+            let eval = self.repair_eval(reg, def.id, target_id);
+            return Some(crate::ui::RepairOffer {
+                tool_id: def.id,
+                tool_name: Self::item_display_name(reg, def.id),
+                skill: eval.skill_id.clone(),
+                component_name: Self::item_display_name(reg, eval.component_id),
+                have: eval.have,
+                need: eval.need,
+                refusal: Some(format!(
+                    "You need a {} to repair this.",
+                    Self::item_display_name(reg, def.id)
+                )),
+            });
+        }
+        None
+    }
+
     pub fn execute_repair(
         &mut self,
         reg: &DefRegistry,
@@ -3930,6 +4003,20 @@ impl World {
             .ui
             .contents_for()
             .map(|id| self.contents_view(reg, id));
+        // M2: repair offer for the unified browse cursor
+        // (carried/worn sources only; ground has no
+        // per-stack damage model). Publish recomputes
+        // after sel_ensure settles the cursor.
+        let repair_offer = if self.ui.state() == UiState::Inventory
+            && self.ui.uni_source() != crate::ui::InvSource::Ground
+        {
+            self.ui
+                .cursor_source()
+                .and_then(|src| self.carried.get(src))
+                .and_then(|&(id, _)| self.repair_offer_for(reg, id))
+        } else {
+            None
+        };
         // Slice 4 overmap publish (sprite-id view; only
         // built while the Overmap state is up).
         let overmap = if self.ui.state() == UiState::Overmap {
@@ -4170,6 +4257,7 @@ impl World {
             nearby_items,
             nearby_monsters,
             repair_rows,
+            repair_offer,
             repair_tool_name,
             repair_skill_line,
             volume_used_ml: self.volume_used_ml(reg),
@@ -5509,7 +5597,7 @@ impl World {
         // `craft_requirements_message` / `refresh_ui` do,
         // so a standalone pre-frame call (no refresh
         // first) still publishes the real display model.
-        if matches!(self.ui.state(), UiState::Crafting | UiState::Palette)
+        if matches!(self.ui.state(), UiState::Crafting | UiState::RelatedRecipes | UiState::Palette)
             && !self.ui.has_crafting_index()
             && reg.recipe_count() > 0
         {
@@ -5545,11 +5633,6 @@ impl World {
             // (mockups 11/12): they follow the global
             // style below like the slice-8b menus.
             UiState::ActionMenu
-            | UiState::CompareSelect
-            | UiState::Compare
-            | UiState::RelatedRecipes
-            | UiState::RepairSelect
-            | UiState::AdvancedInventory
             | UiState::Overmap
             | UiState::Missions
             | UiState::Factions
@@ -5627,13 +5710,39 @@ impl World {
                     // Verb entries for the cursor item,
                     // after the display model settles (the
                     // builder re-ensures; cursor_source
-                    // must read the settled model).
+                    // must read the settled model). Ground
+                    // source: no carried verbs (pick up
+                    // first); repair offer recomputed on
+                    // the settled cursor.
                     self.ui.sel_ensure(&view);
-                    let entries = match self.ui.cursor_source() {
-                        Some(src) => self.item_action_entries(reg, src),
-                        None => Vec::new(),
+                    let mut view = view.clone();
+                    let ground =
+                        self.ui.uni_source() == crate::ui::InvSource::Ground;
+                    let entries = if ground {
+                        Vec::new()
+                    } else {
+                        match self.ui.cursor_source() {
+                            Some(src) => self.item_action_entries(reg, src),
+                            None => Vec::new(),
+                        }
+                    };
+                    view.repair_offer = if ground {
+                        None
+                    } else {
+                        self.ui
+                            .cursor_source()
+                            .and_then(|src| self.carried.get(src))
+                            .and_then(|&(id, _)| self.repair_offer_for(reg, id))
                     };
                     self.ui.inventory_menu_view(&view, &entries)
+                }
+                UiState::CompareSelect | UiState::Compare => {
+                    self.ui.compare_menu_view(&view)
+                }
+                UiState::RepairSelect => self.ui.repair_menu_view(&view),
+                UiState::AdvancedInventory => self.ui.adv_menu_view(&view),
+                UiState::RelatedRecipes => {
+                    self.ui.related_menu_view(&view)
                 }
                 UiState::Crafting => self.ui.crafting_menu_view(&view),
                 UiState::Character => self.ui.character_menu_view(&view),
@@ -5664,11 +5773,6 @@ impl World {
                 UiState::VehicleInteract => self.ui.vehicle_interact_menu_view(&view),
                 UiState::Gameplay
                 | UiState::ActionMenu
-                | UiState::CompareSelect
-                | UiState::Compare
-                | UiState::RelatedRecipes
-                | UiState::RepairSelect
-                | UiState::AdvancedInventory
                 | UiState::Overmap
                 | UiState::Missions
                 | UiState::Factions

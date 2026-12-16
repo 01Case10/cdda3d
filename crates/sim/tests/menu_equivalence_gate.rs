@@ -221,7 +221,7 @@ fn modern_cursor_moves_select_the_same_item() {
 }
 
 #[test]
-fn modern_enter_opens_the_same_item_action_menu() {
+fn modern_enter_focuses_detail_verbs_no_separate_menu() {
     // Enter in Inventory is intercepted by the world
     // (rules.rs `open_action_menu`), so compare the
     // post-Enter grids from fresh builds per style.
@@ -240,9 +240,10 @@ fn modern_enter_opens_the_same_item_action_menu() {
     );
     assert_eq!(
         modern.ui_state(),
-        sim::ui::UiState::ItemAction,
-        "Modern Enter opens ItemAction"
+        sim::ui::UiState::Inventory,
+        "M2 Modern Enter stays on unified screen, verbs in detail"
     );
+    assert!(modern.ui.uni_verbs_focused(), "verbs focused");
     let classic_verbs = action_verbs_present(&classic_rows);
     let modern_verbs = action_verbs_present(&modern_rows);
     assert!(
@@ -917,11 +918,9 @@ fn t_cra_requirements_wire_verdict() {
 /// selected recipe; crafting_gui.cpp). Classic is real:
 /// the batch list/detail show the size and execution
 /// scales components, result and time (linear — defs
-/// carry no batch_time_factors, declared). Modern leg is
-/// INTERIM by Joey's rule: `b` works through the shared
-/// crafting state machine and execution scales, but no
-/// Modern batch widget/label/payload exists yet (Modern
-/// presentation not approved).
+/// carry no batch_time_factors, declared). M2 Modern:
+/// batch stepper [-] xN [+] with totals pre-commit in
+/// the crafting detail; `b` still cycles batch mode.
 #[test]
 fn t_cra_batch_control() {
     // (a) Classic: `b` opens the batch list on the
@@ -941,23 +940,35 @@ fn t_cra_batch_control() {
     let msgs = classic.apply_input(&reg, &enter_input()); // craft x3
     assert_eq!(classic.game_turn, turn0 + 180, "3 x 60s linear batch time");
     assert!(has_delta(&msgs), "batch craft advances the world");
-    // (b) Modern INTERIM: same shared handler — `b` + size
-    // keys + Enter execute a scaled batch, with no Modern
-    // batch widget or label anywhere.
+    // (b) M2 Modern: batch stepper + totals in detail;
+    // stepper clicks and `b`/size keys share batch mode;
+    // Enter executes the scaled batch.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
     drive(&mut modern, &reg, "&/pebble");
     modern.apply_input(&reg, &enter_input());
     let msgs = modern.apply_input(&reg, &key_input('b'));
+    let view = published_menu(&msgs).expect("crafting publish");
+    let detail = view.detail.as_ref().unwrap();
     assert!(
-        !format!("{msgs:?}").contains("Batch"),
-        "no Modern batch payload (interim)"
+        detail.groups.as_deref().unwrap_or(&[]).iter().any(|g| g.title.as_deref() == Some("BATCH")),
+        "batch totals group: {:?}", detail.groups
     );
-    let rows = modern.ui_grid().row_strings();
     assert!(
-        !contains(&rows, "Batch"),
-        "no Modern batch widget/label yet (interim): {rows:?}"
+        detail.buttons.as_deref().unwrap_or(&[]).iter().any(|b| b.id.as_deref() == Some("craft-batch-plus")),
+        "batch stepper [+]"
     );
-    drive(&mut modern, &reg, "jj");
+    assert!(
+        detail.groups.as_deref().unwrap_or(&[]).iter().any(|g| g.title.as_deref().unwrap_or("").contains("RELATED")),
+        "related panel"
+    );
+    // Stepper to x3, totals name result x3, execute.
+    menu_action(&mut modern, &reg, "craft-batch-plus");
+    let msgs = menu_action(&mut modern, &reg, "craft-batch-plus");
+    let view = published_menu(&msgs).unwrap();
+    assert!(
+        format!("{:?}", view.detail.as_ref().unwrap().groups).contains("x3"),
+        "totals x3 pre-commit: {:?}", view.detail.as_ref().unwrap().groups
+    );
     let turn0 = modern.game_turn;
     modern.apply_input(&reg, &enter_input());
     assert_eq!(modern.game_turn, turn0 + 180, "Modern batch executes scaled");
@@ -1261,16 +1272,20 @@ fn t_dro_adjacent_destination() {
     let (carried, state, _) = snapshot(&classic);
     assert_eq!(state, sim::ui::UiState::Gameplay);
     assert_eq!(carried.len(), before - 1, "one stack dropped adjacent: {carried:?}");
-    // (b) Modern: 'D' picks the destination FIRST (the
-    // direction prompt), then the transfer screen opens on
-    // that tile — FO4 interaction, destination kept.
+    // (b) M2 Modern: 'D' opens unified transfer with the
+    // 3x3 destination picker armed; direction key picks
+    // the tile, destination kept.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
     let modern_turn = modern.game_turn;
-    drive(&mut modern, &reg, "D");
+    let msgs = modern.apply_input(&reg, &key_input('D'));
     assert_eq!(
         modern.ui_state(),
-        sim::ui::UiState::Gameplay,
-        "Modern D arms the direction prompt first"
+        sim::ui::UiState::DropAdjacent,
+        "Modern D opens transfer immediately"
+    );
+    assert!(
+        published_menu(&msgs).is_some_and(|v| v.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "destination-armed")),
+        "destination picker armed"
     );
     modern.apply_input(&reg, &key_input('l'));
     assert_eq!(modern.ui_state(), sim::ui::UiState::DropAdjacent);
@@ -1329,7 +1344,7 @@ fn t_ver_detail_button_executes_wear() {
     let classic_turn = classic.game_turn;
     modern.apply_input(&reg, &enter_input());
     let rows = modern.ui_grid().row_strings();
-    assert!(contains(&rows, "[Wear]"), "Modern item-action lists [Wear]: {rows:?}");
+    assert!(contains(&rows, "[Wear]"), "Modern detail verbs list [Wear]: {rows:?}");
     modern.apply_input(&reg, &key_input('W'));
     assert_eq!(snapshot(&modern).0, classic_carried, "Modern wear == Classic wear, carried");
     assert_eq!(modern.game_turn, classic_turn, "Modern wear == Classic wear, turn cost");
@@ -1538,7 +1553,7 @@ fn t_tar_fire_targeting_modern() {
             assert!(contains(&rows, "Weapon: Glock"), "Modern weapon line: {rows:?}");
             assert!(contains(&rows, "Mode: Single"), "Modern mode line: {rows:?}");
             assert!(contains(&rows, "[Switch ammo]"), "Modern ammo button: {rows:?}");
-            assert!(!contains(&rows, "Steadiness"), "Modern: no aim display (slice 9 interim)");
+            assert!(contains(&rows, "Steadiness"), "Modern aim insets (M2): {rows:?}");
         } else {
             assert!(contains(&rows, "Steadiness:"), "Classic aim panel: {rows:?}");
         }
@@ -2239,13 +2254,10 @@ fn t_ovm_open_and_cursor() {
 /// moves items. Un-ignored in Classic-menus slice 3:
 /// Classic `/` (CDDA `advinv`) is a real two-pane screen
 /// (ADVANCED_INVENTORY sources, Enter moves single).
-/// INTERIM Modern leg, stated explicitly: advanced
-/// inventory has no Modern renderer yet, so under global
-/// Modern it renders the Classic grid with no MenuView /
-/// HudView publish — the FO4 transfer screen remains
-/// Modern's Pickup/Drop screen. This asserts that interim
-/// behaviour, NOT Modern equivalence; the Modern advinv
-/// slice must replace leg (b) with a real Modern screen.
+/// M2 Modern: `/` is the unified two-source mode
+/// (Carried/Worn/Ground live; adjacent/vehicle/container
+/// honest-disabled until M4) publishing MenuView+HudView;
+/// execution is the same execute_adv_action.
 #[test]
 fn t_adv_two_pane_move() {
     // (a) Classic: '/' opens the two-pane screen, source
@@ -2293,29 +2305,26 @@ fn t_adv_two_pane_move() {
     classic.apply_input(&reg, &esc_input());
     assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
 
-    // (b) Modern interim: same Classic grid, no publish;
-    // the FO4 transfer screen is untouched (g still opens
-    // the Pickup transfer state, not advinv).
+    // (b) M2 Modern two-source: unified publish + HUD,
+    // same move execution; FO4 transfer untouched.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
     let msgs = modern.apply_input(&reg, &key_input('/'));
     assert_eq!(
         modern.ui_state(),
         sim::ui::UiState::AdvancedInventory,
-        "Modern interim '/' opens Classic-grid advinv"
+        "Modern '/' opens two-source mode"
     );
-    assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-        "interim: no MenuView for advinv yet"
-    );
-    assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-        "interim: no HudView seating for advinv yet"
-    );
-    let rows = modern.ui_grid().row_strings();
-    assert!(
-        contains(&rows, "Advanced Inventory Manager"),
-        "Modern interim advinv grid: {rows:?}"
-    );
+    let view = published_menu(&msgs).expect("two-source MenuView");
+    assert_eq!(view.menu_id.as_deref(), Some("inventory"));
+    assert!(view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "mode:two-source"));
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::HudView(_))), "HUD seated");
+    assert!(view.rows_b.is_some(), "second pane rows_b");
+    // Same Classic move: focus right, West source, Enter.
+    drive(&mut modern, &reg, "l4");
+    let turn = modern.game_turn;
+    modern.apply_input(&reg, &enter_input());
+    assert_eq!(modern.game_turn, turn + 1, "Modern two-source move one turn");
+    assert!(modern.tile_stacks([7, 8, 0]).is_empty(), "hammer moved");
     modern.apply_input(&reg, &esc_input());
     assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
     drive(&mut modern, &reg, "hg");
@@ -3080,4 +3089,209 @@ fn t_ctx_dropdown_pickup_bash_look_throw() {
     drive(&mut modern, &reg, "j");
     modern.apply_input(&reg, &enter_input());
     assert_eq!(modern.ui_state(), sim::ui::UiState::DropAdjacent, "j+Enter picks Pick up");
+}
+
+// ---------------------------------------------------------------------
+// Modern menus M2: unified inventory + crafting insets + aim insets.
+// ---------------------------------------------------------------------
+
+fn m2_flags(msgs: &[MessageT]) -> Vec<String> {
+    published_menu(msgs)
+        .and_then(|v| v.flags.clone())
+        .unwrap_or_default()
+}
+fn m2_menu_id(msgs: &[MessageT]) -> String {
+    published_menu(msgs)
+        .and_then(|v| v.menu_id.clone())
+        .unwrap_or_default()
+}
+fn m2_add(world: &mut World, reg: &DefRegistry, id: &str, n: u16) -> u32 {
+    let item = reg.id_of(sim::Kind::Item, id);
+    for _ in 0..n {
+        world.carried_add(item);
+    }
+    item
+}
+
+#[test]
+fn t_unified_entry_modes() {
+    // i: browse, Carried source, detail pane, one screen id.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    let msgs = w.apply_input(&reg, &key_input('i'));
+    assert_eq!(m2_menu_id(&msgs), "inventory");
+    assert!(m2_flags(&msgs).iter().any(|f| f == "mode:browse"), "{:?}", m2_flags(&msgs));
+    assert!(m2_flags(&msgs).iter().any(|f| f == "source-a:carried"));
+    let view = published_menu(&msgs).unwrap();
+    assert!(view.subtabs.as_ref().is_some_and(|t| t.iter().any(|r| r.id.as_deref() == Some("uni-src-worn"))), "source picker");
+    assert!(view.subtabs.as_ref().is_some_and(|t| t.iter().any(|r| r.id.as_deref() == Some("uni-src-adjacent") && !r.enabled)), "adjacent honest-disabled until M4");
+    // Enter/%: no separate menu; verbs focus in detail.
+    let msgs = w.apply_input(&reg, &enter_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Inventory, "Enter stays on unified screen");
+    assert!(m2_flags(&msgs).iter().any(|f| f == "verbs-focused"), "{:?}", m2_flags(&msgs));
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Inventory, "Esc unfocuses verbs first");
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
+    // g: transfer, Ground focused. d: transfer, Carried focused.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    drive(&mut w, &reg, "h");
+    let msgs = w.apply_input(&reg, &key_input('g'));
+    assert_eq!(m2_menu_id(&msgs), "inventory", "g opens the one screen");
+    assert!(m2_flags(&msgs).iter().any(|f| f == "mode:transfer"));
+    assert!(m2_flags(&msgs).iter().any(|f| f == "focus-right"), "ground focused: {:?}", m2_flags(&msgs));
+    assert!(published_menu(&msgs).unwrap().rows_b.as_ref().is_some_and(|r| !r.is_empty()), "rows_b ground pane");
+    w.apply_input(&reg, &esc_input());
+    let msgs = w.apply_input(&reg, &key_input('d'));
+    assert!(m2_flags(&msgs).iter().any(|f| f == "mode:transfer"));
+    assert!(m2_flags(&msgs).iter().any(|f| f == "focus-left"), "carried focused");
+    w.apply_input(&reg, &esc_input());
+    // D: transfer + 3x3 destination picker armed; click east tile.
+    let msgs = w.apply_input(&reg, &key_input('D'));
+    assert_eq!(w.ui_state(), sim::ui::UiState::DropAdjacent, "D opens unified transfer immediately");
+    assert!(m2_flags(&msgs).iter().any(|f| f == "destination-armed"), "{:?}", m2_flags(&msgs));
+    let msgs = menu_action(&mut w, &reg, "uni-dest-1-0");
+    assert!(!m2_flags(&msgs).iter().any(|f| f == "destination-armed"), "picker click disarms");
+    assert_eq!(w.ui.transfer_target(), Some([8, 8, 0]), "east destination (player stepped west for g)");
+    w.apply_input(&reg, &esc_input());
+    // /: two-source mode, both pickers live, rows + rows_b.
+    let msgs = w.apply_input(&reg, &key_input('/'));
+    assert_eq!(m2_menu_id(&msgs), "inventory");
+    assert!(m2_flags(&msgs).iter().any(|f| f == "mode:two-source"), "{:?}", m2_flags(&msgs));
+    let view = published_menu(&msgs).unwrap();
+    assert!(view.rows.as_ref().is_some_and(|r| !r.is_empty()));
+    assert!(view.rows_b.as_ref().is_some(), "second pane rows_b");
+    assert!(view.source_a.is_some() && view.source_b.is_some(), "source identity per pane");
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
+    // Verb key: filtered browse, verb highlighted; none eligible = refusal, no screen.
+    let msgs = w.apply_input(&reg, &key_input('W'));
+    assert_eq!(m2_menu_id(&msgs), "inventory");
+    assert!(m2_flags(&msgs).iter().any(|f| f == "mode:verb"), "{:?}", m2_flags(&msgs));
+    assert!(m2_flags(&msgs).iter().any(|f| f.starts_with("verb:")), "verb highlighted flag");
+    w.apply_input(&reg, &esc_input());
+    let (mut w2, reg2) = build_lab(MenuStyle::Modern);
+    let msgs = w2.apply_input(&reg2, &key_input('T'));
+    assert_eq!(w2.ui_state(), sim::ui::UiState::Gameplay, "none eligible: no screen");
+    assert!(published_menu(&msgs).is_none(), "refusal publishes no menu");
+    // I: compare-pin browse. *: favorite star. o: container drill-in + breadcrumb back.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    let msgs = w.apply_input(&reg, &key_input('I'));
+    assert_eq!(m2_menu_id(&msgs), "inventory");
+    assert!(m2_flags(&msgs).iter().any(|f| f == "compare-pin"), "{:?}", m2_flags(&msgs));
+    w.apply_input(&reg, &esc_input());
+    drive(&mut w, &reg, "i");
+    let msgs = w.apply_input(&reg, &key_input('*'));
+    let view = published_menu(&msgs).unwrap();
+    assert!(view.rows.as_ref().unwrap().iter().any(|r| r.favorite), "favorite star on row");
+    w.apply_input(&reg, &esc_input());
+}
+
+#[test]
+fn t_inv_durability_repair() {
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    let tshirt = reg.id_of(sim::Kind::Item, "tshirt");
+    m2_add(&mut w, &reg, "sewing_kit", 1);
+    m2_add(&mut w, &reg, "cotton_patchwork", 2);
+    w.set_item_damage(tshirt, 2000);
+    w.set_player_skill("tailor", 10);
+    drive(&mut w, &reg, "i");
+    // Navigate to t-shirt via filter.
+    drive(&mut w, &reg, "/t-shirt");
+    let msgs = w.ui_messages(&reg);
+    let view = published_menu(&msgs).expect("unified publish");
+    let row = view.rows.as_ref().unwrap().iter().find(|r| r.label.as_deref() == Some("t-shirt")).expect("t-shirt row");
+    assert_eq!(row.durability_pct, 50, "row durability % from Classic damage 2000/4000");
+    assert!(!row.damage_label.as_deref().unwrap_or("").is_empty(), "damage label");
+    let detail = view.detail.as_ref().unwrap();
+    let groups = detail.groups.as_deref().unwrap_or(&[]);
+    assert!(groups.iter().any(|g| g.title.as_deref() == Some("PROPERTIES")), "properties block: {groups:?}");
+    let prop_text = format!("{groups:?}");
+    assert!(prop_text.contains("Warmth") && prop_text.contains("Material"), "real properties: {prop_text}");
+    let repair = detail.buttons.as_deref().unwrap_or(&[]).iter().find(|b| b.id.as_deref() == Some("uni-repair")).expect("Repair button when damaged+repairable");
+    assert!(repair.label.as_deref().unwrap_or("").contains("sewing kit"), "names tool: {:?}", repair.label);
+    assert!(repair.label.as_deref().unwrap_or("").contains("tailor"), "names skill: {:?}", repair.label);
+    // Execute repair through the button path == Classic execute_repair.
+    let turn = w.game_turn;
+    menu_action(&mut w, &reg, "uni-repair");
+    assert_eq!(w.item_damage(tshirt), 0, "repaired fully");
+    assert!(w.game_turn > turn, "repair spends time");
+    // Undamaged: no Repair button. Missing tool: requirement shown, disabled.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    let tshirt = reg.id_of(sim::Kind::Item, "tshirt");
+    w.set_item_damage(tshirt, 1000);
+    drive(&mut w, &reg, "i/t-shirt");
+    let msgs = w.ui_messages(&reg);
+    let view = published_menu(&msgs).unwrap();
+    let detail = view.detail.as_ref().unwrap();
+    let repair = detail.buttons.as_deref().unwrap_or(&[]).iter().find(|b| b.id.as_deref() == Some("uni-repair"));
+    assert!(repair.is_some_and(|b| !b.enabled), "missing tool: disabled requirement button: {repair:?}");
+    assert!(format!("{:?}", detail.notes).contains("You need a"), "requirement named: {:?}", detail.notes);
+}
+
+#[test]
+fn t_inv_compare_favorite() {
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    drive(&mut w, &reg, "i");
+    // Pin cursor item, move cursor: compare table pin vs cursor.
+    let msgs = menu_action(&mut w, &reg, "uni-pin");
+    assert!(m2_flags(&msgs).iter().any(|f| f == "compare-pinned"), "{:?}", m2_flags(&msgs));
+    let msgs = w.apply_input(&reg, &key_input('j'));
+    let view = published_menu(&msgs).unwrap();
+    let groups = view.detail.as_ref().unwrap().groups.clone().unwrap_or_default();
+    assert!(groups.iter().any(|g| g.title.as_deref().unwrap_or("").starts_with("COMPARE")), "compare table: {groups:?}");
+    let text = format!("{groups:?}");
+    assert!(text.contains("Durability"), "compare includes durability");
+    // Favorite toggles and sorts/pins within category (star visible).
+    let msgs = menu_action(&mut w, &reg, "uni-favorite");
+    let view = published_menu(&msgs).unwrap();
+    assert!(view.rows.as_ref().unwrap().iter().any(|r| r.favorite), "favorite star after toggle");
+}
+
+#[test]
+fn t_drop_worn() {
+    // Classic leg: drop worn unwears + drops, one turn per unit.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let tshirt = reg.id_of(sim::Kind::Item, "tshirt");
+    classic.set_worn(tshirt, true);
+    drive(&mut classic, &reg, "d");
+    // Modern leg: worn section in transfer, click worn row drops directly.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    modern.set_worn(tshirt, true);
+    let msgs = modern.apply_input(&reg, &key_input('d'));
+    let view = published_menu(&msgs).unwrap();
+    assert!(view.rows.as_ref().unwrap().iter().any(|r| r.kind == proto::MenuRowKind::Heading && r.label.as_deref().unwrap_or("").contains("WORN")), "worn section heading");
+    let worn_row = view.rows.as_ref().unwrap().iter().find(|r| r.id.as_deref().unwrap_or("").strip_prefix("uni-worn-").is_some_and(|n| n.parse::<usize>().is_ok())).expect("worn row").id.clone().unwrap();
+    let turn = modern.game_turn;
+    menu_action(&mut modern, &reg, &worn_row);
+    assert!(!modern.is_worn(tshirt), "drop-worn unwears");
+    assert!(!modern.carried_items().iter().any(|&(id, _)| id == tshirt), "dropped from carried");
+    assert_eq!(modern.game_turn, turn + 1, "one unit, one turn");
+    assert!(modern.tile_stacks([8, 8, 0]).iter().any(|&(id, _)| id == tshirt), "on ground tile");
+}
+
+#[test]
+fn t_tar_aim() {
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    drive(&mut w, &reg, "w");
+    w.apply_input(&reg, &key_input('j'));
+    w.apply_input(&reg, &enter_input());
+    let msgs = w.apply_input(&reg, &key_input('f'));
+    assert_eq!(w.ui_state(), sim::ui::UiState::Targeting);
+    let view = published_menu(&msgs).expect("targeting publish");
+    let buttons = view.detail.as_ref().unwrap().buttons.clone().unwrap_or_default();
+    for id in ["aim-step", "aim-regular", "aim-careful", "aim-precise"] {
+        assert!(buttons.iter().any(|b| b.id.as_deref() == Some(id)), "aim button {id}: {buttons:?}");
+    }
+    let panel_text = format!("{:?}", view.panels);
+    assert!(panel_text.contains("Steadiness"), "aim time/steadiness as Classic reports: {panel_text}");
+    // Aim buttons carry the CDDA keys (. a c p) into the
+    // shared execute_target_action dispatcher; turn cost
+    // with a tracked creature is Classic-gated
+    // (aim_steady_turn_cost_panel_and_stopaim).
+    for (id, key) in [("aim-step", '.'), ("aim-regular", 'a'), ("aim-careful", 'c'), ("aim-precise", 'p')] {
+        let b = buttons.iter().find(|b| b.id.as_deref() == Some(id)).unwrap();
+        assert_eq!(b.action_keys.as_deref(), Some(&[key as i32][..]), "{id} key");
+    }
+    w.apply_input(&reg, &key_input('.'));
+    assert_eq!(w.ui_state(), sim::ui::UiState::Targeting, "still targeting after aim");
 }

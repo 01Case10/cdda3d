@@ -2,7 +2,7 @@
 //! DropAdjacent are the FO4-style transfer screen (Joey
 //! 2026-12-08: copy Fallout 4's interaction — two panels,
 //! click to move, TAKE ALL, quantity prompt, no marks);
-//! VerbSelect/ItemAction keep the mockup-06 shape.
+//! VerbSelect is a unified-inventory entry mode (M2).
 //! Document asserted from live sim state, clicks
 //! forwarded as the equivalent sim inputs.
 
@@ -283,7 +283,7 @@ fn blitz_transfer_amount_over_capacity_refuses_popup_stays() {
     let view = world.ui_view(&reg);
     let rock_unit = view.ground_rows.iter().find(|r| r.name == "rock").unwrap().weight_g;
     let capacity = view.weight_capacity_g;
-    let filler = world.carried_items()[1].0;
+    let filler = world.tile_stacks([4, 8, 0])[0].0; // rock: weight filler
     while capacity - world.carried_weight_g(&reg) >= 3 * rock_unit {
         world.carried_add(filler);
     }
@@ -356,7 +356,7 @@ fn blitz_transfer_take_all_partial_fit_names_leftovers() {
     assert_eq!(rock.count, 5);
     let rock_unit = rock.weight_g;
     let capacity = view.weight_capacity_g;
-    let filler = world.carried_items()[1].0; // 9mm stack
+    let filler = world.tile_stacks([4, 8, 0])[0].0; // rock: weight filler
     while capacity - world.carried_weight_g(&reg) >= 3 * rock_unit {
         world.carried_add(filler);
     }
@@ -373,12 +373,12 @@ fn blitz_transfer_take_all_partial_fit_names_leftovers() {
             .map(|(_, n)| *n)
             .unwrap_or(0)
     };
-    assert_eq!(carried_rocks(&world), 3);
+    let rocks_before = carried_rocks(&world);
     let turn = world.game_turn;
     let hit = click(&mut world, &reg, "#tr-take-all");
     assert!(hit.is_some(), "take-all footer hits");
     assert_eq!(world.ui_state(), UiState::Pickup, "screen stays open");
-    assert_eq!(carried_rocks(&world), 5, "2 of 5 rocks taken");
+    assert_eq!(carried_rocks(&world), rocks_before + 2, "2 of 5 rocks taken");
     assert_eq!(
         world.tile_stacks([4, 8, 0]),
         vec![(rock_id, 3)],
@@ -408,17 +408,23 @@ fn blitz_verb_select_and_item_action_clicks() {
     let hit = click(&mut world, &reg, "#sel-confirm");
     assert_eq!(hit, Some(SelectorHit::Confirm));
     assert_eq!(world.game_turn, turn + 1, "eat costs its turn");
-    // ItemAction: applicable verbs only; verb click executes.
+    // M2 unified detail verbs: applicable only; verb
+    // click executes (no separate ItemAction state).
     let (mut world, reg) = open_world("ijjjjjj");
     world.apply_input(&reg, &enter_input());
-    assert_eq!(world.ui_state(), UiState::ItemAction);
-    let html = blitz_menu::item_action_html(&mut world, &reg);
-    assert!(html.contains("t-shirt - actions"), "item-action title");
-    assert!(html.contains("Wear (W)"), "wear verb listed");
-    assert!(!html.contains("Read"), "inapplicable verb not listed");
-    let (x, y) = center(&html, "#sel-verb-wear");
-    let mut doc = blitz_menu::build_item_action_document(&mut world, &reg, W, H);
-    let hit = blitz_menu::forward_selector_click(&mut world, &reg, &mut doc, x, y, 0);
-    assert_eq!(hit, Some(SelectorHit::Verb(ItemVerb::Wear)));
+    assert_eq!(world.ui_state(), UiState::Inventory);
+    assert!(world.ui.uni_verbs_focused());
+    let html = blitz_menu::inventory_html(&mut world, &reg);
+    assert!(html.contains("t-shirt"), "detail item named");
+    assert!(html.contains("Wear"), "wear verb listed");
+    assert!(!html.contains("id=\"verb-read\""), "inapplicable verb not listed");
+    let (x, y) = center(&html, "#verb-wear");
+    let mut doc = blitz_menu::build_inventory_document(&mut world, &reg, W, H);
+    let hit = blitz_menu::forward_inventory_click(&mut world, &reg, &mut doc, x, y, 0);
+    assert_eq!(
+        hit,
+        Some(blitz_menu::InventoryHit::Verb(ItemVerb::Wear))
+    );
     assert_eq!(world.ui_state(), UiState::Gameplay, "wear executed and closed");
 }
+

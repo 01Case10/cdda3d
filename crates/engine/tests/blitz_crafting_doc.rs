@@ -196,8 +196,10 @@ fn blitz_crafting_document_from_live_state() {
         "button disabled while unmet: {html}"
     );
     assert!(html.contains("Craft adhesive bandage"), "button label");
-    // No batch control (CRA-08 stays a GAP, not faked).
-    assert!(!html.contains("Batch"), "no invented batch control");
+    // M2 batch stepper + totals + related panel.
+    assert!(html.contains("BATCH"), "batch totals: {html}");
+    assert!(html.contains("id=\"craft-batch-plus\""), "batch stepper");
+    assert!(html.contains("RELATED RECIPES"), "related panel");
     assert!(html.contains("Enter: craft"), "footer tells the truth");
 
     let doc = blitz_menu::build_crafting_document(&mut world, &reg, W, H);

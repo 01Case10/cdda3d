@@ -814,6 +814,7 @@ fn t2_torn_frame_race() {
     let writer = std::thread::spawn(move || {
         for n in 0..PUBLISHES {
             let view = UiView {
+                repair_offer: None,
                 scene_name: "race".to_string(),
                 player_pos: Some([0, 0, 0]),
                 player_hp: Some(255),

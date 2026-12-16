@@ -1217,6 +1217,80 @@ impl World {
                     } else {
                         false
                     }
+                } else if let Some(source) = match id {
+                    "uni-src-carried" => Some(crate::ui::InvSource::Carried),
+                    "uni-src-worn" => Some(crate::ui::InvSource::Worn),
+                    "uni-src-ground" => Some(crate::ui::InvSource::Ground),
+                    _ => None,
+                } {
+                    // M2 source picker + per-entry memory.
+                    self.ui.set_uni_source(source);
+                    self.ui.uni_remember_source('i', source);
+                    true
+                } else if id == "uni-favorite" {
+                    let view = self.ui_view(reg);
+                    self.ui.sel_ensure(&view);
+                    match self.ui.cursor_source() {
+                        Some(src) => {
+                            let rows = if self.ui.uni_source()
+                                == crate::ui::InvSource::Ground
+                            {
+                                &view.ground_rows
+                            } else {
+                                &view.carried_rows
+                            };
+                            match rows.get(src) {
+                                Some(row) if !row.item_id.is_empty() => {
+                                    let item_id = row.item_id.clone();
+                                    self.ui.toggle_item_favorite(&item_id);
+                                    true
+                                }
+                                _ => false,
+                            }
+                        }
+                        None => false,
+                    }
+                } else if id == "uni-pin" {
+                    let view = self.ui_view(reg);
+                    self.ui.uni_toggle_pin(&view)
+                } else if id == "uni-open-container" {
+                    return self.examine_contents_inventory(reg);
+                } else if id == "uni-container-back" {
+                    self.ui.close_contents();
+                    true
+                } else if id == "uni-repair" {
+                    // M2 detail Repair: same execute_repair
+                    // dispatcher/costs/refusals as Classic;
+                    // the unified screen stays open.
+                    let view = self.ui_view(reg);
+                    self.ui.sel_ensure(&view);
+                    let Some(src) = self.ui.cursor_source() else {
+                        return Vec::new();
+                    };
+                    let Some(&(target_id, _)) =
+                        self.carried_items().get(src)
+                    else {
+                        return Vec::new();
+                    };
+                    let Some(offer) = self.repair_offer_for(reg, target_id)
+                    else {
+                        return Vec::new();
+                    };
+                    if offer.refusal.is_some() {
+                        let _ = self.execute_repair(reg, offer.tool_id, target_id);
+                        return self.ui_flush(reg);
+                    }
+                    return match self.execute_repair(reg, offer.tool_id, target_id) {
+                        Some(seconds) => {
+                            self.set_turn_seconds(
+                                seconds.clamp(1, 86_400) as i32,
+                            );
+                            let mut msgs = self.flush_turn(reg);
+                            msgs.extend(self.ui_flush(reg));
+                            msgs
+                        }
+                        None => self.ui_flush(reg),
+                    };
                 } else {
                     false
                 }
@@ -1302,6 +1376,23 @@ impl World {
                     input.key_code = '*' as i32;
                     input.pressed = true;
                     return self.apply_input(reg, &input);
+                } else if id == "craft-batch-plus" || id == "craft-batch-minus" {
+                    // M2 batch stepper (same batch mode `b`
+                    // cycles; size clamps 1..=50).
+                    let view = self.ui_view(reg);
+                    let size = self.ui.craft_batch_size();
+                    let next = if id == "craft-batch-plus" {
+                        size + 1
+                    } else {
+                        size.saturating_sub(1).max(1)
+                    };
+                    self.ui.craft_set_batch(&view, next)
+                } else if let Some(ri) = id
+                    .strip_prefix("craft-related-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.related_jump_to(&view, ri)
                 } else if let Some(n) = id
                     .strip_prefix("craft-row-")
                     .and_then(|n| n.parse::<usize>().ok())
@@ -1405,6 +1496,81 @@ impl World {
                 } {
                     let view = self.ui_view(reg);
                     self.ui.cycle_transfer_category(&view, side, delta)
+                } else if let Some(src) = id
+                    .strip_prefix("uni-worn-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    // Drop-worn directly: whole worn stack
+                    // through execute_transfer (unwears).
+                    let qty = self
+                        .carried_items()
+                        .get(src)
+                        .map(|&(_, n)| n as usize)
+                        .unwrap_or(0);
+                    if qty == 0 {
+                        false
+                    } else {
+                        return self.execute_transfer(
+                            reg,
+                            TransferSide::Inventory,
+                            src,
+                            qty,
+                        );
+                    }
+                } else if let Some(rest) = id.strip_prefix("uni-dest-") {
+                    // 3x3 destination picker click.
+                    let mut parts = rest.split('-');
+                    let dx = parts.next().and_then(|v| v.parse::<i32>().ok());
+                    // Negative coords encode as uni-dest--1-0:
+                    // reparse from the full id instead.
+                    let parsed = (|| {
+                        let tail = id.strip_prefix("uni-dest-")?;
+                        // dx,dy each -1/0/1: try splits.
+                        for (a, b) in [
+                            ("-1", "-1"), ("-1", "0"), ("-1", "1"),
+                            ("0", "-1"), ("0", "1"),
+                            ("1", "-1"), ("1", "0"), ("1", "1"),
+                        ] {
+                            if tail == format!("{a}-{b}") {
+                                return Some((
+                                    a.parse::<i32>().ok()?,
+                                    b.parse::<i32>().ok()?,
+                                ));
+                            }
+                        }
+                        None
+                    })();
+                    let _ = dx;
+                    match (parsed, self.player_pos()) {
+                        (Some((dx, dy)), Some(pos)) => {
+                            self.ui.set_transfer_target(Some([
+                                pos[0] + dx,
+                                pos[1] + dy,
+                                pos[2],
+                            ]));
+                            self.ui.set_uni_dest_armed(false);
+                            true
+                        }
+                        _ => false,
+                    }
+                } else if id == "uni-move-one" || id == "uni-move-stack" {
+                    let view = self.ui_view(reg);
+                    match self.ui.transfer_selected(&view) {
+                        Some((side, src, row)) => {
+                            let qty = if id == "uni-move-one" {
+                                1
+                            } else {
+                                row.count.max(1) as usize
+                            };
+                            return self.execute_transfer(reg, side, src, qty);
+                        }
+                        None => false,
+                    }
+                } else if id == "uni-move-some" {
+                    let view = self.ui_view(reg);
+                    self.ui.open_transfer_prompt(&view)
+                } else if id == "uni-move-all" {
+                    return self.transfer_take_all(reg);
                 } else if id == "tr-sort" {
                     let view = self.ui_view(reg);
                     self.ui.cycle_transfer_sort(&view)
@@ -1630,6 +1796,107 @@ impl World {
                     _ => false,
                 }
             }
+            // M2 two-source mode mouse dispatch.
+            UiState::AdvancedInventory if self.ui.modern_selectors() => {
+                if let Some(rest) = id.strip_prefix("uni-adv-") {
+                    if let Some(n) = rest
+                        .strip_prefix("left-")
+                        .and_then(|n| n.parse::<usize>().ok())
+                    {
+                        self.ui.adv_mouse_select(0, n)
+                    } else if let Some(n) = rest
+                        .strip_prefix("right-")
+                        .and_then(|n| n.parse::<usize>().ok())
+                    {
+                        self.ui.adv_mouse_select(1, n)
+                    } else if let Some(source) = match rest {
+                        "src-carried" => Some(crate::ui::AdvSource::Inventory),
+                        "src-worn" => Some(crate::ui::AdvSource::Worn),
+                        "src-ground" => Some(crate::ui::AdvSource::Tile(0, 0)),
+                        _ => None,
+                    } {
+                        let view = self.ui_view(reg);
+                        self.ui.adv_mouse_source(&view, source)
+                    } else {
+                        match id {
+                            "uni-adv-move-one" => {
+                                return self.execute_adv_action(
+                                    reg,
+                                    AdvAction::MoveSingle,
+                                )
+                            }
+                            "uni-adv-move-stack" => {
+                                return self.execute_adv_action(
+                                    reg,
+                                    AdvAction::MoveStack,
+                                )
+                            }
+                            "uni-adv-move-all" => {
+                                return self.execute_adv_action(
+                                    reg,
+                                    AdvAction::MoveAll,
+                                )
+                            }
+                            "uni-adv-move-some" => {
+                                return self.execute_adv_action(
+                                    reg,
+                                    AdvAction::MoveSome,
+                                )
+                            }
+                            _ => false,
+                        }
+                    }
+                } else {
+                    false
+                }
+            }
+            UiState::RepairSelect if self.ui.modern_selectors() => {
+                match id
+                    .strip_prefix("uni-repair-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    Some(n) => {
+                        self.ui.set_cursor(n);
+                        true
+                    }
+                    None => false,
+                }
+            }
+            UiState::CompareSelect | UiState::Compare
+                if self.ui.modern_selectors() =>
+            {
+                // Unified browse rows under compare states.
+                match id
+                    .strip_prefix("inv-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    Some(n) => {
+                        self.ui.set_cursor(n);
+                        true
+                    }
+                    None => false,
+                }
+            }
+            UiState::RelatedRecipes if self.ui.modern_selectors() => {
+                if let Some(ri) = id
+                    .strip_prefix("craft-related-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.related_jump_to(&view, ri)
+                } else if id == "craft-batch-plus" || id == "craft-batch-minus" {
+                    let view = self.ui_view(reg);
+                    let size = self.ui.craft_batch_size();
+                    let next = if id == "craft-batch-plus" {
+                        size + 1
+                    } else {
+                        size.saturating_sub(1).max(1)
+                    };
+                    self.ui.craft_set_batch(&view, next)
+                } else {
+                    false
+                }
+            }
             _ => false,
         };
         if changed {
@@ -1848,11 +2115,84 @@ impl World {
             }
             // - Enter in Inventory opens the item-action menu
             //   for the cursor's stack (CDDA's
-            //   inventory_item_menu).
+            //   inventory_item_menu). M2 Modern: Enter/%
+            //   focus the detail-pane verbs on the unified
+            //   screen (no separate menu); Esc unfocuses
+            //   first; a verb hotkey while focused executes
+            //   through confirm_action_menu; Enter while
+            //   focused executes the first verb (Classic
+            //   ItemAction Enter shape).
+            if self.ui.state() == UiState::Inventory
+                && self.ui.effective_menu_style(crate::ui::MenuId::Inventory)
+                    == crate::ui::MenuStyle::Modern
+                && !self.ui.sel_editing()
+                && self.ui.contents_for().is_none()
+            {
+                let ch = char::from_u32(key_code as u32);
+                if key_code == ui_share::input::KEY_ESCAPE
+                    && self.ui.uni_verbs_focused()
+                {
+                    self.ui.set_uni_verbs_focused(false);
+                    return self.ui_flush(reg);
+                }
+                if key_code == ui_share::input::KEY_ENTER || ch == Some('%') {
+                    if self.ui.uni_verbs_focused()
+                        && key_code == ui_share::input::KEY_ENTER
+                    {
+                        return self.confirm_action_menu(reg, key_code);
+                    }
+                    let view = self.ui_view(reg);
+                    self.ui.sel_ensure(&view);
+                    if let Some(src) = self.ui.cursor_source() {
+                        if self.ui.uni_source()
+                            != crate::ui::InvSource::Ground
+                        {
+                            self.ui.set_action_source(src);
+                        }
+                    }
+                    self.ui.set_uni_verbs_focused(true);
+                    return self.ui_flush(reg);
+                }
+                if self.ui.uni_verbs_focused() {
+                    if let Some(src) = self.ui.action_source() {
+                        let entries = self.item_action_entries(reg, src);
+                        if ch.is_some_and(|c| entries.iter().any(|e| e.key == c)) {
+                            return self.confirm_action_menu(reg, key_code);
+                        }
+                    }
+                }
+            }
             if key_code == ui_share::input::KEY_ENTER
                 && self.ui.state() == UiState::Inventory
+                && !(self.ui.sel_editing()
+                    && self.ui.effective_menu_style(crate::ui::MenuId::Inventory)
+                        == crate::ui::MenuStyle::Modern)
             {
                 return self.open_action_menu(reg);
+            }
+            // M2 destination picker: direction keys choose
+            // the DropAdjacent destination while armed.
+            if self.ui.state() == UiState::DropAdjacent
+                && self.ui.modern_selectors()
+                && self.ui.uni_dest_armed()
+            {
+                let ch = char::from_u32(key_code as u32);
+                let dir = match key_code {
+                    k if k == ui_share::input::KEY_UP => Some((0, -1)),
+                    k if k == ui_share::input::KEY_DOWN => Some((0, 1)),
+                    k if k == ui_share::input::KEY_LEFT => Some((-1, 0)),
+                    k if k == ui_share::input::KEY_RIGHT => Some((1, 0)),
+                    _ => ch.and_then(direction_for_key),
+                };
+                if let (Some((dx, dy)), Some(pos)) = (dir, self.player_pos()) {
+                    self.ui.set_transfer_target(Some([
+                        pos[0] + dx,
+                        pos[1] + dy,
+                        pos[2],
+                    ]));
+                    self.ui.set_uni_dest_armed(false);
+                    return self.ui_flush(reg);
+                }
             }
             // - Enter in the item-action menu, and any of the
             //   menu entries' hotkey chars, execute the verb.
@@ -2035,6 +2375,17 @@ impl World {
                 && !self.ui.craft_editing()
                 && !self.ui.craft_requirements_open()
             {
+                // M2 Modern browse: I pins/unpins compare
+                // in place; Classic/Crafting keep the
+                // compare screens.
+                if self.ui.state() == UiState::Inventory
+                    && self.ui.effective_menu_style(crate::ui::MenuId::Inventory)
+                        == crate::ui::MenuStyle::Modern
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.uni_toggle_pin(&view);
+                    return self.ui_flush(reg);
+                }
                 return self.open_compare(reg);
             }
             // Slice 3 advanced inventory execution keys
@@ -2638,13 +2989,33 @@ impl World {
             // UI-open bindings (§3.3): not turns — one UiFrame,
             // no Delta, the clock does not advance.
             'i' => {
+                // M2: browse, per-entry source memory
+                // (default Carried).
+                let source = self.ui.uni_entry_source('i');
                 self.ui.open(UiState::Inventory, self.player_pos());
+                self.ui.set_uni_source(source);
                 self.ui_flush(reg)
             }
             // Compare two items (CDDA DEFAULTMODE `compare`
             // = `I`, slice 2): pick two carried items,
             // side-by-side def fields. Not a turn.
-            'I' => self.open_compare(reg),
+            'I' => {
+                // M2 Modern: compare-pin browse on the
+                // unified screen; Classic keeps CompareSelect.
+                if self.ui.effective_menu_style(crate::ui::MenuId::Inventory)
+                    == crate::ui::MenuStyle::Modern
+                {
+                    if self.carried_items().is_empty() {
+                        self.log("There are no items to compare.".to_string());
+                        return self.ui_flush(reg);
+                    }
+                    self.ui.open(UiState::Inventory, self.player_pos());
+                    self.ui.set_uni_compare_mode(true);
+                    self.ui_flush(reg)
+                } else {
+                    self.open_compare(reg)
+                }
+            }
             '&' => {
                 self.ui.open(UiState::Crafting, self.player_pos());
                 self.ui_flush(reg)
@@ -2836,9 +3207,11 @@ impl World {
             // direction key executes the drops there.
             'D' => {
                 if self.ui.modern_selectors() {
-                    // FO4 transfer: destination first, then
-                    // the transfer screen on that tile.
-                    self.pending = Some(PendingAction::TransferAdjacent);
+                    // M2: unified transfer opens immediately
+                    // with the 3x3 destination picker armed;
+                    // click a tile or press a direction.
+                    self.ui.open(UiState::DropAdjacent, self.player_pos());
+                    self.ui.set_uni_dest_armed(true);
                     self.log("Drop where? Choose a direction.".to_string());
                     self.ui_flush(reg)
                 } else {

@@ -327,10 +327,8 @@ fn carried_count(world: &World, reg: &DefRegistry, sid: &str) -> u16 {
 /// — defs carry no batch_time_factors, declared), `b`
 /// again returns to the recipe list. Insufficient
 /// components for the full batch refuse with the scaled
-/// need named, nothing consumed, no turn. Modern leg
-/// (interim): `b` works through the shared handler and
-/// execution scales, but no Modern batch widget/label is
-/// added (grid detail values scale; payload has no Batch).
+/// need named, nothing consumed, no turn. M2 Modern leg:
+/// batch stepper/totals payload, execution scales.
 #[test]
 fn batch_crafting_cycles_scales_and_refuses() {
     let (mut world, reg) = build_lab(MenuStyle::Classic);
@@ -382,19 +380,18 @@ fn batch_crafting_cycles_scales_and_refuses() {
     );
     assert_eq!(state(&world), "Crafting");
 
-    // Modern interim leg: b + cursor + Enter scales the
-    // craft through the shared handler; no batch widget.
+    // M2 Modern leg: batch stepper/totals in payload;
+    // b + cursor + Enter scales the craft.
     let (mut world, reg) = build_lab(MenuStyle::Modern);
     let turn = world.game_turn;
     drive(&mut world, &reg, "&/pebble");
     world.apply_input(&reg, &code(KEY_ENTER));
     let msgs = world.apply_input(&reg, &key('b'));
     assert!(
-        !format!("{msgs:?}").contains("Batch"),
-        "no Modern batch widget in payload"
+        format!("{msgs:?}").contains("BATCH"),
+        "Modern batch totals in payload"
     );
     drive(&mut world, &reg, "jj");
-    assert!(!contains(&world, "Batch:"), "no Modern batch label: {:?}", rows(&world));
     world.apply_input(&reg, &code(KEY_ENTER));
     assert_eq!(world.game_turn, turn + 180, "Modern batch execution scales");
     assert_eq!(carried_count(&world, &reg, "pebble"), 3);
@@ -465,18 +462,19 @@ fn compare_items_from_gameplay_inventory_and_crafting() {
     assert_eq!(state(&world), "Crafting");
     assert_eq!(world.ui.cursor(), cursor, "crafting cursor intact");
 
-    // Interim Modern: I opens the Classic compare states,
-    // no MenuView/HudView publish.
+    // M2 Modern: I opens unified compare-pin browse,
+    // MenuView+HudView publish.
     let (mut world, reg) = build_lab(MenuStyle::Modern);
     let msgs = world.apply_input(&reg, &key('I'));
-    assert_eq!(state(&world), "CompareSelect");
+    assert_eq!(state(&world), "Inventory");
+    assert!(world.ui.uni_compare_mode());
     assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-        "no MenuView for interim compare"
+        msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+        "unified compare MenuView publishes"
     );
     assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-        "no HudView seating for interim compare"
+        msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "HUD seated for unified compare"
     );
 }
 
@@ -484,8 +482,8 @@ fn compare_items_from_gameplay_inventory_and_crafting() {
 /// TOGGLE_FAVORITE `*`): marker on the Classic row,
 /// favorites pin first within their category group
 /// (bounded form of CDDA's favorite-first sort), session
-/// state surviving close/reopen. Modern: `*` toggles the
-/// shared set, no Modern marker element (interim).
+/// state surviving close/reopen. M2 Modern: `*` toggles
+/// the shared set with a star marker + pin.
 #[test]
 fn inventory_favorite_marker_pin_and_persistence() {
     let (mut world, reg) = build_lab(MenuStyle::Classic);
@@ -528,8 +526,8 @@ fn inventory_favorite_marker_pin_and_persistence() {
     );
     assert!(row_of(&world, "cracker") < row_of(&world, "apple"), "order restored");
 
-    // Modern: * toggles the shared set; the marker is
-    // Classic-only until a Modern presentation is approved.
+    // M2 Modern: * toggles the shared set; star marker
+    // shows in Modern browse.
     let (mut world, reg) = build_lab(MenuStyle::Modern);
     let apple = reg.id_of(sim::defs::Kind::Item, "apple");
     world.carried_add(apple);
@@ -537,8 +535,8 @@ fn inventory_favorite_marker_pin_and_persistence() {
     click_text(&mut world, &reg, "apple");
     drive(&mut world, &reg, "*");
     assert!(
-        !contains(&world, "* apple"),
-        "no Modern favorite marker element: {:?}",
+        contains(&world, "★apple") || contains(&world, "★ apple"),
+        "Modern favorite star: {:?}",
         rows(&world)
     );
     world.ui.set_menu_style(MenuStyle::Classic);
@@ -901,11 +899,11 @@ fn repair_refusals_are_named_and_free() {
     assert!(world.messages.last().is_some_and(|m| m.text.contains("cannot improve")));
 }
 
-/// Interim Modern repair: the shared Apply handler opens
-/// the Classic repair selector under global Modern with
-/// no MenuView/HudView publish, and execution works.
+/// M2 Modern repair: Apply opens RepairSelect publishing
+/// the unified repair mode (MenuView+HudView); execution
+/// is the shared dispatcher.
 #[test]
-fn interim_modern_repair_uses_classic_selector() {
+fn modern_repair_publishes_unified() {
     let (mut world, reg) = build_lab(MenuStyle::Modern);
     let tshirt = reg.id_of(sim::defs::Kind::Item, "tshirt");
     add_item(&mut world, &reg, "sewing_kit", 1);
@@ -917,12 +915,12 @@ fn interim_modern_repair_uses_classic_selector() {
     if state(&world) != "RepairSelect" {
         let msgs = world.apply_input(&reg, &code(KEY_ENTER));
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-            "no MenuView for interim repair"
+            msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+            "unified repair MenuView publishes"
         );
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-            "no HudView seating for interim repair"
+            msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "HUD seated for unified repair"
         );
     }
     assert_eq!(state(&world), "RepairSelect", "{:?}", rows(&world));
@@ -1230,23 +1228,21 @@ fn volume_capacity_display_and_refusal() {
     );
 }
 
-/// Interim Modern advinv: Classic grid under global
-/// Modern, no MenuView/HudView publish; the FO4 transfer
-/// screen is unchanged (still Pickup state, not advinv).
+/// M2 Modern advinv: unified two-source publish
+/// (MenuView+HudView); FO4 transfer unchanged.
 #[test]
-fn interim_modern_advinv_uses_classic_grid() {
+fn modern_advinv_publishes_two_source() {
     let (mut world, reg) = build_lab(MenuStyle::Modern);
     let msgs = world.apply_input(&reg, &key('/'));
     assert_eq!(state(&world), "AdvancedInventory", "{:?}", rows(&world));
     assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-        "no MenuView for interim advinv"
+        msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+        "two-source MenuView publishes"
     );
     assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-        "no HudView seating for interim advinv"
+        msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "HUD seated for two-source"
     );
-    assert!(contains(&world, "Advanced Inventory Manager"), "{:?}", rows(&world));
     drive(&mut world, &reg, "q");
     assert_eq!(state(&world), "Gameplay");
 }
@@ -3541,21 +3537,20 @@ fn aim_out_of_range_refused() {
     assert_eq!(carried_count(&world, &reg, "9mm"), 12, "no round spent");
 }
 
-/// Interim Modern: aim keys/state are shared and work,
-/// but no aim display is added to the Modern targeting
-/// grid (the Classic panel owns it this slice).
+/// M2 Modern: aim insets display steadiness/turns (no
+/// hit%); aim keys/state shared with Classic.
 #[test]
-fn aim_modern_shared_state_no_display() {
+fn aim_modern_shared_state_with_display() {
     let (mut world, reg) = build_yard(MenuStyle::Modern);
     open_fire_on_zombie(&mut world, &reg);
     assert!(contains(&world, "Weapon: Glock"), "{:?}", rows(&world));
-    assert!(!contains(&world, "Steadiness"), "Modern: no aim display");
-    assert!(!contains(&world, "Dispersion"), "Modern: no aim display");
+    assert!(contains(&world, "Steadiness"), "Modern aim insets: {:?}", rows(&world));
+    assert!(!contains(&world, "Hit chance"), "Modern omits hit%");
     let turn = world.game_turn;
     drive(&mut world, &reg, ".");
     assert_eq!(world.game_turn, turn + 1, "Modern aim costs a turn");
     assert_eq!(state(&world), "Targeting");
-    assert!(!contains(&world, "Steadiness"), "Modern: still no aim display");
+    assert!(contains(&world, "Steadiness: 75%"), "Modern steadiness updates: {:?}", rows(&world));
     let (_, _, hp0) = zombie(&world, &reg);
     drive(&mut world, &reg, "a");
     assert_eq!(state(&world), "Gameplay", "Modern aimed shot resolves");

@@ -672,6 +672,13 @@ table MenuRow {
   /// `menu-action:<id>` Text input (section toggles,
   /// tab/row/part selection) or inert (Examine).
   action_keys: [int32];
+  /// M2 unified inventory (additive): per-item durability
+  /// percent (100 = undamaged; -1 = not an item row / no
+  /// condition model) and the Classic damage label
+  /// (condition adjective / fully intact / lightly
+  /// damaged / damaged, as item_property_lines reports).
+  durability_pct: int32 = -1;
+  damage_label: string;
 }
 
 /// The detail pane of a Modern menu (slice 8): the
@@ -747,6 +754,16 @@ table MenuView {
   /// CraftRequirementsView message still precedes the
   /// UiFrame as before; this is the same evaluation).
   requirements: CraftRequirementsView;
+  /// M2 unified inventory (additive): second pane rows
+  /// (transfer ground pane / two-source pane B; the
+  /// transfer precedent carried both panes in `rows`,
+  /// the unified screen splits them), its cursor, and
+  /// per-pane source identity as "slug:Label"
+  /// (carried/worn/ground/adjacent/vehicle/container).
+  rows_b: [MenuRow];
+  cursor_b: int32 = -1;
+  source_a: string;
+  source_b: string;
 }
 
 /// Message-log entry category (HUD redesign, mockup 03

@@ -155,9 +155,12 @@ fn modern_publish_payloads_and_menu_action_dispatch() {
     assert!(!detail.title.as_deref().unwrap_or("").is_empty());
     let buttons = detail.buttons.as_deref().unwrap_or(&[]);
     assert!(buttons.len() >= 2, "verbs + Examine: {buttons:?}");
-    assert_eq!(buttons.last().unwrap().id.as_deref(), Some("verb-examine"));
-    assert!(buttons.last().unwrap().action_keys.is_none());
-    for b in &buttons[..buttons.len() - 1] {
+    // M2: favorite/pin buttons follow Examine.
+    let examine = buttons.iter().find(|b| b.id.as_deref() == Some("verb-examine")).expect("Examine");
+    assert!(examine.action_keys.is_none());
+    assert!(buttons.iter().any(|b| b.id.as_deref() == Some("uni-favorite")));
+    assert!(buttons.iter().any(|b| b.id.as_deref() == Some("uni-pin")));
+    for b in buttons.iter().filter(|b| b.id.as_deref().unwrap_or("").starts_with("verb-") && b.id.as_deref() != Some("verb-examine")) {
         let keys = b.action_keys.as_deref().unwrap_or(&[]);
         assert_eq!(keys.len(), 2, "verb button keys: {b:?}");
         assert_eq!(keys[0], KEY_ENTER);
@@ -260,13 +263,15 @@ fn modern_publish_payloads_and_menu_action_dispatch() {
         .iter()
         .filter_map(|g| g.title.as_deref())
         .collect();
-    assert_eq!(groups, ["SKILLS", "COMPONENTS", "TOOLS", "RESULT"]);
+    assert_eq!(groups, ["BATCH", "SKILLS", "COMPONENTS", "TOOLS", "RESULT", "[-] RELATED RECIPES"]);
     let buttons = detail.buttons.as_deref().unwrap_or(&[]);
-    assert_eq!(buttons.len(), 2);
+    // M2: favorite + craft + batch stepper + related jumps.
+    assert!(buttons.len() >= 4, "{buttons:?}");
     assert_eq!(buttons[0].id.as_deref(), Some("craft-favorite"));
     assert_eq!(buttons[0].action_keys.as_deref(), Some(&['*' as i32][..]));
     assert_eq!(buttons[1].id.as_deref(), Some("craft-button"));
     assert_eq!(buttons[1].action_keys.as_deref(), Some(&[KEY_ENTER][..]));
+    assert!(buttons.iter().any(|b| b.id.as_deref() == Some("craft-batch-plus")));
     // The payload verdict is the standalone verdict.
     let standalone = msgs
         .iter()
@@ -288,7 +293,7 @@ fn modern_publish_payloads_and_menu_action_dispatch() {
         .iter()
         .any(|f| f == "can_craft_only"));
     let msgs = world.apply_input(&reg, &menu_action("craft-can-craft"));
-    assert!(menu(&msgs).flags.as_deref().unwrap_or(&[]).is_empty());
+    assert!(!menu(&msgs).flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "can_craft_only"));
 
     // Row + favourite-star via menu-action.
     let msgs = world.apply_input(&reg, &menu_action("craft-row-1"));
@@ -478,7 +483,7 @@ fn modern_8b_publish_and_dispatch_classic_unchanged() {
     }
     let msgs = world.ui_messages(&reg);
     assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
-    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("transfer"));
+    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("inventory"));
     let msgs = world.apply_input(&reg, &menu_action("tr-amount-option"));
     assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
     assert_eq!(
@@ -511,7 +516,7 @@ fn modern_8b_publish_and_dispatch_classic_unchanged() {
     assert_eq!(menu(&msgs).menu_id.as_deref(), Some("palette"));
     let msgs = world.apply_input(&reg, &menu_action("pal-row-0"));
     assert_eq!(world.ui_state(), sim::ui::UiState::VerbSelect);
-    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("selector"));
+    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("inventory"));
     world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
     let msgs = world.apply_input(&reg, &key_input(';'));
     assert_eq!(menu(&msgs).menu_id.as_deref(), Some("look"));
@@ -625,4 +630,34 @@ fn modern_m1_help_list_options_publish_and_dispatch() {
     assert!(world
         .apply_input(&reg, &menu_action("list-tab-both"))
         .is_empty());
+}
+
+/// M2: unified states publish HudView+MenuView+UiFrame
+/// (no Classic grid interim): two-source `/`, drop-
+/// adjacent `D` picker, compare-pin `I`, verb `W`.
+#[test]
+fn m2_unified_states_publish_hud_and_menu() {
+    for (key, mode) in [
+        ('/', "mode:two-source"),
+        ('D', "mode:transfer"),
+        ('I', "compare-pin"),
+        ('W', "mode:verb"),
+        ('i', "mode:browse"),
+        ('g', "mode:transfer"),
+        ('d', "mode:transfer"),
+    ] {
+        let (mut world, reg) = build_lab(MenuStyle::Modern);
+        let msgs = world.apply_input(&reg, &key_input(key));
+        assert_eq!(
+            kinds(&msgs),
+            ["HudView", "MenuView", "UiFrame"],
+            "{key} publish shape"
+        );
+        let view = menu(&msgs);
+        assert_eq!(view.menu_id.as_deref(), Some("inventory"), "{key} one screen");
+        assert!(
+            view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == mode),
+            "{key} flag {mode}: {:?}", view.flags
+        );
+    }
 }
