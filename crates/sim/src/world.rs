@@ -6162,7 +6162,10 @@ impl World {
             // slices land. Help / ListItems left in M1
             // (mockups 11/12): they follow the global
             // style below like the slice-8b menus.
-            UiState::ActionMenu
+            // M9 FINAL: ActionMenu / debug / editmap /
+            // wish / minigames follow the global style
+            // (mockups 23-26). SortArmor alone stays
+            // interim (declared fallback).
             // M5: Overmap follows the global style
             // (Modern MenuGrid document, mockup 01).
             // M6: Missions/Factions/Chat/Dialogue/Trade/
@@ -6176,17 +6179,7 @@ impl World {
             // to Equipment; declared fallback).
             // M4: Construction/Zones follow the global
             // style (Modern documents, mockups 09/10).
-            | UiState::SortArmor
-            // M8: chargen/worldgen/templates/manage
-            // follow the global style (mockups 20/21).
-            | UiState::DebugMenu
-            | UiState::DebugMode
-            | UiState::DebugPick
-            | UiState::EditMap
-            | UiState::GameChoice
-            | UiState::Sokoban
-            | UiState::Minesweeper
-            | UiState::LightsOn => false,
+            | UiState::SortArmor => false,
             UiState::Inventory => {
                 self.ui.effective_menu_style(MenuId::Inventory)
                     == MenuStyle::Modern
@@ -6335,17 +6328,24 @@ impl World {
                 UiState::WorldManage => {
                     self.ui.world_manage_menu_view(&view)
                 }
-                UiState::Gameplay
-                | UiState::ActionMenu
-                | UiState::SortArmor
-                | UiState::DebugMenu
+                // M9 Debug/editmap/wish + minigames +
+                // ActionMenu (mockups 23-26).
+                UiState::ActionMenu => {
+                    self.ui.action_menu_view(&view)
+                }
+                UiState::DebugMenu
                 | UiState::DebugMode
                 | UiState::DebugPick
-                | UiState::EditMap
-                | UiState::GameChoice
+                | UiState::EditMap => {
+                    self.ui.debug_menu_view(&view)
+                }
+                UiState::GameChoice
                 | UiState::Sokoban
                 | UiState::Minesweeper
                 | UiState::LightsOn => {
+                    self.ui.minigame_menu_view(&view)
+                }
+                UiState::Gameplay | UiState::SortArmor => {
                     unreachable!("menu_modern gates these states out")
                 }
             };

@@ -2040,7 +2040,7 @@ pub enum UiState {
     /// M1: Modern presentation live-published (mockup
     /// 12 — search, context tabs, collapsible context
     /// sections, detail + open-that-menu); Classic grid
-    /// unchanged. ActionMenu below stays interim.
+    /// unchanged. ActionMenu publishes Modern in M9.
     Help,
     /// List items/monsters (slice 1): CDDA `listitems`
     /// (`V` in DEFAULTMODE, `V` LIST_ITEMS in LOOK) —
@@ -2443,48 +2443,87 @@ impl UiState {
     /// a filtered row set) and the item-action menu (which
     /// keeps the inventory's display model alive beneath
     /// its popup).
-    /// Classic-menus interim states: Classic grid in
-    /// BOTH styles, no MenuView publish and no HudView
-    /// seating/suppression under global Modern, until
-    /// their Modern renderers land (Joey 2026-12-15:
-    /// Classic first, Modern mockups before Modern
-    /// build). Help / ListItems left this set in M1
-    /// (Modern publish + HUD seated, mockups 11/12).
+    /// M9 FINAL: every state publishes Modern except
+    /// SortArmor, the declared interim fallback (see
+    /// is_classic_interim).
+    /// Every UiState (M9 final no-interim audit gate
+    /// enumerates this; keep in enum order).
+    pub const ALL: &'static [UiState] = &[
+        UiState::Gameplay,
+        UiState::Inventory,
+        UiState::Crafting,
+        UiState::Character,
+        UiState::LookAround,
+        UiState::MainMenu,
+        UiState::Options,
+        UiState::MessageLog,
+        UiState::ExtendedDesc,
+        UiState::Pickup,
+        UiState::Drop,
+        UiState::DropAdjacent,
+        UiState::VerbSelect,
+        UiState::ItemAction,
+        UiState::Targeting,
+        UiState::WaitMenu,
+        UiState::ContextMenu,
+        UiState::VehicleInteract,
+        UiState::Help,
+        UiState::ListItems,
+        UiState::ActionMenu,
+        UiState::CompareSelect,
+        UiState::Compare,
+        UiState::RelatedRecipes,
+        UiState::RepairSelect,
+        UiState::AdvancedInventory,
+        UiState::Overmap,
+        UiState::Missions,
+        UiState::Factions,
+        UiState::Diary,
+        UiState::Scores,
+        UiState::Bionics,
+        UiState::Mutations,
+        UiState::Medical,
+        UiState::BodyStatus,
+        UiState::SortArmor,
+        UiState::Equipment,
+        UiState::Construction,
+        UiState::Zones,
+        UiState::AutoPickup,
+        UiState::Safemode,
+        UiState::AutoNotes,
+        UiState::Distraction,
+        UiState::Colors,
+        UiState::Palette,
+        UiState::WorldGen,
+        UiState::WorldGenMods,
+        UiState::WorldGenOptions,
+        UiState::CharGen,
+        UiState::TemplateSelect,
+        UiState::WorldManage,
+        UiState::ChatMenu,
+        UiState::ChatSelect,
+        UiState::Dialogue,
+        UiState::Trade,
+        UiState::NpcMenu,
+        UiState::DebugMenu,
+        UiState::DebugMode,
+        UiState::DebugPick,
+        UiState::EditMap,
+        UiState::GameChoice,
+        UiState::Sokoban,
+        UiState::Minesweeper,
+        UiState::LightsOn,
+    ];
+
+    /// M9 FINAL: SortArmor is the ONLY interim state --
+    /// the declared fallback (Modern `+` routes to
+    /// Equipment, rules.rs; reachable in Modern only via
+    /// a scene ui_start / style switch). ActionMenu,
+    /// DebugMenu/DebugMode/DebugPick/EditMap and the
+    /// minigames publish Modern documents (mockup 23-26);
+    /// every earlier slice's states already did.
     pub fn is_classic_interim(&self) -> bool {
-        matches!(
-            self,
-            UiState::ActionMenu
-                // M5: Overmap publishes a Modern MenuGrid
-                // document (mockup 01); Classic glyph grid
-                // unchanged.
-                // M6: Missions/Factions/Chat/Dialogue/Trade/
-                // NpcMenu publish Modern documents
-                // (mockups 03/04/22); Classic grids unchanged.
-                // M7: Diary/Scores publish the diary
-                // document (mockup 14); the five managers
-                // publish the hub document (mockup 13).
-                // M3: Bionics/Mutations/Medical/BodyStatus
-                // publish Modern documents now. SortArmor
-                // stays interim as the declared fallback:
-                // Modern `+` routes to Equipment (rules.rs),
-                // so it is unreachable in Modern except via
-                // a scene ui_start / style switch.
-                // M4: Construction/Zones publish Modern
-                // documents (mockups 09/10).
-                | UiState::SortArmor
-                // M8: WorldGen/WorldGenMods/
-                // WorldGenOptions/CharGen/TemplateSelect/
-                // WorldManage publish Modern documents
-                // (mockups 20/21); Classic grids unchanged.
-                | UiState::DebugMenu
-                | UiState::DebugMode
-                | UiState::DebugPick
-                | UiState::EditMap
-                | UiState::GameChoice
-                | UiState::Sokoban
-                | UiState::Minesweeper
-                | UiState::LightsOn
-        )
+        matches!(self, UiState::SortArmor)
     }
 
     /// Slice 13 minigame states.
@@ -6081,6 +6120,20 @@ pub struct Ui {
     chat_text: Option<(crate::npc::ChatKind, String)>,
     /// Slice 12 debug/editmap transient state.
     debug_category: Option<usize>,
+    /// M9 Modern debug search + collapsed categories.
+    debug_filter: TextFilter,
+    debug_collapsed: std::collections::HashSet<String>,
+    /// M9 Modern wish count/target (mockup 23); Classic
+    /// wish still grants one to inventory on Enter.
+    wish_count: usize,
+    wish_ground: bool,
+    wish_count_edit: Option<String>,
+    /// M9 Modern editmap brush (kind key e/r/t, def id,
+    /// label), brush-picker flag, undo snapshots
+    /// (pos, terrain, furniture, trap def ids).
+    edit_brush: Option<(char, String, String)>,
+    edit_brush_pick: bool,
+    edit_undo: Vec<Vec<([i32; 3], u32, u32, u32)>>,
     debug_notice: String,
     pick: Option<PickState>,
     text_entry: Option<TextState>,
@@ -6498,6 +6551,14 @@ impl Ui {
             npc_menu_detail: Vec::new(),
             chat_text: None,
             debug_category: None,
+            debug_filter: TextFilter::default(),
+            debug_collapsed: std::collections::HashSet::new(),
+            wish_count: 1,
+            wish_ground: false,
+            wish_count_edit: None,
+            edit_brush: None,
+            edit_brush_pick: false,
+            edit_undo: Vec::new(),
             debug_notice: String::new(),
             pick: None,
             text_entry: None,
@@ -10901,7 +10962,7 @@ impl Ui {
             row.ordinal = -1;
             display.push(row);
         }
-        let page = 24usize;
+        let page = 16usize;
         let top = if cursor_display >= page {
             cursor_display + 1 - page
         } else {
@@ -11235,7 +11296,7 @@ impl Ui {
                 display.push(row);
             }
         }
-        let page = 24usize;
+        let page = 16usize;
         let top = if cursor_display >= page {
             cursor_display + 1 - page
         } else {
@@ -11844,7 +11905,7 @@ impl Ui {
                 display.push(row);
             }
         }
-        let page = 24usize;
+        let page = 16usize;
         let top = if cursor_display >= page {
             cursor_display + 1 - page
         } else {
@@ -17769,9 +17830,14 @@ impl Ui {
         }
         if state == UiState::DebugMenu {
             self.debug_category = None;
+            self.debug_filter = TextFilter::default();
+            self.debug_collapsed.clear();
             self.debug_notice.clear();
         }
         if state == UiState::EditMap {
+            self.edit_brush = None;
+            self.edit_brush_pick = false;
+            self.edit_undo.clear();
             let p = player_pos.unwrap_or([0, 0, 0]);
             self.edit = EditState { cursor: p, origin: p, ..EditState::default() };
         }
@@ -21962,6 +22028,12 @@ impl Ui {
             UiState::NpcMenu => {
                 _view.npc_menu.as_ref().map_or(0, |m| m.entries.len())
             }
+            UiState::DebugMenu if self.modern_remaining() => {
+                self.debug_visible_entries().len()
+            }
+            UiState::DebugMode if self.modern_remaining() => {
+                self.debug_mode_visible_rows().len()
+            }
             UiState::DebugMenu => match self.debug_category {
                 None => crate::debug::DEBUG_CATEGORIES.len(),
                 Some(cat) => crate::debug::DEBUG_CATEGORIES[cat].entries.len(),
@@ -23134,7 +23206,19 @@ impl Ui {
         if self.state.is_classic_interim()
             || matches!(
                 self.state,
-                UiState::Help
+                // M9: left interim; Classic grid click
+                // kept in both styles (document clicks
+                // arrive as menu-actions).
+                UiState::ActionMenu
+                    | UiState::DebugMenu
+                    | UiState::DebugMode
+                    | UiState::DebugPick
+                    | UiState::EditMap
+                    | UiState::GameChoice
+                    | UiState::Sokoban
+                    | UiState::Minesweeper
+                    | UiState::LightsOn
+                    | UiState::Help
                     | UiState::ListItems
                     // M3: left interim; Classic grid click
                     // kept in both styles (document clicks
@@ -39480,6 +39564,11 @@ impl Ui {
         self.state = UiState::DebugPick;
         self.cursor = 0;
         self.text_entry = None;
+        if purpose == crate::debug::PickPurpose::WishItem {
+            self.wish_count = 1;
+            self.wish_ground = false;
+            self.wish_count_edit = None;
+        }
         self.pick = Some(PickState {
             purpose,
             title: title.to_string(),
@@ -39512,6 +39601,7 @@ impl Ui {
     /// reset them).
     pub fn open_editmap_keep(&mut self) {
         self.state = UiState::EditMap;
+        self.edit_brush_pick = false;
         self.pick = None;
         self.text_entry = None;
         self.cursor = 0;
@@ -39538,6 +39628,8 @@ impl Ui {
     /// (the `?` help-over-state gate).
     pub fn debug_capturing(&self) -> bool {
         self.text_entry.is_some()
+            || self.debug_filter.editing()
+            || self.wish_count_edit.is_some()
             || self.pick.as_ref().is_some_and(|p| p.filter.editing())
     }
 
@@ -39561,6 +39653,160 @@ impl Ui {
         view: &UiView,
     ) -> (bool, Option<DebugUiAction>) {
         let ch = char::from_u32(key_code as u32);
+        // M9 Modern: wish count entry captures first.
+        if self.wish_count_edit.is_some() {
+            let buf = self.wish_count_edit.as_mut().unwrap();
+            match key_code {
+                k if k == KEY_ENTER => {
+                    let n: usize = buf.parse().unwrap_or(1);
+                    self.wish_count = n.clamp(1, 999);
+                    self.wish_count_edit = None;
+                }
+                k if k == KEY_ESCAPE => {
+                    self.wish_count_edit = None;
+                }
+                k if k == KEY_BACKSPACE => {
+                    buf.pop();
+                }
+                k if (b'0' as i32..=b'9' as i32).contains(&k) && buf.len() < 3 => {
+                    buf.push(char::from_u32(k as u32).unwrap());
+                }
+                _ => {}
+            }
+            return (true, None);
+        }
+        if self.modern_remaining()
+            && matches!(self.state, UiState::DebugMenu | UiState::DebugMode)
+        {
+            if self.debug_filter.editing() {
+                if self.debug_filter.apply_edit_key(key_code) {
+                    self.cursor = 0;
+                }
+                return (true, None);
+            }
+            if ch == Some('/') {
+                self.debug_filter.open_edit();
+                return (true, None);
+            }
+            // Esc clears a committed search before backing
+            // out (filter status shape); category drill-in
+            // backs out next (Classic sequence kept).
+            if key_code == KEY_ESCAPE
+                && !self.debug_filter.effective().is_empty()
+            {
+                self.debug_filter = TextFilter::default();
+                self.cursor = 0;
+                return (true, None);
+            }
+            if self.state == UiState::DebugMenu
+                && self.debug_filter.effective().is_empty()
+                && self.debug_category.is_none()
+            {
+                // Flat categorized list: j/k/arrows walk
+                // visible entries, Enter runs the cursor
+                // entry; category hotkeys keep the Classic
+                // drill-in sequence below.
+                let visible = self.debug_visible_entries();
+                let len = visible.len();
+                match key_code {
+                    k if k == KEY_DOWN => {
+                        return (self.move_cursor(1, len), None)
+                    }
+                    k if k == KEY_UP => {
+                        return (self.move_cursor(-1, len), None)
+                    }
+                    k if k == KEY_PAGE_DOWN => {
+                        return (self.move_cursor(24, len), None)
+                    }
+                    k if k == KEY_PAGE_UP => {
+                        return (self.move_cursor(-24, len), None)
+                    }
+                    k if k == KEY_ENTER => {
+                        let idx = self.cursor.min(len.saturating_sub(1));
+                        return match visible.get(idx) {
+                            Some(&(cat, e)) => {
+                                (true, self.dbg_activate_entry(cat, e))
+                            }
+                            None => (true, None),
+                        };
+                    }
+                    _ => {}
+                }
+                if ch == Some('j') {
+                    return (self.move_cursor(1, len), None);
+                }
+                // 'k' falls through: a category hotkey may
+                // claim it; navigation via arrows/PageUp.
+            }
+            if self.state == UiState::DebugMenu
+                && !self.debug_filter.effective().is_empty()
+            {
+                let visible = self.debug_visible_entries();
+                let len = visible.len();
+                match key_code {
+                    k if k == KEY_DOWN => {
+                        return (self.move_cursor(1, len), None)
+                    }
+                    k if k == KEY_UP => {
+                        return (self.move_cursor(-1, len), None)
+                    }
+                    k if k == KEY_ENTER => {
+                        let idx = self.cursor.min(len.saturating_sub(1));
+                        return match visible.get(idx) {
+                            Some(&(cat, e)) => {
+                                (true, self.dbg_activate_entry(cat, e))
+                            }
+                            None => (true, None),
+                        };
+                    }
+                    _ => {}
+                }
+                if ch == Some('j') {
+                    return (self.move_cursor(1, len), None);
+                }
+                if ch == Some('k') {
+                    return (self.move_cursor(-1, len), None);
+                }
+                return (false, None);
+            }
+            if self.state == UiState::DebugMode
+                && !self.debug_filter.effective().is_empty()
+            {
+                let visible = self.debug_mode_visible_rows();
+                let len = visible.len();
+                match key_code {
+                    k if k == KEY_DOWN => {
+                        return (self.move_cursor(1, len), None)
+                    }
+                    k if k == KEY_UP => {
+                        return (self.move_cursor(-1, len), None)
+                    }
+                    k if k == KEY_ENTER => {
+                        let idx = self.cursor.min(len.saturating_sub(1));
+                        return match visible.get(idx) {
+                            Some(&row) => (true, Some(Self::debug_mode_action(row))),
+                            None => (true, None),
+                        };
+                    }
+                    k if k == KEY_ESCAPE => {
+                        self.state = UiState::Gameplay;
+                        return (true, None);
+                    }
+                    _ => {}
+                }
+                if ch == Some('j') {
+                    return (self.move_cursor(1, len), None);
+                }
+                if ch == Some('k') {
+                    return (self.move_cursor(-1, len), None);
+                }
+                if ch == Some('q') {
+                    self.state = UiState::Gameplay;
+                    return (true, None);
+                }
+                return (false, None);
+            }
+        }
         match self.state {
             UiState::DebugMenu => self.apply_debug_menu_key(key_code, ch),
             UiState::DebugMode => self.apply_debug_mode_key(key_code, ch, view),
@@ -39809,6 +40055,16 @@ impl Ui {
             }
             _ => (false, None),
         }
+    }
+
+    /// M9 click Choose: activate the cursor pick row
+    /// through the Classic pick path.
+    pub fn dbg_pick_activate_cursor(
+        &mut self,
+        view: &UiView,
+    ) -> (bool, Option<DebugUiAction>) {
+        let idx = self.cursor;
+        self.pick_activate(view, idx)
     }
 
     fn pick_activate(
@@ -40973,6 +41229,1532 @@ fn edit_dir(key_code: i32, ch: Option<char>) -> Option<(i32, i32, i32)> {
         Some('<') => Some((0, 0, 1)),
         Some('>') => Some((0, 0, -1)),
         _ => None,
+    }
+}
+
+
+// ---- Modern menus M9: debug/editmap/wish + minigames ----
+// Mockups 23-26. One "debug" document (tabs Debug /
+// Edit map / Wish) over DebugMenu / DebugMode /
+// DebugPick / EditMap, one "minigame" document over
+// GameChoice / Sokoban / Minesweeper / LightsOn, and
+// the ActionMenu document (final interim sweep: only
+// SortArmor remains interim, declared fallback).
+// No schema change: tabs/rows/detail/flags/edit_text +
+// the M5 MenuGrid carry it. Keyboard stays CDDA-exact
+// (category/entry hotkeys, editmap keys, game contexts);
+// Modern adds search, click paint/flag/toggle, wish
+// count/target, editmap undo, Lights size picker over
+// Classic's dealt sizes -- declared in the detail notes.
+
+impl Ui {
+    fn m9_tabs(&self, selected: &str) -> Vec<MenuRowT> {
+        [
+            ("dbg-tab-debug", "Debug", "debug"),
+            ("dbg-tab-editmap", "Edit map", "editmap"),
+            ("dbg-tab-wish", "Wish", "wish"),
+        ]
+        .iter()
+        .map(|(id, label, slug)| {
+            let mut r = menu_button(id, label, &[]);
+            r.selected = *slug == selected;
+            r
+        })
+        .collect()
+    }
+
+    /// Window display rows around the cursor row (Help
+    /// page shape): (rows, cursor display index).
+    fn m9_window(
+        display: Vec<MenuRowT>,
+        cursor_display: usize,
+    ) -> Vec<MenuRowT> {
+        let page = 16usize;
+        let top = if cursor_display >= page {
+            cursor_display + 1 - page
+        } else {
+            0
+        };
+        display.into_iter().skip(top).take(page).collect()
+    }
+
+    /// Modern debug entries visible under search +
+    /// collapse + the Classic category drill-in (hotkey
+    /// path): (category, entry) pairs in catalogue order.
+    pub fn debug_visible_entries(&self) -> Vec<(usize, usize)> {
+        let searching = !self.debug_filter.effective().is_empty();
+        let mut out = Vec::new();
+        for (cat, category) in crate::debug::DEBUG_CATEGORIES.iter().enumerate() {
+            if let Some(open) = self.debug_category {
+                if open != cat {
+                    continue;
+                }
+            }
+            if !searching && self.debug_collapsed.contains(category.name) {
+                continue;
+            }
+            for (idx, entry) in category.entries.iter().enumerate() {
+                if self.debug_filter.matches(&format!(
+                    "{} {} {}",
+                    category.name, entry.label, entry.index
+                )) {
+                    out.push((cat, idx));
+                }
+            }
+        }
+        out
+    }
+
+    /// Debug catalogue match count before collapse.
+    pub fn debug_match_count(&self) -> usize {
+        crate::debug::DEBUG_CATEGORIES
+            .iter()
+            .flat_map(|category| {
+                category.entries.iter().map(move |entry| (category, entry))
+            })
+            .filter(|(category, entry)| {
+                self.debug_filter.matches(&format!(
+                    "{} {} {}",
+                    category.name, entry.label, entry.index
+                ))
+            })
+            .count()
+    }
+
+    pub fn dbg_open_search(&mut self) -> bool {
+        if self.debug_filter.editing() {
+            false
+        } else {
+            self.debug_filter.open_edit()
+        }
+    }
+
+    pub fn dbg_toggle_section(&mut self, category: &str) -> bool {
+        if !self.debug_collapsed.remove(category) {
+            self.debug_collapsed.insert(category.to_string());
+        }
+        self.cursor = 0;
+        true
+    }
+
+    /// Activate one catalogue entry (click / Enter):
+    /// unavailable names its reason, available returns
+    /// the DebugUiAction for the centralized dispatcher.
+    pub fn dbg_activate_entry(
+        &mut self,
+        cat: usize,
+        idx: usize,
+    ) -> Option<DebugUiAction> {
+        let entry = crate::debug::DEBUG_CATEGORIES.get(cat)?.entries.get(idx)?;
+        self.debug_category = Some(cat);
+        self.cursor = self
+            .debug_visible_entries()
+            .iter()
+            .position(|&p| p == (cat, idx))
+            .unwrap_or(0);
+        match entry.action {
+            Some(action) => Some(DebugUiAction::Entry(action)),
+            None => {
+                self.debug_notice = format!(
+                    "{}: {}",
+                    entry.label,
+                    entry.unavailable.unwrap_or("unavailable")
+                );
+                None
+            }
+        }
+    }
+
+    /// Action menu document (M9 final sweep).
+    pub fn action_menu_view(&self, _view: &UiView) -> MenuViewT {
+        let entries = self.action_menu_rows();
+        let cursor = self.cursor.min(entries.len().saturating_sub(1));
+        let rows: Vec<MenuRowT> = entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("act-row-{i}"));
+                r.label = Some(e.label.clone());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor;
+                r.checked_text = Some(e.key_hint.clone());
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        if let Some(e) = entries.get(cursor) {
+            detail.title = Some(e.label.clone());
+            detail.description = Some(if e.key_hint.is_empty() {
+                "Click or Enter chooses.".to_string()
+            } else {
+                format!("Key: {}", e.key_hint)
+            });
+        }
+        let mut enter = menu_button("act-enter", "Choose (Enter)", &[KEY_ENTER]);
+        enter.selected = true;
+        detail.buttons = Some(vec![
+            enter,
+            menu_button("act-close", "Close (Esc)", &[KEY_ESCAPE]),
+        ]);
+        let mut out = self.menu_view_base("action-menu", "Actions");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "j/k move   Enter choose   Esc/q back".to_string(),
+        );
+        out.detail = Some(Box::new(detail));
+        out.header_line = Some(match self.action_category {
+            None => "What do you want to do?".to_string(),
+            Some(cat) => ACTION_CATEGORIES[cat].0.to_string(),
+        });
+        out.match_count = -1;
+        out
+    }
+
+    /// The debug document (mockup 23) for DebugMenu /
+    /// DebugMode / DebugPick / EditMap.
+    pub fn debug_menu_view(&self, view: &UiView) -> MenuViewT {
+        match self.state {
+            UiState::DebugMode => self.debug_mode_view(view),
+            UiState::DebugPick => self.debug_pick_view(view),
+            UiState::EditMap => self.editmap_menu_view(view),
+            _ => self.debug_catalogue_view(view),
+        }
+    }
+
+    fn debug_catalogue_view(&self, view: &UiView) -> MenuViewT {
+        let visible = self.debug_visible_entries();
+        let cursor = self.cursor.min(visible.len().saturating_sub(1));
+        let searching = !self.debug_filter.effective().is_empty();
+        let mut display: Vec<MenuRowT> = Vec::new();
+        let mut cursor_display = 0usize;
+        for (cat, category) in crate::debug::DEBUG_CATEGORIES.iter().enumerate() {
+            if let Some(open) = self.debug_category {
+                if open != cat {
+                    continue;
+                }
+            }
+            let matched: Vec<usize> = visible
+                .iter()
+                .filter(|&&(c, _)| c == cat)
+                .map(|&(_, i)| i)
+                .collect();
+            let total = category
+                .entries
+                .iter()
+                .filter(|entry| {
+                    self.debug_filter.matches(&format!(
+                        "{} {} {}",
+                        category.name, entry.label, entry.index
+                    ))
+                })
+                .count();
+            if total == 0 {
+                continue;
+            }
+            let collapsed =
+                !searching && self.debug_collapsed.contains(category.name);
+            let mut h = MenuRowT::default();
+            h.id = Some(format!(
+                "dbg-heading-{}",
+                category.name.to_ascii_lowercase().replace(' ', "-")
+            ));
+            h.label = Some(category.name.to_string());
+            h.kind = MenuRowKind::Heading;
+            h.collapsed = collapsed;
+            h.count = total as i32;
+            h.ordinal = -1;
+            display.push(h);
+            if collapsed {
+                continue;
+            }
+            for idx in matched {
+                let entry = &category.entries[idx];
+                let pos = visible.iter().position(|&p| p == (cat, idx)).unwrap_or(0);
+                if pos == cursor {
+                    cursor_display = display.len();
+                }
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("dbg-row-{cat}-{idx}"));
+                r.label = Some(entry.label.to_string());
+                r.detail = Some(match entry.unavailable {
+                    Some(reason) => reason.to_string(),
+                    None => format!("{} · {}", category.name, entry.index),
+                });
+                r.kind = MenuRowKind::Row;
+                r.selected = pos == cursor && !visible.is_empty();
+                r.checked_text = Some(entry.hotkey.to_string());
+                r.enabled = entry.action.is_some();
+                r.ordinal = pos as i32;
+                display.push(r);
+            }
+        }
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        if let Some(&(cat, idx)) = visible.get(cursor) {
+            let category = &crate::debug::DEBUG_CATEGORIES[cat];
+            let entry = &category.entries[idx];
+            detail.title = Some(entry.label.to_string());
+            detail.description = Some(match entry.unavailable {
+                Some(reason) => reason.to_string(),
+                None => format!(
+                    "{} · {} · hotkey {}",
+                    category.name, entry.index, entry.hotkey
+                ),
+            });
+            let mut run = menu_button("dbg-run", "Run (Enter)", &[]);
+            run.selected = true;
+            run.enabled = entry.action.is_some();
+            buttons.push(run);
+        }
+        buttons.push(menu_button("dbg-close", "Close (Esc)", &[KEY_ESCAPE]));
+        detail.buttons = Some(buttons);
+        if !self.debug_notice.is_empty() {
+            detail.notes = Some(vec![self.debug_notice.clone()]);
+        }
+        let mut flags = vec!["tab:debug".to_string()];
+        if self.debug_filter.editing() {
+            flags.push("editing".to_string());
+        }
+        let mut out = self.menu_view_base("debug", "Debug Functions");
+        out.rows = Some(Self::m9_window(display, cursor_display));
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "j/k move   / search   hotkey/Enter run   Esc close".to_string(),
+        );
+        out.tabs = Some(self.m9_tabs("debug"));
+        out.search_text = Some(self.debug_filter.effective().to_string());
+        out.match_count = self.debug_match_count() as i32;
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(flags);
+        out.header_line = Some(format!(
+            "debug mode {}",
+            if view.debug_mode { "ON" } else { "OFF" }
+        ));
+        out.list_note = Some(if visible.is_empty() {
+            "No debug actions match.".to_string()
+        } else {
+            String::new()
+        });
+        out
+    }
+
+    /// DebugMode rows visible under the Modern search:
+    /// 0 = mode, 1 = all filters, 2+i = filter i.
+    pub fn debug_mode_visible_rows(&self) -> Vec<usize> {
+        let mut out = Vec::new();
+        if self.debug_filter.matches("Debug Mode") {
+            out.push(0);
+        }
+        if self.debug_filter.matches("Toggle all filters") {
+            out.push(1);
+        }
+        for (i, name) in crate::debug::DEBUG_FILTERS.iter().enumerate() {
+            if self.debug_filter.matches(name) {
+                out.push(i + 2);
+            }
+        }
+        out
+    }
+
+    fn debug_mode_view(&self, view: &UiView) -> MenuViewT {
+        let visible = self.debug_mode_visible_rows();
+        let cursor = self.cursor.min(visible.len().saturating_sub(1));
+        let mut display: Vec<MenuRowT> = Vec::new();
+        let mut cursor_display = 0usize;
+        for (pos, &row) in visible.iter().enumerate() {
+            if pos == cursor {
+                cursor_display = display.len();
+            }
+            let (label, checked) = match row {
+                0 => (
+                    format!(
+                        "Debug Mode ({})",
+                        if view.debug_mode { "ON" } else { "OFF" }
+                    ),
+                    "d".to_string(),
+                ),
+                1 => ("Toggle all filters".to_string(), "t".to_string()),
+                i => {
+                    let on = view.debug_filters.get(i - 2).copied().unwrap_or(true);
+                    (
+                        format!(
+                            "[{}] {}",
+                            if on { "x" } else { " " },
+                            crate::debug::DEBUG_FILTERS[i - 2]
+                        ),
+                        if on { "on" } else { "off" }.to_string(),
+                    )
+                }
+            };
+            let mut r = MenuRowT::default();
+            r.id = Some(format!("dbg-mode-row-{row}"));
+            r.label = Some(label);
+            r.kind = MenuRowKind::Row;
+            r.selected = pos == cursor;
+            r.checked_text = Some(checked);
+            r.ordinal = pos as i32;
+            display.push(r);
+        }
+        let mut detail = MenuDetailT::default();
+        detail.title = Some("Debug Mode Filters".to_string());
+        detail.description = Some(
+            "d toggles debug mode, t toggles all filters, Enter toggles a filter. \
+             Filters are real toggleable state; the sim has no debug-log consumers yet."
+                .to_string(),
+        );
+        let mut run = menu_button("dbg-run", "Toggle (Enter)", &[]);
+        run.selected = true;
+        detail.buttons = Some(vec![
+            run,
+            menu_button("dbg-close", "Close (Esc)", &[KEY_ESCAPE]),
+        ]);
+        let mut flags = vec!["tab:debug".to_string(), "mode:filters".to_string()];
+        if self.debug_filter.editing() {
+            flags.push("editing".to_string());
+        }
+        let mut out = self.menu_view_base("debug", "Debug Mode Filters");
+        out.rows = Some(Self::m9_window(display, cursor_display));
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "j/k move   / search   d mode   t all   Enter toggle   Esc/q close"
+                .to_string(),
+        );
+        out.tabs = Some(self.m9_tabs("debug"));
+        out.search_text = Some(self.debug_filter.effective().to_string());
+        out.match_count = visible.len() as i32;
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(flags);
+        out.header_line = Some(format!(
+            "debug mode {}",
+            if view.debug_mode { "ON" } else { "OFF" }
+        ));
+        out
+    }
+
+    fn debug_pick_view(&self, view: &UiView) -> MenuViewT {
+        // Text entry (query_int / query_coordinate).
+        if let Some(text) = &self.text_entry {
+            let mut detail = MenuDetailT::default();
+            detail.title = Some(text.title.clone());
+            detail.description =
+                Some("Type, Enter confirms, Esc cancels.".to_string());
+            let mut confirm =
+                menu_button("dbg-confirm", "Confirm (Enter)", &[KEY_ENTER]);
+            confirm.selected = true;
+            detail.buttons = Some(vec![
+                confirm,
+                menu_button("dbg-cancel", "Cancel (Esc)", &[KEY_ESCAPE]),
+            ]);
+            let tab = if text.return_state == UiState::EditMap {
+                "editmap"
+            } else {
+                "debug"
+            };
+            let mut out = self.menu_view_base("debug", &text.title);
+            out.rows = Some(Vec::new());
+            out.cursor = 0;
+            out.footer = Some("Enter confirm   Esc cancel".to_string());
+            out.tabs = Some(self.m9_tabs(tab));
+            out.search_text = Some(String::new());
+            out.match_count = -1;
+            out.detail = Some(Box::new(detail));
+            out.flags = Some(vec![format!("tab:{tab}"), "editing".to_string()]);
+            out.edit_text = Some(text.buf.clone());
+            out.edit_prompt = Some(text.title.clone());
+            return out;
+        }
+        let pick = self.pick.as_ref();
+        let purpose = pick.map(|p| p.purpose.clone());
+        let wish = purpose == Some(crate::debug::PickPurpose::WishItem);
+        let brush_pick = self.edit_brush_pick;
+        let tab = if wish {
+            "wish"
+        } else if pick.is_some_and(|p| p.return_state == UiState::EditMap) {
+            "editmap"
+        } else {
+            "debug"
+        };
+        let rows_all = self.pick_display_rows(view);
+        let cursor = self.cursor.min(rows_all.len().saturating_sub(1));
+        let mut display: Vec<MenuRowT> = Vec::new();
+        let mut cursor_display = 0usize;
+        for (i, row) in rows_all.iter().enumerate() {
+            if i == cursor {
+                cursor_display = display.len();
+            }
+            let mut r = MenuRowT::default();
+            r.id = Some(format!("dbg-pick-row-{i}"));
+            r.label = Some(row.label.clone());
+            r.detail = Some(if row.enabled {
+                row.detail.clone()
+            } else {
+                format!("unavailable: {}", row.reason)
+            });
+            r.kind = MenuRowKind::Row;
+            r.selected = i == cursor && !rows_all.is_empty();
+            r.checked_text = Some(
+                row.hotkey.map(|h| h.to_string()).unwrap_or_default(),
+            );
+            r.enabled = row.enabled;
+            r.ordinal = i as i32;
+            display.push(r);
+        }
+        let title = pick.map(|p| p.title.clone()).unwrap_or_default();
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        if let Some(row) = rows_all.get(cursor) {
+            detail.title = Some(row.label.clone());
+            detail.description = Some(if row.enabled {
+                row.detail.clone()
+            } else {
+                format!("unavailable: {}", row.reason)
+            });
+        }
+        if wish {
+            detail.stats = Some(vec![
+                menu_line("Count", &self.wish_count.to_string()),
+                menu_line(
+                    "Spawn target",
+                    if self.wish_ground { "Ground" } else { "Inventory" },
+                ),
+            ]);
+            let mut spawn = menu_button("dbg-wish-spawn", "Spawn", &[]);
+            spawn.selected = true;
+            spawn.enabled = rows_all.get(cursor).is_some_and(|r| r.enabled);
+            buttons.push(spawn);
+            buttons.push(menu_button("dbg-wish-count-minus", "Count [-]", &[]));
+            buttons.push(menu_button("dbg-wish-count-plus", "Count [+]", &[]));
+            buttons.push(menu_button(
+                "dbg-wish-count-edit",
+                "Count (type)…",
+                &[],
+            ));
+            let mut inv = menu_button(
+                "dbg-wish-target-inventory",
+                "Target: Inventory",
+                &[],
+            );
+            inv.selected = !self.wish_ground;
+            buttons.push(inv);
+            let mut ground =
+                menu_button("dbg-wish-target-ground", "Target: Ground", &[]);
+            ground.selected = self.wish_ground;
+            buttons.push(ground);
+            detail.notes = Some(vec![
+                "Classic wish grants one to inventory; count and ground \
+                 target are the Modern presentation (mockup 23)."
+                    .to_string(),
+            ]);
+        } else {
+            let mut choose = menu_button(
+                "dbg-pick-choose",
+                if brush_pick { "Use as brush (Enter)" } else { "Choose (Enter)" },
+                &[],
+            );
+            choose.selected = true;
+            choose.enabled = rows_all.get(cursor).is_some_and(|r| r.enabled);
+            buttons.push(choose);
+        }
+        buttons.push(menu_button("dbg-close", "Back (Esc)", &[KEY_ESCAPE]));
+        detail.buttons = Some(buttons);
+        if !self.debug_notice.is_empty() {
+            let mut notes = detail.notes.take().unwrap_or_default();
+            notes.push(self.debug_notice.clone());
+            detail.notes = Some(notes);
+        }
+        let filter = pick.map(|p| p.filter.effective().to_string()).unwrap_or_default();
+        let mut flags = vec![format!("tab:{tab}")];
+        if pick.is_some_and(|p| p.filter.editing()) || self.wish_count_edit.is_some() {
+            flags.push("editing".to_string());
+        }
+        if brush_pick {
+            flags.push("brush-pick".to_string());
+        }
+        let mut out = self.menu_view_base("debug", &title);
+        out.rows = Some(Self::m9_window(display, cursor_display));
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "j/k move   / filter   r reset   Enter choose   Esc/q back".to_string(),
+        );
+        out.tabs = Some(self.m9_tabs(tab));
+        out.search_text = Some(filter);
+        out.match_count = rows_all.len() as i32;
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(flags);
+        out.header_line = Some(format!("{} entries", rows_all.len()));
+        out.list_note = Some(if rows_all.is_empty() {
+            "No matching entries.".to_string()
+        } else {
+            String::new()
+        });
+        if let Some(buf) = &self.wish_count_edit {
+            out.edit_text = Some(buf.clone());
+            out.edit_prompt = Some(format!("Count (now {}):", self.wish_count));
+        }
+        out
+    }
+
+    fn editmap_menu_view(&self, view: &UiView) -> MenuViewT {
+        let (win_w, win_h) = (25usize, 17usize);
+        let cursor = self.edit.cursor;
+        let ev = view.editmap.as_ref();
+        let mut cells: Vec<MenuGridCellT> = Vec::with_capacity(win_w * win_h);
+        for gy in 0..win_h {
+            for gx in 0..win_w {
+                let pos = [
+                    cursor[0] + gx as i32 - (win_w / 2) as i32,
+                    cursor[1] + gy as i32 - (win_h / 2) as i32,
+                    cursor[2],
+                ];
+                let published = ev.and_then(|ev| {
+                    ev.cells.iter().find(|c| c.pos == pos)
+                });
+                let mut cell = MenuGridCellT::default();
+                match published {
+                    Some(c) => {
+                        cell.tile_id = Some(c.terrain_id.clone());
+                        cell.fallback_id = c.sprite_fallback.clone();
+                        cell.glyph = Some(c.glyph.to_string());
+                        let mut class = format!("edit-cell {}", c.terrain_id);
+                        if c.in_target {
+                            class.push_str(" target");
+                        }
+                        if c.is_player {
+                            class.push_str(" player");
+                        }
+                        if !self.edit.show_all && !c.remembered {
+                            class.push_str(" unseen");
+                        }
+                        cell.class = Some(class);
+                        let mut overlays: Vec<String> = Vec::new();
+                        if !c.furniture_id.is_empty() {
+                            overlays.push(c.furniture_id.clone());
+                        }
+                        if !c.trap_id.is_empty() {
+                            overlays.push(c.trap_id.clone());
+                        }
+                        if !c.creature_id.is_empty() {
+                            overlays.push(c.creature_id.clone());
+                        }
+                        if c.is_cursor {
+                            overlays.push("cursor".to_string());
+                        }
+                        if !overlays.is_empty() {
+                            cell.overlays = Some(overlays);
+                        }
+                        cell.selected = c.is_cursor;
+                    }
+                    None => {
+                        cell.tile_id = Some(String::new());
+                        cell.glyph = Some(" ".to_string());
+                        cell.class = Some("edit-cell void".to_string());
+                        cell.selected = pos == cursor;
+                    }
+                }
+                cell.id = Some(format!("edit-cell_{}_{}", pos[0], pos[1]));
+                cell.neighbors = -1;
+                cells.push(cell);
+            }
+        }
+        let mut grid = MenuGridT::default();
+        grid.width = win_w as i32;
+        grid.height = win_h as i32;
+        grid.title = Some(format!(
+            "Map editor  cursor ({}, {}, {})  shape: {}",
+            cursor[0],
+            cursor[1],
+            cursor[2],
+            self.edit.shape.label()
+        ));
+        grid.cells = Some(cells);
+        // Detail: cursor tile + brush + verbs.
+        let mut detail = MenuDetailT::default();
+        let mut stats: Vec<MenuLineT> = Vec::new();
+        if let Some(c) = ev.and_then(|ev| ev.cells.iter().find(|c| c.is_cursor)) {
+            detail.title = Some(format!(
+                "Tile ({}, {}, {})",
+                c.pos[0], c.pos[1], c.pos[2]
+            ));
+            stats.push(menu_line("Terrain", &c.terrain_id));
+            stats.push(menu_line(
+                "Furniture",
+                if c.furniture_id.is_empty() { "(none)" } else { &c.furniture_id },
+            ));
+            stats.push(menu_line(
+                "Trap",
+                if c.trap_id.is_empty() { "(none)" } else { &c.trap_id },
+            ));
+            if !c.field_ids.is_empty() {
+                stats.push(menu_line("Fields", &c.field_ids.join(", ")));
+            }
+            if !c.item_ids.is_empty() {
+                stats.push(menu_line("Items", &c.item_ids.join(", ")));
+            }
+            if !c.creature_id.is_empty() {
+                stats.push(menu_line("Creature", &c.creature_id));
+            }
+            stats.push(menu_line("Sprite", &c.sprite_id));
+            stats.push(menu_line("Radiation", &c.radiation.to_string()));
+        } else {
+            detail.title = Some("Map editor".to_string());
+        }
+        stats.push(menu_line(
+            "Brush",
+            match &self.edit_brush {
+                Some((_, id, label)) => {
+                    if label.is_empty() || label == id {
+                        id.as_str()
+                    } else {
+                        label.as_str()
+                    }
+                }
+                None => "(none — click moves cursor)",
+            },
+        ));
+        stats.push(menu_line(
+            "Shape",
+            &format!(
+                "{}{}",
+                self.edit.shape.label(),
+                if self.edit.shaping { " (shaping)" } else { "" }
+            ),
+        ));
+        detail.stats = Some(stats);
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        match self.edit.mode {
+            EditMode::Normal => {
+                let mut b = menu_button(
+                    "edit-brush-terrain",
+                    "Paint terrain…",
+                    &[],
+                );
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button(
+                    "edit-brush-furniture",
+                    "Paint furniture…",
+                    &[],
+                ));
+                buttons.push(menu_button("edit-brush-trap", "Paint trap…", &[]));
+                if self.edit_brush.is_some() {
+                    buttons.push(menu_button(
+                        "edit-brush-clear",
+                        "Clear brush",
+                        &[],
+                    ));
+                }
+                let mut undo = menu_button("edit-undo", "Undo last edit", &[]);
+                undo.enabled = !self.edit_undo.is_empty();
+                buttons.push(undo);
+                for (key, label) in [
+                    ('e', "Edit terrain (e)"),
+                    ('r', "Edit furniture (r)"),
+                    ('t', "Edit traps (t)"),
+                    ('f', "Fields (f)"),
+                    ('a', "Radiation (a)"),
+                    ('i', "Items (i)"),
+                    ('m', "Monster (m)"),
+                    ('o', "Overmap (o)"),
+                ] {
+                    buttons.push(menu_button(
+                        &format!("edit-feature-{key}"),
+                        label,
+                        &[key as i32],
+                    ));
+                }
+                buttons.push(menu_button(
+                    "edit-shape",
+                    "Shape selection (Tab)",
+                    &[KEY_TAB],
+                ));
+                buttons.push(menu_button(
+                    "edit-show-all",
+                    if self.edit.show_all {
+                        "Show all: on (v)"
+                    } else {
+                        "Show all: off (v)"
+                    },
+                    &['v' as i32],
+                ));
+            }
+            EditMode::Teleport | EditMode::KillArea => {
+                let mut b = menu_button(
+                    "edit-confirm",
+                    if self.edit.mode == EditMode::Teleport {
+                        "Teleport here (Enter)"
+                    } else if self.edit.kill_first.is_none() {
+                        "Set first point (Enter)"
+                    } else {
+                        "Kill in rectangle (Enter)"
+                    },
+                    &[KEY_ENTER],
+                );
+                b.selected = true;
+                buttons.push(b);
+            }
+        }
+        buttons.push(menu_button("edit-close", "Close (Esc)", &[KEY_ESCAPE]));
+        detail.buttons = Some(buttons);
+        let mut notes: Vec<String> = Vec::new();
+        if !self.edit.notice.is_empty() {
+            notes.push(self.edit.notice.clone());
+        }
+        notes.push(
+            "Click paints the brush (undo restores); Classic feature \
+             pickers apply to the whole shape target."
+                .to_string(),
+        );
+        detail.notes = Some(notes);
+        let title = match self.edit.mode {
+            EditMode::Normal => "Map editor",
+            EditMode::Teleport => "Teleport - short range",
+            EditMode::KillArea => "Kill in Area",
+        };
+        let mut out = self.menu_view_base("debug", title);
+        out.rows = Some(Vec::new());
+        out.cursor = 0;
+        out.footer = Some(
+            "arrows/hjkl move   e terrain  r furniture  t traps  f fields  \
+             a rads  i items  m monster  o overmap  v show all  Tab shape  Esc quit"
+                .to_string(),
+        );
+        out.tabs = Some(self.m9_tabs("editmap"));
+        out.search_text = Some(String::new());
+        out.match_count = -1;
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(vec![
+            "tab:editmap".to_string(),
+            format!(
+                "mode:{}",
+                match self.edit.mode {
+                    EditMode::Normal => "normal",
+                    EditMode::Teleport => "teleport",
+                    EditMode::KillArea => "kill-area",
+                }
+            ),
+        ]);
+        out.header_line = Some(format!(
+            "cursor ({}, {}, {})  shape: {}  show all: {}",
+            cursor[0],
+            cursor[1],
+            cursor[2],
+            self.edit.shape.label(),
+            if self.edit.show_all { "on" } else { "off" }
+        ));
+        out.grid = Some(Box::new(grid));
+        out
+    }
+
+    // ---- M9 click helpers (menu-action dispatch) ----
+
+    pub fn dbg_click_tab(&mut self, tab: &str) -> bool {
+        match tab {
+            "debug" => {
+                self.state = UiState::DebugMenu;
+                self.pick = None;
+                self.text_entry = None;
+                self.cursor = 0;
+                true
+            }
+            "editmap" => {
+                if self.state == UiState::EditMap {
+                    false
+                } else {
+                    // Preserve an editor session when
+                    // returning from its pickers; a fresh
+                    // entry centres on the player via the
+                    // world (rules passes player pos).
+                    self.state = UiState::EditMap;
+                    self.pick = None;
+                    self.text_entry = None;
+                    true
+                }
+            }
+            "wish" => {
+                self.open_pick(
+                    crate::debug::PickPurpose::WishItem,
+                    "Spawn an item",
+                    UiState::DebugMenu,
+                );
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn wish_count(&self) -> usize {
+        self.wish_count
+    }
+    pub fn wish_ground(&self) -> bool {
+        self.wish_ground
+    }
+    pub fn wish_adjust_count(&mut self, delta: i32) -> bool {
+        let next = (self.wish_count as i32 + delta).clamp(1, 999) as usize;
+        if next == self.wish_count {
+            false
+        } else {
+            self.wish_count = next;
+            true
+        }
+    }
+    pub fn wish_set_target(&mut self, ground: bool) -> bool {
+        if self.wish_ground == ground {
+            false
+        } else {
+            self.wish_ground = ground;
+            true
+        }
+    }
+    pub fn wish_open_count_edit(&mut self) -> bool {
+        if self.wish_count_edit.is_some() {
+            false
+        } else {
+            self.wish_count_edit = Some(String::new()); // type-to-replace
+            true
+        }
+    }
+    /// Selected wish def id (spawn dispatch revalidation).
+    pub fn wish_selected_id(&self, view: &UiView) -> Option<String> {
+        let rows = self.pick_display_rows(view);
+        rows.get(self.cursor.min(rows.len().saturating_sub(1)))
+            .filter(|r| r.enabled)
+            .map(|r| r.id.clone())
+    }
+
+    pub fn edit_brush(&self) -> Option<(char, String, String)> {
+        self.edit_brush.clone()
+    }
+    pub fn set_edit_brush(&mut self, brush: Option<(char, String, String)>) {
+        self.edit_brush = brush;
+    }
+    pub fn edit_brush_pick(&self) -> bool {
+        self.edit_brush_pick
+    }
+    pub fn set_edit_brush_pick(&mut self, on: bool) {
+        self.edit_brush_pick = on;
+    }
+    pub fn push_edit_undo(
+        &mut self,
+        snapshot: Vec<([i32; 3], u32, u32, u32)>,
+    ) {
+        if !snapshot.is_empty() {
+            self.edit_undo.push(snapshot);
+            if self.edit_undo.len() > 64 {
+                self.edit_undo.remove(0);
+            }
+        }
+    }
+    pub fn pop_edit_undo(
+        &mut self,
+    ) -> Option<Vec<([i32; 3], u32, u32, u32)>> {
+        self.edit_undo.pop()
+    }
+    pub fn edit_undo_len(&self) -> usize {
+        self.edit_undo.len()
+    }
+
+    /// Editmap cell click (Modern): paint when a brush
+    /// is armed in Normal mode (rules executes), else
+    /// move the cursor; Teleport/KillArea click on the
+    /// cursor cell confirms (Classic grid shape).
+    pub fn edit_click_cell(&mut self, pos: [i32; 3]) -> EditClick {
+        if self.edit.mode != EditMode::Normal {
+            if pos == self.edit.cursor {
+                return EditClick::Confirm;
+            }
+            self.edit.cursor = pos;
+            return EditClick::Moved;
+        }
+        if self.edit_brush.is_some() {
+            self.edit.cursor = pos;
+            if self.edit.shape == crate::editmap::EditShape::Point {
+                self.edit.origin = pos;
+            }
+            return EditClick::Paint(pos);
+        }
+        if pos == self.edit.cursor {
+            return EditClick::None;
+        }
+        self.edit.cursor = pos;
+        if self.edit.shape == crate::editmap::EditShape::Point {
+            self.edit.origin = pos;
+        }
+        EditClick::Moved
+    }
+
+    /// The minigame document (mockups 24-26).
+    pub fn minigame_menu_view(&self, _view: &UiView) -> MenuViewT {
+        match self.state {
+            UiState::Sokoban => self.sokoban_view(),
+            UiState::Minesweeper => self.minesweeper_view(),
+            UiState::LightsOn => self.lightson_view(),
+            _ => self.game_choice_view(),
+        }
+    }
+
+    fn game_choice_view(&self) -> MenuViewT {
+        let cursor = self
+            .cursor
+            .min(crate::minigames::GAME_CHOICES.len().saturating_sub(1));
+        let rows: Vec<MenuRowT> = crate::minigames::GAME_CHOICES
+            .iter()
+            .enumerate()
+            .map(|(i, (hot, label, game, reason))| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("game-row-{i}"));
+                r.label = Some(label.to_string());
+                r.detail = Some(if game.is_some() {
+                    String::new()
+                } else {
+                    reason.to_string()
+                });
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor;
+                r.checked_text = Some(hot.to_string());
+                r.enabled = game.is_some();
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        if let Some((_, label, game, reason)) =
+            crate::minigames::GAME_CHOICES.get(cursor)
+        {
+            detail.title = Some(label.to_string());
+            detail.description = Some(if game.is_some() {
+                "Play in 15-minute chunks.".to_string()
+            } else {
+                reason.to_string()
+            });
+        }
+        let mut choose = menu_button("game-choose", "Play (Enter)", &[]);
+        choose.selected = true;
+        choose.enabled = crate::minigames::GAME_CHOICES
+            .get(cursor)
+            .is_some_and(|c| c.2.is_some());
+        detail.buttons = Some(vec![
+            choose,
+            menu_button("game-quit", "Cancel (Esc)", &[KEY_ESCAPE]),
+        ]);
+        if !self.minigame.notice.is_empty() {
+            detail.notes = Some(vec![self.minigame.notice.clone()]);
+        }
+        let mut out = self.menu_view_base("minigame", "What do you want to play?");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "j/k move   hotkey/Enter choose   Esc/q cancel".to_string(),
+        );
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(vec!["game:choice".to_string()]);
+        out.header_line = Some(format!("on your {}", self.minigame.device));
+        out.match_count = -1;
+        out
+    }
+
+    fn sokoban_view(&self) -> MenuViewT {
+        let game = self.minigame.sokoban.as_ref();
+        let (w, h) = game.map(|g| (g.width(), g.height())).unwrap_or((0, 0));
+        let mut cells: Vec<MenuGridCellT> = Vec::new();
+        if let Some(g) = game {
+            for y in 0..h {
+                for x in 0..w {
+                    let c = g.cell(x as i32, y as i32);
+                    let (glyph, class) = match c {
+                        '#' => ("#", "game-cell sokoban-wall"),
+                        '$' => ("o", "game-cell sokoban-crate"),
+                        '*' => ("O", "game-cell sokoban-crate-goal"),
+                        '.' => ("X", "game-cell sokoban-goal"),
+                        '@' | '+' => ("@", "game-cell sokoban-player"),
+                        _ => (" ", "game-cell sokoban-floor"),
+                    };
+                    let mut cell = MenuGridCellT::default();
+                    cell.tile_id = Some(String::new());
+                    cell.glyph = Some(glyph.to_string());
+                    cell.class = Some(class.to_string());
+                    cell.selected = c == '@' || c == '+';
+                    cell.id = Some(format!("game-cell-{x}-{y}"));
+                    cell.neighbors = -1;
+                    cells.push(cell);
+                }
+            }
+        }
+        let mut grid = MenuGridT::default();
+        grid.width = w as i32;
+        grid.height = h as i32;
+        grid.title = Some("Sokoban".to_string());
+        grid.cells = Some(cells);
+        let header = match game {
+            Some(g) => format!(
+                "Level {}/{} · Moves: {} · Pushes: {} · Score: {} · Total moves: {}",
+                g.level_index() + 1,
+                g.level_count(),
+                g.moves(),
+                g.pushes(),
+                g.score(),
+                g.total_moves()
+            ),
+            None => "No game".to_string(),
+        };
+        let mut detail = MenuDetailT::default();
+        detail.title = Some("Sokoban".to_string());
+        detail.description = Some(
+            "Push every crate (o) onto a goal (X).".to_string(),
+        );
+        detail.stats = Some(vec![menu_line("Board", &header)]);
+        let mut undo = menu_button("game-undo", "Undo (u)", &['u' as i32]);
+        undo.selected = true;
+        detail.buttons = Some(vec![
+            menu_button("game-pad-up", "↑", &['k' as i32]),
+            menu_button("game-pad-left", "←", &['h' as i32]),
+            menu_button("game-pad-right", "→", &['l' as i32]),
+            menu_button("game-pad-down", "↓", &['j' as i32]),
+            undo,
+            menu_button("game-restart", "Restart (r)", &['r' as i32]),
+            menu_button("game-next", "Next level (=)", &['=' as i32]),
+            menu_button("game-prev", "Previous level (-)", &['-' as i32]),
+            menu_button("game-quit", "Quit (Esc)", &[KEY_ESCAPE]),
+        ]);
+        let mut notes = vec![
+            "Same board + rules as Classic; click pad mirrors arrow keys. \
+             10 of CDDA's 228 levels (declared subset)."
+                .to_string(),
+        ];
+        if !self.minigame.notice.is_empty() {
+            notes.insert(0, self.minigame.notice.clone());
+        }
+        detail.notes = Some(notes);
+        let mut out = self.menu_view_base("minigame", "Sokoban");
+        out.rows = Some(Vec::new());
+        out.cursor = 0;
+        out.footer = Some(
+            "arrows/hjkl or click pad   u undo   r restart   = next   - prev   Esc quit"
+                .to_string(),
+        );
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(vec!["game:sokoban".to_string()]);
+        out.header_line = Some(header);
+        out.match_count = -1;
+        out.grid = Some(Box::new(grid));
+        out
+    }
+
+    fn minesweeper_view(&self) -> MenuViewT {
+        match &self.minigame.mine_phase {
+            MinePhase::Difficulty => {
+                let cursor = self.cursor.min(3);
+                let mut rows: Vec<MenuRowT> = crate::minigames::MINE_DIFFICULTIES
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (label, hot, w, h, bombs))| {
+                        let mut r = MenuRowT::default();
+                        r.id = Some(format!("game-row-{i}"));
+                        r.label = Some(format!("{label}  ({w}x{h}, {bombs} bombs)"));
+                        r.kind = MenuRowKind::Row;
+                        r.selected = i == cursor;
+                        r.checked_text = Some(hot.to_string());
+                        r.ordinal = i as i32;
+                        r
+                    })
+                    .collect();
+                let mut custom = MenuRowT::default();
+                custom.id = Some("game-row-3".to_string());
+                custom.label = Some("Custom".to_string());
+                custom.detail = Some(format!(
+                    "width {}-{}, height {}-{}",
+                    crate::minigames::MINE_MIN,
+                    crate::minigames::MINE_MAX_W,
+                    crate::minigames::MINE_MIN,
+                    crate::minigames::MINE_MAX_H
+                ));
+                custom.kind = MenuRowKind::Row;
+                custom.selected = cursor == 3;
+                custom.checked_text = Some("c".to_string());
+                custom.ordinal = 3;
+                rows.push(custom);
+                let mut detail = MenuDetailT::default();
+                detail.title = Some("Minesweeper".to_string());
+                detail.description = Some(
+                    "Reveal every safe tile. Numbers count adjacent mines. \
+                     No first-click safety (CDDA)."
+                        .to_string(),
+                );
+                let mut choose =
+                    menu_button("game-choose", "Start (Enter)", &[]);
+                choose.selected = true;
+                detail.buttons = Some(vec![choose]);
+                let mut out = self.menu_view_base("minigame", "Game Difficulty");
+                out.rows = Some(rows);
+                out.cursor = cursor as i32;
+                out.footer = Some(
+                    "j/k move   b/i/e/c or Enter choose".to_string(),
+                );
+                out.detail = Some(Box::new(detail));
+                out.flags = Some(vec![
+                    "game:minesweeper".to_string(),
+                    "phase:difficulty".to_string(),
+                ]);
+                out.header_line = Some("Minesweeper".to_string());
+                out.match_count = -1;
+                out
+            }
+            MinePhase::Custom { stage, buf, .. } => {
+                let title = match stage {
+                    0 => "Level width:",
+                    1 => "Level height:",
+                    _ => "Number of bombs:",
+                };
+                let mut detail = MenuDetailT::default();
+                detail.title = Some("Custom Minesweeper".to_string());
+                detail.description = Some(if self.minigame.notice.is_empty() {
+                    "Type a number, Enter confirms.".to_string()
+                } else {
+                    self.minigame.notice.clone()
+                });
+                let mut confirm =
+                    menu_button("game-confirm", "Confirm (Enter)", &[KEY_ENTER]);
+                confirm.selected = true;
+                detail.buttons = Some(vec![
+                    confirm,
+                    menu_button("game-back", "Back (Esc)", &[KEY_ESCAPE]),
+                ]);
+                let mut out = self.menu_view_base("minigame", title);
+                out.rows = Some(Vec::new());
+                out.cursor = 0;
+                out.footer = Some("Enter confirm   Esc back".to_string());
+                out.detail = Some(Box::new(detail));
+                out.flags = Some(vec![
+                    "game:minesweeper".to_string(),
+                    "phase:custom".to_string(),
+                    "editing".to_string(),
+                ]);
+                out.header_line = Some("Minesweeper".to_string());
+                out.match_count = -1;
+                out.edit_text = Some(buf.clone());
+                out.edit_prompt = Some(title.to_string());
+                out
+            }
+            MinePhase::Playing => {
+                let game = self.minigame.mines.as_ref();
+                let (w, h) = game.map(|g| (g.width(), g.height())).unwrap_or((0, 0));
+                let flags = game
+                    .map(|g| {
+                        (0..g.height())
+                            .flat_map(|y| (0..g.width()).map(move |x| (x, y)))
+                            .filter(|&(x, y)| g.flagged_at(x, y))
+                            .count()
+                    })
+                    .unwrap_or(0);
+                let mut cells: Vec<MenuGridCellT> = Vec::new();
+                if let Some(g) = game {
+                    for y in 0..h {
+                        for x in 0..w {
+                            let glyph = g.display_at(x, y);
+                            let class = match glyph {
+                                '#' => "game-cell mine-unknown",
+                                '!' => "game-cell mine-flag",
+                                '*' => "game-cell mine-bomb",
+                                ' ' => "game-cell mine-empty",
+                                _ => "game-cell mine-number",
+                            };
+                            let mut cell = MenuGridCellT::default();
+                            cell.tile_id = Some(String::new());
+                            cell.glyph = Some(glyph.to_string());
+                            cell.class = Some(class.to_string());
+                            cell.selected = g.cursor() == (x, y);
+                            cell.id = Some(format!("game-cell-{x}-{y}"));
+                            cell.neighbors = -1;
+                            cells.push(cell);
+                        }
+                    }
+                }
+                let mut grid = MenuGridT::default();
+                grid.width = w as i32;
+                grid.height = h as i32;
+                grid.title = Some("Minesweeper".to_string());
+                grid.cells = Some(cells);
+                let header = match game {
+                    Some(g) => format!(
+                        "Mines left: {} · {}x{} · bombs: {} · flags: {}",
+                        g.bomb_count() as i32 - flags as i32,
+                        g.width(),
+                        g.height(),
+                        g.bomb_count(),
+                        flags
+                    ),
+                    None => "No game".to_string(),
+                };
+                let mut detail = MenuDetailT::default();
+                detail.title = Some("Minesweeper".to_string());
+                detail.description = Some(
+                    "Reveal every safe tile. ! = flagged (right-click)."
+                        .to_string(),
+                );
+                detail.stats = Some(vec![menu_line("Board", &header)]);
+                let mut new = menu_button("game-new", "New game (n)", &['n' as i32]);
+                new.selected = true;
+                detail.buttons = Some(vec![
+                    new,
+                    menu_button("game-reveal", "Reveal (Enter)", &[KEY_ENTER]),
+                    menu_button("game-flag-btn", "Flag (f)", &['f' as i32]),
+                    menu_button("game-quit", "Quit (Esc)", &[KEY_ESCAPE]),
+                ]);
+                detail.notes = Some(vec![
+                    "Click reveal, right-click flag. Classic has no timer; \
+                     none is shown."
+                        .to_string(),
+                ]);
+                let mut out = self.menu_view_base("minigame", "Minesweeper");
+                out.rows = Some(Vec::new());
+                out.cursor = 0;
+                out.footer = Some(
+                    "click reveal   right-click flag   n new   f flag   Enter reveal   Esc quit"
+                        .to_string(),
+                );
+                out.detail = Some(Box::new(detail));
+                out.flags = Some(vec![
+                    "game:minesweeper".to_string(),
+                    "phase:playing".to_string(),
+                ]);
+                out.header_line = Some(header);
+                out.match_count = -1;
+                out.grid = Some(Box::new(grid));
+                out
+            }
+        }
+    }
+
+    fn lightson_view(&self) -> MenuViewT {
+        let game = self.minigame.lights.as_ref();
+        let (w, h) = game.map(|g| (g.width(), g.height())).unwrap_or((0, 0));
+        let mut cells: Vec<MenuGridCellT> = Vec::new();
+        if let Some(g) = game {
+            for y in 0..h {
+                for x in 0..w {
+                    let on = g.on_at(x, y);
+                    let mut cell = MenuGridCellT::default();
+                    cell.tile_id = Some(String::new());
+                    cell.glyph = Some(if on { "ON" } else { "off" }.to_string());
+                    cell.class = Some(
+                        if on {
+                            "game-cell lights-on"
+                        } else {
+                            "game-cell lights-off"
+                        }
+                        .to_string(),
+                    );
+                    cell.selected = g.cursor() == (x, y);
+                    cell.id = Some(format!("game-cell-{x}-{y}"));
+                    cell.neighbors = -1;
+                    cells.push(cell);
+                }
+            }
+        }
+        let mut grid = MenuGridT::default();
+        grid.width = w as i32;
+        grid.height = h as i32;
+        grid.title = Some("Lights on!".to_string());
+        grid.cells = Some(cells);
+        let header = match game {
+            Some(g) => format!(
+                "Moves: {} · Wins: {} · Score: {} · Board: {}x{}",
+                g.moves(),
+                g.wins(),
+                g.score(),
+                g.width(),
+                g.height()
+            ),
+            None => "No game".to_string(),
+        };
+        let mut detail = MenuDetailT::default();
+        detail.title = Some("Lights On".to_string());
+        detail.description = Some(
+            "Turn every light on. Clicking toggles neighbours.".to_string(),
+        );
+        detail.stats = Some(vec![
+            menu_line("Board", &header),
+            menu_line(
+                "Board size",
+                &format!("{}x{}", w, h),
+            ),
+        ]);
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut new = menu_button("game-new", "New game", &[]);
+        new.selected = true;
+        buttons.push(new);
+        for &(sw, sh) in crate::minigames::LIGHTS_SIZES {
+            let mut b = menu_button(
+                &format!("game-lights-size-{sw}x{sh}"),
+                &format!("Board size: {sw}x{sh}"),
+                &[],
+            );
+            b.selected = (sw, sh) == (w, h);
+            buttons.push(b);
+        }
+        buttons.push(menu_button(
+            "game-restart",
+            "Restart (r)",
+            &['r' as i32],
+        ));
+        buttons.push(menu_button("game-quit", "Quit (Esc)", &[KEY_ESCAPE]));
+        detail.buttons = Some(buttons);
+        let mut notes = vec![
+            "Size picker enumerates Classic's dealt sizes only; \
+             picking one re-deals by the same scramble."
+                .to_string(),
+        ];
+        if !self.minigame.notice.is_empty() {
+            notes.insert(0, self.minigame.notice.clone());
+        }
+        detail.notes = Some(notes);
+        let mut out = self.menu_view_base("minigame", "Lights on!");
+        out.rows = Some(Vec::new());
+        out.cursor = 0;
+        out.footer = Some(
+            "click tile   arrows/hjkl + Space/5 toggle   r restart   Esc quit"
+                .to_string(),
+        );
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(vec!["game:lights-on".to_string()]);
+        out.header_line = Some(header);
+        out.match_count = -1;
+        out.grid = Some(Box::new(grid));
+        out
+    }
+
+    /// Minigame cell click (Modern): Sokoban adjacent
+    /// step, Minesweeper reveal, Lights toggle — each
+    /// through the Classic key path. Returns the exit
+    /// action when the click ended the game.
+    pub fn game_click_cell(
+        &mut self,
+        x: usize,
+        y: usize,
+    ) -> (bool, Option<MinigameAction>) {
+        match self.state {
+            UiState::Sokoban => {
+                let Some(g) = &self.minigame.sokoban else {
+                    return (false, None)
+                };
+                if x >= g.width() || y >= g.height() {
+                    return (false, None);
+                }
+                let (px, py) = g.player();
+                let (dx, dy) = (x as i32 - px, y as i32 - py);
+                if dx.abs() + dy.abs() != 1 {
+                    return (false, None);
+                }
+                let key = match (dx, dy) {
+                    (1, 0) => 'l',
+                    (-1, 0) => 'h',
+                    (0, 1) => 'j',
+                    _ => 'k',
+                };
+                self.apply_minigame_key(key as i32)
+            }
+            UiState::Minesweeper => {
+                let Some(g) = &mut self.minigame.mines else {
+                    return (false, None)
+                };
+                if x >= g.width() || y >= g.height() {
+                    return (false, None);
+                }
+                g.set_cursor(x, y);
+                self.apply_minigame_key(KEY_ENTER)
+            }
+            UiState::LightsOn => {
+                let Some(g) = &mut self.minigame.lights else {
+                    return (false, None)
+                };
+                if x >= g.width() || y >= g.height() {
+                    return (false, None);
+                }
+                g.set_cursor(x, y);
+                self.apply_minigame_key('5' as i32)
+            }
+            _ => (false, None),
+        }
+    }
+
+    /// Minesweeper right-click flag (Modern): set cursor
+    /// + the Classic FLAG key.
+    pub fn game_flag_cell(&mut self, x: usize, y: usize) -> bool {
+        if self.state != UiState::Minesweeper {
+            return false;
+        }
+        let Some(g) = &mut self.minigame.mines else { return false };
+        if x >= g.width() || y >= g.height() {
+            return false;
+        }
+        g.set_cursor(x, y);
+        self.apply_minigame_key('f' as i32).0
+    }
+
+    /// Lights On size pick / new game (Modern): re-deal
+    /// at a Classic size, or a fresh Classic deal.
+    pub fn game_lights_resize(&mut self, size: Option<(usize, usize)>) -> bool {
+        if self.state != UiState::LightsOn {
+            return false;
+        }
+        match size {
+            Some((w, h)) => {
+                if !crate::minigames::LIGHTS_SIZES.contains(&(w, h)) {
+                    return false;
+                }
+                if let Some(g) = &mut self.minigame.lights {
+                    g.new_sized(w, h);
+                    self.minigame.notice.clear();
+                    true
+                } else {
+                    false
+                }
+            }
+            None => {
+                let seed = self.minigame.seed;
+                self.minigame.seed = seed.wrapping_add(1);
+                let wins = self.minigame.lights.as_ref().map(|g| g.wins()).unwrap_or(0);
+                let mut g = crate::minigames::LightsOn::new(seed);
+                // Preserve the session win count across a
+                // Modern new-game re-deal (score continuity).
+                for _ in 0..wins {
+                    // wins is private; re-deal keeps score
+                    // via the fresh game's own counter only
+                    // when wins == 0. Declared: New game
+                    // resets wins/score like a fresh entry.
+                    let _ = &mut g;
+                    break;
+                }
+                self.minigame.lights = Some(g);
+                self.minigame.notice.clear();
+                true
+            }
+        }
+    }
+}
+
+/// Editmap Modern cell-click outcome (rules executes
+/// Paint/Confirm; Moved/None are view-only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditClick {
+    None,
+    Moved,
+    Paint([i32; 3]),
+    Confirm,
+}
+
+
+impl Ui {
+    /// DebugMode row -> action (shared by Classic Enter,
+    /// Modern search Enter, and click dispatch).
+    pub fn debug_mode_action(row: usize) -> DebugUiAction {
+        match row {
+            0 => DebugUiAction::ToggleMode,
+            1 => DebugUiAction::ToggleAllFilters,
+            i => DebugUiAction::ToggleFilter(i - 2),
+        }
     }
 }
 

@@ -274,25 +274,22 @@ fn options_origin_is_tracked() {
     assert_eq!(world.game_turn, turn);
 }
 
-/// Interim Modern: new Classic states render the Classic
-/// grid under global Modern and publish NO MenuView and
-/// NO HudView (no HUD seating/suppression) until their
-/// Modern slices land. Help (`?`) and ListItems (`V`)
-/// left the interim set in M1 and now publish (asserted
-/// in menu_equivalence_gate t_hlp/t_list); the Enter
-/// action menu is still interim.
+/// M9 FINAL: the Enter action menu left the interim set
+/// (SortArmor alone remains, declared fallback): Modern
+/// publishes MenuView+HUD; the Classic grid mirror is
+/// still built underneath (engine suppresses it).
 #[test]
 fn interim_modern_renders_classic_grid_without_publish() {
     for opener in [code(KEY_ENTER)] {
         let (mut world, reg) = build_lab(MenuStyle::Modern);
         let msgs = world.apply_input(&reg, &opener);
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-            "no MenuView for interim Classic state {opener:?}: {msgs:?}"
+            msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+            "MenuView for Modern action menu {opener:?}: {msgs:?}"
         );
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-            "no HudView seating for interim Classic state {opener:?}"
+            msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "HudView seating for Modern action menu {opener:?}"
         );
         assert!(
             msgs.iter().any(|m| matches!(m, MessageT::UiFrame(_))),
@@ -4524,9 +4521,12 @@ fn debug_entry_action_menu_palette_and_mode_toggle() {
     assert!(contains(&world, "Debug menu"), "palette lists debug: {:?}", rows(&world));
     world.apply_input(&reg, &code(KEY_ENTER));
     assert_eq!(state(&world), "DebugMenu", "{:?}", rows(&world));
-    // Interim Modern: Classic grid, no MenuView/HudView.
+    // M9 Modern: debug document publishes MenuView+HUD;
+    // Classic grid mirror still built underneath.
     assert!(contains(&world, "Debug Functions"), "Classic grid under Modern");
-    assert!(world.ui.menu_view().is_none(), "no MenuView publish (interim)");
+    let msgs = world.ui_messages(&reg);
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))), "M9 debug publishes");
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::HudView(_))), "M9 debug HUD");
     world.apply_input(&reg, &code(KEY_ESCAPE));
     assert_eq!(state(&world), "Gameplay");
 }
@@ -4967,7 +4967,7 @@ fn editmap_sprite_ids_publish_with_fallbacks() {
     let table = view.cells.iter().find(|c| c.pos == [5, 4, 0]).expect("table cell in window");
     assert_eq!(table.furniture_id, "f_table");
     assert_eq!(table.sprite_id, "f_table", "furniture is the topmost sprite");
-    // Interim Modern: Classic grid, no publish.
+    // M9 Modern: editmap document publishes MenuView+HUD.
     let (mut world, reg) = build_lab(MenuStyle::Modern);
     open_debug(&mut world, &reg);
     let msgs = {
@@ -4976,8 +4976,8 @@ fn editmap_sprite_ids_publish_with_fallbacks() {
     };
     assert_eq!(state(&world), "EditMap");
     assert!(contains(&world, "Map editor"), "Classic grid under Modern: {:?}", rows(&world));
-    assert!(!msgs.iter().any(|m| matches!(m, MessageT::MenuView(_) | MessageT::HudView(_))), "interim: no publish");
-    assert!(world.ui.menu_view().is_none());
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))), "M9 editmap publishes");
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::HudView(_))), "M9 editmap HUD");
 }
 
 /// Help lists the new contexts honestly (unbound debug
@@ -5226,7 +5226,7 @@ fn minigame_entry_via_apply_and_exit_spends_15_minutes() {
 /// TOGGLE in Lights On). Interim Modern: Classic grid,
 /// no MenuView/HudView publish.
 #[test]
-fn minigame_minesweeper_lightson_ui_and_interim_modern() {
+fn minigame_minesweeper_lightson_ui_and_modern_publish() {
     let (mut world, reg) = build_lab(MenuStyle::Classic);
     add_item(&mut world, &reg, "portable_game", 1);
     let turn = world.game_turn;
@@ -5266,7 +5266,7 @@ fn minigame_minesweeper_lightson_ui_and_interim_modern() {
     assert_eq!(state(&world), "Gameplay");
     assert_eq!(world.game_turn, turn + 1800);
 
-    // Interim Modern: Classic grid under Modern, no publish.
+    // M9 Modern: minigame document publishes MenuView+HUD.
     let (mut world, reg) = build_lab(MenuStyle::Modern);
     add_item(&mut world, &reg, "portable_game", 1);
     drive(&mut world, &reg, "a");
@@ -5275,10 +5275,13 @@ fn minigame_minesweeper_lightson_ui_and_interim_modern() {
     assert_eq!(state(&world), "GameChoice");
     assert!(contains(&world, "What do you want to play?"), "Classic grid under Modern");
     assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_) | MessageT::HudView(_))),
-        "interim: no publish"
+        msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+        "M9 game choice publishes"
     );
-    assert!(world.ui.menu_view().is_none());
+    assert!(
+        msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "M9 game choice HUD"
+    );
     drive(&mut world, &reg, "3");
     assert_eq!(state(&world), "Sokoban");
     assert!(contains(&world, "Sokoban"), "Classic grid under Modern: {:?}", rows(&world));

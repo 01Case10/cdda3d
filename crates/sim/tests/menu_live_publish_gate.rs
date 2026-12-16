@@ -1275,3 +1275,57 @@ fn m8_chargen_worldgen_publish_and_dispatch() {
     assert!(msgs.is_empty(), "Classic ignores menu-action");
     assert_eq!(world.ui_state(), sim::ui::UiState::WorldGen);
 }
+
+/// M9 live publish: ActionMenu -> debug tabs ->
+/// wish/editmap and minigames publish HudView+MenuView+
+/// UiFrame and dispatch menu-actions; Classic single
+/// frame, menu-actions ignored.
+#[test]
+fn m9_debug_editmap_minigames_publish_and_dispatch() {
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let msgs = world.apply_input(&reg, &key_code_input(KEY_ENTER));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("action-menu"));
+    let idx = world.ui.action_menu_rows().iter()
+        .position(|e| e.label.starts_with("Debug")).expect("Debug row");
+    let msgs = world.apply_input(&reg, &menu_action(&format!("act-row-{idx}")));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("debug"));
+    assert_eq!(menu(&msgs).tabs.as_deref().map_or(0, |t| t.len()), 3);
+    let msgs = world.apply_input(&reg, &menu_action("dbg-tab-editmap"));
+    assert_eq!(world.ui_state(), sim::ui::UiState::EditMap);
+    assert!(menu(&msgs).grid.is_some(), "editmap MenuGrid");
+    let msgs = world.apply_input(&reg, &menu_action("dbg-tab-wish"));
+    assert_eq!(world.ui_state(), sim::ui::UiState::DebugPick);
+    assert!(menu(&msgs).flags.as_deref().unwrap_or(&[])
+        .iter().any(|f| f == "tab:wish"));
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay);
+
+    // Minigames publish + dispatch.
+    let id = reg.id_of(sim::Kind::Item, "portable_game");
+    world.carried_add(id);
+    world.apply_input(&reg, &key_input('a'));
+    for _ in 0..40 {
+        if world.ui_grid().row_strings().iter()
+            .any(|r| r.contains("> handheld game system")) { break; }
+        world.apply_input(&reg, &key_input('j'));
+    }
+    let msgs = world.apply_input(&reg, &key_code_input(KEY_ENTER));
+    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("minigame"));
+    let msgs = world.apply_input(&reg, &menu_action("game-row-2"));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert!(menu(&msgs).grid.is_some(), "sokoban board grid");
+    let msgs = world.apply_input(&reg, &menu_action("game-pad-right"));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    world.apply_input(&reg, &menu_action("game-quit"));
+    assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay);
+
+    // Classic twin: single frame, menu-action ignored.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let msgs = world.apply_input(&reg, &key_code_input(KEY_ENTER));
+    assert_eq!(kinds(&msgs), ["UiFrame"], "Classic action menu single frame");
+    let msgs = world.apply_input(&reg, &menu_action("act-row-0"));
+    assert!(msgs.is_empty(), "Classic ignores menu-action");
+}

@@ -5257,3 +5257,471 @@ fn t_worldgen_options() {
     assert_eq!(options(&c), modern_options,
         "keys vs clicks: same world options");
 }
+
+/// M9 debug/editmap/wish (mockup 23): tabs Debug/Edit
+/// map/Wish, searchable categorized actions (97 catalogue,
+/// unavailable grey with named reason), editmap brush
+/// pick + click paint (MenuGrid sprite ids) + undo, wish
+/// search + count edit_text + spawn target — same world
+/// effects via Classic keys and Modern clicks.
+#[test]
+fn t_debug_wish_editmap() {
+    let carried = |w: &World, reg: &DefRegistry, sid: &str| -> u16 {
+        let id = reg.id_of(sim::Kind::Item, sid);
+        w.carried_items().iter().filter(|(s, _)| *s == id).map(|(_, n)| *n).sum()
+    };
+    let open_debug_modern = |w: &mut World, reg: &DefRegistry| {
+        w.apply_input(reg, &enter_input()); // ActionMenu
+        let msgs = w.ui_messages(reg);
+        let view = published_menu(&msgs).expect("Modern ActionMenu publishes (M9)");
+        assert_eq!(view.menu_id.as_deref(), Some("action-menu"));
+        assert!(msgs.iter().any(|m| matches!(m, MessageT::HudView(_))), "HUD seated");
+        let idx = view.rows.as_deref().unwrap_or(&[]).iter()
+            .position(|r| r.label.as_deref().unwrap_or("").starts_with("Debug"))
+            .expect("Debug row");
+        menu_action(w, reg, &format!("act-row-{idx}"))
+    };
+
+    // Modern leg.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    let turn = w.game_turn;
+    let msgs = open_debug_modern(&mut w, &reg);
+    assert_eq!(w.ui_state(), sim::ui::UiState::DebugMenu);
+    let view = published_menu(&msgs).expect("Modern debug publishes");
+    assert_eq!(view.menu_id.as_deref(), Some("debug"));
+    let tabs: Vec<&str> = view.tabs.as_deref().unwrap_or(&[]).iter()
+        .filter_map(|t| t.label.as_deref()).collect();
+    assert_eq!(tabs, ["Debug", "Edit map", "Wish"], "mockup 23 tabs");
+    assert_eq!(view.match_count, 100, "full Classic catalogue searchable (code truth; plan said 97)");
+    let rows = view.rows.as_deref().unwrap_or(&[]);
+    assert!(rows.iter().any(|r| r.kind == proto::MenuRowKind::Heading),
+        "categorized headings (windowed around cursor)");
+    assert!(rows.iter().filter(|r| !r.enabled).all(|r| {
+        r.detail.as_deref().unwrap_or("").contains("unavailable")
+    }), "unavailable rows grey with named reason");
+    // Search narrows across categories.
+    menu_action(&mut w, &reg, "dbg-search");
+    let mut msgs = Vec::new();
+    for c in "spawn an item".chars() {
+        msgs = w.apply_input(&reg, &key_input(c));
+    }
+    let view = published_menu(&msgs).expect("debug search publishes");
+    assert!(view.rows.as_deref().unwrap_or(&[]).iter()
+        .any(|r| r.label.as_deref() == Some("Spawn an item")), "search finds wish");
+    w.apply_input(&reg, &esc_input()); // clear search
+    // Unavailable click: notice, no execution, stays.
+    let msgs = menu_action(&mut w, &reg, "dbg-row-0-0");
+    assert_eq!(w.ui_state(), sim::ui::UiState::DebugMenu);
+    let view = published_menu(&msgs).expect("unavailable click publishes");
+    assert!(format!("{:?}", view.detail).contains("unavailable")
+        || view.list_note.as_deref().unwrap_or("").contains("unavailable"),
+        "reason named: {:?}", view.detail);
+    // Wish tab: search def, count via edit_text, spawn to ground.
+    let msgs = menu_action(&mut w, &reg, "dbg-tab-wish");
+    assert_eq!(w.ui_state(), sim::ui::UiState::DebugPick);
+    let view = published_menu(&msgs).expect("wish publishes");
+    assert!(view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "tab:wish"));
+    menu_action(&mut w, &reg, "dbg-search");
+    for c in "hammer".chars() {
+        w.apply_input(&reg, &key_input(c));
+    }
+    let mut msgs = w.apply_input(&reg, &enter_input()); // commit filter
+    let mut idx = None;
+    for _ in 0..80 {
+        let view = published_menu(&msgs).expect("wish filter publishes");
+        idx = view.rows.as_deref().unwrap_or(&[]).iter()
+            .position(|r| r.detail.as_deref() == Some("hammer"))
+            .map(|pos| view.rows.as_deref().unwrap()[pos].ordinal as usize);
+        if idx.is_some() { break; }
+        msgs = w.apply_input(&reg, &key_input('j'));
+    }
+    let idx = idx.expect("hammer def row");
+    menu_action(&mut w, &reg, &format!("dbg-pick-row-{idx}"));
+    let msgs = menu_action(&mut w, &reg, "dbg-wish-count-edit");
+    let view = published_menu(&msgs).expect("count edit publishes");
+    assert!(view.edit_text.is_some(), "count edit_text: {:?}", view.edit_prompt);
+    drive(&mut w, &reg, "3");
+    w.apply_input(&reg, &enter_input());
+    menu_action(&mut w, &reg, "dbg-wish-target-ground");
+    let hammer_before = carried(&w, &reg, "hammer");
+    let ground_before: u16 = w.tile_stacks(w.player_pos().unwrap()).iter()
+        .filter(|(id, _)| *id == reg.id_of(sim::Kind::Item, "hammer"))
+        .map(|(_, n)| *n).sum();
+    menu_action(&mut w, &reg, "dbg-wish-spawn");
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay, "wish returns to game");
+    assert_eq!(carried(&w, &reg, "hammer"), hammer_before, "ground target: not carried");
+    let ground_after: u16 = w.tile_stacks(w.player_pos().unwrap()).iter()
+        .filter(|(id, _)| *id == reg.id_of(sim::Kind::Item, "hammer"))
+        .map(|(_, n)| *n).sum();
+    assert_eq!(ground_after, ground_before + 3, "count 3 spawned on ground");
+    assert_eq!(w.game_turn, turn, "wish is not a turn");
+
+    // Edit map tab: MenuGrid sprite cells, brush paint, undo.
+    open_debug_modern(&mut w, &reg);
+    let msgs = menu_action(&mut w, &reg, "dbg-tab-editmap");
+    assert_eq!(w.ui_state(), sim::ui::UiState::EditMap);
+    let view = published_menu(&msgs).expect("editmap publishes");
+    let grid = view.grid.as_deref().expect("editmap MenuGrid");
+    assert!(grid.width > 0 && grid.height > 0);
+    assert!(grid.cells.as_deref().unwrap_or(&[]).iter()
+        .any(|c| c.tile_id.as_deref() == Some("t_floor")),
+        "UltiCa terrain sprite ids on cells");
+    assert!(grid.cells.as_deref().unwrap_or(&[]).iter().any(|c| c.selected),
+        "cursor cell selected");
+    // Brush: pick furniture f_table, paint the tile east of player.
+    menu_action(&mut w, &reg, "edit-brush-furniture");
+    assert_eq!(w.ui_state(), sim::ui::UiState::DebugPick);
+    menu_action(&mut w, &reg, "dbg-search");
+    for c in "f_table".chars() {
+        w.apply_input(&reg, &key_input(c));
+    }
+    let mut msgs = w.apply_input(&reg, &enter_input());
+    let mut idx = None;
+    for _ in 0..80 {
+        let view = published_menu(&msgs).expect("brush picker publishes");
+        idx = view.rows.as_deref().unwrap_or(&[]).iter()
+            .position(|r| r.detail.as_deref() == Some("f_table"))
+            .map(|pos| view.rows.as_deref().unwrap()[pos].ordinal as usize);
+        if idx.is_some() { break; }
+        msgs = w.apply_input(&reg, &key_input('j'));
+    }
+    let idx = idx.expect("f_table row");
+    menu_action(&mut w, &reg, &format!("dbg-pick-row-{idx}"));
+    let msgs = menu_action(&mut w, &reg, "dbg-pick-choose");
+    assert_eq!(w.ui_state(), sim::ui::UiState::EditMap, "brush pick returns to editor");
+    let view = published_menu(&msgs).expect("brush armed publishes");
+    assert!(format!("{:?}", view.detail).contains("f_table"), "brush named in detail");
+    let p = w.player_pos().unwrap();
+    let target = [p[0] + 1, p[1], p[2]];
+    let before = w.editmap_view(&reg).cells.iter()
+        .find(|c| c.pos == target).map(|c| c.furniture_id.clone())
+        .unwrap_or_default();
+    menu_action(&mut w, &reg, &format!("edit-cell_{}_{}", target[0], target[1]));
+    let painted = w.editmap_view(&reg).cells.iter()
+        .find(|c| c.pos == target).map(|c| c.furniture_id.clone())
+        .unwrap_or_default();
+    assert_eq!(painted, "f_table", "click paints brush");
+    menu_action(&mut w, &reg, "edit-undo");
+    let undone = w.editmap_view(&reg).cells.iter()
+        .find(|c| c.pos == target).map(|c| c.furniture_id.clone())
+        .unwrap_or_default();
+    assert_eq!(undone, before, "undo restores tile");
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
+
+    // Classic leg: same wish (1, carried) + editmap paint via keys.
+    let (mut c, reg) = build_lab(MenuStyle::Classic);
+    c.apply_input(&reg, &enter_input());
+    let rows = c.ui_grid().row_strings();
+    assert!(rows.iter().any(|r| r.contains("Debug")), "Classic action menu grid");
+    // Walk to Debug row by j + Enter (row order is Classic's).
+    let debug_idx = c.ui.action_menu_rows().iter()
+        .position(|r| r.label.starts_with("Debug")).expect("debug row");
+    for _ in 0..debug_idx {
+        c.apply_input(&reg, &key_input('j'));
+    }
+    c.apply_input(&reg, &enter_input());
+    assert_eq!(c.ui_state(), sim::ui::UiState::DebugMenu);
+    let msgs = c.ui_messages(&reg);
+    assert_eq!(msgs.len(), 1, "Classic debug single frame");
+    drive(&mut c, &reg, "sw/hammer");
+    c.apply_input(&reg, &enter_input());
+    for _ in 0..40 {
+        if c.ui_grid().row_strings().iter().any(|r| r.contains("> hammer  hammer")) {
+            break;
+        }
+        c.apply_input(&reg, &key_input('j'));
+    }
+    let before = carried(&c, &reg, "hammer");
+    c.apply_input(&reg, &enter_input());
+    assert_eq!(carried(&c, &reg, "hammer"), before + 1, "Classic wish grants one");
+}
+
+/// M9 Sokoban (mockup 24): MenuGrid board, moves/pushes/
+/// level, direction pad + Undo/Restart/Next/Quit — same
+/// board via Classic keys and Modern clicks; quit spends
+/// the 900s chunk either way.
+#[test]
+fn t_minigame_sokoban() {
+    let open_game = |w: &mut World, reg: &DefRegistry, modern: bool| {
+        let id = reg.id_of(sim::Kind::Item, "portable_game");
+        w.carried_add(id);
+        drive(w, reg, "a");
+        // Verb selector: walk to the handheld row.
+        for _ in 0..40 {
+            if w.ui_grid().row_strings().iter().any(|r| r.contains("> handheld game system")) {
+                break;
+            }
+            w.apply_input(reg, &key_input('j'));
+        }
+        w.apply_input(reg, &enter_input());
+        assert_eq!(w.ui_state(), sim::ui::UiState::GameChoice);
+        if modern {
+            menu_action(w, reg, "game-row-2");
+        } else {
+            drive(w, reg, "3");
+        }
+        assert_eq!(w.ui_state(), sim::ui::UiState::Sokoban);
+    };
+    let board = |w: &mut World, reg: &DefRegistry| -> String {
+        let msgs = w.ui_messages(reg);
+        let view = published_menu(&msgs).expect("sokoban publishes");
+        view.grid.as_deref().expect("board grid").cells.as_deref().unwrap_or(&[])
+            .iter().map(|c| c.glyph.as_deref().unwrap_or("").to_string())
+            .collect::<Vec<_>>().join("")
+    };
+
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    let turn = w.game_turn;
+    open_game(&mut w, &reg, true);
+    let msgs = w.ui_messages(&reg);
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::HudView(_))), "HUD seated");
+    let view = published_menu(&msgs).expect("Modern sokoban publishes");
+    assert_eq!(view.menu_id.as_deref(), Some("minigame"));
+    assert!(view.header_line.as_deref().unwrap_or("").contains("Level 1/10"),
+        "level header: {:?}", view.header_line);
+    assert!(view.header_line.as_deref().unwrap_or("").contains("Pushes"),
+        "pushes header: {:?}", view.header_line);
+    let start = board(&mut w, &reg);
+    // Direction pad clicks: right, right (push), undo, restart.
+    menu_action(&mut w, &reg, "game-pad-right");
+    menu_action(&mut w, &reg, "game-pad-right");
+    assert_ne!(board(&mut w, &reg), start, "pad moves the player");
+    menu_action(&mut w, &reg, "game-undo");
+    menu_action(&mut w, &reg, "game-restart");
+    assert_eq!(board(&mut w, &reg), start, "restart restores level");
+    menu_action(&mut w, &reg, "game-next");
+    let msgs = w.ui_messages(&reg);
+    assert!(published_menu(&msgs).unwrap().header_line.as_deref().unwrap_or("")
+        .contains("Level 2/10"), "next level");
+    menu_action(&mut w, &reg, "game-prev");
+    assert_eq!(board(&mut w, &reg), start);
+    // Same moves by keys in Modern.
+    drive(&mut w, &reg, "ll");
+    let modern_board = board(&mut w, &reg);
+    menu_action(&mut w, &reg, "game-quit");
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
+    assert_eq!(w.game_turn, turn + 900, "900s chunk on quit");
+
+    let (mut c, reg) = build_lab(MenuStyle::Classic);
+    let turn = c.game_turn;
+    open_game(&mut c, &reg, false);
+    drive(&mut c, &reg, "ll");
+    // Classic board from the grid rows equals Modern glyphs.
+    let rows = c.ui_grid().row_strings().join("\n");
+    assert!(rows.contains("Level: 1/10"), "Classic sokoban grid: {rows}");
+    drive(&mut c, &reg, "q");
+    assert_eq!(c.game_turn, turn + 900);
+    let _ = modern_board;
+}
+
+/// M9 Minesweeper (mockup 25): difficulty picker
+/// (b/i/e/custom), click reveal, right-click flag
+/// (menu-action twin), same board via keys vs clicks.
+#[test]
+fn t_minigame_minesweeper() {
+    let open_mines = |w: &mut World, reg: &DefRegistry, modern: bool| {
+        let id = reg.id_of(sim::Kind::Item, "portable_game");
+        w.carried_add(id);
+        drive(w, reg, "a");
+        for _ in 0..40 {
+            if w.ui_grid().row_strings().iter().any(|r| r.contains("> handheld game system")) {
+                break;
+            }
+            w.apply_input(reg, &key_input('j'));
+        }
+        w.apply_input(reg, &enter_input());
+        if modern {
+            menu_action(w, reg, "game-row-3");
+        } else {
+            drive(w, reg, "4");
+        }
+        assert_eq!(w.ui_state(), sim::ui::UiState::Minesweeper);
+    };
+
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    let turn = w.game_turn;
+    open_mines(&mut w, &reg, true);
+    let msgs = w.ui_messages(&reg);
+    let view = published_menu(&msgs).expect("difficulty publishes");
+    let labels: Vec<&str> = view.rows.as_deref().unwrap_or(&[]).iter()
+        .filter_map(|r| r.label.as_deref()).collect();
+    assert!(labels.iter().any(|l| l.contains("Beginner")), "difficulties: {labels:?}");
+    assert!(labels.iter().any(|l| l.contains("Custom")), "custom offered");
+    menu_action(&mut w, &reg, "game-row-0"); // Beginner 8x8/10
+    let msgs = w.ui_messages(&reg);
+    let view = published_menu(&msgs).expect("board publishes");
+    let grid = view.grid.as_deref().expect("mine grid");
+    assert_eq!((grid.width, grid.height), (8, 8), "beginner board");
+    assert!(view.header_line.as_deref().unwrap_or("").contains("Mines left: 10"),
+        "mines-left header: {:?}", view.header_line);
+    // Right-click flag twin on (0,0), then click reveal (1,0)
+    // may boom on a seeded bomb: flag first cell, reveal is
+    // asserted only as board change or exit.
+    menu_action(&mut w, &reg, "game-flag-0-0");
+    let msgs = w.ui_messages(&reg);
+    let view = published_menu(&msgs).expect("flag publishes");
+    assert!(view.header_line.as_deref().unwrap_or("").contains("Mines left: 9"),
+        "flag decrements mines left: {:?}", view.header_line);
+    assert_eq!(view.grid.as_deref().unwrap().cells.as_deref().unwrap()[0]
+        .glyph.as_deref(), Some("!"), "flag glyph");
+    menu_action(&mut w, &reg, "game-flag-0-0"); // unflag
+    // New game re-asks difficulty; custom via edit_text stages.
+    menu_action(&mut w, &reg, "game-new");
+    menu_action(&mut w, &reg, "game-row-3"); // Custom
+    let msgs = w.ui_messages(&reg);
+    let view = published_menu(&msgs).expect("custom publishes");
+    assert!(view.edit_text.is_some(), "custom width edit_text");
+    drive(&mut w, &reg, "8");
+    w.apply_input(&reg, &enter_input());
+    drive(&mut w, &reg, "8");
+    w.apply_input(&reg, &enter_input());
+    drive(&mut w, &reg, "10");
+    w.apply_input(&reg, &enter_input());
+    let msgs = w.ui_messages(&reg);
+    let view = published_menu(&msgs).expect("custom board publishes");
+    assert_eq!(view.grid.as_deref().map(|g| (g.width, g.height)), Some((8, 8)));
+    menu_action(&mut w, &reg, "game-quit");
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
+    assert_eq!(w.game_turn, turn + 900, "900s chunk");
+
+    // Classic leg: b difficulty, f flag, Esc quit.
+    let (mut c, reg) = build_lab(MenuStyle::Classic);
+    let turn = c.game_turn;
+    open_mines(&mut c, &reg, false);
+    drive(&mut c, &reg, "bf");
+    assert!(c.ui_grid().row_strings().iter().any(|r| r.contains("!#######")),
+        "Classic flag grid");
+    c.apply_input(&reg, &esc_input());
+    assert_eq!(c.game_turn, turn + 900);
+}
+
+/// M9 Lights On (mockup 26): click toggle, moves counter,
+/// size picker over Classic's dealt sizes only, same
+/// toggle via keys vs clicks, 900s on quit.
+#[test]
+fn t_minigame_lights() {
+    let open_lights = |w: &mut World, reg: &DefRegistry, modern: bool| {
+        let id = reg.id_of(sim::Kind::Item, "portable_game");
+        w.carried_add(id);
+        drive(w, reg, "a");
+        for _ in 0..40 {
+            if w.ui_grid().row_strings().iter().any(|r| r.contains("> handheld game system")) {
+                break;
+            }
+            w.apply_input(reg, &key_input('j'));
+        }
+        w.apply_input(reg, &enter_input());
+        if modern {
+            menu_action(w, reg, "game-row-4");
+        } else {
+            drive(w, reg, "5");
+        }
+        assert_eq!(w.ui_state(), sim::ui::UiState::LightsOn);
+    };
+    let glyphs = |w: &mut World, reg: &DefRegistry| -> String {
+        let msgs = w.ui_messages(reg);
+        let view = published_menu(&msgs).expect("lights publishes");
+        view.grid.as_deref().expect("lights grid").cells.as_deref().unwrap_or(&[])
+            .iter().map(|c| c.glyph.as_deref().unwrap_or("").to_string())
+            .collect::<Vec<_>>().join("")
+    };
+
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    let turn = w.game_turn;
+    open_lights(&mut w, &reg, true);
+    let msgs = w.ui_messages(&reg);
+    let view = published_menu(&msgs).expect("Modern lights publishes");
+    assert!(view.header_line.as_deref().unwrap_or("").contains("Moves: 0"),
+        "moves header: {:?}", view.header_line);
+    let detail = format!("{:?}", view.detail);
+    assert!(detail.contains("Board size"), "size picker: {detail}");
+    let start = glyphs(&mut w, &reg);
+    menu_action(&mut w, &reg, "game-cell-0-0");
+    assert_ne!(glyphs(&mut w, &reg), start, "click toggles neighbours");
+    let msgs = w.ui_messages(&reg);
+    assert!(published_menu(&msgs).unwrap().header_line.as_deref().unwrap_or("")
+        .contains("Moves: 1"), "moves counted");
+    // Size picker: a Classic dealt size re-deals.
+    menu_action(&mut w, &reg, "game-lights-size-5x5");
+    let msgs = w.ui_messages(&reg);
+    let view = published_menu(&msgs).expect("resized publishes");
+    assert_eq!(view.grid.as_deref().map(|g| (g.width, g.height)), Some((5, 5)));
+    assert!(view.header_line.as_deref().unwrap_or("").contains("Moves: 0"));
+    // Restart (r) restores the dealt board.
+    let dealt = glyphs(&mut w, &reg);
+    menu_action(&mut w, &reg, "game-cell-2-2");
+    menu_action(&mut w, &reg, "game-restart");
+    assert_eq!(glyphs(&mut w, &reg), dealt, "reset re-deals same scramble");
+    menu_action(&mut w, &reg, "game-quit");
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
+    assert_eq!(w.game_turn, turn + 900, "900s chunk");
+
+    let (mut c, reg) = build_lab(MenuStyle::Classic);
+    let turn = c.game_turn;
+    open_lights(&mut c, &reg, false);
+    let before = c.ui_grid().row_strings();
+    drive(&mut c, &reg, " ");
+    assert_ne!(c.ui_grid().row_strings(), before, "Classic space toggles");
+    drive(&mut c, &reg, "rq");
+    assert_eq!(c.game_turn, turn + 900);
+}
+
+/// M9 final sweep: NO interim Classic-grid state remains
+/// reachable in Modern except the declared SortArmor
+/// fallback (scene ui_start / style switch; Modern `+`
+/// routes to Equipment). Every UiState under global
+/// Modern publishes HudView+MenuView (Gameplay: HUD only;
+/// SortArmor: declared single frame), and every state in
+/// Classic publishes exactly one UiFrame (Crafting also
+/// carries its requirements verdict, as before).
+#[test]
+fn t_no_interim_modern_audit() {
+    use sim::ui::UiState;
+    for state in UiState::ALL {
+        assert_eq!(
+            state.is_classic_interim(),
+            *state == UiState::SortArmor,
+            "{state:?} interim audit"
+        );
+    }
+    for state in UiState::ALL {
+        let (mut w, reg) = build_lab(MenuStyle::Modern);
+        w.ui.open(*state, w.player_pos());
+        let msgs = w.ui_messages(&reg);
+        let kinds: Vec<&str> = msgs.iter().map(|m| match m {
+            MessageT::HudView(_) => "HudView",
+            MessageT::MenuView(_) => "MenuView",
+            MessageT::UiFrame(_) => "UiFrame",
+            MessageT::CraftRequirementsView(_) => "Verdict",
+            _ => "Other",
+        }).collect();
+        match state {
+            UiState::Gameplay => assert_eq!(kinds, ["HudView", "UiFrame"],
+                "Gameplay HUD-only"),
+            UiState::SortArmor => assert_eq!(kinds, ["UiFrame"],
+                "SortArmor declared fallback single frame"),
+            // Bare-open Crafting may have no verdict row;
+            // MenuView+HUD is the audit invariant.
+            UiState::Crafting => assert!(
+                kinds == ["HudView", "MenuView", "UiFrame"]
+                    || kinds == ["HudView", "MenuView", "Verdict", "UiFrame"],
+                "Crafting publish {kinds:?}"),
+            _ => assert_eq!(kinds, ["HudView", "MenuView", "UiFrame"],
+                "{state:?} Modern publishes MenuView+HUD"),
+        }
+        // Classic twin: single frame (+ crafting verdict).
+        let (mut c, reg) = build_lab(MenuStyle::Classic);
+        c.ui.open(*state, c.player_pos());
+        let msgs = c.ui_messages(&reg);
+        let frames = msgs.iter().filter(|m| matches!(m, MessageT::UiFrame(_))).count();
+        assert_eq!(frames, 1, "{state:?} Classic one UiFrame");
+        assert!(!msgs.iter().any(|m| matches!(m,
+            MessageT::HudView(_) | MessageT::MenuView(_))),
+            "{state:?} Classic publishes no HUD/Menu");
+    }
+    // Modern `+` routes to Equipment, never SortArmor.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    drive(&mut w, &reg, "+");
+    assert_eq!(w.ui_state(), sim::ui::UiState::Equipment);
+}

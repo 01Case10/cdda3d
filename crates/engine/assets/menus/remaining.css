@@ -341,3 +341,42 @@ main.m1-wrap {
   margin-bottom: 6px;
   font-size: 13px;
 }
+
+/* M9 Debug/editmap/wish (mockup 23) + minigames
+   (mockups 24-26): board glyph/class cells, editmap
+   target/player/unseen, wrapped detail verbs. */
+.m9-detail { width: 340px; }
+.m9-detail .m1-btns { flex-direction: row; flex-wrap: wrap; width: 100%; }
+.m9-detail .m1-btns .rem-btn {
+  width: 128px;
+  padding: 5px 8px;
+  margin-right: 6px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+.m9-edit { color: #ffffff; }
+.m9-board-panel .m5-grid { justify-content: center; }
+.m5-cell.edit-cell.target { background: #2f4f7f; }
+.m5-cell.edit-cell.player { color: #ffffff; font-weight: bold; }
+.m5-cell.edit-cell.unseen { opacity: 0.35; }
+.m5-cell.edit-cell.void { background: #0a0a0e; }
+.m5-cell.game-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: bold;
+  border: 1px solid #2a2a34;
+}
+.m5-cell.sokoban-wall { background: #4a4a58; color: #d2d2c8; }
+.m5-cell.sokoban-floor { background: #16161e; }
+.m5-cell.sokoban-crate { background: #6a4a22; color: #ffd88a; }
+.m5-cell.sokoban-crate-goal { background: #7a5a1e; color: #ffe9a8; }
+.m5-cell.sokoban-goal { background: #1e3a2a; color: #7ee08a; }
+.m5-cell.sokoban-player { background: #2f4f7f; color: #ffffff; }
+.m5-cell.mine-unknown { background: #2a3648; color: #8aa4c4; }
+.m5-cell.mine-flag { background: #5a3a1e; color: #ffb84a; }
+.m5-cell.mine-empty { background: #14141a; }
+.m5-cell.mine-number { background: #1a1a24; color: #6fc3ff; }
+.m5-cell.mine-bomb { background: #5a1e1e; color: #ff8a8a; }
+.m5-cell.lights-on { background: #c8a83c; color: #241c08; }
+.m5-cell.lights-off { background: #1a1a24; color: #6a6a78; }

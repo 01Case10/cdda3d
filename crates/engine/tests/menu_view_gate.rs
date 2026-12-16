@@ -2931,3 +2931,100 @@ fn m8_chargen_worldgen_doc_payload_clicks() {
     assert_eq!(inputs.len(), 1);
     assert_eq!(inputs[0].key_code, 0x1003, "Begin is Classic Tab");
 }
+
+/// M9 doc gate: debug/editmap/minigame payload document
+/// == in-process, tabs/search/grid/detail ids present,
+/// clicks route (tab, pad, right-click flag).
+#[test]
+fn m9_debug_minigame_doc_payload_clicks() {
+    // Debug catalogue.
+    let (mut world, reg) =
+        blitz_menu::open_debug_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("debug staging");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("debug"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::debug_html(&world, &reg, None),
+        "debug payload document == in-process"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in ["dbg-tab-debug", "dbg-tab-editmap", "dbg-tab-wish", "dbg-search"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in debug document");
+    }
+    // Tab click routes to EditMap with a grid document.
+    live_click(&mut world, &reg, &view, "#dbg-tab-editmap");
+    assert_eq!(world.ui_state(), sim::ui::UiState::EditMap);
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert!(view.grid.is_some(), "editmap grid payload");
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::debug_html(&world, &reg, None),
+        "editmap payload document == in-process (glyph fallback)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    assert!(html.contains("edit-cell_"), "editmap cells in document");
+    assert!(html.contains("id=\"edit-brush-furniture\""), "brush verb");
+    assert!(html.contains("id=\"edit-undo\""), "undo verb");
+
+    // Sokoban board + pad click.
+    let (mut world, reg) =
+        blitz_menu::open_sokoban_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("sokoban staging");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("minigame"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::minigame_html(&world, &reg),
+        "sokoban payload document == in-process"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in ["game-pad-right", "game-undo", "game-restart", "game-next", "game-quit"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in sokoban document");
+    }
+    assert!(html.contains("game-cell-"), "sokoban cells");
+
+    // Minesweeper right-click flags.
+    let (mut world, reg) =
+        blitz_menu::open_minesweeper_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("minesweeper staging");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::minigame_html(&world, &reg),
+        "minesweeper payload document == in-process"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#game-cell-1-0");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 2)
+        .expect("right-click mines cell resolves");
+    assert_eq!(
+        inputs[0].text.as_deref(),
+        Some("menu-action:game-flag-1-0"),
+        "right-click flags"
+    );
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert!(
+        view.header_line.as_deref().unwrap_or("").contains("Mines left: 8"),
+        "two flags placed: {:?}",
+        view.header_line
+    );
+
+    // Lights On size picker present.
+    let (mut world, reg) =
+        blitz_menu::open_lights_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("lights staging");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::minigame_html(&world, &reg),
+        "lights payload document == in-process"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    assert!(html.contains("id=\"game-lights-size-5x5\""), "size picker");
+    assert!(html.contains("lights-on") || html.contains("lights-off"), "board classes");
+}

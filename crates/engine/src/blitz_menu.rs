@@ -181,6 +181,11 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
         Some("templates") | Some("world-manage") => {
             return m8_list_view_html(view)
         }
+        // M9 Debug/editmap/wish + minigames + ActionMenu
+        // (mockups 23-26); editmap sprites via atlas path.
+        Some("action-menu") => return action_menu_view_html(view),
+        Some("debug") => return debug_view_html(view, None),
+        Some("minigame") => return minigame_view_html(view),
         _ => {}
     }
     let rows = view.rows.as_deref().unwrap_or(&[]);
@@ -3158,6 +3163,167 @@ fn base64_decode(text: &str) -> Option<Vec<u8>> {
 /// Equipment document with the doll composited from the
 /// atlas when one is seated (live loop / capture); the
 /// payload-only `menu_view_html` renders slot boxes only.
+
+/// M9 edit prompt line (wish count / text entry /
+/// custom minesweeper), when the payload carries one.
+fn m9_edit_html(view: &MenuViewT) -> String {
+    match (&view.edit_prompt, &view.edit_text) {
+        (Some(prompt), Some(text)) => format!(
+            r#"<div class="rem-search m9-edit">{} {}▌</div>"#,
+            esc(prompt),
+            esc(text)
+        ),
+        _ => String::new(),
+    }
+}
+
+/// The Action menu document (M9 final sweep): rows +
+/// detail, no search (Classic action list is short).
+fn action_menu_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m3_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// The Debug document (M9, mockup 23): Debug/Edit map/
+/// Wish tabs; search + categorized rows (unavailable
+/// grey with named reason) or the editmap MenuGrid
+/// (UltiCa sprites when an atlas is seated, glyph
+/// fallback); detail pane with applicable verbs.
+fn debug_view_html(
+    view: &MenuViewT,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> String {
+    if view.grid.is_some() {
+        let width = view.grid.as_deref().map(|g| g.width).unwrap_or(25).max(1);
+        let cell_px = (600 / width as u32).clamp(16, 32);
+        return rem_doc(&format!(
+            r#"<main class="m1-wrap"><section class="rem-panel m5-map-panel">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+            esc(pstr(&view.title)),
+            esc(pstr(&view.header_line)),
+            m3_tabs_html(view),
+            m9_edit_html(view),
+            menu_grid_html(view, atlas, cell_px),
+            esc(pstr(&view.footer)),
+            m1_detail_html_class(view, "m9-detail")
+        ));
+    }
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m1_header_html(view, "dbg-search", "debug actions..."),
+        m9_edit_html(view),
+        m3_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m9-detail")
+    ))
+}
+
+/// The Minigame document (M9, mockups 24-26): choice /
+/// difficulty rows, or a MenuGrid board (glyph/class
+/// cells) with the detail pane carrying moves/pushes/
+/// mines, direction pad, size picker and quit.
+fn minigame_view_html(view: &MenuViewT) -> String {
+    if let Some(grid) = view.grid.as_deref() {
+        let w = grid.width.max(1) as u32;
+        let h = grid.height.max(1) as u32;
+        let cell_px = (600 / w).min(520 / h).clamp(18, 96);
+        return rem_doc(&format!(
+            r#"<main class="m1-wrap"><section class="rem-panel m5-map-panel m9-board-panel">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+            esc(pstr(&view.title)),
+            esc(pstr(&view.header_line)),
+            m9_edit_html(view),
+            menu_grid_html(view, None, cell_px),
+            esc(pstr(&view.footer)),
+            m1_detail_html_class(view, "m9-detail")
+        ));
+    }
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m9_edit_html(view),
+        m3_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m9-detail")
+    ))
+}
+
+/// In-process M9 documents (doc-gate shape): sim payload
+/// builder + payload template, byte-identical to live.
+pub fn action_menu_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.action_menu_view(&view))
+}
+
+pub fn debug_html(
+    world: &World,
+    reg: &DefRegistry,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html_with_atlas(&world.ui.debug_menu_view(&view), atlas)
+}
+
+pub fn minigame_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.minigame_menu_view(&view))
+}
+
+pub fn build_action_menu_document(
+    world: &World,
+    reg: &DefRegistry,
+    w: u32,
+    h: u32,
+) -> HtmlDocument {
+    build_remaining_document(&action_menu_html(world, reg), w, h)
+}
+
+pub fn build_debug_document(
+    world: &World,
+    reg: &DefRegistry,
+    w: u32,
+    h: u32,
+) -> HtmlDocument {
+    build_remaining_document(&debug_html(world, reg, None), w, h)
+}
+
+pub fn build_minigame_document(
+    world: &World,
+    reg: &DefRegistry,
+    w: u32,
+    h: u32,
+) -> HtmlDocument {
+    build_remaining_document(&minigame_html(world, reg), w, h)
+}
+
+
 pub fn menu_view_html_with_atlas(
     view: &MenuViewT,
     atlas: Option<&billboard::atlas::SpriteAtlas>,
@@ -3172,6 +3338,8 @@ pub fn menu_view_html_with_atlas(
         // when an id has no sprite).
         Some("overmap") => overmap_view_html(view, atlas),
         Some("zones") => zones_view_html(view, atlas),
+        // M9 editmap MenuGrid sprites (glyph fallback).
+        Some("debug") => debug_view_html(view, atlas),
         _ => menu_view_html(view),
     }
 }
@@ -4784,6 +4952,136 @@ pub fn workspace_root() -> Option<std::path::PathBuf> {
 /// Returns `(menu, hud)` frames for
 /// `CaptureArgs::blitz_ui` / `blitz_hud`, built through
 /// the live publish path (slice 8b).
+
+/// M9 capture staging: debug via ActionMenu click,
+/// editmap via tab + armed furniture brush, minigames
+/// via Apply portable_game (real inputs throughout).
+fn open_m9_lab_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    Ok((world, reg))
+}
+
+pub fn open_debug_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_m9_lab_world(defs_path, scene_path)?;
+    world.apply_input(&reg, &enter_input());
+    let idx = world
+        .ui
+        .action_menu_rows()
+        .iter()
+        .position(|e| e.label.starts_with("Debug"))
+        .ok_or("no Debug action row")?;
+    world.apply_input(&reg, &menu_action_input(&format!("act-row-{idx}")));
+    if world.ui_state() != sim::ui::UiState::DebugMenu {
+        return Err("staging did not leave DebugMenu open".to_string());
+    }
+    Ok((world, reg))
+}
+
+pub fn open_editmap_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_debug_world(defs_path, scene_path)?;
+    world.apply_input(&reg, &menu_action_input("dbg-tab-editmap"));
+    world.apply_input(&reg, &menu_action_input("edit-brush-furniture"));
+    for c in "/f_table".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input());
+    for _ in 0..80 {
+        let view = world.ui_view(&reg);
+        let rows = world.ui.pick_display_rows(&view);
+        if rows
+            .get(world.ui.cursor())
+            .is_some_and(|r| r.detail == "f_table")
+        {
+            break;
+        }
+        world.apply_input(&reg, &key_input('j'));
+    }
+    world.apply_input(&reg, &menu_action_input("dbg-pick-choose"));
+    if world.ui_state() != sim::ui::UiState::EditMap {
+        return Err("staging did not leave EditMap open".to_string());
+    }
+    Ok((world, reg))
+}
+
+pub fn open_minigame_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+    choice_row: usize,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_m9_lab_world(defs_path, scene_path)?;
+    let id = reg.id_of(sim::Kind::Item, "portable_game");
+    world.carried_add(id);
+    world.apply_input(&reg, &key_input('a'));
+    for _ in 0..40 {
+        if world
+            .ui_grid()
+            .row_strings()
+            .iter()
+            .any(|r| r.contains("> handheld game system"))
+        {
+            break;
+        }
+        world.apply_input(&reg, &key_input('j'));
+    }
+    world.apply_input(&reg, &enter_input());
+    world.apply_input(
+        &reg,
+        &menu_action_input(&format!("game-row-{choice_row}")),
+    );
+    Ok((world, reg))
+}
+
+pub fn open_sokoban_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_minigame_world(defs_path, scene_path, 2)?;
+    world.apply_input(&reg, &menu_action_input("game-pad-right"));
+    if world.ui_state() != sim::ui::UiState::Sokoban {
+        return Err("staging did not leave Sokoban open".to_string());
+    }
+    Ok((world, reg))
+}
+
+pub fn open_minesweeper_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_minigame_world(defs_path, scene_path, 3)?;
+    world.apply_input(&reg, &menu_action_input("game-row-0"));
+    world.apply_input(&reg, &menu_action_input("game-flag-0-0"));
+    if world.ui_state() != sim::ui::UiState::Minesweeper {
+        return Err("staging did not leave Minesweeper open".to_string());
+    }
+    Ok((world, reg))
+}
+
+pub fn open_lights_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_minigame_world(defs_path, scene_path, 4)?;
+    world.apply_input(&reg, &menu_action_input("game-cell-0-0"));
+    if world.ui_state() != sim::ui::UiState::LightsOn {
+        return Err("staging did not leave LightsOn open".to_string());
+    }
+    Ok((world, reg))
+}
+
+
 pub fn render_menu_frame(
     instance: &wgpu::Instance,
     adapter: &wgpu::Adapter,
@@ -4901,9 +5199,15 @@ pub fn render_menu_frame(
         "worldgen" => open_worldgen_world(&defs, &scene)?,
         "two-source-adjacent" => open_two_source_world(&defs, &scene, false)?,
         "two-source-vehicle" => open_two_source_world(&defs, &scene, true)?,
+        // M9 Debug/editmap/minigames (mockups 23-26).
+        "debug" => open_debug_world(&defs, &scene)?,
+        "editmap" => open_editmap_world(&defs, &scene)?,
+        "sokoban" => open_sokoban_world(&defs, &scene)?,
+        "minesweeper" => open_minesweeper_world(&defs, &scene)?,
+        "lights-on" => open_lights_world(&defs, &scene)?,
         other => {
             return Err(format!(
-                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-repair\", \"inventory-collapsed\", \"crafting\", \"crafting-batch\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\", \"list-items\", \"bionics\", \"mutations\", \"medical\", \"construction\", \"zones\", \"overmap\", \"missions\", \"missions-populated\", \"factions\", \"dialogue\", \"trade\", \"managers\", \"managers-safemode\", \"diary\", \"chargen-stats\", \"chargen-traits\", \"worldgen\", \"two-source-adjacent\", \"two-source-vehicle\", \"equipment\" or \"equipment-empty\")"
+                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-repair\", \"inventory-collapsed\", \"crafting\", \"crafting-batch\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\", \"list-items\", \"bionics\", \"mutations\", \"medical\", \"construction\", \"zones\", \"overmap\", \"missions\", \"missions-populated\", \"factions\", \"dialogue\", \"trade\", \"managers\", \"managers-safemode\", \"diary\", \"chargen-stats\", \"chargen-traits\", \"worldgen\", \"two-source-adjacent\", \"two-source-vehicle\", \"equipment\", \"equipment-empty\", \"debug\", \"editmap\", \"sokoban\", \"minesweeper\" or \"lights-on\")"
             ))
         }
     };
@@ -5118,7 +5422,9 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
     }
     // M5 MenuGrid cells (overmap inspect clicks; zones
     // footprint cells are inert preview).
-    if id.starts_with("ovm-cell_")
+    if (id.starts_with("ovm-cell_")
+        || id.starts_with("edit-cell_")
+        || id.starts_with("game-cell-"))
         && view
             .grid
             .as_deref()
@@ -5157,7 +5463,9 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
         // M7 fixed template ids: Managers hub search.
         | "mgr-search"
         // M8 fixed template ids: chargen/worldgen search.
-        | "cg-search" | "wg-search" => {
+        | "cg-search" | "wg-search"
+        // M9 fixed template id: debug search box.
+        | "dbg-search" => {
             return true
         }
         _ => {}
@@ -5386,6 +5694,15 @@ pub fn menu_click_inputs(
         .into_iter()
         .find(|el| pstr(&el.id) == id);
     if button == 2 {
+        // M9 Minesweeper: right-click a board cell flags
+        // it (mockup 25) instead of backing out.
+        if view.menu_id.as_deref() == Some("minigame") {
+            if let Some(rest) = id.strip_prefix("game-cell-") {
+                return Some(vec![menu_action_input(&format!(
+                    "game-flag-{rest}"
+                ))]);
+            }
+        }
         let is_inventory_row = view.menu_id.as_deref() == Some("inventory")
             && view
                 .rows

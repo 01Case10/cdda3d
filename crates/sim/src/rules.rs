@@ -3072,6 +3072,21 @@ impl World {
                     false
                 }
             }
+            // M9: ActionMenu / debug / editmap / wish /
+            // minigames (mockups 23-26), global Modern.
+            UiState::ActionMenu
+            | UiState::DebugMenu
+            | UiState::DebugMode
+            | UiState::DebugPick
+            | UiState::EditMap
+            | UiState::GameChoice
+            | UiState::Sokoban
+            | UiState::Minesweeper
+            | UiState::LightsOn
+                if self.ui.modern_remaining() =>
+            {
+                return self.apply_m9_menu_action(reg, id);
+            }
             _ => false,
         };
         if changed {
@@ -3079,6 +3094,513 @@ impl World {
         } else {
             Vec::new()
         }
+    }
+
+    /// M9 menu-action dispatch (mockups 23-26 +
+    /// ActionMenu): centralized -- debug entries run
+    /// `execute_debug_action`, picks `execute_pick_action`,
+    /// games replay Classic keys, exit spends 900s via
+    /// `execute_minigame_action`. Wish count/target,
+    /// editmap brush paint/undo are the Modern
+    /// conveniences; Classic keys unchanged.
+    fn apply_m9_menu_action(
+        &mut self,
+        reg: &DefRegistry,
+        id: &str,
+    ) -> Vec<MessageT> {
+        use ui_share::input::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
+        let state = self.ui.state();
+        // Capturing guard: while search/text/count entry
+        // is open, only confirm/cancel/search ids act.
+        if self.ui.debug_capturing()
+            && !matches!(
+                id,
+                "dbg-search" | "dbg-close" | "dbg-confirm" | "dbg-cancel"
+            )
+        {
+            return Vec::new();
+        }
+        match state {
+            UiState::ActionMenu => {
+                if let Some(n) = id
+                    .strip_prefix("act-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    if n < self.ui.action_menu_rows().len() {
+                        return self.execute_action_menu_entry(reg, n);
+                    }
+                    return Vec::new();
+                }
+                match id {
+                    "act-enter" => self.replay_key(reg, KEY_ENTER),
+                    "act-close" => self.replay_key(reg, KEY_ESCAPE),
+                    _ => Vec::new(),
+                }
+            }
+            UiState::DebugMenu
+            | UiState::DebugMode
+            | UiState::DebugPick
+            | UiState::EditMap => {
+                // Tabs.
+                if let Some(tab) = id.strip_prefix("dbg-tab-") {
+                    if tab == "editmap" && state != UiState::EditMap {
+                        // Fresh editor centred on player,
+                        // unless returning from its picker.
+                        let from_picker = state == UiState::DebugPick;
+                        if from_picker {
+                            self.ui.open_editmap_keep();
+                        } else {
+                            self.ui.open_editmap(
+                                self.player_pos(),
+                                crate::ui::EditMode::Normal,
+                            );
+                        }
+                        return self.ui_flush(reg);
+                    }
+                    if self.ui.dbg_click_tab(tab) {
+                        return self.ui_flush(reg);
+                    }
+                    return Vec::new();
+                }
+                if id == "dbg-search" {
+                    let changed = match state {
+                        UiState::DebugPick => {
+                            // Picker filter: the `/` key path.
+                            return self.replay_key(reg, '/' as i32);
+                        }
+                        _ => self.ui.dbg_open_search(),
+                    };
+                    return if changed {
+                        self.ui_flush(reg)
+                    } else {
+                        Vec::new()
+                    };
+                }
+                if let Some(slug) = id.strip_prefix("dbg-heading-") {
+                    let name = crate::debug::DEBUG_CATEGORIES
+                        .iter()
+                        .find(|c| {
+                            c.name.to_ascii_lowercase().replace(' ', "-")
+                                == slug
+                        })
+                        .map(|c| c.name);
+                    return match name {
+                        Some(name) if self.ui.dbg_toggle_section(name) => {
+                            self.ui_flush(reg)
+                        }
+                        _ => Vec::new(),
+                    };
+                }
+                if let Some(rest) = id.strip_prefix("dbg-row-") {
+                    let mut parts = rest.split('-');
+                    let cat = parts.next().and_then(|v| v.parse::<usize>().ok());
+                    let idx = parts.next().and_then(|v| v.parse::<usize>().ok());
+                    if let (Some(cat), Some(idx)) = (cat, idx) {
+                        return match self.ui.dbg_activate_entry(cat, idx) {
+                            Some(action) => {
+                                self.execute_debug_ui_action(reg, action)
+                            }
+                            None => self.ui_flush(reg),
+                        };
+                    }
+                    return Vec::new();
+                }
+                if let Some(row) = id
+                    .strip_prefix("dbg-mode-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    if row < 2 + crate::debug::DEBUG_FILTERS.len() {
+                        self.ui.set_cursor(
+                            self.ui
+                                .debug_mode_visible_rows()
+                                .iter()
+                                .position(|&r| r == row)
+                                .unwrap_or(0),
+                        );
+                        return self.execute_debug_ui_action(
+                            reg,
+                            crate::ui::Ui::debug_mode_action(row),
+                        );
+                    }
+                    return Vec::new();
+                }
+                if let Some(n) = id
+                    .strip_prefix("dbg-pick-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    // Click selects; Choose/Enter executes
+                    // (huge lists: detail first).
+                    let view = self.ui_view(reg);
+                    if n < self.ui.pick_display_rows(&view).len() {
+                        self.ui.set_cursor(n);
+                        return self.ui_flush(reg);
+                    }
+                    return Vec::new();
+                }
+                match id {
+                    "dbg-run" => match state {
+                        UiState::DebugMenu => {
+                            let visible = self.ui.debug_visible_entries();
+                            let idx = self
+                                .ui
+                                .cursor()
+                                .min(visible.len().saturating_sub(1));
+                            match visible.get(idx) {
+                                Some(&(cat, e)) => {
+                                    match self.ui.dbg_activate_entry(cat, e) {
+                                        Some(action) => self
+                                            .execute_debug_ui_action(reg, action),
+                                        None => self.ui_flush(reg),
+                                    }
+                                }
+                                None => Vec::new(),
+                            }
+                        }
+                        UiState::DebugMode => {
+                            let visible = self.ui.debug_mode_visible_rows();
+                            let idx = self
+                                .ui
+                                .cursor()
+                                .min(visible.len().saturating_sub(1));
+                            match visible.get(idx) {
+                                Some(&row) => self.execute_debug_ui_action(
+                                    reg,
+                                    crate::ui::Ui::debug_mode_action(row),
+                                ),
+                                None => Vec::new(),
+                            }
+                        }
+                        _ => Vec::new(),
+                    },
+                    "dbg-pick-choose" => {
+                        let view = self.ui_view(reg);
+                        let (changed, action) =
+                            self.ui.dbg_pick_activate_cursor(&view);
+                        match action {
+                            Some(action) => {
+                                self.execute_debug_ui_action(reg, action)
+                            }
+                            None if changed => self.ui_flush(reg),
+                            None => Vec::new(),
+                        }
+                    }
+                    "dbg-wish-count-minus" => {
+                        if self.ui.wish_adjust_count(-1) {
+                            self.ui_flush(reg)
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    "dbg-wish-count-plus" => {
+                        if self.ui.wish_adjust_count(1) {
+                            self.ui_flush(reg)
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    "dbg-wish-count-edit" => {
+                        if self.ui.wish_open_count_edit() {
+                            self.ui_flush(reg)
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    "dbg-wish-target-inventory" => {
+                        if self.ui.wish_set_target(false) {
+                            self.ui_flush(reg)
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    "dbg-wish-target-ground" => {
+                        if self.ui.wish_set_target(true) {
+                            self.ui_flush(reg)
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    "dbg-wish-spawn" => self.execute_wish_spawn(reg),
+                    "edit-brush-terrain"
+                    | "edit-brush-furniture"
+                    | "edit-brush-trap" => {
+                        let (key, purpose, title) = match id {
+                            "edit-brush-terrain" => (
+                                'e',
+                                crate::debug::PickPurpose::EditTerrain,
+                                "Paint terrain",
+                            ),
+                            "edit-brush-furniture" => (
+                                'r',
+                                crate::debug::PickPurpose::EditFurniture,
+                                "Paint furniture",
+                            ),
+                            _ => (
+                                't',
+                                crate::debug::PickPurpose::EditTrap,
+                                "Paint trap",
+                            ),
+                        };
+                        let _ = key;
+                        self.ui.set_edit_brush_pick(true);
+                        self.ui.open_pick(purpose, title, UiState::EditMap);
+                        self.ui_flush(reg)
+                    }
+                    "edit-brush-clear" => {
+                        self.ui.set_edit_brush(None);
+                        self.ui_flush(reg)
+                    }
+                    "edit-undo" => self.execute_edit_undo(reg),
+                    "edit-shape" => self.replay_key(reg, KEY_TAB),
+                    "edit-show-all" => self.replay_key(reg, 'v' as i32),
+                    "edit-confirm" => self.replay_key(reg, KEY_ENTER),
+                    "edit-close" | "dbg-close" | "dbg-cancel" => {
+                        self.replay_key(reg, KEY_ESCAPE)
+                    }
+                    "dbg-confirm" => self.replay_key(reg, KEY_ENTER),
+                    _ => {
+                        if let Some(key) = id
+                            .strip_prefix("edit-feature-")
+                            .and_then(|s| s.chars().next())
+                        {
+                            return self.execute_edit_feature(reg, key);
+                        }
+                        if let Some(rest) = id.strip_prefix("edit-cell_") {
+                            let mut parts = rest.split('_');
+                            let x = parts
+                                .next()
+                                .and_then(|v| v.parse::<i32>().ok());
+                            let y = parts
+                                .next()
+                                .and_then(|v| v.parse::<i32>().ok());
+                            if let (Some(x), Some(y)) = (x, y) {
+                                let z = self.ui.edit_state().cursor[2];
+                                return self.execute_edit_click(
+                                    reg,
+                                    [x, y, z],
+                                );
+                            }
+                        }
+                        Vec::new()
+                    }
+                }
+            }
+            UiState::GameChoice
+            | UiState::Sokoban
+            | UiState::Minesweeper
+            | UiState::LightsOn => {
+                if let Some(n) = id
+                    .strip_prefix("game-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    // Choice / difficulty row: cursor +
+                    // the Classic Enter path.
+                    self.ui.set_cursor(n);
+                    return self.replay_key(reg, KEY_ENTER);
+                }
+                if let Some(rest) = id.strip_prefix("game-flag-") {
+                    let mut parts = rest.split('-');
+                    let x = parts.next().and_then(|v| v.parse::<usize>().ok());
+                    let y = parts.next().and_then(|v| v.parse::<usize>().ok());
+                    if let (Some(x), Some(y)) = (x, y) {
+                        if self.ui.game_flag_cell(x, y) {
+                            return self.ui_flush(reg);
+                        }
+                    }
+                    return Vec::new();
+                }
+                if let Some(rest) = id.strip_prefix("game-cell-") {
+                    let mut parts = rest.split('-');
+                    let x = parts.next().and_then(|v| v.parse::<usize>().ok());
+                    let y = parts.next().and_then(|v| v.parse::<usize>().ok());
+                    if let (Some(x), Some(y)) = (x, y) {
+                        let (changed, action) =
+                            self.ui.game_click_cell(x, y);
+                        if let Some(action) = action {
+                            return self.execute_minigame_action(reg, action);
+                        }
+                        if changed {
+                            return self.ui_flush(reg);
+                        }
+                    }
+                    return Vec::new();
+                }
+                if let Some(rest) = id.strip_prefix("game-lights-size-") {
+                    let mut parts = rest.split('x');
+                    let w = parts.next().and_then(|v| v.parse::<usize>().ok());
+                    let h = parts.next().and_then(|v| v.parse::<usize>().ok());
+                    if let (Some(w), Some(h)) = (w, h) {
+                        if self.ui.game_lights_resize(Some((w, h))) {
+                            return self.ui_flush(reg);
+                        }
+                    }
+                    return Vec::new();
+                }
+                match id {
+                    "game-choose" | "game-confirm" | "game-reveal" => {
+                        self.replay_key(reg, KEY_ENTER)
+                    }
+                    "game-quit" | "game-back" => {
+                        self.replay_key(reg, KEY_ESCAPE)
+                    }
+                    "game-pad-up" => self.replay_key(reg, 'k' as i32),
+                    "game-pad-down" => self.replay_key(reg, 'j' as i32),
+                    "game-pad-left" => self.replay_key(reg, 'h' as i32),
+                    "game-pad-right" => self.replay_key(reg, 'l' as i32),
+                    "game-undo" => self.replay_key(reg, 'u' as i32),
+                    "game-restart" => self.replay_key(reg, 'r' as i32),
+                    "game-next" => self.replay_key(reg, '=' as i32),
+                    "game-prev" => self.replay_key(reg, '-' as i32),
+                    "game-flag-btn" => self.replay_key(reg, 'f' as i32),
+                    "game-new" => match state {
+                        UiState::LightsOn => {
+                            if self.ui.game_lights_resize(None) {
+                                self.ui_flush(reg)
+                            } else {
+                                Vec::new()
+                            }
+                        }
+                        _ => self.replay_key(reg, 'n' as i32),
+                    },
+                    _ => Vec::new(),
+                }
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Modern wish spawn (mockup 23): count + target over
+    /// the Classic single carried grant.
+    fn execute_wish_spawn(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let view = self.ui_view(reg);
+        let Some(id) = self.ui.wish_selected_id(&view) else {
+            return Vec::new();
+        };
+        let item = reg.id_of(crate::Kind::Item, &id);
+        if item == 0 {
+            self.log(format!("No such item: {id}"));
+            return self.debug_done(reg);
+        }
+        let count = self.ui.wish_count().clamp(1, 999);
+        if self.ui.wish_ground() {
+            let Some(pos) = self.player_pos() else {
+                return Vec::new();
+            };
+            if !self.add_tile_item(pos, item, count as u16) {
+                self.ui.set_debug_notice(
+                    "Ground spawn refused: no tile under you.".to_string(),
+                );
+                return self.ui_flush(reg);
+            }
+            self.log(format!(
+                "You wish for {} x{count} (ground).",
+                Self::item_display_name(reg, item)
+            ));
+        } else {
+            for _ in 0..count {
+                self.carried_add(item);
+            }
+            self.log(format!(
+                "You wish for {} x{count}.",
+                Self::item_display_name(reg, item)
+            ));
+        }
+        self.debug_done(reg)
+    }
+
+    /// Snapshot terrain/furniture/trap at targets for
+    /// editmap undo (paint + Classic feature apply).
+    fn edit_snapshot(
+        &self,
+        targets: &[[i32; 3]],
+    ) -> Vec<([i32; 3], u32, u32, u32)> {
+        targets
+            .iter()
+            .filter_map(|&pos| {
+                let (b, i) = self.tile_at(pos)?;
+                let t = &self.blocks[b].tiles[i];
+                Some((pos, t.terrain, t.furniture, t.trap))
+            })
+            .collect()
+    }
+
+    /// Editmap Modern cell click: paint / move / confirm.
+    fn execute_edit_click(
+        &mut self,
+        reg: &DefRegistry,
+        pos: [i32; 3],
+    ) -> Vec<MessageT> {
+        use crate::ui::EditClick;
+        match self.ui.edit_click_cell(pos) {
+            EditClick::None => Vec::new(),
+            EditClick::Moved => self.ui_flush(reg),
+            EditClick::Confirm => {
+                self.replay_key(reg, ui_share::input::KEY_ENTER)
+            }
+            EditClick::Paint(pos) => {
+                let Some((kind, id, _label)) = self.ui.edit_brush() else {
+                    return Vec::new();
+                };
+                let snapshot = self.edit_snapshot(&[pos]);
+                let done = match kind {
+                    'e' => {
+                        let terrain = reg.id_of(crate::Kind::Terrain, &id);
+                        terrain != 0 && self.set_terrain(pos, terrain)
+                    }
+                    'r' => {
+                        let furniture = if id.is_empty() {
+                            0
+                        } else {
+                            reg.id_of(crate::Kind::Furniture, &id)
+                        };
+                        self.set_furniture(pos, furniture)
+                    }
+                    't' => {
+                        let trap = if id.is_empty() {
+                            0
+                        } else {
+                            reg.id_of(crate::Kind::Trap, &id)
+                        };
+                        self.set_trap(pos, trap)
+                    }
+                    _ => false,
+                };
+                if done {
+                    self.ui.push_edit_undo(snapshot);
+                    self.recompute_visibility(reg);
+                    self.ui.edit_state_mut().notice = format!(
+                        "painted {} at ({}, {})",
+                        if id.is_empty() { "(none)" } else { &id },
+                        pos[0],
+                        pos[1]
+                    );
+                    self.debug_flush(reg)
+                } else {
+                    self.ui.edit_state_mut().notice =
+                        format!("paint refused at ({}, {})", pos[0], pos[1]);
+                    self.ui_flush(reg)
+                }
+            }
+        }
+    }
+
+    /// Editmap undo: restore the last paint/apply
+    /// snapshot (terrain/furniture/trap).
+    fn execute_edit_undo(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let Some(snapshot) = self.ui.pop_edit_undo() else {
+            return Vec::new();
+        };
+        let n = snapshot.len();
+        for (pos, terrain, furniture, trap) in snapshot {
+            if terrain != 0 {
+                self.set_terrain(pos, terrain);
+            }
+            self.set_furniture(pos, furniture);
+            self.set_trap(pos, trap);
+        }
+        self.recompute_visibility(reg);
+        self.ui.edit_state_mut().notice =
+            format!("undid edit on {n} tile(s)");
+        self.debug_flush(reg)
     }
 
     /// Publish the UI after a state-machine change: the
@@ -9631,14 +10153,64 @@ impl World {
                 self.debug_done(reg)
             }
             // Editmap feature pickers: apply, stay in editor.
+            // M9 brush pick: arm the brush instead.
+            P::EditTerrain if self.ui.edit_brush_pick() => {
+                self.ui.set_edit_brush(Some((
+                    'e',
+                    id.to_string(),
+                    id.to_string(),
+                )));
+                self.ui.edit_state_mut().notice =
+                    format!("brush: terrain {id}");
+                self.ui.open_editmap_keep();
+                self.ui_flush(reg)
+            }
+            P::EditFurniture if self.ui.edit_brush_pick() => {
+                self.ui.set_edit_brush(Some((
+                    'r',
+                    id.to_string(),
+                    if id.is_empty() {
+                        "(none)".to_string()
+                    } else {
+                        id.to_string()
+                    },
+                )));
+                self.ui.edit_state_mut().notice = format!(
+                    "brush: furniture {}",
+                    if id.is_empty() { "(none)" } else { id }
+                );
+                self.ui.open_editmap_keep();
+                self.ui_flush(reg)
+            }
+            P::EditTrap if self.ui.edit_brush_pick() => {
+                self.ui.set_edit_brush(Some((
+                    't',
+                    id.to_string(),
+                    if id.is_empty() {
+                        "(none)".to_string()
+                    } else {
+                        id.to_string()
+                    },
+                )));
+                self.ui.edit_state_mut().notice = format!(
+                    "brush: trap {}",
+                    if id.is_empty() { "(none)" } else { id }
+                );
+                self.ui.open_editmap_keep();
+                self.ui_flush(reg)
+            }
             P::EditTerrain => {
                 let terrain = reg.id_of(crate::Kind::Terrain, id);
                 let targets = self.edit_targets();
+                let snapshot = self.edit_snapshot(&targets);
                 let mut done = 0;
                 for pos in &targets {
                     if terrain != 0 && self.set_terrain(*pos, terrain) {
                         done += 1;
                     }
+                }
+                if done > 0 {
+                    self.ui.push_edit_undo(snapshot);
                 }
                 self.recompute_visibility(reg);
                 self.ui.edit_state_mut().notice = format!("terrain {id} on {done} tile(s)");
@@ -9648,11 +10220,15 @@ impl World {
             P::EditFurniture => {
                 let furniture = if id.is_empty() { 0 } else { reg.id_of(crate::Kind::Furniture, id) };
                 let targets = self.edit_targets();
+                let snapshot = self.edit_snapshot(&targets);
                 let mut done = 0;
                 for pos in &targets {
                     if self.set_furniture(*pos, furniture) {
                         done += 1;
                     }
+                }
+                if done > 0 {
+                    self.ui.push_edit_undo(snapshot);
                 }
                 self.recompute_visibility(reg);
                 self.ui.edit_state_mut().notice =
@@ -9663,11 +10239,15 @@ impl World {
             P::EditTrap => {
                 let trap = if id.is_empty() { 0 } else { reg.id_of(crate::Kind::Trap, id) };
                 let targets = self.edit_targets();
+                let snapshot = self.edit_snapshot(&targets);
                 let mut done = 0;
                 for pos in &targets {
                     if self.set_trap(*pos, trap) {
                         done += 1;
                     }
+                }
+                if done > 0 {
+                    self.ui.push_edit_undo(snapshot);
                 }
                 self.ui.edit_state_mut().notice =
                     format!("trap {} on {done} tile(s)", if id.is_empty() { "(none)" } else { id });

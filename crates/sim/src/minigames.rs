@@ -75,9 +75,16 @@
 //! construction; RESET re-deals the same scramble,
 //! a win deals a fresh level, score min(15, wins*3).
 //!
-//! Interim Modern rule: GameChoice / Sokoban /
-//! Minesweeper / LightsOn are Classic-interim states
-//! (Classic grid under Modern, no MenuView/HudView).
+//! M9: GameChoice / Sokoban / Minesweeper / LightsOn
+//! publish Modern MenuView+HUD (MenuGrid boards, mockups
+//! 24-26); Classic grids unchanged. Pushes (Sokoban) and
+//! moves (Lights On) are counted for the Modern header
+//! (mockups show them; CDDA counts neither on screen --
+//! declared presentation counters, no rule change). The
+//! Lights On size picker enumerates exactly the sizes
+//! CDDA's deal can produce (half-perimeter rng(8,11),
+//! width rng(4,6)); picking one re-deals by the same
+//! scramble construction (declared Modern convenience).
 
 use crate::world::Rng;
 
@@ -267,6 +274,7 @@ pub struct Sokoban {
     score: i32,
     moves: i32,
     total_moves: i32,
+    pushes: i32,
     already_won: Vec<bool>,
     /// Pre-move (grid, player) snapshots; behaviourally
     /// CDDA's undo stack (one move, push included).
@@ -294,6 +302,7 @@ impl Sokoban {
             score: 0,
             moves: 0,
             total_moves: 0,
+            pushes: 0,
             already_won: vec![false; SOKOBAN_LEVELS.len()],
             undo: Vec::new(),
         };
@@ -312,6 +321,7 @@ impl Sokoban {
             score: 0,
             moves: 0,
             total_moves: 0,
+            pushes: 0,
             already_won: vec![false],
             undo: Vec::new(),
         };
@@ -322,6 +332,7 @@ impl Sokoban {
     fn load_level(&mut self, level: usize) {
         self.level = level;
         self.moves = 0;
+        self.pushes = 0;
         self.undo.clear();
         self.goals.clear();
         self.grid = self.levels[level]
@@ -354,6 +365,10 @@ impl Sokoban {
     }
     pub fn total_moves(&self) -> i32 {
         self.total_moves
+    }
+    /// Crate pushes this level (M9 header counter).
+    pub fn pushes(&self) -> i32 {
+        self.pushes
     }
     pub fn player(&self) -> (i32, i32) {
         self.player
@@ -407,6 +422,7 @@ impl Sokoban {
             self.set_cell(px + dx * 2, py + dy * 2, if beyond == '.' { '*' } else { '$' });
             // CDDA quirk: iMoves-- here, iMoves++ below.
             self.moves -= 1;
+            self.pushes += 1;
         }
         let here = self.cell(px, py);
         self.set_cell(px, py, if here == '+' { '.' } else { ' ' });
@@ -684,6 +700,17 @@ impl Minesweeper {
 
 // ---- Lights On -----------------------------------------
 
+/// Every board size CDDA's Lights On deal can produce:
+/// half-perimeter rng(8,11) (8..=11), width rng(4,6)
+/// (4..=6), height the remainder. The M9 size picker
+/// enumerates exactly this set.
+pub const LIGHTS_SIZES: &[(usize, usize)] = &[
+    (4, 4), (5, 3), (6, 2),
+    (4, 5), (5, 4), (6, 3),
+    (4, 6), (5, 5), (6, 4),
+    (4, 7), (5, 6), (6, 5),
+];
+
 #[derive(Debug, Clone)]
 pub struct LightsOn {
     w: usize,
@@ -692,6 +719,7 @@ pub struct LightsOn {
     change_coords: Vec<(usize, usize)>,
     cursor: (usize, usize),
     wins: i32,
+    moves: i32,
     /// Dealt board snapshot for from_grid fixtures.
     dealt: Vec<bool>,
     rng: Rng,
@@ -706,6 +734,7 @@ impl LightsOn {
             change_coords: Vec::new(),
             cursor: (0, 0),
             wins: 0,
+            moves: 0,
             dealt: Vec::new(),
             rng: Rng::new(seed),
         };
@@ -726,6 +755,7 @@ impl LightsOn {
             change_coords: Vec::new(),
             cursor: (0, 0),
             wins: 0,
+            moves: 0,
             rng: Rng::new(1),
         }
     }
@@ -751,7 +781,31 @@ impl LightsOn {
         self.reset();
     }
 
+    /// Re-deal at an exact size by CDDA's scramble
+    /// construction (all-on, distinct random toggles:
+    /// steps = half-perimeter/2 + rng(0,2)); solvable by
+    /// construction. M9 size picker (Classic sizes only).
+    pub fn new_sized(&mut self, w: usize, h: usize) {
+        self.w = w;
+        self.h = h;
+        let half_perimeter = w + h;
+        let steps = half_perimeter / 2 + self.rng.below(2) as usize;
+        let size = w * h;
+        let mut coords: Vec<(usize, usize)> = Vec::new();
+        while coords.len() < steps.min(size) {
+            let idx = self.rng.below(size as u64) as usize;
+            let p = (idx % w, idx / w);
+            if !coords.contains(&p) {
+                coords.push(p);
+            }
+        }
+        self.change_coords = coords;
+        self.dealt = Vec::new();
+        self.reset();
+    }
+
     pub fn reset(&mut self) {
+        self.moves = 0;
         if self.change_coords.is_empty() {
             // from_grid fixture: restore the dealt board.
             self.cells = self.dealt.clone();
@@ -798,6 +852,10 @@ impl LightsOn {
     pub fn wins(&self) -> i32 {
         self.wins
     }
+    /// Toggles this level (M9 header counter).
+    pub fn moves(&self) -> i32 {
+        self.moves
+    }
     pub fn score(&self) -> i32 {
         (self.wins * 3).min(15)
     }
@@ -822,6 +880,7 @@ impl LightsOn {
     /// a fresh level (CDDA). Returns true on a win.
     pub fn toggle(&mut self) -> bool {
         let (x, y) = self.cursor;
+        self.moves += 1;
         self.toggle_at(x, y);
         if self.all_on() {
             self.wins += 1;
