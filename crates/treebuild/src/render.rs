@@ -156,7 +156,13 @@ struct Uniforms {
     /// they grow the buffer 128 -> 144 bytes (WGSL rounds the
     /// struct up to its 16-byte alignment).
     row_offset: u32,
-    _pad: [u32; 3],
+    /// RTAO spike (2026-12-15): nonzero = shade() computes AO
+    /// from 8 fixed hemisphere rays; zero = the legacy 4-cell
+    /// occupancy count. Occupies a former pad slot, so the
+    /// buffer stays 144 bytes and the query pipeline's layout
+    /// (which does not declare this field) is untouched.
+    rtao: u32,
+    _pad: [u32; 2],
 }
 
 /// Phase 9 (9.5) fine-tree uniforms: per-scene constants for
@@ -291,6 +297,7 @@ struct Uniforms {
     tree_origin: vec3<f32>,
     level_blocks: f32,
     row_offset: u32,
+    rtao: u32,
 }
 @group(0) @binding(0) var<storage, read> nodes: array<GpuNode>;
 @group(1) @binding(0) var<storage, read> side: array<SideEntry>;
@@ -461,7 +468,12 @@ struct Hit {
     fvoxel_min: vec3<f32>,
 }
 
-fn trace(ro: vec3<f32>, rd: vec3<f32>, skip_transparent: bool) -> Hit {
+// Distance-capped coarse trace: `cap` replaces u.max_dist as
+// the traversal limit (the RTAO rays only need ~2 cells;
+// walking the tree to max_dist would dominate their cost).
+// One traversal implementation — trace_two below is the
+// uncapped (u.max_dist) form.
+fn trace_capped(ro: vec3<f32>, rd: vec3<f32>, skip_transparent: bool, cap: f32) -> Hit {
     var result = Hit(false, 0u, vec3<f32>(0.0, 0.0, 0.0), 0.0, vec3<f32>(0.0, 0.0, 0.0), false, vec3<f32>(0.0, 0.0, 0.0));
     if arrayLength(&nodes) <= 1u {
         return result;
@@ -470,7 +482,7 @@ fn trace(ro: vec3<f32>, rd: vec3<f32>, skip_transparent: bool) -> Hit {
     if root.y < max(root.x, 0.0) || root.y < 0.0 {
         return result;
     }
-    let limit = min(root.y, u.max_dist);
+    let limit = min(root.y, cap);
     var t = max(root.x, 0.0);
     for (var i = 0; i < 8192; i = i + 1) {
         if t > limit {
@@ -489,7 +501,7 @@ fn trace(ro: vec3<f32>, rd: vec3<f32>, skip_transparent: bool) -> Hit {
             }
             let hs = slab(ro, rd, d.cell_min, 1.0);
             let dist = max(hs.x, 0.0);
-            if dist > u.max_dist {
+            if dist > cap {
                 return result;
             }
             result = Hit(true, d.node, d.cell_min, dist, entry_normal(ro, rd, d.cell_min, 1.0, hs.x), false, vec3<f32>(0.0, 0.0, 0.0));
@@ -579,13 +591,13 @@ fn fine_trace(ro: vec3<f32>, rd: vec3<f32>, skip_transparent: bool, max_dist_f: 
 // exact tie. A fine hit's `voxel_min` is converted back to
 // coarse tree space so shading (hit point, UVs, macro world
 // position) is uniform; `fvoxel_min` keeps the fine cell.
-fn trace_two(ro: vec3<f32>, rd: vec3<f32>, skip_transparent: bool) -> Hit {
-    let coarse = trace(ro, rd, skip_transparent);
+fn trace_two_capped(ro: vec3<f32>, rd: vec3<f32>, skip_transparent: bool, cap: f32) -> Hit {
+    let coarse = trace_capped(ro, rd, skip_transparent, cap);
     if fu.fine_present == 0u {
         return coarse;
     }
     let fro = (ro + u.tree_origin) * 32.0 - fu.fine_origin;
-    var fh = fine_trace(fro, rd, skip_transparent, u.max_dist * 32.0);
+    var fh = fine_trace(fro, rd, skip_transparent, cap * 32.0);
     if !fh.hit {
         return coarse;
     }
@@ -596,6 +608,10 @@ fn trace_two(ro: vec3<f32>, rd: vec3<f32>, skip_transparent: bool) -> Hit {
         return coarse;
     }
     return fh;
+}
+
+fn trace_two(ro: vec3<f32>, rd: vec3<f32>, skip_transparent: bool) -> Hit {
+    return trace_two_capped(ro, rd, skip_transparent, u.max_dist);
 }
 
 fn point_occluded(p: vec3<f32>) -> bool {
@@ -929,6 +945,56 @@ fn fine_light_normal(h: Hit) -> vec3<f32> {
     return normalize(vec3<f32>(-dhdx, -dhdy, 1.0));
 }
 
+// RTAO spike (2026-12-15, Joey approved; numbers are
+// assistant defaults, not ratified): 8 fixed cosine-weighted
+// hemisphere rays replacing the 4-cell occupancy count.
+// Directions are fixed in tangent space — deterministic per
+// normal, no per-pixel jitter, so zero temporal shimmer by
+// construction (coarse faces have 6 axis normals; fine hits
+// shade with the tilted lighting normal and get the same
+// deterministic frame). Two stratified rings: 4 at 65 deg
+// from the normal on the tangent axes, 4 at 30 deg on the
+// diagonals; weights are cos(theta) normalized to sum 1, so
+// the sum is a cosine-weighted visibility estimate. Radius
+// 2 cells with linear distance falloff (a hit at the radius
+// edge contributes ~0); strength 0.85 caps the darkest
+// possible factor at 0.15. Rays skip transparent cells,
+// matching point_occluded and the shadow rays. The origin
+// offsets along the GEOMETRIC normal (h.normal), not the
+// tilted lighting normal, so a slope-tilted fine hit does
+// not start inside its own cell.
+fn rtao_ao(hitp: vec3<f32>, n: vec3<f32>, geo_n: vec3<f32>) -> f32 {
+    let radius = 2.0;
+    var a = vec3<f32>(0.0, 0.0, 1.0);
+    if abs(n.z) > 0.9 {
+        a = vec3<f32>(1.0, 0.0, 0.0);
+    }
+    let t1 = normalize(cross(a, n));
+    let t2 = cross(n, t1);
+    // (tangent-space direction, cosine weight)
+    let dirs = array<vec4<f32>, 8>(
+        vec4<f32>(0.9063, 0.0, 0.4226, 0.0820),
+        vec4<f32>(-0.9063, 0.0, 0.4226, 0.0820),
+        vec4<f32>(0.0, 0.9063, 0.4226, 0.0820),
+        vec4<f32>(0.0, -0.9063, 0.4226, 0.0820),
+        vec4<f32>(0.3536, 0.3536, 0.8660, 0.1680),
+        vec4<f32>(-0.3536, 0.3536, 0.8660, 0.1680),
+        vec4<f32>(0.3536, -0.3536, 0.8660, 0.1680),
+        vec4<f32>(-0.3536, -0.3536, 0.8660, 0.1680),
+    );
+    let ro = hitp + geo_n * 0.02;
+    var occ = 0.0;
+    for (var i = 0; i < 8; i = i + 1) {
+        let d = dirs[i];
+        let rd = normalize(t1 * d.x + t2 * d.y + n * d.z);
+        let hit = trace_two_capped(ro, rd, true, radius);
+        if hit.hit {
+            occ = occ + d.w * clamp(1.0 - hit.dist / radius, 0.0, 1.0);
+        }
+    }
+    return 1.0 - 0.85 * occ;
+}
+
 fn shade(ro: vec3<f32>, rd: vec3<f32>, h: Hit) -> vec3<f32> {
     // Phase 9 two-tree: a fine hit shades from the FINE tree's
     // node/side entries (same node index space, other arrays).
@@ -1014,25 +1080,34 @@ fn shade(ro: vec3<f32>, rd: vec3<f32>, h: Hit) -> vec3<f32> {
     let face_sky = select(sky_factor, 1.0, n.z > 0.5 && (e.flags & 64u) != 0u);
     let hemi = mix(sky_u.ground_col.xyz, sky_u.zenith.xyz, n.z * 0.5 + 0.5);
     let cap = lit_factor(e.lit);
-    // Cheap occupancy AO: the four cells just outside the face,
-    // diagonally adjacent along its tangents. Computed up front
-    // because Option B scopes it to the indirect term below.
-    var t1 = vec3<f32>(1.0, 0.0, 0.0);
-    var t2 = vec3<f32>(0.0, 1.0, 0.0);
-    if abs(n.x) > 0.5 {
-        t1 = vec3<f32>(0.0, 1.0, 0.0);
-        t2 = vec3<f32>(0.0, 0.0, 1.0);
-    } else if abs(n.y) > 0.5 {
-        t1 = vec3<f32>(1.0, 0.0, 0.0);
-        t2 = vec3<f32>(0.0, 0.0, 1.0);
+    // AO, computed up front because Option B scopes it to the
+    // indirect term below. RTAO spike (u.rtao != 0, the spike
+    // default): 8 fixed hemisphere rays, per-pixel gradient,
+    // 2-cell radius. Legacy path: cheap occupancy AO — the
+    // four cells just outside the face along its tangents,
+    // one flat factor per face. Kept selectable for A/B
+    // captures (render_occupancy_ao / CDDA_VOXEL_RTAO=0).
+    var ao = 1.0;
+    if u.rtao != 0u {
+        ao = rtao_ao(hitp, n, h.normal);
+    } else {
+        var t1 = vec3<f32>(1.0, 0.0, 0.0);
+        var t2 = vec3<f32>(0.0, 1.0, 0.0);
+        if abs(n.x) > 0.5 {
+            t1 = vec3<f32>(0.0, 1.0, 0.0);
+            t2 = vec3<f32>(0.0, 0.0, 1.0);
+        } else if abs(n.y) > 0.5 {
+            t1 = vec3<f32>(1.0, 0.0, 0.0);
+            t2 = vec3<f32>(0.0, 0.0, 1.0);
+        }
+        let center = h.voxel_min + n + vec3<f32>(0.5, 0.5, 0.5);
+        var occ = 0.0;
+        if point_occluded(center + t1) { occ = occ + 1.0; }
+        if point_occluded(center - t1) { occ = occ + 1.0; }
+        if point_occluded(center + t2) { occ = occ + 1.0; }
+        if point_occluded(center - t2) { occ = occ + 1.0; }
+        ao = 1.0 - 0.10 * occ;
     }
-    let center = h.voxel_min + n + vec3<f32>(0.5, 0.5, 0.5);
-    var occ = 0.0;
-    if point_occluded(center + t1) { occ = occ + 1.0; }
-    if point_occluded(center - t1) { occ = occ + 1.0; }
-    if point_occluded(center + t2) { occ = occ + 1.0; }
-    if point_occluded(center - t2) { occ = occ + 1.0; }
-    let ao = 1.0 - 0.10 * occ;
     // Hemisphere ambient: mix(ground, zenith, n.z * 0.5 + 0.5)
     // (grid space: +z is up) * ambient_scale (packed in zenith.w).
     var indirect = hemi * sky_u.zenith.w;
@@ -2164,7 +2239,8 @@ impl RtRenderer {
             ],
             level_blocks: scene.level_blocks,
             row_offset: 0,
-            _pad: [0; 3],
+            rtao: 1,
+            _pad: [0; 2],
         }
     }
 
@@ -2178,7 +2254,23 @@ impl RtRenderer {
         size: (u32, u32),
         shadows: bool,
     ) -> RtFrame {
-        self.render_impl(device, queue, scene, camera, size, shadows, 0, 0)
+        self.render_impl(device, queue, scene, camera, size, shadows, 0, 0, 1)
+    }
+
+    /// Render with the legacy 4-cell occupancy AO instead of
+    /// RTAO (spike A/B path, 2026-12-15). Everything else is
+    /// the plain `render` frame, so captures differ only in
+    /// the AO term.
+    pub fn render_occupancy_ao(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &RtScene,
+        camera: &RtCamera,
+        size: (u32, u32),
+        shadows: bool,
+    ) -> RtFrame {
+        self.render_impl(device, queue, scene, camera, size, shadows, 0, 0, 0)
     }
 
     /// Render with the Phase 2e debug LOD view: every hit shades as
@@ -2192,7 +2284,7 @@ impl RtRenderer {
         camera: &RtCamera,
         size: (u32, u32),
     ) -> RtFrame {
-        self.render_impl(device, queue, scene, camera, size, false, 1, 0)
+        self.render_impl(device, queue, scene, camera, size, false, 1, 0, 1)
     }
 
     /// Render with the Stage F macro height debug view: top faces
@@ -2207,7 +2299,7 @@ impl RtRenderer {
         camera: &RtCamera,
         size: (u32, u32),
     ) -> RtFrame {
-        self.render_impl(device, queue, scene, camera, size, true, 0, 1)
+        self.render_impl(device, queue, scene, camera, size, true, 0, 1, 1)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2221,6 +2313,7 @@ impl RtRenderer {
         shadows: bool,
         debug_lod: u32,
         macro_debug_height: u32,
+        rtao: u32,
     ) -> RtFrame {
         let (width, height) = (size.0.max(1), size.1.max(1));
         let origin = Vec3::new(
@@ -2240,6 +2333,7 @@ impl RtRenderer {
         uniforms.shadows = shadows as u32;
         uniforms.debug_lod = debug_lod;
         uniforms.macro_debug_height = macro_debug_height;
+        uniforms.rtao = rtao;
         self.write_uniforms(queue, scene, &uniforms);
 
         let color = device.create_texture(&wgpu::TextureDescriptor {

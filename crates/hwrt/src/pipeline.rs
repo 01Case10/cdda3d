@@ -143,6 +143,7 @@ fn uniforms(
     jitter: [f32; 2],
     size: (u32, u32),
     shadows_active: bool,
+    rtao_active: bool,
     level_blocks: f32,
     textures_present: bool,
 ) -> HwUniforms {
@@ -170,7 +171,7 @@ fn uniforms(
         ],
         cam_right: [right.x, right.y, right.z, camera.aspect],
         cam_up: [up.x, up.y, up.z, 0.0],
-        params: [size.0, size.1, u32::from(shadows_active), 0],
+        params: [size.0, size.1, u32::from(shadows_active), u32::from(rtao_active)],
         tex_params: [
             level_blocks,
             if textures_present { 1.0 } else { 0.0 },
@@ -1236,6 +1237,9 @@ impl HwRtRenderer {
         // The shadow ray is the second nested traceRay; without
         // depth 2 the primary path still runs, unshadowed.
         let shadows_active = config.shadows && self.shared.max_recursion_depth >= 2;
+        // RTAO rays are nested traceRays from closest-hit,
+        // same recursion constraint as shadow rays.
+        let rtao_active = config.rtao && self.shared.max_recursion_depth >= 2;
         // Queue-ordered ahead of this submit, so sharing one
         // uniform buffer across in-flight traces is safe.
         self.shared.queue.write_buffer(
@@ -1248,6 +1252,7 @@ impl HwRtRenderer {
                 jitter,
                 size,
                 shadows_active,
+                rtao_active,
                 self.level_blocks,
                 self.textures_present,
             )),

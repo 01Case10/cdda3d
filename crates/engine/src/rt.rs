@@ -891,6 +891,14 @@ fn hw_rt_env_override() -> Option<bool> {
     parse_hw_rt_env(std::env::var("CDDA_VOXEL_HW_RT").ok().as_deref())
 }
 
+/// RTAO spike A/B (2026-12-15): `CDDA_VOXEL_RTAO=0` selects
+/// the legacy 4-cell occupancy AO in the software tracer;
+/// unset/`1` is RTAO (the spike default). Software path only
+/// until hwrt parity lands.
+fn rtao_enabled() -> bool {
+    parse_hw_rt_env(std::env::var("CDDA_VOXEL_RTAO").ok().as_deref()).unwrap_or(true)
+}
+
 /// Log the hardware capability ladder once, at the first hw
 /// attempt: summary + one line per failed rung, so a PC run's
 /// console says exactly which of RT/shadows/FSR are live and
@@ -938,6 +946,7 @@ fn try_render_hw_rt(
         max_distance: 1000.0,
         ..Default::default()
     };
+    config.rtao = rtao_enabled();
     if let Some(emitters) = emitters {
         config.emitters = *emitters;
     }
@@ -1107,10 +1116,19 @@ fn render_built_rt(
             &camera,
             (width, height),
         )
-    } else {
+    } else if rtao_enabled() {
         built
             .renderer
             .render(device, queue, &built.scene, &camera, (width, height), true)
+    } else {
+        built.renderer.render_occupancy_ao(
+            device,
+            queue,
+            &built.scene,
+            &camera,
+            (width, height),
+            true,
+        )
     };
     let _ = device.poll(wgpu::PollType::wait_indefinitely());
     if rt_measure_enabled() {
