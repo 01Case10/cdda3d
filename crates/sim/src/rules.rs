@@ -1227,6 +1227,10 @@ impl World {
                     self.ui.set_uni_source(source);
                     self.ui.uni_remember_source('i', source);
                     true
+                } else if id == "uni-equipment" {
+                    // M2b entry from the Worn source.
+                    self.ui.open_equipment(UiState::Inventory);
+                    true
                 } else if id == "uni-favorite" {
                     let view = self.ui_view(reg);
                     self.ui.sel_ensure(&view);
@@ -1415,6 +1419,10 @@ impl World {
                     .or_else(|| id.strip_prefix("char-toggle-"))
                 {
                     self.ui.toggle_character_section(key)
+                } else if id == "char-equipment" {
+                    // M2b entry from the encumbrance tab.
+                    self.ui.open_equipment(UiState::Character);
+                    true
                 } else if let Some(part) = id
                     .strip_prefix("char-row-part-")
                     .or_else(|| id.strip_prefix("char-part-"))
@@ -1893,6 +1901,68 @@ impl World {
                         size.saturating_sub(1).max(1)
                     };
                     self.ui.craft_set_batch(&view, next)
+                } else {
+                    false
+                }
+            }
+            // M2b Equipment clicks (Modern-only; Classic
+            // never enters the state). Slot/item selection
+            // is view state; candidates and buttons execute
+            // through execute_equipment_action.
+            UiState::Equipment if self.ui.modern_selectors() => {
+                if let Some(slug) = id.strip_prefix("eq-slot-") {
+                    match crate::ui::EQUIP_SLOTS
+                        .iter()
+                        .position(|(s, _)| *s == slug)
+                    {
+                        Some(slot) => self.ui.equip_select_slot(slot),
+                        None => false,
+                    }
+                } else if let Some(rest) = id.strip_prefix("eq-item-") {
+                    // eq-item-<slot-slug>-<carried source>
+                    let parsed = crate::ui::EQUIP_SLOTS
+                        .iter()
+                        .enumerate()
+                        .find_map(|(slot, (slug, _))| {
+                            rest.strip_prefix(&format!("{slug}-"))
+                                .and_then(|n| n.parse::<usize>().ok())
+                                .map(|src| (slot, src))
+                        });
+                    match parsed
+                        .and_then(|(slot, src)| {
+                            self.carried_items()
+                                .get(src)
+                                .map(|&(item_id, _)| (slot, item_id))
+                        }) {
+                        Some((slot, item_id)) => {
+                            self.ui.equip_select_item(slot, item_id)
+                        }
+                        None => false,
+                    }
+                } else if let Some(src) = id
+                    .strip_prefix("eq-cand-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    return self.execute_equipment_action(
+                        reg,
+                        crate::ui::EquipmentAction::Candidate { source: src },
+                    );
+                } else if id == "eq-keep" {
+                    self.ui.equip_keep()
+                } else if id == "eq-pin" {
+                    let view = self.ui_view(reg);
+                    self.ui.equip_toggle_pin(&view)
+                } else if let Some(action) = match id {
+                    "eq-take-off" => Some(crate::ui::EquipmentAction::TakeOffOnly),
+                    "eq-unwield" => Some(crate::ui::EquipmentAction::Unwield),
+                    "eq-layer-up" => Some(crate::ui::EquipmentAction::LayerUp),
+                    "eq-layer-down" => Some(crate::ui::EquipmentAction::LayerDown),
+                    "eq-auto-sort" => Some(crate::ui::EquipmentAction::AutoSort),
+                    "eq-repair" => Some(crate::ui::EquipmentAction::Repair),
+                    "eq-drop" => Some(crate::ui::EquipmentAction::DropSelected),
+                    _ => None,
+                } {
+                    return self.execute_equipment_action(reg, action);
                 } else {
                     false
                 }
@@ -2627,6 +2697,20 @@ impl World {
             if self.ui.state() == UiState::BodyStatus {
                 let view = self.ui_view(reg);
                 if self.ui.apply_body_key(key_code, &view) {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
+            // M2b Equipment keys: view keys are the Ui's,
+            // execution dispatches centrally.
+            if self.ui.state() == UiState::Equipment {
+                let view = self.ui_view(reg);
+                let (changed, action) =
+                    self.ui.apply_equipment_key(key_code, &view);
+                if let Some(action) = action {
+                    return self.execute_equipment_action(reg, action);
+                }
+                if changed {
                     return self.ui_flush(reg);
                 }
                 return Vec::new();
@@ -3891,6 +3975,10 @@ impl World {
                 self.ui_flush(reg)
             }
             crate::ui::PaletteAction::PlayGame => self.open_play_game(reg),
+            crate::ui::PaletteAction::Equipment => {
+                self.ui.open_equipment(UiState::Gameplay);
+                self.ui_flush(reg)
+            }
         }
     }
 
@@ -4515,6 +4603,180 @@ impl World {
     /// (one turn, screen stays — CDDA's takeoff activity
     /// returns to the sort screen). Equip shares the
     /// Wear verb selector (see the `e`/`E` intercept).
+
+    /// M2b Equipment execution (centralized): every verb
+    /// runs the shared dispatcher Classic uses — swap is
+    /// TakeOff then Wear through `exec_verb` (two turns,
+    /// T+W), equip is Wear (one), wield switch/unwield is
+    /// the Wield verb / `exec_unwield` (one), layer move /
+    /// auto-sort are Sort armor's actions (no turn),
+    /// repair is `execute_repair`, drop is the shared
+    /// one-unit drop rule. Refusals (stale candidate,
+    /// integrated armor, nothing selected) log and spend
+    /// no turn; the screen stays open throughout.
+    fn execute_equipment_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::ui::EquipmentAction,
+    ) -> Vec<MessageT> {
+        use crate::ui::{EquipmentAction, EQUIP_WIELDED};
+        let slot = self.ui.equip_slot();
+        let view = self.ui_view(reg);
+        let eq = view.equipment.clone().unwrap_or_default();
+        let selected = eq.selected.clone();
+        // One verb + its turn, screen stays open.
+        let verb_turn = |world: &mut Self, verb: ItemVerb, id: u32| -> Vec<MessageT> {
+            if world.exec_verb(reg, verb, id) {
+                let mut msgs = world.flush_turn(reg);
+                msgs.extend(world.ui_flush(reg));
+                msgs
+            } else {
+                world.ui_flush(reg)
+            }
+        };
+        match action {
+            EquipmentAction::Candidate { source } => {
+                // Re-validate fit exactly as the candidate
+                // list was built; a stale/non-fitting click
+                // refuses with no effect and no turn.
+                if !self.equip_fit_sources(reg, slot).contains(&source) {
+                    let name = self
+                        .carried_items()
+                        .get(source)
+                        .map(|&(id, _)| Self::item_display_name(reg, id))
+                        .unwrap_or_else(|| "that".to_string());
+                    self.log(format!("The {name} does not fit this slot."));
+                    return self.ui_flush(reg);
+                }
+                let cand_id = self.carried_items()[source].0;
+                if slot == EQUIP_WIELDED {
+                    return verb_turn(self, ItemVerb::Wield, cand_id);
+                }
+                match selected {
+                    Some(sel) => {
+                        if sel.integrated {
+                            self.log("You can't remove your integrated armor!");
+                            return self.ui_flush(reg);
+                        }
+                        // Swap: take off old (T), wear new
+                        // (W) — two turns, Classic costs.
+                        // Wear eligibility was validated
+                        // above, so no partial swap.
+                        if !self.exec_verb(reg, ItemVerb::TakeOff, sel.id) {
+                            return self.ui_flush(reg);
+                        }
+                        let mut msgs = self.flush_turn(reg);
+                        if self.exec_verb(reg, ItemVerb::Wear, cand_id) {
+                            msgs.extend(self.flush_turn(reg));
+                        }
+                        self.ui.equip_select_item(slot, cand_id);
+                        msgs.extend(self.ui_flush(reg));
+                        msgs
+                    }
+                    None => {
+                        if !self.exec_verb(reg, ItemVerb::Wear, cand_id) {
+                            return self.ui_flush(reg);
+                        }
+                        let mut msgs = self.flush_turn(reg);
+                        self.ui.equip_select_item(slot, cand_id);
+                        msgs.extend(self.ui_flush(reg));
+                        msgs
+                    }
+                }
+            }
+            EquipmentAction::TakeOffOnly => match selected {
+                Some(sel) if slot != EQUIP_WIELDED => {
+                    if sel.integrated {
+                        self.log("You can't remove your integrated armor!");
+                        return self.ui_flush(reg);
+                    }
+                    self.ui.equip_select_slot(slot);
+                    verb_turn(self, ItemVerb::TakeOff, sel.id)
+                }
+                _ => self.ui_flush(reg),
+            },
+            EquipmentAction::Unwield => {
+                if self.exec_unwield(reg) {
+                    self.ui.equip_select_slot(slot);
+                    let mut msgs = self.flush_turn(reg);
+                    msgs.extend(self.ui_flush(reg));
+                    msgs
+                } else {
+                    self.ui_flush(reg)
+                }
+            }
+            EquipmentAction::LayerUp | EquipmentAction::LayerDown => {
+                // Move within the full worn order toward
+                // outer (up, index+1) / inner (down,
+                // index-1): Sort armor's Move action.
+                let Some(sel) = selected else {
+                    return self.ui_flush(reg);
+                };
+                if sel.integrated {
+                    self.log("Can't move your integrated armor!");
+                    return self.ui_flush(reg);
+                }
+                let worn: Vec<u32> = self.worn_items().to_vec();
+                let Some(from) = worn.iter().position(|&id| id == sel.id) else {
+                    return self.ui_flush(reg);
+                };
+                let to = if action == EquipmentAction::LayerUp {
+                    (from + 1).min(worn.len().saturating_sub(1))
+                } else {
+                    from.saturating_sub(1)
+                };
+                if to == from {
+                    return self.ui_flush(reg);
+                }
+                self.execute_sort_armor_action(
+                    reg,
+                    crate::ui::SortArmorAction::Move { from, to },
+                )
+            }
+            EquipmentAction::AutoSort => self.execute_sort_armor_action(
+                reg,
+                crate::ui::SortArmorAction::SortLayers,
+            ),
+            EquipmentAction::Repair => {
+                let Some(sel) = selected else {
+                    return self.ui_flush(reg);
+                };
+                let Some(offer) = self.repair_offer_for(reg, sel.id) else {
+                    return self.ui_flush(reg);
+                };
+                if offer.refusal.is_some() {
+                    let _ = self.execute_repair(reg, offer.tool_id, sel.id);
+                    return self.ui_flush(reg);
+                }
+                match self.execute_repair(reg, offer.tool_id, sel.id) {
+                    Some(seconds) => {
+                        self.set_turn_seconds(seconds.clamp(1, 86_400) as i32);
+                        let mut msgs = self.flush_turn(reg);
+                        msgs.extend(self.ui_flush(reg));
+                        msgs
+                    }
+                    None => self.ui_flush(reg),
+                }
+            }
+            EquipmentAction::DropSelected => {
+                let Some(sel) = selected else {
+                    return self.ui_flush(reg);
+                };
+                let Some(pos) = self.player_pos() else {
+                    return self.ui_flush(reg);
+                };
+                self.ui.equip_select_slot(slot);
+                if self.drop_stack_at(reg, sel.id, pos) {
+                    let mut msgs = self.flush_turn(reg);
+                    msgs.extend(self.ui_flush(reg));
+                    msgs
+                } else {
+                    self.ui_flush(reg)
+                }
+            }
+        }
+    }
+
     fn execute_sort_armor_action(
         &mut self,
         reg: &DefRegistry,

@@ -3295,3 +3295,260 @@ fn t_tar_aim() {
     w.apply_input(&reg, &key_input('.'));
     assert_eq!(w.ui_state(), sim::ui::UiState::Targeting, "still targeting after aim");
 }
+
+// ---------------------------------------------------------------------
+// M2b Equipment screen (plan §3d, mockup 29 APPROVED): Modern-only
+// paper-doll + slot switch/equip picker over the same worn/wielded
+// state. Classic legs drive W/T/w/+ as the parity oracle.
+// ---------------------------------------------------------------------
+
+/// Fixture gear (real defs): worn inner-first dress shirt, Kevlar
+/// vest (damaged), backpack, jeans, sneakers; stone hammer wielded;
+/// leather vest + trenchcoat carried torso candidates; motorcycle
+/// helmet + hard hat head candidates; crowbar wield candidate.
+fn equip_lab(style: MenuStyle) -> (World, DefRegistry) {
+    let (mut w, reg) = build_lab(style);
+    for id in [
+        "kevlar", "vest_leather", "trenchcoat", "jeans", "sneakers",
+        "backpack", "dress_shirt", "primitive_hammer", "crowbar",
+        "helmet_motor", "hat_hard",
+    ] {
+        m2_add(&mut w, &reg, id, 1);
+    }
+    let id = |s: &str| reg.id_of(sim::Kind::Item, s);
+    for s in ["dress_shirt", "kevlar", "backpack", "jeans", "sneakers"] {
+        w.set_worn(id(s), true);
+    }
+    w.set_wielded(Some(id("primitive_hammer")));
+    w.set_item_damage(id("kevlar"), 1560); // 61% durability
+    (w, reg)
+}
+
+fn equip_open(w: &mut World, reg: &DefRegistry) -> Vec<MessageT> {
+    // Entry: unified inventory, Worn source, Equipment button.
+    drive(w, reg, "i");
+    menu_action(w, reg, "uni-src-worn");
+    menu_action(w, reg, "uni-equipment")
+}
+
+fn equip_candidate_labels(msgs: &[MessageT]) -> Vec<String> {
+    published_menu(msgs)
+        .and_then(|v| v.rows.clone())
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| r.id.as_deref().unwrap_or("").starts_with("eq-cand-"))
+        .map(|r| r.label.clone().unwrap_or_default())
+        .collect()
+}
+
+fn equip_click_candidate(w: &mut World, reg: &DefRegistry, msgs: &[MessageT], label: &str) -> Vec<MessageT> {
+    let view = published_menu(msgs).expect("equipment publish");
+    let row = view.rows.as_ref().unwrap().iter()
+        .find(|r| r.label.as_deref() == Some(label))
+        .unwrap_or_else(|| panic!("candidate {label} in {:?}", equip_candidate_labels(msgs)));
+    let id = row.id.clone().unwrap();
+    menu_action(w, reg, &id)
+}
+
+#[test]
+fn t_equipment_swap() {
+    let (mut w, reg) = equip_lab(MenuStyle::Modern);
+    let id = |s: &str| reg.id_of(sim::Kind::Item, s);
+    m2_add(&mut w, &reg, "sewing_kit", 1);
+    m2_add(&mut w, &reg, "nylon", 2);
+    w.set_player_skill("tailor", 10);
+    let msgs = equip_open(&mut w, &reg);
+    assert_eq!(m2_menu_id(&msgs), "equipment");
+    assert_eq!(w.ui_state(), sim::ui::UiState::Equipment);
+    // Torso default selected: switch panel for the outermost torso
+    // item is NOT assumed; clicking the worn Kevlar vest selects it.
+    let view = published_menu(&msgs).unwrap();
+    let kevlar_row = view.equip_slots.as_ref().unwrap().iter()
+        .flat_map(|s| s.rows.clone().unwrap_or_default())
+        .find(|r| r.label.as_deref().unwrap_or("").contains("Kevlar vest"))
+        .expect("kevlar in torso slot");
+    assert_eq!(kevlar_row.durability_pct, 61, "durability inline");
+    let msgs = menu_action(&mut w, &reg, &kevlar_row.id.clone().unwrap());
+    // Candidate list = exactly carried, unworn, torso-covering:
+    // t-shirt (parity_lab), leather vest, trenchcoat. Backpack /
+    // dress shirt are worn; jeans/sneakers/helmets do not cover torso.
+    let mut labels = equip_candidate_labels(&msgs);
+    labels.sort();
+    assert_eq!(labels, ["leather vest", "t-shirt", "trenchcoat"], "exact fit list");
+    // Deltas + detail properties + repair naming method/tool.
+    let view = published_menu(&msgs).unwrap();
+    let cand = view.rows.as_ref().unwrap().iter()
+        .find(|r| r.label.as_deref() == Some("leather vest")).unwrap();
+    let delta = format!("{:?}", cand.columns);
+    assert!(delta.contains("prot") && delta.contains("enc") && delta.contains("warmth") && delta.contains("dur"), "deltas: {delta}");
+    let detail = view.detail.as_ref().unwrap();
+    assert!(format!("{:?}", detail.groups).contains("PROPERTIES"), "properties block");
+    let repair = detail.buttons.as_deref().unwrap_or(&[]).iter()
+        .find(|b| b.id.as_deref() == Some("eq-repair")).expect("repair button damaged");
+    assert!(repair.label.as_deref().unwrap_or("").contains("sewing kit"), "names tool: {:?}", repair.label);
+    // Swap: take off Kevlar + wear leather vest = Classic T+W, 2 turns.
+    let turn = w.game_turn;
+    let _msgs = equip_click_candidate(&mut w, &reg, &msgs, "leather vest");
+    assert!(!w.is_worn(id("kevlar")) && w.is_worn(id("vest_leather")), "swapped");
+    assert_eq!(w.game_turn, turn + 2, "T+W turn costs");
+    assert_eq!(m2_menu_id(&msgs), "equipment", "stays on equipment");
+    // Classic leg: T Kevlar, W leather vest — same effect + turns.
+    let (mut classic, reg) = equip_lab(MenuStyle::Classic);
+    let turn = classic.game_turn;
+    drive(&mut classic, &reg, "T/Kevlar");
+    classic.apply_input(&reg, &enter_input());
+    drive(&mut classic, &reg, "W/leather vest");
+    classic.apply_input(&reg, &enter_input());
+    assert!(!classic.is_worn(id("kevlar")) && classic.is_worn(id("vest_leather")), "classic swap effect");
+    assert_eq!(classic.game_turn, turn + 2, "classic T+W turns");
+    // Empty slot equip: Head candidates exact, click wears (1 turn).
+    let msgs = menu_action(&mut w, &reg, "eq-slot-head");
+    let mut labels = equip_candidate_labels(&msgs);
+    labels.sort();
+    assert_eq!(labels, ["full-face motorcycle helmet", "hard hat"], "head fit list");
+    let turn = w.game_turn;
+    equip_click_candidate(&mut w, &reg, &msgs, "hard hat");
+    assert!(w.is_worn(id("hat_hard")));
+    assert_eq!(w.game_turn, turn + 1, "W turn cost");
+    // Empty-fit honest state: fresh lab, no head items carried.
+    let (mut w2, reg2) = build_lab(MenuStyle::Modern);
+    let _msgs = equip_open(&mut w2, &reg2);
+    let msgs = menu_action(&mut w2, &reg2, "eq-slot-head");
+    assert!(equip_candidate_labels(&msgs).is_empty(), "no head candidates");
+    let view = published_menu(&msgs).unwrap();
+    assert_eq!(view.list_note.as_deref(), Some("Nothing carried fits this slot."));
+    // Stale/non-fitting candidate click refuses: no effect, no turn.
+    let rock_src = w2.carried_items().iter().position(|&(i, _)| i == reg2.id_of(sim::Kind::Item, "rock")).unwrap();
+    let turn = w2.game_turn;
+    menu_action(&mut w2, &reg2, &format!("eq-cand-{rock_src}"));
+    assert_eq!(w2.game_turn, turn, "refusal spends no turn");
+    assert!(!w2.is_worn(reg2.id_of(sim::Kind::Item, "rock")));
+    // Wielded switch/unwield/equip, Classic w costs (1 turn each).
+    let (mut w, reg) = equip_lab(MenuStyle::Modern);
+    let _msgs = equip_open(&mut w, &reg);
+    let msgs = menu_action(&mut w, &reg, "eq-slot-wielded");
+    let labels = equip_candidate_labels(&msgs);
+    assert!(labels.iter().any(|l| l == "crowbar"), "crowbar candidate: {labels:?}");
+    assert!(!labels.iter().any(|l| l == "stone hammer"), "wielded excluded");
+    let turn = w.game_turn;
+    let _msgs = equip_click_candidate(&mut w, &reg, &msgs, "crowbar");
+    assert_eq!(w.wielded_item(), Some(id("crowbar")));
+    assert_eq!(w.game_turn, turn + 1, "w swap one turn");
+    let turn = w.game_turn;
+    let msgs = menu_action(&mut w, &reg, "eq-unwield");
+    assert_eq!(w.wielded_item(), None, "unwielded");
+    assert_eq!(w.game_turn, turn + 1, "unwield one turn");
+    let turn = w.game_turn;
+    equip_click_candidate(&mut w, &reg, &msgs, "stone hammer");
+    assert_eq!(w.wielded_item(), Some(id("primitive_hammer")));
+    assert_eq!(w.game_turn, turn + 1, "equip wielded one turn");
+    // Take off only + Keep.
+    let msgs = w.ui_messages(&reg);
+    let view = published_menu(&msgs).unwrap();
+    let kevlar_row = view.equip_slots.as_ref().unwrap().iter()
+        .flat_map(|s| s.rows.clone().unwrap_or_default())
+        .find(|r| r.label.as_deref().unwrap_or("").contains("Kevlar vest")).unwrap();
+    menu_action(&mut w, &reg, &kevlar_row.id.clone().unwrap());
+    let turn = w.game_turn;
+    menu_action(&mut w, &reg, "eq-keep");
+    assert!(w.is_worn(id("kevlar")) && w.game_turn == turn, "keep: no effect/turn");
+    let msgs = w.ui_messages(&reg);
+    let view = published_menu(&msgs).unwrap();
+    let kevlar_row = view.equip_slots.as_ref().unwrap().iter()
+        .flat_map(|s| s.rows.clone().unwrap_or_default())
+        .find(|r| r.label.as_deref().unwrap_or("").contains("Kevlar vest")).unwrap();
+    menu_action(&mut w, &reg, &kevlar_row.id.clone().unwrap());
+    let turn = w.game_turn;
+    menu_action(&mut w, &reg, "eq-take-off");
+    assert!(!w.is_worn(id("kevlar")));
+    assert_eq!(w.game_turn, turn + 1, "T turn cost");
+}
+
+#[test]
+fn t_equipment_layers() {
+    let (mut w, reg) = equip_lab(MenuStyle::Modern);
+    let id = |s: &str| reg.id_of(sim::Kind::Item, s);
+    // Worn order inner-first as worn: dress, kevlar, backpack, jeans, sneakers.
+    let msgs = equip_open(&mut w, &reg);
+    let view = published_menu(&msgs).unwrap();
+    let kevlar_row = view.equip_slots.as_ref().unwrap().iter()
+        .flat_map(|s| s.rows.clone().unwrap_or_default())
+        .find(|r| r.label.as_deref().unwrap_or("").contains("Kevlar vest")).unwrap();
+    menu_action(&mut w, &reg, &kevlar_row.id.clone().unwrap());
+    let turn = w.game_turn;
+    menu_action(&mut w, &reg, "eq-layer-up");
+    assert_eq!(w.game_turn, turn, "layer move no turn (Classic s move)");
+    let order: Vec<u32> = w.worn_items().to_vec();
+    assert_eq!(order, [id("dress_shirt"), id("backpack"), id("kevlar"), id("jeans"), id("sneakers")], "kevlar moved outer");
+    menu_action(&mut w, &reg, "eq-layer-down");
+    assert_eq!(w.worn_items(), [id("dress_shirt"), id("kevlar"), id("backpack"), id("jeans"), id("sneakers")]);
+    // Classic leg: + sort armor, select Kevlar (s), splice down (j).
+    let (mut classic, reg) = equip_lab(MenuStyle::Classic);
+    drive(&mut classic, &reg, "+");
+    // Rows worn order: dress(0) kevlar(1) backpack(2) jeans(3) sneakers(4).
+    drive(&mut classic, &reg, "jsj");
+    assert_eq!(classic.worn_items(), [id("dress_shirt"), id("backpack"), id("kevlar"), id("jeans"), id("sneakers")], "classic s splice same order");
+    // Auto-sort vs Classic S from scrambled order.
+    let (mut w, reg) = equip_lab(MenuStyle::Modern);
+    // Scramble: backpack outermost-first worn order reversed pieces.
+    for s in ["dress_shirt", "kevlar", "backpack"] { w.set_worn(id(s), false); }
+    for s in ["backpack", "kevlar", "dress_shirt"] { w.set_worn(id(s), true); }
+    equip_open(&mut w, &reg);
+    menu_action(&mut w, &reg, "eq-auto-sort");
+    let modern_order = w.worn_items().to_vec();
+    let (mut classic, reg) = equip_lab(MenuStyle::Classic);
+    for s in ["dress_shirt", "kevlar", "backpack"] { classic.set_worn(id(s), false); }
+    for s in ["backpack", "kevlar", "dress_shirt"] { classic.set_worn(id(s), true); }
+    drive(&mut classic, &reg, "+S");
+    assert_eq!(modern_order, classic.worn_items(), "auto-sort == Classic S order");
+}
+
+#[test]
+fn t_equipment_entry() {
+    // Inventory Worn-source button (equip_open) + Esc/q clean return.
+    let (mut w, reg) = equip_lab(MenuStyle::Modern);
+    equip_open(&mut w, &reg);
+    assert_eq!(w.ui_state(), sim::ui::UiState::Equipment);
+    w.apply_input(&reg, &esc_input());
+    // Esc steps back (deselect) then closes to the entry origin.
+    if w.ui_state() == sim::ui::UiState::Equipment {
+        w.apply_input(&reg, &esc_input());
+    }
+    assert_ne!(w.ui_state(), sim::ui::UiState::Equipment, "Esc returns clean");
+    // F4 palette "Equipment".
+    let (mut w, reg) = equip_lab(MenuStyle::Modern);
+    let mut f4 = InputT::default();
+    f4.kind = InputKind::Key;
+    f4.key_code = 0x1101 + 3; // KEY_F1 + 3 (ui-share input.rs)
+    f4.pressed = true;
+    w.apply_input(&reg, &f4);
+    assert_eq!(w.ui_state(), sim::ui::UiState::Palette);
+    drive(&mut w, &reg, "equipment");
+    let msgs = w.apply_input(&reg, &enter_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Equipment, "palette Equipment opens");
+    assert_eq!(m2_menu_id(&msgs), "equipment");
+    w.apply_input(&reg, &key_input('q'));
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay, "q closes");
+    // Character encumbrance tab button.
+    let (mut w, reg) = equip_lab(MenuStyle::Modern);
+    drive(&mut w, &reg, "@");
+    menu_action(&mut w, &reg, "char-tab-encumbrance");
+    let msgs = menu_action(&mut w, &reg, "char-equipment");
+    assert_eq!(w.ui_state(), sim::ui::UiState::Equipment, "character tab opens");
+    assert_eq!(m2_menu_id(&msgs), "equipment");
+    // No invented key: w/W/T unchanged from gameplay.
+    let (mut w, reg) = equip_lab(MenuStyle::Modern);
+    let msgs = w.apply_input(&reg, &key_input('W'));
+    assert_eq!(m2_menu_id(&msgs), "inventory", "W still verb selector");
+    w.apply_input(&reg, &esc_input());
+    let msgs = w.apply_input(&reg, &key_input('T'));
+    assert_eq!(m2_menu_id(&msgs), "inventory", "T still verb selector");
+    w.apply_input(&reg, &esc_input());
+    let msgs = w.apply_input(&reg, &key_input('w'));
+    assert_eq!(m2_menu_id(&msgs), "inventory", "w still verb selector");
+    // Classic: no equipment entry anywhere (menu-actions ignored).
+    let (mut classic, reg) = equip_lab(MenuStyle::Classic);
+    drive(&mut classic, &reg, "i");
+    menu_action(&mut classic, &reg, "uni-equipment");
+    assert_ne!(classic.ui_state(), sim::ui::UiState::Equipment, "Classic unchanged");
+}

@@ -1882,3 +1882,119 @@ fn list_payload_document_matches_and_clicks_route() {
     assert_eq!(inputs[0].kind, InputKind::Key);
     assert_eq!(inputs[0].key_code, 'e' as i32);
 }
+
+/// M2b Equipment: payload document == in-process document
+/// (slot boxes only without an atlas; with the UltiCa
+/// atlas seated, the doll composites and both documents
+/// still match), and the doll composite gate: the
+/// published overlay id list composites to the same
+/// pixels as the in-process composite for the fixture
+/// gear set, with no missing sprites.
+#[test]
+fn equipment_payload_document_and_doll_composite() {
+    let (mut world, reg) =
+        blitz_menu::open_equipment_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("equipment staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("equipment"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::equipment_html(&mut world, &reg, None),
+        "payload document == in-process document (equipment, no tileset)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "eq-slot-head",
+        "eq-slot-torso",
+        "eq-slot-wielded",
+        "eq-doll",
+        "eq-candidates",
+        "eq-take-off",
+        "eq-keep",
+        "eq-repair",
+        "eq-layer-up",
+        "eq-auto-sort",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("Switch Kevlar vest with:"), "switch panel: {html}");
+    assert!(html.contains("Nothing") || html.contains("leather vest"), "candidates");
+    // Doll id list: base, worn inner-first, wielded last.
+    let doll = view.doll_sprite_ids.clone().unwrap_or_default();
+    assert_eq!(
+        doll,
+        [
+            "player_male",
+            "overlay_male_worn_dress_shirt",
+            "overlay_male_worn_kevlar",
+            "overlay_male_worn_backpack",
+            "overlay_male_worn_jeans",
+            "overlay_male_worn_sneakers",
+            "overlay_male_wielded_primitive_hammer",
+        ],
+        "doll ids in draw order"
+    );
+    // Atlas: repo pack, $CDDA_ULTICA_DIR, or sibling main
+    // checkout (worktree). Loud skip when absent, as the
+    // other UltiCa gates do.
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let atlas = [
+        std::env::var_os("CDDA_ULTICA_DIR").map(PathBuf::from),
+        Some(root.join("assets/ultica_run1")),
+        Some(root.join("../cdda-voxel/assets/ultica_run1")),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|dir| billboard::atlas::SpriteAtlas::load(&dir).ok());
+    let Some(atlas) = atlas else {
+        println!("NOT RUN: UltiCa atlas absent (doll composite gate)");
+        return;
+    };
+    // Published ids composite == in-process ids composite,
+    // pixel for pixel, nothing missing.
+    let in_process = world
+        .ui_view(&reg)
+        .equipment
+        .expect("equipment view")
+        .doll_sprite_ids;
+    let (published_px, missing) =
+        billboard::composite::compose(&atlas, &doll, billboard::composite::Facing::None);
+    assert!(missing.is_empty(), "all doll sprites resolve: {missing:?}");
+    let (in_process_px, _) = billboard::composite::compose(
+        &atlas,
+        &in_process,
+        billboard::composite::Facing::None,
+    );
+    assert_eq!(published_px.image, in_process_px.image, "doll pixels equal");
+    assert_eq!(
+        (published_px.origin_x, published_px.origin_y),
+        (in_process_px.origin_x, in_process_px.origin_y),
+        "doll origin (+8y overlays against the base)"
+    );
+    // With the atlas, payload and in-process documents
+    // match and carry the composited doll image.
+    let payload_html = blitz_menu::menu_view_html_with_atlas(&view, Some(&atlas));
+    assert_eq!(
+        payload_html,
+        blitz_menu::equipment_html(&mut world, &reg, Some(&atlas)),
+        "payload document == in-process document (equipment, doll seated)"
+    );
+    assert!(
+        payload_html.contains("id=\"eq-doll-img\"")
+            && payload_html.contains("data:image/png;base64,"),
+        "doll image in document"
+    );
+    // Empty-slot staging: equip panel + candidates.
+    let (mut world, reg) =
+        blitz_menu::open_equipment_empty_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("equipment-empty staging");
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html_with_atlas(&view, Some(&atlas));
+    assert!(html.contains("Equip head:"), "equip panel: {html}");
+    assert!(html.contains("hard hat"), "head candidates");
+    assert_eq!(
+        html,
+        blitz_menu::equipment_html(&mut world, &reg, Some(&atlas)),
+        "empty-slot payload == in-process"
+    );
+}

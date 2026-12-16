@@ -69,7 +69,8 @@ use std::path::PathBuf;
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use proto::{
-    HudLogEntryT, HudLogSegmentT, HudViewT, MenuDetailT, MenuGroupT, MenuLineT, MenuRowKind,
+    HudLogEntryT, HudLogSegmentT, HudViewT, MenuDetailT, MenuEquipSlotT, MenuGroupT, MenuLineT,
+    MenuRowKind,
     MenuRowT, MenuViewT, MsgCategory, MsgSegKind, UiFrameT, UiMode, VideoRequestKind, VideoResolutionT,
     VideoSettingsRequestT, VideoStateT, WindowMode,
 };
@@ -2125,6 +2126,14 @@ pub enum UiState {
     /// context (armor_layers.cpp outfit::sort_armor)
     /// over the real worn order. Interim Classic.
     SortArmor,
+    /// Equipment (M2b, mockup 29 APPROVED): Modern-only
+    /// paper-doll + slot switch/equip picker over the
+    /// worn/wielded state. CDDA has no equipment screen
+    /// and no key opens this (inventory Worn-source
+    /// button / F4 palette / Character encumbrance tab);
+    /// Classic never enters it. Sort armor's layer order
+    /// lives here in Modern (`+` unchanged in Classic).
+    Equipment,
     /// Construction (Classic-menus slice 7): CDDA `*` /
     /// CONSTRUCTION context (construction.cpp
     /// construction_menu) over the imported construction
@@ -2308,6 +2317,7 @@ impl UiState {
             "sort-armor" | "sort_armor" | "sortarmor" => {
                 Some(UiState::SortArmor)
             }
+            "equipment" => Some(UiState::Equipment),
             "construction" => Some(UiState::Construction),
             "zones" => Some(UiState::Zones),
             "autopickup" | "auto-pickup" | "auto_pickup" => {
@@ -2373,6 +2383,7 @@ impl UiState {
             UiState::Medical => "medical",
             UiState::BodyStatus => "body_status",
             UiState::SortArmor => "sort_armor",
+            UiState::Equipment => "equipment",
             UiState::Construction => "construction",
             UiState::Zones => "zones",
             UiState::AutoPickup => "autopickup",
@@ -2677,6 +2688,10 @@ impl InvSource {
 /// or not repairable (no Repair button, D10=A).
 #[derive(Debug, Clone)]
 pub struct RepairOffer {
+    /// M2b: method word from the tool's repair
+    /// item_action_type (repair_fabric = sew,
+    /// repair_metal = weld).
+    pub method: String,
     pub tool_id: u32,
     pub tool_name: String,
     pub skill: String,
@@ -2947,6 +2962,10 @@ pub enum PaletteAction {
     /// entry is the declared addition and keeps CDDA's
     /// device gating (minigames.rs module docs).
     PlayGame,
+    /// Equipment (M2b): Modern-only screen, no CDDA key
+    /// to replay (the Options shape); the palette entry
+    /// opens it directly. Classic has no palette.
+    Equipment,
 }
 
 /// The five slice-8 managers (CDDA handle_main_menu
@@ -4394,6 +4413,9 @@ pub struct UiView {
     /// SortArmor): HP, worn covering, coverage,
     /// encumbrance, protection averages.
     pub part_rows: Vec<UiPartRow>,
+    /// M2b Equipment data (only built while Equipment
+    /// is up): slot boxes, candidates, doll ids.
+    pub equipment: Option<EquipmentView>,
     /// Construction data (slice 7; only built while
     /// Construction is up): category tabs + group/stage
     /// rows with availability (construction.rs).
@@ -4673,6 +4695,96 @@ pub struct UiPartRow {
     /// Mean portion protection (bash/cut).
     pub protection_bash: Option<f32>,
     pub protection_cut: Option<f32>,
+}
+
+/// M2b Equipment slot identity: the six body parts in
+/// BODY_PART_NAMES order plus Wielded (index 6). Feet
+/// items list under the leg slots and hand items under
+/// the arm slots (no separate Feet/Hands slot, matching
+/// the six-part body model — assistant default, plan §3d).
+pub const EQUIP_SLOTS: [(&str, &str); 7] = [
+    ("head", "Head"),
+    ("torso", "Torso"),
+    ("arm-l", "Left arm"),
+    ("arm-r", "Right arm"),
+    ("leg-l", "Left leg"),
+    ("leg-r", "Right leg"),
+    ("wielded", "Wielded"),
+];
+pub const EQUIP_WIELDED: usize = 6;
+pub const EQUIP_TORSO: usize = 1;
+
+/// One worn/wielded stack in a slot box (M2b), outer-first
+/// within the slot. `source` is the carried index (click
+/// identity); `mark` is the multi-part/feet annotation
+/// ("(covers both legs)", "(feet)"), empty when plain.
+#[derive(Debug, Clone, Default)]
+pub struct EquipItemRow {
+    pub source: usize,
+    pub id: u32,
+    pub name: String,
+    pub mark: String,
+    pub damage: i32,
+    pub props: Vec<String>,
+    pub integrated: bool,
+}
+
+/// One slot box (M2b): identity, HP, Classic armor/
+/// encumbrance summary, worn rows outer-first.
+#[derive(Debug, Clone, Default)]
+pub struct EquipSlotView {
+    pub hp_pct: i32,
+    pub summary: String,
+    pub items: Vec<EquipItemRow>,
+}
+
+/// One switch/equip candidate (M2b): a carried stack
+/// Classic wear/wield rules accept for the selected slot,
+/// with its real property lines and delta text vs the
+/// selected item (protection/encumbrance/warmth/durability).
+#[derive(Debug, Clone, Default)]
+pub struct EquipCandidate {
+    pub source: usize,
+    pub id: u32,
+    pub row: UiItemRow,
+    pub delta: String,
+    pub sub: String,
+}
+
+/// M2b Equipment view data, world-built only while the
+/// Equipment state is up: slot boxes, the effective
+/// selection (clicked worn/wielded item, else the slot's
+/// outermost item, else None = empty-slot equip panel),
+/// candidates for that selection, the selected item's
+/// detail row + repair offer, header capacity/
+/// encumbrance, and the doll sprite id list (base +
+/// worn overlays inner-first + wielded last).
+#[derive(Debug, Clone, Default)]
+pub struct EquipmentView {
+    pub slots: Vec<EquipSlotView>,
+    pub selected: Option<EquipItemRow>,
+    pub selected_row: Option<UiItemRow>,
+    pub candidates: Vec<EquipCandidate>,
+    pub repair_offer: Option<RepairOffer>,
+    pub header_line: String,
+    pub doll_sprite_ids: Vec<String>,
+}
+
+/// M2b equipment execution request, dispatched centrally
+/// in rules.rs `execute_equipment_action` through the
+/// shared wear/take-off/wield/repair/sort dispatchers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EquipmentAction {
+    /// Click a candidate: swap (take off + wear), equip
+    /// (wear), wield-swap, or wield, by slot/selection.
+    Candidate { source: usize },
+    TakeOffOnly,
+    Unwield,
+    LayerUp,
+    LayerDown,
+    AutoSort,
+    Repair,
+    DropSelected,
 }
 
 /// Layout numbers shared by the renderer and the click
@@ -5769,6 +5881,15 @@ pub struct Ui {
     uni_compare_mode: bool,
     uni_dest_armed: bool,
     uni_related_collapsed: bool,
+    /// M2b Equipment (Modern-only): selected slot
+    /// (EQUIP_SLOTS index, Torso default), explicitly
+    /// clicked worn/wielded item id (None = slot's
+    /// outermost item / empty-slot panel), candidate
+    /// cursor, and the entry origin Esc returns to.
+    equip_slot: usize,
+    equip_selected: Option<u32>,
+    equip_cursor: usize,
+    equip_return: UiState,
     /// Overmap (slice 4): cursor omt cell, uistate
     /// toggles (session state, survives close/reopen like
     /// CDDA's), zoom level (0..=2 glyph-grid scale),
@@ -6095,6 +6216,10 @@ impl Ui {
             uni_compare_mode: false,
             uni_dest_armed: false,
             uni_related_collapsed: false,
+            equip_slot: EQUIP_TORSO,
+            equip_selected: None,
+            equip_cursor: 0,
+            equip_return: UiState::Gameplay,
             overmap_cursor: [0, 0, 0],
             overmap_toggles: crate::overmap::OvermapToggles::default(),
             overmap_zoom: 0,
@@ -6813,6 +6938,16 @@ impl Ui {
                 key_hint: String::new(),
                 keywords: "options settings".to_string(),
                 action: PaletteAction::Options,
+            });
+        }
+        // Equipment (M2b): Modern-only, no key to replay.
+        if matches("equipment worn wielded armor layers doll") {
+            out.push(PaletteEntry {
+                label: "Equipment".to_string(),
+                detail: "worn and wielded gear, layer order".to_string(),
+                key_hint: String::new(),
+                keywords: "equipment worn wielded armor".to_string(),
+                action: PaletteAction::Equipment,
             });
         }
         // Managers (slice 8): same shape — unbound
@@ -7988,7 +8123,17 @@ impl Ui {
         out.cell_w = self.font.cell_w;
         out.cell_h = self.font.cell_h;
         out.tabs = Some(tabs);
-        out.subtabs = Some(self.uni_source_picker());
+        let mut subtabs = self.uni_source_picker();
+        if source == InvSource::Worn {
+            // M2b entry: Equipment tab/button from the
+            // Worn source (mockup 29; no invented key).
+            let mut r = MenuRowT::default();
+            r.id = Some("uni-equipment".to_string());
+            r.label = Some("Equipment".to_string());
+            r.kind = MenuRowKind::Row;
+            subtabs.push(r);
+        }
+        out.subtabs = Some(subtabs);
         out.search_text = Some(self.sel_filter_text().to_string());
         out.match_count = self.sel_match_count as i32;
         out.detail = Some(Box::new(detail));
@@ -8535,6 +8680,15 @@ impl Ui {
             menu_group("ARMOR ON THIS PART", armor_lines),
             menu_group("EFFECTS", effect_lines),
         ]);
+        if tab == CharacterTab::Encumbrance {
+            // M2b entry: Character encumbrance tab opens
+            // Equipment (read-only summary stays here).
+            detail.buttons = Some(vec![menu_button(
+                "char-equipment",
+                "Equipment",
+                &[],
+            )]);
+        }
         let mut out = MenuViewT::default();
         out.menu_id = Some("character".to_string());
         out.title = Some("Character".to_string());
@@ -8557,6 +8711,477 @@ impl Ui {
             },
         );
         out
+    }
+
+
+    // -----------------------------------------------------------------
+    // M2b Equipment screen (mockup 29, plan §3d): Modern-only
+    // paper-doll + slot switch/equip picker. The world builds
+    // EquipmentView (slots/candidates/doll ids from real defs);
+    // this builder publishes it, the engine composites the doll
+    // from doll_sprite_ids and draws slot boxes around it.
+    // -----------------------------------------------------------------
+
+    /// Open Equipment from an entry origin (inventory Worn
+    /// source / palette / Character encumbrance tab). Torso
+    /// is the default selected slot (assistant default).
+    pub fn open_equipment(&mut self, origin: UiState) {
+        self.state = UiState::Equipment;
+        self.equip_slot = EQUIP_TORSO;
+        self.equip_selected = None;
+        self.equip_cursor = 0;
+        self.equip_return = origin;
+        self.cursor = 0;
+    }
+    pub fn equip_slot(&self) -> usize {
+        self.equip_slot
+    }
+    pub fn equip_selected(&self) -> Option<u32> {
+        self.equip_selected
+    }
+    pub fn equip_return(&self) -> UiState {
+        self.equip_return
+    }
+    /// Click a slot box: select it; the switch panel shows
+    /// its outermost worn item, or the equip panel when empty.
+    pub fn equip_select_slot(&mut self, slot: usize) -> bool {
+        if self.state != UiState::Equipment || slot >= EQUIP_SLOTS.len() {
+            return false;
+        }
+        self.equip_slot = slot;
+        self.equip_selected = None;
+        self.equip_cursor = 0;
+        true
+    }
+    /// Click a worn/wielded item: switch panel for that item.
+    pub fn equip_select_item(&mut self, slot: usize, id: u32) -> bool {
+        if self.state != UiState::Equipment || slot >= EQUIP_SLOTS.len() {
+            return false;
+        }
+        self.equip_slot = slot;
+        self.equip_selected = Some(id);
+        self.equip_cursor = 0;
+        true
+    }
+    /// Keep / Leave empty: clear the explicit item selection
+    /// (Esc's first step; the panel falls back to the slot's
+    /// outermost item or the empty-slot equip list).
+    pub fn equip_keep(&mut self) -> bool {
+        if self.state != UiState::Equipment || self.equip_selected.is_none() {
+            return false;
+        }
+        self.equip_selected = None;
+        self.equip_cursor = 0;
+        true
+    }
+    pub fn equip_set_cursor(&mut self, n: usize) {
+        self.equip_cursor = n;
+    }
+    /// Pin/unpin the selected equipment item for compare
+    /// (the unified inventory pin, shared).
+    pub fn equip_toggle_pin(&mut self, view: &UiView) -> bool {
+        if self.uni_pin.is_some() {
+            self.uni_pin = None;
+            return true;
+        }
+        let Some(eq) = &view.equipment else { return false };
+        let Some(row) = &eq.selected_row else { return false };
+        let category = view
+            .item_categories
+            .iter()
+            .find(|(id, _, _)| id == &row.category)
+            .map(|c| c.1.clone())
+            .unwrap_or_else(|| row.category.clone());
+        self.uni_pin = Some(CompareItem::from_row(row, category));
+        true
+    }
+
+    /// Equipment keys (rules.rs intercepts and dispatches
+    /// the returned action centrally): Esc steps back
+    /// (deselect, then close to origin), q closes, j/k +
+    /// arrows walk candidates, Enter clicks the cursor
+    /// candidate, Tab/h/l walk slots, S auto-sorts (Sort
+    /// armor's key), T take off / unwield. No invented
+    /// key opens this screen; w/W/T in gameplay unchanged.
+    pub fn apply_equipment_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<EquipmentAction>) {
+        let ncand = view
+            .equipment
+            .as_ref()
+            .map(|e| e.candidates.len())
+            .unwrap_or(0);
+        if self.equip_cursor >= ncand {
+            self.equip_cursor = ncand.saturating_sub(1);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                if self.equip_keep() {
+                    return (true, None);
+                }
+                self.state = self.equip_return;
+                return (true, None);
+            }
+            k if k == KEY_ENTER => {
+                if let Some(c) = view
+                    .equipment
+                    .as_ref()
+                    .and_then(|e| e.candidates.get(self.equip_cursor))
+                {
+                    return (true, Some(EquipmentAction::Candidate { source: c.source }));
+                }
+                return (false, None);
+            }
+            k if k == KEY_TAB || k == KEY_RIGHT => {
+                let next = (self.equip_slot + 1) % EQUIP_SLOTS.len();
+                return (self.equip_select_slot(next), None);
+            }
+            k if k == KEY_LEFT => {
+                let next = (self.equip_slot + EQUIP_SLOTS.len() - 1) % EQUIP_SLOTS.len();
+                return (self.equip_select_slot(next), None);
+            }
+            k if k == KEY_DOWN => {
+                if ncand > 0 && self.equip_cursor + 1 < ncand {
+                    self.equip_cursor += 1;
+                    return (true, None);
+                }
+                return (false, None);
+            }
+            k if k == KEY_UP => {
+                if self.equip_cursor > 0 {
+                    self.equip_cursor -= 1;
+                    return (true, None);
+                }
+                return (false, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q') => {
+                self.state = self.equip_return;
+                (true, None)
+            }
+            Some('j') => {
+                if ncand > 0 && self.equip_cursor + 1 < ncand {
+                    self.equip_cursor += 1;
+                    (true, None)
+                } else {
+                    (false, None)
+                }
+            }
+            Some('k') => {
+                if self.equip_cursor > 0 {
+                    self.equip_cursor -= 1;
+                    (true, None)
+                } else {
+                    (false, None)
+                }
+            }
+            Some('l') => {
+                let next = (self.equip_slot + 1) % EQUIP_SLOTS.len();
+                (self.equip_select_slot(next), None)
+            }
+            Some('h') => {
+                let next = (self.equip_slot + EQUIP_SLOTS.len() - 1) % EQUIP_SLOTS.len();
+                (self.equip_select_slot(next), None)
+            }
+            Some('S') => (true, Some(EquipmentAction::AutoSort)),
+            Some('T') => {
+                if self.equip_slot == EQUIP_WIELDED {
+                    (true, Some(EquipmentAction::Unwield))
+                } else {
+                    (true, Some(EquipmentAction::TakeOffOnly))
+                }
+            }
+            _ => (false, None),
+        }
+    }
+
+    /// The Equipment screen as a `MenuView` (menu_id
+    /// "equipment"): slot boxes in `equip_slots`, switch/
+    /// equip candidates in `rows` (deltas in columns,
+    /// durability on the row), selected item durability +
+    /// properties + applicable-only actions in `detail`
+    /// (D10=A), capacity/encumbrance in `header_line`,
+    /// doll ids in `doll_sprite_ids`.
+    pub fn equipment_menu_view(&mut self, view: &UiView) -> MenuViewT {
+        let empty = EquipmentView::default();
+        let eq = view.equipment.as_ref().unwrap_or(&empty);
+        let slot = self.equip_slot.min(EQUIP_SLOTS.len() - 1);
+        let slots: Vec<MenuEquipSlotT> = EQUIP_SLOTS
+            .iter()
+            .enumerate()
+            .map(|(i, (slug, label))| {
+                let sv = eq.slots.get(i);
+                let mut out = MenuEquipSlotT::default();
+                out.slot_id = Some(slug.to_string());
+                out.label = Some(label.to_string());
+                out.hp_pct = sv.map(|s| s.hp_pct).unwrap_or(-1);
+                out.summary = Some(sv.map(|s| s.summary.clone()).unwrap_or_default());
+                out.selected = i == slot;
+                out.rows = Some(
+                    sv.map(|s| {
+                        s.items
+                            .iter()
+                            .enumerate()
+                            .map(|(n, item)| {
+                                let mut r = MenuRowT::default();
+                                r.id = Some(format!("eq-item-{}-{}", slug, item.source));
+                                r.label = Some(if item.mark.is_empty() {
+                                    format!("{}. {}", n + 1, item.name)
+                                } else {
+                                    format!("{}. {} {}", n + 1, item.name, item.mark)
+                                });
+                                r.detail = Some(item.name.clone());
+                                r.kind = MenuRowKind::Row;
+                                r.selected = eq
+                                    .selected
+                                    .as_ref()
+                                    .is_some_and(|sel| sel.id == item.id)
+                                    && i == slot;
+                                r.ordinal = item.source as i32;
+                                r.durability_pct = Self::durability_pct(item.damage);
+                                r.damage_label = Some(if item.damage <= 0 {
+                                    "fully intact".to_string()
+                                } else {
+                                    "damaged".to_string()
+                                });
+                                r
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                );
+                out
+            })
+            .collect();
+        let rows: Vec<MenuRowT> = eq
+            .candidates
+            .iter()
+            .enumerate()
+            .map(|(i, cand)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("eq-cand-{}", cand.source));
+                r.label = Some(cand.row.name.clone());
+                r.detail = Some(cand.sub.clone());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == self.equip_cursor;
+                r.count = cand.row.count as i32;
+                r.ordinal = cand.source as i32;
+                r.durability_pct = Self::durability_pct(cand.row.damage);
+                r.damage_label = Some(Self::damage_label(&cand.row));
+                r.columns = Some(vec![cand.delta.clone()]);
+                r
+            })
+            .collect();
+        // Detail: selected item (switch) or slot (equip).
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        match (&eq.selected, &eq.selected_row) {
+            (Some(sel), Some(item)) => {
+                detail.title = Some(if slot == EQUIP_WIELDED {
+                    format!("Switch {} with:", sel.name)
+                } else {
+                    format!("Switch {} with:", sel.name)
+                });
+                detail.description = Some(format!(
+                    "{}% ({})",
+                    Self::durability_pct(item.damage),
+                    Self::damage_label(item)
+                ));
+                let mut groups = vec![Self::uni_properties_group(item)];
+                if let Some(cmp) = self.uni_compare_group(item) {
+                    groups.push(cmp);
+                }
+                detail.groups = Some(groups);
+                if let Some(offer) = &eq.repair_offer {
+                    let mut b = menu_button(
+                        "eq-repair",
+                        &format!(
+                            "Repair - {} ({} + {}, {})",
+                            offer.method, offer.tool_name, offer.component_name, offer.skill
+                        ),
+                        &[],
+                    );
+                    b.enabled = offer.refusal.is_none();
+                    b.selected = b.enabled;
+                    buttons.push(b);
+                    if let Some(r) = &offer.refusal {
+                        notes.push(format!("Repair: {r}"));
+                    }
+                }
+                if slot == EQUIP_WIELDED {
+                    buttons.push(menu_button("eq-unwield", "Unwield (nothing) (T)", &[]));
+                    buttons.push(menu_button(
+                        "eq-keep",
+                        &format!("Keep {} (Esc)", sel.name),
+                        &[],
+                    ));
+                } else {
+                    buttons.push(menu_button("eq-take-off", "Take off only (T)", &[]));
+                    buttons.push(menu_button(
+                        "eq-keep",
+                        &format!("Keep {} (Esc)", sel.name),
+                        &[],
+                    ));
+                    buttons.push(menu_button("eq-layer-up", "Move layer up", &[]));
+                    buttons.push(menu_button("eq-layer-down", "Move layer down", &[]));
+                    buttons.push(menu_button("eq-auto-sort", "Auto-sort layers (S)", &[]));
+                }
+                buttons.push(menu_button("eq-drop", "Drop (d)", &[]));
+                let mut examine = menu_button("verb-examine", "Examine (e)", &[]);
+                examine.enabled = true;
+                buttons.push(examine);
+                buttons.push(menu_button(
+                    "eq-pin",
+                    if self.uni_pin.is_some() {
+                        "Unpin compare (I)"
+                    } else {
+                        "Pin for compare (I)"
+                    },
+                    &[],
+                ));
+                notes.push(
+                    "Click a candidate to swap: Classic T+W turn costs and refusals."
+                        .to_string(),
+                );
+            }
+            _ => {
+                detail.title = Some(format!("Equip {}:", EQUIP_SLOTS[slot].1.to_lowercase()));
+                detail.description = Some(if slot == EQUIP_WIELDED {
+                    "Carried items to wield:".to_string()
+                } else {
+                    format!("Carried items that fit {}:", EQUIP_SLOTS[slot].1)
+                });
+                buttons.push(menu_button("eq-keep", "Leave empty (Esc)", &[]));
+                if slot != EQUIP_WIELDED {
+                    buttons.push(menu_button("eq-auto-sort", "Auto-sort layers (S)", &[]));
+                }
+                notes.push(
+                    "Click an item to wear it (W). Same turn cost and refusals as Classic."
+                        .to_string(),
+                );
+            }
+        }
+        detail.buttons = Some(buttons);
+        detail.notes = Some(notes);
+        let mut out = self.menu_view_base("equipment", "Equipment");
+        out.rows = Some(rows);
+        out.cursor = self.equip_cursor as i32;
+        out.footer = Some(
+            "Click a worn item to switch it. Click an empty slot to equip.\u{a0}\u{a0}j/k candidates\u{a0}\u{a0}Enter: swap/equip\u{a0}\u{a0}S auto-sort\u{a0}\u{a0}Esc/q close"
+                .to_string(),
+        );
+        out.detail = Some(Box::new(detail));
+        out.header_line = Some(eq.header_line.clone());
+        out.flags = Some(vec![
+            format!("slot:{}", EQUIP_SLOTS[slot].0),
+            if eq.selected.is_some() {
+                "mode:switch".to_string()
+            } else {
+                "mode:equip".to_string()
+            },
+        ]);
+        if eq.candidates.is_empty() {
+            out.list_note = Some("Nothing carried fits this slot.".to_string());
+        }
+        out.doll_sprite_ids = Some(eq.doll_sprite_ids.clone());
+        out.equip_slots = Some(slots);
+        out
+    }
+
+    /// Grid fallback for Equipment (the Blitz document is
+    /// the Modern presentation; the grid mirrors slots +
+    /// candidates so the paired UiFrame is never blank).
+    fn render_equipment(&mut self, view: &UiView, layout: &Layout) {
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Equipment (Modern)", COL_ACCENT, COL_BG);
+        let Some(eq) = &view.equipment else { return };
+        g.text(2, 2, &eq.header_line.clone(), COL_DIM, COL_BG);
+        let mut y = 4usize;
+        for (i, (slug, label)) in EQUIP_SLOTS.iter().enumerate() {
+            if y + 2 >= layout.rows {
+                break;
+            }
+            let sv = eq.slots.get(i);
+            let marker = if i == self.equip_slot { ">" } else { " " };
+            let hp = sv.map(|s| s.hp_pct).unwrap_or(-1);
+            let hp_txt = if hp >= 0 { format!(" {hp}%") } else { String::new() };
+            let summary = sv.map(|s| s.summary.clone()).unwrap_or_default();
+            g.text(
+                2,
+                y,
+                &format!("{marker} {label}{hp_txt} - {summary}"),
+                if i == self.equip_slot { COL_ACCENT } else { COL_FG },
+                COL_BG,
+            );
+            y += 1;
+            let _ = slug;
+            match sv {
+                Some(sv) if !sv.items.is_empty() => {
+                    for (n, item) in sv.items.iter().enumerate() {
+                        if y + 1 >= layout.rows {
+                            break;
+                        }
+                        g.text(
+                            4,
+                            y,
+                            &format!(
+                                "{}. {} {} {}%",
+                                n + 1,
+                                item.name,
+                                item.mark,
+                                Self::durability_pct(item.damage)
+                            ),
+                            COL_FG,
+                            COL_BG,
+                        );
+                        y += 1;
+                    }
+                }
+                _ => {
+                    g.text(4, y, "(empty - click to equip)", COL_DIM, COL_BG);
+                    y += 1;
+                }
+            }
+        }
+        if y + 2 < layout.rows {
+            let title = match &eq.selected {
+                Some(sel) => format!("Switch {} with:", sel.name),
+                None => format!("Equip {}:", EQUIP_SLOTS[self.equip_slot].1.to_lowercase()),
+            };
+            g.text_bold(2, y + 1, &title, COL_ACCENT, COL_BG);
+            if eq.candidates.is_empty() {
+                g.text(4, y + 2, "Nothing carried fits this slot.", COL_YELLOW, COL_BG);
+            }
+            for (i, cand) in eq.candidates.iter().take(6).enumerate() {
+                let yy = y + 2 + i;
+                if yy + 1 >= layout.rows {
+                    break;
+                }
+                let marker = if i == self.equip_cursor { ">" } else { " " };
+                g.text(
+                    2,
+                    yy,
+                    &format!("{marker} {} {}", cand.row.name, cand.delta),
+                    COL_FG,
+                    COL_BG,
+                );
+            }
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "j/k candidates  Enter swap/equip  S auto-sort  Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
     }
 
     // -----------------------------------------------------------------
@@ -16514,6 +17139,7 @@ impl Ui {
             UiState::Medical => self.render_medical(view, &layout),
             UiState::BodyStatus => self.render_body_status(view, &layout),
             UiState::SortArmor => self.render_sort_armor(view, &layout),
+            UiState::Equipment => self.render_equipment(view, &layout),
             UiState::Construction => self.render_construction(view, &layout),
             UiState::Zones => self.render_zones(view, &layout),
             UiState::AutoPickup

@@ -52,7 +52,7 @@ pub use generated::cdda::ipc::{
     DisplayedField, DisplayedFieldT, EffectEventT, EffectKind, EffectsT, EntityT,
     EnvironmentUpdateT, EnvelopeT, Facing, FieldOnTileT, HelloAckT, HelloT, InputKind, InputT,
     HudLogEntryT, HudLogSegmentT, HudViewT, ItemStackOnTileT, ItemStackT, LightUpdateT,
-    LitLevel, MenuDetailT, MenuGroupT, MenuLineT, MenuRowKind, MenuRowT, MenuViewT,
+    LitLevel, MenuDetailT, MenuEquipSlotT, MenuGroupT, MenuLineT, MenuRowKind, MenuRowT, MenuViewT,
     MsgCategory, MsgSegKind,
     MessageT, PickResultT, PingT, PongT, ResizeT, ResyncRequestT, ShutdownT, SnapshotT,
     SubmapBlockT, TileChangeT, TileDefT, TileDefsT, TileKind, UiFrameT, UiMode, Vec3i, Vec3iT,

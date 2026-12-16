@@ -661,3 +661,47 @@ fn m2_unified_states_publish_hud_and_menu() {
         );
     }
 }
+
+/// M2b: Equipment publishes HudView -> MenuView -> UiFrame
+/// with the doll id list + slot identity on the wire, and
+/// menu-action dispatch (slot click, candidate swap) goes
+/// through the live path. Classic never publishes it.
+#[test]
+fn m2b_equipment_publish_and_dispatch() {
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let id = |s: &str| reg.id_of(sim::defs::Kind::Item, s);
+    world.carried_add(id("kevlar"));
+    world.carried_add(id("vest_leather"));
+    world.set_worn(id("kevlar"), true);
+    world.apply_input(&reg, &key_input('i'));
+    world.apply_input(&reg, &menu_action("uni-src-worn"));
+    let msgs = world.apply_input(&reg, &menu_action("uni-equipment"));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    let view = menu(&msgs);
+    assert_eq!(view.menu_id.as_deref(), Some("equipment"));
+    assert_eq!(
+        view.doll_sprite_ids.as_deref().unwrap_or(&[]),
+        ["player_male", "overlay_male_worn_kevlar"],
+        "doll ids on the wire"
+    );
+    let slots = view.equip_slots.as_deref().unwrap_or(&[]);
+    assert_eq!(slots.len(), 7, "seven slots");
+    assert_eq!(slots[1].slot_id.as_deref(), Some("torso"));
+    assert!(slots[1].selected, "Torso default selected");
+    // Candidate click swaps through the live dispatch.
+    let cand = view
+        .rows
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .find(|r| r.label.as_deref().unwrap_or("").contains("leather vest"))
+        .expect("leather vest candidate")
+        .id
+        .clone()
+        .expect("candidate id");
+    let msgs = world.apply_input(&reg, &menu_action(&cand));
+    let view = menu(&msgs);
+    assert_eq!(view.menu_id.as_deref(), Some("equipment"), "stays open");
+    assert!(world.is_worn(id("vest_leather")), "swap applied");
+    assert!(!world.is_worn(id("kevlar")), "old item taken off");
+}

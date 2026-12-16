@@ -120,6 +120,10 @@ struct MenuDetail;
 struct MenuDetailBuilder;
 struct MenuDetailT;
 
+struct MenuEquipSlot;
+struct MenuEquipSlotBuilder;
+struct MenuEquipSlotT;
+
 struct MenuView;
 struct MenuViewBuilder;
 struct MenuViewT;
@@ -5576,6 +5580,150 @@ inline ::flatbuffers::Offset<MenuDetail> CreateMenuDetailDirect(
 
 ::flatbuffers::Offset<MenuDetail> CreateMenuDetail(::flatbuffers::FlatBufferBuilder &_fbb, const MenuDetailT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
 
+struct MenuEquipSlotT : public ::flatbuffers::NativeTable {
+  typedef MenuEquipSlot TableType;
+  std::string slot_id{};
+  std::string label{};
+  int32_t hp_pct = -1;
+  std::string summary{};
+  bool selected = false;
+  std::vector<std::unique_ptr<cdda::ipc::MenuRowT>> rows{};
+  MenuEquipSlotT() = default;
+  MenuEquipSlotT(const MenuEquipSlotT &o);
+  MenuEquipSlotT(MenuEquipSlotT&&) FLATBUFFERS_NOEXCEPT = default;
+  MenuEquipSlotT &operator=(MenuEquipSlotT o) FLATBUFFERS_NOEXCEPT;
+};
+
+/// M2b Equipment screen (additive): one body slot box
+/// (Head/Torso/L arm/R arm/L leg/R leg/Wielded) with its
+/// per-slot identity, HP percent (-1 = Wielded/no part),
+/// armor/encumbrance summary as Classic reports it, and
+/// worn rows outer-first (durability fields ride the rows,
+/// M2 shape). Empty rows = "(empty - click to equip)".
+struct MenuEquipSlot FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef MenuEquipSlotT NativeTableType;
+  typedef MenuEquipSlotBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_SLOT_ID = 4,
+    VT_LABEL = 6,
+    VT_HP_PCT = 8,
+    VT_SUMMARY = 10,
+    VT_SELECTED = 12,
+    VT_ROWS = 14
+  };
+  const ::flatbuffers::String *slot_id() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_SLOT_ID);
+  }
+  const ::flatbuffers::String *label() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_LABEL);
+  }
+  int32_t hp_pct() const {
+    return GetField<int32_t>(VT_HP_PCT, -1);
+  }
+  const ::flatbuffers::String *summary() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_SUMMARY);
+  }
+  bool selected() const {
+    return GetField<uint8_t>(VT_SELECTED, 0) != 0;
+  }
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>> *rows() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>> *>(VT_ROWS);
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyOffset(verifier, VT_SLOT_ID) &&
+           verifier.VerifyString(slot_id()) &&
+           VerifyOffset(verifier, VT_LABEL) &&
+           verifier.VerifyString(label()) &&
+           VerifyField<int32_t>(verifier, VT_HP_PCT, 4) &&
+           VerifyOffset(verifier, VT_SUMMARY) &&
+           verifier.VerifyString(summary()) &&
+           VerifyField<uint8_t>(verifier, VT_SELECTED, 1) &&
+           VerifyOffset(verifier, VT_ROWS) &&
+           verifier.VerifyVector(rows()) &&
+           verifier.VerifyVectorOfTables(rows()) &&
+           verifier.EndTable();
+  }
+  MenuEquipSlotT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(MenuEquipSlotT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<MenuEquipSlot> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuEquipSlotT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct MenuEquipSlotBuilder {
+  typedef MenuEquipSlot Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_slot_id(::flatbuffers::Offset<::flatbuffers::String> slot_id) {
+    fbb_.AddOffset(MenuEquipSlot::VT_SLOT_ID, slot_id);
+  }
+  void add_label(::flatbuffers::Offset<::flatbuffers::String> label) {
+    fbb_.AddOffset(MenuEquipSlot::VT_LABEL, label);
+  }
+  void add_hp_pct(int32_t hp_pct) {
+    fbb_.AddElement<int32_t>(MenuEquipSlot::VT_HP_PCT, hp_pct, -1);
+  }
+  void add_summary(::flatbuffers::Offset<::flatbuffers::String> summary) {
+    fbb_.AddOffset(MenuEquipSlot::VT_SUMMARY, summary);
+  }
+  void add_selected(bool selected) {
+    fbb_.AddElement<uint8_t>(MenuEquipSlot::VT_SELECTED, static_cast<uint8_t>(selected), 0);
+  }
+  void add_rows(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>>> rows) {
+    fbb_.AddOffset(MenuEquipSlot::VT_ROWS, rows);
+  }
+  explicit MenuEquipSlotBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<MenuEquipSlot> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<MenuEquipSlot>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<MenuEquipSlot> CreateMenuEquipSlot(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    ::flatbuffers::Offset<::flatbuffers::String> slot_id = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> label = 0,
+    int32_t hp_pct = -1,
+    ::flatbuffers::Offset<::flatbuffers::String> summary = 0,
+    bool selected = false,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>>> rows = 0) {
+  MenuEquipSlotBuilder builder_(_fbb);
+  builder_.add_rows(rows);
+  builder_.add_summary(summary);
+  builder_.add_hp_pct(hp_pct);
+  builder_.add_label(label);
+  builder_.add_slot_id(slot_id);
+  builder_.add_selected(selected);
+  return builder_.Finish();
+}
+
+inline ::flatbuffers::Offset<MenuEquipSlot> CreateMenuEquipSlotDirect(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    const char *slot_id = nullptr,
+    const char *label = nullptr,
+    int32_t hp_pct = -1,
+    const char *summary = nullptr,
+    bool selected = false,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::MenuRow>> *rows = nullptr) {
+  auto slot_id__ = slot_id ? _fbb.CreateString(slot_id) : 0;
+  auto label__ = label ? _fbb.CreateString(label) : 0;
+  auto summary__ = summary ? _fbb.CreateString(summary) : 0;
+  auto rows__ = rows ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuRow>>(*rows) : 0;
+  return cdda::ipc::CreateMenuEquipSlot(
+      _fbb,
+      slot_id__,
+      label__,
+      hp_pct,
+      summary__,
+      selected,
+      rows__);
+}
+
+::flatbuffers::Offset<MenuEquipSlot> CreateMenuEquipSlot(::flatbuffers::FlatBufferBuilder &_fbb, const MenuEquipSlotT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
 struct MenuViewT : public ::flatbuffers::NativeTable {
   typedef MenuView TableType;
   std::string menu_id{};
@@ -5599,6 +5747,8 @@ struct MenuViewT : public ::flatbuffers::NativeTable {
   int32_t cursor_b = -1;
   std::string source_a{};
   std::string source_b{};
+  std::vector<std::string> doll_sprite_ids{};
+  std::vector<std::unique_ptr<cdda::ipc::MenuEquipSlotT>> equip_slots{};
   MenuViewT() = default;
   MenuViewT(const MenuViewT &o);
   MenuViewT(MenuViewT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -5629,7 +5779,9 @@ struct MenuView FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_ROWS_B = 38,
     VT_CURSOR_B = 40,
     VT_SOURCE_A = 42,
-    VT_SOURCE_B = 44
+    VT_SOURCE_B = 44,
+    VT_DOLL_SPRITE_IDS = 46,
+    VT_EQUIP_SLOTS = 48
   };
   /// e.g. "options", "inventory".
   const ::flatbuffers::String *menu_id() const {
@@ -5730,6 +5882,20 @@ struct MenuView FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   const ::flatbuffers::String *source_b() const {
     return GetPointer<const ::flatbuffers::String *>(VT_SOURCE_B);
   }
+  /// M2b Equipment screen (additive, PROTOCOL_VERSION
+  /// unchanged): the paper-doll sprite id list in draw
+  /// order (base player_male, worn overlays
+  /// overlay_male_worn_<item id> inner-first, wielded
+  /// overlay last) for the engine to composite from the
+  /// tileset exactly as CDDA draws the player; absent/
+  /// empty or no tileset = slot boxes only. Plus the
+  /// seven slot boxes with per-slot identity.
+  const ::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>> *doll_sprite_ids() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>> *>(VT_DOLL_SPRITE_IDS);
+  }
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuEquipSlot>> *equip_slots() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuEquipSlot>> *>(VT_EQUIP_SLOTS);
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyOffset(verifier, VT_MENU_ID) &&
@@ -5775,6 +5941,12 @@ struct MenuView FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            verifier.VerifyString(source_a()) &&
            VerifyOffset(verifier, VT_SOURCE_B) &&
            verifier.VerifyString(source_b()) &&
+           VerifyOffset(verifier, VT_DOLL_SPRITE_IDS) &&
+           verifier.VerifyVector(doll_sprite_ids()) &&
+           verifier.VerifyVectorOfStrings(doll_sprite_ids()) &&
+           VerifyOffset(verifier, VT_EQUIP_SLOTS) &&
+           verifier.VerifyVector(equip_slots()) &&
+           verifier.VerifyVectorOfTables(equip_slots()) &&
            verifier.EndTable();
   }
   MenuViewT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -5849,6 +6021,12 @@ struct MenuViewBuilder {
   void add_source_b(::flatbuffers::Offset<::flatbuffers::String> source_b) {
     fbb_.AddOffset(MenuView::VT_SOURCE_B, source_b);
   }
+  void add_doll_sprite_ids(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>>> doll_sprite_ids) {
+    fbb_.AddOffset(MenuView::VT_DOLL_SPRITE_IDS, doll_sprite_ids);
+  }
+  void add_equip_slots(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuEquipSlot>>> equip_slots) {
+    fbb_.AddOffset(MenuView::VT_EQUIP_SLOTS, equip_slots);
+  }
   explicit MenuViewBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -5882,8 +6060,12 @@ inline ::flatbuffers::Offset<MenuView> CreateMenuView(
     ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuRow>>> rows_b = 0,
     int32_t cursor_b = -1,
     ::flatbuffers::Offset<::flatbuffers::String> source_a = 0,
-    ::flatbuffers::Offset<::flatbuffers::String> source_b = 0) {
+    ::flatbuffers::Offset<::flatbuffers::String> source_b = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>>> doll_sprite_ids = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuEquipSlot>>> equip_slots = 0) {
   MenuViewBuilder builder_(_fbb);
+  builder_.add_equip_slots(equip_slots);
+  builder_.add_doll_sprite_ids(doll_sprite_ids);
   builder_.add_source_b(source_b);
   builder_.add_source_a(source_a);
   builder_.add_cursor_b(cursor_b);
@@ -5930,7 +6112,9 @@ inline ::flatbuffers::Offset<MenuView> CreateMenuViewDirect(
     const std::vector<::flatbuffers::Offset<cdda::ipc::MenuRow>> *rows_b = nullptr,
     int32_t cursor_b = -1,
     const char *source_a = nullptr,
-    const char *source_b = nullptr) {
+    const char *source_b = nullptr,
+    const std::vector<::flatbuffers::Offset<::flatbuffers::String>> *doll_sprite_ids = nullptr,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::MenuEquipSlot>> *equip_slots = nullptr) {
   auto menu_id__ = menu_id ? _fbb.CreateString(menu_id) : 0;
   auto title__ = title ? _fbb.CreateString(title) : 0;
   auto rows__ = rows ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuRow>>(*rows) : 0;
@@ -5945,6 +6129,8 @@ inline ::flatbuffers::Offset<MenuView> CreateMenuViewDirect(
   auto rows_b__ = rows_b ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuRow>>(*rows_b) : 0;
   auto source_a__ = source_a ? _fbb.CreateString(source_a) : 0;
   auto source_b__ = source_b ? _fbb.CreateString(source_b) : 0;
+  auto doll_sprite_ids__ = doll_sprite_ids ? _fbb.CreateVector<::flatbuffers::Offset<::flatbuffers::String>>(*doll_sprite_ids) : 0;
+  auto equip_slots__ = equip_slots ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuEquipSlot>>(*equip_slots) : 0;
   return cdda::ipc::CreateMenuView(
       _fbb,
       menu_id__,
@@ -5967,7 +6153,9 @@ inline ::flatbuffers::Offset<MenuView> CreateMenuViewDirect(
       rows_b__,
       cursor_b,
       source_a__,
-      source_b__);
+      source_b__,
+      doll_sprite_ids__,
+      equip_slots__);
 }
 
 ::flatbuffers::Offset<MenuView> CreateMenuView(::flatbuffers::FlatBufferBuilder &_fbb, const MenuViewT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
@@ -9010,6 +9198,67 @@ inline ::flatbuffers::Offset<MenuDetail> CreateMenuDetail(::flatbuffers::FlatBuf
       _notes);
 }
 
+inline MenuEquipSlotT::MenuEquipSlotT(const MenuEquipSlotT &o)
+      : slot_id(o.slot_id),
+        label(o.label),
+        hp_pct(o.hp_pct),
+        summary(o.summary),
+        selected(o.selected) {
+  rows.reserve(o.rows.size());
+  for (const auto &rows_ : o.rows) { rows.emplace_back((rows_) ? new cdda::ipc::MenuRowT(*rows_) : nullptr); }
+}
+
+inline MenuEquipSlotT &MenuEquipSlotT::operator=(MenuEquipSlotT o) FLATBUFFERS_NOEXCEPT {
+  std::swap(slot_id, o.slot_id);
+  std::swap(label, o.label);
+  std::swap(hp_pct, o.hp_pct);
+  std::swap(summary, o.summary);
+  std::swap(selected, o.selected);
+  std::swap(rows, o.rows);
+  return *this;
+}
+
+inline MenuEquipSlotT *MenuEquipSlot::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<MenuEquipSlotT>(new MenuEquipSlotT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void MenuEquipSlot::UnPackTo(MenuEquipSlotT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = slot_id(); if (_e) _o->slot_id = _e->str(); }
+  { auto _e = label(); if (_e) _o->label = _e->str(); }
+  { auto _e = hp_pct(); _o->hp_pct = _e; }
+  { auto _e = summary(); if (_e) _o->summary = _e->str(); }
+  { auto _e = selected(); _o->selected = _e; }
+  { auto _e = rows(); if (_e) { _o->rows.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->rows[_i]) { _e->Get(_i)->UnPackTo(_o->rows[_i].get(), _resolver); } else { _o->rows[_i] = std::unique_ptr<cdda::ipc::MenuRowT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->rows.resize(0); } }
+}
+
+inline ::flatbuffers::Offset<MenuEquipSlot> MenuEquipSlot::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuEquipSlotT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateMenuEquipSlot(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<MenuEquipSlot> CreateMenuEquipSlot(::flatbuffers::FlatBufferBuilder &_fbb, const MenuEquipSlotT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const MenuEquipSlotT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _slot_id = _o->slot_id.empty() ? 0 : _fbb.CreateString(_o->slot_id);
+  auto _label = _o->label.empty() ? 0 : _fbb.CreateString(_o->label);
+  auto _hp_pct = _o->hp_pct;
+  auto _summary = _o->summary.empty() ? 0 : _fbb.CreateString(_o->summary);
+  auto _selected = _o->selected;
+  auto _rows = _o->rows.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuRow>> (_o->rows.size(), [](size_t i, _VectorArgs *__va) { return CreateMenuRow(*__va->__fbb, __va->__o->rows[i].get(), __va->__rehasher); }, &_va ) : 0;
+  return cdda::ipc::CreateMenuEquipSlot(
+      _fbb,
+      _slot_id,
+      _label,
+      _hp_pct,
+      _summary,
+      _selected,
+      _rows);
+}
+
 inline MenuViewT::MenuViewT(const MenuViewT &o)
       : menu_id(o.menu_id),
         title(o.title),
@@ -9026,7 +9275,8 @@ inline MenuViewT::MenuViewT(const MenuViewT &o)
         requirements((o.requirements) ? new cdda::ipc::CraftRequirementsViewT(*o.requirements) : nullptr),
         cursor_b(o.cursor_b),
         source_a(o.source_a),
-        source_b(o.source_b) {
+        source_b(o.source_b),
+        doll_sprite_ids(o.doll_sprite_ids) {
   rows.reserve(o.rows.size());
   for (const auto &rows_ : o.rows) { rows.emplace_back((rows_) ? new cdda::ipc::MenuRowT(*rows_) : nullptr); }
   tabs.reserve(o.tabs.size());
@@ -9037,6 +9287,8 @@ inline MenuViewT::MenuViewT(const MenuViewT &o)
   for (const auto &panels_ : o.panels) { panels.emplace_back((panels_) ? new cdda::ipc::MenuGroupT(*panels_) : nullptr); }
   rows_b.reserve(o.rows_b.size());
   for (const auto &rows_b_ : o.rows_b) { rows_b.emplace_back((rows_b_) ? new cdda::ipc::MenuRowT(*rows_b_) : nullptr); }
+  equip_slots.reserve(o.equip_slots.size());
+  for (const auto &equip_slots_ : o.equip_slots) { equip_slots.emplace_back((equip_slots_) ? new cdda::ipc::MenuEquipSlotT(*equip_slots_) : nullptr); }
 }
 
 inline MenuViewT &MenuViewT::operator=(MenuViewT o) FLATBUFFERS_NOEXCEPT {
@@ -9061,6 +9313,8 @@ inline MenuViewT &MenuViewT::operator=(MenuViewT o) FLATBUFFERS_NOEXCEPT {
   std::swap(cursor_b, o.cursor_b);
   std::swap(source_a, o.source_a);
   std::swap(source_b, o.source_b);
+  std::swap(doll_sprite_ids, o.doll_sprite_ids);
+  std::swap(equip_slots, o.equip_slots);
   return *this;
 }
 
@@ -9094,6 +9348,8 @@ inline void MenuView::UnPackTo(MenuViewT *_o, const ::flatbuffers::resolver_func
   { auto _e = cursor_b(); _o->cursor_b = _e; }
   { auto _e = source_a(); if (_e) _o->source_a = _e->str(); }
   { auto _e = source_b(); if (_e) _o->source_b = _e->str(); }
+  { auto _e = doll_sprite_ids(); if (_e) { _o->doll_sprite_ids.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { _o->doll_sprite_ids[_i] = _e->Get(_i)->str(); } } else { _o->doll_sprite_ids.resize(0); } }
+  { auto _e = equip_slots(); if (_e) { _o->equip_slots.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->equip_slots[_i]) { _e->Get(_i)->UnPackTo(_o->equip_slots[_i].get(), _resolver); } else { _o->equip_slots[_i] = std::unique_ptr<cdda::ipc::MenuEquipSlotT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->equip_slots.resize(0); } }
 }
 
 inline ::flatbuffers::Offset<MenuView> MenuView::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuViewT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -9125,6 +9381,8 @@ inline ::flatbuffers::Offset<MenuView> CreateMenuView(::flatbuffers::FlatBufferB
   auto _cursor_b = _o->cursor_b;
   auto _source_a = _o->source_a.empty() ? 0 : _fbb.CreateString(_o->source_a);
   auto _source_b = _o->source_b.empty() ? 0 : _fbb.CreateString(_o->source_b);
+  auto _doll_sprite_ids = _o->doll_sprite_ids.size() ? _fbb.CreateVectorOfStrings(_o->doll_sprite_ids) : 0;
+  auto _equip_slots = _o->equip_slots.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuEquipSlot>> (_o->equip_slots.size(), [](size_t i, _VectorArgs *__va) { return CreateMenuEquipSlot(*__va->__fbb, __va->__o->equip_slots[i].get(), __va->__rehasher); }, &_va ) : 0;
   return cdda::ipc::CreateMenuView(
       _fbb,
       _menu_id,
@@ -9147,7 +9405,9 @@ inline ::flatbuffers::Offset<MenuView> CreateMenuView(::flatbuffers::FlatBufferB
       _rows_b,
       _cursor_b,
       _source_a,
-      _source_b);
+      _source_b,
+      _doll_sprite_ids,
+      _equip_slots);
 }
 
 inline HudLogSegmentT *HudLogSegment::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {

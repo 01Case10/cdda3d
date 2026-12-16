@@ -706,6 +706,21 @@ table MenuDetail {
   notes: [string];
 }
 
+/// M2b Equipment screen (additive): one body slot box
+/// (Head/Torso/L arm/R arm/L leg/R leg/Wielded) with its
+/// per-slot identity, HP percent (-1 = Wielded/no part),
+/// armor/encumbrance summary as Classic reports it, and
+/// worn rows outer-first (durability fields ride the rows,
+/// M2 shape). Empty rows = "(empty - click to equip)".
+table MenuEquipSlot {
+  slot_id: string;
+  label: string;
+  hp_pct: int32 = -1;
+  summary: string;
+  selected: bool;
+  rows: [MenuRow];
+}
+
 table MenuView {
   /// e.g. "options", "inventory".
   menu_id: string;
@@ -764,6 +779,16 @@ table MenuView {
   cursor_b: int32 = -1;
   source_a: string;
   source_b: string;
+  /// M2b Equipment screen (additive, PROTOCOL_VERSION
+  /// unchanged): the paper-doll sprite id list in draw
+  /// order (base player_male, worn overlays
+  /// overlay_male_worn_<item id> inner-first, wielded
+  /// overlay last) for the engine to composite from the
+  /// tileset exactly as CDDA draws the player; absent/
+  /// empty or no tileset = slot boxes only. Plus the
+  /// seven slot boxes with per-slot identity.
+  doll_sprite_ids: [string];
+  equip_slots: [MenuEquipSlot];
 }
 
 /// Message-log entry category (HUD redesign, mockup 03

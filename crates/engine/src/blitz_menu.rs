@@ -25,6 +25,7 @@
 use blitz_dom::{Document, DocumentConfig};
 use blitz_html::HtmlDocument;
 use blitz_paint::paint_scene;
+use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
 use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::Viewport;
 use proto::{
@@ -45,6 +46,7 @@ pub const CHARACTER_CSS: &str = include_str!("../assets/menus/character.css");
 pub const HUD_CSS: &str = include_str!("../assets/menus/hud.css");
 pub const SELECTORS_CSS: &str = include_str!("../assets/menus/selectors.css");
 pub const PALETTE_CSS: &str = include_str!("../assets/menus/palette.css");
+pub const EQUIPMENT_CSS: &str = include_str!("../assets/menus/equipment.css");
 
 /// Escape wire text for the document. Menu labels are sim
 /// data, not markup — a label containing `<` must render as
@@ -134,6 +136,10 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
         }
         Some("crafting") => return crafting_view_html(view),
         Some("character") => return character_view_html(view),
+        // M2b Equipment: payload-only render is slot
+        // boxes only; the doll composites when an atlas
+        // is seated (menu_view_html_with_atlas).
+        Some("equipment") => return equipment_view_html(view, None),
         // Slice 8b: the remaining Modern menus.
         Some("transfer") => return transfer_view_html(view),
         Some("selector") => return selector_view_html(view),
@@ -1745,6 +1751,328 @@ fn crafting_detail_html(view: &MenuViewT) -> String {
 /// arrive in map layout order), the collapsible sections,
 /// and the selected part's detail pane. Byte-identical to
 /// the pre-slice-8 in-process `character_html`.
+
+/// M2b Equipment document from its payload alone
+/// (mockup 29): slot boxes around the centre paper-doll,
+/// switch/equip candidates with deltas, selected
+/// durability + properties + applicable-only actions.
+/// `doll` is the engine-composited UltiCa composite as a
+/// PNG data URI (from `doll_sprite_ids`); None (no
+/// tileset) renders slot boxes only, per plan §3d.
+fn equipment_view_html(view: &MenuViewT, doll: Option<&str>) -> String {
+    let slots = view.equip_slots.as_deref().unwrap_or(&[]);
+    let slot_html = |idx: usize| -> String {
+        let Some(slot) = slots.get(idx) else {
+            return String::new();
+        };
+        let sel = if slot.selected { " selected" } else { "" };
+        let hp = if slot.hp_pct >= 0 {
+            let pct = slot.hp_pct.clamp(0, 100);
+            let class = if pct <= 25 {
+                " critical"
+            } else if pct <= 50 {
+                " hurt"
+            } else {
+                ""
+            };
+            format!(
+                r#"<span class="eq-hp-bar"><span class="eq-hp-fill{class}" style="width: {pct}%"></span></span><span class="eq-hp-pct">{pct}%</span>"#
+            )
+        } else {
+            String::new()
+        };
+        let rows = slot.rows.as_deref().unwrap_or(&[]);
+        let items = if rows.is_empty() {
+            r#"<div class="eq-empty">(empty - click to equip)</div>"#.to_string()
+        } else {
+            rows.iter()
+                .map(|row| {
+                    let rsel = if row.selected { " selected" } else { "" };
+                    format!(
+                        r#"<div class="eq-item{rsel}" id="{}"><span class="eq-item-name">{}</span>{}</div>"#,
+                        escape_html(pstr(&row.id)),
+                        escape_html(pstr(&row.label)),
+                        durability_html(row),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        format!(
+            r#"<section class="eq-slot{sel}" id="eq-slot-{}">
+<div class="eq-slot-head"><span class="eq-slot-name">{}</span>{hp}</div>
+<div class="eq-slot-summary">{}</div>
+{items}
+</section>"#,
+            escape_html(pstr(&slot.slot_id)),
+            escape_html(pstr(&slot.label)),
+            escape_html(pstr(&slot.summary)),
+        )
+    };
+    // Mockup 29 layout: Head/Torso/L arm/L leg left of the
+    // doll, Wielded/R arm/R leg right of it.
+    let left = [0usize, 1, 2, 4]
+        .iter()
+        .map(|&i| slot_html(i))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let right = [6usize, 3, 5]
+        .iter()
+        .map(|&i| slot_html(i))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let doll_html = match doll {
+        Some(uri) => format!(
+            r#"<div id="eq-doll"><img id="eq-doll-img" src="{uri}"><div class="eq-doll-note">you - UltiCa composite:<br>player_male + worn overlays<br>in worn order, wielded last</div></div>"#
+        ),
+        None => r#"<div id="eq-doll"><div class="eq-doll-note">no tileset -<br>slot boxes only</div></div>"#
+            .to_string(),
+    };
+    let detail = view.detail.as_deref();
+    let switch_title = detail.map(|d| pstr(&d.title)).unwrap_or("");
+    let switch_sub = detail.map(|d| pstr(&d.description)).unwrap_or("");
+    let candidates = view.rows.as_deref().unwrap_or(&[]);
+    let cand_html = if candidates.is_empty() {
+        format!(
+            r#"<div id="eq-empty-fit">{}</div>"#,
+            escape_html(pstr(&view.list_note))
+        )
+    } else {
+        candidates
+            .iter()
+            .map(|row| {
+                let sel = if row.selected { " selected" } else { "" };
+                let delta = row
+                    .columns
+                    .as_deref()
+                    .and_then(|c| c.first())
+                    .map(String::as_str)
+                    .unwrap_or("");
+                format!(
+                    r#"<div class="eq-candidate{sel}" id="{}">
+<div class="eq-cand-top"><span class="eq-cand-name">{}</span>{}<span class="eq-cand-delta">{}</span></div>
+<div class="eq-cand-sub">{}</div>
+</div>"#,
+                    escape_html(pstr(&row.id)),
+                    escape_html(pstr(&row.label)),
+                    durability_html(row),
+                    escape_html(delta),
+                    escape_html(pstr(&row.detail)),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let groups_html = detail.map(detail_groups_html).unwrap_or_default();
+    let buttons_html = detail
+        .and_then(|d| d.buttons.as_deref())
+        .unwrap_or(&[])
+        .iter()
+        .map(|button| {
+            let primary = if button.selected { " primary" } else { "" };
+            let disabled = if button.enabled { "" } else { " disabled" };
+            format!(
+                r#"<div class="verb-button{primary}{disabled}" id="{}">{}</div>"#,
+                escape_html(pstr(&button.id)),
+                escape_html(pstr(&button.label))
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let notes_html = detail
+        .and_then(|d| d.notes.as_deref())
+        .unwrap_or(&[])
+        .iter()
+        .map(|n| format!(r#"<p class="verb-note">{}</p>"#, escape_html(n)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        r#"<!DOCTYPE html>
+<html><head><style>{EQUIPMENT_CSS}</style></head>
+<body><main id="equipment">
+  <section id="eq-main-panel" class="panel">
+    <h1>{}</h1>
+    <div id="eq-header">{}</div>
+    <div id="eq-body">
+      <div class="eq-column">{left}</div>
+      {doll_html}
+      <div class="eq-column">{right}</div>
+    </div>
+    <footer>{}</footer>
+  </section>
+  <aside id="eq-side-panel" class="panel">
+    <div id="eq-switch-title">{}</div>
+    <div id="eq-switch-sub">{}</div>
+    <div id="eq-candidates">{cand_html}</div>
+    {groups_html}
+    <div id="eq-actions">{buttons_html}</div>
+    {notes_html}
+  </aside>
+</main></body></html>"#,
+        escape_html(pstr(&view.title)),
+        rich_text(pstr(&view.header_line)),
+        rich_text(pstr(&view.footer)),
+        escape_html(switch_title),
+        escape_html(switch_sub),
+    )
+}
+
+/// Composite the published doll sprite ids from the
+/// tileset atlas (base + worn overlays inner-first +
+/// wielded last, per-sprite offsets from tile_info via
+/// the atlas — overlays sit +8y against the base) and
+/// encode as a PNG data URI for the document. None when
+/// no atlas / no ids / the base sprite is missing
+/// (no-tileset fallback: slot boxes only).
+pub fn doll_data_uri(
+    view: &MenuViewT,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> Option<String> {
+    let atlas = atlas?;
+    let ids = view.doll_sprite_ids.as_deref()?;
+    if ids.is_empty() {
+        return None;
+    }
+    let (composite, missing) =
+        billboard::composite::compose(atlas, ids, billboard::composite::Facing::None);
+    if missing.iter().any(|m| Some(m) == ids.first()) {
+        return None;
+    }
+    // Scale 4x nearest so the doll reads at capture size
+    // (32x48 base -> 128x192, the CSS box).
+    let scaled = image::imageops::resize(
+        &composite.image,
+        composite.image.width() * 4,
+        composite.image.height() * 4,
+        image::imageops::FilterType::Nearest,
+    );
+    let mut png: Vec<u8> = Vec::new();
+    let encoder = image::codecs::png::PngEncoder::new(&mut png);
+    image::ImageEncoder::write_image(
+        encoder,
+        scaled.as_raw(),
+        scaled.width(),
+        scaled.height(),
+        image::ExtendedColorType::Rgba8,
+    )
+    .ok()?;
+    Some(format!("data:image/png;base64,{}", base64_encode(&png)))
+}
+
+/// Minimal base64 (standard alphabet, padded) for the
+/// doll data URI — no new dependency for one image.
+fn base64_encode(data: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0] as u32,
+            *chunk.get(1).unwrap_or(&0) as u32,
+            *chunk.get(2).unwrap_or(&0) as u32,
+        ];
+        let n = (b[0] << 16) | (b[1] << 8) | b[2];
+        out.push(ALPHABET[(n >> 18) as usize & 63] as char);
+        out.push(ALPHABET[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+
+/// Blitz loads `<img>` resources through the document's
+/// NetProvider (none seated = image never arrives). The
+/// doll rides as a `data:image/png;base64` URI in the
+/// document; this provider decodes exactly that and
+/// refuses everything else (menus fetch nothing).
+struct DollNetProvider;
+
+impl NetProvider for DollNetProvider {
+    fn fetch(&self, _doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
+        let url = request.url.to_string();
+        match url
+            .strip_prefix("data:image/png;base64,")
+            .and_then(base64_decode)
+        {
+            Some(bytes) => handler.bytes(url, Bytes::from(bytes)),
+            None => handler.error(url, "menus fetch no resources".to_string()),
+        }
+    }
+}
+
+fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    fn val(c: u8) -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some((c - b'A') as u32),
+            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    for chunk in bytes.chunks(4) {
+        if chunk.len() < 2 {
+            return None;
+        }
+        let mut n = 0u32;
+        let mut pad = 0;
+        for (i, &c) in chunk.iter().enumerate() {
+            if c == b'=' {
+                pad += 1;
+            } else {
+                n |= val(c)? << (18 - 6 * i);
+            }
+        }
+        out.push((n >> 16) as u8);
+        if pad < 2 {
+            out.push((n >> 8) as u8);
+        }
+        if pad < 1 {
+            out.push(n as u8);
+        }
+    }
+    Some(out)
+}
+
+/// Equipment document with the doll composited from the
+/// atlas when one is seated (live loop / capture); the
+/// payload-only `menu_view_html` renders slot boxes only.
+pub fn menu_view_html_with_atlas(
+    view: &MenuViewT,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> String {
+    if view.menu_id.as_deref() == Some("equipment") {
+        let doll = doll_data_uri(view, atlas);
+        return equipment_view_html(view, doll.as_deref());
+    }
+    menu_view_html(view)
+}
+
+/// In-process Equipment document (doc-gate shape): the
+/// sim payload builder + payload template, doll from the
+/// atlas when given — byte-identical to the live document
+/// for the same state and atlas.
+pub fn equipment_html(
+    world: &mut World,
+    reg: &DefRegistry,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html_with_atlas(&world.ui.equipment_menu_view(&view), atlas)
+}
+
 fn character_view_html(view: &MenuViewT) -> String {
     let tabs: Vec<String> = view
         .tabs
@@ -1932,6 +2260,15 @@ fn character_detail_html(view: &MenuViewT, body_lines: &[MenuLineT]) -> String {
             .collect::<Vec<_>>()
             .join("\n")
     };
+    // M2b: Equipment entry on the encumbrance tab.
+    let equip_button = detail_button(view, "char-equipment")
+        .map(|b| {
+            format!(
+                r#"<div class="verb-button" id="char-equipment">{}</div>"#,
+                escape_html(pstr(&b.label))
+            )
+        })
+        .unwrap_or_default();
     format!(
         r#"<h1>{}</h1>
 <div class="hp-bar"><div class="hp-fill{fill_class}" style="width: {}%"></div></div>
@@ -1941,7 +2278,8 @@ fn character_detail_html(view: &MenuViewT, body_lines: &[MenuLineT]) -> String {
 <h2>ARMOR ON THIS PART</h2>
 {}
 <h2>EFFECTS</h2>
-{}"#,
+{}
+{equip_button}"#,
         escape_html(pstr(&detail.title)),
         hp.clamp(0, 100),
         stat_lines.join("\n"),
@@ -2418,6 +2756,32 @@ pub fn build_menu_document(view: &MenuViewT, width: u32, height: u32) -> HtmlDoc
         ..Default::default()
     };
     let mut doc = HtmlDocument::from_html(&menu_view_html(view), config);
+    doc.resolve_and_settle(0.0, None);
+    doc
+}
+
+/// Build a menu document with the tileset atlas seated
+/// (M2b: the Equipment doll composites from it; every
+/// other menu ignores it).
+pub fn build_menu_document_with_atlas(
+    view: &MenuViewT,
+    width: u32,
+    height: u32,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> HtmlDocument {
+    let config = DocumentConfig {
+        viewport: Some(Viewport {
+            window_size: (width, height),
+            hidpi_scale: 1.0,
+            zoom: 1.0,
+            ..Default::default()
+        }),
+        // M2b: serves the doll data URI; nothing else.
+        net_provider: Some(std::sync::Arc::new(DollNetProvider)),
+        ..Default::default()
+    };
+    let mut doc =
+        HtmlDocument::from_html(&menu_view_html_with_atlas(view, atlas), config);
     doc.resolve_and_settle(0.0, None);
     doc
 }
@@ -3344,6 +3708,8 @@ pub fn render_menu_frame(
         }
         "inventory" => open_inventory_world(&defs, &scene)?,
         "inventory-repair" => open_inventory_repair_world(&defs, &scene)?,
+        "equipment" => open_equipment_world(&defs, &scene)?,
+        "equipment-empty" => open_equipment_empty_world(&defs, &scene)?,
         "crafting-batch" => open_crafting_batch_world(&defs, &scene)?,
         "inventory-collapsed" => {
             let (mut world, reg) = open_inventory_world(&defs, &scene)?;
@@ -3402,7 +3768,7 @@ pub fn render_menu_frame(
         "list-items" => open_list_world(&defs, &scene)?,
         other => {
             return Err(format!(
-                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-repair\", \"inventory-collapsed\", \"crafting\", \"crafting-batch\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\" or \"list-items\")"
+                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-repair\", \"inventory-collapsed\", \"crafting\", \"crafting-batch\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\", \"list-items\", \"equipment\" or \"equipment-empty\")"
             ))
         }
     };
@@ -3446,9 +3812,21 @@ pub fn render_menu_frame(
         }
         None => None,
     };
+    // M2b: seat the UltiCa atlas for the doll composite
+    // (repo pack, $CDDA_ULTICA_DIR, or the sibling main
+    // checkout's pack for worktree captures).
+    let atlas = [
+        std::env::var_os("CDDA_ULTICA_DIR").map(std::path::PathBuf::from),
+        Some(root.join("assets/ultica_run1")),
+        Some(root.join("../cdda-voxel/assets/ultica_run1")),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|dir| billboard::atlas::SpriteAtlas::load(&dir).ok());
     let menu_frame = match &menu_payload {
         Some(payload) => {
-            let mut doc = build_menu_document(payload, size.0, size.1);
+            let mut doc =
+                build_menu_document_with_atlas(payload, size.0, size.1, atlas.as_ref());
             Some(render_doc(&mut doc)?)
         }
         None => None,
@@ -3580,6 +3958,10 @@ fn payload_elements(view: &MenuViewT) -> Vec<&MenuRowT> {
     out.extend(view.subtabs.as_deref().unwrap_or(&[]));
     out.extend(view.rows.as_deref().unwrap_or(&[]));
     out.extend(view.rows_b.as_deref().unwrap_or(&[]));
+    // M2b: worn/wielded rows inside the slot boxes.
+    for slot in view.equip_slots.as_deref().unwrap_or(&[]) {
+        out.extend(slot.rows.as_deref().unwrap_or(&[]));
+    }
     if let Some(detail) = view.detail.as_deref() {
         out.extend(detail.buttons.as_deref().unwrap_or(&[]));
     }
@@ -3639,6 +4021,15 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
                 .iter()
                 .any(|row| pstr(&row.id) == heading_id);
         }
+    }
+    // M2b slot boxes: eq-slot-<slot_id>.
+    if let Some(slug) = id.strip_prefix("eq-slot-") {
+        return view
+            .equip_slots
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .any(|slot| pstr(&slot.slot_id) == slug);
     }
     // Recipe favourite stars: craft-fav-{ordinal}.
     if let Some(n) = id
@@ -5119,6 +5510,80 @@ pub fn open_inventory_repair_world(
 }
 
 /// M2 capture staging: crafting batch x3 + related panel.
+/// M2b capture staging: Equipment switch state (mockup 29
+/// fixture gear, real defs): worn dress shirt / Kevlar vest
+/// (61%) / backpack / jeans / sneakers, stone hammer
+/// wielded, leather vest + trenchcoat candidates, Kevlar
+/// clicked so the switch panel + repair button show.
+pub fn open_equipment_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    let id = |s: &str| reg.id_of(sim::Kind::Item, s);
+    for s in [
+        "kevlar", "vest_leather", "trenchcoat", "jeans", "sneakers",
+        "dress_shirt", "primitive_hammer", "crowbar", "sewing_kit",
+        "nylon",
+    ] {
+        world.carried_add(id(s));
+    }
+    world.carried_add(id("nylon"));
+    for s in ["dress_shirt", "kevlar", "backpack", "jeans", "sneakers"] {
+        world.set_worn(id(s), true);
+    }
+    world.set_wielded(Some(id("primitive_hammer")));
+    world.set_item_damage(id("kevlar"), 1560);
+    world.set_item_damage(id("sneakers"), 2120);
+    world.set_player_skill("tailor", 10);
+    // Entry through the real path: inventory Worn source ->
+    // Equipment button, then click the worn Kevlar vest.
+    world.apply_input(&reg, &key_input('i'));
+    world.apply_input(&reg, &menu_action_input("uni-src-worn"));
+    world.apply_input(&reg, &menu_action_input("uni-equipment"));
+    let kevlar_src = world
+        .carried_items()
+        .iter()
+        .position(|&(i, _)| i == id("kevlar"))
+        .ok_or("kevlar not carried")?;
+    world.apply_input(
+        &reg,
+        &menu_action_input(&format!("eq-item-torso-{kevlar_src}")),
+    );
+    if world.ui_state() != sim::ui::UiState::Equipment {
+        return Err(format!(
+            "staging did not leave Equipment open: {:?}",
+            world.ui_state()
+        ));
+    }
+    Ok((world, reg))
+}
+
+/// M2b capture staging: Equipment empty-slot state
+/// (mockup 29b): same gear plus head candidates, Head
+/// slot clicked so the equip panel shows.
+pub fn open_equipment_empty_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_equipment_world(defs_path, scene_path)?;
+    for s in ["helmet_motor", "hat_hard", "hat_wool", "hat_ball"] {
+        let item = reg.id_of(sim::Kind::Item, s);
+        if item != 0 {
+            world.carried_add(item);
+        }
+    }
+    world.apply_input(&reg, &menu_action_input("eq-slot-head"));
+    if world.ui_state() != sim::ui::UiState::Equipment {
+        return Err("staging did not leave Equipment open".to_string());
+    }
+    Ok((world, reg))
+}
+
 pub fn open_crafting_batch_world(
     defs_path: &std::path::Path,
     scene_path: &std::path::Path,

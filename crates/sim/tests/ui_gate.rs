@@ -814,6 +814,8 @@ fn t2_torn_frame_race() {
     let writer = std::thread::spawn(move || {
         for n in 0..PUBLISHES {
             let view = UiView {
+                // M2b: no Equipment view in this fixture.
+                equipment: None,
                 repair_offer: None,
                 scene_name: "race".to_string(),
                 player_pos: Some([0, 0, 0]),

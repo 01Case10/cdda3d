@@ -2486,6 +2486,21 @@ impl World {
     /// None = undamaged or not repairable (no button).
     /// A refusal offer names the missing tool/material/
     /// skill honestly instead of a dead button.
+    /// Repair method word from the tool's
+    /// `item_action_type` (M2b button label).
+    fn repair_method(reg: &DefRegistry, tool_id: u32) -> String {
+        match reg
+            .def_by_id(Kind::Item, tool_id)
+            .and_then(|d| d.item.as_ref())
+            .and_then(|it| it.repair.as_ref())
+            .and_then(|r| r.item_action_type.as_deref())
+        {
+            Some("repair_fabric") => "sew".to_string(),
+            Some("repair_metal") => "weld".to_string(),
+            _ => "repair".to_string(),
+        }
+    }
+
     pub fn repair_offer_for(
         &self,
         reg: &DefRegistry,
@@ -2509,6 +2524,7 @@ impl World {
             }
             let eval = self.repair_eval(reg, tool_id, target_id);
             let offer = crate::ui::RepairOffer {
+                method: Self::repair_method(reg, tool_id),
                 tool_id,
                 tool_name: Self::item_display_name(reg, tool_id),
                 skill: eval.skill_id.clone(),
@@ -2538,6 +2554,7 @@ impl World {
             }
             let eval = self.repair_eval(reg, def.id, target_id);
             return Some(crate::ui::RepairOffer {
+                method: Self::repair_method(reg, def.id),
                 tool_id: def.id,
                 tool_name: Self::item_display_name(reg, def.id),
                 skill: eval.skill_id.clone(),
@@ -4114,7 +4131,7 @@ impl World {
         };
         let worn_rows = if matches!(
             self.ui.state(),
-            UiState::SortArmor | UiState::Medical | UiState::BodyStatus
+            UiState::SortArmor | UiState::Medical | UiState::BodyStatus | UiState::Equipment
         ) {
             self.worn_rows(reg)
         } else {
@@ -4122,7 +4139,7 @@ impl World {
         };
         let part_rows = if matches!(
             self.ui.state(),
-            UiState::SortArmor | UiState::Medical | UiState::BodyStatus
+            UiState::SortArmor | UiState::Medical | UiState::BodyStatus | UiState::Equipment
         ) {
             self.part_rows(reg)
         } else {
@@ -4274,6 +4291,11 @@ impl World {
             mutations,
             worn_rows,
             part_rows,
+            equipment: if self.ui.state() == UiState::Equipment {
+                Some(self.equipment_view(reg))
+            } else {
+                None
+            },
             construction,
             zones,
             zone_types,
@@ -4599,6 +4621,321 @@ impl World {
                 }
             })
             .collect()
+    }
+
+
+    // -----------------------------------------------------
+    // M2b Equipment screen view data (mockup 29, plan §3d).
+    // Fit = Classic wear compatibility narrowed to the
+    // slot: carried, not worn, armor portion covering the
+    // part (feet under legs, hands under arms); Wielded =
+    // carried, not wielded (CDDA can wield any item, the
+    // verb_eligible Wield rule). The candidate list and
+    // the execution validation share `equip_fit_sources`.
+    // -----------------------------------------------------
+
+    /// Def `covers` ids that fit an equipment slot.
+    pub fn equip_slot_covers(slot: usize) -> &'static [&'static str] {
+        match slot {
+            0 => &["head"],
+            1 => &["torso"],
+            2 => &["arm_l", "hand_l"],
+            3 => &["arm_r", "hand_r"],
+            4 => &["leg_l", "foot_l"],
+            5 => &["leg_r", "foot_r"],
+            _ => &[],
+        }
+    }
+
+    /// Carried source indices that fit `slot` (candidate
+    /// list identity; execution re-checks membership).
+    pub fn equip_fit_sources(&self, reg: &DefRegistry, slot: usize) -> Vec<usize> {
+        let covers = Self::equip_slot_covers(slot);
+        self.carried
+            .iter()
+            .enumerate()
+            .filter(|&(_, &(id, _))| {
+                if slot == crate::ui::EQUIP_WIELDED {
+                    return self.wielded_item() != Some(id);
+                }
+                if self.is_worn(id) {
+                    return false;
+                }
+                reg.def_by_id(Kind::Item, id)
+                    .and_then(|d| d.item.as_ref())
+                    .is_some_and(|info| {
+                        info.armor.iter().any(|portion| {
+                            portion.covers.iter().any(|c| covers.contains(&c.as_str()))
+                        })
+                    })
+            })
+            .map(|(src, _)| src)
+            .collect()
+    }
+
+    /// (protection bash, cut, encumbrance, warmth) summary
+    /// of one item for delta text: portion protection
+    /// averaged over portions covering the slot (all
+    /// portions for Wielded), encumbrance summed maxima
+    /// (min when no max), def warmth. Real def values;
+    /// absent protection reads 0 in the delta only.
+    fn equip_item_stats(
+        reg: &DefRegistry,
+        id: u32,
+        slot: usize,
+    ) -> (f32, f32, i32, i32) {
+        let Some(info) = reg
+            .def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref())
+        else {
+            return (0.0, 0.0, 0, 0);
+        };
+        let covers = Self::equip_slot_covers(slot);
+        let (mut bash, mut cut, mut n, mut enc) = (0f32, 0f32, 0i32, 0i32);
+        for portion in &info.armor {
+            let relevant = slot == crate::ui::EQUIP_WIELDED
+                || portion.covers.iter().any(|c| covers.contains(&c.as_str()));
+            if !relevant {
+                continue;
+            }
+            if let (Some(b), Some(c)) = (
+                reg.portion_protection(info, portion, "bash"),
+                reg.portion_protection(info, portion, "cut"),
+            ) {
+                bash += b;
+                cut += c;
+                n += 1;
+            }
+            enc += portion
+                .encumbrance_max
+                .or(portion.encumbrance_min)
+                .unwrap_or(0);
+        }
+        if n > 0 {
+            bash /= n as f32;
+            cut /= n as f32;
+        }
+        (bash, cut, enc, info.warmth.unwrap_or(0))
+    }
+
+    /// Build the Equipment view (only while Equipment is
+    /// up): slot boxes outer-first, effective selection,
+    /// candidates with deltas, repair offer, header, doll.
+    pub fn equipment_view(&self, reg: &DefRegistry) -> crate::ui::EquipmentView {
+        use crate::ui::{EquipCandidate, EquipItemRow, EquipSlotView, EQUIP_WIELDED};
+        let slot = self.ui.equip_slot();
+        let worn = self.worn_rows(reg);
+        let parts = self.part_rows(reg);
+        let source_of = |id: u32| {
+            self.carried
+                .iter()
+                .position(|&(c, _)| c == id)
+                .unwrap_or(usize::MAX)
+        };
+        let mark_of = |covers: &[String]| -> String {
+            let has = |c: &str| covers.iter().any(|x| x == c);
+            if has("leg_l") && has("leg_r") {
+                "(covers both legs)".to_string()
+            } else if has("arm_l") && has("arm_r") {
+                "(covers both arms)".to_string()
+            } else if has("foot_l") || has("foot_r") {
+                "(feet)".to_string()
+            } else if has("hand_l") || has("hand_r") {
+                "(hands)".to_string()
+            } else {
+                String::new()
+            }
+        };
+        let mut slots: Vec<EquipSlotView> = Vec::new();
+        for i in 0..7 {
+            if i == EQUIP_WIELDED {
+                let items = self
+                    .wielded_item()
+                    .map(|id| {
+                        vec![EquipItemRow {
+                            source: source_of(id),
+                            id,
+                            name: Self::item_display_name(reg, id),
+                            mark: String::new(),
+                            damage: self.item_damage(id),
+                            props: reg
+                                .def_by_id(Kind::Item, id)
+                                .map(|d| reg.item_property_lines(d, self.item_damage(id)))
+                                .unwrap_or_default(),
+                            integrated: false,
+                        }]
+                    })
+                    .unwrap_or_default();
+                slots.push(EquipSlotView {
+                    hp_pct: -1,
+                    summary: "one wielded item, as Classic".to_string(),
+                    items,
+                });
+                continue;
+            }
+            let covers = Self::equip_slot_covers(i);
+            // Worn order is inner-first; slot boxes list
+            // outer-first, as Sort armor orders them.
+            let items: Vec<EquipItemRow> = worn
+                .iter()
+                .rev()
+                .filter(|r| r.covers.iter().any(|c| covers.contains(&c.as_str())))
+                .map(|r| EquipItemRow {
+                    source: source_of(r.id),
+                    id: r.id,
+                    name: r.name.clone(),
+                    mark: mark_of(&r.covers),
+                    damage: self.item_damage(r.id),
+                    props: r.props.clone(),
+                    integrated: r.integrated,
+                })
+                .collect();
+            let part = &parts[i];
+            let summary = match (part.protection_bash, part.protection_cut) {
+                (Some(b), Some(c)) => format!(
+                    "armor bash {b:.0}/cut {c:.0} - encumbrance {}-{}",
+                    part.encumbrance.0, part.encumbrance.1
+                ),
+                _ => format!(
+                    "armor 0 - encumbrance {}-{}",
+                    part.encumbrance.0, part.encumbrance.1
+                ),
+            };
+            slots.push(EquipSlotView {
+                hp_pct: part.hp,
+                summary,
+                items,
+            });
+        }
+        // Effective selection: clicked item if still in the
+        // slot, else the slot's outermost item, else None.
+        let selected: Option<EquipItemRow> = slots[slot]
+            .items
+            .iter()
+            .find(|it| Some(it.id) == self.ui.equip_selected())
+            .cloned()
+            .or_else(|| slots[slot].items.first().cloned());
+        let selected_row = selected.as_ref().map(|sel| {
+            let count = self
+                .carried
+                .get(sel.source)
+                .map(|&(_, n)| n)
+                .unwrap_or(1);
+            let mut row = Self::item_row(reg, sel.id, count);
+            row.worn = self.is_worn(sel.id);
+            row.wielded = self.wielded_item() == Some(sel.id);
+            row.damage = self.item_damage(sel.id);
+            if let Some(def) = reg.def_by_id(Kind::Item, sel.id) {
+                row.props = reg.item_property_lines(def, row.damage);
+            }
+            row
+        });
+        let sel_stats = selected
+            .as_ref()
+            .map(|sel| Self::equip_item_stats(reg, sel.id, slot));
+        let candidates: Vec<EquipCandidate> = self
+            .equip_fit_sources(reg, slot)
+            .into_iter()
+            .map(|src| {
+                let (id, n) = self.carried[src];
+                let mut row = Self::item_row(reg, id, n);
+                row.worn = self.is_worn(id);
+                row.wielded = self.wielded_item() == Some(id);
+                row.damage = self.item_damage(id);
+                if let Some(def) = reg.def_by_id(Kind::Item, id) {
+                    row.props = reg.item_property_lines(def, row.damage);
+                }
+                let (bash, cut, enc, warmth) = Self::equip_item_stats(reg, id, slot);
+                let dur = crate::ui::Ui::durability_pct(row.damage);
+                let delta = match (sel_stats, &selected) {
+                    (Some((sb, sc, senc, swarm)), Some(sel)) => format!(
+                        "prot {:+.0} enc {:+} warmth {:+} dur {:+}%",
+                        (bash + cut) - (sb + sc),
+                        enc - senc,
+                        warmth - swarm,
+                        dur - crate::ui::Ui::durability_pct(sel.damage)
+                    ),
+                    _ => format!(
+                        "prot {:+.0} enc {:+} warmth {:+} dur {}%",
+                        bash + cut,
+                        enc,
+                        warmth,
+                        dur
+                    ),
+                };
+                let layers = reg
+                    .def_by_id(Kind::Item, id)
+                    .and_then(|d| d.item.as_ref())
+                    .map(|info| {
+                        info.layers
+                            .iter()
+                            .map(|l| crate::defs::layer_display_name(l))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default();
+                let sub = if layers.is_empty() {
+                    format!("prot {bash:.0}/{cut:.0} - warmth {warmth}")
+                } else {
+                    format!("prot {bash:.0}/{cut:.0} - warmth {warmth} - layer {layers}")
+                };
+                EquipCandidate {
+                    source: src,
+                    id,
+                    row,
+                    delta,
+                    sub,
+                }
+            })
+            .collect();
+        let repair_offer = selected
+            .as_ref()
+            .and_then(|sel| self.repair_offer_for(reg, sel.id));
+        let vol_ml: u64 = self
+            .carried
+            .iter()
+            .map(|&(id, n)| Self::item_row(reg, id, n).volume_ml * n as u64)
+            .sum();
+        let header_line = format!(
+            "Weight {:.1} / {:.1} lbs\u{a0}\u{a0}\u{a0}Volume {:.1} L\u{a0}\u{a0}\u{a0}Encumbrance: torso {}-{}, legs {}-{}, arms {}-{}",
+            self.carried_weight_g(reg) as f64 / 453.592,
+            self.weight_capacity_g() as f64 / 453.592,
+            vol_ml as f64 / 1000.0,
+            parts[1].encumbrance.0,
+            parts[1].encumbrance.1,
+            parts[4].encumbrance.0.max(parts[5].encumbrance.0),
+            parts[4].encumbrance.1.max(parts[5].encumbrance.1),
+            parts[2].encumbrance.0.max(parts[3].encumbrance.0),
+            parts[2].encumbrance.1.max(parts[3].encumbrance.1),
+        );
+        // Doll: base + worn overlays inner-first (worn
+        // order, hidden pieces skipped as CDDA hides them)
+        // + wielded last. Overlay id convention is CDDA's
+        // get_overlay_ids; the engine resolves them
+        // through the tileset entry table.
+        let mut doll_sprite_ids = vec!["player_male".to_string()];
+        for &id in self.worn_items() {
+            if self.worn_hidden(id) {
+                continue;
+            }
+            if let Some(sid) = reg.string_of(Kind::Item, id) {
+                doll_sprite_ids.push(format!("overlay_male_worn_{sid}"));
+            }
+        }
+        if let Some(id) = self.wielded_item() {
+            if let Some(sid) = reg.string_of(Kind::Item, id) {
+                doll_sprite_ids.push(format!("overlay_male_wielded_{sid}"));
+            }
+        }
+        crate::ui::EquipmentView {
+            slots,
+            selected,
+            selected_row,
+            candidates,
+            repair_offer,
+            header_line,
+            doll_sprite_ids,
+        }
     }
 
     // -----------------------------------------------------
@@ -5771,6 +6108,8 @@ impl World {
                 // Vehicle editing slice 1: interim generic
                 // rows (slice 5 builds the real document).
                 UiState::VehicleInteract => self.ui.vehicle_interact_menu_view(&view),
+                // M2b Equipment (Modern-only, global style).
+                UiState::Equipment => self.ui.equipment_menu_view(&view),
                 UiState::Gameplay
                 | UiState::ActionMenu
                 | UiState::Overmap
