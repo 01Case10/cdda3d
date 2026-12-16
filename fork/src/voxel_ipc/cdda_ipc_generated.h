@@ -124,6 +124,14 @@ struct MenuEquipSlot;
 struct MenuEquipSlotBuilder;
 struct MenuEquipSlotT;
 
+struct MenuGridCell;
+struct MenuGridCellBuilder;
+struct MenuGridCellT;
+
+struct MenuGrid;
+struct MenuGridBuilder;
+struct MenuGridT;
+
 struct MenuView;
 struct MenuViewBuilder;
 struct MenuViewT;
@@ -5724,6 +5732,314 @@ inline ::flatbuffers::Offset<MenuEquipSlot> CreateMenuEquipSlotDirect(
 
 ::flatbuffers::Offset<MenuEquipSlot> CreateMenuEquipSlot(::flatbuffers::FlatBufferBuilder &_fbb, const MenuEquipSlotT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
 
+struct MenuGridCellT : public ::flatbuffers::NativeTable {
+  typedef MenuGridCell TableType;
+  std::string tile_id{};
+  std::string fallback_id{};
+  std::string glyph{};
+  std::string class_{};
+  bool selected = false;
+  std::vector<std::string> overlays{};
+  std::string id{};
+  int32_t neighbors = -1;
+};
+
+/// M5 MenuGrid (D6, additive): one cell of a 2D tile
+/// grid (overmap, zones footprint; editmap/minigames
+/// reuse). The sim publishes the tileset id + glyph
+/// fallback, the engine resolves/composites sprites
+/// exactly as CDDA does with a tileset installed
+/// (id -> bg+fg, multitile/rotation variants,
+/// looks_like/fallback chains); glyph+class render
+/// only when no tileset is installed or the id has no
+/// sprite. `overlays` are sprite ids drawn over the
+/// cell in order (danger `note_!_red`, tileset
+/// `cursor` for the player, `highlight` destination).
+/// `neighbors` is the same-tile_id neighbour bitmask
+/// (N=1, E=2, S=4, W=8) the engine's multitile/
+/// rotation resolution reads; -1 = not applicable.
+struct MenuGridCell FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef MenuGridCellT NativeTableType;
+  typedef MenuGridCellBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_TILE_ID = 4,
+    VT_FALLBACK_ID = 6,
+    VT_GLYPH = 8,
+    VT_CLASS_ = 10,
+    VT_SELECTED = 12,
+    VT_OVERLAYS = 14,
+    VT_ID = 16,
+    VT_NEIGHBORS = 18
+  };
+  const ::flatbuffers::String *tile_id() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_TILE_ID);
+  }
+  /// Declared fallback id when the tileset has no
+  /// entry for `tile_id` (e.g. forest_thick -> forest).
+  const ::flatbuffers::String *fallback_id() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_FALLBACK_ID);
+  }
+  const ::flatbuffers::String *glyph() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_GLYPH);
+  }
+  /// Presentation class tokens (oter id, zone/player/
+  /// danger-area tints) for the glyph fallback + tint.
+  const ::flatbuffers::String *class_() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_CLASS_);
+  }
+  bool selected() const {
+    return GetField<uint8_t>(VT_SELECTED, 0) != 0;
+  }
+  const ::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>> *overlays() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>> *>(VT_OVERLAYS);
+  }
+  /// Document element id (click dispatch); empty =
+  /// not clickable.
+  const ::flatbuffers::String *id() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_ID);
+  }
+  int32_t neighbors() const {
+    return GetField<int32_t>(VT_NEIGHBORS, -1);
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyOffset(verifier, VT_TILE_ID) &&
+           verifier.VerifyString(tile_id()) &&
+           VerifyOffset(verifier, VT_FALLBACK_ID) &&
+           verifier.VerifyString(fallback_id()) &&
+           VerifyOffset(verifier, VT_GLYPH) &&
+           verifier.VerifyString(glyph()) &&
+           VerifyOffset(verifier, VT_CLASS_) &&
+           verifier.VerifyString(class_()) &&
+           VerifyField<uint8_t>(verifier, VT_SELECTED, 1) &&
+           VerifyOffset(verifier, VT_OVERLAYS) &&
+           verifier.VerifyVector(overlays()) &&
+           verifier.VerifyVectorOfStrings(overlays()) &&
+           VerifyOffset(verifier, VT_ID) &&
+           verifier.VerifyString(id()) &&
+           VerifyField<int32_t>(verifier, VT_NEIGHBORS, 4) &&
+           verifier.EndTable();
+  }
+  MenuGridCellT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(MenuGridCellT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<MenuGridCell> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuGridCellT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct MenuGridCellBuilder {
+  typedef MenuGridCell Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_tile_id(::flatbuffers::Offset<::flatbuffers::String> tile_id) {
+    fbb_.AddOffset(MenuGridCell::VT_TILE_ID, tile_id);
+  }
+  void add_fallback_id(::flatbuffers::Offset<::flatbuffers::String> fallback_id) {
+    fbb_.AddOffset(MenuGridCell::VT_FALLBACK_ID, fallback_id);
+  }
+  void add_glyph(::flatbuffers::Offset<::flatbuffers::String> glyph) {
+    fbb_.AddOffset(MenuGridCell::VT_GLYPH, glyph);
+  }
+  void add_class_(::flatbuffers::Offset<::flatbuffers::String> class_) {
+    fbb_.AddOffset(MenuGridCell::VT_CLASS_, class_);
+  }
+  void add_selected(bool selected) {
+    fbb_.AddElement<uint8_t>(MenuGridCell::VT_SELECTED, static_cast<uint8_t>(selected), 0);
+  }
+  void add_overlays(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>>> overlays) {
+    fbb_.AddOffset(MenuGridCell::VT_OVERLAYS, overlays);
+  }
+  void add_id(::flatbuffers::Offset<::flatbuffers::String> id) {
+    fbb_.AddOffset(MenuGridCell::VT_ID, id);
+  }
+  void add_neighbors(int32_t neighbors) {
+    fbb_.AddElement<int32_t>(MenuGridCell::VT_NEIGHBORS, neighbors, -1);
+  }
+  explicit MenuGridCellBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<MenuGridCell> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<MenuGridCell>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<MenuGridCell> CreateMenuGridCell(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    ::flatbuffers::Offset<::flatbuffers::String> tile_id = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> fallback_id = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> glyph = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> class_ = 0,
+    bool selected = false,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>>> overlays = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> id = 0,
+    int32_t neighbors = -1) {
+  MenuGridCellBuilder builder_(_fbb);
+  builder_.add_neighbors(neighbors);
+  builder_.add_id(id);
+  builder_.add_overlays(overlays);
+  builder_.add_class_(class_);
+  builder_.add_glyph(glyph);
+  builder_.add_fallback_id(fallback_id);
+  builder_.add_tile_id(tile_id);
+  builder_.add_selected(selected);
+  return builder_.Finish();
+}
+
+inline ::flatbuffers::Offset<MenuGridCell> CreateMenuGridCellDirect(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    const char *tile_id = nullptr,
+    const char *fallback_id = nullptr,
+    const char *glyph = nullptr,
+    const char *class_ = nullptr,
+    bool selected = false,
+    const std::vector<::flatbuffers::Offset<::flatbuffers::String>> *overlays = nullptr,
+    const char *id = nullptr,
+    int32_t neighbors = -1) {
+  auto tile_id__ = tile_id ? _fbb.CreateString(tile_id) : 0;
+  auto fallback_id__ = fallback_id ? _fbb.CreateString(fallback_id) : 0;
+  auto glyph__ = glyph ? _fbb.CreateString(glyph) : 0;
+  auto class___ = class_ ? _fbb.CreateString(class_) : 0;
+  auto overlays__ = overlays ? _fbb.CreateVector<::flatbuffers::Offset<::flatbuffers::String>>(*overlays) : 0;
+  auto id__ = id ? _fbb.CreateString(id) : 0;
+  return cdda::ipc::CreateMenuGridCell(
+      _fbb,
+      tile_id__,
+      fallback_id__,
+      glyph__,
+      class___,
+      selected,
+      overlays__,
+      id__,
+      neighbors);
+}
+
+::flatbuffers::Offset<MenuGridCell> CreateMenuGridCell(::flatbuffers::FlatBufferBuilder &_fbb, const MenuGridCellT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
+struct MenuGridT : public ::flatbuffers::NativeTable {
+  typedef MenuGrid TableType;
+  int32_t width = 0;
+  int32_t height = 0;
+  std::vector<std::unique_ptr<cdda::ipc::MenuGridCellT>> cells{};
+  std::string title{};
+  std::string note{};
+  MenuGridT() = default;
+  MenuGridT(const MenuGridT &o);
+  MenuGridT(MenuGridT&&) FLATBUFFERS_NOEXCEPT = default;
+  MenuGridT &operator=(MenuGridT o) FLATBUFFERS_NOEXCEPT;
+};
+
+/// M5 MenuGrid: width x height cells, row-major.
+struct MenuGrid FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef MenuGridT NativeTableType;
+  typedef MenuGridBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_WIDTH = 4,
+    VT_HEIGHT = 6,
+    VT_CELLS = 8,
+    VT_TITLE = 10,
+    VT_NOTE = 12
+  };
+  int32_t width() const {
+    return GetField<int32_t>(VT_WIDTH, 0);
+  }
+  int32_t height() const {
+    return GetField<int32_t>(VT_HEIGHT, 0);
+  }
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuGridCell>> *cells() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuGridCell>> *>(VT_CELLS);
+  }
+  const ::flatbuffers::String *title() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_TITLE);
+  }
+  const ::flatbuffers::String *note() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_NOTE);
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyField<int32_t>(verifier, VT_WIDTH, 4) &&
+           VerifyField<int32_t>(verifier, VT_HEIGHT, 4) &&
+           VerifyOffset(verifier, VT_CELLS) &&
+           verifier.VerifyVector(cells()) &&
+           verifier.VerifyVectorOfTables(cells()) &&
+           VerifyOffset(verifier, VT_TITLE) &&
+           verifier.VerifyString(title()) &&
+           VerifyOffset(verifier, VT_NOTE) &&
+           verifier.VerifyString(note()) &&
+           verifier.EndTable();
+  }
+  MenuGridT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(MenuGridT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<MenuGrid> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuGridT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct MenuGridBuilder {
+  typedef MenuGrid Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_width(int32_t width) {
+    fbb_.AddElement<int32_t>(MenuGrid::VT_WIDTH, width, 0);
+  }
+  void add_height(int32_t height) {
+    fbb_.AddElement<int32_t>(MenuGrid::VT_HEIGHT, height, 0);
+  }
+  void add_cells(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuGridCell>>> cells) {
+    fbb_.AddOffset(MenuGrid::VT_CELLS, cells);
+  }
+  void add_title(::flatbuffers::Offset<::flatbuffers::String> title) {
+    fbb_.AddOffset(MenuGrid::VT_TITLE, title);
+  }
+  void add_note(::flatbuffers::Offset<::flatbuffers::String> note) {
+    fbb_.AddOffset(MenuGrid::VT_NOTE, note);
+  }
+  explicit MenuGridBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<MenuGrid> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<MenuGrid>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<MenuGrid> CreateMenuGrid(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    int32_t width = 0,
+    int32_t height = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuGridCell>>> cells = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> title = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> note = 0) {
+  MenuGridBuilder builder_(_fbb);
+  builder_.add_note(note);
+  builder_.add_title(title);
+  builder_.add_cells(cells);
+  builder_.add_height(height);
+  builder_.add_width(width);
+  return builder_.Finish();
+}
+
+inline ::flatbuffers::Offset<MenuGrid> CreateMenuGridDirect(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    int32_t width = 0,
+    int32_t height = 0,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::MenuGridCell>> *cells = nullptr,
+    const char *title = nullptr,
+    const char *note = nullptr) {
+  auto cells__ = cells ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuGridCell>>(*cells) : 0;
+  auto title__ = title ? _fbb.CreateString(title) : 0;
+  auto note__ = note ? _fbb.CreateString(note) : 0;
+  return cdda::ipc::CreateMenuGrid(
+      _fbb,
+      width,
+      height,
+      cells__,
+      title__,
+      note__);
+}
+
+::flatbuffers::Offset<MenuGrid> CreateMenuGrid(::flatbuffers::FlatBufferBuilder &_fbb, const MenuGridT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
 struct MenuViewT : public ::flatbuffers::NativeTable {
   typedef MenuView TableType;
   std::string menu_id{};
@@ -5749,6 +6065,9 @@ struct MenuViewT : public ::flatbuffers::NativeTable {
   std::string source_b{};
   std::vector<std::string> doll_sprite_ids{};
   std::vector<std::unique_ptr<cdda::ipc::MenuEquipSlotT>> equip_slots{};
+  std::unique_ptr<cdda::ipc::MenuGridT> grid{};
+  std::string edit_text{};
+  std::string edit_prompt{};
   MenuViewT() = default;
   MenuViewT(const MenuViewT &o);
   MenuViewT(MenuViewT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -5781,7 +6100,10 @@ struct MenuView FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_SOURCE_A = 42,
     VT_SOURCE_B = 44,
     VT_DOLL_SPRITE_IDS = 46,
-    VT_EQUIP_SLOTS = 48
+    VT_EQUIP_SLOTS = 48,
+    VT_GRID = 50,
+    VT_EDIT_TEXT = 52,
+    VT_EDIT_PROMPT = 54
   };
   /// e.g. "options", "inventory".
   const ::flatbuffers::String *menu_id() const {
@@ -5896,6 +6218,21 @@ struct MenuView FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuEquipSlot>> *equip_slots() const {
     return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuEquipSlot>> *>(VT_EQUIP_SLOTS);
   }
+  /// M5 (additive, PROTOCOL_VERSION unchanged): the
+  /// 2D tile grid (overmap / zones footprint) and the
+  /// modal text-entry state (note editor, danger
+  /// radius, search) — `edit_prompt` names the prompt,
+  /// `edit_text` is the live buffer; absent = no grid /
+  /// no text entry.
+  const cdda::ipc::MenuGrid *grid() const {
+    return GetPointer<const cdda::ipc::MenuGrid *>(VT_GRID);
+  }
+  const ::flatbuffers::String *edit_text() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_EDIT_TEXT);
+  }
+  const ::flatbuffers::String *edit_prompt() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_EDIT_PROMPT);
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyOffset(verifier, VT_MENU_ID) &&
@@ -5947,6 +6284,12 @@ struct MenuView FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyOffset(verifier, VT_EQUIP_SLOTS) &&
            verifier.VerifyVector(equip_slots()) &&
            verifier.VerifyVectorOfTables(equip_slots()) &&
+           VerifyOffset(verifier, VT_GRID) &&
+           verifier.VerifyTable(grid()) &&
+           VerifyOffset(verifier, VT_EDIT_TEXT) &&
+           verifier.VerifyString(edit_text()) &&
+           VerifyOffset(verifier, VT_EDIT_PROMPT) &&
+           verifier.VerifyString(edit_prompt()) &&
            verifier.EndTable();
   }
   MenuViewT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -6027,6 +6370,15 @@ struct MenuViewBuilder {
   void add_equip_slots(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuEquipSlot>>> equip_slots) {
     fbb_.AddOffset(MenuView::VT_EQUIP_SLOTS, equip_slots);
   }
+  void add_grid(::flatbuffers::Offset<cdda::ipc::MenuGrid> grid) {
+    fbb_.AddOffset(MenuView::VT_GRID, grid);
+  }
+  void add_edit_text(::flatbuffers::Offset<::flatbuffers::String> edit_text) {
+    fbb_.AddOffset(MenuView::VT_EDIT_TEXT, edit_text);
+  }
+  void add_edit_prompt(::flatbuffers::Offset<::flatbuffers::String> edit_prompt) {
+    fbb_.AddOffset(MenuView::VT_EDIT_PROMPT, edit_prompt);
+  }
   explicit MenuViewBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -6062,8 +6414,14 @@ inline ::flatbuffers::Offset<MenuView> CreateMenuView(
     ::flatbuffers::Offset<::flatbuffers::String> source_a = 0,
     ::flatbuffers::Offset<::flatbuffers::String> source_b = 0,
     ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>>> doll_sprite_ids = 0,
-    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuEquipSlot>>> equip_slots = 0) {
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::MenuEquipSlot>>> equip_slots = 0,
+    ::flatbuffers::Offset<cdda::ipc::MenuGrid> grid = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> edit_text = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> edit_prompt = 0) {
   MenuViewBuilder builder_(_fbb);
+  builder_.add_edit_prompt(edit_prompt);
+  builder_.add_edit_text(edit_text);
+  builder_.add_grid(grid);
   builder_.add_equip_slots(equip_slots);
   builder_.add_doll_sprite_ids(doll_sprite_ids);
   builder_.add_source_b(source_b);
@@ -6114,7 +6472,10 @@ inline ::flatbuffers::Offset<MenuView> CreateMenuViewDirect(
     const char *source_a = nullptr,
     const char *source_b = nullptr,
     const std::vector<::flatbuffers::Offset<::flatbuffers::String>> *doll_sprite_ids = nullptr,
-    const std::vector<::flatbuffers::Offset<cdda::ipc::MenuEquipSlot>> *equip_slots = nullptr) {
+    const std::vector<::flatbuffers::Offset<cdda::ipc::MenuEquipSlot>> *equip_slots = nullptr,
+    ::flatbuffers::Offset<cdda::ipc::MenuGrid> grid = 0,
+    const char *edit_text = nullptr,
+    const char *edit_prompt = nullptr) {
   auto menu_id__ = menu_id ? _fbb.CreateString(menu_id) : 0;
   auto title__ = title ? _fbb.CreateString(title) : 0;
   auto rows__ = rows ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuRow>>(*rows) : 0;
@@ -6131,6 +6492,8 @@ inline ::flatbuffers::Offset<MenuView> CreateMenuViewDirect(
   auto source_b__ = source_b ? _fbb.CreateString(source_b) : 0;
   auto doll_sprite_ids__ = doll_sprite_ids ? _fbb.CreateVector<::flatbuffers::Offset<::flatbuffers::String>>(*doll_sprite_ids) : 0;
   auto equip_slots__ = equip_slots ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuEquipSlot>>(*equip_slots) : 0;
+  auto edit_text__ = edit_text ? _fbb.CreateString(edit_text) : 0;
+  auto edit_prompt__ = edit_prompt ? _fbb.CreateString(edit_prompt) : 0;
   return cdda::ipc::CreateMenuView(
       _fbb,
       menu_id__,
@@ -6155,7 +6518,10 @@ inline ::flatbuffers::Offset<MenuView> CreateMenuViewDirect(
       source_a__,
       source_b__,
       doll_sprite_ids__,
-      equip_slots__);
+      equip_slots__,
+      grid,
+      edit_text__,
+      edit_prompt__);
 }
 
 ::flatbuffers::Offset<MenuView> CreateMenuView(::flatbuffers::FlatBufferBuilder &_fbb, const MenuViewT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
@@ -9259,6 +9625,109 @@ inline ::flatbuffers::Offset<MenuEquipSlot> CreateMenuEquipSlot(::flatbuffers::F
       _rows);
 }
 
+inline MenuGridCellT *MenuGridCell::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<MenuGridCellT>(new MenuGridCellT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void MenuGridCell::UnPackTo(MenuGridCellT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = tile_id(); if (_e) _o->tile_id = _e->str(); }
+  { auto _e = fallback_id(); if (_e) _o->fallback_id = _e->str(); }
+  { auto _e = glyph(); if (_e) _o->glyph = _e->str(); }
+  { auto _e = class_(); if (_e) _o->class_ = _e->str(); }
+  { auto _e = selected(); _o->selected = _e; }
+  { auto _e = overlays(); if (_e) { _o->overlays.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { _o->overlays[_i] = _e->Get(_i)->str(); } } else { _o->overlays.resize(0); } }
+  { auto _e = id(); if (_e) _o->id = _e->str(); }
+  { auto _e = neighbors(); _o->neighbors = _e; }
+}
+
+inline ::flatbuffers::Offset<MenuGridCell> MenuGridCell::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuGridCellT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateMenuGridCell(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<MenuGridCell> CreateMenuGridCell(::flatbuffers::FlatBufferBuilder &_fbb, const MenuGridCellT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const MenuGridCellT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _tile_id = _o->tile_id.empty() ? 0 : _fbb.CreateString(_o->tile_id);
+  auto _fallback_id = _o->fallback_id.empty() ? 0 : _fbb.CreateString(_o->fallback_id);
+  auto _glyph = _o->glyph.empty() ? 0 : _fbb.CreateString(_o->glyph);
+  auto _class_ = _o->class_.empty() ? 0 : _fbb.CreateString(_o->class_);
+  auto _selected = _o->selected;
+  auto _overlays = _o->overlays.size() ? _fbb.CreateVectorOfStrings(_o->overlays) : 0;
+  auto _id = _o->id.empty() ? 0 : _fbb.CreateString(_o->id);
+  auto _neighbors = _o->neighbors;
+  return cdda::ipc::CreateMenuGridCell(
+      _fbb,
+      _tile_id,
+      _fallback_id,
+      _glyph,
+      _class_,
+      _selected,
+      _overlays,
+      _id,
+      _neighbors);
+}
+
+inline MenuGridT::MenuGridT(const MenuGridT &o)
+      : width(o.width),
+        height(o.height),
+        title(o.title),
+        note(o.note) {
+  cells.reserve(o.cells.size());
+  for (const auto &cells_ : o.cells) { cells.emplace_back((cells_) ? new cdda::ipc::MenuGridCellT(*cells_) : nullptr); }
+}
+
+inline MenuGridT &MenuGridT::operator=(MenuGridT o) FLATBUFFERS_NOEXCEPT {
+  std::swap(width, o.width);
+  std::swap(height, o.height);
+  std::swap(cells, o.cells);
+  std::swap(title, o.title);
+  std::swap(note, o.note);
+  return *this;
+}
+
+inline MenuGridT *MenuGrid::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<MenuGridT>(new MenuGridT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void MenuGrid::UnPackTo(MenuGridT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = width(); _o->width = _e; }
+  { auto _e = height(); _o->height = _e; }
+  { auto _e = cells(); if (_e) { _o->cells.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->cells[_i]) { _e->Get(_i)->UnPackTo(_o->cells[_i].get(), _resolver); } else { _o->cells[_i] = std::unique_ptr<cdda::ipc::MenuGridCellT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->cells.resize(0); } }
+  { auto _e = title(); if (_e) _o->title = _e->str(); }
+  { auto _e = note(); if (_e) _o->note = _e->str(); }
+}
+
+inline ::flatbuffers::Offset<MenuGrid> MenuGrid::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuGridT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateMenuGrid(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<MenuGrid> CreateMenuGrid(::flatbuffers::FlatBufferBuilder &_fbb, const MenuGridT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const MenuGridT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _width = _o->width;
+  auto _height = _o->height;
+  auto _cells = _o->cells.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuGridCell>> (_o->cells.size(), [](size_t i, _VectorArgs *__va) { return CreateMenuGridCell(*__va->__fbb, __va->__o->cells[i].get(), __va->__rehasher); }, &_va ) : 0;
+  auto _title = _o->title.empty() ? 0 : _fbb.CreateString(_o->title);
+  auto _note = _o->note.empty() ? 0 : _fbb.CreateString(_o->note);
+  return cdda::ipc::CreateMenuGrid(
+      _fbb,
+      _width,
+      _height,
+      _cells,
+      _title,
+      _note);
+}
+
 inline MenuViewT::MenuViewT(const MenuViewT &o)
       : menu_id(o.menu_id),
         title(o.title),
@@ -9276,7 +9745,10 @@ inline MenuViewT::MenuViewT(const MenuViewT &o)
         cursor_b(o.cursor_b),
         source_a(o.source_a),
         source_b(o.source_b),
-        doll_sprite_ids(o.doll_sprite_ids) {
+        doll_sprite_ids(o.doll_sprite_ids),
+        grid((o.grid) ? new cdda::ipc::MenuGridT(*o.grid) : nullptr),
+        edit_text(o.edit_text),
+        edit_prompt(o.edit_prompt) {
   rows.reserve(o.rows.size());
   for (const auto &rows_ : o.rows) { rows.emplace_back((rows_) ? new cdda::ipc::MenuRowT(*rows_) : nullptr); }
   tabs.reserve(o.tabs.size());
@@ -9315,6 +9787,9 @@ inline MenuViewT &MenuViewT::operator=(MenuViewT o) FLATBUFFERS_NOEXCEPT {
   std::swap(source_b, o.source_b);
   std::swap(doll_sprite_ids, o.doll_sprite_ids);
   std::swap(equip_slots, o.equip_slots);
+  std::swap(grid, o.grid);
+  std::swap(edit_text, o.edit_text);
+  std::swap(edit_prompt, o.edit_prompt);
   return *this;
 }
 
@@ -9350,6 +9825,9 @@ inline void MenuView::UnPackTo(MenuViewT *_o, const ::flatbuffers::resolver_func
   { auto _e = source_b(); if (_e) _o->source_b = _e->str(); }
   { auto _e = doll_sprite_ids(); if (_e) { _o->doll_sprite_ids.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { _o->doll_sprite_ids[_i] = _e->Get(_i)->str(); } } else { _o->doll_sprite_ids.resize(0); } }
   { auto _e = equip_slots(); if (_e) { _o->equip_slots.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->equip_slots[_i]) { _e->Get(_i)->UnPackTo(_o->equip_slots[_i].get(), _resolver); } else { _o->equip_slots[_i] = std::unique_ptr<cdda::ipc::MenuEquipSlotT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->equip_slots.resize(0); } }
+  { auto _e = grid(); if (_e) { if(_o->grid) { _e->UnPackTo(_o->grid.get(), _resolver); } else { _o->grid = std::unique_ptr<cdda::ipc::MenuGridT>(_e->UnPack(_resolver)); } } else if (_o->grid) { _o->grid.reset(); } }
+  { auto _e = edit_text(); if (_e) _o->edit_text = _e->str(); }
+  { auto _e = edit_prompt(); if (_e) _o->edit_prompt = _e->str(); }
 }
 
 inline ::flatbuffers::Offset<MenuView> MenuView::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const MenuViewT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -9383,6 +9861,9 @@ inline ::flatbuffers::Offset<MenuView> CreateMenuView(::flatbuffers::FlatBufferB
   auto _source_b = _o->source_b.empty() ? 0 : _fbb.CreateString(_o->source_b);
   auto _doll_sprite_ids = _o->doll_sprite_ids.size() ? _fbb.CreateVectorOfStrings(_o->doll_sprite_ids) : 0;
   auto _equip_slots = _o->equip_slots.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::MenuEquipSlot>> (_o->equip_slots.size(), [](size_t i, _VectorArgs *__va) { return CreateMenuEquipSlot(*__va->__fbb, __va->__o->equip_slots[i].get(), __va->__rehasher); }, &_va ) : 0;
+  auto _grid = _o->grid ? CreateMenuGrid(_fbb, _o->grid.get(), _rehasher) : 0;
+  auto _edit_text = _o->edit_text.empty() ? 0 : _fbb.CreateString(_o->edit_text);
+  auto _edit_prompt = _o->edit_prompt.empty() ? 0 : _fbb.CreateString(_o->edit_prompt);
   return cdda::ipc::CreateMenuView(
       _fbb,
       _menu_id,
@@ -9407,7 +9888,10 @@ inline ::flatbuffers::Offset<MenuView> CreateMenuView(::flatbuffers::FlatBufferB
       _source_a,
       _source_b,
       _doll_sprite_ids,
-      _equip_slots);
+      _equip_slots,
+      _grid,
+      _edit_text,
+      _edit_prompt);
 }
 
 inline HudLogSegmentT *HudLogSegment::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {

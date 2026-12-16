@@ -246,6 +246,39 @@ pub fn compose(
     )
 }
 
+/// Composite sprite names (already resolved, draw
+/// order) into one 32x32 tile cell (M5 MenuGrid): each
+/// layer lands at its tile_info offset in tile-pixel
+/// space, clipped to the cell — oversized sprites
+/// (forest_thick 64x64, t_tree 96x96) show their
+/// cell window, as CDDA's overmap draw clips them.
+pub fn compose_tile_cell(atlas: &SpriteAtlas, sprite_names: &[String]) -> RgbaImage {
+    let mut canvas = RgbaImage::new(32, 32);
+    for name in sprite_names {
+        let Some((uv, img)) = atlas.get(name).zip(atlas.sprite_image(name))
+        else {
+            continue;
+        };
+        for y in 0..img.height() {
+            for x in 0..img.width() {
+                let cx = uv.offset_x + x as i32;
+                let cy = uv.offset_y + y as i32;
+                if !(0..32).contains(&cx) || !(0..32).contains(&cy) {
+                    continue;
+                }
+                let src = img.get_pixel(x, y).0;
+                if src[3] == 0 {
+                    continue;
+                }
+                let mut dst = canvas.get_pixel(cx as u32, cy as u32).0;
+                over(&mut dst, src);
+                canvas.put_pixel(cx as u32, cy as u32, image::Rgba(dst));
+            }
+        }
+    }
+    canvas
+}
+
 /// The documented game draw order for one creature, encoded as the
 /// gate 6.4 reference fixture: base sprite first, then
 /// `get_overlay_ids()` in returned order (`cata_tiles::

@@ -2191,19 +2191,16 @@ fn t_video_confirm_rows_both_styles() {
 }
 
 /// OVM-01/02/06: overmap opens, cursor travels, closes.
-/// Un-ignored in Classic-menus slice 4: Classic `m`
-/// (CDDA DEFAULTMODE "View map") opens the synthetic
-/// scene-derived overmap (OVERMAP context: directions,
-/// CENTER 0, notes/danger/toggles/search/destination —
-/// classic_menus_gate drives the full key set).
-/// INTERIM Modern leg, stated explicitly: the overmap
-/// has no Modern renderer yet, so under global Modern it
-/// renders the Classic glyph grid with no MenuView /
-/// HudView publish. This asserts that interim behaviour,
-/// NOT Modern equivalence; the Modern overmap slice
-/// (engine sprite layer over the published sprite ids,
-/// overmap.rs) must replace leg (b) with a real Modern
-/// screen.
+/// Classic `m` (CDDA DEFAULTMODE "View map") opens the
+/// synthetic scene-derived overmap (OVERMAP context:
+/// directions, CENTER 0, notes/danger/toggles/search/
+/// destination — classic_menus_gate drives the full key
+/// set). M5 Modern leg: `m` publishes HudView + MenuView
+/// (menu_id overmap, MenuGrid sprite cells, tabs
+/// Map/Notes/Danger/Overlays, cursor detail + buttons)
+/// with no sim grid drawn; Classic keys move the cursor
+/// identically, a cell click inspects, note/danger/
+/// destination/travel-refusal match Classic outcomes.
 #[test]
 fn t_ovm_open_and_cursor() {
     // (a) Classic: 'm' opens, cursor travels east and
@@ -2211,12 +2208,14 @@ fn t_ovm_open_and_cursor() {
     // No turn anywhere.
     let (mut classic, reg) = build_lab(MenuStyle::Classic);
     let turn = classic.game_turn;
-    classic.apply_input(&reg, &key_input('m'));
+    let msgs = classic.apply_input(&reg, &key_input('m'));
     assert_eq!(
         classic.ui_state(),
         sim::ui::UiState::Overmap,
         "Classic 'm' opens the overmap"
     );
+    assert_eq!(msgs.len(), 1, "Classic overmap is one UiFrame");
+    assert!(matches!(msgs[0], MessageT::UiFrame(_)));
     let rows = classic.ui_grid().row_strings();
     assert!(contains(&rows, "Overmap"), "overmap grid: {rows:?}");
     assert_eq!(classic.overmap_view(&reg).cursor, [0, 0, 0]);
@@ -2224,30 +2223,138 @@ fn t_ovm_open_and_cursor() {
     assert_eq!(classic.overmap_view(&reg).cursor, [2, 0, 0], "cursor travels");
     drive(&mut classic, &reg, "0");
     assert_eq!(classic.overmap_view(&reg).cursor, [0, 0, 0], "CENTER on player");
+    // Classic note + danger + destination + travel refusal.
+    drive(&mut classic, &reg, "Ncache");
+    classic.apply_input(&reg, &enter_input());
+    assert_eq!(
+        classic.overmap_note([0, 0, 0]).map(|n| n.text),
+        Some("cache".to_string()),
+        "Classic note set"
+    );
+    drive(&mut classic, &reg, "R3");
+    classic.apply_input(&reg, &enter_input());
+    assert_eq!(
+        classic.overmap_note([0, 0, 0]).and_then(|n| n.danger_radius),
+        Some(3),
+        "Classic danger radius"
+    );
+    drive(&mut classic, &reg, "lWg");
+    assert_eq!(classic.overmap_view(&reg).destination, Some([1, 0, 0]));
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Overmap, "travel refused, map stays");
     classic.apply_input(&reg, &esc_input());
     assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
     assert_eq!(classic.game_turn, turn, "overmap is not a turn");
 
-    // (b) Modern interim: same Classic grid, no publish.
+    // (b) Modern (M5): MenuView+HUD publish, MenuGrid
+    // sprite cells, same keys/clicks, same outcomes.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let turn = modern.game_turn;
     let msgs = modern.apply_input(&reg, &key_input('m'));
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Overmap);
+    assert!(
+        msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "Modern overmap seats the HUD"
+    );
+    let view = msgs
+        .iter()
+        .find_map(|m| match m {
+            MessageT::MenuView(v) => Some(&**v),
+            _ => None,
+        })
+        .expect("Modern overmap publishes MenuView");
+    assert_eq!(view.menu_id.as_deref(), Some("overmap"));
+    let tabs: Vec<&str> = view
+        .tabs
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .map(|t| t.label.as_deref().unwrap_or(""))
+        .collect();
+    assert_eq!(tabs, ["Map", "Notes", "Danger", "Overlays"]);
+    let grid = view.grid.as_deref().expect("MenuGrid payload");
+    assert!(grid.width > 0 && grid.height > 0);
+    let cells = grid.cells.as_deref().unwrap_or(&[]);
+    assert_eq!(cells.len(), (grid.width * grid.height) as usize);
+    assert!(
+        cells.iter().any(|c| c.selected
+            && c.overlays
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .any(|o| o == "cursor")),
+        "player/cursor cell carries tileset cursor overlay"
+    );
+    assert!(
+        cells.iter().all(|c| c.tile_id.is_some() && c.glyph.is_some()),
+        "every cell carries sprite id + glyph fallback"
+    );
+    // Keyboard parity: ll travels, 0 centers.
+    drive(&mut modern, &reg, "ll");
+    assert_eq!(modern.overmap_view(&reg).cursor, [2, 0, 0]);
+    drive(&mut modern, &reg, "0");
+    assert_eq!(modern.overmap_view(&reg).cursor, [0, 0, 0]);
+    // Cell click inspects (mouse-only menu-action).
+    let mut click = InputT::default();
+    click.kind = InputKind::Text;
+    click.text = Some("menu-action:ovm-cell_1_0".to_string());
+    click.pressed = true;
+    modern.apply_input(&reg, &click);
+    assert_eq!(modern.overmap_view(&reg).cursor, [1, 0, 0], "click tile inspects");
+    drive(&mut modern, &reg, "0");
+    // Note/danger/destination/travel: same as Classic.
+    drive(&mut modern, &reg, "Ncache");
+    let msgs = modern.ui_messages(&reg);
+    let view = msgs
+        .iter()
+        .find_map(|m| match m {
+            MessageT::MenuView(v) => Some(&**v),
+            _ => None,
+        })
+        .expect("note entry publishes");
+    assert_eq!(view.edit_text.as_deref(), Some("cache"), "edit_text buffer");
+    assert!(view.edit_prompt.as_deref().unwrap_or("").contains("Note"));
+    modern.apply_input(&reg, &enter_input());
     assert_eq!(
-        modern.ui_state(),
-        sim::ui::UiState::Overmap,
-        "Modern interim 'm' opens Classic-grid overmap"
+        modern.overmap_note([0, 0, 0]).map(|n| n.text),
+        Some("cache".to_string())
     );
+    drive(&mut modern, &reg, "R3");
+    modern.apply_input(&reg, &enter_input());
+    assert_eq!(
+        modern.overmap_note([0, 0, 0]).and_then(|n| n.danger_radius),
+        Some(3)
+    );
+    // Danger cell overlays the real note_!_red sprite.
+    let msgs = modern.ui_messages(&reg);
+    let view = msgs
+        .iter()
+        .find_map(|m| match m {
+            MessageT::MenuView(v) => Some(&**v),
+            _ => None,
+        })
+        .unwrap();
     assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-        "interim: no MenuView for overmap yet"
+        view.grid
+            .as_deref()
+            .unwrap()
+            .cells
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .any(|c| c
+                .overlays
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .any(|o| o == "note_!_red")),
+        "danger overlay is note_!_red"
     );
-    assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-        "interim: no HudView seating for overmap yet"
-    );
-    let rows = modern.ui_grid().row_strings();
-    assert!(contains(&rows, "Overmap"), "interim grid: {rows:?}");
+    drive(&mut modern, &reg, "lWg");
+    assert_eq!(modern.overmap_view(&reg).destination, Some([1, 0, 0]));
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Overmap, "travel refused named, map stays");
     modern.apply_input(&reg, &esc_input());
     assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
+    assert_eq!(modern.game_turn, turn, "Modern overmap is not a turn");
 }
 
 /// ADV-01..03: advanced inventory opens, picks a source,
@@ -4267,28 +4374,29 @@ fn t_zone_edit() {
     assert_eq!(w.ui_state(), sim::ui::UiState::Zones);
     let labels = m3_labels(&msgs);
     assert!(labels.iter().any(|l| l.contains("No Auto Pickup")), "zone listed: {labels:?}");
-    // Footprint preview: panel-lines interim declared on the
-    // wire, terrain sprite ids + glyphs + zone mask per row.
+    // Footprint preview (M5): MenuGrid cells carry terrain
+    // sprite ids + glyphs + zone class; panel-lines gone.
     let view = published_menu(&msgs).unwrap();
     assert!(
-        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "footprint:panel-lines-interim"),
-        "footprint interim declared: {:?}",
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "footprint:menugrid"),
+        "footprint MenuGrid declared: {:?}",
         view.flags
     );
-    let panels = view.panels.as_deref().unwrap_or(&[]);
-    let footprint = panels.iter()
-        .find(|p| p.title.as_deref().unwrap_or("").contains("FOOTPRINT"))
-        .expect("footprint panel");
-    let lines = footprint.lines.as_deref().unwrap_or(&[]);
-    assert!(!lines.is_empty(), "footprint rows");
     assert!(
-        lines.iter().any(|l| l.label.as_deref().unwrap_or("").contains("t_")),
-        "terrain sprite ids ride panel lines: {:?}",
-        lines.iter().map(|l| l.label.clone()).collect::<Vec<_>>()
+        !view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f.contains("panel-lines")),
+        "panel-lines interim converted"
+    );
+    let grid = view.grid.as_deref().expect("footprint grid");
+    assert!(grid.title.as_deref().unwrap_or("").contains("FOOTPRINT"));
+    let cells = grid.cells.as_deref().unwrap_or(&[]);
+    assert_eq!(cells.len() as i32, grid.width * grid.height);
+    assert!(
+        cells.iter().any(|c| c.tile_id.as_deref().unwrap_or("").starts_with("t_")),
+        "terrain sprite ids ride grid cells"
     );
     assert!(
-        lines.iter().any(|l| l.value.as_deref().unwrap_or("").contains('Z')),
-        "zone mask in footprint values"
+        cells.iter().any(|c| c.class.as_deref().unwrap_or("").contains("zone")),
+        "zone mask in footprint cell classes"
     );
     // Detail buttons: rename / disable / enable / delete /
     // new, applicable-only enable vs disable.

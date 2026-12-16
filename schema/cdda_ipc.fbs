@@ -721,6 +721,48 @@ table MenuEquipSlot {
   rows: [MenuRow];
 }
 
+/// M5 MenuGrid (D6, additive): one cell of a 2D tile
+/// grid (overmap, zones footprint; editmap/minigames
+/// reuse). The sim publishes the tileset id + glyph
+/// fallback, the engine resolves/composites sprites
+/// exactly as CDDA does with a tileset installed
+/// (id -> bg+fg, multitile/rotation variants,
+/// looks_like/fallback chains); glyph+class render
+/// only when no tileset is installed or the id has no
+/// sprite. `overlays` are sprite ids drawn over the
+/// cell in order (danger `note_!_red`, tileset
+/// `cursor` for the player, `highlight` destination);
+/// a `glyph:<char>` overlay is a text badge (map-note
+/// glyph / zone marker, which have no tileset sprite).
+/// `neighbors` is the same-tile_id neighbour bitmask
+/// (N=1, E=2, S=4, W=8) the engine's multitile/
+/// rotation resolution reads; -1 = not applicable.
+table MenuGridCell {
+  tile_id: string;
+  /// Declared fallback id when the tileset has no
+  /// entry for `tile_id` (e.g. forest_thick -> forest).
+  fallback_id: string;
+  glyph: string;
+  /// Presentation class tokens (oter id, zone/player/
+  /// danger-area tints) for the glyph fallback + tint.
+  class: string;
+  selected: bool;
+  overlays: [string];
+  /// Document element id (click dispatch); empty =
+  /// not clickable.
+  id: string;
+  neighbors: int32 = -1;
+}
+
+/// M5 MenuGrid: width x height cells, row-major.
+table MenuGrid {
+  width: int32;
+  height: int32;
+  cells: [MenuGridCell];
+  title: string;
+  note: string;
+}
+
 table MenuView {
   /// e.g. "options", "inventory".
   menu_id: string;
@@ -789,6 +831,15 @@ table MenuView {
   /// seven slot boxes with per-slot identity.
   doll_sprite_ids: [string];
   equip_slots: [MenuEquipSlot];
+  /// M5 (additive, PROTOCOL_VERSION unchanged): the
+  /// 2D tile grid (overmap / zones footprint) and the
+  /// modal text-entry state (note editor, danger
+  /// radius, search) — `edit_prompt` names the prompt,
+  /// `edit_text` is the live buffer; absent = no grid /
+  /// no text entry.
+  grid: MenuGrid;
+  edit_text: string;
+  edit_prompt: string;
 }
 
 /// Message-log entry category (HUD redesign, mockup 03

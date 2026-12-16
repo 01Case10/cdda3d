@@ -1621,6 +1621,8 @@ fn publish_every_modern_state_and_classic_single_frame() {
         // M4 Construction / Zones.
         ("*", Some("construction")),
         ("Y", Some("zones")),
+        // M5 Overmap.
+        ("m", Some("overmap")),
     ];
     for (keys, menu_id) in cases {
         let (mut world, reg) = open_modern(keys);
@@ -2237,8 +2239,31 @@ fn m4_payload_documents_match_and_clicks_route() {
     }
     assert!(html.contains("YOUR ZONES"), "zone section");
     assert!(html.contains("FOOTPRINT"), "footprint preview");
-    assert!(html.contains("m4-cell-zone"), "zone-tinted footprint cells");
-    assert!(html.contains("t_"), "terrain sprite ids in footprint titles");
+    // M5: footprint is a MenuGrid (terrain sprite ids as
+    // cell tile_ids under the zone tint), no panel-lines.
+    let grid = view.grid.as_deref().expect("footprint MenuGrid");
+    assert_eq!(
+        grid.cells.as_deref().unwrap_or(&[]).len() as i32,
+        grid.width * grid.height
+    );
+    assert!(
+        grid.cells.as_deref().unwrap_or(&[]).iter().any(|c| {
+            c.class.as_deref().unwrap_or("").contains("zone")
+                && c.tile_id.as_deref().unwrap_or("").starts_with("t_")
+        }),
+        "zone-tinted terrain cells"
+    );
+    assert!(
+        !view.flags.as_deref().unwrap_or(&[]).iter()
+            .any(|f| f.contains("panel-lines")),
+        "panel-lines interim converted"
+    );
+    assert!(html.contains("m5-cell"), "footprint grid cells in document");
+    assert_eq!(
+        blitz_menu::menu_view_html_with_atlas(&view, None),
+        blitz_menu::zones_html_with_atlas(&world, &reg, None),
+        "payload document == in-process document (zones, atlas path)"
+    );
     // Zone types tab click routes and switches.
     let mut doc = blitz_menu::build_menu_document(&view, W, H);
     let (x, y) = center(&html, "#zone-tab-types");
@@ -2288,4 +2313,241 @@ fn m4_payload_documents_match_and_clicks_route() {
         "source unchanged after refusal: {:?}",
         view.flags
     );
+}
+
+/// M5 Overmap + MenuGrid: payload document == in-process
+/// (glyph and sprite variants), cell/tab/toggle clicks
+/// route, and the sprite resolution/composite fixture:
+/// bg under fg, overlay over, multitile variant by
+/// neighbour mask, rotation variant, fallback chain,
+/// unresolved id -> glyph fallback (no image).
+#[test]
+fn m5_overmap_payload_document_clicks_and_sprite_composite() {
+    let (mut world, reg) =
+        blitz_menu::open_overmap_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("overmap staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("overmap"));
+    let grid = view.grid.as_deref().expect("MenuGrid published");
+    assert_eq!(
+        grid.cells.as_deref().unwrap_or(&[]).len() as i32,
+        grid.width * grid.height,
+        "grid cells == width*height"
+    );
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::overmap_html(&world, &reg),
+        "payload document == in-process document (overmap, glyph)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "ovm-tab-map",
+        "ovm-tab-notes",
+        "ovm-tab-danger",
+        "ovm-tab-overlays",
+        "ovm-note",
+        "ovm-danger",
+        "ovm-travel",
+        "ovm-toggle-overlays",
+        "ovm-legend-cursor",
+        "ovm-cell_0_5",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("Cursor tile"), "cursor detail");
+    assert!(html.contains("LEGEND"), "legend panel");
+    assert!(html.contains("m5-glyph"), "glyph fallback without atlas");
+
+    // Fixture atlas: field bg (green), forest fg (dark
+    // dot center), cursor overlay (white corner),
+    // road multitile variants, river rotations.
+    let atlas = m5_fixture_atlas();
+    let sprite_html = blitz_menu::menu_view_html_with_atlas(&view, Some(&atlas));
+    assert_eq!(
+        sprite_html,
+        blitz_menu::overmap_html_with_atlas(&world, &reg, Some(&atlas)),
+        "payload document == in-process document (overmap, sprites)"
+    );
+    assert!(sprite_html.contains("data:image/png;base64,"), "sprite cells");
+    assert!(sprite_html.contains("m5-swatch"), "legend swatches");
+
+    // Exact composite pixels: forest = field bg + forest
+    // fg + cursor overlay; road mask E|W picks edge_ew;
+    // river E|W picks east rotation; forest_thick falls
+    // back to forest; unexplored has no sprite.
+    let cell = |tile: &str, fallback: Option<&str>, neighbors: i32, overlays: &[&str]| {
+        let mut c = proto::MenuGridCellT::default();
+        c.tile_id = Some(tile.to_string());
+        c.fallback_id = fallback.map(|s| s.to_string());
+        c.glyph = Some("#".to_string());
+        c.neighbors = neighbors;
+        c.overlays = Some(overlays.iter().map(|s| s.to_string()).collect());
+        c
+    };
+    let img = blitz_menu::menu_grid_cell_image(
+        &atlas,
+        &cell("forest", None, -1, &["cursor"]),
+    )
+    .expect("forest composites");
+    assert_eq!(img.get_pixel(0, 0).0, [255, 255, 255, 255], "cursor overlay over");
+    assert_eq!(img.get_pixel(16, 16).0, [10, 60, 10, 255], "forest fg center");
+    assert_eq!(img.get_pixel(31, 31).0, [40, 120, 40, 255], "field bg corner");
+    let img = blitz_menu::menu_grid_cell_image(&atlas, &cell("road", None, 0b1010, &[]))
+        .expect("road composites");
+    assert_eq!(img.get_pixel(16, 16).0, [90, 90, 90, 255], "road edge_ew variant");
+    let img = blitz_menu::menu_grid_cell_image(&atlas, &cell("road", None, 0, &[]))
+        .expect("road unconnected composites");
+    assert_eq!(img.get_pixel(16, 16).0, [70, 70, 70, 255], "road unconnected variant");
+    let img = blitz_menu::menu_grid_cell_image(&atlas, &cell("river", None, 0b1010, &[]))
+        .expect("river composites");
+    assert_eq!(img.get_pixel(16, 16).0, [30, 80, 200, 255], "river east rotation");
+    let img = blitz_menu::menu_grid_cell_image(
+        &atlas,
+        &cell("forest_thick", Some("forest"), -1, &[]),
+    )
+    .expect("fallback composites");
+    assert_eq!(img.get_pixel(16, 16).0, [10, 60, 10, 255], "fallback_id forest fg");
+    assert!(
+        blitz_menu::menu_grid_cell_image(&atlas, &cell("unexplored", None, -1, &[]))
+            .is_none(),
+        "no sprite -> glyph fallback"
+    );
+
+    // Cell click inspects: ovm-cell_2_5 moves the cursor
+    // (city staging: player omt is (0, 5)).
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#ovm-cell_2_5");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("cell click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:ovm-cell_2_5"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui.overmap_cursor(), [2, 5, 0], "click inspects tile");
+    // Danger tab click lists the staged danger note.
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#ovm-tab-danger");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("danger tab click resolves");
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    let view = published_menu_view(&mut world, &reg);
+    assert!(
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "tab:danger"),
+        "danger tab: {:?}",
+        view.flags
+    );
+    assert!(
+        view.rows.as_deref().unwrap_or(&[]).iter()
+            .any(|r| r.label.as_deref().unwrap_or("").contains("danger")),
+        "danger row lists the note"
+    );
+    // Overlay toggle click flips through the Classic key.
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#ovm-toggle-overlays");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("toggle click resolves");
+    assert_eq!(
+        inputs[0].text.as_deref(),
+        Some("menu-action:ovm-toggle-overlays")
+    );
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    let view = published_menu_view(&mut world, &reg);
+    let toggles = view
+        .panels
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .find(|p| p.title.as_deref() == Some("OVERLAYS"))
+        .expect("overlays panel");
+    assert!(
+        toggles.lines.as_deref().unwrap_or(&[]).iter().any(|l| {
+            l.id.as_deref() == Some("ovm-toggle-overlays")
+                && l.value.as_deref() == Some("off")
+        }),
+        "overlays toggled off by click"
+    );
+}
+
+/// Synthetic atlas for the M5 composite gate: 32x32
+/// sprites with exact colours, layers for field /
+/// forest / road (multitile) / river (rotates) / cursor.
+fn m5_fixture_atlas() -> billboard::atlas::SpriteAtlas {
+    use billboard::atlas::{SpriteAtlas, SpriteUv, TileLayers};
+    let sprites: &[(&str, [u8; 4])] = &[
+        ("field", [40, 120, 40, 255]),
+        ("forest", [10, 60, 10, 255]),
+        ("cursor_white", [255, 255, 255, 255]),
+        ("road_unconnected", [70, 70, 70, 255]),
+        ("road_edge_ns", [80, 80, 80, 255]),
+        ("road_edge_ew", [90, 90, 90, 255]),
+        ("river_north", [30, 60, 180, 255]),
+        ("river_east", [30, 80, 200, 255]),
+    ];
+    let mut image = image::RgbaImage::new(32 * sprites.len() as u32, 32);
+    let mut uvs = std::collections::BTreeMap::new();
+    for (i, (name, colour)) in sprites.iter().enumerate() {
+        for y in 0..32 {
+            for x in 0..32 {
+                // forest/cursor are partial: center dot /
+                // corner, transparent elsewhere (bg shows).
+                let on = match *name {
+                    "forest" => (12..20).contains(&x) && (12..20).contains(&y),
+                    "cursor_white" => x < 4 && y < 4,
+                    _ => true,
+                };
+                if on {
+                    image.put_pixel(i as u32 * 32 + x, y, image::Rgba(*colour));
+                }
+            }
+        }
+        uvs.insert(
+            name.to_string(),
+            SpriteUv {
+                name: name.to_string(),
+                x: i as u32 * 32,
+                y: 0,
+                width: 32,
+                height: 32,
+                offset_x: 0,
+                offset_y: 0,
+                sheet: String::new(),
+            },
+        );
+    }
+    let layers = |bg: Option<&str>, fg: &[&str]| TileLayers {
+        bg: bg.map(|s| s.to_string()),
+        fg: fg.iter().map(|s| s.to_string()).collect(),
+        ..Default::default()
+    };
+    let mut tile_layers = std::collections::BTreeMap::new();
+    tile_layers.insert("field".to_string(), layers(None, &["field"]));
+    tile_layers.insert("forest".to_string(), layers(Some("field"), &["forest"]));
+    tile_layers.insert("cursor".to_string(), layers(None, &["cursor_white"]));
+    let mut road = layers(Some("field"), &["road_unconnected"]);
+    road.multitile = true;
+    road.additional.insert(
+        "unconnected".to_string(),
+        layers(Some("field"), &["road_unconnected"]),
+    );
+    road.additional.insert(
+        "edge".to_string(),
+        layers(None, &["road_edge_ns", "road_edge_ew"]),
+    );
+    tile_layers.insert("road".to_string(), road);
+    let mut river = layers(Some("field"), &["river_north", "river_east"]);
+    river.rotates = true;
+    tile_layers.insert("river".to_string(), river);
+    SpriteAtlas {
+        image,
+        uvs,
+        tile_sprites: std::collections::BTreeMap::new(),
+        tile_layers,
+    }
 }

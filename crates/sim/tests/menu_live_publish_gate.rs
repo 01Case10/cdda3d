@@ -893,3 +893,124 @@ fn m4_construction_zones_publish_and_dispatch() {
         assert_eq!(world.ui_state(), state);
     }
 }
+
+/// M5: Overmap publishes HudView -> MenuView -> UiFrame
+/// with MenuGrid sprite cells + tabs/detail/buttons;
+/// menu-action dispatch (cell inspect, tabs, note rows,
+/// overlay toggles) goes through the live path; Zones
+/// footprint is MenuGrid (no panel-lines interim).
+/// Classic `m` publishes the single UiFrame and ignores
+/// menu-actions (glyph grid parity unchanged).
+#[test]
+fn m5_overmap_grid_publish_and_dispatch() {
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let msgs = world.apply_input(&reg, &key_input('m'));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    let _ = hud(&msgs);
+    let view = menu(&msgs);
+    assert_eq!(view.menu_id.as_deref(), Some("overmap"));
+    let grid = view.grid.as_deref().expect("MenuGrid on the wire");
+    assert!(grid.width >= 9 && grid.height >= 7, "grid window {}x{}", grid.width, grid.height);
+    let cells = grid.cells.as_deref().unwrap_or(&[]);
+    assert_eq!(cells.len(), (grid.width * grid.height) as usize);
+    assert!(cells.iter().any(|c| c.selected));
+    assert!(
+        view.panels
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .any(|p| p.title.as_deref() == Some("LEGEND")),
+        "legend panel with sprite swatches"
+    );
+    // Cell click inspects.
+    let msgs = world.apply_input(&reg, &menu_action("ovm-cell_2_0"));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert_eq!(world.overmap_view(&reg).cursor, [2, 0, 0]);
+    // Notes tab (empty), Danger tab, Overlays tab + toggle.
+    let msgs = world.apply_input(&reg, &menu_action("ovm-tab-notes"));
+    assert!(menu(&msgs).flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "tab:notes"));
+    let msgs = world.apply_input(&reg, &menu_action("ovm-tab-map"));
+    assert!(menu(&msgs).flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "tab:map"));
+    // Add a danger note at the cursor via Classic keys.
+    for c in "0Ncache".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &key_code_input(KEY_ENTER));
+    for c in "R2".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &key_code_input(KEY_ENTER));
+    let msgs = world.apply_input(&reg, &menu_action("ovm-tab-danger"));
+    let view = menu(&msgs);
+    assert!(view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "tab:danger"));
+    assert!(
+        view.rows.as_deref().unwrap_or(&[]).iter().any(|r| {
+            r.label.as_deref().unwrap_or("").contains("cache")
+        }),
+        "danger tab lists the danger note"
+    );
+    let msgs = world.apply_input(&reg, &menu_action("ovm-tab-overlays"));
+    assert!(menu(&msgs).flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "tab:overlays"));
+    // Toggle overlays off/on through the Classic O key path
+    // (button action_keys in the document; menu-action row
+    // here drives the same toggle dispatch).
+    let before = world.ui.overmap_toggles().overlays;
+    world.apply_input(&reg, &menu_action("ovm-toggle-overlays"));
+    assert_ne!(world.ui.overmap_toggles().overlays, before, "overlay toggle flips");
+    world.apply_input(&reg, &menu_action("ovm-toggle-overlays"));
+    // Search entry publishes edit_text/search_text.
+    world.apply_input(&reg, &menu_action("ovm-tab-map"));
+    world.apply_input(&reg, &key_input('/'));
+    let mut msgs = Vec::new();
+    for c in "cache".chars() {
+        msgs = world.apply_input(&reg, &key_input(c));
+    }
+    let view = menu(&msgs);
+    assert_eq!(view.search_text.as_deref(), Some("cache"));
+    assert_eq!(view.edit_text.as_deref(), Some("cache"));
+    world.apply_input(&reg, &key_code_input(KEY_ENTER));
+    world.apply_input(&reg, &key_code_input(KEY_ENTER)); // confirm search results
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+
+    // Zones footprint is MenuGrid now.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    // Create one zone through the manager flow (M4 staging).
+    for c in "Ya/No Auto Pickup".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &key_code_input(KEY_ENTER));
+    world.apply_input(&reg, &key_code_input(KEY_ENTER));
+    world.apply_input(&reg, &key_code_input(KEY_ENTER));
+    world.apply_input(&reg, &key_code_input(KEY_ENTER));
+    for c in "llj".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &key_code_input(KEY_ENTER));
+    let msgs = world.ui_messages(&reg);
+    let view = menu(&msgs);
+    assert_eq!(view.menu_id.as_deref(), Some("zones"));
+    let grid = view.grid.as_deref().expect("zones footprint MenuGrid");
+    assert!(grid.width > 0 && grid.height > 0);
+    let cells = grid.cells.as_deref().unwrap_or(&[]);
+    assert_eq!(cells.len(), (grid.width * grid.height) as usize);
+    assert!(
+        cells.iter().any(|c| c.class.as_deref().unwrap_or("").contains("zone")),
+        "zone-tinted footprint cells"
+    );
+    assert!(
+        cells.iter().any(|c| c.tile_id.as_deref().unwrap_or("").starts_with("t_")),
+        "terrain sprite ids in footprint cells"
+    );
+    assert!(
+        !view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f.contains("panel-lines")),
+        "panel-lines interim retired"
+    );
+
+    // Classic: single UiFrame, menu-actions ignored.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let msgs = world.apply_input(&reg, &key_input('m'));
+    assert_eq!(kinds(&msgs), ["UiFrame"], "Classic m single frame");
+    let msgs = world.apply_input(&reg, &menu_action("ovm-cell_1_0"));
+    assert!(msgs.is_empty(), "Classic ignores menu-action");
+    assert_eq!(world.overmap_view(&reg).cursor, [0, 0, 0]);
+}

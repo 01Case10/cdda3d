@@ -41,6 +41,29 @@ impl SpriteUv {
     }
 }
 
+/// One tile entry's draw layers (M5 MenuGrid): the
+/// voxelizer's `tile_layers.json` — bg sprite name,
+/// fg sprite names (rotation variants in CDDA order
+/// when `rotates`/multitile subtile, else the single
+/// primary), and multitile additional_tiles by subtile
+/// id. This is what lets the engine composite a map
+/// cell exactly as CDDA draws it with a tileset
+/// (bg + fg variant + overlays); `tile_sprites.json`
+/// alone carries only the fg primary.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TileLayers {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg: Option<String>,
+    #[serde(default)]
+    pub fg: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multitile: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rotates: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub additional: BTreeMap<String, TileLayers>,
+}
+
 /// A loaded sprite atlas: the packed image plus its UV table.
 #[derive(Debug, Clone)]
 pub struct SpriteAtlas {
@@ -56,6 +79,10 @@ pub struct SpriteAtlas {
     /// primary). `resolve` bridges the two; without it those
     /// ids composite to nothing.
     pub tile_sprites: BTreeMap<String, String>,
+    /// Tile-entry id -> draw layers (`tile_layers.json`,
+    /// absent = empty; M5 MenuGrid compositing). Older
+    /// packs without it resolve fg-primary only.
+    pub tile_layers: BTreeMap<String, TileLayers>,
 }
 
 impl SpriteAtlas {
@@ -78,6 +105,13 @@ impl SpriteAtlas {
             atlas.tile_sprites = serde_json::from_str(&text)
                 .map_err(|e| format!("tile_sprites.json parse: {e}"))?;
         }
+        let layers_path = dir.join("tile_layers.json");
+        if layers_path.exists() {
+            let text = std::fs::read_to_string(&layers_path)
+                .map_err(|e| format!("tile_layers.json: {e}"))?;
+            atlas.tile_layers = serde_json::from_str(&text)
+                .map_err(|e| format!("tile_layers.json parse: {e}"))?;
+        }
         Ok(atlas)
     }
 
@@ -87,6 +121,7 @@ impl SpriteAtlas {
             image,
             uvs,
             tile_sprites: BTreeMap::new(),
+            tile_layers: BTreeMap::new(),
         }
     }
 
@@ -114,6 +149,138 @@ impl SpriteAtlas {
         self.resolve(id).and_then(|name| self.get(name))
     }
 
+    /// Multitile subtile + rotation index for a
+    /// same-id neighbour mask (N=1, E=2, S=4, W=8),
+    /// CDDA's additional_tiles shape. Variant order
+    /// grounded in the UltiCa road sprites' lane
+    /// geometry: corner [nw=E+S, ne=S+W, se=N+W,
+    /// sw=N+E], t_connection named by its missing side
+    /// [n=E+S+W, e=N+S+W, s=N+E+W, w=N+E+S], edge
+    /// [ns, ew], end_piece named by its dead-end side
+    /// [n=connects S, e=W, s=N, w=E].
+    pub fn multitile_pick(mask: i32) -> (&'static str, usize) {
+        match mask & 15 {
+            0 => ("unconnected", 0),
+            1 => ("end_piece", 2),
+            2 => ("end_piece", 3),
+            4 => ("end_piece", 0),
+            8 => ("end_piece", 1),
+            3 => ("corner", 3),
+            6 => ("corner", 0),
+            9 => ("corner", 2),
+            12 => ("corner", 1),
+            5 => ("edge", 0),
+            10 => ("edge", 1),
+            7 => ("t_connection", 3),
+            11 => ("t_connection", 2),
+            13 => ("t_connection", 1),
+            14 => ("t_connection", 0),
+            _ => ("center", 0),
+        }
+    }
+
+    /// Resolve one layer name to a sprite in this
+    /// atlas: the name itself, else its tile entry's
+    /// fg primary (bg names are entry ids, e.g.
+    /// `field`), else the entry's layers fg primary.
+    fn resolve_layer_name<'a>(&'a self, name: &'a str) -> Option<&'a str> {
+        if self.uvs.contains_key(name) {
+            return Some(name);
+        }
+        if let Some(target) = self.tile_sprites.get(name) {
+            if self.uvs.contains_key(target) {
+                return Some(target.as_str());
+            }
+        }
+        let fg = self.tile_layers.get(name)?.fg.first()?;
+        if self.uvs.contains_key(fg) {
+            Some(fg.as_str())
+        } else {
+            None
+        }
+    }
+
+    /// Draw-order sprite names for one tile id (M5
+    /// MenuGrid cell): bg first, then the fg variant
+    /// the neighbour mask selects (multitile subtile /
+    /// rotates list; east-west flow picks the E
+    /// rotation, otherwise the primary/N rotation —
+    /// the sim publishes no oter rotation, declared).
+    /// `fallback_id` is tried when `tile_id` has no
+    /// entry/sprite (the declared fallback chain;
+    /// looks_like is baked into the pack tables by the
+    /// voxelizer). None = no sprite: glyph fallback.
+    pub fn resolve_cell_layers(
+        &self,
+        tile_id: &str,
+        fallback_id: Option<&str>,
+        neighbors: i32,
+    ) -> Option<Vec<String>> {
+        for id in [Some(tile_id), fallback_id].into_iter().flatten() {
+            if id.is_empty() {
+                continue;
+            }
+            if let Some(entry) = self.tile_layers.get(id) {
+                let mut out: Vec<String> = Vec::new();
+                let (sub, fg_names) = if entry.multitile && neighbors >= 0 {
+                    let (sub_id, idx) = Self::multitile_pick(neighbors);
+                    match entry.additional.get(sub_id) {
+                        Some(sub) => {
+                            let fg = sub
+                                .fg
+                                .get(idx)
+                                .or_else(|| sub.fg.first())
+                                .cloned()
+                                .into_iter()
+                                .collect::<Vec<_>>();
+                            (Some(sub), fg)
+                        }
+                        None => (None, entry.fg.clone()),
+                    }
+                } else if entry.rotates && entry.fg.len() >= 2 {
+                    // E-W flow (river) / E-facing: index
+                    // 1; otherwise primary (faceN/north).
+                    let ew = neighbors >= 0
+                        && neighbors & 0b1010 != 0
+                        && neighbors & 0b0101 == 0;
+                    let idx = if ew { 1 } else { 0 };
+                    (
+                        None,
+                        entry
+                            .fg
+                            .get(idx)
+                            .cloned()
+                            .into_iter()
+                            .collect::<Vec<_>>(),
+                    )
+                } else {
+                    (None, entry.fg.iter().take(1).cloned().collect())
+                };
+                let bg = sub
+                    .and_then(|s| s.bg.as_deref())
+                    .or(entry.bg.as_deref());
+                if let Some(bg) = bg {
+                    if let Some(name) = self.resolve_layer_name(bg) {
+                        out.push(name.to_string());
+                    }
+                }
+                for fg in &fg_names {
+                    if let Some(name) = self.resolve_layer_name(fg) {
+                        out.push(name.to_string());
+                    }
+                }
+                if !out.is_empty() {
+                    return Some(out);
+                }
+                continue;
+            }
+            if let Some(name) = self.resolve(id) {
+                return Some(vec![name.to_string()]);
+            }
+        }
+        None
+    }
+
     /// Crop one sprite's pixels out of the packed atlas image.
     pub fn sprite_image(&self, name: &str) -> Option<RgbaImage> {
         let uv = self.uvs.get(name)?;
@@ -139,6 +306,13 @@ impl SpriteAtlas {
         self.image
             .save(dir.join("sprites.png"))
             .map_err(|e| e.to_string())?;
+        if !self.tile_layers.is_empty() {
+            std::fs::write(
+                dir.join("tile_layers.json"),
+                serde_json::to_string_pretty(&self.tile_layers).unwrap(),
+            )
+            .map_err(|e| e.to_string())?;
+        }
         if !self.tile_sprites.is_empty() {
             std::fs::write(
                 dir.join("tile_sprites.json"),

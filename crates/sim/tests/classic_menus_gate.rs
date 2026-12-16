@@ -1455,21 +1455,38 @@ fn overmap_sprite_ids_resolve_with_declared_fallbacks() {
 }
 
 #[test]
-fn interim_modern_overmap_uses_classic_grid() {
+fn modern_overmap_publishes_menugrid_classic_grid_unchanged() {
+    // M5: Modern overmap left the interim set — MenuView
+    // (MenuGrid) + seated HUD, no sim grid drawn. Classic
+    // keeps the glyph grid as the parity oracle.
     let (mut world, reg) = build_lab(MenuStyle::Modern);
     let msgs = world.apply_input(&reg, &key('m'));
     assert_eq!(state(&world), "Overmap", "{:?}", rows(&world));
-    assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-        "no MenuView for interim overmap"
+    let view = msgs
+        .iter()
+        .find_map(|m| match m {
+            MessageT::MenuView(v) => Some(v),
+            _ => None,
+        })
+        .expect("Modern overmap publishes MenuView");
+    assert_eq!(view.menu_id.as_deref(), Some("overmap"));
+    let grid = view.grid.as_deref().expect("MenuGrid payload");
+    assert_eq!(
+        grid.cells.as_deref().unwrap_or(&[]).len() as i32,
+        grid.width * grid.height
     );
     assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-        "no HudView seating for interim overmap"
+        msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "HUD seated for Modern overmap"
     );
-    assert!(contains(&world, "Overmap"), "{:?}", rows(&world));
     drive(&mut world, &reg, "q");
     assert_eq!(state(&world), "Gameplay");
+    // Classic twin: single UiFrame, glyph grid stands.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let msgs = world.apply_input(&reg, &key('m'));
+    assert_eq!(msgs.len(), 1, "Classic overmap is one UiFrame");
+    assert!(matches!(msgs[0], MessageT::UiFrame(_)));
+    assert!(contains(&world, "Overmap"), "{:?}", rows(&world));
 }
 
 // ---- Classic-menus slice 5: missions / factions / diary ----

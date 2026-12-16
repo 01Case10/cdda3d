@@ -194,3 +194,75 @@ main.m1-wrap {
   width: 100px;
   margin-right: 8px;
 }
+
+/* M5 Overmap (mockup 01) + MenuGrid surfaces: sprite
+   grid left, cursor detail + legend/overlays right;
+   zones footprint grid reuses the cell classes. */
+.m5-map-panel { width: 660px; }
+.m5-side { display: flex; flex-direction: column; margin-left: 14px; }
+.m5-side .m1-detail { margin-left: 0; width: 340px; }
+.m5-panels { width: 340px; margin-top: 14px; }
+.m5-grid { display: flex; flex-direction: column; }
+.m5-grid-row { display: flex; flex-direction: row; }
+.m5-cell {
+  position: relative;
+  background: #1a1a20;
+  color: #96968e;
+  text-align: center;
+  overflow: hidden;
+}
+.m5-cell:hover { background: #24344a; }
+.m5-cell.selected { outline: 2px solid #ffffff; }
+.m5-cell.danger-area { background: #5a1e1e; }
+.m5-cell.danger-area .m5-cell-img { opacity: 0.85; }
+.m5-cell.zone { background: #2f4f7f; }
+.m5-cell.zone .m5-cell-img { opacity: 0.8; }
+.m5-cell.player { color: #ffffff; font-weight: bold; }
+.m5-cell-img { display: block; image-rendering: pixelated; }
+.m5-glyph { font-family: monospace; font-size: 18px; line-height: 1.6; }
+.m5-cell.field .m5-glyph { color: #a87f4f; }
+.m5-cell.forest .m5-glyph, .m5-cell.forest_thick .m5-glyph { color: #4a9e57; }
+.m5-cell.forest_water .m5-glyph { color: #3cc8c8; }
+.m5-cell.river .m5-glyph { color: #3c8ac8; }
+.m5-cell.road .m5-glyph { color: #8a8a8a; }
+.m5-cell.house_01 .m5-glyph { color: #7ee08a; }
+.m5-cell.unexplored .m5-glyph { color: #4a4a52; }
+.m5-cell.cave .m5-glyph, .m5-cell.solid_earth .m5-glyph { color: #a87f4f; }
+.m5-badge {
+  position: absolute;
+  color: #e0c83c;
+  font-weight: bold;
+  font-size: 14px;
+}
+.m5-legend-row {
+  display: flex;
+  flex-direction: row;
+  padding: 2px 10px;
+  line-height: 1.4;
+}
+.m5-swatch {
+  width: 24px;
+  height: 24px;
+  margin-right: 10px;
+  image-rendering: pixelated;
+  background: #1a1a20;
+  text-align: center;
+}
+.m5-toggle { padding: 3px 10px; }
+.m5-map-panel .m1-heading { padding-top: 8px; }
+.m5-legend-row { display: inline-flex; padding: 2px 8px 2px 0; }
+.m5-detail-inner .rem-btn { padding: 4px 9px; font-size: 13px; }
+.m5-panels .rem-row.m5-toggle {
+  display: inline-flex;
+  width: 150px;
+  padding: 2px 6px;
+  font-size: 13px;
+}
+.m5-panels .m1-col { min-width: 30px; }
+.m5-legend, .m5-toggles {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.m5-legend .m5-legend-row { width: 190px; }
+.m5-toggles .rem-row.m5-toggle { width: 155px; }

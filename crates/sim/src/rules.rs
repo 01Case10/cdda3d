@@ -2213,6 +2213,76 @@ impl World {
                     false
                 }
             }
+            // M5 Overmap clicks (global Modern only): tabs,
+            // grid cells, note/danger rows are mouse-only
+            // selection; overlay toggles send their Classic
+            // key through the one OVERMAP key path, so
+            // toggle interplay/notices cannot drift.
+            UiState::Overmap if self.ui.modern_remaining() => {
+                if let Some(tab) = match id {
+                    "ovm-tab-map" => Some(crate::ui::OvermapTab::Map),
+                    "ovm-tab-notes" => Some(crate::ui::OvermapTab::Notes),
+                    "ovm-tab-danger" => Some(crate::ui::OvermapTab::Danger),
+                    "ovm-tab-overlays" => {
+                        Some(crate::ui::OvermapTab::Overlays)
+                    }
+                    _ => None,
+                } {
+                    let view = self.ui_view(reg);
+                    self.ui.set_overmap_tab(tab, &view)
+                } else if let Some(rest) = id.strip_prefix("ovm-cell_") {
+                    match rest.split_once('_').and_then(|(x, y)| {
+                        Some((x.parse::<i32>().ok()?, y.parse::<i32>().ok()?))
+                    }) {
+                        Some((x, y)) => self.ui.overmap_click_cell(x, y),
+                        None => false,
+                    }
+                } else if let Some(n) = id
+                    .strip_prefix("ovm-note-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.overmap_click_note(&view, n, false)
+                } else if let Some(n) = id
+                    .strip_prefix("ovm-danger-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.overmap_click_note(&view, n, true)
+                } else if let Some(key) = match id {
+                    "ovm-toggle-overlays" => Some('O'),
+                    "ovm-toggle-blinking" => Some('B'),
+                    "ovm-toggle-map-notes" => Some('G'),
+                    "ovm-toggle-city-labels" => Some('C'),
+                    "ovm-toggle-land-use" => Some('A'),
+                    "ovm-toggle-map-reveals" => Some('V'),
+                    "ovm-toggle-hordes" => Some('H'),
+                    "ovm-toggle-weather" => Some('w'),
+                    "ovm-toggle-forest-trails" => Some('T'),
+                    "ovm-toggle-fast-travel" => Some('x'),
+                    "ovm-toggle-fast-scroll" => Some('f'),
+                    _ => None,
+                } {
+                    // Modal text entry captures keys: a
+                    // toggle click there must not type.
+                    if self.ui.overmap_capturing()
+                        && !matches!(
+                            self.ui.overmap_mode(),
+                            crate::ui::OvermapMode::NotesList { .. }
+                        )
+                    {
+                        false
+                    } else {
+                        let mut input = InputT::default();
+                        input.kind = InputKind::Key;
+                        input.key_code = key as i32;
+                        input.pressed = true;
+                        return self.apply_input(reg, &input);
+                    }
+                } else {
+                    false
+                }
+            }
             _ => false,
         };
         if changed {

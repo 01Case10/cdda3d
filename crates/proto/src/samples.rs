@@ -6,7 +6,8 @@
 use crate::{
     CraftRequirementKind, CraftRequirementMissingT, CraftRequirementsViewT, DeltaT, EffectEventT,
     EffectKind, EffectsT, EntityT, EnvironmentUpdateT, Facing, FieldOnTileT, HelloAckT, HelloT,
-    InputKind, InputT, LightUpdateT, LitLevel, MenuRowKind, MenuRowT, MenuViewT, MessageT,
+    InputKind, InputT, LightUpdateT, LitLevel, MenuGridCellT, MenuGridT, MenuRowKind, MenuRowT,
+    MenuViewT, MessageT,
     PickResultT, PingT, PongT, ResizeT, ShutdownT, SnapshotT, SubmapBlockT, TileChangeT, TileDefT,
     TileDefsT, TileKind, UiFrameT, UiMode, VehiclePartStateT, VehicleT, VideoRequestKind, VideoResolutionT,
     VideoSettingsRequestT, VideoStateT, WindowMode, PROTOCOL_VERSION,
@@ -823,8 +824,40 @@ pub fn sample_menu_view() -> MenuViewT {
         footer: Some("j/k move   Enter: select   t: Settings   Esc: back".into()),
         cell_w: 10,
         cell_h: 19,
-        // Slice 8 appended fields: schema defaults, so
-        // the sample's wire bytes are unchanged.
+        // M5 MenuGrid + edit_text (additive): a 2x1 grid
+        // (sprite cell + glyph-fallback cell) and a modal
+        // text-entry buffer, so the round-trip gate covers
+        // the appended fields.
+        grid: Some(Box::new(MenuGridT {
+            width: 2,
+            height: 1,
+            cells: Some(vec![
+                MenuGridCellT {
+                    tile_id: Some("field".into()),
+                    fallback_id: None,
+                    glyph: Some(".".into()),
+                    class: Some("field explored".into()),
+                    selected: true,
+                    overlays: Some(vec!["cursor".into()]),
+                    id: Some("ovm-cell_0_0".into()),
+                    neighbors: 2,
+                },
+                MenuGridCellT {
+                    tile_id: Some("unexplored".into()),
+                    fallback_id: None,
+                    glyph: Some("#".into()),
+                    class: Some("unexplored".into()),
+                    selected: false,
+                    overlays: None,
+                    id: Some("ovm-cell_1_0".into()),
+                    neighbors: -1,
+                },
+            ]),
+            title: Some("Overmap".into()),
+            note: None,
+        })),
+        edit_text: Some("danger here".into()),
+        edit_prompt: Some("Note:".into()),
         ..Default::default()
     }
 }

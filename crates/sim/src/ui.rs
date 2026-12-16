@@ -69,8 +69,8 @@ use std::path::PathBuf;
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use proto::{
-    HudLogEntryT, HudLogSegmentT, HudViewT, MenuDetailT, MenuEquipSlotT, MenuGroupT, MenuLineT,
-    MenuRowKind,
+    HudLogEntryT, HudLogSegmentT, HudViewT, MenuDetailT, MenuEquipSlotT, MenuGridCellT, MenuGridT,
+    MenuGroupT, MenuLineT, MenuRowKind,
     MenuRowT, MenuViewT, MsgCategory, MsgSegKind, UiFrameT, UiMode, VideoRequestKind, VideoResolutionT,
     VideoSettingsRequestT, VideoStateT, WindowMode,
 };
@@ -2081,13 +2081,12 @@ pub enum UiState {
     /// remains Modern's Pickup/Drop screen; advanced
     /// inventory has no Modern renderer yet.
     AdvancedInventory,
-    /// Overmap (Classic-menus slice 4): CDDA `m` /
-    /// OVERMAP context over the synthetic scene-derived
-    /// overmap (overmap.rs). Interim Classic, as above —
-    /// Classic glyph grid in both styles, no MenuView /
-    /// HudView publish; the engine sprite layer over the
-    /// published sprite ids is the named remainder
-    /// (overmap.rs module docs).
+    /// Overmap (Classic-menus slice 4; Modern M5): CDDA
+    /// `m` / OVERMAP context over the synthetic
+    /// scene-derived overmap (overmap.rs). Classic glyph
+    /// grid is the parity oracle; Modern publishes
+    /// MenuView+HUD with a MenuGrid of sprite ids the
+    /// engine composites from the tileset (mockup 01).
     Overmap,
     /// Missions (Classic-menus slice 5): CDDA `M` /
     /// mission_ui.cpp ACTIVE/COMPLETED/FAILED tabs over
@@ -2444,7 +2443,9 @@ impl UiState {
         matches!(
             self,
             UiState::ActionMenu
-                | UiState::Overmap
+                // M5: Overmap publishes a Modern MenuGrid
+                // document (mockup 01); Classic glyph grid
+                // unchanged.
                 | UiState::Missions
                 | UiState::Factions
                 | UiState::Diary
@@ -4474,9 +4475,8 @@ pub struct UiView {
     /// M4 zone footprint preview (only built while Zones
     /// is up): windowed terrain/furniture sprite ids +
     /// glyphs + zone/player masks for the selected zone
-    /// or the painting rect. Panel-lines interim on the
-    /// wire; M5 MenuGrid cells carry the same per-cell
-    /// data (sprite id, glyph, zone flag).
+    /// or the painting rect. On the wire as MenuGrid
+    /// cells (M5): sprite id, glyph, zone flag.
     pub zone_footprint: Option<UiZoneFootprint>,
     /// M4 unified Adjacent browse rows (only built while
     /// Inventory is up): the surrounding-tiles aggregate,
@@ -5267,6 +5267,19 @@ pub enum OvermapMode {
     NotesList { cursor: usize },
     SearchEntry { buf: String },
     SearchResults { term: String, results: Vec<[i32; 3]>, idx: usize, prev_cursor: [i32; 3] },
+}
+
+/// M5 Modern overmap tab (mockup 01: Map / Notes /
+/// Danger / Overlays). Presentation only: Notes enters
+/// the Classic NotesList mode (L), Danger lists danger
+/// notes over Map mode, Overlays lists the uistate
+/// toggles; keyboard stays CDDA-exact in every tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OvermapTab {
+    Map,
+    Notes,
+    Danger,
+    Overlays,
 }
 
 /// Missions execution request (slice 5): CONFIRM sets
@@ -6098,6 +6111,8 @@ pub struct Ui {
     overmap_zoom: usize,
     overmap_mode: OvermapMode,
     overmap_notice: String,
+    /// M5 Modern tab (Classic never reads it).
+    overmap_tab: OvermapTab,
     /// Missions (slice 5): tab (0 active / 1 completed /
     /// 2 failed) and the return state (Gameplay, or
     /// Overmap when opened with OVERMAP `M`). The list
@@ -6454,6 +6469,7 @@ impl Ui {
             overmap_zoom: 0,
             overmap_mode: OvermapMode::Map,
             overmap_notice: String::new(),
+            overmap_tab: OvermapTab::Map,
             mission_tab: 0,
             mission_prev: UiState::Gameplay,
             faction_tab: 0,
@@ -12017,35 +12033,80 @@ impl Ui {
         let zones = self.zone_display_rows(view);
         let cursor = self.cursor.min(zones.len().saturating_sub(1));
         let mut flags: Vec<String> = Vec::new();
-        let mut panels: Vec<MenuGroupT> = Vec::new();
+        let panels: Vec<MenuGroupT> = Vec::new();
+        // M5: footprint preview is a MenuGrid (terrain/
+        // furniture sprite ids under the zone tint, glyph
+        // fallback) — the M4 panel-lines interim is gone.
+        let mut grid: Option<Box<MenuGridT>> = None;
         if let Some(fp) = &view.zone_footprint {
-            flags.push("footprint:panel-lines-interim".to_string());
-            let lines: Vec<MenuLineT> = fp
+            flags.push("footprint:menugrid".to_string());
+            let width = fp
                 .rows
-                .iter()
-                .enumerate()
-                .map(|(y, row)| {
-                    let mut line = MenuLineT::default();
-                    line.id = Some(format!("zone-footprint-row-{y}"));
-                    // Seam for M5: label = per-cell sprite
-                    // ids in row order (MenuGrid tile_id),
-                    // value = glyphs | zone mask | player
-                    // mask (MenuGrid glyph + overlays).
-                    line.label = Some(row.sprite_ids.join(","));
-                    line.value = Some(format!(
-                        "{}|{}|{}",
-                        row.glyphs, row.zone_mask, row.player_mask
+                .first()
+                .map(|r| r.glyphs.chars().count())
+                .unwrap_or(0);
+            let sprite_at = |x: i32, y: i32| -> Option<&str> {
+                if x < 0 || y < 0 {
+                    return None;
+                }
+                fp.rows
+                    .get(y as usize)
+                    .and_then(|r| r.sprite_ids.get(x as usize))
+                    .map(|s| s.as_str())
+            };
+            let mut cells: Vec<MenuGridCellT> = Vec::new();
+            for (y, row) in fp.rows.iter().enumerate() {
+                let glyphs: Vec<char> = row.glyphs.chars().collect();
+                let zone: Vec<char> = row.zone_mask.chars().collect();
+                let player: Vec<char> = row.player_mask.chars().collect();
+                for x in 0..width {
+                    let tile_id = row
+                        .sprite_ids
+                        .get(x)
+                        .cloned()
+                        .unwrap_or_default();
+                    let in_zone = zone.get(x) == Some(&'Z');
+                    let is_player = player.get(x) == Some(&'@');
+                    // Same-id neighbour mask for the
+                    // engine's multitile/rotation pick.
+                    let mut neighbors = 0i32;
+                    for (bit, dx, dy) in
+                        [(1, 0, -1), (2, 1, 0), (4, 0, 1), (8, -1, 0)]
+                    {
+                        if sprite_at(x as i32 + dx, y as i32 + dy)
+                            == Some(tile_id.as_str())
+                            && !tile_id.is_empty()
+                        {
+                            neighbors |= bit;
+                        }
+                    }
+                    let mut cell = MenuGridCellT::default();
+                    cell.tile_id = Some(tile_id.clone());
+                    cell.glyph =
+                        Some(glyphs.get(x).copied().unwrap_or(' ').to_string());
+                    cell.class = Some(format!(
+                        "{tile_id}{}{}",
+                        if in_zone { " zone" } else { "" },
+                        if is_player { " player" } else { "" }
                     ));
-                    line
-                })
-                .collect();
-            panels.push(menu_group(&fp.title, lines));
-            if !fp.note.is_empty() {
-                panels.push(menu_group(
-                    "FOOTPRINT NOTE",
-                    vec![menu_line("", &fp.note)],
-                ));
+                    cell.selected = is_player;
+                    if is_player {
+                        cell.overlays = Some(vec!["cursor".to_string()]);
+                    }
+                    cell.id = Some(format!("zone-cell_{x}_{y}"));
+                    cell.neighbors = neighbors;
+                    cells.push(cell);
+                }
             }
+            let mut g = MenuGridT::default();
+            g.width = width as i32;
+            g.height = fp.rows.len() as i32;
+            g.cells = Some(cells);
+            g.title = Some(fp.title.clone());
+            if !fp.note.is_empty() {
+                g.note = Some(fp.note.clone());
+            }
+            grid = Some(Box::new(g));
         }
         let tabs = vec![
             {
@@ -12667,6 +12728,610 @@ impl Ui {
         out.flags = Some(flags);
         out.header_line = Some(header);
         out.list_note = Some(list_note);
+        out.grid = grid;
+        out
+    }
+
+    /// M5 effective Modern overmap tab: the NotesList
+    /// mode (Classic L) is the Notes tab whatever the
+    /// stored tab says; a stored Notes tab in Map mode
+    /// (Esc left the list) reads as Map.
+    pub fn overmap_tab(&self) -> OvermapTab {
+        match &self.overmap_mode {
+            OvermapMode::NotesList { .. } => OvermapTab::Notes,
+            OvermapMode::NoteEntry { from_list: true, .. }
+            | OvermapMode::DangerRadius { from_list: true, .. }
+            | OvermapMode::Confirm { from_list: true, .. } => OvermapTab::Notes,
+            _ if self.overmap_tab == OvermapTab::Notes => OvermapTab::Map,
+            _ => self.overmap_tab,
+        }
+    }
+
+    /// M5 tab click: Notes enters the Classic NotesList
+    /// mode (the L path, cursor on the note at the map
+    /// cursor); Map/Danger/Overlays leave the list.
+    /// Modal text entry captures: tabs are inert there.
+    pub fn set_overmap_tab(&mut self, tab: OvermapTab, view: &UiView) -> bool {
+        match &self.overmap_mode {
+            OvermapMode::Map | OvermapMode::NotesList { .. } => {}
+            _ => return false,
+        }
+        let before = (self.overmap_tab(), self.overmap_mode.clone());
+        match tab {
+            OvermapTab::Notes => {
+                let notes = view
+                    .overmap
+                    .as_ref()
+                    .map(|v| &v.notes)
+                    .cloned()
+                    .unwrap_or_default();
+                let cursor = notes
+                    .iter()
+                    .position(|(p, _)| *p == self.overmap_cursor)
+                    .unwrap_or(0);
+                self.cursor = cursor;
+                self.overmap_mode = OvermapMode::NotesList { cursor };
+                self.overmap_tab = OvermapTab::Notes;
+            }
+            _ => {
+                self.overmap_mode = OvermapMode::Map;
+                self.overmap_tab = tab;
+            }
+        }
+        (self.overmap_tab(), self.overmap_mode.clone()) != before
+    }
+
+    /// M5 cell click: inspect that omt cell (cursor
+    /// moves, detail follows; the window pans with it).
+    /// Inert under modal text entry.
+    pub fn overmap_click_cell(&mut self, x: i32, y: i32) -> bool {
+        match &self.overmap_mode {
+            OvermapMode::Map | OvermapMode::NotesList { .. } => {}
+            _ => return false,
+        }
+        let target = [x, y, self.overmap_cursor[2]];
+        let changed = target != self.overmap_cursor
+            || matches!(self.overmap_mode, OvermapMode::NotesList { .. });
+        self.overmap_cursor = target;
+        self.overmap_mode = OvermapMode::Map;
+        if self.overmap_tab == OvermapTab::Notes {
+            self.overmap_tab = OvermapTab::Map;
+        }
+        changed
+    }
+
+    /// M5 note-row click (Notes/Danger tabs): centre the
+    /// map cursor on that note; Notes keeps the list
+    /// cursor on it, Danger stays in Map mode.
+    pub fn overmap_click_note(
+        &mut self,
+        view: &UiView,
+        ordinal: usize,
+        danger_only: bool,
+    ) -> bool {
+        let Some(om) = &view.overmap else { return false };
+        let notes: Vec<([i32; 3], crate::overmap::OvermapNote)> = om
+            .notes
+            .iter()
+            .filter(|(_, n)| !danger_only || n.danger_radius.is_some())
+            .cloned()
+            .collect();
+        let Some((pos, _)) = notes.get(ordinal) else {
+            return false;
+        };
+        self.overmap_cursor = *pos;
+        if danger_only {
+            self.overmap_mode = OvermapMode::Map;
+            self.overmap_tab = OvermapTab::Danger;
+        } else if let Some(idx) = om.notes.iter().position(|(p, _)| p == pos) {
+            self.cursor = idx;
+            self.overmap_mode = OvermapMode::NotesList { cursor: idx };
+            self.overmap_tab = OvermapTab::Notes;
+        }
+        true
+    }
+
+    /// The Modern Overmap screen as a `MenuView` (M5,
+    /// mockup 01): MenuGrid of sprite-id cells windowed
+    /// on the cursor (zoom picks the window; wheel/z/Z
+    /// zoom, click/arrows pan by moving the cursor),
+    /// tabs Map/Notes/Danger/Overlays, cursor-tile
+    /// detail with note/danger/travel buttons, overlay
+    /// toggles + legend sprite swatches in panels, modal
+    /// text entry in edit_text/edit_prompt. The sim
+    /// publishes ids; the engine composites UltiCa
+    /// sprites (glyph fallback only with no tileset /
+    /// no sprite). Classic keys are unchanged — buttons
+    /// carry them as action_keys.
+    pub fn overmap_menu_view(&self, view: &UiView) -> MenuViewT {
+        let tab = self.overmap_tab();
+        let toggles = self.overmap_toggles;
+        let cursor = self.overmap_cursor;
+        let (win_w, win_h) = match self.overmap_zoom {
+            0 => (19usize, 13usize),
+            1 => (13, 9),
+            _ => (9, 7),
+        };
+        let mut flags = vec![
+            format!(
+                "tab:{}",
+                match tab {
+                    OvermapTab::Map => "map",
+                    OvermapTab::Notes => "notes",
+                    OvermapTab::Danger => "danger",
+                    OvermapTab::Overlays => "overlays",
+                }
+            ),
+            format!("zoom:{}", self.overmap_zoom),
+        ];
+        let om = view.overmap.as_ref();
+        // ---- MenuGrid window on the cursor ----
+        let mut grid = MenuGridT::default();
+        grid.width = win_w as i32;
+        grid.height = win_h as i32;
+        grid.title = Some(format!("Overmap  z={}", cursor[2]));
+        let danger_cells: Vec<([i32; 3], i32)> = om
+            .map(|om| {
+                om.notes
+                    .iter()
+                    .filter_map(|(p, n)| n.danger_radius.map(|r| (*p, r)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut cells: Vec<MenuGridCellT> = Vec::with_capacity(win_w * win_h);
+        let mut legend_ids: Vec<(String, String)> = Vec::new();
+        for gy in 0..win_h {
+            for gx in 0..win_w {
+                let pos = [
+                    cursor[0] + gx as i32 - (win_w / 2) as i32,
+                    cursor[1] + gy as i32 - (win_h / 2) as i32,
+                    cursor[2],
+                ];
+                let published = om.and_then(|om| om.cell(pos));
+                let (tile_id, fallback, name, glyph, explored) = match published {
+                    Some(c) => (
+                        c.sprite_id.clone(),
+                        c.sprite_fallback.clone(),
+                        c.name.clone(),
+                        if toggles.land_use_codes {
+                            c.land_use_glyph.unwrap_or(c.glyph)
+                        } else {
+                            c.glyph
+                        },
+                        c.explored,
+                    ),
+                    None => (
+                        "unexplored".to_string(),
+                        None,
+                        "Unexplored".to_string(),
+                        '#',
+                        false,
+                    ),
+                };
+                if explored
+                    && !legend_ids.iter().any(|(id, _)| *id == tile_id)
+                {
+                    legend_ids.push((tile_id.clone(), name));
+                }
+                // Same-oter neighbour mask (multitile /
+                // rotation resolution, engine-side).
+                let mut neighbors = 0i32;
+                if let Some(om) = om {
+                    for (bit, dx, dy) in
+                        [(1, 0, -1), (2, 1, 0), (4, 0, 1), (8, -1, 0)]
+                    {
+                        let npos = [pos[0] + dx, pos[1] + dy, pos[2]];
+                        if om
+                            .cell(npos)
+                            .is_some_and(|c| c.oter_id == tile_id)
+                        {
+                            neighbors |= bit;
+                        }
+                    }
+                }
+                let in_danger = toggles.overlays
+                    && danger_cells.iter().any(|(p, r)| {
+                        (pos[0] - p[0]).abs().max((pos[1] - p[1]).abs()) <= *r
+                    });
+                let mut class = format!(
+                    "{tile_id} {}",
+                    if explored { "explored" } else { "unexplored" }
+                );
+                if in_danger {
+                    class.push_str(" danger-area");
+                }
+                if toggles.map_reveals && explored {
+                    class.push_str(" revealed");
+                }
+                let mut overlays: Vec<String> = Vec::new();
+                if let Some(c) = published {
+                    if c.is_destination && toggles.overlays {
+                        overlays.push("highlight".to_string());
+                        class.push_str(" destination");
+                    }
+                    if toggles.overlays && toggles.map_notes {
+                        if c.danger_radius.is_some() {
+                            overlays.push("note_!_red".to_string());
+                        } else if let Some(g) = c.note_glyph {
+                            overlays.push(format!("glyph:{g}"));
+                        }
+                    }
+                    if c.zone_marker.is_some() && toggles.overlays {
+                        overlays.push("glyph:Z".to_string());
+                        class.push_str(" zone");
+                    }
+                    if c.is_player && toggles.overlays {
+                        // Player marker: the tileset cursor
+                        // overlay (UltiCa has no overmap
+                        // player sprite — D6).
+                        overlays.push("cursor".to_string());
+                        class.push_str(" player");
+                    }
+                }
+                let mut cell = MenuGridCellT::default();
+                cell.tile_id = Some(tile_id);
+                cell.fallback_id = fallback;
+                cell.glyph = Some(glyph.to_string());
+                cell.class = Some(class);
+                cell.selected = pos == cursor;
+                if !overlays.is_empty() {
+                    cell.overlays = Some(overlays);
+                }
+                cell.id = Some(format!("ovm-cell_{}_{}", pos[0], pos[1]));
+                cell.neighbors = neighbors;
+                cells.push(cell);
+            }
+        }
+        grid.cells = Some(cells);
+        // ---- Tabs ----
+        let tabs: Vec<MenuRowT> = [
+            ("ovm-tab-map", "Map", OvermapTab::Map),
+            ("ovm-tab-notes", "Notes", OvermapTab::Notes),
+            ("ovm-tab-danger", "Danger", OvermapTab::Danger),
+            ("ovm-tab-overlays", "Overlays", OvermapTab::Overlays),
+        ]
+        .iter()
+        .map(|(id, label, t)| {
+            let mut r = menu_button(id, label, &[]);
+            r.selected = tab == *t;
+            r.count = match t {
+                OvermapTab::Notes => {
+                    om.map(|om| om.notes.len()).unwrap_or(0) as i32
+                }
+                OvermapTab::Danger => danger_cells.len() as i32,
+                _ => 0,
+            };
+            r
+        })
+        .collect();
+        // ---- Rows per tab ----
+        let note_rows = |danger_only: bool| -> Vec<MenuRowT> {
+            let mut rows = Vec::new();
+            let notes: Vec<&([i32; 3], crate::overmap::OvermapNote)> = om
+                .map(|om| {
+                    om.notes
+                        .iter()
+                        .filter(|(_, n)| {
+                            !danger_only || n.danger_radius.is_some()
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            for (i, (pos, note)) in notes.iter().enumerate() {
+                let (glyph, off) = crate::overmap::note_display(&note.text);
+                let danger = match note.danger_radius {
+                    Some(r) => format!("DANGEROUS AREA! (R={r})"),
+                    None => String::new(),
+                };
+                let mut row = MenuRowT::default();
+                row.id = Some(format!(
+                    "{}-{i}",
+                    if danger_only { "ovm-danger-row" } else { "ovm-note-row" }
+                ));
+                row.label = Some(format!(
+                    "[{glyph}] {}",
+                    &note.text[off.min(note.text.len())..]
+                ));
+                row.detail = Some(format!("({}, {}, {})", pos[0], pos[1], pos[2]));
+                row.kind = MenuRowKind::Row;
+                row.selected = *pos == cursor;
+                row.checked_text = Some(danger);
+                row.ordinal = i as i32;
+                rows.push(row);
+            }
+            rows
+        };
+        let toggle_defs: [(&str, &str, char, bool); 11] = [
+            ("overlays", "Overlays", 'O', toggles.overlays),
+            ("blinking", "Blinking", 'B', toggles.blinking),
+            ("map-notes", "Map notes", 'G', toggles.map_notes),
+            ("city-labels", "City labels", 'C', toggles.city_labels),
+            ("land-use", "Land use codes", 'A', toggles.land_use_codes),
+            ("map-reveals", "Map reveals", 'V', toggles.map_reveals),
+            ("hordes", "Hordes", 'H', toggles.hordes),
+            ("weather", "Weather", 'w', toggles.weather),
+            ("forest-trails", "Forest trails", 'T', toggles.forest_trails),
+            ("fast-travel", "Fast travel", 'x', toggles.fast_travel),
+            ("fast-scroll", "Fast scroll", 'f', toggles.fast_scroll),
+        ];
+        let rows: Vec<MenuRowT> = match tab {
+            OvermapTab::Map => Vec::new(),
+            OvermapTab::Notes => note_rows(false),
+            OvermapTab::Danger => note_rows(true),
+            OvermapTab::Overlays => toggle_defs
+                .iter()
+                .map(|(slug, label, key, on)| {
+                    let mut row = MenuRowT::default();
+                    row.id = Some(format!("ovm-toggle-{slug}"));
+                    row.label = Some(format!(
+                        "[{}] {label} ({key})",
+                        if *on { "x" } else { " " }
+                    ));
+                    row.kind = MenuRowKind::Row;
+                    row.checked_text =
+                        Some(if *on { "on" } else { "off" }.to_string());
+                    row
+                })
+                .collect(),
+        };
+        let list_note = match tab {
+            OvermapTab::Notes if rows.is_empty() => {
+                "(no map notes)".to_string()
+            }
+            OvermapTab::Danger if rows.is_empty() => {
+                "(no danger marks)".to_string()
+            }
+            _ => String::new(),
+        };
+        // ---- Detail: cursor tile / modal prompt ----
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        if !self.overmap_notice.is_empty() {
+            notes.push(self.overmap_notice.clone());
+        }
+        let mut edit_text: Option<String> = None;
+        let mut edit_prompt: Option<String> = None;
+        let mut search_text = String::new();
+        match &self.overmap_mode {
+            OvermapMode::NoteEntry { buf, then_danger, .. } => {
+                flags.push("editing".to_string());
+                let prompt = if *then_danger {
+                    "Create a danger note."
+                } else {
+                    "Note:"
+                };
+                detail.title = Some(prompt.to_string());
+                detail.description =
+                    Some("Enter saves, Esc cancels. Empty edit of an existing note asks to delete.".to_string());
+                edit_text = Some(buf.clone());
+                edit_prompt = Some(prompt.to_string());
+                let mut b = menu_button("ovm-confirm", "Save (Enter)", &[KEY_ENTER]);
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button("ovm-cancel", "Cancel (Esc)", &[KEY_ESCAPE]));
+            }
+            OvermapMode::DangerRadius { buf, .. } => {
+                flags.push("editing".to_string());
+                detail.title = Some("Danger radius".to_string());
+                detail.description =
+                    Some("Danger radius in overmap squares? (0-20)".to_string());
+                edit_text = Some(buf.clone());
+                edit_prompt =
+                    Some("Danger radius in overmap squares? (0-20)".to_string());
+                let mut b = menu_button("ovm-confirm", "Mark danger (Enter)", &[KEY_ENTER]);
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button("ovm-cancel", "Cancel (Esc)", &[KEY_ESCAPE]));
+            }
+            OvermapMode::Confirm { prompt, .. } => {
+                detail.title = Some(prompt.clone());
+                let mut b = menu_button("ovm-yes", "Yes (y)", &['y' as i32]);
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button("ovm-no", "No (n)", &['n' as i32]));
+            }
+            OvermapMode::SearchEntry { buf } => {
+                flags.push("editing".to_string());
+                detail.title = Some("Search".to_string());
+                detail.description =
+                    Some("Search notes and explored terrain names.".to_string());
+                search_text = buf.clone();
+                edit_text = Some(buf.clone());
+                edit_prompt = Some("Search term:".to_string());
+                let mut b = menu_button("ovm-confirm", "Search (Enter)", &[KEY_ENTER]);
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button("ovm-cancel", "Cancel (Esc)", &[KEY_ESCAPE]));
+            }
+            OvermapMode::SearchResults { term, results, idx, .. } => {
+                detail.title = Some(format!("Search: {term}"));
+                detail.description = Some(format!(
+                    "{}/{}  Tab next  Enter confirm  Esc quit",
+                    idx + 1,
+                    results.len()
+                ));
+                let mut b = menu_button("ovm-confirm", "Confirm (Enter)", &[KEY_ENTER]);
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button("ovm-next", "Next (Tab)", &[KEY_TAB]));
+                buttons.push(menu_button("ovm-cancel", "Quit (Esc)", &[KEY_ESCAPE]));
+            }
+            OvermapMode::Map | OvermapMode::NotesList { .. } => {
+                let cell = om.and_then(|om| om.cursor_cell());
+                detail.title = Some("Cursor tile".to_string());
+                let mut stats: Vec<MenuLineT> = Vec::new();
+                match cell {
+                    Some(c) => {
+                        detail.description = Some(format!(
+                            "{} ({}, {}, {}) — {}",
+                            c.name,
+                            cursor[0],
+                            cursor[1],
+                            cursor[2],
+                            if c.explored { "explored" } else { "unexplored" }
+                        ));
+                        stats.push(menu_line("Terrain", &c.name));
+                        stats.push(menu_line("Sprite", &c.sprite_id));
+                        if let Some(fb) = &c.sprite_fallback {
+                            stats.push(menu_line("Fallback sprite", fb));
+                        }
+                        if let Some(note) = &c.note {
+                            let (_, off) =
+                                crate::overmap::note_display(note);
+                            stats.push(menu_line(
+                                "Note",
+                                &note[off.min(note.len())..],
+                            ));
+                        }
+                        if let Some(r) = c.danger_radius {
+                            stats.push(menu_line(
+                                "Danger",
+                                &format!("DANGEROUS AREA! (R={r})"),
+                            ));
+                        }
+                        if let Some(zone) = &c.zone_marker {
+                            stats.push(menu_line("Zone", zone));
+                        }
+                        if c.is_player {
+                            stats.push(menu_line("Player", "you are here"));
+                        }
+                        if c.is_destination {
+                            stats.push(menu_line("Destination", "marked here"));
+                        }
+                    }
+                    None => {
+                        detail.description =
+                            Some("(no overmap data)".to_string());
+                    }
+                }
+                if let Some(d) = om.and_then(|om| om.destination) {
+                    stats.push(menu_line(
+                        "Destination",
+                        &format!("({}, {}, {})", d[0], d[1], d[2]),
+                    ));
+                }
+                detail.stats = Some(stats);
+                let has_note = cell.is_some_and(|c| c.note.is_some());
+                let mut b = menu_button(
+                    "ovm-note",
+                    if has_note { "Edit note (N)" } else { "Add note (N)" },
+                    &['N' as i32],
+                );
+                b.selected = true;
+                buttons.push(b);
+                if has_note {
+                    buttons.push(menu_button(
+                        "ovm-delete-note",
+                        "Delete note (D)",
+                        &['D' as i32],
+                    ));
+                }
+                buttons.push(menu_button(
+                    "ovm-danger",
+                    if cell.is_some_and(|c| c.danger_radius.is_some()) {
+                        "Remove danger (R)"
+                    } else {
+                        "Mark danger (R)"
+                    },
+                    &['R' as i32],
+                ));
+                buttons.push(menu_button("ovm-notes", "List notes (L)", &['L' as i32]));
+                buttons.push(menu_button("ovm-search", "Search (/)", &['/' as i32]));
+                buttons.push(menu_button("ovm-look", "Look (;)", &[';' as i32]));
+                buttons.push(menu_button(
+                    "ovm-destination",
+                    "Choose destination (W)",
+                    &['W' as i32],
+                ));
+                buttons.push(menu_button(
+                    "ovm-travel",
+                    "Travel here (g)",
+                    &['g' as i32],
+                ));
+                buttons.push(menu_button("ovm-center", "Center on player (0)", &['0' as i32]));
+                if om.is_some_and(|om| om.destination.is_some()) {
+                    buttons.push(menu_button(
+                        "ovm-center-dest",
+                        "Center on destination (c)",
+                        &['c' as i32],
+                    ));
+                }
+                buttons.push(menu_button("ovm-missions", "Missions (M)", &['M' as i32]));
+                buttons.push(menu_button("ovm-zoom-in", "Zoom in (z)", &['z' as i32]));
+                buttons.push(menu_button("ovm-zoom-out", "Zoom out (Z)", &['Z' as i32]));
+                buttons.push(menu_button("ovm-close", "Close (Esc)", &[KEY_ESCAPE]));
+                notes.push(
+                    "Travel execution is refused: overmap travel is not simulated (no worldgen) — the destination marker stands."
+                        .to_string(),
+                );
+            }
+        }
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        // ---- Panels: legend swatches + overlay toggles ----
+        let mut legend: Vec<MenuLineT> = vec![{
+            let mut line = menu_line("cursor", "you (cursor overlay)");
+            line.id = Some("ovm-legend-cursor".to_string());
+            line
+        }];
+        for (id, name) in &legend_ids {
+            let mut line = menu_line(id, name);
+            line.id = Some(format!("ovm-legend-{id}"));
+            legend.push(line);
+        }
+        if !danger_cells.is_empty() {
+            let mut line = menu_line("note_!_red", "danger mark");
+            line.id = Some("ovm-legend-danger".to_string());
+            legend.push(line);
+        }
+        if om.is_some_and(|om| om.destination.is_some()) {
+            let mut line = menu_line("highlight", "destination");
+            line.id = Some("ovm-legend-destination".to_string());
+            legend.push(line);
+        }
+        let overlay_lines: Vec<MenuLineT> = toggle_defs
+            .iter()
+            .map(|(slug, label, key, on)| {
+                let mut line = menu_line(
+                    &format!("[{}] {label} ({key})", if *on { "x" } else { " " }),
+                    if *on { "on" } else { "off" },
+                );
+                line.id = Some(format!("ovm-toggle-{slug}"));
+                line
+            })
+            .collect();
+        let panels = vec![
+            menu_group("LEGEND", legend),
+            menu_group("OVERLAYS", overlay_lines),
+        ];
+        let place = om.map(|om| om.place_name.clone()).unwrap_or_default();
+        let mut out = self.menu_view_base("overmap", "Overmap");
+        out.rows = Some(rows);
+        out.cursor = match &self.overmap_mode {
+            OvermapMode::NotesList { cursor } => *cursor as i32,
+            _ => 0,
+        };
+        out.footer = Some(
+            "arrows/hjkl move   N note   D delete   R danger   L notes   / search   W destination   g travel   z/Z zoom   Esc close"
+                .to_string(),
+        );
+        out.tabs = Some(tabs);
+        out.search_text = Some(search_text);
+        out.match_count = -1;
+        out.detail = Some(Box::new(detail));
+        out.panels = Some(panels);
+        out.flags = Some(flags);
+        out.header_line = Some(format!(
+            "{place}  z={}  cursor ({}, {}, {})",
+            cursor[2], cursor[0], cursor[1], cursor[2]
+        ));
+        out.list_note = Some(list_note);
+        out.grid = Some(Box::new(grid));
+        out.edit_text = edit_text;
+        out.edit_prompt = edit_prompt;
         out
     }
 
@@ -13553,6 +14218,7 @@ impl Ui {
         if state == UiState::Overmap {
             self.overmap_cursor =
                 crate::overmap::omt_of(player_pos.unwrap_or([0, 0, 0]));
+            self.overmap_tab = OvermapTab::Map;
         }
         // Slice 11: dialogue history starts empty (rules
         // seeds the greeting line), trade starts focused
@@ -27453,6 +28119,7 @@ impl Ui {
         self.overmap_cursor = center_omt;
         self.overmap_mode = OvermapMode::Map;
         self.overmap_notice.clear();
+        self.overmap_tab = OvermapTab::Map;
     }
 
     /// Close the overmap: back to Zones when it was

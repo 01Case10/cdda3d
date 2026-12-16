@@ -1070,6 +1070,18 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
         serde_json::to_string_pretty(&table).unwrap(),
     )
     .map_err(|e| e.to_string())?;
+    // M5 MenuGrid layers (`tile_layers.json`): bg + fg
+    // rotation/multitile variants per entry, so the
+    // engine composites map cells as CDDA draws them
+    // with a tileset (tile_sprites carries fg primary
+    // only — forest/house/river/road fg over a field bg
+    // would show transparent holes without this).
+    let tile_layers = tile_layer_table(ts, &cfg.looks_like, &cfg.season);
+    std::fs::write(
+        out_dir.join("tile_layers.json"),
+        serde_json::to_string_pretty(&tile_layers).unwrap(),
+    )
+    .map_err(|e| e.to_string())?;
 
     // Contact sheet: one top face per material, grid.
     let contact = build_contact_sheet(&layers, &materials, tile);
@@ -1123,6 +1135,93 @@ pub fn tile_sprite_table(
         if let Some(e) = res.entry {
             if let Some(name) = fg_name(e) {
                 out.insert(id.clone(), name);
+            }
+        }
+    }
+    out
+}
+
+/// One entry's draw layers in `tile_layers.json`
+/// (billboard::atlas::TileLayers shape; duplicated here
+/// so the voxelizer does not depend on billboard).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TileLayerOut {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg: Option<String>,
+    #[serde(default)]
+    pub fg: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multitile: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rotates: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub additional: BTreeMap<String, TileLayerOut>,
+}
+
+fn layer_out(entry: &TileEntry, subtile: bool) -> TileLayerOut {
+    let bg = entry
+        .bg
+        .as_ref()
+        .and_then(|bg| bg.primary())
+        .and_then(|p| p.name().map(|s| s.to_string()))
+        .filter(|s| !s.is_empty());
+    // Rotation-variant lists (rotates entries and
+    // multitile subtiles) keep every fg choice in CDDA
+    // order; a plain weighted fg collapses to its
+    // primary (the deterministic pick, tile_sprites
+    // shape) so weighted choices are never mistaken
+    // for rotations.
+    let fg: Vec<String> = match &entry.fg {
+        Some(fg) if entry.rotates || subtile => fg
+            .variants()
+            .iter()
+            .filter_map(|v| v.name().map(|s| s.to_string()))
+            .collect(),
+        Some(fg) => fg
+            .primary()
+            .and_then(|p| p.name().map(|s| vec![s.to_string()]))
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    TileLayerOut {
+        bg,
+        fg,
+        multitile: entry.multitile,
+        rotates: entry.rotates,
+        additional: entry
+            .additional_tiles
+            .iter()
+            .map(|(id, sub)| (id.clone(), layer_out(sub, true)))
+            .collect(),
+    }
+}
+
+/// The tile-entry -> draw-layers table written as
+/// `tile_layers.json` beside the billboard atlas (M5):
+/// every entry with a bg or fg, plus looks_like ids
+/// resolved through the full chain (same rule as
+/// `tile_sprite_table`).
+pub fn tile_layer_table(
+    ts: &Tileset,
+    looks_like: &BTreeMap<String, String>,
+    season: &str,
+) -> BTreeMap<String, TileLayerOut> {
+    let mut out: BTreeMap<String, TileLayerOut> = BTreeMap::new();
+    for (id, e) in &ts.entries {
+        let layers = layer_out(e, false);
+        if layers.bg.is_some() || !layers.fg.is_empty() {
+            out.insert(id.clone(), layers);
+        }
+    }
+    for id in looks_like.keys() {
+        if out.contains_key(id) {
+            continue;
+        }
+        let res = resolve(ts, id, looks_like, None, season);
+        if let Some(e) = res.entry {
+            let layers = layer_out(e, false);
+            if layers.bg.is_some() || !layers.fg.is_empty() {
+                out.insert(id.clone(), layers);
             }
         }
     }

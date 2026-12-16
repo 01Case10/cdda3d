@@ -5250,8 +5250,7 @@ impl World {
     /// M4 zone footprint preview: windowed cells around
     /// the selected zone / painting rect with terrain or
     /// furniture sprite ids, fallback glyphs, zone and
-    /// player masks. Panel-lines interim on the wire; the
-    /// per-cell data is the M5 MenuGrid cell shape.
+    /// player masks. On the wire as MenuGrid cells (M5).
     pub fn zone_footprint_view(
         &self,
         reg: &DefRegistry,
@@ -6164,7 +6163,8 @@ impl World {
             // (mockups 11/12): they follow the global
             // style below like the slice-8b menus.
             UiState::ActionMenu
-            | UiState::Overmap
+            // M5: Overmap follows the global style
+            // (Modern MenuGrid document, mockup 01).
             | UiState::Missions
             | UiState::Factions
             | UiState::Diary
@@ -6316,9 +6316,10 @@ impl World {
                     self.ui.construction_menu_view(&view)
                 }
                 UiState::Zones => self.ui.zones_menu_view(&view),
+                // M5 Overmap (MenuGrid sprite cells).
+                UiState::Overmap => self.ui.overmap_menu_view(&view),
                 UiState::Gameplay
                 | UiState::ActionMenu
-                | UiState::Overmap
                 | UiState::Missions
                 | UiState::Factions
                 | UiState::Diary

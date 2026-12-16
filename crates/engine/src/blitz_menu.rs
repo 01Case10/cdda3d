@@ -160,7 +160,10 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
         Some("medical") => return medical_view_html(view),
         // M4 Construction / Zones (mockups 09/10).
         Some("construction") => return construction_view_html(view),
-        Some("zones") => return zones_view_html(view),
+        Some("zones") => return zones_view_html(view, None),
+        // M5 Overmap (mockup 01): glyph fallback without
+        // an atlas; sprites via menu_view_html_with_atlas.
+        Some("overmap") => return overmap_view_html(view, None),
         _ => {}
     }
     let rows = view.rows.as_deref().unwrap_or(&[]);
@@ -1511,72 +1514,301 @@ fn construction_view_html(view: &MenuViewT) -> String {
     ))
 }
 
-/// M4 footprint preview from the panel-lines interim:
-/// each panel line is glyphs|zone-mask|player-mask with
-/// per-cell sprite ids in the label (title attr). Zone
-/// cells tint, the player cell marks. M5 MenuGrid cells
-/// replace this encoding with the same per-cell data.
-fn footprint_html(view: &MenuViewT) -> String {
-    let mut out = String::new();
-    for panel in view.panels.as_deref().unwrap_or(&[]) {
-        let title = pstr(&panel.title);
-        if !title.contains("FOOTPRINT") {
+/// M5 MenuGrid cell composite (engine sprite layer):
+/// resolve tile_id (then fallback_id) through the
+/// atlas layers (bg + fg multitile/rotation variant,
+/// looks_like baked into the pack tables), composite
+/// overlays over it in order, 32x32 tile cell. None =
+/// no tileset / no sprite: glyph fallback renders.
+pub fn menu_grid_cell_image(
+    atlas: &billboard::atlas::SpriteAtlas,
+    cell: &proto::MenuGridCellT,
+) -> Option<image::RgbaImage> {
+    // Base may be unresolved (unexplored) while an
+    // overlay sprite (danger/destination/cursor) still
+    // draws over the glyph cell.
+    let mut layers = atlas
+        .resolve_cell_layers(
+            pstr(&cell.tile_id),
+            cell.fallback_id.as_deref(),
+            cell.neighbors,
+        )
+        .unwrap_or_default();
+    for overlay in cell.overlays.as_deref().unwrap_or(&[]) {
+        if overlay.starts_with("glyph:") {
             continue;
         }
+        if let Some(names) = atlas.resolve_cell_layers(overlay, None, -1) {
+            layers.extend(names);
+        }
+    }
+    if layers.is_empty() {
+        return None;
+    }
+    Some(billboard::composite::compose_tile_cell(atlas, &layers))
+}
+
+fn png_data_uri(img: &image::RgbaImage) -> Option<String> {
+    let mut png: Vec<u8> = Vec::new();
+    let encoder = image::codecs::png::PngEncoder::new(&mut png);
+    image::ImageEncoder::write_image(
+        encoder,
+        img.as_raw(),
+        img.width(),
+        img.height(),
+        image::ExtendedColorType::Rgba8,
+    )
+    .ok()?;
+    Some(format!("data:image/png;base64,{}", base64_encode(&png)))
+}
+
+/// M5 MenuGrid document fragment: rows of cells, each
+/// a composited UltiCa sprite image when an atlas is
+/// seated and the id resolves, else the Classic glyph
+/// (no-tileset / no-sprite fallback only). Zone/danger
+/// tints ride the cell class; glyph-badge overlays
+/// (note/zone markers) render as text over the sprite.
+/// Identical cells share one data URI.
+fn menu_grid_html(
+    view: &MenuViewT,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+    cell_px: u32,
+) -> String {
+    let Some(grid) = view.grid.as_deref() else {
+        return String::new();
+    };
+    let width = grid.width.max(0) as usize;
+    let cells = grid.cells.as_deref().unwrap_or(&[]);
+    let mut cache: std::collections::HashMap<String, Option<String>> =
+        std::collections::HashMap::new();
+    let mut out = String::new();
+    if !pstr(&grid.title).is_empty() {
         out.push_str(&format!(
             r#"<div class="m1-heading">{}</div>"#,
-            esc(title)
+            esc(pstr(&grid.title))
         ));
-        if title.contains("NOTE") {
-            for line in panel.lines.as_deref().unwrap_or(&[]) {
-                out.push_str(&format!(
-                    r#"<div class="rem-line rem-dim">{}</div>"#,
-                    esc(pstr(&line.value))
-                ));
+    }
+    out.push_str(r#"<div class="m5-grid">"#);
+    for (i, cell) in cells.iter().enumerate() {
+        if width > 0 && i % width == 0 {
+            if i > 0 {
+                out.push_str("</div>");
             }
-            continue;
+            out.push_str(r#"<div class="m5-grid-row">"#);
         }
-        for line in panel.lines.as_deref().unwrap_or(&[]) {
-            let value = pstr(&line.value);
-            let mut parts = value.split('|');
-            let glyphs: Vec<char> =
-                parts.next().unwrap_or("").chars().collect();
-            let zone: Vec<char> =
-                parts.next().unwrap_or("").chars().collect();
-            let player: Vec<char> =
-                parts.next().unwrap_or("").chars().collect();
-            let sprites: Vec<&str> =
-                pstr(&line.label).split(',').collect();
-            let mut cells = String::new();
-            for (i, glyph) in glyphs.iter().enumerate() {
-                let class = if player.get(i) == Some(&'@') {
-                    "m4-cell m4-cell-player"
-                } else if zone.get(i) == Some(&'Z') {
-                    "m4-cell m4-cell-zone"
-                } else {
-                    "m4-cell"
-                };
-                cells.push_str(&format!(
-                    r#"<span class="{class}" title="{}">{}</span>"#,
-                    escape_html(sprites.get(i).copied().unwrap_or("")),
-                    esc(&glyph.to_string())
-                ));
-            }
-            out.push_str(&format!(
-                r#"<div class="m4-footprint-row" id="{}">{cells}</div>"#,
-                escape_html(pstr(&line.id))
-            ));
-        }
+        let class = pstr(&cell.class);
+        let sel = if cell.selected { " selected" } else { "" };
+        let key = format!(
+            "{}|{}|{}|{}",
+            pstr(&cell.tile_id),
+            pstr(&cell.fallback_id),
+            cell.neighbors,
+            cell.overlays.as_deref().unwrap_or(&[]).join(",")
+        );
+        let uri = cache.entry(key).or_insert_with(|| {
+            atlas.and_then(|atlas| {
+                menu_grid_cell_image(atlas, cell)
+                    .and_then(|img| png_data_uri(&img))
+            })
+        });
+        let badge: String = cell
+            .overlays
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|o| o.strip_prefix("glyph:"))
+            .map(|g| {
+                format!(
+                    r#"<span class="m5-badge">{}</span>"#,
+                    esc(g)
+                )
+            })
+            .collect();
+        let inner = match uri {
+            Some(uri) => format!(
+                r#"<img class="m5-cell-img" src="{uri}" style="width:{cell_px}px;height:{cell_px}px">{badge}"#
+            ),
+            None => format!(
+                r#"<span class="m5-glyph">{}</span>{badge}"#,
+                esc(pstr(&cell.glyph))
+            ),
+        };
+        out.push_str(&format!(
+            r#"<div class="m5-cell {}{sel}" id="{}" title="{}" style="width:{cell_px}px;height:{cell_px}px">{inner}</div>"#,
+            escape_html(class),
+            escape_html(pstr(&cell.id)),
+            escape_html(pstr(&cell.tile_id)),
+        ));
+    }
+    if !cells.is_empty() {
+        out.push_str("</div>");
+    }
+    out.push_str("</div>");
+    if !pstr(&grid.note).is_empty() {
+        out.push_str(&format!(
+            r#"<div class="rem-line rem-dim">{}</div>"#,
+            esc(pstr(&grid.note))
+        ));
     }
     out
 }
 
-/// The Zones document from its payload alone (M4, mockup
-/// 10): Zones/Zone types tabs, zone list + footprint
-/// preview under it, detail with edit/rename/enable/
-/// delete/new buttons. Modal modes publish on the same
+/// Legend sprite swatches (M5): panel LEGEND lines are
+/// (sprite id, name); the swatch composites that id
+/// over a field bg when an atlas is seated (cursor /
+/// danger / highlight read over terrain), else a
+/// glyph box. OVERLAYS panel lines are clickable
+/// toggles (ids dispatch in the sim).
+fn overmap_panels_html(
+    view: &MenuViewT,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+    want_legend: bool,
+) -> String {
+    let mut out = String::new();
+    for panel in view.panels.as_deref().unwrap_or(&[]) {
+        let title = pstr(&panel.title);
+        if (title == "LEGEND") != want_legend {
+            continue;
+        }
+        // Overlays tab lists the toggles as rows; the
+        // panel would duplicate their element ids.
+        if title == "OVERLAYS"
+            && view
+                .flags
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .any(|f| f == "tab:overlays")
+        {
+            continue;
+        }
+        out.push_str(&format!(
+            r#"<div class="m1-heading">[-] {}</div>"#,
+            esc(title)
+        ));
+        out.push_str(if title == "LEGEND" {
+            r#"<div class="m5-legend">"#
+        } else {
+            r#"<div class="m5-toggles">"#
+        });
+        for line in panel.lines.as_deref().unwrap_or(&[]) {
+            if title == "LEGEND" {
+                let sprite_id = pstr(&line.label);
+                let uri = atlas.and_then(|atlas| {
+                    let mut layers: Vec<String> = Vec::new();
+                    if sprite_id != "field" {
+                        if let Some(bg) =
+                            atlas.resolve_cell_layers("field", None, -1)
+                        {
+                            layers.extend(bg);
+                        }
+                    }
+                    layers.extend(
+                        atlas.resolve_cell_layers(sprite_id, None, -1)?,
+                    );
+                    png_data_uri(&billboard::composite::compose_tile_cell(
+                        atlas, &layers,
+                    ))
+                });
+                let swatch = match uri {
+                    Some(uri) => format!(
+                        r#"<img class="m5-swatch" src="{uri}">"#
+                    ),
+                    None => r#"<span class="m5-swatch m5-swatch-glyph">#</span>"#
+                        .to_string(),
+                };
+                out.push_str(&format!(
+                    r#"<div class="m5-legend-row" id="{}">{swatch}<span>{}</span></div>"#,
+                    escape_html(pstr(&line.id)),
+                    esc(pstr(&line.value))
+                ));
+            } else {
+                out.push_str(&format!(
+                    r#"<div class="rem-row m5-toggle" id="{}"><span class="grow">{}</span><span class="m1-col">{}</span></div>"#,
+                    escape_html(pstr(&line.id)),
+                    esc(pstr(&line.label)),
+                    esc(pstr(&line.value))
+                ));
+            }
+        }
+        out.push_str("</div>");
+    }
+    out
+}
+
+/// The Overmap document from its payload alone (M5,
+/// mockup 01): tabs + MenuGrid map left (UltiCa sprites
+/// when an atlas is seated, glyph fallback otherwise),
+/// cursor-tile detail + buttons + legend/overlay
+/// panels right; Notes/Danger/Overlays tabs list rows
+/// under the grid. Modal text entry shows the
+/// edit_prompt + live buffer.
+fn overmap_view_html(
+    view: &MenuViewT,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> String {
+    let zoom = view
+        .flags
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .find_map(|f| f.strip_prefix("zoom:"))
+        .and_then(|z| z.parse::<usize>().ok())
+        .unwrap_or(0);
+    let cell_px = match zoom {
+        0 => 32,
+        1 => 44,
+        _ => 64,
+    };
+    let edit = match (&view.edit_prompt, &view.edit_text) {
+        (Some(prompt), Some(text)) => format!(
+            r#"<div class="rem-search">{} {}▌</div>"#,
+            esc(prompt),
+            esc(text)
+        ),
+        _ => String::new(),
+    };
+    let search = if pstr(&view.search_text).is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"<div class="rem-search">Search: {}</div>"#,
+            esc(pstr(&view.search_text))
+        )
+    };
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m5-map-panel">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}{}{}{}{}
+<div class="rem-footer">{}</div>
+</section><div class="m5-side">
+{}<section class="rem-panel m5-panels">{}</section>
+</div></main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m3_tabs_html(view),
+        edit,
+        search,
+        menu_grid_html(view, atlas, cell_px),
+        m3_rows_html(view),
+        overmap_panels_html(view, atlas, true),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m5-detail-inner"),
+        overmap_panels_html(view, atlas, false),
+    ))
+}
+
+/// The Zones document from its payload alone (M4,
+/// mockup 10; M5 footprint MenuGrid): Zones/Zone types
+/// tabs, zone list + footprint sprite grid under it
+/// (terrain sprites under the zone tint, glyph
+/// fallback), detail with edit/rename/enable/delete/
+/// new buttons. Modal modes publish on the same
 /// document (type picker gets the search header).
-fn zones_view_html(view: &MenuViewT) -> String {
+fn zones_view_html(
+    view: &MenuViewT,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> String {
     let type_pick = view
         .flags
         .as_deref()
@@ -1598,7 +1830,7 @@ fn zones_view_html(view: &MenuViewT) -> String {
         esc(pstr(&view.header_line)),
         header,
         m3_rows_html(view),
-        footprint_html(view),
+        menu_grid_html(view, atlas, 20),
         esc(pstr(&view.footer)),
         m1_detail_html_class(view, "m4-zones-detail")
     ))
@@ -2401,11 +2633,18 @@ pub fn menu_view_html_with_atlas(
     view: &MenuViewT,
     atlas: Option<&billboard::atlas::SpriteAtlas>,
 ) -> String {
-    if view.menu_id.as_deref() == Some("equipment") {
-        let doll = doll_data_uri(view, atlas);
-        return equipment_view_html(view, doll.as_deref());
+    match view.menu_id.as_deref() {
+        Some("equipment") => {
+            let doll = doll_data_uri(view, atlas);
+            equipment_view_html(view, doll.as_deref())
+        }
+        // M5: MenuGrid surfaces composite UltiCa sprites
+        // from the seated atlas (glyph fallback per cell
+        // when an id has no sprite).
+        Some("overmap") => overmap_view_html(view, atlas),
+        Some("zones") => zones_view_html(view, atlas),
+        _ => menu_view_html(view),
     }
-    menu_view_html(view)
 }
 
 /// In-process Equipment document (doc-gate shape): the
@@ -4119,11 +4358,12 @@ pub fn render_menu_frame(
         "medical" => open_medical_world(&defs, &scene)?,
         "construction" => open_construction_world(&defs, &scene)?,
         "zones" => open_zones_world(&defs, &scene)?,
+        "overmap" => open_overmap_world(&defs, &scene)?,
         "two-source-adjacent" => open_two_source_world(&defs, &scene, false)?,
         "two-source-vehicle" => open_two_source_world(&defs, &scene, true)?,
         other => {
             return Err(format!(
-                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-repair\", \"inventory-collapsed\", \"crafting\", \"crafting-batch\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\", \"list-items\", \"bionics\", \"mutations\", \"medical\", \"construction\", \"zones\", \"two-source-adjacent\", \"two-source-vehicle\", \"equipment\" or \"equipment-empty\")"
+                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-repair\", \"inventory-collapsed\", \"crafting\", \"crafting-batch\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\", \"list-items\", \"bionics\", \"mutations\", \"medical\", \"construction\", \"zones\", \"overmap\", \"two-source-adjacent\", \"two-source-vehicle\", \"equipment\" or \"equipment-empty\")"
             ))
         }
     };
@@ -4334,6 +4574,19 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
         return false;
     }
     if payload_elements(view).iter().any(|el| pstr(&el.id) == id) {
+        return true;
+    }
+    // M5 MenuGrid cells (overmap inspect clicks; zones
+    // footprint cells are inert preview).
+    if id.starts_with("ovm-cell_")
+        && view
+            .grid
+            .as_deref()
+            .and_then(|g| g.cells.as_deref())
+            .unwrap_or(&[])
+            .iter()
+            .any(|cell| pstr(&cell.id) == id)
+    {
         return true;
     }
     if view.panels.as_deref().unwrap_or(&[]).iter().any(|panel| {
@@ -5454,6 +5707,36 @@ pub fn zones_html(world: &World, reg: &DefRegistry) -> String {
     menu_view_html(&world.ui.zones_menu_view(&view))
 }
 
+/// M5 Zones with the footprint sprites composited.
+pub fn zones_html_with_atlas(
+    world: &World,
+    reg: &DefRegistry,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html_with_atlas(&world.ui.zones_menu_view(&view), atlas)
+}
+
+/// M5 Overmap: tabs + MenuGrid + detail/panels.
+pub fn overmap_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.overmap_menu_view(&view))
+}
+
+/// M5 Overmap with UltiCa sprites composited.
+pub fn overmap_html_with_atlas(
+    world: &World,
+    reg: &DefRegistry,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html_with_atlas(&world.ui.overmap_menu_view(&view), atlas)
+}
+
+pub fn build_overmap_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&overmap_html(world, reg), w, h)
+}
+
 pub fn build_zones_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
     build_remaining_document(&zones_html(world, reg), w, h)
 }
@@ -5888,6 +6171,44 @@ pub fn open_zones_world(
     world.apply_input(&reg, &enter_input());
     if world.ui_state() != sim::ui::UiState::Zones {
         return Err("staging did not leave Zones open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M5): Modern Overmap with a danger
+/// note + destination marker placed through the Classic
+/// key paths, cursor back on the player, zoomed in one
+/// step (mockup 01 shape: sprite grid, cursor detail,
+/// legend/overlays). Loads the city scene (6x6 explored
+/// omt) beside the given scene: parity_lab is a single
+/// omt, so its overmap is one explored cell in a field
+/// of unexplored glyphs.
+pub fn open_overmap_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let city = scene_path.with_file_name("city.toml");
+    let scene = sim::Scene::load_file(&city).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    // Cursor north into the explored block first (the
+    // player starts on its south edge), then note/danger
+    // east, destination further east, cursor back west.
+    for c in "mkllNdanger".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input());
+    for c in "R1".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input());
+    for c in "llWhhhhz".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    if world.ui_state() != sim::ui::UiState::Overmap {
+        return Err("staging did not leave Overmap open".to_string());
     }
     Ok((world, reg))
 }
