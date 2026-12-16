@@ -36,6 +36,13 @@ class Frontend
         void on_creatures_changed() { if( exp_ ) { exp_->mark_entities_dirty(); } }
         void on_vehicles_changed() { if( exp_ ) { exp_->mark_vehicles_dirty(); } }
 
+        // Drain peer messages into the input queue (Input/Ping/Shutdown),
+        // driving the handshake if it has not completed yet. Called at
+        // send boundaries and from the H6 input hook, which is what lets
+        // engine input wake a game blocked waiting for a key. Returns
+        // false when the peer is gone (frontend disabled).
+        bool poll_peer();
+
         InputInjector &input() { return input_; }
         Exporter *exporter() { return exp_.get(); }
         bool peer_alive( uint64_t now_ms ) const { return !hb_.timed_out( now_ms ); }
@@ -48,6 +55,7 @@ class Frontend
 
         bool enabled_ = false;
         bool started_ = false;
+        bool hello_sent_ = false;
         bool handshaken_ = false;
         std::string path_;
         IGameAdapter *adapter_ = nullptr;

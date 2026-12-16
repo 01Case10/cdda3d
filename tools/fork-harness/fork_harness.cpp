@@ -746,6 +746,78 @@ int main( int argc, char **argv )
         QueuedInput q1, q2;
         bool order = inj.next( q1 ) && inj.next( q2 ) && q1.code == 'i' && q2.code == 'x';
         report( "INPUT", order, "injector preserves engine input order [i, x]" );
+
+        // Input conversion (hook H6): wire QueuedInput -> the
+        // game-agnostic ConvertedInput to_input_event() wraps.
+        // Expected codes are the upstream values mirrored in
+        // voxel_input.cpp (curses KEY_* / keycode::kp_* / MouseInput).
+        auto key = []( int code, uint32_t mods = 0, bool pressed = true ) {
+            QueuedInput q;
+            q.kind = QueuedInput::Kind::KeyCode;
+            q.code = code;
+            q.modifiers = mods;
+            q.pressed = pressed;
+            return convert_input( q );
+        };
+        using CT = ConvertedInput::Type;
+        bool conv = true;
+        conv &= key( 'i' ).type == CT::KeyboardChar && key( 'i' ).code == 'i';
+        conv &= key( 'E', kModShift ).code == 'E' && key( 'E', kModShift ).modifiers == 0;
+        conv &= key( '{', kModShift ).code == '{';
+        conv &= key( 'u', kModCtrl ).code == 21; // CTRL+U control code
+        conv &= key( kWireKeyEscape ).code == 27;
+        conv &= key( kWireKeyEnter ).code == '\n';
+        conv &= key( kWireKeyTab ).code == '\t';
+        conv &= key( kWireKeyTab, kModShift ).code == 0x161; // KEY_BTAB
+        conv &= key( kWireKeyBackspace ).code == 0x107;      // KEY_BACKSPACE
+        conv &= key( kWireKeyDelete ).code == 0x14A;         // KEY_DC
+        conv &= key( kWireKeyUp ).code == 0x103 && key( kWireKeyDown ).code == 0x102;
+        conv &= key( kWireKeyLeft ).code == 0x104 && key( kWireKeyRight ).code == 0x105;
+        conv &= key( kWireKeyHome ).code == 0x106 && key( kWireKeyEnd ).code == 0x168;
+        conv &= key( kWireKeyPageUp ).code == 0x153 && key( kWireKeyPageDown ).code == 0x152;
+        conv &= key( kWireKeyF1 ).code == 0x109 && key( kWireKeyF1 + 11 ).code == 0x114;
+        conv &= key( kWireKeyInsert ).type == CT::Error;
+        conv &= key( 'i', 0, false ).type == CT::Error; // release: no event
+        conv &= key( 0x7FFF ).type == CT::Error;        // unknown wire code
+        // Keypad: keyboard_code form, modifiers mapped, meta dropped.
+        ConvertedInput kp8 = key( kWireKeyKeypad0 + 8, kModShift | kModMeta );
+        conv &= kp8.type == CT::KeyboardCode && kp8.code == 0x40000060 && // kp_8
+                kp8.modifiers == kModShift;
+        conv &= key( kWireKeyKeypad0 ).code == 0x40000062;          // kp_0
+        conv &= key( kWireKeyKeypadDivide ).code == 0x40000054;     // kp_divide
+        conv &= key( kWireKeyKeypadPeriod ).code == 0x40000063;     // kp_period
+        // Text: first codepoint in sequence, whole string in text.
+        QueuedInput tq;
+        tq.kind = QueuedInput::Kind::Text;
+        tq.text = "\xC3\xA9x"; // é + x
+        ConvertedInput tc = convert_input( tq );
+        conv &= tc.type == CT::KeyboardChar && tc.code == 0xE9 && tc.text == tq.text;
+        tq.text.clear();
+        tc = convert_input( tq );
+        conv &= tc.type == CT::KeyboardChar && !tc.has_code;
+        // Mouse: buttons, move, wheel sign (wire + = down), pixels pass through.
+        auto mouse = []( QueuedInput::Kind kind, int button, bool pressed, int wheel ) {
+            QueuedInput q;
+            q.kind = kind;
+            q.button = button;
+            q.pressed = pressed;
+            q.wheel_delta = wheel;
+            q.mouse_x = 640;
+            q.mouse_y = 360;
+            return convert_input( q );
+        };
+        using QK = QueuedInput::Kind;
+        conv &= mouse( QK::MouseButton, 0, true, 0 ).code == 1;  // LeftButtonPressed
+        conv &= mouse( QK::MouseButton, 0, false, 0 ).code == 2; // LeftButtonReleased
+        conv &= mouse( QK::MouseButton, 2, true, 0 ).code == 3;  // RightButtonPressed
+        conv &= mouse( QK::MouseButton, 1, true, 0 ).type == CT::Error; // no middle
+        ConvertedInput mv = mouse( QK::MouseMove, -1, false, 0 );
+        conv &= mv.type == CT::Mouse && mv.code == 7 && mv.mouse_x == 640 && mv.mouse_y == 360;
+        conv &= mouse( QK::Wheel, -1, false, 1 ).code == 6;  // ScrollWheelDown
+        conv &= mouse( QK::Wheel, -1, false, -3 ).code == 5; // ScrollWheelUp
+        conv &= mouse( QK::Wheel, -1, false, 0 ).type == CT::Error;
+        report( "INPUT2", conv,
+                "convert_input: char/keypad/text/mouse mapping incl. shift-tab, ctrl-letter, error cases" );
     }
 
     std::printf( "%s (%d failures)\n", g_fail == 0 ? "ALL HARNESS TESTS PASS" : "FAILURES PRESENT", g_fail );

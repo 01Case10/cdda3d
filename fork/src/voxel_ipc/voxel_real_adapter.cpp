@@ -37,6 +37,7 @@
 #include "vehicle.h"           // vehicle::bub_part_pos / face
 #include "weather.h"           // get_weather(), incident_sunlight/moonlight (Phase 10)
 #include "weather_type.h"      // weather_type resolved fields (Phase 10)
+#include "voxel_frontend.h"    // Frontend::on_send_boundary (hook glue below)
 
 namespace voxel_ipc
 {
@@ -429,3 +430,18 @@ std::string RealAdapter::game_version() const { return "CDDA-fork"; } // fork st
 std::string RealAdapter::tileset_id() const { return "UltiCa"; }
 
 } // namespace voxel_ipc
+
+void voxel_ipc_hook_send_boundary()
+{
+    if( !voxel_ipc::frontend_requested() ) { return; }
+    voxel_ipc::Frontend &fe = voxel_ipc::Frontend::instance();
+    if( !fe.enabled() ) { return; }
+    const tripoint_bub_ms pos = get_avatar().pos_bub( get_map() );
+    voxel_ipc::ViewSpec view;
+    view.cx = pos.x();
+    view.cy = pos.y();
+    view.cz = pos.z();
+    // radius / z-window keep ViewSpec defaults (kMaxViewDistance,
+    // one level each way); a cutaway setting hookup is a later slice.
+    fe.on_send_boundary( view );
+}

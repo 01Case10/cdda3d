@@ -54,3 +54,9 @@ class RealAdapter : public IGameAdapter
 };
 
 } // namespace voxel_ipc
+
+// Hook H3/H4 glue (global, one line at each hook site): build the
+// ViewSpec from the avatar's bubble position and flush a send
+// boundary. No-op unless --frontend=ipc was passed and the frontend
+// was enabled. Defined in voxel_real_adapter.cpp (game headers).
+void voxel_ipc_hook_send_boundary();
