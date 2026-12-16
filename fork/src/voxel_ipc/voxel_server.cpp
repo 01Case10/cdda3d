@@ -223,7 +223,11 @@ void prim_shutdown() {}
 
 bool prim_would_block( int err )
 {
+#if EAGAIN == EWOULDBLOCK
+    return err == EAGAIN; // identical on Linux; -Wlogical-op rejects the or-form
+#else
     return err == EAGAIN || err == EWOULDBLOCK;
+#endif
 }
 
 int prim_last_error()
