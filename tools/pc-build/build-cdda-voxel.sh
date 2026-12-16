@@ -15,16 +15,24 @@
 #            cata_test suite and record the 0.2 baseline (JUnit XML +
 #            summary) under results/
 #   fork     stage fork/src/voxel_ipc + the Catch2 cases into the checkout,
-#            patch src/CMakeLists.txt (build lines only -- hooks H1-H7 are
+#            patch src/CMakeLists.txt (build lines only -- hooks H1-H8 are
 #            NOT applied, see README), build, run cata_test "[voxel]"
 #            (gates 3.1/3.3/3.5/3.5b/3.6/3.7/3.8 in-game), then re-run the
 #            full suite and diff the failure set against the baseline
 #            (gate 3.19: no NEW failures)
+#   real     stage voxel_ipc exactly as fork does, THEN apply hooks
+#            H1-H8 + backports via tools/fork-apply/apply_fork.py and
+#            build the playable cataclysm.exe (build-real/) that
+#            Launch-RealCdda.ps1 runs with --frontend=ipc. Fails loudly
+#            before touching the checkout if apply_fork.py is absent:
+#            hook application is that script's job, never reimplemented
+#            here or in PowerShell.
 #
 # Inputs (environment, set by the .ps1 wrapper or by hand):
 #   CDDAVOXEL_REPO_WIN  Windows path of this cdda-voxel repo (fork/ lives here)
 #   CDDA_WORK_WIN       Windows path of the work dir (clone, builds, results)
-#   CDDA_STAGE          all | baseline | fork        (default all)
+#   CDDA_STAGE          all | baseline | fork | real (default all; real is
+#                       never part of all -- it dirties the checkout with hooks)
 #   CDDA_JOBS           parallel jobs                (default nproc, cap 12)
 #   CDDA_SKIP_DEPS      1 = do not run pacman
 #   CDDA_CLEAN          1 = delete build dirs before configuring
@@ -83,13 +91,16 @@ fi
 SRC="$WORK/Cataclysm-DDA"
 BUILD_BASE="$WORK/build-baseline"
 BUILD_FORK="$WORK/build-fork"
+BUILD_REAL="$WORK/build-real"
+APPLY_FORK="$REPO/tools/fork-apply/apply_fork.py"
+REAL_MARKER="$WORK/.real-hooks-applied"
 RESULTS="$WORK/results"
 LOGS="$WORK/logs"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 
 say()  { printf '\n=== %s ===\n' "$*"; }
 info() { printf '%s\n' "$*"; }
-die()  { printf 'ERROR: %s\n' "$*" >&2; exit "${2:-2}"; }
+die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
 
 if [ "$DRY_RUN" = "1" ]; then
     say "DRY RUN -- plan only, nothing will be touched"
@@ -105,6 +116,7 @@ if [ "$DRY_RUN" = "1" ]; then
     info "6. fork: copy fork/src/voxel_ipc (+ flatbuffers 24.3.25 headers from tools/stub-server/third_party) and fork/tests/voxel_exporter_tests.cpp in; patch src/CMakeLists.txt via patch_cmake.py"
     info "7. fork build in a SEPARATE build dir; cata_test \"[voxel]\" -> gates 3.1/3.3/3.5/3.5b/3.6/3.7/3.8"
     info "8. gate 3.19: full cata_test again; failed-test set diffed vs baseline -> results/comparison.txt"
+    info "   (stage=real instead: 6 + apply hooks via tools/fork-apply/apply_fork.py, build cataclysm only in build-real/, record results/real-binary.txt)"
     exit 0
 fi
 
@@ -113,6 +125,13 @@ fi
 [ -d "$REPO/fork/src/voxel_ipc" ] || die "fork/src/voxel_ipc not found under repo: $REPO"
 [ -f "$REPO/tools/stub-server/third_party/flatbuffers/flatbuffers.h" ] || die "vendored flatbuffers 24.3.25 headers missing: $REPO/tools/stub-server/third_party"
 [ -f "$SCRIPT_DIR/patch_cmake.py" ] || die "patch_cmake.py missing next to this script: $SCRIPT_DIR"
+case "$STAGE" in
+    all|baseline|fork|real) ;;
+    *) die "unknown CDDA_STAGE '$STAGE' (expected all|baseline|fork|real)" 2 ;;
+esac
+if [ "$STAGE" = "real" ] && [ ! -f "$APPLY_FORK" ]; then
+    die "stage=real needs the hook applier, which is not in this repo checkout: $APPLY_FORK -- hooks H1-H8 are applied by tools/fork-apply/apply_fork.py (separate slice); refusing to build a hookless binary and call it the real frontend. Merge that slice (or run -Stage Fork for the [voxel] gates, which need no hooks), then re-run." 2
+fi
 
 mkdir -p "$WORK" "$RESULTS" "$LOGS"
 exec > >(tee -a "$LOGS/run-$STAMP.log") 2>&1
@@ -148,6 +167,15 @@ say "clone: Cataclysm-DDA @ $PINNED_COMMIT"
 if [ -d "$SRC/.git" ]; then
     # This checkout is script-owned scratch: reset exactly the paths the
     # fork stage touches, so a rerun starts from pristine upstream.
+    if [ -f "$REAL_MARKER" ]; then
+        # A previous stage=real run applied hooks H1-H8 across src/.
+        # Reset those script-owned modifications so this run (whatever
+        # stage it is) starts pristine; unknown dirty files below are
+        # still refused, this only undoes what this script itself did.
+        info "previous stage=real hooks found -- resetting src/ + tests/ in the script-owned checkout"
+        git -C "$SRC" checkout -- src tests 2>/dev/null || true
+        rm -f "$REAL_MARKER"
+    fi
     git -C "$SRC" checkout -- src/CMakeLists.txt 2>/dev/null || true
     rm -rf "$SRC/src/voxel_ipc"
     rm -f "$SRC/tests/voxel_exporter_tests.cpp"
@@ -194,9 +222,31 @@ configure() { # $1 = build dir
         || die "cmake configure failed in $1 -- first suspects: ncurses (mingw-w64-ucrt-x86_64-ncurses) and gettext; see the configure log above" 3
 }
 
-build_targets() { # $1 = build dir
-    cmake --build "$1" --parallel "$JOBS" --target cataclysm cata_test \
-        || die "build failed in $1 -- the log tail above is the evidence; for the fork build, docs/phase3-fork.md section 4 lists the expected first-compile fix candidates" 3
+build_targets() { # $1 = build dir, rest = targets (default both)
+    local bdir="$1"; shift
+    if [ "$#" -eq 0 ]; then set -- cataclysm cata_test; fi
+    cmake --build "$bdir" --parallel "$JOBS" --target "$@" \
+        || die "build failed in $bdir -- the log tail above is the evidence; for the fork build, docs/phase3-fork.md section 4 lists the expected first-compile fix candidates" 3
+}
+
+# Stage fork/src/voxel_ipc + tests + flatbuffers into the checkout and
+# patch src/CMakeLists.txt (sources + ws2_32 on Windows). Shared by the
+# fork and real stages so the two can never stage differently.
+stage_voxel_ipc() {
+    rm -rf "$SRC/src/voxel_ipc"
+    rm -f "$SRC/tests/voxel_exporter_tests.cpp"
+    cp -r "$REPO/fork/src/voxel_ipc" "$SRC/src/voxel_ipc"
+    # FlatBuffers include isolation: the generated header asserts flatbuffers
+    # 24.3.25, but upstream vendors 1.12.0 under src/third-party (its own
+    # TUs include <flatbuffers/...> and must keep getting 1.12). Copying the
+    # 24.3.25 headers INTO src/voxel_ipc/flatbuffers makes the generated
+    # header's quoted "flatbuffers/flatbuffers.h" resolve locally, and
+    # patch_cmake.py adds src/voxel_ipc as an include dir for the voxel
+    # sources ONLY, so no game TU ever sees the 24 headers.
+    cp -r "$REPO/tools/stub-server/third_party/flatbuffers" "$SRC/src/voxel_ipc/flatbuffers"
+    cp "$REPO/fork/tests/voxel_exporter_tests.cpp" "$SRC/tests/voxel_exporter_tests.cpp"
+    python3 "$SCRIPT_DIR/patch_cmake.py" "$SRC/src/CMakeLists.txt" \
+        || die "src/CMakeLists.txt patch failed -- the pinned file's GLOB anchor changed; see patch_cmake.py" 3
 }
 
 find_bin() { # $1 = build dir, $2 = exe name; echoes path
@@ -282,21 +332,8 @@ fi
 
 # --- stage: fork (Phase 3 in-game gates) ------------------------------------
 if [ "$STAGE" = "all" ] || [ "$STAGE" = "fork" ]; then
-    say "FORK: stage voxel_ipc + Catch2 cases (build lines only; hooks H1-H7 are NOT applied -- the [voxel] cases link the exporter directly and do not need them)"
-    rm -rf "$SRC/src/voxel_ipc"
-    rm -f "$SRC/tests/voxel_exporter_tests.cpp"
-    cp -r "$REPO/fork/src/voxel_ipc" "$SRC/src/voxel_ipc"
-    # FlatBuffers include isolation: the generated header asserts flatbuffers
-    # 24.3.25, but upstream vendors 1.12.0 under src/third-party (its own
-    # TUs include <flatbuffers/...> and must keep getting 1.12). Copying the
-    # 24.3.25 headers INTO src/voxel_ipc/flatbuffers makes the generated
-    # header's quoted "flatbuffers/flatbuffers.h" resolve locally, and
-    # patch_cmake.py adds src/voxel_ipc as an include dir for the voxel
-    # sources ONLY, so no game TU ever sees the 24 headers.
-    cp -r "$REPO/tools/stub-server/third_party/flatbuffers" "$SRC/src/voxel_ipc/flatbuffers"
-    cp "$REPO/fork/tests/voxel_exporter_tests.cpp" "$SRC/tests/voxel_exporter_tests.cpp"
-    python3 "$SCRIPT_DIR/patch_cmake.py" "$SRC/src/CMakeLists.txt" \
-        || die "src/CMakeLists.txt patch failed -- the pinned file's GLOB anchor changed; see patch_cmake.py" 3
+    say "FORK: stage voxel_ipc + Catch2 cases (build lines only; hooks H1-H8 are NOT applied -- the [voxel] cases link the exporter directly and do not need them)"
+    stage_voxel_ipc
 
     [ "$CLEAN" = "1" ] && rm -rf "$BUILD_FORK"
     configure "$BUILD_FORK"
@@ -331,6 +368,38 @@ if [ "$STAGE" = "all" ] || [ "$STAGE" = "fork" ]; then
             info "gate 3.19 SKIPPED -- no baseline record (run the baseline stage with full suites first)"
         fi
     fi
+fi
+
+# --- stage: real (applied fork, playable --frontend=ipc binary) ------------
+if [ "$STAGE" = "real" ]; then
+    say "REAL: stage voxel_ipc, apply hooks H1-H8 + backports, build cataclysm.exe"
+    stage_voxel_ipc
+    # INTEGRATION POINT (coordinator): the hook applier's CLI is owned
+    # by the fork-apply slice. The contract assumed here is one
+    # positional argument, the CDDA checkout to apply into:
+    #     python3 tools/fork-apply/apply_fork.py <checkout>
+    # If that slice lands a different CLI, this is the one line to
+    # change. It must be safe to run on a pristine checkout (the clone
+    # step above resets any previous application first).
+    python3 "$APPLY_FORK" "$SRC" \
+        || die "hook application failed: $APPLY_FORK $SRC -- see its output above; the checkout is left as it left it (next run resets it via $REAL_MARKER only after a SUCCESSFUL apply, so inspect before re-running)" 3
+    touch "$REAL_MARKER"
+    if ! grep -q "frontend" "$SRC/src/main.cpp"; then
+        info "WARNING: src/main.cpp does not mention 'frontend' after applying hooks -- H1 (--frontend=ipc) may not have landed; the binary below would not serve IPC."
+    fi
+    [ "$CLEAN" = "1" ] && rm -rf "$BUILD_REAL"
+    configure "$BUILD_REAL"
+    say "REAL: build cataclysm (Winsock AF_UNIX server in voxel_ipc; ws2_32 via patch_cmake.py)"
+    build_targets "$BUILD_REAL" cataclysm
+    GAMEBIN="$(find_bin "$BUILD_REAL" cataclysm.exe)"
+    info "cataclysm: $GAMEBIN"
+    if command -v cygpath >/dev/null 2>&1; then
+        cygpath -w "$GAMEBIN" > "$RESULTS/real-binary.txt"
+    else
+        printf '%s\n' "$GAMEBIN" > "$RESULTS/real-binary.txt"
+    fi
+    info "recorded: $RESULTS/real-binary.txt"
+    info "launch it with the engine via: powershell -ExecutionPolicy Bypass -File tools\\pc-build\\Launch-RealCdda.ps1 -SkipForkBuild"
 fi
 
 say "DONE (stage=$STAGE)"

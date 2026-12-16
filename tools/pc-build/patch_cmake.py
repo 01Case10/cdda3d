@@ -16,7 +16,18 @@ headers staged inside src/voxel_ipc/flatbuffers, while every game TU
 keeps resolving <flatbuffers/...> to upstream's vendored 1.12.0 under
 src/third-party.
 
-Idempotent: if the marker is already present, the file is left alone.
+On Windows the voxel_ipc server uses Winsock AF_UNIX (afunix.h), so
+the patch also appends a ws2_32 link for the two common OBJECT
+libraries (cataclysm-common / cataclysm-tiles-common) at end of file
+-- the targets do not exist yet at the glob anchor, and linking the
+OBJECT libraries propagates ws2_32 to cataclysm, cataclysm-tiles and
+cata_test, which all link one of them. POSIX needs no extra library.
+
+Idempotent, in two independent pieces (module sources, ws2_32 link):
+each is applied only if its marker is absent, so a checkout patched
+by an older version of this script gains the ws2_32 block on re-run
+instead of being left silently unlinked.
+
 Fails loudly (exit 1) if the anchor glob is not found verbatim, so a
 future upstream rebase surfaces here instead of silently dropping the
 module from the build.
@@ -26,6 +37,7 @@ Usage: patch_cmake.py <path-to-src/CMakeLists.txt>
 import sys
 
 MARKER = "# cdda-voxel: voxel_ipc module (tools/pc-build)"
+WS2_MARKER = "# cdda-voxel: voxel_ipc ws2_32 (tools/pc-build)"
 
 # 0.I-1's glob is a single line (the master pin's multi-line form with
 # cata_allocator_c.c does not exist on this base — verified against
@@ -48,6 +60,23 @@ endforeach()
 """
 
 
+# Appended at end of src/CMakeLists.txt, where both OBJECT-library
+# targets (if their build flavour is enabled) already exist.
+WS2_INSERT = (
+    "\n" + WS2_MARKER + " -- Winsock AF_UNIX\n"
+    "# transport in voxel_ipc/voxel_server.cpp. PUBLIC on the OBJECT\n"
+    "# libraries so every consumer (cataclysm, cataclysm-tiles, cata_test)\n"
+    "# links it; guarded by TARGET because only one flavour may be on.\n"
+    "if(WIN32)\n"
+    "    foreach(_voxel_tgt cataclysm-common cataclysm-tiles-common)\n"
+    "        if(TARGET ${_voxel_tgt})\n"
+    "            target_link_libraries(${_voxel_tgt} PUBLIC ws2_32)\n"
+    "        endif()\n"
+    "    endforeach()\n"
+    "endif()\n"
+)
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("usage: patch_cmake.py <path-to-src/CMakeLists.txt>", file=sys.stderr)
@@ -55,17 +84,25 @@ def main() -> int:
     path = sys.argv[1]
     with open(path, "r", encoding="utf-8") as f:
         text = f.read()
-    if MARKER in text:
+    changed = []
+    if MARKER not in text:
+        if ANCHOR not in text:
+            print("patch_cmake: ANCHOR NOT FOUND in %s" % path, file=sys.stderr)
+            print("expected verbatim:\n" + ANCHOR, file=sys.stderr)
+            return 1
+        text = text.replace(ANCHOR, INSERT, 1)
+        changed.append("voxel_ipc sources")
+    if WS2_MARKER not in text:
+        if not text.endswith("\n"):
+            text += "\n"
+        text += WS2_INSERT
+        changed.append("ws2_32 link (Windows)")
+    if not changed:
         print("patch_cmake: already applied, leaving %s unchanged" % path)
         return 0
-    if ANCHOR not in text:
-        print("patch_cmake: ANCHOR NOT FOUND in %s" % path, file=sys.stderr)
-        print("expected verbatim:\n" + ANCHOR, file=sys.stderr)
-        return 1
-    text = text.replace(ANCHOR, INSERT, 1)
     with open(path, "w", encoding="utf-8", newline="") as f:
         f.write(text)
-    print("patch_cmake: voxel_ipc added to %s" % path)
+    print("patch_cmake: %s added to %s" % (" + ".join(changed), path))
     return 0
 
 

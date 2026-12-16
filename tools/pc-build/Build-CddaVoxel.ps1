@@ -1,11 +1,16 @@
 # CDDA Voxel Frontend -- one-command PC build for gates 0.1 / 0.2 and the
 # Phase 3 fork tests. See README.md in this folder for what it does, how
-# long it takes, and what it deliberately does NOT do (hooks H1-H7).
+# long it takes, and what it deliberately does NOT do (hooks are
+# -Stage Real only, via tools\fork-apply\apply_fork.py).
 #
 # Usage (from this folder, in any PowerShell):
 #   .\Build-CddaVoxel.ps1                full run: baseline + fork
 #   .\Build-CddaVoxel.ps1 -Stage Baseline
 #   .\Build-CddaVoxel.ps1 -Stage Fork    re-run fork stage only
+#   .\Build-CddaVoxel.ps1 -Stage Real    applied fork WITH hooks H1-H8
+#                                        (needs tools\fork-apply\apply_fork.py);
+#                                        builds the playable cataclysm.exe
+#                                        Launch-RealCdda.ps1 runs
 #   .\Build-CddaVoxel.ps1 -DryRun        print the plan, touch nothing
 #   .\Build-CddaVoxel.ps1 -SkipFullSuite quick: builds + 0.1 + [voxel] only
 #
@@ -15,7 +20,7 @@
 # build-cdda-voxel.sh there.
 
 param(
-    [ValidateSet("All", "Baseline", "Fork")]
+    [ValidateSet("All", "Baseline", "Fork", "Real")]
     [string]$Stage = "All",
     [int]$Jobs = 0,
     [string]$WorkDir = "",
