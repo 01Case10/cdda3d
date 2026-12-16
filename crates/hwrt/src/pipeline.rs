@@ -143,7 +143,7 @@ fn uniforms(
     jitter: [f32; 2],
     size: (u32, u32),
     shadows_active: bool,
-    rtao_active: bool,
+    ao_mode: u32,
     level_blocks: f32,
     textures_present: bool,
 ) -> HwUniforms {
@@ -171,7 +171,7 @@ fn uniforms(
         ],
         cam_right: [right.x, right.y, right.z, camera.aspect],
         cam_up: [up.x, up.y, up.z, 0.0],
-        params: [size.0, size.1, u32::from(shadows_active), u32::from(rtao_active)],
+        params: [size.0, size.1, u32::from(shadows_active), ao_mode],
         tex_params: [
             level_blocks,
             if textures_present { 1.0 } else { 0.0 },
@@ -1238,8 +1238,17 @@ impl HwRtRenderer {
         // depth 2 the primary path still runs, unshadowed.
         let shadows_active = config.shadows && self.shared.max_recursion_depth >= 2;
         // RTAO rays are nested traceRays from closest-hit,
-        // same recursion constraint as shadow rays.
-        let rtao_active = config.rtao && self.shared.max_recursion_depth >= 2;
+        // same recursion constraint as shadow rays: without
+        // depth 2 RayTraced falls back to occupancy. None
+        // (GTAO mode) holds regardless — shade AO off.
+        let ao_mode = match config.ao {
+            treebuild::render::AoShade::RayTraced
+                if self.shared.max_recursion_depth < 2 =>
+            {
+                treebuild::render::AoShade::Occupancy.as_u32()
+            }
+            ao => ao.as_u32(),
+        };
         // Queue-ordered ahead of this submit, so sharing one
         // uniform buffer across in-flight traces is safe.
         self.shared.queue.write_buffer(
@@ -1252,7 +1261,7 @@ impl HwRtRenderer {
                 jitter,
                 size,
                 shadows_active,
-                rtao_active,
+                ao_mode,
                 self.level_blocks,
                 self.textures_present,
             )),

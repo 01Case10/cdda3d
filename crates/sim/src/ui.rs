@@ -69,7 +69,7 @@ use std::path::PathBuf;
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use proto::{
-    HudLogEntryT, HudLogSegmentT, HudViewT, MenuDetailT, MenuGroupT, MenuLineT, MenuRowKind,
+    AoMode, HudLogEntryT, HudLogSegmentT, HudViewT, MenuDetailT, MenuGroupT, MenuLineT, MenuRowKind,
     MenuRowT, MenuViewT, MsgCategory, MsgSegKind, UiFrameT, UiMode, VideoRequestKind, VideoResolutionT,
     VideoSettingsRequestT, VideoStateT, WindowMode,
 };
@@ -1794,6 +1794,11 @@ pub struct VideoHolder {
     /// Milliseconds before auto-revert at echo time (the
     /// engine re-echoes each whole second). 0 = none.
     pub confirm_remaining_ms: u32,
+    /// Ambient-occlusion mode (AO-modes lane, 2026-12-15),
+    /// sanitised to an explicit mode on ingest: an
+    /// Unspecified echo (engine predating the field)
+    /// displays RayTraced, the pre-lane behaviour.
+    pub ao: AoMode,
 }
 
 impl VideoHolder {
@@ -1844,6 +1849,14 @@ impl VideoHolder {
             } else {
                 0
             },
+            ao: match state.ao {
+                AoMode::Base => AoMode::Base,
+                AoMode::Gtao => AoMode::Gtao,
+                // RayTraced, Unspecified (old engine), and
+                // unknown future values all display the
+                // pre-lane behaviour; never a panic.
+                _ => AoMode::RayTraced,
+            },
         }
     }
 
@@ -1889,6 +1902,32 @@ impl VideoHolder {
         }
     }
 
+    /// The Ambient occlusion row's value text.
+    pub fn ao_text(&self) -> &'static str {
+        match self.ao {
+            AoMode::Base => "Base",
+            AoMode::Gtao => "GTAO",
+            _ => "Ray-traced",
+        }
+    }
+
+    /// The AO mode a cycle step picks (Base -> GTAO ->
+    /// Ray-traced, wrapping; Left reverses).
+    fn cycled_ao(&self, forward: bool) -> AoMode {
+        match (self.ao, forward) {
+            (AoMode::Base, true) => AoMode::Gtao,
+            (AoMode::Gtao, true) => AoMode::RayTraced,
+            (AoMode::RayTraced, true) => AoMode::Base,
+            (AoMode::Base, false) => AoMode::RayTraced,
+            (AoMode::RayTraced, false) => AoMode::Gtao,
+            (AoMode::Gtao, false) => AoMode::Base,
+            // Unspecified/unknown (sanitised on ingest, so
+            // unreachable in practice): cycle as RayTraced.
+            (_, true) => AoMode::Base,
+            (_, false) => AoMode::Gtao,
+        }
+    }
+
     /// The mode a cycle step picks (Windowed -> Borderless
     /// -> Fullscreen, wrapping; Left reverses).
     fn cycled_mode(&self, forward: bool) -> WindowMode {
@@ -1926,11 +1965,18 @@ impl VideoHolder {
         (w, h)
     }
 
-    /// Build the request a pick sends: both fields always
-    /// (a mode cycle carries the current resolution, a
-    /// resolution cycle the current mode). The refresh is
-    /// the engine's to decide (D3) — 0 in a request.
-    fn request(&self, mode: WindowMode, resolution: (u32, u32)) -> VideoSettingsRequestT {
+    /// Build the request a pick sends: all fields always
+    /// (a mode cycle carries the current resolution and
+    /// AO, a resolution cycle the current mode and AO, an
+    /// AO cycle the current mode and resolution). The
+    /// refresh is the engine's to decide (D3) — 0 in a
+    /// request.
+    fn request(
+        &self,
+        mode: WindowMode,
+        resolution: (u32, u32),
+        ao: AoMode,
+    ) -> VideoSettingsRequestT {
         let mut req = VideoSettingsRequestT::default();
         req.mode = mode;
         let mut res = VideoResolutionT::default();
@@ -1939,6 +1985,7 @@ impl VideoHolder {
         res.refresh_millihertz = 0;
         req.resolution = Some(Box::new(res));
         req.kind = VideoRequestKind::Pick;
+        req.ao = ao;
         req
     }
 
@@ -1947,7 +1994,7 @@ impl VideoHolder {
     /// holder's values for shape; the engine's pending
     /// state is authoritative and ignores them.
     fn confirm_request(&self, kind: VideoRequestKind) -> VideoSettingsRequestT {
-        let mut req = self.request(self.mode, self.resolution);
+        let mut req = self.request(self.mode, self.resolution, self.ao);
         req.kind = kind;
         req
     }
@@ -6114,8 +6161,8 @@ impl Ui {
         let now_pending = self.video.as_ref().is_some_and(|v| v.pending_confirm);
         if self.state == UiState::Options {
             if now_pending && !was_pending {
-                self.cursor = 7; // Keep row
-            } else if !now_pending && self.cursor > 6 {
+                self.cursor = 8; // Keep row
+            } else if !now_pending && self.cursor > 7 {
                 self.cursor = 5; // Window mode row
             }
         }
@@ -6127,12 +6174,12 @@ impl Ui {
         self.pending_video_request.take()
     }
 
-    /// The two Video rows' (label, value) text, shared by
+    /// The three Video rows' (label, value) text, shared by
     /// the grid renderer and `options_menu_view` so Classic
     /// and Modern can never disagree (row parity). Before
-    /// any echo both read "not available in this session"
+    /// any echo all read "not available in this session"
     /// (plan §2.5) — never invented values.
-    fn video_row_texts(&self) -> [(String, String); 2] {
+    fn video_row_texts(&self) -> [(String, String); 3] {
         match &self.video {
             Some(video) => [
                 (
@@ -6143,6 +6190,10 @@ impl Ui {
                     format!("Resolution: {}", video.resolution_text()),
                     video.resolution_text(),
                 ),
+                (
+                    format!("Ambient occlusion: {}", video.ao_text()),
+                    video.ao_text().to_string(),
+                ),
             ],
             None => [
                 (
@@ -6151,6 +6202,10 @@ impl Ui {
                 ),
                 (
                     "Resolution: not available in this session".to_string(),
+                    "not available in this session".to_string(),
+                ),
+                (
+                    "Ambient occlusion: not available in this session".to_string(),
                     "not available in this session".to_string(),
                 ),
             ],
@@ -7240,12 +7295,14 @@ impl Ui {
         let video_enabled = [
             self.video.is_some(),
             matches!(&self.video, Some(v) if v.mode != WindowMode::Borderless),
+            self.video.is_some(),
         ];
         for (i, (id, detail)) in [
             ("video-mode", None),
             // Plan §2.3: sizes are physical pixels; say so
             // where the row can carry a detail line.
             ("video-resolution", Some("Physical pixels.".to_string())),
+            ("video-ao", None),
         ]
         .into_iter()
         .enumerate()
@@ -7286,9 +7343,9 @@ impl Ui {
                     label.to_string(),
                     detail,
                     MenuRowKind::Row,
-                    self.cursor == i + 7,
+                    self.cursor == i + 8,
                     format!("{seconds} s"),
-                    Self::OPTIONS_SELECT_ROWS[i + 7] as i32,
+                    Self::OPTIONS_SELECT_ROWS[i + 8] as i32,
                     true,
                 ));
             }
@@ -26535,26 +26592,27 @@ impl Ui {
     }
 
     /// Options screen rows (slice 1; video rows slice 2;
-    /// keep/revert rows slice 4): the selectable rows'
-    /// grid rows — the two style radios, the three
-    /// per-menu override rows (Inventory / Crafting /
-    /// Character), the Video section's Window mode /
-    /// Resolution rows (heading on row 18), then the
-    /// Keep / Revert rows (prompt on row 21) that exist
-    /// only while a confirm is pending. Shared by the
-    /// renderer, the key handler's cursor math, and the
-    /// click hit-test, so the three can never disagree
-    /// about which row is which. The cursor indexes the
-    /// live prefix (`options_row_count`).
-    const OPTIONS_SELECT_ROWS: [usize; 9] = [5, 8, 14, 15, 16, 19, 20, 22, 23];
+    /// keep/revert rows slice 4; Ambient occlusion row
+    /// AO-modes lane): the selectable rows' grid rows —
+    /// the two style radios, the three per-menu override
+    /// rows (Inventory / Crafting / Character), the Video
+    /// section's Window mode / Resolution / Ambient
+    /// occlusion rows (heading on row 18), then the Keep /
+    /// Revert rows (prompt on row 22) that exist only
+    /// while a confirm is pending. Shared by the renderer,
+    /// the key handler's cursor math, and the click
+    /// hit-test, so the three can never disagree about
+    /// which row is which. The cursor indexes the live
+    /// prefix (`options_row_count`).
+    const OPTIONS_SELECT_ROWS: [usize; 10] = [5, 8, 14, 15, 16, 19, 20, 21, 23, 24];
 
-    /// How many Options rows are live right now: 7, or 9
+    /// How many Options rows are live right now: 8, or 10
     /// while a keep/revert confirm is pending (slice 4).
     fn options_row_count(&self) -> usize {
         if self.video.as_ref().is_some_and(|v| v.pending_confirm) {
-            9
+            10
         } else {
-            7
+            8
         }
     }
 
@@ -26665,13 +26723,14 @@ impl Ui {
             return false;
         };
         let request = match self.cursor {
-            5 => video.request(video.cycled_mode(forward), video.resolution),
+            5 => video.request(video.cycled_mode(forward), video.resolution, video.ao),
             6 => {
                 if video.mode == WindowMode::Borderless {
                     return false;
                 }
-                video.request(video.mode, video.cycled_resolution(forward))
+                video.request(video.mode, video.cycled_resolution(forward), video.ao)
             }
+            7 => video.request(video.mode, video.resolution, video.cycled_ao(forward)),
             _ => return false,
         };
         self.pending_video_request = Some(request);
@@ -26693,8 +26752,8 @@ impl Ui {
             return false;
         }
         let kind = match self.cursor {
-            7 => VideoRequestKind::Keep,
-            8 => VideoRequestKind::Revert,
+            8 => VideoRequestKind::Keep,
+            9 => VideoRequestKind::Revert,
             _ => return false,
         };
         self.pending_video_request = Some(video.confirm_request(kind));
@@ -26709,7 +26768,7 @@ impl Ui {
         if let Some(menu) = self.options_override_menu() {
             return self.options_cycle_override(menu, true);
         }
-        if self.cursor >= 7 {
+        if self.cursor >= 8 {
             return self.options_answer_confirm();
         }
         if self.cursor >= 5 {
@@ -26733,7 +26792,7 @@ impl Ui {
         if let Some(menu) = self.options_override_menu() {
             return self.options_cycle_override(menu, false);
         }
-        if self.cursor >= 7 {
+        if self.cursor >= 8 {
             return self.options_answer_confirm();
         }
         if self.cursor >= 5 {
@@ -26752,7 +26811,7 @@ impl Ui {
         if let Some(menu) = self.options_override_menu() {
             return self.options_cycle_override(menu, true);
         }
-        if self.cursor >= 7 {
+        if self.cursor >= 8 {
             return self.options_answer_confirm();
         }
         if self.cursor >= 5 {
@@ -27113,9 +27172,10 @@ impl Ui {
             self.video
                 .as_ref()
                 .is_none_or(|v| v.mode == WindowMode::Borderless),
+            self.video.is_none(),
         ];
         // Keep/revert confirm (slice 4): prompt line on
-        // row 21, Keep/Revert rows below it, only while
+        // row 22, Keep/Revert rows below it, only while
         // the echo says a confirm is pending.
         let confirm_line = self.video.as_ref().and_then(|v| v.confirm_text());
         let row_count = self.options_row_count();
@@ -27150,16 +27210,16 @@ impl Ui {
                 0 => g.text(lx, y, &modern_line, COL_FG, bg),
                 1 => g.text(lx, y, &classic_line, COL_FG, bg),
                 2..=4 => g.text(lx + 2, y, &override_lines[i - 2], COL_FG, bg),
-                5..=6 => {
+                5..=7 => {
                     let fg = if video_disabled[i - 5] { COL_DIM } else { COL_FG };
                     g.text(lx + 2, y, &video_lines[i - 5], fg, bg)
                 }
-                7 => g.text(lx + 2, y, "Keep", COL_FG, bg),
+                8 => g.text(lx + 2, y, "Keep", COL_FG, bg),
                 _ => g.text(lx + 2, y, "Revert", COL_FG, bg),
             };
         }
         if let Some(line) = &confirm_line {
-            put(g, 21, line, COL_ACCENT);
+            put(g, 22, line, COL_ACCENT);
         }
         put(g, 6, "Same actions as Classic. Nothing removed.", COL_DIM);
         put(

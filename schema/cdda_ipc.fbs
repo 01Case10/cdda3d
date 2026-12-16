@@ -923,6 +923,24 @@ enum WindowMode : ubyte {
   Fullscreen = 2,
 }
 
+/// Ambient-occlusion mode (AO-modes lane, 2026-12-15):
+/// the three-way Video row. `Base` is the pre-RTAO
+/// occupancy/mesher AO, `Gtao` the depth-only GTAO post
+/// pass (RT shade AO off), `RayTraced` the merged RTAO
+/// (raster falls back to Base). `Unspecified` is the
+/// additive default: a sender predating the field reads
+/// as unspecified — in a request the engine keeps its
+/// current mode (an old sim's mode/resolution pick must
+/// not reset AO), in a state the sim displays RayTraced
+/// (the pre-lane engine's behaviour). Additive only:
+/// never renumber.
+enum AoMode : ubyte {
+  Unspecified = 0,
+  Base = 1,
+  Gtao = 2,
+  RayTraced = 3,
+}
+
 /// One selectable resolution, physical pixels (plan §2.3: what
 /// the surface renders, not logical/scaled pixels).
 /// `refresh_millihertz` is the highest refresh the monitor
@@ -971,6 +989,11 @@ table VideoState {
   /// (the engine re-echoes as the whole-second count ticks
   /// down). 0 when `pending_confirm` is false.
   confirm_remaining_ms: uint32 = 0;
+  /// Ambient-occlusion mode (AO-modes lane, 2026-12-15):
+  /// the engine-confirmed AO the Ambient occlusion row
+  /// shows. Appended last (additive); default
+  /// Unspecified = a sender predating the field.
+  ao: AoMode = Unspecified;
 }
 
 /// What a `VideoSettingsRequest` asks for (slice 4, D7=A).
@@ -1002,6 +1025,15 @@ table VideoSettingsRequest {
   resolution: VideoResolution;
   /// Appended last (additive); default Pick = slice-2 shape.
   kind: VideoRequestKind = Pick;
+  /// Ambient-occlusion pick (AO-modes lane, 2026-12-15):
+  /// carried on every Pick like mode/resolution (an AO
+  /// cycle carries the current mode/resolution, a
+  /// mode/resolution cycle the current AO). Default
+  /// Unspecified = a sender predating the field; the
+  /// engine then keeps its current AO. AO applies live
+  /// and persists at once — no keep/revert (that is
+  /// exclusive-fullscreen only). Appended last (additive).
+  ao: AoMode = Unspecified;
 }
 
 // ---------------------------------------------------------------------------

@@ -11,10 +11,18 @@
 //! 2g/4/6/7 records:
 //!
 //! **world → fields → billboards → post → UI**
+//! (plus, in GTAO mode, the GTAO pass immediately after
+//! world — see below)
 //!
 //! - *world*: raster meshes (`scene_prep`, optionally light-baked
 //!   per Phase 7 §12) or the Sparse-Voxel-64Tree tracer
 //!   (`rt::render_rt_frame`, optionally visibility-filtered).
+//! - *gtao*: the depth-only GTAO post pass (AO-modes lane,
+//!   `crate::gtao`), only in GTAO mode, immediately after
+//!   world and before fields/billboards/fx so sprite quads
+//!   do not halo. Conditional like effect quads: not in
+//!   [`FRAME_ORDER`], recorded in `FrameStats::passes` in
+//!   canonical position when it runs.
 //! - *fields*: the fx soft-particle field pass (2g.1), depth-tested
 //!   against the world depth (for RT, the converted projected
 //!   depth).
@@ -74,6 +82,13 @@ use crate::render::{self, Renderer, CAPTURE_FORMAT};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FramePass {
     World,
+    /// AO-modes lane (2026-12-15): the depth-only GTAO
+    /// post pass over world colour+depth. Conditional
+    /// (only in GTAO mode), so not in [`FRAME_ORDER`];
+    /// when it runs it sits immediately after World,
+    /// before fields/billboards/fx, so sprite quads and
+    /// soft particles do not halo.
+    Gtao,
     Fields,
     Billboards,
     /// Slice 4: oriented effect quads (slashes + streaks). A
@@ -1758,7 +1773,8 @@ fn render_frame_inner(
         let needs_depth = defs.is_some()
             || args.billboards.is_some()
             || args.transients.is_some()
-            || args.look_cursor.is_some();
+            || args.look_cursor.is_some()
+            || args.ao_mode == crate::video::AoMode::Gtao;
         let depth = if needs_depth {
             let (depth_texture, depth_view) = render::create_depth_texture(device, (width, height));
             crate::fxwire::RtDepthConvert::new(device).draw(
@@ -2055,6 +2071,23 @@ fn composite_overlays(
     let (width, height) = size;
     let aspect = width as f32 / height as f32;
     let mut current = color;
+
+    // -- GTAO (AO-modes lane): depth-only horizon-integration
+    // AO over the world colour+depth, immediately after the
+    // world pass and before fields/billboards/fx so sprite
+    // quads do not halo. Both renderer families arrive here
+    // with the same projected-depth contract (raster depth
+    // texture / converted RT depth). RT shade AO is off in
+    // this mode (rt.rs), so there is no double AO; raster
+    // per-corner fine-prop mesher AO stays (declared gap).
+    if args.ao_mode == crate::video::AoMode::Gtao {
+        let (_, depth_view) = depth
+            .as_ref()
+            .expect("GTAO requires world depth (raster depth texture or converted RT depth)");
+        let pass = crate::gtao::GtaoPass::new(device);
+        current = pass.apply(device, queue, &current, depth_view, size);
+        stats.passes.push(FramePass::Gtao);
+    }
 
     // E1 (slice 4): the instance buffers live in the caller's
     // scratch when one is passed (the live loop reuses them

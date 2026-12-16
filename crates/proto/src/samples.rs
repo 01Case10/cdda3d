@@ -4,7 +4,7 @@
 //! cross-language golden checks so all sides assert against the same data.
 
 use crate::{
-    CraftRequirementKind, CraftRequirementMissingT, CraftRequirementsViewT, DeltaT, EffectEventT,
+    AoMode, CraftRequirementKind, CraftRequirementMissingT, CraftRequirementsViewT, DeltaT, EffectEventT,
     EffectKind, EffectsT, EntityT, EnvironmentUpdateT, Facing, FieldOnTileT, HelloAckT, HelloT,
     InputKind, InputT, LightUpdateT, LitLevel, MenuRowKind, MenuRowT, MenuViewT, MessageT,
     PickResultT, PingT, PongT, ResizeT, ShutdownT, SnapshotT, SubmapBlockT, TileChangeT, TileDefT,
@@ -818,6 +818,15 @@ pub fn sample_menu_view() -> MenuViewT {
                 "not available in this session",
                 20,
             ),
+            row(
+                "video-ao",
+                "Ambient occlusion: not available in this session",
+                None,
+                MenuRowKind::Row,
+                false,
+                "not available in this session",
+                21,
+            ),
         ]),
         cursor: 0,
         footer: Some("j/k move   Enter: select   t: Settings   Esc: back".into()),
@@ -854,6 +863,9 @@ pub fn sample_video_state() -> VideoStateT {
         native_resolution: Some(Box::new(res(2560, 1440, 144_000))),
         pending_confirm: true,
         confirm_remaining_ms: 15_000,
+        // AO-modes lane: a non-default AO rides the sample
+        // so the cross-language goldens cover the field.
+        ao: AoMode::Gtao,
     }
 }
 
@@ -870,6 +882,7 @@ pub fn sample_video_settings_request() -> VideoSettingsRequestT {
             refresh_millihertz: 0,
         })),
         kind: VideoRequestKind::Keep,
+        ao: AoMode::Gtao,
     }
 }
 
