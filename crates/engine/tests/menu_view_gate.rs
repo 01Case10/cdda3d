@@ -1612,6 +1612,12 @@ fn publish_every_modern_state_and_classic_single_frame() {
         (";e", Some("extended-desc")),
         ("|", Some("wait")),
         ("P", Some("message-log")),
+        // M3 Character family; Modern + is Equipment.
+        ("p", Some("bionics")),
+        ("[", Some("mutations")),
+        ("N", Some("medical")),
+        ("{", Some("medical")),
+        ("+", Some("equipment")),
     ];
     for (keys, menu_id) in cases {
         let (mut world, reg) = open_modern(keys);
@@ -1997,4 +2003,144 @@ fn equipment_payload_document_and_doll_composite() {
         blitz_menu::equipment_html(&mut world, &reg, Some(&atlas)),
         "empty-slot payload == in-process"
     );
+}
+
+/// M3 Bionics/Mutations/Medical: payload document ==
+/// in-process document for each staging world, ids/
+/// sections/bars render, and document clicks route
+/// (tab/search/heading/row via menu-action, Activate/
+/// treatment via action_keys / menu-action) to the sim.
+#[test]
+fn m3_payload_documents_match_and_clicks_route() {
+    // Bionics.
+    let (mut world, reg) =
+        blitz_menu::open_bionics_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("bionics staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("bionics"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::bionics_html(&world, &reg),
+        "payload document == in-process document (bionics)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "bio-search",
+        "bio-tab-all",
+        "bio-tab-faulty",
+        "bio-head-installed",
+        "bio-head-power",
+        "bio-power-row",
+        "bio-activate",
+        "bio-examine",
+        "bio-sort",
+        "bio-close",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("Active Defense System"), "rows: {html}");
+    assert!(html.contains("Bionic Power:"), "power header");
+    assert!(html.contains("m3-bar-power"), "power bar");
+    // Faulty tab click routes and switches.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#bio-tab-faulty");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("tab click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:bio-tab-faulty"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui.bio_tab(), sim::ui::BioTab::Faulty);
+    // Activate button carries Enter (deactivate the ADS).
+    world.apply_input(&reg, &key_input('q'));
+    let (mut world, reg) =
+        blitz_menu::open_bionics_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("bionics staging");
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#bio-activate");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("activate click resolves");
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0].kind, InputKind::Key);
+    assert_eq!(inputs[0].key_code, KEY_ENTER);
+    assert!(world.player_bionics[0].activated, "staging activated ADS");
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert!(!world.player_bionics[0].activated, "click deactivated");
+
+    // Mutations.
+    let (mut world, reg) =
+        blitz_menu::open_mutations_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("mutations staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("mutations"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::mutations_html(&world, &reg),
+        "payload document == in-process document (mutations)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "mut-search",
+        "mut-tab-positive",
+        "mut-tab-activatable",
+        "mut-head-traits",
+        "mut-head-categories",
+        "mut-activate",
+        "mut-examine",
+        "mut-close",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("Weak Photophore"), "rows");
+    assert!(html.contains("Near-Sighted"), "negative row in All");
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#mut-tab-negative");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("tab click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:mut-tab-negative"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui.mut_tab(), sim::ui::MutTab::Negative);
+
+    // Medical (Body tab staging).
+    let (mut world, reg) =
+        blitz_menu::open_medical_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("medical staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("medical"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::medical_html(&world, &reg),
+        "payload document == in-process document (medical)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "med-tab-body",
+        "med-tab-medical",
+        "med-part-0",
+        "med-part-1",
+        "med-head-conditions",
+        "med-close",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("Left leg"), "part rows");
+    assert!(html.contains("40/100"), "torso HP column");
+    assert!(html.contains("m3-bar"), "HP bars");
+    assert!(html.contains("Apply bandage"), "treatment button: {html}");
+    // Medical tab click switches state, same screen.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#med-tab-medical");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("tab click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:med-tab-medical"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui_state(), sim::ui::UiState::Medical);
 }

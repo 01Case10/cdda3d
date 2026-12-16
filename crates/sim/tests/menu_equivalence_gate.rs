@@ -2417,28 +2417,27 @@ fn t_mis_bionics_mutations_medical_sort_armor_open() {
         assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
     }
     assert_eq!(classic.game_turn, turn, "info screens are not turns");
-    // (b) Modern interim: same Classic grids, no publish.
+    // (b) Modern M3: p/[/N/{ publish MenuView + seated
+    // HUD; + routes to Equipment (sort armor folds in).
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    for (opener, want, token) in [
-        ('p', sim::ui::UiState::Bionics, "Bionic Power:"),
-        ('[', sim::ui::UiState::Mutations, "Mutations"),
-        ('N', sim::ui::UiState::Medical, "HEALTH"),
-        ('{', sim::ui::UiState::BodyStatus, "Body status"),
-        ('+', sim::ui::UiState::SortArmor, "Sort Armor"),
+    for (opener, want, menu_id) in [
+        ('p', sim::ui::UiState::Bionics, "bionics"),
+        ('[', sim::ui::UiState::Mutations, "mutations"),
+        ('N', sim::ui::UiState::Medical, "medical"),
+        ('{', sim::ui::UiState::BodyStatus, "medical"),
+        ('+', sim::ui::UiState::Equipment, "equipment"),
     ] {
         let msgs = modern.apply_input(&reg, &key_input(opener));
-        assert_eq!(modern.ui_state(), want, "Modern interim {opener}");
+        assert_eq!(modern.ui_state(), want, "Modern M3 {opener}");
+        assert_eq!(m2_menu_id(&msgs), menu_id, "Modern M3 {opener} publish");
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-            "interim: no MenuView for {want:?} yet"
+            msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "Modern M3 {opener}: HUD seated"
         );
-        assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-            "interim: no HudView seating for {want:?} yet"
-        );
-        let rows = modern.ui_grid().row_strings();
-        assert!(contains(&rows, token), "Modern interim {opener}: {rows:?}");
         modern.apply_input(&reg, &esc_input());
+        if modern.ui_state() != sim::ui::UiState::Gameplay {
+            modern.apply_input(&reg, &esc_input());
+        }
         assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
     }
 }
@@ -3551,4 +3550,380 @@ fn t_equipment_entry() {
     drive(&mut classic, &reg, "i");
     menu_action(&mut classic, &reg, "uni-equipment");
     assert_ne!(classic.ui_state(), sim::ui::UiState::Equipment, "Classic unchanged");
+}
+
+// ---------------------------------------------------------------------
+// M3 Character-family screens (plan §3 rows 5/6/7, §4 M3): Bionics
+// (p), Mutations ([), Medical/body status (N/{) as Modern Blitz
+// documents over the Classic slice-6 sim state. Sort armor folds
+// into M2b Equipment: Modern + routes there. Classic legs are the
+// parity oracle (same execute_* dispatchers).
+// ---------------------------------------------------------------------
+
+fn m3_labels(msgs: &[MessageT]) -> Vec<String> {
+    published_menu(msgs)
+        .and_then(|v| v.rows.clone())
+        .unwrap_or_default()
+        .iter()
+        .map(|r| r.label.clone().unwrap_or_default())
+        .collect()
+}
+
+fn m3_tab_labels(msgs: &[MessageT]) -> Vec<String> {
+    published_menu(msgs)
+        .and_then(|v| v.tabs.clone())
+        .unwrap_or_default()
+        .iter()
+        .map(|r| r.label.clone().unwrap_or_default())
+        .collect()
+}
+
+fn m3_buttons(msgs: &[MessageT]) -> Vec<(String, String, bool)> {
+    published_menu(msgs)
+        .and_then(|v| v.detail.clone())
+        .and_then(|d| d.buttons)
+        .unwrap_or_default()
+        .iter()
+        .map(|b| {
+            (
+                b.id.clone().unwrap_or_default(),
+                b.label.clone().unwrap_or_default(),
+                b.enabled,
+            )
+        })
+        .collect()
+}
+
+fn m3_has_hud(msgs: &[MessageT]) -> bool {
+    msgs.iter().any(|m| matches!(m, MessageT::HudView(_)))
+}
+
+fn drive_msgs(world: &mut World, reg: &DefRegistry, keys: &str) -> Vec<MessageT> {
+    let mut msgs = Vec::new();
+    for c in keys.chars() {
+        msgs = world.apply_input(reg, &key_input(c));
+    }
+    msgs
+}
+
+#[test]
+fn t_bio_toggle() {
+    // Modern: p publishes bionics MenuView + seated HUD.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    w.add_player_bionic("bio_ads"); // toggled, act 1 kJ
+    w.add_player_bionic("bio_power_storage"); // passive
+    w.add_player_bionic("bio_faulty_grossfood"); // BIONIC_FAULTY
+    w.add_player_bionic("bio_batteries"); // fueled, toggled
+    w.set_player_power(500, 10_000);
+    let turn = w.game_turn;
+    let msgs = w.apply_input(&reg, &key_input('p'));
+    assert_eq!(w.ui_state(), sim::ui::UiState::Bionics);
+    assert_eq!(m2_menu_id(&msgs), "bionics");
+    assert!(m3_has_hud(&msgs), "HUD seated over bionics");
+    assert_eq!(m3_tab_labels(&msgs), ["All", "Active", "Passive", "Faulty"]);
+    let labels = m3_labels(&msgs);
+    assert!(labels.iter().any(|l| l.contains("Active Defense System")), "{labels:?}");
+    assert!(labels.iter().any(|l| l.contains("Power Storage")), "All includes passive: {labels:?}");
+    let view = published_menu(&msgs).unwrap();
+    assert!(
+        view.header_line.as_deref().unwrap_or("").contains("Bionic Power:"),
+        "power header as Classic: {:?}",
+        view.header_line
+    );
+    // Faulty tab: exactly the BIONIC_FAULTY def.
+    let msgs = menu_action(&mut w, &reg, "bio-tab-faulty");
+    let labels = m3_labels(&msgs);
+    assert!(labels.iter().any(|l| l.contains("Taste Fouler")), "{labels:?}");
+    assert!(!labels.iter().any(|l| l.contains("Active Defense")), "{labels:?}");
+    // Passive tab: passive + faulty (not activatable).
+    let msgs = menu_action(&mut w, &reg, "bio-tab-passive");
+    let labels = m3_labels(&msgs);
+    assert!(labels.iter().any(|l| l.contains("Power Storage")), "{labels:?}");
+    assert!(!labels.iter().any(|l| l.contains("Battery System")), "{labels:?}");
+    // Search: click search, type, rows narrow; Esc clears, stays open.
+    menu_action(&mut w, &reg, "bio-tab-all");
+    menu_action(&mut w, &reg, "bio-search");
+    let msgs = drive_msgs(&mut w, &reg, "battery");
+    let labels = m3_labels(&msgs);
+    assert!(labels.iter().any(|l| l.contains("Battery System")), "{labels:?}");
+    assert!(!labels.iter().any(|l| l.contains("Power Storage")), "search narrows: {labels:?}");
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Bionics, "Esc clears filter, not close");
+    // bio_ads row (index 0) is the cursor row; Activate button
+    // applicable-only: fueled Refuel absent for bio_ads,
+    // present for bio_batteries.
+    let msgs = w.ui_messages(&reg);
+    let buttons = m3_buttons(&msgs);
+    assert!(buttons.iter().any(|(id, _, en)| id == "bio-activate" && *en), "{buttons:?}");
+    assert!(!buttons.iter().any(|(id, _, _)| id == "bio-refuel"), "refuel applicable-only: {buttons:?}");
+    let msgs = menu_action(&mut w, &reg, "bio-row-3");
+    let buttons = m3_buttons(&msgs);
+    assert!(buttons.iter().any(|(id, _, _)| id == "bio-refuel"), "fueled refuel: {buttons:?}");
+    // Passive row: no Activate button (applicable-only).
+    let msgs = menu_action(&mut w, &reg, "bio-row-1");
+    let buttons = m3_buttons(&msgs);
+    assert!(!buttons.iter().any(|(id, _, _)| id == "bio-activate"), "passive no activate: {buttons:?}");
+    // Refusal parity: 500 J < 1 kJ, Enter on bio_ads refuses, no turn.
+    menu_action(&mut w, &reg, "bio-row-0");
+    w.apply_input(&reg, &enter_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Bionics, "refusal stays");
+    assert_eq!(w.player_power, (500, 10_000));
+    assert_eq!(w.game_turn, turn, "refusal is not a turn");
+    // Fund + activate: pays 1 kJ, powered, one turn, stays open.
+    w.set_player_power(5_000, 10_000);
+    let msgs = w.apply_input(&reg, &enter_input());
+    assert_eq!(w.player_power.0, 4_000);
+    assert!(w.player_bionics[0].activated);
+    assert_eq!(w.game_turn, turn + 1);
+    assert_eq!(m2_menu_id(&msgs), "bionics", "stays on bionics");
+    // Deactivate: deact 0.
+    w.apply_input(&reg, &enter_input());
+    assert!(!w.player_bionics[0].activated);
+    assert_eq!(w.player_power.0, 4_000);
+    // Collapsible INSTALLED section hides rows, heading remains.
+    let msgs = menu_action(&mut w, &reg, "bio-head-installed");
+    let labels = m3_labels(&msgs);
+    assert!(labels.iter().any(|l| l.contains("INSTALLED")), "{labels:?}");
+    assert!(!labels.iter().any(|l| l.contains("Active Defense")), "collapsed hides rows: {labels:?}");
+    menu_action(&mut w, &reg, "bio-head-installed");
+    // Esc/q close clean, no extra turn for open/nav.
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
+    // Classic leg: same toggle effect + turn + refusal.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    classic.add_player_bionic("bio_ads");
+    classic.set_player_power(500, 10_000);
+    let cturn = classic.game_turn;
+    drive(&mut classic, &reg, "p");
+    classic.apply_input(&reg, &enter_input());
+    assert_eq!(classic.player_power, (500, 10_000), "classic refusal");
+    assert_eq!(classic.game_turn, cturn);
+    classic.set_player_power(5_000, 10_000);
+    classic.apply_input(&reg, &enter_input());
+    assert_eq!(classic.player_power.0, 4_000);
+    assert!(classic.player_bionics[0].activated);
+    assert_eq!(classic.game_turn, cturn + 1);
+    // Empty honest state.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    let msgs = w.apply_input(&reg, &key_input('p'));
+    assert_eq!(m2_menu_id(&msgs), "bionics");
+    let view = published_menu(&msgs).unwrap();
+    assert!(
+        view.list_note.as_deref().unwrap_or("").contains("No bionics installed"),
+        "empty note: {:?}",
+        view.list_note
+    );
+}
+
+#[test]
+fn t_mut_activate() {
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    w.add_player_trait("BIOLUM1"); // active, cost 9 kcal, points +2
+    w.add_player_trait("TOUGH"); // passive, points +2
+    w.add_player_trait("MYOPIC"); // passive, points -2
+    let turn = w.game_turn;
+    let hunger = w.player_vitals.hunger;
+    let msgs = w.apply_input(&reg, &key_input('['));
+    assert_eq!(w.ui_state(), sim::ui::UiState::Mutations);
+    assert_eq!(m2_menu_id(&msgs), "mutations");
+    assert!(m3_has_hud(&msgs), "HUD seated over mutations");
+    assert_eq!(
+        m3_tab_labels(&msgs),
+        ["All", "Positive", "Negative", "Activatable"]
+    );
+    let labels = m3_labels(&msgs);
+    assert!(labels.iter().any(|l| l.contains("Weak Photophore")), "{labels:?}");
+    assert!(labels.iter().any(|l| l.contains("Near-Sighted")), "{labels:?}");
+    // Negative tab: exactly MYOPIC.
+    let msgs = menu_action(&mut w, &reg, "mut-tab-negative");
+    let labels = m3_labels(&msgs);
+    assert!(labels.iter().any(|l| l.contains("Near-Sighted")), "{labels:?}");
+    assert!(!labels.iter().any(|l| l.contains("Tough")), "{labels:?}");
+    // Activatable tab: exactly BIOLUM1.
+    let msgs = menu_action(&mut w, &reg, "mut-tab-activatable");
+    let labels = m3_labels(&msgs);
+    assert!(labels.iter().any(|l| l.contains("Weak Photophore")), "{labels:?}");
+    assert!(!labels.iter().any(|l| l.contains("Tough")), "{labels:?}");
+    // Passive detail: no Activate button.
+    menu_action(&mut w, &reg, "mut-tab-all");
+    let msgs = menu_action(&mut w, &reg, "mut-row-1");
+    let buttons = m3_buttons(&msgs);
+    assert!(!buttons.iter().any(|(id, _, _)| id == "mut-activate"), "passive no activate: {buttons:?}");
+    // Search narrows.
+    menu_action(&mut w, &reg, "mut-search");
+    let msgs = drive_msgs(&mut w, &reg, "photo");
+    let labels = m3_labels(&msgs);
+    assert!(labels.iter().any(|l| l.contains("Weak Photophore")), "{labels:?}");
+    assert!(!labels.iter().any(|l| l.contains("Tough")), "{labels:?}");
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Mutations);
+    // Activate BIOLUM1: hunger +9, powered, closes, one turn.
+    menu_action(&mut w, &reg, "mut-row-0");
+    w.apply_input(&reg, &enter_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay, "activation closes (Classic)");
+    assert_eq!(w.player_vitals.hunger, hunger + 9, "kcal cost drains hunger");
+    assert!(w.player_traits[0].powered, "powered");
+    assert_eq!(w.game_turn, turn + 1);
+    // Classic leg: same effect.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    classic.add_player_trait("BIOLUM1");
+    let cturn = classic.game_turn;
+    let chunger = classic.player_vitals.hunger;
+    drive(&mut classic, &reg, "[");
+    classic.apply_input(&reg, &enter_input());
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
+    assert_eq!(classic.player_vitals.hunger, chunger + 9);
+    assert!(classic.player_traits[0].powered);
+    assert_eq!(classic.game_turn, cturn + 1);
+    // Refusal parity: thirst past threshold blocks ADRENALINE2.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    w.add_player_trait("ADRENALINE2");
+    w.player_vitals.thirst = 401;
+    let turn = w.game_turn;
+    w.apply_input(&reg, &key_input('['));
+    w.apply_input(&reg, &enter_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Mutations, "refusal stays");
+    assert!(!w.player_traits[0].powered);
+    assert_eq!(w.game_turn, turn, "refusal spends no turn");
+    // Empty honest state.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    let msgs = w.apply_input(&reg, &key_input('['));
+    assert_eq!(m2_menu_id(&msgs), "mutations");
+    let view = published_menu(&msgs).unwrap();
+    assert!(
+        view.list_note.as_deref().unwrap_or("").contains("None"),
+        "empty note: {:?}",
+        view.list_note
+    );
+}
+
+#[test]
+fn t_med_treat() {
+    // Modern N: Medical tab; { : Body tab. One screen id.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    w.player_parts[1] = 40; // torso (BP_TORSO=1)
+    w.add_player_effect(sim::world::EffectEntry {
+        id: "bleed".to_string(),
+        name: "bleed".to_string(),
+        intensity: 3,
+        duration_seconds: None,
+    });
+    m2_add(&mut w, &reg, "bandages", 1);
+    let bandages = reg.id_of(sim::Kind::Item, "bandages");
+    let turn = w.game_turn;
+    let msgs = w.apply_input(&reg, &key_input('N'));
+    assert_eq!(w.ui_state(), sim::ui::UiState::Medical);
+    assert_eq!(m2_menu_id(&msgs), "medical");
+    assert!(m3_has_hud(&msgs), "HUD seated over medical");
+    assert_eq!(m3_tab_labels(&msgs), ["Body", "Medical"]);
+    // Body tab click: part rows with HP, conditions section.
+    let msgs = menu_action(&mut w, &reg, "med-tab-body");
+    assert_eq!(w.ui_state(), sim::ui::UiState::BodyStatus);
+    let labels = m3_labels(&msgs);
+    assert!(labels.iter().any(|l| l.contains("Torso")), "{labels:?}");
+    assert!(labels.iter().any(|l| l.contains("CONDITIONS")), "{labels:?}");
+    let view = published_menu(&msgs).unwrap();
+    let torso = view.rows.as_ref().unwrap().iter()
+        .find(|r| r.id.as_deref() == Some("med-part-1"))
+        .expect("torso part row");
+    assert_eq!(torso.count, 40, "HP rides row count for the bar");
+    // Select torso: detail + inventory-gated treatment button.
+    let msgs = menu_action(&mut w, &reg, "med-part-1");
+    let buttons = m3_buttons(&msgs);
+    let treat = buttons.iter()
+        .find(|(id, _, _)| id.starts_with("med-treat-"))
+        .unwrap_or_else(|| panic!("treatment button: {buttons:?}"));
+    assert!(treat.1.contains("bandage"), "names carried item: {:?}", treat.1);
+    assert!(treat.2, "enabled when carried");
+    let treat_id = treat.0.clone();
+    // Treat: shared Apply/heal dispatcher — consumed, bandaged,
+    // bleed removed, closes, turn advances (Classic A leg below).
+    menu_action(&mut w, &reg, &treat_id);
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
+    assert!(!w.carried_items().iter().any(|&(i, _)| i == bandages), "bandages consumed");
+    assert!(w.player_effects.iter().any(|e| e.id == "bandaged"), "bandaged effect");
+    assert!(!w.player_effects.iter().any(|e| e.id == "bleed"), "bleed removed");
+    assert!(w.game_turn > turn, "treatment takes time");
+    // Classic leg: N, A, select bandage, Enter — same outcome.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    classic.player_parts[1] = 40;
+    classic.add_player_effect(sim::world::EffectEntry {
+        id: "bleed".to_string(),
+        name: "bleed".to_string(),
+        intensity: 3,
+        duration_seconds: None,
+    });
+    m2_add(&mut classic, &reg, "bandages", 1);
+    drive(&mut classic, &reg, "NA");
+    assert_eq!(classic.ui_state(), sim::ui::UiState::VerbSelect);
+    drive(&mut classic, &reg, "bandage");
+    classic.apply_input(&reg, &enter_input());
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
+    assert!(!classic.carried_items().iter().any(|&(i, _)| i == bandages));
+    assert!(classic.player_effects.iter().any(|e| e.id == "bandaged"));
+    assert!(!classic.player_effects.iter().any(|e| e.id == "bleed"));
+    // No treatment items: honest disabled state, no invented button.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    w.player_parts[1] = 40;
+    let msgs = w.apply_input(&reg, &key_input('{'));
+    assert_eq!(w.ui_state(), sim::ui::UiState::BodyStatus);
+    assert_eq!(m2_menu_id(&msgs), "medical");
+    // Torso is the opening cursor part.
+    let msgs = w.ui_messages(&reg);
+    let buttons = m3_buttons(&msgs);
+    assert!(
+        !buttons.iter().any(|(id, _, en)| id.starts_with("med-treat-") && *en),
+        "no enabled treatment without inventory: {buttons:?}"
+    );
+    let view = published_menu(&msgs).unwrap();
+    let notes = format!("{:?}", view.detail.as_ref().unwrap().notes);
+    assert!(notes.contains("No treatment items carried"), "honest note: {notes}");
+    // Stale treatment click refuses: no turn, stays.
+    let turn = w.game_turn;
+    menu_action(&mut w, &reg, "med-treat-999");
+    assert_eq!(w.game_turn, turn);
+    assert_eq!(w.ui_state(), sim::ui::UiState::BodyStatus);
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
+}
+
+#[test]
+fn t_armor_reorder() {
+    // Modern + routes to Equipment (no separate sort-armor screen);
+    // layer reorder there == Classic + s splice (t_equipment_layers
+    // covers the buttons; this gates the + routing itself).
+    let (mut w, reg) = equip_lab(MenuStyle::Modern);
+    let id = |s: &str| reg.id_of(sim::Kind::Item, s);
+    let turn = w.game_turn;
+    let msgs = w.apply_input(&reg, &key_input('+'));
+    assert_eq!(w.ui_state(), sim::ui::UiState::Equipment, "Modern + -> equipment");
+    assert_eq!(m2_menu_id(&msgs), "equipment");
+    assert!(m3_has_hud(&msgs), "HUD seated");
+    assert_eq!(w.game_turn, turn, "open is not a turn");
+    // Reorder via layer button: Kevlar outer past backpack.
+    let view = published_menu(&msgs).unwrap();
+    let kevlar_row = view.equip_slots.as_ref().unwrap().iter()
+        .flat_map(|s| s.rows.clone().unwrap_or_default())
+        .find(|r| r.label.as_deref().unwrap_or("").contains("Kevlar vest")).unwrap();
+    menu_action(&mut w, &reg, &kevlar_row.id.clone().unwrap());
+    menu_action(&mut w, &reg, "eq-layer-up");
+    assert_eq!(
+        w.worn_items(),
+        [id("dress_shirt"), id("backpack"), id("kevlar"), id("jeans"), id("sneakers")],
+        "Modern + reorder"
+    );
+    assert_eq!(w.game_turn, turn, "reorder no turn");
+    w.apply_input(&reg, &key_input('q'));
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay, "q returns clean");
+    // Classic + unchanged: Sort Armor screen, same splice order.
+    let (mut classic, reg) = equip_lab(MenuStyle::Classic);
+    let msgs = classic.apply_input(&reg, &key_input('+'));
+    assert_eq!(classic.ui_state(), sim::ui::UiState::SortArmor, "Classic + unchanged");
+    assert!(!msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))), "Classic single frame");
+    drive(&mut classic, &reg, "jsj");
+    assert_eq!(
+        classic.worn_items(),
+        [id("dress_shirt"), id("backpack"), id("kevlar"), id("jeans"), id("sneakers")],
+        "Classic splice same order"
+    );
 }

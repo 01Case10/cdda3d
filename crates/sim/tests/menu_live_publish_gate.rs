@@ -705,3 +705,98 @@ fn m2b_equipment_publish_and_dispatch() {
     assert!(world.is_worn(id("vest_leather")), "swap applied");
     assert!(!world.is_worn(id("kevlar")), "old item taken off");
 }
+
+/// M3: Bionics/Mutations/Medical/Body publish
+/// HudView -> MenuView -> UiFrame with tabs/rows/detail
+/// on the wire; menu-action dispatch (tabs, search,
+/// headings, rows, treatment) goes through the live
+/// path; Modern `+` publishes Equipment. Classic p/[/N/
+/// {/+ publish the single UiFrame and ignore menu-actions.
+#[test]
+fn m3_character_family_publish_and_dispatch() {
+    // Bionics.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    world.add_player_bionic("bio_ads");
+    world.add_player_bionic("bio_faulty_grossfood");
+    world.set_player_power(5_000, 10_000);
+    let msgs = world.apply_input(&reg, &key_input('p'));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    let _ = hud(&msgs);
+    let view = menu(&msgs);
+    assert_eq!(view.menu_id.as_deref(), Some("bionics"));
+    let tab_labels: Vec<&str> = view.tabs.as_deref().unwrap_or(&[]).iter()
+        .map(|t| t.label.as_deref().unwrap_or("")).collect();
+    assert_eq!(tab_labels, ["All", "Active", "Passive", "Faulty"]);
+    assert!(view.header_line.as_deref().unwrap_or("").contains("Bionic Power:"));
+    assert!(view.detail.as_ref().unwrap().buttons.as_deref().unwrap_or(&[])
+        .iter().any(|b| b.id.as_deref() == Some("bio-activate")));
+    let msgs = world.apply_input(&reg, &menu_action("bio-tab-faulty"));
+    let view = menu(&msgs);
+    assert!(view.rows.as_deref().unwrap_or(&[]).iter()
+        .any(|r| r.label.as_deref() == Some("Taste Fouler")));
+    assert!(!view.rows.as_deref().unwrap_or(&[]).iter()
+        .any(|r| r.label.as_deref() == Some("Active Defense System")));
+    // Search dispatch: click + type narrows, Esc clears.
+    world.apply_input(&reg, &menu_action("bio-tab-all"));
+    world.apply_input(&reg, &menu_action("bio-search"));
+    let mut msgs = Vec::new();
+    for c in "taste".chars() {
+        msgs = world.apply_input(&reg, &key_input(c));
+    }
+    let view = menu(&msgs);
+    assert_eq!(view.search_text.as_deref(), Some("taste"));
+    assert!(view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "editing"));
+    // Mutations.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    world.add_player_trait("BIOLUM1");
+    world.add_player_trait("MYOPIC");
+    let msgs = world.apply_input(&reg, &key_input('['));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    let view = menu(&msgs);
+    assert_eq!(view.menu_id.as_deref(), Some("mutations"));
+    let tab_labels: Vec<&str> = view.tabs.as_deref().unwrap_or(&[]).iter()
+        .map(|t| t.label.as_deref().unwrap_or("")).collect();
+    assert_eq!(tab_labels, ["All", "Positive", "Negative", "Activatable"]);
+    let msgs = world.apply_input(&reg, &menu_action("mut-tab-negative"));
+    let view = menu(&msgs);
+    assert!(view.rows.as_deref().unwrap_or(&[]).iter()
+        .any(|r| r.label.as_deref() == Some("Near-Sighted")));
+    // Medical + Body: one menu_id, tab flag flips.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    world.player_parts[1] = 40;
+    world.carried_add(reg.id_of(sim::defs::Kind::Item, "bandages"));
+    let msgs = world.apply_input(&reg, &key_input('N'));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    let view = menu(&msgs);
+    assert_eq!(view.menu_id.as_deref(), Some("medical"));
+    assert!(view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "tab:medical"));
+    let msgs = world.apply_input(&reg, &menu_action("med-tab-body"));
+    let view = menu(&msgs);
+    assert!(view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "tab:body"));
+    let torso = view.rows.as_deref().unwrap_or(&[]).iter()
+        .find(|r| r.id.as_deref() == Some("med-part-1")).expect("torso row");
+    assert_eq!(torso.count, 40, "HP for the bar on the wire");
+    // Treatment dispatch through Apply/heal.
+    let msgs = world.apply_input(&reg, &menu_action("med-part-1"));
+    let view = menu(&msgs);
+    let treat = view.detail.as_ref().unwrap().buttons.as_deref().unwrap_or(&[])
+        .iter().find(|b| b.id.as_deref().unwrap_or("").starts_with("med-treat-"))
+        .expect("treatment button").id.clone().unwrap();
+    world.apply_input(&reg, &menu_action(&treat));
+    assert!(world.player_effects.iter().any(|e| e.id == "bandaged"));
+    // Modern + publishes Equipment.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let msgs = world.apply_input(&reg, &key_input('+'));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("equipment"));
+    // Classic: single UiFrame, menu-actions ignored.
+    for opener in ['p', '[', 'N', '{', '+'] {
+        let (mut world, reg) = build_lab(MenuStyle::Classic);
+        let msgs = world.apply_input(&reg, &key_input(opener));
+        assert_eq!(kinds(&msgs), ["UiFrame"], "Classic {opener} single frame");
+        let state = world.ui_state();
+        let msgs = world.apply_input(&reg, &menu_action("bio-tab-faulty"));
+        assert!(msgs.is_empty(), "Classic ignores menu-action {opener}");
+        assert_eq!(world.ui_state(), state);
+    }
+}

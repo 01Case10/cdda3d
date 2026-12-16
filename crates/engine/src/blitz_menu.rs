@@ -154,6 +154,10 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
         // M1: Help + List items (mockups 12/11).
         Some("help") => return help_view_html(view),
         Some("list-items") => return list_view_html(view),
+        // M3 Character family (mockups 05/06/07).
+        Some("bionics") => return bionics_view_html(view),
+        Some("mutations") => return mutations_view_html(view),
+        Some("medical") => return medical_view_html(view),
         _ => {}
     }
     let rows = view.rows.as_deref().unwrap_or(&[]);
@@ -1094,7 +1098,10 @@ fn m1_detail_html(view: &MenuViewT) -> String {
     }
     let mut buttons = String::new();
     for b in detail.buttons.as_deref().unwrap_or(&[]) {
-        let primary = if matches!(pstr(&b.id), "help-open" | "list-examine") && b.enabled {
+        let primary = if (matches!(pstr(&b.id), "help-open" | "list-examine")
+            || b.selected)
+            && b.enabled
+        {
             " primary"
         } else {
             ""
@@ -1142,8 +1149,13 @@ fn m1_header_html(view: &MenuViewT, search_id: &str, placeholder: &str) -> Strin
     let mut tabs = String::new();
     for tab in view.tabs.as_deref().unwrap_or(&[]) {
         let sel = if tab.selected { " selected" } else { "" };
+        let count = if tab.count > 0 {
+            format!(" ({})", tab.count)
+        } else {
+            String::new()
+        };
         tabs.push_str(&format!(
-            r#"<div class="rem-tab{sel}" id="{}">{}</div>"#,
+            r#"<div class="rem-tab{sel}" id="{}">{}{count}</div>"#,
             escape_html(pstr(&tab.id)),
             esc(pstr(&tab.label))
         ));
@@ -1251,6 +1263,157 @@ fn list_view_html(view: &MenuViewT) -> String {
         esc(pstr(&view.title)),
         esc(pstr(&view.header_line)),
         m1_header_html(view, "list-search", "nearby..."),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// Shared M3 row rendering (Bionics/Mutations/Medical):
+/// collapsible headings, status at the right
+/// (`checked_text`), columns, and HP/power bars whose
+/// width is the payload row `count` percent (part HP /
+/// power pct, sim-computed — the template invents no
+/// numbers).
+fn m3_rows_html(view: &MenuViewT) -> String {
+    let mut rows = String::new();
+    let note = pstr(&view.list_note);
+    if !note.is_empty() {
+        rows.push_str(&format!(
+            r#"<div class="rem-line rem-dim">{}</div>"#,
+            esc(note)
+        ));
+    }
+    for row in view.rows.as_deref().unwrap_or(&[]) {
+        let id = pstr(&row.id);
+        if row.kind == MenuRowKind::Heading {
+            let mark = if row.collapsed { "[+]" } else { "[-]" };
+            rows.push_str(&format!(
+                r#"<div class="m1-heading" id="{}">{mark} {} ({})</div>"#,
+                escape_html(id),
+                esc(pstr(&row.label)),
+                row.count
+            ));
+            continue;
+        }
+        let sel = if row.selected { " selected" } else { "" };
+        let disabled = if row.enabled { "" } else { " m1-row-disabled" };
+        let status = pstr(&row.checked_text);
+        let status_class = match status {
+            "active" => "m3-status m3-on",
+            "faulty" | "negative" => "m3-status m3-bad",
+            "positive" | "activatable" => "m3-status m3-good",
+            _ => "m3-status",
+        };
+        let col = row
+            .columns
+            .as_deref()
+            .and_then(|c| c.first())
+            .map(|c| c.as_str())
+            .unwrap_or("");
+        // Bars: body-part HP and the bionic power row.
+        let bar = if id.starts_with("med-part-") || id == "bio-power-row" {
+            let pct = row.count.clamp(0, 100);
+            let class = if id == "bio-power-row" {
+                "m3-bar m3-bar-power"
+            } else if pct <= 25 {
+                "m3-bar m3-bar-low"
+            } else if pct <= 55 {
+                "m3-bar m3-bar-mid"
+            } else {
+                "m3-bar"
+            };
+            format!(
+                r#"<span class="m3-bar-track"><span class="{class}" style="width:{pct}%"></span></span>"#
+            )
+        } else {
+            String::new()
+        };
+        let detail = pstr(&row.detail);
+        let detail_html = if detail.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<span class="m3-row-detail">{}</span>"#, esc(detail))
+        };
+        rows.push_str(&format!(
+            r#"<div class="rem-row{sel}{disabled}" id="{}"><span class="grow">{} {detail_html}</span>{bar}<span class="m1-col">{}</span><span class="{status_class}">{}</span></div>"#,
+            escape_html(id),
+            esc(pstr(&row.label)),
+            esc(col),
+            esc(status)
+        ));
+    }
+    rows
+}
+
+/// M3 tabs-only header (Medical: no search box in the
+/// mockup; vitals ride `header_line`).
+fn m3_tabs_html(view: &MenuViewT) -> String {
+    let mut tabs = String::new();
+    for tab in view.tabs.as_deref().unwrap_or(&[]) {
+        let sel = if tab.selected { " selected" } else { "" };
+        tabs.push_str(&format!(
+            r#"<div class="rem-tab{sel}" id="{}">{}</div>"#,
+            escape_html(pstr(&tab.id)),
+            esc(pstr(&tab.label))
+        ));
+    }
+    format!(r#"<div class="rem-tabs">{tabs}</div>"#)
+}
+
+/// The Bionics document from its payload alone (M3,
+/// mockup 05): search + All/Active/Passive/Faulty tabs,
+/// INSTALLED/POWER sections, power header, detail with
+/// applicable-only verbs.
+fn bionics_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m1_header_html(view, "bio-search", "bionics..."),
+        m3_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// The Mutations document from its payload alone (M3,
+/// mockup 06): search + All/Positive/Negative/
+/// Activatable tabs, TRAITS/CATEGORIES sections,
+/// detail with Activate only when activatable.
+fn mutations_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{}</div>
+{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        m1_header_html(view, "mut-search", "mutations..."),
+        m3_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// The Medical/body document from its payload alone
+/// (M3, mockup 07): Body/Medical tabs, part HP bars +
+/// CONDITIONS (Body) or EFFECTS/STATS (Medical),
+/// vitals header, detail + treatment buttons.
+fn medical_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m3_tabs_html(view),
+        m3_rows_html(view),
         esc(pstr(&view.footer)),
         m1_detail_html(view)
     ))
@@ -3766,9 +3929,12 @@ pub fn render_menu_frame(
         "context" => open_context_world(&defs, &scene)?,
         "help" => open_help_world(&defs, &scene)?,
         "list-items" => open_list_world(&defs, &scene)?,
+        "bionics" => open_bionics_world(&defs, &scene)?,
+        "mutations" => open_mutations_world(&defs, &scene)?,
+        "medical" => open_medical_world(&defs, &scene)?,
         other => {
             return Err(format!(
-                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-repair\", \"inventory-collapsed\", \"crafting\", \"crafting-batch\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\", \"list-items\", \"equipment\" or \"equipment-empty\")"
+                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-repair\", \"inventory-collapsed\", \"crafting\", \"crafting-batch\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\", \"list-items\", \"bionics\", \"mutations\", \"medical\", \"equipment\" or \"equipment-empty\")"
             ))
         }
     };
@@ -3999,7 +4165,9 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
         | "sel-search" | "sel-match-count" | "tr-prompt-backdrop" | "tr-prompt"
         | "rem-log-search"
         // M1 fixed template ids: Help/List search boxes.
-        | "help-search" | "list-search" => {
+        | "help-search" | "list-search"
+        // M3 fixed template ids: Bionics/Mutations search.
+        | "bio-search" | "mut-search" => {
             return true
         }
         _ => {}
@@ -5049,6 +5217,36 @@ pub fn build_list_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> 
     build_remaining_document(&list_html(world, reg), w, h)
 }
 
+/// M3 Bionics: search + tabs + sections + detail.
+pub fn bionics_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.bionics_menu_view(&view))
+}
+
+pub fn build_bionics_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&bionics_html(world, reg), w, h)
+}
+
+/// M3 Mutations: search + tabs + sections + detail.
+pub fn mutations_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.mutations_menu_view(&view))
+}
+
+pub fn build_mutations_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&mutations_html(world, reg), w, h)
+}
+
+/// M3 Medical/body: tabs + HP bars + detail/treatment.
+pub fn medical_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.medical_menu_view(&view))
+}
+
+pub fn build_medical_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&medical_html(world, reg), w, h)
+}
+
 
 
 /// Main menu: same tabs/sub-items/text as Classic,
@@ -5324,6 +5522,99 @@ pub fn open_list_world(
     world.apply_input(&reg, &key_input('e'));
     if world.ui_state() != sim::ui::UiState::ListItems {
         return Err("staging did not leave ListItems open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M3): Modern Bionics with real defs
+/// seeded (toggled ADS activated through Enter, passive
+/// storage, fueled battery system + carried batteries,
+/// faulty Taste Fouler), power partially spent.
+pub fn open_bionics_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    for id in [
+        "bio_ads",
+        "bio_adrenaline",
+        "bio_batteries",
+        "bio_power_storage",
+        "bio_faulty_grossfood",
+    ] {
+        world.add_player_bionic(id);
+    }
+    world.set_player_power(6_500, 10_000);
+    let battery = reg.id_of(sim::defs::Kind::Item, "battery");
+    for _ in 0..3 {
+        world.carried_add(battery);
+    }
+    world.apply_input(&reg, &key_input('p'));
+    world.apply_input(&reg, &enter_input());
+    if world.ui_state() != sim::ui::UiState::Bionics {
+        return Err("staging did not leave Bionics open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M3): Modern Mutations with real
+/// traits seeded (activatable photophore selected,
+/// powered night vision, passive tough, negative
+/// near-sighted).
+pub fn open_mutations_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    for id in ["BIOLUM1", "NIGHTVISION", "TOUGH", "MYOPIC"] {
+        world.add_player_trait(id);
+    }
+    world.player_traits[1].powered = true;
+    world.apply_input(&reg, &key_input('['));
+    if world.ui_state() != sim::ui::UiState::Mutations {
+        return Err("staging did not leave Mutations open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M3): Modern Medical on the Body tab
+/// (`{`): varied part HP, a bleed effect, worn Kevlar,
+/// carried bandages + disinfectant for the treatment
+/// buttons, torso selected.
+pub fn open_medical_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    world.player_parts = [82, 40, 100, 64, 78, 100];
+    world.player_vitals.pain = 12;
+    world.add_player_effect(sim::world::EffectEntry {
+        id: "bleed".to_string(),
+        name: "bleed".to_string(),
+        intensity: 3,
+        duration_seconds: None,
+    });
+    let kevlar = reg.id_of(sim::defs::Kind::Item, "kevlar");
+    world.carried_add(kevlar);
+    world.set_worn(kevlar, true);
+    for id in ["bandages", "disinfectant"] {
+        world.carried_add(reg.id_of(sim::defs::Kind::Item, id));
+    }
+    world.apply_input(&reg, &key_input('{'));
+    if world.ui_state() != sim::ui::UiState::BodyStatus {
+        return Err("staging did not leave BodyStatus open".to_string());
     }
     Ok((world, reg))
 }

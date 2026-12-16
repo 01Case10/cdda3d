@@ -2295,29 +2295,31 @@ fn sort_armor_tabs_change_side_hide_assign_invlets_help() {
     assert_eq!(state(&world), "Gameplay");
 }
 
-/// Interim Modern (slice-6 states): Classic grid under
-/// global Modern, no MenuView/HudView publish.
+/// M3 Modern (slice-6 states): Bionics/Mutations/
+/// Medical/BodyStatus publish MenuView + seated HUD;
+/// Modern `+` routes to Equipment (sort armor folds
+/// into M2b). Classic legs above are unchanged.
 #[test]
-fn interim_modern_slice6_use_classic_grid() {
-    for (opener, want, token) in [
-        ('p', "Bionics", "Bionic Power:"),
-        ('[', "Mutations", "Mutations"),
-        ('N', "Medical", "HEALTH"),
-        ('{', "BodyStatus", "Body status"),
-        ('+', "SortArmor", "Sort Armor"),
+fn modern_m3_slice6_publish_and_plus_routes_equipment() {
+    for (opener, want, menu_id) in [
+        ('p', "Bionics", "bionics"),
+        ('[', "Mutations", "mutations"),
+        ('N', "Medical", "medical"),
+        ('{', "BodyStatus", "medical"),
+        ('+', "Equipment", "equipment"),
     ] {
         let (mut world, reg) = build_lab(MenuStyle::Modern);
         let msgs = world.apply_input(&reg, &key(opener));
         assert_eq!(state(&world), want, "{opener}: {:?}", rows(&world));
+        let published = msgs.iter().find_map(|m| match m {
+            MessageT::MenuView(v) => v.menu_id.clone(),
+            _ => None,
+        });
+        assert_eq!(published.as_deref(), Some(menu_id), "M3 publish {want}");
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-            "no MenuView for interim {want}"
+            msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "HUD seating for {want}"
         );
-        assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-            "no HudView seating for interim {want}"
-        );
-        assert!(contains(&world, token), "{want}: {:?}", rows(&world));
         drive(&mut world, &reg, "q");
         assert_eq!(state(&world), "Gameplay", "{want} q closes");
     }

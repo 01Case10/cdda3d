@@ -138,3 +138,29 @@ main.m1-wrap {
 .m1-note { color: #e0a83c; line-height: 1.4; margin-top: 12px; }
 .m1-btns { display: flex; flex-direction: column; margin-top: 14px; }
 .m1-btns .rem-btn { margin-right: 0; margin-bottom: 8px; }
+
+/* M3 Bionics (mockup 05) / Mutations (06) / Medical (07):
+   status column, row detail, HP + power bars. */
+.m3-status { color: #96968e; min-width: 92px; text-align: right; }
+.m3-status.m3-on { color: #7ee08a; font-weight: bold; }
+.m3-status.m3-good { color: #7ee08a; }
+.m3-status.m3-bad { color: #ff8a8a; }
+.m3-row-detail { color: #96968e; font-size: 13px; }
+.m3-bar-track {
+  display: inline-block;
+  width: 150px;
+  height: 10px;
+  background: #1c2432;
+  border: 1px solid #3a4452;
+  border-radius: 3px;
+  margin: 4px 10px 0 10px;
+}
+.m3-bar {
+  display: block;
+  height: 10px;
+  background: #4a9e57;
+  border-radius: 2px;
+}
+.m3-bar-mid { background: #c8a83c; }
+.m3-bar-low { background: #c84a3c; }
+.m3-bar-power { background: #3c8ac8; }

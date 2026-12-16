@@ -1967,6 +1967,136 @@ impl World {
                     false
                 }
             }
+            // M3 Bionics clicks (global Modern only):
+            // search/tabs/headings/rows are mouse-only
+            // selection; verbs carry Classic keys.
+            UiState::Bionics if self.ui.modern_remaining() => {
+                if id == "bio-search" {
+                    self.ui.bio_open_search()
+                } else if let Some(tab) = match id {
+                    "bio-tab-all" => Some(crate::ui::BioTab::All),
+                    "bio-tab-active" => Some(crate::ui::BioTab::Active),
+                    "bio-tab-passive" => Some(crate::ui::BioTab::Passive),
+                    "bio-tab-faulty" => Some(crate::ui::BioTab::Faulty),
+                    _ => None,
+                } {
+                    self.ui.set_bio_tab(tab)
+                } else if id == "bio-head-installed" {
+                    self.ui.toggle_bio_section(false)
+                } else if id == "bio-head-power" {
+                    self.ui.toggle_bio_section(true)
+                } else if let Some(index) = id
+                    .strip_prefix("bio-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.bio_click_row(&view, index)
+                } else {
+                    false
+                }
+            }
+            // M3 Mutations clicks. Hiding-mode row click
+            // toggles the sprite through the centralized
+            // mutation dispatcher.
+            UiState::Mutations if self.ui.modern_remaining() => {
+                if id == "mut-search" {
+                    self.ui.mut_open_search()
+                } else if let Some(tab) = match id {
+                    "mut-tab-all" => Some(crate::ui::MutTab::All),
+                    "mut-tab-positive" => Some(crate::ui::MutTab::Positive),
+                    "mut-tab-negative" => Some(crate::ui::MutTab::Negative),
+                    "mut-tab-activatable" => {
+                        Some(crate::ui::MutTab::Activatable)
+                    }
+                    _ => None,
+                } {
+                    self.ui.set_mut_tab(tab)
+                } else if id == "mut-head-traits" {
+                    self.ui.toggle_mut_section(false)
+                } else if id == "mut-head-categories" {
+                    self.ui.toggle_mut_section(true)
+                } else if let Some(index) = id
+                    .strip_prefix("mut-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    if self.ui.mutation_hiding() {
+                        // Revalidate against the visible
+                        // rows before executing.
+                        let view = self.ui_view(reg);
+                        if self
+                            .ui
+                            .mutation_modern_rows(&view)
+                            .iter()
+                            .any(|r| r.index == index)
+                        {
+                            return self.execute_mutation_action(
+                                reg,
+                                crate::ui::MutationAction::ToggleSprite {
+                                    index,
+                                },
+                            );
+                        }
+                        false
+                    } else {
+                        let view = self.ui_view(reg);
+                        self.ui.mut_click_row(&view, index)
+                    }
+                } else {
+                    false
+                }
+            }
+            // M3 Medical/Body clicks: tab switch, section
+            // collapse, part/effect/stat selection, and
+            // treatment buttons through the shared
+            // Apply/heal dispatcher (revalidated: the
+            // carried source must still hold a heal item).
+            UiState::Medical | UiState::BodyStatus
+                if self.ui.modern_remaining() =>
+            {
+                if id == "med-tab-body" {
+                    self.ui.med_switch_tab(true)
+                } else if id == "med-tab-medical" {
+                    self.ui.med_switch_tab(false)
+                } else if let Some(section) =
+                    id.strip_prefix("med-head-")
+                {
+                    self.ui.toggle_med_section(section)
+                } else if let Some(part) = id
+                    .strip_prefix("med-part-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    self.ui.med_click_part(part)
+                } else if let Some(row) = id
+                    .strip_prefix("med-effect-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.med_click_column_row(&view, 1, row)
+                } else if let Some(row) = id
+                    .strip_prefix("med-stat-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.med_click_column_row(&view, 2, row)
+                } else if let Some(source) = id
+                    .strip_prefix("med-treat-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    match self.medical_treatments(reg).iter().find(|t| {
+                        t.source == source
+                    }) {
+                        Some(t) => {
+                            let item_id = t.id;
+                            return self.execute_apply_action(reg, item_id);
+                        }
+                        // Stale/forged click: honest no-op,
+                        // no turn, screen stays.
+                        None => false,
+                    }
+                } else {
+                    false
+                }
+            }
             _ => false,
         };
         if changed {
@@ -3204,9 +3334,17 @@ impl World {
                 self.ui_flush(reg)
             }
             // Sort armor (CDDA DEFAULTMODE `sort_armor` =
-            // `+`, slice 6): not a turn.
+            // `+`, slice 6): not a turn. M3: Modern folds
+            // sort armor into the M2b Equipment screen
+            // (layer order lives there), so Modern `+`
+            // opens Equipment; Classic `+` is unchanged.
+            // Palette/Help `+` ride this same path.
             '+' => {
-                self.ui.open(UiState::SortArmor, self.player_pos());
+                if self.ui.modern_selectors() {
+                    self.ui.open_equipment(UiState::Gameplay);
+                } else {
+                    self.ui.open(UiState::SortArmor, self.player_pos());
+                }
                 self.ui_flush(reg)
             }
             // Construction (CDDA DEFAULTMODE `construct`

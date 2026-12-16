@@ -4145,6 +4145,14 @@ impl World {
         } else {
             Vec::new()
         };
+        let medical_treatments = if matches!(
+            self.ui.state(),
+            UiState::Medical | UiState::BodyStatus
+        ) {
+            self.medical_treatments(reg)
+        } else {
+            Vec::new()
+        };
         // Slice 7 rows, built only while their state is up.
         let construction = if self.ui.state() == UiState::Construction {
             self.construction_view(reg)
@@ -4291,6 +4299,7 @@ impl World {
             mutations,
             worn_rows,
             part_rows,
+            medical_treatments,
             equipment: if self.ui.state() == UiState::Equipment {
                 Some(self.equipment_view(reg))
             } else {
@@ -4356,6 +4365,46 @@ impl World {
     // tables; ui.rs renders plain rows.
     // -----------------------------------------------------
 
+    /// Carried heal items for the M3 Medical/Body
+    /// treatment buttons: carried stacks whose def
+    /// carries a `heal` use action (the same set the
+    /// Apply/heal dispatcher accepts), in carried order.
+    pub fn medical_treatments(
+        &self,
+        reg: &DefRegistry,
+    ) -> Vec<crate::ui::UiTreatmentRow> {
+        self.carried
+            .iter()
+            .enumerate()
+            .filter_map(|(source, &(id, count))| {
+                let heal = reg
+                    .def_by_id(Kind::Item, id)
+                    .and_then(|d| d.item.as_ref())
+                    .and_then(|it| it.heal.as_ref())?;
+                let mut parts: Vec<String> = Vec::new();
+                if let Some(p) = heal.bandages_power {
+                    parts.push(format!("bandages power {p}"));
+                }
+                if let Some(p) = heal.disinfectant_power {
+                    parts.push(format!("disinfectant power {p}"));
+                }
+                if let Some(b) = heal.bleed {
+                    parts.push(format!("stops bleeding {b}"));
+                }
+                if let Some(p) = heal.limb_power {
+                    parts.push(format!("heals {p} HP (limb)"));
+                }
+                Some(crate::ui::UiTreatmentRow {
+                    source,
+                    id,
+                    name: Self::item_display_name(reg, id),
+                    count,
+                    detail: parts.join(", "),
+                })
+            })
+            .collect()
+    }
+
     /// Bionics rows (install order) joined with defs.
     pub fn bionic_rows(&self, reg: &DefRegistry) -> Vec<crate::ui::UiBionicRow> {
         self.player_bionics
@@ -4392,6 +4441,9 @@ impl World {
                     show_sprite: entry.show_sprite,
                     safe_fuel: entry.safe_fuel,
                     auto_start: entry.auto_start,
+                    faulty: def
+                        .map(|d| d.has_flag("BIONIC_FAULTY"))
+                        .unwrap_or(false),
                     def_missing: def.is_none(),
                 }
             })
@@ -4464,6 +4516,9 @@ impl World {
                     purifiable: def.map(|d| d.purifiable).unwrap_or(true),
                     show_sprite: entry.show_sprite,
                     def_missing: def.is_none(),
+                    categories: def
+                        .map(|d| d.category.clone())
+                        .unwrap_or_default(),
                 }
             })
             .collect()
@@ -5975,10 +6030,10 @@ impl World {
             | UiState::Factions
             | UiState::Diary
             | UiState::Scores
-            | UiState::Bionics
-            | UiState::Mutations
-            | UiState::Medical
-            | UiState::BodyStatus
+            // M3: Bionics/Mutations/Medical/BodyStatus
+            // follow the global style (Modern documents).
+            // SortArmor stays interim (Modern `+` routes
+            // to Equipment; declared fallback).
             | UiState::SortArmor
             | UiState::Construction
             | UiState::Zones
@@ -6110,6 +6165,12 @@ impl World {
                 UiState::VehicleInteract => self.ui.vehicle_interact_menu_view(&view),
                 // M2b Equipment (Modern-only, global style).
                 UiState::Equipment => self.ui.equipment_menu_view(&view),
+                // M3 Character family.
+                UiState::Bionics => self.ui.bionics_menu_view(&view),
+                UiState::Mutations => self.ui.mutations_menu_view(&view),
+                UiState::Medical | UiState::BodyStatus => {
+                    self.ui.medical_menu_view(&view)
+                }
                 UiState::Gameplay
                 | UiState::ActionMenu
                 | UiState::Overmap
@@ -6117,10 +6178,6 @@ impl World {
                 | UiState::Factions
                 | UiState::Diary
                 | UiState::Scores
-                | UiState::Bionics
-                | UiState::Mutations
-                | UiState::Medical
-                | UiState::BodyStatus
                 | UiState::SortArmor
                 | UiState::Construction
                 | UiState::Zones

@@ -2449,10 +2449,12 @@ impl UiState {
                 | UiState::Factions
                 | UiState::Diary
                 | UiState::Scores
-                | UiState::Bionics
-                | UiState::Mutations
-                | UiState::Medical
-                | UiState::BodyStatus
+                // M3: Bionics/Mutations/Medical/BodyStatus
+                // publish Modern documents now. SortArmor
+                // stays interim as the declared fallback:
+                // Modern `+` routes to Equipment (rules.rs),
+                // so it is unreachable in Modern except via
+                // a scene ui_start / style switch.
                 | UiState::SortArmor
                 | UiState::Construction
                 | UiState::Zones
@@ -4413,6 +4415,9 @@ pub struct UiView {
     /// SortArmor): HP, worn covering, coverage,
     /// encumbrance, protection averages.
     pub part_rows: Vec<UiPartRow>,
+    /// Carried heal items (M3; built while Medical/
+    /// BodyStatus is up) for treatment buttons.
+    pub medical_treatments: Vec<UiTreatmentRow>,
     /// M2b Equipment data (only built while Equipment
     /// is up): slot boxes, candidates, doll ids.
     pub equipment: Option<EquipmentView>,
@@ -4624,6 +4629,8 @@ pub struct UiBionicRow {
     pub show_sprite: bool,
     pub safe_fuel: bool,
     pub auto_start: bool,
+    /// Def carries BIONIC_FAULTY (M3 Faulty tab).
+    pub faulty: bool,
     /// No def in the imported table (scene-seeded id the
     /// corpus does not know): shown honestly, activation
     /// refuses by name.
@@ -4652,6 +4659,23 @@ pub struct UiMutationRow {
     pub purifiable: bool,
     pub show_sprite: bool,
     pub def_missing: bool,
+    /// Def mutation categories (M3 category section;
+    /// counts of owned traits per category, no invented
+    /// category-progress thresholds).
+    pub categories: Vec<String>,
+}
+
+/// One carried heal item for the Modern Medical/Body
+/// treatment buttons (M3): carried source (click
+/// identity, revalidated in rules), item id, display
+/// name, units, and the def heal summary line.
+#[derive(Debug, Clone, Default)]
+pub struct UiTreatmentRow {
+    pub source: usize,
+    pub id: u32,
+    pub name: String,
+    pub count: u16,
+    pub detail: String,
 }
 
 /// One worn piece for Sort Armor / body screens
@@ -5257,6 +5281,108 @@ pub enum MutationMode {
     Hiding,
     ReassignPick,
     ReassignLetter { index: usize },
+}
+
+/// M3 Modern Bionics tabs (mockup 05): All / Active
+/// (activatable, the Classic ACTIVE meaning) / Passive
+/// (not activatable) / Faulty (BIONIC_FAULTY defs,
+/// cross-cutting). Classic keeps its two tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BioTab {
+    #[default]
+    All,
+    Active,
+    Passive,
+    Faulty,
+}
+impl BioTab {
+    pub const ALL: [BioTab; 4] =
+        [BioTab::All, BioTab::Active, BioTab::Passive, BioTab::Faulty];
+    pub fn slug(self) -> &'static str {
+        match self {
+            BioTab::All => "all",
+            BioTab::Active => "active",
+            BioTab::Passive => "passive",
+            BioTab::Faulty => "faulty",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            BioTab::All => "All",
+            BioTab::Active => "Active",
+            BioTab::Passive => "Passive",
+            BioTab::Faulty => "Faulty",
+        }
+    }
+    pub fn includes(self, r: &UiBionicRow) -> bool {
+        match self {
+            BioTab::All => true,
+            BioTab::Active => r.activatable,
+            BioTab::Passive => !r.activatable,
+            BioTab::Faulty => r.faulty,
+        }
+    }
+    fn next(self) -> BioTab {
+        match self {
+            BioTab::All => BioTab::Active,
+            BioTab::Active => BioTab::Passive,
+            BioTab::Passive => BioTab::Faulty,
+            BioTab::Faulty => BioTab::All,
+        }
+    }
+}
+
+/// M3 Modern Mutations tabs (mockup 06): All /
+/// Positive (points > 0) / Negative (points < 0) /
+/// Activatable (def active). Neutral/no-points traits
+/// are in All only. Classic keeps ACTIVE/PASSIVE.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MutTab {
+    #[default]
+    All,
+    Positive,
+    Negative,
+    Activatable,
+}
+impl MutTab {
+    pub const ALL: [MutTab; 4] = [
+        MutTab::All,
+        MutTab::Positive,
+        MutTab::Negative,
+        MutTab::Activatable,
+    ];
+    pub fn slug(self) -> &'static str {
+        match self {
+            MutTab::All => "all",
+            MutTab::Positive => "positive",
+            MutTab::Negative => "negative",
+            MutTab::Activatable => "activatable",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            MutTab::All => "All",
+            MutTab::Positive => "Positive",
+            MutTab::Negative => "Negative",
+            MutTab::Activatable => "Activatable",
+        }
+    }
+    pub fn includes(self, r: &UiMutationRow) -> bool {
+        match self {
+            MutTab::All => true,
+            MutTab::Positive => r.points.is_some_and(|p| p > 0),
+            MutTab::Negative => r.points.is_some_and(|p| p < 0),
+            MutTab::Activatable => r.active,
+        }
+    }
+    fn next(self) -> MutTab {
+        match self {
+            MutTab::All => MutTab::Positive,
+            MutTab::Positive => MutTab::Negative,
+            MutTab::Negative => MutTab::Activatable,
+            MutTab::Activatable => MutTab::All,
+        }
+    }
 }
 
 /// Sort-armor execution request (slice 6), dispatched
@@ -5924,12 +6050,25 @@ pub struct Ui {
     /// examine mode, sort mode, modal sub-mode, detail
     /// scroll, notice line (CDDA popup shape).
     bionic_tab: usize,
+    /// M3 Modern bionics view state (Classic ignores):
+    /// presentation tab, search filter (mouse-opened;
+    /// letters are invlets, so no `/` FILTER binding),
+    /// collapsed INSTALLED/POWER sections.
+    bio_tab: BioTab,
+    bio_filter: TextFilter,
+    bio_installed_collapsed: bool,
+    bio_power_collapsed: bool,
     bionic_examine: bool,
     bionic_sort: BionicSort,
     bionic_mode: BionicMode,
     bionic_scroll: usize,
     /// Mutations (slice 6): tab, examine, modal, scroll.
     mutation_tab: usize,
+    /// M3 Modern mutations view state (Classic ignores).
+    mut_tab: MutTab,
+    mut_filter: TextFilter,
+    mut_traits_collapsed: bool,
+    mut_categories_collapsed: bool,
     mutation_examine: bool,
     mutation_mode: MutationMode,
     mutation_scroll: usize,
@@ -5938,6 +6077,12 @@ pub struct Ui {
     /// info scroll.
     medical_col: usize,
     medical_cursors: [usize; 3],
+    /// M3 Modern medical section collapse (Classic
+    /// ignores): CONDITIONS (Body tab), EFFECTS/STATS
+    /// (Medical tab).
+    med_conditions_collapsed: bool,
+    med_effects_collapsed: bool,
+    med_stats_collapsed: bool,
     medical_scroll: usize,
     /// Body status (slice 6): info scroll (shared
     /// `cursor` lists the parts).
@@ -6235,16 +6380,27 @@ impl Ui {
             diary_mode: DiaryMode::Normal,
             scores_tab: 0,
             bionic_tab: 0,
+            bio_tab: BioTab::All,
+            bio_filter: TextFilter::default(),
+            bio_installed_collapsed: false,
+            bio_power_collapsed: false,
             bionic_examine: false,
             bionic_sort: BionicSort::None,
             bionic_mode: BionicMode::Normal,
             bionic_scroll: 0,
             mutation_tab: 0,
+            mut_tab: MutTab::All,
+            mut_filter: TextFilter::default(),
+            mut_traits_collapsed: false,
+            mut_categories_collapsed: true,
             mutation_examine: false,
             mutation_mode: MutationMode::Normal,
             mutation_scroll: 0,
             medical_col: 0,
             medical_cursors: [0; 3],
+            med_conditions_collapsed: false,
+            med_effects_collapsed: false,
+            med_stats_collapsed: false,
             medical_scroll: 0,
             body_scroll: 0,
             sort_tab: 0,
@@ -10420,6 +10576,941 @@ impl Ui {
         out
     }
 
+    /// M3 Bionics as a `MenuView` (mockup 05): search,
+    /// All/Active/Passive/Faulty tabs, collapsible
+    /// INSTALLED + POWER sections, power header exactly
+    /// as Classic reports it, detail with applicable-only
+    /// verbs carrying their Classic keys. Row status is
+    /// the real powered/activatable/passive/faulty state;
+    /// no invlet letters ride the payload presentation.
+    pub fn bionics_menu_view(&self, view: &UiView) -> MenuViewT {
+        let rows = self.bionic_modern_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let (power, max_power) = view.character.power;
+        let power_pct = if max_power > 0 {
+            ((power.max(0) * 100) / max_power).clamp(0, 100) as i32
+        } else {
+            0
+        };
+        let mut display: Vec<MenuRowT> = Vec::new();
+        let mut cursor_display = 0usize;
+        let mut h = MenuRowT::default();
+        h.id = Some("bio-head-installed".to_string());
+        h.label = Some("INSTALLED".to_string());
+        h.kind = MenuRowKind::Heading;
+        h.collapsed = self.bio_installed_collapsed;
+        h.count = rows.len() as i32;
+        h.ordinal = -1;
+        display.push(h);
+        if !self.bio_installed_collapsed {
+            for (i, r) in rows.iter().enumerate() {
+                if i == cursor {
+                    cursor_display = display.len();
+                }
+                let status = if r.def_missing {
+                    "unknown def"
+                } else if r.powered {
+                    "active"
+                } else if r.faulty {
+                    "faulty"
+                } else if r.activatable {
+                    "inactive"
+                } else {
+                    "passive"
+                };
+                let mut row = MenuRowT::default();
+                row.id = Some(format!("bio-row-{}", r.index));
+                row.label = Some(r.name.clone());
+                row.detail = Some(Self::bionic_power_string(r));
+                row.kind = MenuRowKind::Row;
+                row.selected = i == cursor && !rows.is_empty();
+                row.checked_text = Some(status.to_string());
+                row.ordinal = i as i32;
+                display.push(row);
+            }
+        }
+        let mut h = MenuRowT::default();
+        h.id = Some("bio-head-power".to_string());
+        h.label = Some("POWER".to_string());
+        h.kind = MenuRowKind::Heading;
+        h.collapsed = self.bio_power_collapsed;
+        h.count = 1;
+        h.ordinal = -1;
+        display.push(h);
+        if !self.bio_power_collapsed {
+            let mut row = MenuRowT::default();
+            row.id = Some("bio-power-row".to_string());
+            row.label = Some(format!(
+                "Bionic Power: {}/{}",
+                Self::energy_label(power),
+                Self::energy_label(max_power)
+            ));
+            row.detail = Some(if view.bionic_fuel.is_empty() {
+                "No carried fuel for installed fueled bionics.".to_string()
+            } else {
+                format!(
+                    "Available Fuel: {}",
+                    view.bionic_fuel
+                        .iter()
+                        .map(|(name, mat, n)| format!("{name} ({mat}) x{n}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            });
+            row.kind = MenuRowKind::Row;
+            row.enabled = false;
+            row.columns = Some(vec![format!("{power_pct}%")]);
+            row.count = power_pct;
+            row.ordinal = -1;
+            display.push(row);
+        }
+        let page = 24usize;
+        let top = if cursor_display >= page {
+            cursor_display + 1 - page
+        } else {
+            0
+        };
+        let display: Vec<MenuRowT> =
+            display.into_iter().skip(top).take(page).collect();
+        let tabs: Vec<MenuRowT> = BioTab::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| {
+                let n = view.bionics.iter().filter(|r| tab.includes(r)).count();
+                let mut r = menu_button(
+                    &format!("bio-tab-{}", tab.slug()),
+                    tab.label(),
+                    &[],
+                );
+                r.selected = *tab == self.bio_tab;
+                r.count = n as i32;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        if !self.slice6_notice.is_empty() {
+            notes.push(self.slice6_notice.clone());
+        }
+        match self.bionic_mode {
+            BionicMode::SortPick => {
+                notes.push(
+                    "Sort list: choose Power usage, Name, Manual (shortcut), or None."
+                        .to_string(),
+                );
+            }
+            BionicMode::ReassignPick => {
+                notes.push(
+                    "Reassigning: click a bionic, then press its new letter (Space clears)."
+                        .to_string(),
+                );
+            }
+            BionicMode::ReassignLetter { .. } => {
+                notes.push(
+                    "Press the new letter for this bionic (Space clears, Esc cancels)."
+                        .to_string(),
+                );
+            }
+            BionicMode::Normal => {}
+        }
+        if let Some(r) = rows.get(cursor) {
+            detail.title = Some(r.name.clone());
+            detail.description = Some(if r.def_missing {
+                format!(
+                    "{} (no bionic def in the imported table; activation refuses by name)",
+                    r.description
+                )
+            } else if r.description.is_empty() {
+                "(no description in defs)".to_string()
+            } else {
+                r.description.clone()
+            });
+            let mut stats = vec![menu_line(
+                "Status",
+                if r.powered {
+                    "active (powered)"
+                } else if r.activatable {
+                    "inactive (activatable)"
+                } else {
+                    "passive"
+                },
+            )];
+            if r.faulty {
+                stats.push(menu_line("Faulty", "yes (BIONIC_FAULTY)"));
+            }
+            let power_str = Self::bionic_power_string(r);
+            if !power_str.is_empty() {
+                stats.push(menu_line("Power", &power_str));
+            }
+            if r.fueled {
+                stats.push(menu_line(
+                    "Fuel",
+                    &if r.fuel_options.is_empty() {
+                        "remote-fueled".to_string()
+                    } else {
+                        r.fuel_options.join(", ")
+                    },
+                ));
+                stats.push(menu_line(
+                    "Fuel saving",
+                    if r.safe_fuel { "on" } else { "off" },
+                ));
+            }
+            stats.push(menu_line(
+                "Auto-start",
+                if r.auto_start { "on" } else { "off" },
+            ));
+            stats.push(menu_line(
+                "Sprite",
+                if r.show_sprite { "shown" } else { "hidden" },
+            ));
+            detail.stats = Some(stats);
+            if self.bionic_mode == BionicMode::SortPick {
+                for (id, label, key) in [
+                    ("bio-sort-power", "Power usage (p)", 'p'),
+                    ("bio-sort-name", "Name (n)", 'n'),
+                    ("bio-sort-manual", "Manual (shortcut) (i)", 'i'),
+                    ("bio-sort-none", "None (o)", 'o'),
+                ] {
+                    buttons.push(menu_button(id, label, &[key as i32]));
+                }
+            } else {
+                if r.activatable {
+                    let mut b = menu_button(
+                        "bio-activate",
+                        if r.powered {
+                            "Deactivate (Enter)"
+                        } else {
+                            "Activate (Enter)"
+                        },
+                        &[KEY_ENTER],
+                    );
+                    b.selected = true;
+                    buttons.push(b);
+                }
+                buttons.push(menu_button(
+                    "bio-examine",
+                    if self.bionic_examine {
+                        "Stop examining (!)"
+                    } else {
+                        "Examine (!)"
+                    },
+                    &['!' as i32],
+                ));
+                buttons.push(menu_button(
+                    "bio-sort",
+                    &format!("Sort list: {} (s)", self.bionic_sort.label()),
+                    &['s' as i32],
+                ));
+                if r.fueled {
+                    buttons.push(menu_button(
+                        "bio-refuel",
+                        "Refuel (R)",
+                        &['R' as i32],
+                    ));
+                    buttons.push(menu_button(
+                        "bio-safe-fuel",
+                        if r.safe_fuel {
+                            "Fuel saving: on (S)"
+                        } else {
+                            "Fuel saving: off (S)"
+                        },
+                        &['S' as i32],
+                    ));
+                }
+                buttons.push(menu_button(
+                    "bio-auto-start",
+                    if r.auto_start {
+                        "Auto-start: on (A)"
+                    } else {
+                        "Auto-start: off (A)"
+                    },
+                    &['A' as i32],
+                ));
+                buttons.push(menu_button(
+                    "bio-sprite",
+                    if r.show_sprite {
+                        "Hide sprite (H)"
+                    } else {
+                        "Show sprite (H)"
+                    },
+                    &['H' as i32],
+                ));
+                buttons.push(menu_button(
+                    "bio-reassign",
+                    "Reassign letter (=)",
+                    &['=' as i32],
+                ));
+            }
+        } else {
+            detail.title = Some("Bionics".to_string());
+            detail.description = Some(if view.bionics.is_empty() {
+                "No bionics installed.".to_string()
+            } else {
+                "No bionics match this tab and search.".to_string()
+            });
+        }
+        buttons.push(menu_button("bio-close", "Close (Esc)", &[KEY_ESCAPE]));
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let mut out = self.menu_view_base("bionics", "Bionics");
+        out.rows = Some(display);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "Tab tabs   8/2 move   Enter activate   ! examine   s sort   R refuel   Esc/q close"
+                .to_string(),
+        );
+        out.tabs = Some(tabs);
+        out.search_text = Some(self.bio_filter.effective().to_string());
+        out.match_count = rows.len() as i32;
+        out.detail = Some(Box::new(detail));
+        let mut flags = vec![format!("power-pct:{power_pct}")];
+        if self.bio_filter.editing() {
+            flags.push("editing".to_string());
+        }
+        if self.bionic_examine {
+            flags.push("examining".to_string());
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(format!(
+            "Bionic Power: {}/{}",
+            Self::energy_label(power),
+            Self::energy_label(max_power)
+        ));
+        out.list_note = Some(if rows.is_empty() {
+            if view.bionics.is_empty() {
+                "No bionics installed.".to_string()
+            } else {
+                "No bionics match this tab and search.".to_string()
+            }
+        } else {
+            String::new()
+        });
+        out
+    }
+
+    /// M3 Mutations as a `MenuView` (mockup 06): search,
+    /// All/Positive/Negative/Activatable tabs (points
+    /// sign / def active, real def values), collapsible
+    /// TRAITS / MUTATIONS + CATEGORY sections (owned
+    /// counts per def category; category-progress
+    /// thresholds are not modelled and never invented),
+    /// Activate only for activatable mutations.
+    pub fn mutations_menu_view(&self, view: &UiView) -> MenuViewT {
+        let rows = self.mutation_modern_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let mut display: Vec<MenuRowT> = Vec::new();
+        let mut cursor_display = 0usize;
+        let mut h = MenuRowT::default();
+        h.id = Some("mut-head-traits".to_string());
+        h.label = Some("TRAITS / MUTATIONS".to_string());
+        h.kind = MenuRowKind::Heading;
+        h.collapsed = self.mut_traits_collapsed;
+        h.count = rows.len() as i32;
+        h.ordinal = -1;
+        display.push(h);
+        if !self.mut_traits_collapsed {
+            for (i, r) in rows.iter().enumerate() {
+                if i == cursor {
+                    cursor_display = display.len();
+                }
+                let status = if r.def_missing {
+                    "unknown def".to_string()
+                } else if r.powered {
+                    "active".to_string()
+                } else if r.active {
+                    "activatable".to_string()
+                } else {
+                    match r.points {
+                        Some(p) if p > 0 => "positive".to_string(),
+                        Some(p) if p < 0 => "negative".to_string(),
+                        _ => "neutral".to_string(),
+                    }
+                };
+                let mut row = MenuRowT::default();
+                row.id = Some(format!("mut-row-{}", r.index));
+                row.label = Some(r.name.clone());
+                row.detail = Some(if r.categories.len() > 3 {
+                    format!(
+                        "{}, +{} more",
+                        r.categories[..3].join(", "),
+                        r.categories.len() - 3
+                    )
+                } else {
+                    r.categories.join(", ")
+                });
+                row.kind = MenuRowKind::Row;
+                row.selected = i == cursor && !rows.is_empty();
+                row.checked_text = Some(status);
+                row.columns = Some(vec![match r.points {
+                    Some(p) if p > 0 => format!("+{p}"),
+                    Some(p) => format!("{p}"),
+                    None => String::new(),
+                }]);
+                row.ordinal = i as i32;
+                display.push(row);
+            }
+        }
+        // Category section: owned counts per def category
+        // over ALL displayed mutations (not the tab).
+        let mut cat_counts: Vec<(String, usize)> = Vec::new();
+        for r in &view.mutations {
+            for c in &r.categories {
+                match cat_counts.iter_mut().find(|(name, _)| name == c) {
+                    Some((_, n)) => *n += 1,
+                    None => cat_counts.push((c.clone(), 1)),
+                }
+            }
+        }
+        cat_counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let mut h = MenuRowT::default();
+        h.id = Some("mut-head-categories".to_string());
+        h.label = Some("CATEGORIES".to_string());
+        h.kind = MenuRowKind::Heading;
+        h.collapsed = self.mut_categories_collapsed;
+        h.count = cat_counts.len() as i32;
+        h.ordinal = -1;
+        display.push(h);
+        if !self.mut_categories_collapsed {
+            if cat_counts.is_empty() {
+                let mut row = MenuRowT::default();
+                row.id = Some("mut-cat-none".to_string());
+                row.label =
+                    Some("No mutation categories in defs.".to_string());
+                row.kind = MenuRowKind::Row;
+                row.enabled = false;
+                row.ordinal = -1;
+                display.push(row);
+            }
+            for (name, n) in &cat_counts {
+                let mut row = MenuRowT::default();
+                row.id = Some(format!("mut-cat-{}", name.to_ascii_lowercase()));
+                row.label = Some(name.clone());
+                row.kind = MenuRowKind::Row;
+                row.enabled = false;
+                row.columns = Some(vec![format!("{n} owned")]);
+                row.count = *n as i32;
+                row.ordinal = -1;
+                display.push(row);
+            }
+        }
+        let page = 24usize;
+        let top = if cursor_display >= page {
+            cursor_display + 1 - page
+        } else {
+            0
+        };
+        let display: Vec<MenuRowT> =
+            display.into_iter().skip(top).take(page).collect();
+        let tabs: Vec<MenuRowT> = MutTab::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| {
+                let n = view.mutations.iter().filter(|r| tab.includes(r)).count();
+                let mut r = menu_button(
+                    &format!("mut-tab-{}", tab.slug()),
+                    tab.label(),
+                    &[],
+                );
+                r.selected = *tab == self.mut_tab;
+                r.count = n as i32;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        if !self.slice6_notice.is_empty() {
+            notes.push(self.slice6_notice.clone());
+        }
+        match self.mutation_mode {
+            MutationMode::Hiding => notes.push(
+                "Hiding: click a mutation to toggle its sprite (, or Esc exits)."
+                    .to_string(),
+            ),
+            MutationMode::ReassignPick => notes.push(
+                "Reassigning: click a mutation, then press its new letter (Space clears)."
+                    .to_string(),
+            ),
+            MutationMode::ReassignLetter { .. } => notes.push(
+                "Press the new letter for this mutation (Space clears, Esc cancels)."
+                    .to_string(),
+            ),
+            MutationMode::Normal => {}
+        }
+        if let Some(r) = rows.get(cursor) {
+            detail.title = Some(r.name.clone());
+            detail.description = Some(if r.def_missing {
+                format!(
+                    "{} (no mutation def in the imported table; activation refuses by name)",
+                    r.description
+                )
+            } else if r.description.is_empty() {
+                "(no description in defs)".to_string()
+            } else {
+                r.description.clone()
+            });
+            let mut stats: Vec<MenuLineT> = Vec::new();
+            if let Some(p) = r.points {
+                stats.push(menu_line(
+                    "Points",
+                    &if p > 0 { format!("+{p}") } else { format!("{p}") },
+                ));
+            }
+            stats.push(menu_line(
+                "Status",
+                if r.powered {
+                    "active (powered)"
+                } else if r.active {
+                    "activatable"
+                } else {
+                    "passive"
+                },
+            ));
+            if r.active && r.cost != 0 {
+                let mut drains: Vec<&str> = Vec::new();
+                if r.kcal {
+                    drains.push("kcal");
+                }
+                if r.thirst {
+                    drains.push("thirst");
+                }
+                if r.sleepiness {
+                    drains.push("sleepiness");
+                }
+                if r.mana {
+                    drains.push("mana (not modelled)");
+                }
+                stats.push(menu_line(
+                    "Activation cost",
+                    &format!("{} {}", r.cost, drains.join(", ")),
+                ));
+            }
+            if r.cooldown_s > 0 {
+                let cd = if r.cooldown_s >= 86_400 {
+                    format!("{}d", r.cooldown_s / 86_400)
+                } else if r.cooldown_s >= 3_600 {
+                    format!("{}h", r.cooldown_s / 3_600)
+                } else if r.cooldown_s >= 60 {
+                    format!("{}m", r.cooldown_s / 60)
+                } else {
+                    format!("{}s", r.cooldown_s)
+                };
+                stats.push(menu_line(
+                    "Cooldown",
+                    &format!("{cd} (displayed, not enforced)"),
+                ));
+            }
+            if r.starting_trait {
+                stats.push(menu_line("Starting trait", "yes"));
+            }
+            if !r.purifiable {
+                stats.push(menu_line("Purifier", "cannot be purified"));
+            }
+            if !r.categories.is_empty() {
+                stats.push(menu_line("Categories", &r.categories.join(", ")));
+            }
+            stats.push(menu_line(
+                "Sprite",
+                if r.show_sprite { "shown" } else { "hidden" },
+            ));
+            detail.stats = Some(stats);
+            if r.active {
+                let mut b = menu_button(
+                    "mut-activate",
+                    if r.powered {
+                        "Deactivate (Enter)"
+                    } else {
+                        "Activate (Enter)"
+                    },
+                    &[KEY_ENTER],
+                );
+                b.selected = true;
+                buttons.push(b);
+            }
+            buttons.push(menu_button(
+                "mut-examine",
+                if self.mutation_examine {
+                    "Stop examining (!)"
+                } else {
+                    "Examine (!)"
+                },
+                &['!' as i32],
+            ));
+            buttons.push(menu_button(
+                "mut-sprite",
+                "Toggle sprite (,)",
+                &[',' as i32],
+            ));
+            buttons.push(menu_button(
+                "mut-reassign",
+                "Reassign letter (=)",
+                &['=' as i32],
+            ));
+        } else {
+            detail.title = Some("Mutations".to_string());
+            detail.description = Some(if view.mutations.is_empty() {
+                "None.".to_string()
+            } else {
+                "None match this tab and search.".to_string()
+            });
+        }
+        buttons.push(menu_button("mut-close", "Close (Esc)", &[KEY_ESCAPE]));
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let mut out = self.menu_view_base("mutations", "Mutations");
+        out.rows = Some(display);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "Tab tabs   8/2 move   Enter activate   ! examine   , sprite   Esc/q close"
+                .to_string(),
+        );
+        out.tabs = Some(tabs);
+        out.search_text = Some(self.mut_filter.effective().to_string());
+        out.match_count = rows.len() as i32;
+        out.detail = Some(Box::new(detail));
+        let mut flags: Vec<String> = Vec::new();
+        if self.mut_filter.editing() {
+            flags.push("editing".to_string());
+        }
+        if self.mutation_examine {
+            flags.push("examining".to_string());
+        }
+        out.flags = Some(flags);
+        out.list_note = Some(if rows.is_empty() {
+            if view.mutations.is_empty() {
+                "None".to_string()
+            } else {
+                "None match this tab and search.".to_string()
+            }
+        } else {
+            String::new()
+        });
+        out
+    }
+
+    /// M3 Medical/body status as a `MenuView` (mockup
+    /// 07): one screen, Body/Medical tabs over the two
+    /// Classic states. Body: clickable part rows (HP in
+    /// `count` for the bar, "hp/100" column), collapsible
+    /// CONDITIONS (real effects + vitals). Medical:
+    /// EFFECTS + STATS sections over the Classic columns.
+    /// Detail carries part armor/encumbrance as Classic
+    /// reports it plus inventory-gated treatment buttons
+    /// (carried heal items; execution is the shared
+    /// Apply/heal dispatcher in rules).
+    pub fn medical_menu_view(&self, view: &UiView) -> MenuViewT {
+        const PART_LABELS: [&str; 6] =
+            ["Head", "Torso", "Left arm", "Right arm", "Left leg", "Right leg"];
+        let body = self.state == UiState::BodyStatus;
+        let v = view.character.vitals;
+        let mut display: Vec<MenuRowT> = Vec::new();
+        let selected_part = if body {
+            self.cursor.min(5)
+        } else {
+            self.medical_cursors[0].min(5)
+        };
+        if body {
+            for (i, part) in view.part_rows.iter().enumerate() {
+                let mut row = MenuRowT::default();
+                row.id = Some(format!("med-part-{i}"));
+                row.label = Some(
+                    PART_LABELS.get(i).copied().unwrap_or(&part.name).to_string(),
+                );
+                row.detail = Some(if part.worn.is_empty() {
+                    "no armor".to_string()
+                } else {
+                    part.worn.join(", ")
+                });
+                row.kind = MenuRowKind::Row;
+                row.selected = i == selected_part;
+                row.columns = Some(vec![format!("{}/100", part.hp)]);
+                row.count = part.hp;
+                row.ordinal = i as i32;
+                display.push(row);
+            }
+            let effects = &view.character.effects;
+            let mut h = MenuRowT::default();
+            h.id = Some("med-head-conditions".to_string());
+            h.label = Some("CONDITIONS".to_string());
+            h.kind = MenuRowKind::Heading;
+            h.collapsed = self.med_conditions_collapsed;
+            h.count = effects.len() as i32;
+            h.ordinal = -1;
+            display.push(h);
+            if !self.med_conditions_collapsed {
+                if effects.is_empty() {
+                    let mut row = MenuRowT::default();
+                    row.id = Some("med-cond-none".to_string());
+                    row.label = Some("No active effects".to_string());
+                    row.kind = MenuRowKind::Row;
+                    row.enabled = false;
+                    row.ordinal = -1;
+                    display.push(row);
+                }
+                for (i, e) in effects.iter().enumerate() {
+                    let mut row = MenuRowT::default();
+                    row.id = Some(format!("med-cond-{i}"));
+                    row.label = Some(e.name.clone());
+                    row.detail = Some(match e.duration_seconds {
+                        Some(d) => format!("intensity {}, {d}s left", e.intensity),
+                        None => format!("intensity {}", e.intensity),
+                    });
+                    row.kind = MenuRowKind::Row;
+                    row.enabled = false;
+                    row.ordinal = -1;
+                    display.push(row);
+                }
+                for (label, value) in [
+                    ("Pain", v.pain),
+                    ("Hunger", v.hunger),
+                    ("Thirst", v.thirst),
+                    ("Weariness", v.weariness),
+                ] {
+                    let mut row = MenuRowT::default();
+                    row.id = Some(format!(
+                        "med-cond-{}",
+                        label.to_ascii_lowercase()
+                    ));
+                    row.label = Some(label.to_string());
+                    row.kind = MenuRowKind::Row;
+                    row.enabled = false;
+                    row.columns = Some(vec![format!("{value}")]);
+                    row.ordinal = -1;
+                    display.push(row);
+                }
+            }
+        } else {
+            let effects = &view.character.effects;
+            let mut h = MenuRowT::default();
+            h.id = Some("med-head-effects".to_string());
+            h.label = Some("EFFECTS".to_string());
+            h.kind = MenuRowKind::Heading;
+            h.collapsed = self.med_effects_collapsed;
+            h.count = effects.len() as i32;
+            h.ordinal = -1;
+            display.push(h);
+            if !self.med_effects_collapsed {
+                if effects.is_empty() {
+                    let mut row = MenuRowT::default();
+                    row.id = Some("med-effect-none".to_string());
+                    row.label = Some("None".to_string());
+                    row.kind = MenuRowKind::Row;
+                    row.selected = self.medical_col == 1;
+                    row.ordinal = 0;
+                    display.push(row);
+                }
+                for (i, e) in effects.iter().enumerate() {
+                    let mut row = MenuRowT::default();
+                    row.id = Some(format!("med-effect-{i}"));
+                    row.label = Some(e.name.clone());
+                    row.detail = Some(match e.duration_seconds {
+                        Some(d) => format!("intensity {}, {d}s left", e.intensity),
+                        None => format!("intensity {}", e.intensity),
+                    });
+                    row.kind = MenuRowKind::Row;
+                    row.selected =
+                        self.medical_col == 1 && self.medical_cursors[1] == i;
+                    row.ordinal = i as i32;
+                    display.push(row);
+                }
+            }
+            let stats = Self::medical_stat_lines(view);
+            let mut h = MenuRowT::default();
+            h.id = Some("med-head-stats".to_string());
+            h.label = Some("STATS".to_string());
+            h.kind = MenuRowKind::Heading;
+            h.collapsed = self.med_stats_collapsed;
+            h.count = stats.len() as i32;
+            h.ordinal = -1;
+            display.push(h);
+            if !self.med_stats_collapsed {
+                for (i, (label, value)) in stats.iter().enumerate() {
+                    let mut row = MenuRowT::default();
+                    row.id = Some(format!("med-stat-{i}"));
+                    row.label = Some(label.clone());
+                    row.kind = MenuRowKind::Row;
+                    row.selected =
+                        self.medical_col == 2 && self.medical_cursors[2] == i;
+                    row.columns = Some(vec![value.clone()]);
+                    row.ordinal = i as i32;
+                    display.push(row);
+                }
+            }
+        }
+        let tabs: Vec<MenuRowT> = [("med-tab-body", "Body", body), ("med-tab-medical", "Medical", !body)]
+            .iter()
+            .enumerate()
+            .map(|(i, (id, label, selected))| {
+                let mut r = menu_button(id, label, &[]);
+                r.selected = *selected;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        // Detail: part (Body, or Medical health column),
+        // effect, or stat — the Classic detail content.
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        if !self.slice6_notice.is_empty() {
+            notes.push(self.slice6_notice.clone());
+        }
+        let part_detail = body || self.medical_col == 0;
+        if part_detail {
+            if let Some(part) = view.part_rows.get(selected_part) {
+                detail.title = Some(
+                    PART_LABELS
+                        .get(selected_part)
+                        .copied()
+                        .unwrap_or(&part.name)
+                        .to_string(),
+                );
+                detail.description = Some(format!(
+                    "Health {}/100. {}",
+                    part.hp,
+                    if part.worn.is_empty() {
+                        "No armor on this part.".to_string()
+                    } else {
+                        format!("Worn: {}.", part.worn.join(", "))
+                    }
+                ));
+                let mut stats = vec![
+                    menu_line("Health", &format!("{}/100", part.hp)),
+                    menu_line(
+                        "Encumbrance",
+                        &format!("{}-{}", part.encumbrance.0, part.encumbrance.1),
+                    ),
+                    menu_line(
+                        "Coverage (avg)",
+                        &part
+                            .coverage_avg
+                            .map(|c| format!("{c}%"))
+                            .unwrap_or_else(|| "-".to_string()),
+                    ),
+                    menu_line(
+                        "Protection (avg)",
+                        &match (part.protection_bash, part.protection_cut) {
+                            (Some(b), Some(c)) => {
+                                format!("bash {b:.1} / cut {c:.1}")
+                            }
+                            _ => "-".to_string(),
+                        },
+                    ),
+                ];
+                if !part.worn.is_empty() {
+                    stats.push(menu_line("Armor", &part.worn.join(", ")));
+                }
+                detail.stats = Some(stats);
+            }
+            // Treatment buttons: exactly the carried heal
+            // items (inventory-gated); none carried is an
+            // honest disabled state, never a faked verb.
+            if view.medical_treatments.is_empty() {
+                let mut b = menu_button(
+                    "med-treat-none",
+                    "Apply treatment - none carried",
+                    &[],
+                );
+                b.enabled = false;
+                buttons.push(b);
+                notes.push(
+                    "No treatment items carried. Carry a heal item (bandage, disinfectant, ...) to treat injuries here."
+                        .to_string(),
+                );
+            } else {
+                for t in &view.medical_treatments {
+                    let mut b = menu_button(
+                        &format!("med-treat-{}", t.source),
+                        &format!("Apply {} x{}", t.name, t.count),
+                        &[],
+                    );
+                    b.detail = Some(t.detail.clone());
+                    b.selected = buttons.is_empty();
+                    buttons.push(b);
+                }
+                notes.push(
+                    "Treatment uses the shared Apply/heal rules; the sim treats the most-damaged part (no bodypart picker in the Apply flow)."
+                        .to_string(),
+                );
+            }
+        } else if self.medical_col == 1 {
+            match view.character.effects.get(self.medical_cursors[1]) {
+                Some(e) => {
+                    detail.title = Some(e.name.clone());
+                    detail.description = Some(match e.duration_seconds {
+                        Some(d) => {
+                            format!("Intensity {}, {d}s remaining.", e.intensity)
+                        }
+                        None => format!("Intensity {}.", e.intensity),
+                    });
+                }
+                None => {
+                    detail.title = Some("Effects".to_string());
+                    detail.description =
+                        Some("No active effects.".to_string());
+                }
+            }
+        } else {
+            let stats = Self::medical_stat_lines(view);
+            match stats.get(self.medical_cursors[2]) {
+                Some((label, value)) => {
+                    detail.title = Some(label.clone());
+                    detail.description = Some(format!("{label}: {value}"));
+                }
+                None => {
+                    detail.title = Some("Stats".to_string());
+                }
+            }
+        }
+        if !body {
+            // Classic MEDICAL APPLY: the full Apply verb
+            // selector (non-heal apply items included).
+            buttons.push(menu_button(
+                "med-use-item",
+                "Use item (A)",
+                &['A' as i32],
+            ));
+        }
+        buttons.push(menu_button("med-close", "Close (Esc)", &[KEY_ESCAPE]));
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let mut out = self.menu_view_base(
+            "medical",
+            if body { "Body status" } else { "Medical" },
+        );
+        out.rows = Some(display);
+        out.cursor = selected_part as i32;
+        out.footer = Some(if body {
+            "Tab medical   j/k move   </> scroll info   Esc/q close".to_string()
+        } else {
+            "Tab body   h/l columns   j/k move   A use item   Esc/q close"
+                .to_string()
+        });
+        out.tabs = Some(tabs);
+        out.match_count = -1;
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(vec![if body {
+            "tab:body".to_string()
+        } else {
+            "tab:medical".to_string()
+        }]);
+        out.header_line = Some(format!(
+            "Pain {}   Hunger {}   Thirst {}   Weariness {}",
+            v.pain, v.hunger, v.thirst, v.weariness
+        ));
+        out
+    }
+
     /// The command palette as a `MenuView` (slice 8b),
     /// mirroring `palette_html`: query text, the filtered
     /// entries windowed to the document's page around the
@@ -11381,20 +12472,35 @@ impl Ui {
         }
         if state == UiState::Bionics {
             self.bionic_tab = 0;
+            // M3: Modern opens on All (mockup 05;
+            // assistant default), Classic tab refined
+            // by open_bionics.
+            self.bio_tab = BioTab::All;
+            self.bio_filter = TextFilter::default();
+            self.bio_installed_collapsed = false;
+            self.bio_power_collapsed = false;
             self.bionic_examine = false;
             self.bionic_scroll = 0;
         }
         if state == UiState::Mutations {
             self.mutation_tab = 0;
+            self.mut_tab = MutTab::All;
+            self.mut_filter = TextFilter::default();
+            self.mut_traits_collapsed = false;
+            self.mut_categories_collapsed = true;
             self.mutation_examine = false;
             self.mutation_scroll = 0;
         }
         if state == UiState::Medical {
             self.medical_col = 0;
             self.medical_cursors = [0; 3];
+            self.med_conditions_collapsed = false;
+            self.med_effects_collapsed = false;
+            self.med_stats_collapsed = false;
             self.medical_scroll = 0;
         }
         if state == UiState::BodyStatus {
+            self.med_conditions_collapsed = false;
             self.body_scroll = 0;
             // Torso first (CDDA opens on the torso part).
             self.cursor = crate::world::BP_TORSO;
@@ -12758,6 +13864,9 @@ impl Ui {
         self.bionic_mode != BionicMode::Normal
             || self.mutation_mode != MutationMode::Normal
             || self.sort_mode != SortMode::Normal
+            // M3: search edit capture (typed `?` is text).
+            || self.bio_filter.editing()
+            || self.mut_filter.editing()
     }
     pub fn set_slice6_notice(&mut self, notice: String) {
         self.slice6_notice = notice;
@@ -13074,6 +14183,20 @@ impl Ui {
             self.sort_selected,
             self.cursor,
         );
+        // M3 Modern view state rides the same round trip.
+        let m3 = (
+            self.bio_tab,
+            self.bio_filter.clone(),
+            self.bio_installed_collapsed,
+            self.bio_power_collapsed,
+            self.mut_tab,
+            self.mut_filter.clone(),
+            self.mut_traits_collapsed,
+            self.mut_categories_collapsed,
+            self.med_conditions_collapsed,
+            self.med_effects_collapsed,
+            self.med_stats_collapsed,
+        );
         if matches!(
             prev,
             UiState::Missions | UiState::Factions | UiState::Diary | UiState::Scores
@@ -13104,6 +14227,17 @@ impl Ui {
             self.sort_tab = slice6.7;
             self.sort_selected = slice6.8;
             self.cursor = slice6.9;
+            self.bio_tab = m3.0;
+            self.bio_filter = m3.1;
+            self.bio_installed_collapsed = m3.2;
+            self.bio_power_collapsed = m3.3;
+            self.mut_tab = m3.4;
+            self.mut_filter = m3.5;
+            self.mut_traits_collapsed = m3.6;
+            self.mut_categories_collapsed = m3.7;
+            self.med_conditions_collapsed = m3.8;
+            self.med_effects_collapsed = m3.9;
+            self.med_stats_collapsed = m3.10;
         }
     }
 
@@ -15326,8 +16460,8 @@ impl Ui {
                     0
                 }
             }
-            UiState::Bionics => self.bionic_display_rows(_view).len(),
-            UiState::Mutations => self.mutation_display_rows(_view).len(),
+            UiState::Bionics => self.bionic_cursor_rows(_view).len(),
+            UiState::Mutations => self.mutation_cursor_rows(_view).len(),
             UiState::BodyStatus => _view.part_rows.len(),
             UiState::SortArmor => self.sort_display_rows(_view).len(),
             UiState::Construction => self.construction_display_rows(_view).len(),
@@ -16530,7 +17664,18 @@ impl Ui {
         // styles: Classic behaviour is byte-unchanged, and
         // Modern document clicks arrive as menu-actions.
         if self.state.is_classic_interim()
-            || matches!(self.state, UiState::Help | UiState::ListItems)
+            || matches!(
+                self.state,
+                UiState::Help
+                    | UiState::ListItems
+                    // M3: left interim; Classic grid click
+                    // kept in both styles (document clicks
+                    // arrive as menu-actions).
+                    | UiState::Bionics
+                    | UiState::Mutations
+                    | UiState::Medical
+                    | UiState::BodyStatus
+            )
         {
             return self.apply_classic_click(x, y, view);
         }
@@ -23434,17 +24579,8 @@ impl Ui {
     //   in mutations an assigned q activates first
     //   (the char handler runs before QUIT there).
 
-    /// Bionics rows for the current tab, sorted per
-    /// `bionic_sort` (CDDA power sort: fueled first at
-    /// -1 kJ x efficiency, then act+over-time; ties by
-    /// name — bionics_ui.cpp sort_bionics).
-    pub fn bionic_display_rows(&self, view: &UiView) -> Vec<UiBionicRow> {
-        let mut rows: Vec<UiBionicRow> = view
-            .bionics
-            .iter()
-            .filter(|r| r.activatable == (self.bionic_tab == 0))
-            .cloned()
-            .collect();
+    /// Shared bionic sort (Classic + Modern display).
+    fn sort_bionic_rows(&self, rows: &mut Vec<UiBionicRow>) {
         match self.bionic_sort {
             BionicSort::None => {}
             BionicSort::Name => {
@@ -23470,7 +24606,296 @@ impl Ui {
                 });
             }
         }
+    }
+
+    /// Bionics rows for the current tab, sorted per
+    /// `bionic_sort` (CDDA power sort: fueled first at
+    /// -1 kJ x efficiency, then act+over-time; ties by
+    /// name — bionics_ui.cpp sort_bionics).
+    pub fn bionic_display_rows(&self, view: &UiView) -> Vec<UiBionicRow> {
+        let mut rows: Vec<UiBionicRow> = view
+            .bionics
+            .iter()
+            .filter(|r| r.activatable == (self.bionic_tab == 0))
+            .cloned()
+            .collect();
+        self.sort_bionic_rows(&mut rows);
         rows
+    }
+
+    /// M3 Modern bionics rows: presentation tab + search
+    /// filter, Classic sort order. Collapsed INSTALLED
+    /// hides them from the document; the cursor model
+    /// keeps walking them (heading count carries the
+    /// hidden total, Help shape).
+    pub fn bionic_modern_rows(&self, view: &UiView) -> Vec<UiBionicRow> {
+        let mut rows: Vec<UiBionicRow> = view
+            .bionics
+            .iter()
+            .filter(|r| {
+                self.bio_tab.includes(r)
+                    && self
+                        .bio_filter
+                        .matches(&format!("{} {}", r.name, r.id))
+            })
+            .cloned()
+            .collect();
+        self.sort_bionic_rows(&mut rows);
+        rows
+    }
+
+    /// Rows the bionics cursor walks in the effective
+    /// style (Modern presentation vs Classic tabs).
+    fn bionic_cursor_rows(&self, view: &UiView) -> Vec<UiBionicRow> {
+        if self.modern_remaining() {
+            self.bionic_modern_rows(view)
+        } else {
+            self.bionic_display_rows(view)
+        }
+    }
+
+    /// M3 Modern mutations rows: presentation tab +
+    /// search, add order.
+    pub fn mutation_modern_rows(&self, view: &UiView) -> Vec<UiMutationRow> {
+        view.mutations
+            .iter()
+            .filter(|r| {
+                self.mut_tab.includes(r)
+                    && self
+                        .mut_filter
+                        .matches(&format!("{} {}", r.name, r.id))
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn mutation_cursor_rows(&self, view: &UiView) -> Vec<UiMutationRow> {
+        if self.modern_remaining() {
+            self.mutation_modern_rows(view)
+        } else {
+            self.mutation_display_rows(view)
+        }
+    }
+
+    // ---- M3 mouse selection (menu-action dispatch) ----
+
+    pub fn bio_tab(&self) -> BioTab {
+        self.bio_tab
+    }
+    pub fn bio_filter_editing(&self) -> bool {
+        self.bio_filter.editing()
+    }
+    /// Search-box click: open edit capture (mouse-only;
+    /// no Classic FILTER binding in BIONICS).
+    pub fn bio_open_search(&mut self) -> bool {
+        if self.state != UiState::Bionics || !self.modern_remaining() {
+            return false;
+        }
+        if self.bio_filter.editing() {
+            return false;
+        }
+        self.bio_filter.open_edit()
+    }
+    pub fn set_bio_tab(&mut self, tab: BioTab) -> bool {
+        if self.state != UiState::Bionics
+            || !self.modern_remaining()
+            || tab == self.bio_tab
+        {
+            return false;
+        }
+        self.bio_tab = tab;
+        // Keep the Classic tab in sync where it has an
+        // equivalent (style-switch coherence).
+        match tab {
+            BioTab::Active => self.bionic_tab = 0,
+            BioTab::Passive => self.bionic_tab = 1,
+            _ => {}
+        }
+        self.cursor = 0;
+        self.bionic_scroll = 0;
+        true
+    }
+    pub fn toggle_bio_section(&mut self, power: bool) -> bool {
+        if self.state != UiState::Bionics || !self.modern_remaining() {
+            return false;
+        }
+        if power {
+            self.bio_power_collapsed = !self.bio_power_collapsed;
+        } else {
+            self.bio_installed_collapsed = !self.bio_installed_collapsed;
+        }
+        true
+    }
+    /// Row click: select by execution index; in
+    /// ReassignPick the click picks the row for the
+    /// letter step (mouse completion of `=`).
+    pub fn bio_click_row(&mut self, view: &UiView, index: usize) -> bool {
+        if self.state != UiState::Bionics || !self.modern_remaining() {
+            return false;
+        }
+        let rows = self.bionic_modern_rows(view);
+        let Some(pos) = rows.iter().position(|r| r.index == index) else {
+            return false;
+        };
+        if self.bionic_mode == BionicMode::ReassignPick {
+            self.cursor = pos;
+            self.bionic_mode = BionicMode::ReassignLetter { index };
+            return true;
+        }
+        if pos == self.cursor {
+            return false;
+        }
+        self.cursor = pos;
+        self.bionic_scroll = 0;
+        true
+    }
+
+    pub fn mut_tab(&self) -> MutTab {
+        self.mut_tab
+    }
+    pub fn mut_filter_editing(&self) -> bool {
+        self.mut_filter.editing()
+    }
+    pub fn mut_open_search(&mut self) -> bool {
+        if self.state != UiState::Mutations || !self.modern_remaining() {
+            return false;
+        }
+        if self.mut_filter.editing() {
+            return false;
+        }
+        self.mut_filter.open_edit()
+    }
+    pub fn set_mut_tab(&mut self, tab: MutTab) -> bool {
+        if self.state != UiState::Mutations
+            || !self.modern_remaining()
+            || tab == self.mut_tab
+        {
+            return false;
+        }
+        self.mut_tab = tab;
+        match tab {
+            MutTab::Activatable => self.mutation_tab = 0,
+            _ => {}
+        }
+        self.cursor = 0;
+        self.mutation_scroll = 0;
+        true
+    }
+    pub fn toggle_mut_section(&mut self, categories: bool) -> bool {
+        if self.state != UiState::Mutations || !self.modern_remaining() {
+            return false;
+        }
+        if categories {
+            self.mut_categories_collapsed = !self.mut_categories_collapsed;
+        } else {
+            self.mut_traits_collapsed = !self.mut_traits_collapsed;
+        }
+        true
+    }
+    /// Row click: select; ReassignPick picks for the
+    /// letter step. Hiding-mode sprite toggle executes
+    /// in rules (needs the dispatcher), not here.
+    pub fn mut_click_row(&mut self, view: &UiView, index: usize) -> bool {
+        if self.state != UiState::Mutations || !self.modern_remaining() {
+            return false;
+        }
+        let rows = self.mutation_modern_rows(view);
+        let Some(pos) = rows.iter().position(|r| r.index == index) else {
+            return false;
+        };
+        if self.mutation_mode == MutationMode::ReassignPick {
+            self.cursor = pos;
+            self.mutation_mode = MutationMode::ReassignLetter { index };
+            return true;
+        }
+        if pos == self.cursor {
+            return false;
+        }
+        self.cursor = pos;
+        self.mutation_scroll = 0;
+        true
+    }
+    pub fn mutation_hiding(&self) -> bool {
+        self.mutation_mode == MutationMode::Hiding
+    }
+
+    /// M3 Medical/Body tab switch (mouse + Tab key):
+    /// one screen, two states; selected part preserved.
+    pub fn med_switch_tab(&mut self, body: bool) -> bool {
+        if !self.modern_remaining() {
+            return false;
+        }
+        match (self.state, body) {
+            (UiState::Medical, true) => {
+                self.cursor = self.medical_cursors[0].min(5);
+                self.state = UiState::BodyStatus;
+                true
+            }
+            (UiState::BodyStatus, false) => {
+                self.medical_cursors[0] = self.cursor.min(5);
+                self.medical_col = 0;
+                self.state = UiState::Medical;
+                true
+            }
+            _ => false,
+        }
+    }
+    pub fn toggle_med_section(&mut self, section: &str) -> bool {
+        if !self.modern_remaining() {
+            return false;
+        }
+        match (self.state, section) {
+            (UiState::BodyStatus, "conditions") => {
+                self.med_conditions_collapsed =
+                    !self.med_conditions_collapsed;
+                true
+            }
+            (UiState::Medical, "effects") => {
+                self.med_effects_collapsed = !self.med_effects_collapsed;
+                true
+            }
+            (UiState::Medical, "stats") => {
+                self.med_stats_collapsed = !self.med_stats_collapsed;
+                true
+            }
+            _ => false,
+        }
+    }
+    /// Part row click (Body tab): select the part.
+    pub fn med_click_part(&mut self, part: usize) -> bool {
+        if self.state != UiState::BodyStatus
+            || !self.modern_remaining()
+            || part >= 6
+            || part == self.cursor
+        {
+            return false;
+        }
+        self.cursor = part;
+        self.body_scroll = 0;
+        true
+    }
+    /// Effect/stat row click (Medical tab): focus that
+    /// Classic column + row.
+    pub fn med_click_column_row(
+        &mut self,
+        view: &UiView,
+        col: usize,
+        row: usize,
+    ) -> bool {
+        if self.state != UiState::Medical
+            || !self.modern_remaining()
+            || col > 2
+            || row >= self.medical_col_len(view, col)
+        {
+            return false;
+        }
+        if col == self.medical_col && row == self.medical_cursors[col] {
+            return false;
+        }
+        self.medical_col = col;
+        self.medical_cursors[col] = row;
+        self.medical_scroll = 0;
+        true
     }
 
     /// Bionics keys. Returns (changed, action).
@@ -23479,7 +24904,23 @@ impl Ui {
         key_code: i32,
         view: &UiView,
     ) -> (bool, Option<BionicAction>) {
-        let rows = self.bionic_display_rows(view);
+        // M3 search edit capture (mouse-opened): typing
+        // filters live, Enter commits, Esc clears and
+        // stays on the screen; invlets do not fire.
+        if self.modern_remaining() && self.bio_filter.editing() {
+            if self.bio_filter.apply_edit_key(key_code) {
+                self.cursor = 0;
+                self.bionic_scroll = 0;
+                return (true, None);
+            }
+            // Arrows still navigate while editing.
+            let len = self.bionic_modern_rows(view).len();
+            if let Some(changed) = self.updown_nav(key_code, len) {
+                return (changed, None);
+            }
+            return (true, None);
+        }
+        let rows = self.bionic_cursor_rows(view);
         let len = rows.len();
         if self.cursor >= len {
             self.cursor = len.saturating_sub(1);
@@ -23573,7 +25014,19 @@ impl Ui {
                 return (true, None);
             }
             k if k == KEY_TAB => {
-                self.bionic_tab = (self.bionic_tab + 1) % 2;
+                if self.modern_remaining() {
+                    // M3: Tab cycles the presentation
+                    // tabs (NEXT_TAB for this screen).
+                    let next = self.bio_tab.next();
+                    self.bio_tab = next;
+                    match next {
+                        BioTab::Active => self.bionic_tab = 0,
+                        BioTab::Passive => self.bionic_tab = 1,
+                        _ => {}
+                    }
+                } else {
+                    self.bionic_tab = (self.bionic_tab + 1) % 2;
+                }
                 self.cursor = 0;
                 self.bionic_scroll = 0;
                 return (true, None);
@@ -23682,7 +25135,19 @@ impl Ui {
         key_code: i32,
         view: &UiView,
     ) -> (bool, Option<MutationAction>) {
-        let rows = self.mutation_display_rows(view);
+        if self.modern_remaining() && self.mut_filter.editing() {
+            if self.mut_filter.apply_edit_key(key_code) {
+                self.cursor = 0;
+                self.mutation_scroll = 0;
+                return (true, None);
+            }
+            let len = self.mutation_modern_rows(view).len();
+            if let Some(changed) = self.updown_nav(key_code, len) {
+                return (changed, None);
+            }
+            return (true, None);
+        }
+        let rows = self.mutation_cursor_rows(view);
         let len = rows.len();
         if self.cursor >= len {
             self.cursor = len.saturating_sub(1);
@@ -23773,7 +25238,15 @@ impl Ui {
                 return (true, None);
             }
             k if k == KEY_TAB => {
-                self.mutation_tab = (self.mutation_tab + 1) % 2;
+                if self.modern_remaining() {
+                    let next = self.mut_tab.next();
+                    self.mut_tab = next;
+                    if next == MutTab::Activatable {
+                        self.mutation_tab = 0;
+                    }
+                } else {
+                    self.mutation_tab = (self.mutation_tab + 1) % 2;
+                }
                 self.cursor = 0;
                 self.mutation_scroll = 0;
                 return (true, None);
@@ -23866,6 +25339,11 @@ impl Ui {
     /// Medical keys (pure view; APPLY `A` is intercepted
     /// in rules.rs — it opens the Apply verb selector).
     pub fn apply_medical_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        // M3: Tab switches to the Body tab (mockup 07
+        // footer). Classic MEDICAL has no Tab binding.
+        if key_code == KEY_TAB && self.modern_remaining() {
+            return self.med_switch_tab(true);
+        }
         for col in 0..3 {
             let len = self.medical_col_len(view, col);
             if self.medical_cursors[col] >= len {
@@ -23938,6 +25416,9 @@ impl Ui {
     /// six-part model has no sub-parts, so they are an
     /// honest no-op (declared).
     pub fn apply_body_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        if key_code == KEY_TAB && self.modern_remaining() {
+            return self.med_switch_tab(false);
+        }
         let len = view.part_rows.len();
         if self.cursor >= len {
             self.cursor = len.saturating_sub(1);
