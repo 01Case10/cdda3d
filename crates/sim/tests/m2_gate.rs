@@ -911,7 +911,13 @@ fn m2_fire_long_shot_clamps_duration() {
             && e.effect_id.as_deref() == Some("bullet"))
         .collect();
     assert_eq!(shots.len(), 1, "one projectile event: {events:?}");
-    assert_eq!(ev_pos(shots[0], false), target);
+    // Slice 9 dispersion: the unaimed round misses the
+    // target tile perpendicular to the shot line (seeded
+    // impact (17,7) for target (17,10)); the flight
+    // duration still clamps by target distance.
+    let impact = ev_pos(shots[0], false);
+    assert_eq!(impact[0], target[0], "miss offsets perpendicular (x kept)");
+    assert_ne!(impact, target, "unaimed long shot misses the tile");
     assert_eq!(
         shots[0].duration_ms, 400,
         "12 tiles at 35 ms/tile would be 420 ms — clamped to 400"

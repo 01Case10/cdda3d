@@ -868,6 +868,49 @@ fn t2_torn_frame_race() {
                 character: Default::default(),
                 // Vehicle editing slice 1: inert here.
                 veh_edit: None,
+                // Slice 1 ListItems rows: inert here.
+                nearby_items: Vec::new(),
+                nearby_monsters: Vec::new(),
+                repair_rows: Vec::new(),
+                repair_tool_name: String::new(),
+                repair_skill_line: String::new(),
+                // Slice 3 volume/adv/contents: inert here.
+                volume_used_ml: 0,
+                volume_capacity_ml: 0,
+                adv_panes: Default::default(),
+                contents: None,
+                overmap: None,
+                missions: Vec::new(),
+                mission_objective: None,
+                factions: Vec::new(),
+                diary: None,
+                bionics: Vec::new(),
+                bionic_fuel: Vec::new(),
+                mutations: Vec::new(),
+                worn_rows: Vec::new(),
+                part_rows: Vec::new(),
+                // Slice 7 construction/zones: inert here.
+                construction: Default::default(),
+                zones: Vec::new(),
+                zone_types: Vec::new(),
+                // Slice 8 managers: inert here.
+                managers: Default::default(),
+                // Slice 10 chargen: inert here.
+                chargen: Default::default(),
+                player_name: String::new(),
+                player_profession: String::new(),
+                worlds: Vec::new(),
+                // Slice 11 chat/dialogue fields: inert.
+                chat_entries: Vec::new(),
+                chat_select: Vec::new(),
+                dialogue: None,
+                trade: None,
+                npc_menu: None,
+                // Slice 12 debug/editmap fields: inert.
+                debug_mode: false,
+                debug_filters: Vec::new(),
+                pick_rows: Vec::new(),
+                editmap: None,
             };
             ui.publish(&view).expect("publish");
             if n % 3 == 0 {

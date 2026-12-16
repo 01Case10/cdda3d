@@ -179,6 +179,90 @@ Monster=4, Item=5, VehiclePart=6.
   is `crates/sim/src/defs.rs` (`VPartInfo`,
   `VPartRequirements`), gated by
   `crates/sim/tests/vpart_defs_gate.rs`.
+- Classic-menus slice 2b (2026-12-15, durability/repair/
+  item properties; sim-internal, never on the wire): a
+  top-level `materials` section (193 resolved `material`
+  entries: name, `repaired_with`, `repair_difficulty`,
+  `resist` per damage type, `dmg_adj`, `chip_resist`);
+  per-item `warmth`, item `flags`, derived armor `layers`
+  (item_factory.cpp's flag mapping + portion layers,
+  NORMAL fallback), and `repair` parameters for
+  `repair_item` tools; armor portions gain `layers` and
+  portion `materials` triples. Additive only — verified
+  field-for-field against the pre-slice table (0
+  non-additive diffs); validate recomputes the material
+  count and spot-checks cotton's repair inputs. The sim
+  side is `crates/sim/src/defs.rs` (`MaterialDef`,
+  `RepairInfo`, `item_property_lines`), gated by
+  `crates/sim/tests/classic_menus_gate.rs`.
+- Classic-menus slice 3 (2026-12-15, advanced inventory /
+  container contents / volume capacity; sim-internal,
+  never on the wire): per-item `pockets` from resolved
+  `pocket_data` (pocket_type default CONTAINER,
+  max_contains_volume/weight, max_item_length, holster
+  flag) — 2250 items carry pockets, 1145 with a CONTAINER
+  pocket. Additive only — verified field-for-field
+  against the pre-slice table (0 non-additive diffs);
+  validate spot-checks backpack CONTAINER capacity
+  (35510 ml). The sim side is `crates/sim/src/defs.rs`
+  (`PocketInfo`, `container_capacity_ml`), gated by
+  `crates/sim/tests/classic_menus_gate.rs`.
+- Classic-menus slice 6 (2026-12-15, bionics /
+  mutations / medical / sort armor; sim-internal, never
+  on the wire): top-level `bionics` (128 resolved
+  `bionic` entries: name/description/flags, act/deact/
+  react/trigger costs + capacity in joules converted
+  from the JSON energy strings, charge_time seconds,
+  fuel_options/efficiency, occupied bodyparts,
+  encumbrance) and `mutations` (959 resolved
+  `mutation` entries — CDDA traits are mutation defs:
+  points, active/starts_active, cost + kcal/thirst/
+  sleepiness/mana drain flags, cooldown seconds,
+  player_display/starting_trait/valid/purifiable,
+  category, activation_msg) sections; per-item `heal`
+  parameters for `heal` use actions (23 items:
+  limb/head/torso/bandages/disinfectant power, bleed,
+  bite/infect, move_cost). Additive only — verified
+  field-for-field against the pre-slice table (defs
+  diff = 23 heal additions, every other section
+  byte-identical); validate recomputes both counts and
+  spot-checks bio_ads / BIOLUM1 / bandages. Regenerated
+  against the pinned 0.I-1 tree
+  (`~/workspace/cdda-stable/cdda-0.I-1/data/json` +
+  `src/mapdata.h`; the composed UltiCa tile_config
+  derives from that tree). The sim side is
+  `crates/sim/src/defs.rs` (`BionicDef`, `MutationDef`,
+  `HealInfo`), gated by `classic_menus_gate.rs` +
+  `data_gate.rs`.
+
+
+- Classic-menus slice 7 (2026-12-15, construction /
+  zones; sim-internal, never on the wire): top-level
+  `constructions` (756 `construction` entries in source
+  order -- stage/group order is CDDA load-order semantics:
+  group, category, required_skills with the legacy
+  skill+difficulty fold, time_seconds, components/tools
+  with LIST refs spliced and `using` requirement bundles
+  folded, qualities normalized to alternative groups,
+  pre_terrain/pre_flags/pre_special/post_special/
+  post_terrain/pre_note, on_display/dark_craftable/
+  strict), `construction_groups` (422),
+  `construction_categories` (15, file order ALL..FILTER)
+  and `zone_types` (64 `LOOT_ZONE` entries: name,
+  description, display_field, can_be_personal, hidden)
+  sections. Byproducts, do_turn_special and vehicle_start
+  are deliberately not imported (declared unsupported
+  sim-side rather than inventing item-group rolls).
+  Additive only -- verified against the pre-slice table
+  (four new top-level keys, no pre-existing section
+  changed); validate recomputes all four counts and
+  spot-checks constr_fence / constr_pit_shallow /
+  NO_AUTO_PICKUP / LOOT_ITEM_GROUP. Regenerated against
+  the pinned 0.I-1 tree as slice 6. The sim side is
+  `crates/sim/src/defs.rs` (`ConstructionDef`,
+  `ConstructionGroupDef`, `ConstructionCategoryDef`,
+  `ZoneTypeDef`), gated by `classic_menus_gate.rs` +
+  `data_gate.rs`.
 
 ## Documented deviations from the real adapter
 

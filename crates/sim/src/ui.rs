@@ -79,7 +79,8 @@ use ui_share::synthetic::synthetic_terrain_rect;
 use ui_share::TerrainRect;
 
 pub use ui_share::input::{
-    KEY_BACKSPACE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_KEYPAD_0, KEY_LEFT,
+    KEY_BACKSPACE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_F1, KEY_HOME, KEY_KEYPAD_0,
+    KEY_KEYPAD_DIVIDE, KEY_KEYPAD_MULTIPLY, KEY_LEFT,
     KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_RIGHT, KEY_TAB, KEY_UP,
 };
 
@@ -293,6 +294,12 @@ fn tag_color(name: &str) -> Option<[u8; 4]> {
     })
 }
 
+/// CDDA colour name -> sim palette (overmap oter colours,
+/// slice 4); unknown names fall back to the foreground.
+pub fn cdda_color(name: &str) -> [u8; 4] {
+    tag_color(name).unwrap_or(COL_FG)
+}
+
 /// Parse CDDA `<color_...>` markup into per-char coloured
 /// cells: `<color_x>` pushes a colour, `</color>` pops
 /// back to the enclosing one (or `base`); other tags are
@@ -486,6 +493,9 @@ pub struct CraftRecipe {
     /// Result item category display name (item-category
     /// table), if the item carries a category.
     pub item_category: Option<String>,
+    /// Slice 2b: the result item's Classic property lines
+    /// (undamaged), for compare-from-crafting.
+    pub props: Vec<String>,
 }
 
 /// One crafting category tab: id, tab label, and its
@@ -622,6 +632,9 @@ impl CraftingIndex {
                 weight_g,
                 length_mm,
                 item_category,
+                props: result_def
+                    .map(|d| reg.item_property_lines(d, 0))
+                    .unwrap_or_default(),
             });
             if let (Some(cat), Some(sub)) = (&r.category, &r.subcategory) {
                 by_cat_sub
@@ -889,6 +902,25 @@ pub struct CraftRequirements {
 }
 
 pub fn craft_requirements(r: &CraftRecipe, view: &UiView) -> CraftRequirements {
+    craft_requirements_batch(r, view, 1)
+}
+
+/// Batch-scaled requirements (slice 2, CRA-08): component
+/// counts multiply by `batch`; tools/qualities/skill/light
+/// do not (CDDA availability is evaluated per batch size
+/// the same way — crafting_gui.cpp builds one availability
+/// per batch line 1..=50). Time scaling is the caller's:
+/// LINEAR, declared — CDDA's batch_time discount
+/// (recipe.cpp `batch_time`, logistic over
+/// `batch_time_factors`) cannot run because the P1 recipe
+/// record carries no batch_time_factors (defs.rs Recipe),
+/// so no discount is invented.
+pub fn craft_requirements_batch(
+    r: &CraftRecipe,
+    view: &UiView,
+    batch: usize,
+) -> CraftRequirements {
+    let batch = batch.max(1) as i64;
     let mut working = view.craft_have.clone();
     let have = |working: &HashMap<String, u32>, id: &str| {
         working.get(id).copied().unwrap_or(0) as i64
@@ -921,20 +953,22 @@ pub fn craft_requirements(r: &CraftRecipe, view: &UiView) -> CraftRequirements {
     for group in &r.components {
         let alts: Vec<String> = group
             .iter()
-            .map(|(id, name, n)| format!("{n} {name} (have {})", have(&working, id)))
+            .map(|(id, name, n)| {
+                format!("{} {name} (have {})", (*n).max(1) * batch, have(&working, id))
+            })
             .collect();
         let chosen = group
             .iter()
-            .find(|(id, _, n)| have(&working, id) >= (*n).max(1))
+            .find(|(id, _, n)| have(&working, id) >= (*n).max(1) * batch)
             .cloned();
         let ok = chosen.is_some();
         if let Some((id, _, n)) = chosen {
             let entry = working.entry(id).or_default();
-            *entry = entry.saturating_sub(n.max(1) as u32);
+            *entry = entry.saturating_sub((n.max(1) * batch) as u32);
         } else {
             let label = group
                 .iter()
-                .map(|(_, name, n)| format!("{n} {name}"))
+                .map(|(_, name, n)| format!("{} {name}", (*n).max(1) * batch))
                 .collect::<Vec<_>>()
                 .join(" or ");
             missing.push(label.clone());
@@ -942,7 +976,7 @@ pub fn craft_requirements(r: &CraftRecipe, view: &UiView) -> CraftRequirements {
             // have/need pair; label/text carry every option.
             let (have_best, need_best) = group
                 .iter()
-                .map(|(id, _, n)| (have(&working, id), (*n).max(1)))
+                .map(|(id, _, n)| (have(&working, id), (*n).max(1) * batch))
                 .max_by_key(|(h, _)| *h)
                 .unwrap_or((0, 1));
             missing_entries.push(CraftMissingEntry {
@@ -1075,14 +1109,6 @@ pub fn craft_requirements(r: &CraftRecipe, view: &UiView) -> CraftRequirements {
 /// path's acceptance test).
 fn craft_can_craft(r: &CraftRecipe, view: &UiView) -> bool {
     craft_requirements(r, view).can_craft
-}
-
-/// The head-row availability verdict for the selected
-/// recipe: CDDA's can-craft indicator, as text.
-fn craft_verdict(r: &CraftRecipe, view: &UiView) -> (String, [u8; 4]) {
-    let req = craft_requirements(r, view);
-    let col = if req.can_craft { COL_GREEN } else { COL_RED };
-    (req.verdict, col)
 }
 
 /// FNV-1a fingerprint of the view's crafting inventory
@@ -2003,6 +2029,134 @@ pub enum UiState {
     /// Classic screen is slice 3, Modern document slice 5,
     /// verb execution slice 2.
     VehicleInteract,
+    /// Help / keybindings (Classic-menus slice 1): CDDA's
+    /// HELP_KEYBINDINGS screen (`?`, registered in
+    /// DEFAULTMODE — game.cpp `ctxt.register_action(
+    /// "HELP_KEYBINDINGS" )`, dispatched by input_context
+    /// to `display_menu()`) merged with DEFAULTMODE
+    /// `help` (`0` / KEYPAD_0, `display_help()`): one
+    /// searchable keybinding list over the audited table.
+    /// INTERIM (assistant default, documented for Joey):
+    /// no Modern renderer / MenuView publish yet — under
+    /// global Modern this renders the Classic grid with
+    /// no HudView seating, exactly as in Classic, until
+    /// its Modern slice lands. Same for ListItems and
+    /// ActionMenu below.
+    Help,
+    /// List items/monsters (slice 1): CDDA `listitems`
+    /// (`V` in DEFAULTMODE, `V` LIST_ITEMS in LOOK) —
+    /// visible ground stacks / creatures, Tab switches,
+    /// `s` cycles sort, `e` examines, FILTER search.
+    ListItems,
+    /// Action menu (slice 1): CDDA `action_menu`
+    /// (Enter / KEYPAD_ENTER in DEFAULTMODE) — category
+    /// popup whose entries execute through their keys'
+    /// paths. Also the in-game Options home (see
+    /// `ACTION_MENU_TOP` for the deviation note).
+    ActionMenu,
+    /// Compare selector (slice 2): CDDA's
+    /// `inventory_compare_selector` / crafting compare
+    /// pick — carried stacks, Enter picks. INTERIM like
+    /// Help/ListItems: Classic grid in both styles, no
+    /// MenuView/HudView publish.
+    CompareSelect,
+    /// Compare (slice 2): CDDA `compare_item_menu`
+    /// side-by-side item info. Interim Classic, as above.
+    Compare,
+    /// Related recipes (slice 2): CDDA
+    /// `peek_related_recipe` list (COMPONENTS / RESULTS).
+    /// Interim Classic, as above.
+    RelatedRecipes,
+    /// Repair selector (slice 2b): CDDA
+    /// `game_menus::inv::repair` ("Repair what?"), opened
+    /// by Applying a `repair_item` tool. Interim Classic,
+    /// as above — no Modern repair presentation until
+    /// Joey approves the mockup.
+    RepairSelect,
+    /// Advanced inventory (slice 3): CDDA `advinv` (`/`,
+    /// ADVANCED_INVENTORY context) two-pane transfer.
+    /// Interim Classic, as above — the FO4 transfer screen
+    /// remains Modern's Pickup/Drop screen; advanced
+    /// inventory has no Modern renderer yet.
+    AdvancedInventory,
+    /// Overmap (Classic-menus slice 4): CDDA `m` /
+    /// OVERMAP context over the synthetic scene-derived
+    /// overmap (overmap.rs). Interim Classic, as above —
+    /// Classic glyph grid in both styles, no MenuView /
+    /// HudView publish; the engine sprite layer over the
+    /// published sprite ids is the named remainder
+    /// (overmap.rs module docs).
+    Overmap,
+    /// Missions (Classic-menus slice 5): CDDA `M` /
+    /// mission_ui.cpp ACTIVE/COMPLETED/FAILED tabs over
+    /// bounded mission state (missions.rs). Interim
+    /// Classic, as Overmap.
+    Missions,
+    /// Factions (slice 5): CDDA `#` /
+    /// faction_manager::display five tabs over the real
+    /// faction seed (factions.rs). Interim Classic.
+    Factions,
+    /// Diary (slice 5): CDDA `)` / diary_ui.cpp pages +
+    /// change list + text panes over bounded diary state
+    /// (diary.rs). Interim Classic.
+    Diary,
+    /// Scores (slice 5): CDDA diary `v` VIEW_SCORES /
+    /// scores_ui.cpp achievements/conducts/scores/kills
+    /// tabs; Esc returns to Diary. Interim Classic.
+    Scores,
+    /// Bionics (Classic-menus slice 6): CDDA `p` /
+    /// BIONICS context (bionics_ui.cpp) over installed
+    /// bionics + the power pool. Interim Classic.
+    Bionics,
+    /// Mutations (slice 6): CDDA `[` / MUTATIONS context
+    /// (mutation_ui.cpp) over player_traits (CDDA traits
+    /// are mutation defs). Interim Classic.
+    Mutations,
+    /// Medical (slice 6): CDDA `N` / MEDICAL context
+    /// (medical_ui.cpp disp_medical) over body-part HP,
+    /// effects, vitals/stats. Interim Classic.
+    Medical,
+    /// Body status (slice 6): CDDA `{` / BODYGRAPH
+    /// context (bodygraph.cpp) over the six-part model.
+    /// Interim Classic.
+    BodyStatus,
+    /// Sort armor (slice 6): CDDA `+` / SORT_ARMOR
+    /// context (armor_layers.cpp outfit::sort_armor)
+    /// over the real worn order. Interim Classic.
+    SortArmor,
+    /// Construction (Classic-menus slice 7): CDDA `*` /
+    /// CONSTRUCTION context (construction.cpp
+    /// construction_menu) over the imported construction
+    /// corpus. Interim Classic.
+    Construction,
+    /// Zones (slice 7): CDDA `Y` / ZONES_MANAGER context
+    /// (game.cpp zones_manager) over real zone state
+    /// (zones.rs). Interim Classic.
+    Zones,
+    /// Auto-pickup manager (Classic-menus slice 8):
+    /// CDDA `open_autopickup` (unbound DEFAULTMODE) /
+    /// AUTO_PICKUP context (auto_pickup.cpp) over real
+    /// rule state (managers.rs). Interim Classic.
+    AutoPickup,
+    /// Safemode manager (slice 8): CDDA `open_safemode`
+    /// / SAFEMODE context (safemode_ui.cpp). Interim
+    /// Classic.
+    Safemode,
+    /// Auto-notes manager (slice 8): CDDA
+    /// `open_autonotes` / AUTO_NOTES context
+    /// (auto_note.cpp) over bounded detectable map-extra
+    /// categories. Interim Classic.
+    AutoNotes,
+    /// Distraction manager (slice 8): CDDA
+    /// `open_distraction_manager` / DISTRACTION_MANAGER
+    /// context (distraction_manager.cpp). Interim
+    /// Classic.
+    Distraction,
+    /// Colors manager (slice 8): CDDA `open_color` /
+    /// COLORS context (color.cpp show_gui) over bounded
+    /// color state applied to the Classic grid. Interim
+    /// Classic.
+    Colors,
     /// Command palette (slice 5, mockup 04): F4 in Modern
     /// style, over Gameplay or any UiInput state (F4 has
     /// no CDDA action bound in any context — Joey
@@ -2011,6 +2165,62 @@ pub enum UiState {
     /// an entry runs exactly its key's path. Classic has
     /// no palette — F4 there does nothing, as in CDDA.
     Palette,
+    /// Worldgen basic (Classic-menus slice 10): CDDA
+    /// `show_worldgen_basic` (worldfactory.cpp) -- world
+    /// name + the three WORLDGEN sliders, [m] mods, [s]
+    /// advanced, [f] finish, [a] randomize, [r] reset.
+    /// Interim Classic (chargen.rs module docs).
+    WorldGen,
+    /// Mod manager (slice 10): CDDA MODMANAGER_DIALOG
+    /// over the core-only mod corpus. Interim Classic.
+    WorldGenMods,
+    /// Worldgen advanced settings (slice 10): CDDA
+    /// world_default options. Interim Classic.
+    WorldGenOptions,
+    /// Character creation (slice 10): CDDA
+    /// `avatar::create` eight tabs. Interim Classic.
+    CharGen,
+    /// Preset Character template list (slice 10):
+    /// in-memory templates (save excluded). Interim.
+    TemplateSelect,
+    /// World tab manage-world uilist (slice 10):
+    /// main_menu.cpp world_tab entries. Interim.
+    WorldManage,
+    /// Slice 11: the `C` chat menu (game::chat uilist,
+    /// "What do you want to do?"). Interim.
+    ChatMenu,
+    /// Slice 11: "Talk to whom?" (creature_select_menu).
+    /// Interim.
+    ChatSelect,
+    /// Slice 11: the dialogue window
+    /// (DIALOGUE_CHOOSE_RESPONSE). Interim.
+    Dialogue,
+    /// Slice 11: the NPC trade selector (trade_ui).
+    /// Interim.
+    Trade,
+    /// Slice 11: examine-NPC menu (npc_menu). Interim.
+    NpcMenu,
+    /// Slice 12: debug menu (debug_menu::debug). Interim.
+    DebugMenu,
+    /// Slice 12: debug-mode filters (handle_debug_mode).
+    /// Interim.
+    DebugMode,
+    /// Slice 12: debug picker / text entry (wish lists,
+    /// query_int, query_coordinate). Interim.
+    DebugPick,
+    /// Slice 12: map editor (editmap::edit) + the
+    /// teleport/kill-area cursor surfaces. Interim.
+    EditMap,
+    /// Slice 13: "What do you want to play?" (CDDA
+    /// iuse::portable_game uilist). Interim.
+    GameChoice,
+    /// Slice 13: Sokoban (SOKOBAN context). Interim.
+    Sokoban,
+    /// Slice 13: Minesweeper (MINESWEEPER context,
+    /// difficulty choice first). Interim.
+    Minesweeper,
+    /// Slice 13: Lights On (LIGHTSON context). Interim.
+    LightsOn,
 }
 
 /// One contextual-dropdown entry (slice 9): an action valid
@@ -2076,6 +2286,48 @@ impl UiState {
             "extended_desc" | "extended-desc" | "extended_description" => {
                 Some(UiState::ExtendedDesc)
             }
+            "help" | "keybindings" => Some(UiState::Help),
+            "compare" => Some(UiState::CompareSelect),
+            "related-recipes" | "related_recipes" => Some(UiState::RelatedRecipes),
+            "repair" | "repair_select" => Some(UiState::RepairSelect),
+            "advanced-inventory" | "advanced_inventory" | "advinv" => {
+                Some(UiState::AdvancedInventory)
+            }
+            "overmap" | "map" => Some(UiState::Overmap),
+            "missions" => Some(UiState::Missions),
+            "factions" => Some(UiState::Factions),
+            "diary" => Some(UiState::Diary),
+            "scores" => Some(UiState::Scores),
+            "bionics" => Some(UiState::Bionics),
+            "mutations" => Some(UiState::Mutations),
+            "medical" => Some(UiState::Medical),
+            "body-status" | "body_status" | "bodystatus" => {
+                Some(UiState::BodyStatus)
+            }
+            "sort-armor" | "sort_armor" | "sortarmor" => {
+                Some(UiState::SortArmor)
+            }
+            "construction" => Some(UiState::Construction),
+            "zones" => Some(UiState::Zones),
+            "autopickup" | "auto-pickup" | "auto_pickup" => {
+                Some(UiState::AutoPickup)
+            }
+            "safemode" | "safe-mode" | "safe_mode" => Some(UiState::Safemode),
+            "autonotes" | "auto-notes" | "auto_notes" => {
+                Some(UiState::AutoNotes)
+            }
+            "distraction" | "distractions" => Some(UiState::Distraction),
+            "colors" | "color" => Some(UiState::Colors),
+            "list-items" | "list_items" | "listitems" => Some(UiState::ListItems),
+            "worldgen" => Some(UiState::WorldGen),
+            "chargen" => Some(UiState::CharGen),
+            "action-menu" | "action_menu" | "actions" => Some(UiState::ActionMenu),
+            "debug" | "debug-menu" | "debug_menu" => Some(UiState::DebugMenu),
+            "editmap" | "map-editor" | "map_editor" => Some(UiState::EditMap),
+            "game-choice" | "game_choice" | "play" => Some(UiState::GameChoice),
+            "sokoban" => Some(UiState::Sokoban),
+            "minesweeper" => Some(UiState::Minesweeper),
+            "lightson" | "lights-on" | "lights_on" => Some(UiState::LightsOn),
             "pickup" => Some(UiState::Pickup),
             "drop" => Some(UiState::Drop),
             "drop_adjacent" | "drop-adjacent" | "dropadjacent" => Some(UiState::DropAdjacent),
@@ -2104,9 +2356,53 @@ impl UiState {
             UiState::ItemAction => "item_action",
             UiState::Targeting => "targeting",
             UiState::WaitMenu => "wait_menu",
+            UiState::Help => "help",
+            UiState::CompareSelect => "compare_select",
+            UiState::Compare => "compare",
+            UiState::RelatedRecipes => "related_recipes",
+            UiState::RepairSelect => "repair_select",
+            UiState::AdvancedInventory => "advanced_inventory",
+            UiState::Overmap => "overmap",
+            UiState::Missions => "missions",
+            UiState::Factions => "factions",
+            UiState::Diary => "diary",
+            UiState::Scores => "scores",
+            UiState::Bionics => "bionics",
+            UiState::Mutations => "mutations",
+            UiState::Medical => "medical",
+            UiState::BodyStatus => "body_status",
+            UiState::SortArmor => "sort_armor",
+            UiState::Construction => "construction",
+            UiState::Zones => "zones",
+            UiState::AutoPickup => "autopickup",
+            UiState::Safemode => "safemode",
+            UiState::AutoNotes => "autonotes",
+            UiState::Distraction => "distraction",
+            UiState::Colors => "colors",
+            UiState::ListItems => "list_items",
+            UiState::ActionMenu => "action_menu",
             UiState::Palette => "palette",
             UiState::ContextMenu => "context_menu",
             UiState::VehicleInteract => "vehicle_interact",
+            UiState::WorldGen => "worldgen",
+            UiState::WorldGenMods => "worldgen_mods",
+            UiState::WorldGenOptions => "worldgen_options",
+            UiState::CharGen => "chargen",
+            UiState::TemplateSelect => "template_select",
+            UiState::WorldManage => "world_manage",
+            UiState::ChatMenu => "chat_menu",
+            UiState::ChatSelect => "chat_select",
+            UiState::Dialogue => "dialogue",
+            UiState::Trade => "trade",
+            UiState::NpcMenu => "npc_menu",
+            UiState::DebugMenu => "debug_menu",
+            UiState::DebugMode => "debug_mode",
+            UiState::DebugPick => "debug_pick",
+            UiState::EditMap => "editmap",
+            UiState::GameChoice => "game_choice",
+            UiState::Sokoban => "sokoban",
+            UiState::Minesweeper => "minesweeper",
+            UiState::LightsOn => "lightson",
         }
     }
 
@@ -2125,6 +2421,100 @@ impl UiState {
     /// a filtered row set) and the item-action menu (which
     /// keeps the inventory's display model alive beneath
     /// its popup).
+    /// Classic-menus slice 1 interim states: Classic grid
+    /// in BOTH styles, no MenuView publish and no HudView
+    /// seating/suppression under global Modern, until
+    /// their Modern renderers land (Joey 2026-12-15:
+    /// Classic first, Modern mockups before Modern build).
+    pub fn is_classic_interim(&self) -> bool {
+        matches!(
+            self,
+            UiState::Help
+                | UiState::ListItems
+                | UiState::ActionMenu
+                | UiState::CompareSelect
+                | UiState::Compare
+                | UiState::RelatedRecipes
+                | UiState::RepairSelect
+                | UiState::AdvancedInventory
+                | UiState::Overmap
+                | UiState::Missions
+                | UiState::Factions
+                | UiState::Diary
+                | UiState::Scores
+                | UiState::Bionics
+                | UiState::Mutations
+                | UiState::Medical
+                | UiState::BodyStatus
+                | UiState::SortArmor
+                | UiState::Construction
+                | UiState::Zones
+                | UiState::AutoPickup
+                | UiState::Safemode
+                | UiState::AutoNotes
+                | UiState::Distraction
+                | UiState::Colors
+                | UiState::WorldGen
+                | UiState::WorldGenMods
+                | UiState::WorldGenOptions
+                | UiState::CharGen
+                | UiState::TemplateSelect
+                | UiState::WorldManage
+                | UiState::ChatMenu
+                | UiState::ChatSelect
+                | UiState::Dialogue
+                | UiState::Trade
+                | UiState::NpcMenu
+                | UiState::DebugMenu
+                | UiState::DebugMode
+                | UiState::DebugPick
+                | UiState::EditMap
+                | UiState::GameChoice
+                | UiState::Sokoban
+                | UiState::Minesweeper
+                | UiState::LightsOn
+        )
+    }
+
+    /// Slice 13 minigame states.
+    pub fn is_minigame(&self) -> bool {
+        matches!(
+            self,
+            UiState::GameChoice
+                | UiState::Sokoban
+                | UiState::Minesweeper
+                | UiState::LightsOn
+        )
+    }
+
+    /// Slice 10 new-game states (worldgen / chargen /
+    /// templates / world manage): keys dispatch through
+    /// `apply_new_game_key` + rules'
+    /// `execute_new_game_action`.
+    pub fn is_new_game(&self) -> bool {
+        matches!(
+            self,
+            UiState::WorldGen
+                | UiState::WorldGenMods
+                | UiState::WorldGenOptions
+                | UiState::CharGen
+                | UiState::TemplateSelect
+                | UiState::WorldManage
+        )
+    }
+
+    /// Slice 8 manager states.
+    pub fn is_manager(&self) -> bool {
+        matches!(
+            self,
+            UiState::AutoPickup
+                | UiState::Safemode
+                | UiState::AutoNotes
+                | UiState::Distraction
+                | UiState::Colors
+        )
+    }
+
     pub fn is_selector_family(&self) -> bool {
         matches!(
             self,
@@ -2171,10 +2561,184 @@ pub struct UiItemRow {
     /// worn rows, FO4-style.
     pub worn: bool,
     pub wielded: bool,
+    /// Slice 2: the item's string id (favorite identity —
+    /// CDDA favorites are per item instance; the sim's
+    /// stacks are per kind, so the bounded identity is the
+    /// kind) and its def materials (compare screen).
+    /// Empty when the def carries none.
+    pub item_id: String,
+    pub materials: Vec<String>,
     /// The def's price in cents (P1 item summary), when it
     /// carries one — the transfer detail's Value line.
     /// None = no price in defs, shown as absent, never 0.
     pub price_cents: Option<i64>,
+    /// Slice 2b: raw condition damage of this stack
+    /// (0..=4000; carried rows only — ground rows are 0
+    /// under the per-stack carried model) and the Classic
+    /// property lines (condition/material/warmth/layer/
+    /// coverage/encumbrance/protection) the world computed
+    /// from the def + material table. Classic surfaces
+    /// only until a Modern presentation is approved.
+    pub damage: i32,
+    pub props: Vec<String>,
+    /// Slice 3: per-unit CONTAINER pocket capacity (ml;
+    /// 0 = not a container), units currently in its
+    /// contents pool, and the auto-pickup rule state.
+    /// World-filled where the state lives.
+    pub container_capacity_ml: u64,
+    pub contents_units: u16,
+    pub auto_pickup: bool,
+}
+
+/// Advanced-inventory pane source (slice 3): CDDA
+/// `aim_location` (advanced_inv_area.h) reduced to the
+/// sources the sim models. `Tile(dx, dy)` is relative to
+/// the player (the 9 ITEMS_* squares); `Container(id)`
+/// is the contents pool of container kind `id` (the
+/// per-kind bounded model, world.rs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdvSource {
+    Inventory,
+    Worn,
+    Around,
+    DraggedVehicle,
+    Tile(i32, i32),
+    Container(u32),
+}
+
+impl AdvSource {
+    /// CDDA's pane names (advanced_inv.cpp squares table).
+    pub fn label(self) -> String {
+        match self {
+            AdvSource::Inventory => "Inventory".to_string(),
+            AdvSource::Worn => "Worn Items".to_string(),
+            AdvSource::Around => "Surrounding area".to_string(),
+            AdvSource::DraggedVehicle => "Grabbed Vehicle".to_string(),
+            AdvSource::Tile(0, 0) => "Directly below you".to_string(),
+            AdvSource::Tile(dx, dy) => {
+                let ns = match dy {
+                    -1 => "North",
+                    1 => "South",
+                    _ => "",
+                };
+                let ew = match dx {
+                    -1 => "West",
+                    1 => "East",
+                    _ => "",
+                };
+                if ns.is_empty() {
+                    ew.to_string()
+                } else if ew.is_empty() {
+                    ns.to_string()
+                } else {
+                    format!("{ns} {ew}")
+                }
+            }
+            AdvSource::Container(_) => "Container".to_string(),
+        }
+    }
+}
+
+/// Advanced-inventory sort modes (slice 3): CDDA
+/// `advanced_inv_sortby` (advanced_inv_pane.h) reduced to
+/// the modes the sim's row data can honestly order by —
+/// charges/ammo/spoilage/price-per-* need state defs do
+/// not carry per stack, so those modes are a named gap,
+/// not faked orderings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AdvSort {
+    #[default]
+    None,
+    Name,
+    Weight,
+    Volume,
+    Density,
+    Category,
+    Damage,
+    Price,
+    Stacks,
+}
+
+impl AdvSort {
+    pub fn label(self) -> &'static str {
+        match self {
+            AdvSort::None => "none",
+            AdvSort::Name => "name",
+            AdvSort::Weight => "weight",
+            AdvSort::Volume => "volume",
+            AdvSort::Density => "density",
+            AdvSort::Category => "category",
+            AdvSort::Damage => "damage",
+            AdvSort::Price => "price",
+            AdvSort::Stacks => "stacks",
+        }
+    }
+    pub fn next(self) -> AdvSort {
+        match self {
+            AdvSort::None => AdvSort::Name,
+            AdvSort::Name => AdvSort::Weight,
+            AdvSort::Weight => AdvSort::Volume,
+            AdvSort::Volume => AdvSort::Density,
+            AdvSort::Density => AdvSort::Category,
+            AdvSort::Category => AdvSort::Damage,
+            AdvSort::Damage => AdvSort::Price,
+            AdvSort::Price => AdvSort::Stacks,
+            AdvSort::Stacks => AdvSort::None,
+        }
+    }
+}
+
+/// One advanced-inventory row: the display row plus the
+/// identity execution needs — item wire id and, for
+/// ground sources (Tile/Around), the tile the stack sits
+/// on. World-built each publish.
+#[derive(Debug, Clone)]
+pub struct AdvRow {
+    pub row: UiItemRow,
+    pub item: u32,
+    pub tile: Option<[i32; 3]>,
+}
+
+/// One advanced-inventory pane's view data: title, rows
+/// (source order; the Ui applies sort/filter for display
+/// and execution reads the same display order), and the
+/// volume accounting line inputs.
+#[derive(Debug, Clone, Default)]
+pub struct AdvPaneView {
+    pub title: String,
+    pub rows: Vec<AdvRow>,
+    pub used_ml: u64,
+    pub capacity_ml: Option<u64>,
+}
+
+/// Examine-contents overlay data (slice 3): CDDA
+/// `inventory_examiner` over one container's contents.
+#[derive(Debug, Clone)]
+pub struct ContentsView {
+    pub title: String,
+    pub rows: Vec<UiItemRow>,
+    pub used_ml: u64,
+    pub capacity_ml: u64,
+}
+
+/// One repair-selector row (slice 2b): CDDA's
+/// repair_inventory_preset columns for one damaged stack.
+#[derive(Debug, Clone)]
+pub struct RepairRow {
+    /// Carried source index of the target stack.
+    pub source: usize,
+    pub name: String,
+    pub damage: i32,
+    /// Two-character condition indicator ("|\\", ...).
+    pub indicator: String,
+    /// Material condition adjective ("ripped", ...).
+    pub condition: String,
+    pub component_name: String,
+    pub have: i64,
+    pub need: i64,
+    pub success_pct: f32,
+    pub damage_pct: f32,
+    pub difficulty: i32,
 }
 
 /// An item verb (Lane M2): the actions the item-action
@@ -2311,6 +2875,92 @@ pub struct WaitEntry {
 pub enum PaletteAction {
     Key(char),
     CraftRecipe(usize),
+    /// Options (slice 1): CDDA `open_options` has NO
+    /// default keybinding, so there is no key to replay;
+    /// the palette / action-menu entry opens Options
+    /// directly with a Gameplay return origin.
+    Options,
+    /// Managers (slice 8): the five `open_*` DEFAULTMODE
+    /// actions are unbound in CDDA (reached via the Esc
+    /// main-menu popup / MainMenu Settings), so like
+    /// Options there is no key to replay; the palette /
+    /// action-menu entry opens the manager directly with
+    /// a Gameplay return origin (declared entry
+    /// deviation, slice 1 shape).
+    Manager(ManagerKind),
+    /// Debug menu (slice 12): CDDA `debug` is unbound;
+    /// the palette / action-menu entry is the declared
+    /// enabling route (debug.rs module docs).
+    DebugMenu,
+    /// Toggle debug mode (slice 12): CDDA `debug_mode`
+    /// is unbound; same declared route.
+    DebugMode,
+    /// Play a game (slice 13): CDDA entry is Applying a
+    /// PORTABLE_GAME device; the palette / action-menu
+    /// entry is the declared addition and keeps CDDA's
+    /// device gating (minigames.rs module docs).
+    PlayGame,
+}
+
+/// The five slice-8 managers (CDDA handle_main_menu
+/// order: Autopickup, Autonotes, Safemode, Distraction
+/// manager, Color — action.cpp).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManagerKind {
+    AutoPickup,
+    AutoNotes,
+    Safemode,
+    Distraction,
+    Colors,
+}
+
+impl ManagerKind {
+    pub const ALL: [ManagerKind; 5] = [
+        ManagerKind::AutoPickup,
+        ManagerKind::AutoNotes,
+        ManagerKind::Safemode,
+        ManagerKind::Distraction,
+        ManagerKind::Colors,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            ManagerKind::AutoPickup => "Auto pickup manager",
+            ManagerKind::AutoNotes => "Auto notes manager",
+            ManagerKind::Safemode => "Safe mode manager",
+            ManagerKind::Distraction => "Distraction manager",
+            ManagerKind::Colors => "Color manager",
+        }
+    }
+    pub fn detail(self) -> &'static str {
+        match self {
+            ManagerKind::AutoPickup => "auto-pickup rules",
+            ManagerKind::AutoNotes => "auto-notes for discovered features",
+            ManagerKind::Safemode => "safe mode rules",
+            ManagerKind::Distraction => "activity distraction toggles",
+            ManagerKind::Colors => "custom UI colors",
+        }
+    }
+    pub fn keywords(self) -> &'static str {
+        match self {
+            ManagerKind::AutoPickup => "autopickup auto pickup rules loot",
+            ManagerKind::AutoNotes => "autonotes auto notes map extras",
+            ManagerKind::Safemode => "safemode safe mode hostile interrupt",
+            ManagerKind::Distraction => "distraction distractions interrupt activity",
+            ManagerKind::Colors => "color colors theme palette custom",
+        }
+    }
+    pub fn state(self) -> UiState {
+        match self {
+            ManagerKind::AutoPickup => UiState::AutoPickup,
+            ManagerKind::AutoNotes => UiState::AutoNotes,
+            ManagerKind::Safemode => UiState::Safemode,
+            ManagerKind::Distraction => UiState::Distraction,
+            ManagerKind::Colors => UiState::Colors,
+        }
+    }
+    pub fn from_state(state: UiState) -> Option<ManagerKind> {
+        ManagerKind::ALL.iter().copied().find(|k| k.state() == state)
+    }
 }
 
 /// One command-palette entry (slice 5, mockup 04): label,
@@ -2357,6 +3007,717 @@ pub const PALETTE_ACTIONS: &[(&str, &str, char, &str)] = &[
     ("Close", "close a door or container nearby", 'c', "door shut"),
     ("Smash", "smash something nearby", 's', "bash break"),
     ("Control vehicle", "take or release vehicle controls", '^', "drive car"),
+    ("Help", "searchable keybinding list", '?', "keybindings keys help"),
+    ("List items", "items and monsters around you", 'V', "nearby ground list monsters"),
+    ("Chat", "chat with a nearby NPC", 'C', "talk dialogue npc yell"),
+    ("Compare items", "compare two carried items", 'I', "compare side by side stats"),
+    ("Overmap", "view the map", 'm', "overmap map notes travel"),
+    ("Missions", "view your missions", 'M', "missions quests objectives"),
+    ("Factions", "view factions", '#', "factions opinion standing"),
+    ("Diary", "open diary / achievements / scores", ')', "diary journal scores kills"),
+    ("Bionics", "view/activate bionics", 'p', "bionics cbm power implants"),
+    ("Mutations", "view/activate mutations", '[', "mutations traits"),
+    ("Medical", "view medical status", 'N', "medical health effects body"),
+    ("Body status", "view body status", '{', "body status armor coverage"),
+    ("Sort armor", "sort worn armor layers", '+', "sort armor layers worn"),
+    ("Construction", "construct terrain/furniture", '*', "construction build terrain furniture"),
+    ("Zones manager", "manage loot/activity zones", 'Y', "zones loot manager areas"),
+];
+
+
+/// One audited keybinding row for Help (slice 1):
+/// (context, key display, CDDA action name, implemented
+/// in the sim). Source: CDDA 0.I-1
+/// `data/raw/keybindings.json` (DEFAULTMODE + the menu
+/// contexts the sim implements), cross-checked against
+/// the sim's own dispatch (rules.rs MapInput, ui.rs menu
+/// handlers). Rows the sim does not implement yet are
+/// listed honestly with `implemented = false` and render
+/// "(not yet in sim)" — Help must not claim a key works
+/// when it does not. This is the DEFAULTMODE set plus
+/// the implemented contexts' load-bearing keys, not all
+/// 620 keybinding entries.
+pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
+    // Movement (DEFAULTMODE directions; vi-keys + arrows
+    // + numpad, the sim's S6 settlement).
+    ("DEFAULTMODE", "k / Up / KEYPAD_8", "Move north", true),
+    ("DEFAULTMODE", "j / Down / KEYPAD_2", "Move south", true),
+    ("DEFAULTMODE", "h / Left / KEYPAD_4", "Move west", true),
+    ("DEFAULTMODE", "l / Right / KEYPAD_6", "Move east", true),
+    ("DEFAULTMODE", "y / KEYPAD_7", "Move northwest", true),
+    ("DEFAULTMODE", "u / KEYPAD_9", "Move northeast", true),
+    ("DEFAULTMODE", "b / KEYPAD_1", "Move southwest", true),
+    ("DEFAULTMODE", "n / KEYPAD_3", "Move southeast", true),
+    ("DEFAULTMODE", ". / 5 / KEYPAD_5", "Pause / wait a turn", true),
+    ("DEFAULTMODE", ">", "Move down a level", true),
+    ("DEFAULTMODE", "<", "Move up a level", true),
+    // Interact.
+    ("DEFAULTMODE", "o", "Open door", true),
+    ("DEFAULTMODE", "c", "Close door", true),
+    ("DEFAULTMODE", "s", "Smash nearby terrain", true),
+    ("DEFAULTMODE", "e", "Examine nearby terrain or furniture", true),
+    ("DEFAULTMODE", "g", "Pick up items from one nearby tile", true),
+    ("DEFAULTMODE", "G", "Grab something nearby", false),
+    ("DEFAULTMODE", "\\", "Haul items along the ground", false),
+    ("DEFAULTMODE", "O", "Zone activities", false),
+    ("DEFAULTMODE", "B", "Butcher", false),
+    ("DEFAULTMODE", "C", "Chat with NPC", true),
+    ("DIALOGUE_CHOOSE_RESPONSE", "L", "Look at", true),
+    ("DIALOGUE_CHOOSE_RESPONSE", "S", "Size up stats", true),
+    ("DIALOGUE_CHOOSE_RESPONSE", "A", "Assess personality", true),
+    ("DIALOGUE_CHOOSE_RESPONSE", "Y", "Yell", true),
+    ("DIALOGUE_CHOOSE_RESPONSE", "O", "Check opinion", true),
+    // Look / info.
+    ("DEFAULTMODE", "; / x", "Look around", true),
+    ("DEFAULTMODE", "X", "Peek around corners", false),
+    ("DEFAULTMODE", "V", "List all items around the player", true),
+    ("DEFAULTMODE", "Y", "Zones manager", true),
+    ("DEFAULTMODE", "@", "View player info", true),
+    ("DEFAULTMODE", "m", "View map", true),
+    ("DEFAULTMODE", "M", "View missions", true),
+    ("DEFAULTMODE", "#", "View factions", true),
+    ("DEFAULTMODE", "P", "View message log", true),
+    ("DEFAULTMODE", ")", "Open diary / achievements / scores", true),
+    ("DEFAULTMODE", "p", "View/activate bionics", true),
+    ("DEFAULTMODE", "[", "View/activate mutations", true),
+    ("DEFAULTMODE", "N", "View medical", true),
+    ("DEFAULTMODE", "{", "View body status", true),
+    ("DEFAULTMODE", "+", "Sort armor", true),
+    // Inventory / item verbs.
+    ("DEFAULTMODE", "i", "Open inventory", true),
+    ("DEFAULTMODE", "I", "Compare two items", true),
+    ("DEFAULTMODE", "=", "Swap inventory letters", false),
+    ("DEFAULTMODE", "/", "Advanced Inventory Manager", true),
+    ("DEFAULTMODE", "a", "Use item", true),
+    ("DEFAULTMODE", "A", "Use wielded item", false),
+    ("DEFAULTMODE", "W", "Wear item", true),
+    ("DEFAULTMODE", "T", "Take off worn item", true),
+    ("DEFAULTMODE", "E", "Consume item (all items)", true),
+    ("DEFAULTMODE", "R", "Read", true),
+    ("DEFAULTMODE", "w", "Wield", true),
+    ("DEFAULTMODE", "v", "Insert item", false),
+    ("DEFAULTMODE", "U", "Unload item", false),
+    ("DEFAULTMODE", "r", "Reload item", false),
+    ("DEFAULTMODE", "d", "Drop item", true),
+    ("DEFAULTMODE", "D", "Drop item to adjacent tile", true),
+    ("DEFAULTMODE", "%", "Item action menu", false),
+    // Combat.
+    ("DEFAULTMODE", "t", "Throw item", true),
+    ("DEFAULTMODE", "f", "Fire wielded item", true),
+    ("DEFAULTMODE", "F", "Toggle attack mode of wielded item", false),
+    ("DEFAULTMODE", "!", "Toggle safe mode", true),
+    ("DEFAULTMODE", "'", "Ignore enemy", true),
+    ("DEFAULTMODE", "~", "Whitelist enemy", true),
+    ("DEFAULTMODE", "\"", "Movement mode menu", false),
+    ("DEFAULTMODE", "]", "Supernatural abilities", false),
+    // Craft / build / time.
+    ("DEFAULTMODE", "&", "Craft items", true),
+    ("DEFAULTMODE", "-", "Recraft last recipe", false),
+    ("DEFAULTMODE", "*", "Construct terrain", true),
+    ("DEFAULTMODE", "(", "Disassemble items", true),
+    ("DEFAULTMODE", "|", "Wait for several minutes", true),
+    ("DEFAULTMODE", "$", "Sleep", true),
+    ("DEFAULTMODE", "^", "Control vehicle", true),
+    // Menus / system.
+    ("DEFAULTMODE", "Enter", "Action menu", true),
+    ("DEFAULTMODE", "Esc", "Main menu", false),
+    ("DEFAULTMODE", "0 / KEYPAD_0", "View help", true),
+    ("DEFAULTMODE", "?", "Display keybindings menu", true),
+    ("DEFAULTMODE", "(unbound)", "Options", true),
+    ("DEFAULTMODE", "(unbound)", "Auto pickup manager", true),
+    ("DEFAULTMODE", "(unbound)", "Auto notes manager", true),
+    ("DEFAULTMODE", "(unbound)", "Safe mode manager", true),
+    ("DEFAULTMODE", "(unbound)", "Distractions manager", true),
+    ("DEFAULTMODE", "(unbound)", "Color manager", true),
+    ("DEFAULTMODE", "S", "Save and quit", false),
+    // Implemented menu contexts.
+    ("WORLDGEN_CONFIRM_DIALOG", "m", "Open mod manager", true),
+    ("WORLDGEN_CONFIRM_DIALOG", "s", "Advanced settings", true),
+    ("WORLDGEN_CONFIRM_DIALOG", "f", "Finish world generation", true),
+    ("WORLDGEN_CONFIRM_DIALOG", "a", "Randomize sliders", true),
+    ("WORLDGEN_CONFIRM_DIALOG", "r", "Reset world options", true),
+    ("WORLDGEN_CONFIRM_DIALOG", "*", "Pick random world name", true),
+    ("WORLDGEN_CONFIRM_DIALOG", "Esc / q", "Abort world generation", true),
+    ("MODMANAGER_DIALOG", "s", "Save mods as default", true),
+    ("MODMANAGER_DIALOG", "v", "View mod description", true),
+    ("MODMANAGER_DIALOG", "Esc / q", "Quit mod manager", true),
+    ("NEW_CHAR", "Tab / Shift+Tab", "Next / previous tab (Tab on DESCRIPTION finishes)", true),
+    ("NEW_CHAR", "Enter", "Confirm selection", true),
+    ("NEW_CHAR", "Esc", "Return to main menu", true),
+    ("NEW_CHAR", "@", "Change gender", true),
+    ("NEW_CHAR", "$", "Change outfit", true),
+    ("NEW_CHAR", "f or /", "Filter list", true),
+    ("NEW_CHAR", "r", "Reset filter", true),
+    ("NEW_CHAR", "s", "Sort list", true),
+    ("NEW_CHAR", "*", "Randomize", true),
+    ("NEW_CHAR_DESCRIPTION", "!", "Save character template", true),
+    ("NEW_CHAR_DESCRIPTION", "n", "Randomize character name", true),
+    ("NEW_CHAR_DESCRIPTION", "#", "Change cataclysm start date", true),
+    ("NEW_CHAR_DESCRIPTION", "&", "Change game start date", true),
+    ("NEW_CHAR_DESCRIPTION", "~", "Reset calendar", true),
+    ("NEW_CHAR_DESCRIPTION", "/", "Choose starting location", true),
+    ("NEW_CHAR_DESCRIPTION", "%", "Reroll character (random entry)", true),
+    ("NEW_CHAR_DESCRIPTION", "^", "Reroll character and scenario (random entry)", true),
+    ("HELP_KEYBINDINGS", "/ or f", "Filter keybindings", true),
+    ("HELP_KEYBINDINGS", "r", "Reset filter", true),
+    ("HELP_KEYBINDINGS", "Esc", "Exit this keybinding screen", true),
+    ("LIST_ITEMS", "Tab", "Switch items / monsters", true),
+    ("LIST_ITEMS", "s", "Change sort order", true),
+    ("LIST_ITEMS", "e", "Examine", true),
+    ("LIST_ITEMS", "/ or f", "Filter list", true),
+    ("LOOK", "V", "List items and monsters", true),
+    ("LOOK", "e", "Extended description", true),
+    ("LOOK", "f", "Toggle fast scroll", true),
+    ("LOOK", "t", "Blind throw item", true),
+    ("INVENTORY", "/", "Filter inventory", true),
+    ("INVENTORY", "Enter", "Item action menu", true),
+    ("CRAFTING", "/", "Filter recipes", true),
+    ("CRAFTING", "*", "Toggle favourite", true),
+    ("CRAFTING", "b", "Batch crafting", true),
+    ("CRAFTING", "L", "Related recipes", true),
+    ("CRAFTING", "I", "Compare recipe to item in inventory", true),
+    ("INVENTORY", "*", "Toggle item as favorite", true),
+    ("PICKUP", "Space / Right", "Mark item", true),
+    ("PICKUP", ",", "Mark all", true),
+    ("TARGET", "o", "Switch ammo", true),
+    ("TARGET", "s / F", "Switch fire mode", true),
+    ("TARGET", "f / Enter", "Fire weapon", true),
+    ("TARGET", ". / 5", "Aim", true),
+    ("TARGET", ",", "Stop aiming", true),
+    ("TARGET", "a", "Aimed shot", true),
+    ("TARGET", "c", "Careful shot", true),
+    ("TARGET", "p", "Precise shot", true),
+    ("TARGET", "Tab / PgDn", "Next target", true),
+    ("TARGET", "BackTab / PgUp", "Previous target", true),
+    ("TARGET", "*", "Toggle snap-to-target", true),
+    ("TARGET", "v", "Toggle shift view / move cursor", true),
+    ("TARGET", "t", "Toggle turret lines", false),
+    ("TARGET", "-", "Toggle unload RAS weapon", false),
+    ("MESSAGE_LOG", "/ or f", "Filter messages", true),
+    ("OPTIONS", "Esc / q", "Quit options", true),
+    ("INVENTORY", "o", "Examine contents", true),
+    ("ADVANCED_INVENTORY", "1-9", "Select items at tile (numpad layout)", true),
+    ("ADVANCED_INVENTORY", "i", "Select items in inventory", true),
+    ("ADVANCED_INVENTORY", "a", "Select items at all 9 tiles", true),
+    ("ADVANCED_INVENTORY", "d", "Select items in dragged vehicle", true),
+    ("ADVANCED_INVENTORY", "c", "Select items in container", true),
+    ("ADVANCED_INVENTORY", "x", "Exit container to parent", true),
+    ("ADVANCED_INVENTORY", "w", "Select items currently worn", true),
+    ("ADVANCED_INVENTORY", "h / l / Tab", "Select left / right inventory", true),
+    ("ADVANCED_INVENTORY", "Enter", "Move a single item", true),
+    ("ADVANCED_INVENTORY", "M", "Move item stack", true),
+    ("ADVANCED_INVENTORY", ",", "Move all items", true),
+    ("ADVANCED_INVENTORY", "m", "Move some items", true),
+    ("ADVANCED_INVENTORY", "s", "Change sorting mode", true),
+    ("ADVANCED_INVENTORY", "*", "Toggle item as favorite", true),
+    ("ADVANCED_INVENTORY", "e", "Examine", true),
+    ("ADVANCED_INVENTORY", "o", "Examine items in container", true),
+    ("ADVANCED_INVENTORY", "u", "Unload item from container", true),
+    ("ADVANCED_INVENTORY", "p", "Toggle auto pickup for item", true),
+    ("ADVANCED_INVENTORY", "t", "Toggle category selection mode", true),
+    ("ADVANCED_INVENTORY", "v", "Toggle vehicle", true),
+    ("ADVANCED_INVENTORY", "/ or f", "Filter", true),
+    ("ADVANCED_INVENTORY", "r", "Reset filter", true),
+    ("OVERMAP", "h/j/k/l/y/u/b/n", "Move cursor", true),
+    ("OVERMAP", "0", "Center on character", true),
+    ("OVERMAP", "N", "Create/edit note", true),
+    ("OVERMAP", "D", "Delete note", true),
+    ("OVERMAP", "R", "Mark danger", true),
+    ("OVERMAP", "L", "List notes", true),
+    ("OVERMAP", "/", "Search", true),
+    ("OVERMAP", "O", "Toggle overlays", true),
+    ("OVERMAP", "C", "Toggle city labels", true),
+    ("OVERMAP", "G", "Toggle map notes", true),
+    ("OVERMAP", "A", "Toggle land use codes", true),
+    ("OVERMAP", "V", "Toggle highlighting map reveals", true),
+    ("OVERMAP", "H", "Toggle hordes", true),
+    ("OVERMAP", "w", "Toggle visible weather", true),
+    ("OVERMAP", "T", "Toggle forest trails", true),
+    ("OVERMAP", "B", "Toggle blinking", true),
+    ("OVERMAP", "E", "Toggle explored", true),
+    ("OVERMAP", "x", "Toggle fast travel", true),
+    ("OVERMAP", "f", "Toggle fast scroll", true),
+    ("OVERMAP", "z / Z", "Zoom in / out", true),
+    ("OVERMAP", "< / >", "Go up / down a level", true),
+    ("OVERMAP", "W", "Choose destination", true),
+    ("OVERMAP", "g", "Go to destination", true),
+    ("OVERMAP", "c", "Center on destination", true),
+    ("OVERMAP", "M", "View missions", true),
+    ("OVERMAP", ";", "Look around", true),
+    ("OVERMAP", "m / Esc / q", "Close map", true),
+    ("MISSIONS", "Tab / h / l", "Switch mission tab", true),
+    ("MISSIONS", "Enter", "Set selected mission as current objective", true),
+    ("FACTION_MANAGER", "Tab / h / l", "Switch faction tab", true),
+    ("DIARY", "n", "Add new page", true),
+    ("DIARY", "Enter", "Edit page text", true),
+    ("DIARY", "d", "Delete page", true),
+    ("DIARY", "e", "Export diary to .txt", true),
+    ("DIARY", "v", "View achievements, scores, and kills", true),
+    ("SCORES_UI", "Tab / h / l", "Switch scores tab", true),
+    ("BIONICS", "!", "Toggle examine mode", true),
+    ("BIONICS", "Enter", "Activate/deactivate bionic", true),
+    ("BIONICS", "s", "Sort bionics", true),
+    ("BIONICS", "R", "Refuel bionic", true),
+    ("BIONICS", "S", "Toggle fuel saving mode", true),
+    ("BIONICS", "A", "Toggle auto-start", true),
+    ("BIONICS", "H", "Toggle sprite visibility", true),
+    ("BIONICS", "=", "Reassign bionic letter", true),
+    ("MUTATIONS", "!", "Toggle examine mode", true),
+    ("MUTATIONS", "Enter", "Activate/deactivate mutation", true),
+    ("MUTATIONS", ",", "Toggle sprite visibility", true),
+    ("MUTATIONS", "=", "Reassign mutation letter", true),
+    ("MUTATIONS", "< / >", "Scroll trait info", true),
+    ("MEDICAL", "A", "Use item", true),
+    ("MEDICAL", "< / >", "Scroll info", true),
+    ("BODYGRAPH", "< / >", "Scroll info", true),
+    ("SORT_ARMOR", "s / Enter", "Select armor for reordering", true),
+    ("SORT_ARMOR", "S", "Sort armor into natural layer order", true),
+    ("SORT_ARMOR", "c", "Change side", true),
+    ("SORT_ARMOR", "u", "Remove selected armor", true),
+    ("SORT_ARMOR", "e", "Equip armor", true),
+    ("SORT_ARMOR", "E", "Equip armor here", true),
+    ("SORT_ARMOR", "H", "Hide sprite", true),
+    ("SORT_ARMOR", "r", "Assign inventory letters for armor", true),
+    ("SORT_ARMOR", "F1", "Sort armor help", true),
+    ("SORT_ARMOR", "< / >", "Scroll item info", true),
+    ("CONSTRUCTION", "Tab / h / l", "Switch construction category", true),
+    ("CONSTRUCTION", ";", "Toggle unavailable constructions", true),
+    ("CONSTRUCTION", "< / >", "Scroll stage info", true),
+    ("CONSTRUCTION", "/ or f", "Filter constructions", true),
+    ("CONSTRUCTION", "r", "Reset filter", true),
+    ("CONSTRUCTION", "Enter", "Construct (choose adjacent tile)", true),
+    ("ZONES_MANAGER", "a", "Add zone", true),
+    ("ZONES_MANAGER", "p", "Add personal zone", true),
+    ("ZONES_MANAGER", "r", "Remove zone", true),
+    ("ZONES_MANAGER", "= / +", "Move zone up", true),
+    ("ZONES_MANAGER", "-", "Move zone down", true),
+    ("ZONES_MANAGER", "m", "Show zone on map", true),
+    ("ZONES_MANAGER", "t", "Toggle zone display", true),
+    ("ZONES_MANAGER", "e", "Enable zone", true),
+    ("ZONES_MANAGER", "d", "Disable zone", true),
+    ("ZONES_MANAGER", "z", "Enable personal zones", true),
+    ("ZONES_MANAGER", "x", "Disable personal zones", true),
+    ("ZONES_MANAGER", "s", "Show all zones / hide distant zones", true),
+    ("ZONES_MANAGER", "Enter", "Edit zone", true),
+    // CHANGE_FACTION (F) is registered only in CDDA
+    // debug_mode (game.cpp zones_manager); listed
+    // honestly as not implemented in normal play.
+    ("ZONES_MANAGER", "F", "Change shown faction (debug only)", false),
+    // Slice 8 manager contexts (keybindings.json
+    // AUTO_PICKUP / SAFEMODE / AUTO_NOTES /
+    // DISTRACTION_MANAGER / COLORS).
+    ("AUTO_PICKUP", "a", "Add rule", true),
+    ("AUTO_PICKUP", "r", "Remove rule", true),
+    ("AUTO_PICKUP", "c", "Copy rule", true),
+    ("AUTO_PICKUP", "m", "Swap rule global/character", true),
+    ("AUTO_PICKUP", "e", "Enable rule", true),
+    ("AUTO_PICKUP", "d", "Disable rule", true),
+    ("AUTO_PICKUP", "= / +", "Move rule up", true),
+    ("AUTO_PICKUP", "-", "Move rule down", true),
+    ("AUTO_PICKUP", "t", "Test rule", true),
+    ("AUTO_PICKUP", "s", "Switch auto pickup option", true),
+    ("AUTO_PICKUP", "Tab", "Switch global/character tab", true),
+    ("AUTO_PICKUP", "Enter", "Edit rule / toggle include-exclude", true),
+    ("SAFEMODE", "~ / `", "Add default ruleset", true),
+    ("SAFEMODE", "a", "Add rule", true),
+    ("SAFEMODE", "r", "Remove rule", true),
+    ("SAFEMODE", "c", "Copy rule", true),
+    ("SAFEMODE", "m", "Swap rule global/character", true),
+    ("SAFEMODE", "e", "Enable rule", true),
+    ("SAFEMODE", "d", "Disable rule", true),
+    ("SAFEMODE", "= / +", "Move rule up", true),
+    ("SAFEMODE", "-", "Move rule down", true),
+    ("SAFEMODE", "t", "Test rule", true),
+    ("SAFEMODE", "s", "Switch safe mode option", true),
+    ("SAFEMODE", "Tab", "Switch global/character tab", true),
+    ("SAFEMODE", "Enter", "Edit rule column", true),
+    ("AUTO_NOTES", "e", "Enable map extra note", true),
+    ("AUTO_NOTES", "d", "Disable map extra note", true),
+    ("AUTO_NOTES", "s", "Switch auto note option", true),
+    ("AUTO_NOTES", "=", "Change map extra character", true),
+    ("AUTO_NOTES", "Tab", "Switch character/global tab", true),
+    ("AUTO_NOTES", "Enter", "Toggle map extra note", true),
+    ("DISTRACTION_MANAGER", "Enter / Left / Right", "Toggle distraction", true),
+    ("COLORS", "r", "Remove custom color", true),
+    ("COLORS", "t", "Load template", true),
+    ("COLORS", "c", "Load base colors", true),
+    ("COLORS", "Enter", "Edit custom color", true),
+    // Slice 12 debug/editmap contexts. `debug` and
+    // `debug_mode` are UNBOUND in CDDA; the sim entry is
+    // the action menu / palette (debug.rs docs).
+    ("DEFAULTMODE", "(unbound)", "Debug menu", true),
+    ("DEFAULTMODE", "(unbound)", "Toggle debug mode", true),
+    ("EDITMAP", "e", "Edit terrain", true),
+    ("EDITMAP", "r", "Edit furniture", true),
+    ("EDITMAP", "t", "Edit traps", true),
+    ("EDITMAP", "f", "Edit fields", true),
+    ("EDITMAP", "a", "Edit radiation", true),
+    ("EDITMAP", "i", "Edit items", true),
+    ("EDITMAP", "m", "Edit monster", true),
+    ("EDITMAP", "o", "Edit overmap / mapgen (unavailable: no mapgen)", false),
+    ("EDITMAP", "v", "Show all (ignore visibility)", true),
+    ("EDITMAP", "H / J / K / L", "Move cursor wide", true),
+    ("EDITMAP", "< / >", "Level up / down", true),
+    ("EDITMAP", "Tab", "Resize selection (shape)", true),
+    ("EDITMAP_SHAPE", "s", "Selection type (shape)", true),
+    ("EDITMAP_SHAPE", "m", "Move selection", true),
+    ("EDITMAP_SHAPE", "y", "Swap origin and target", true),
+    ("EDITMAP_SHAPE", "z", "Cursor to selection start", true),
+    ("EDITMAP_SHAPE", "Enter", "Confirm selection", true),
+    ("OVERMAP", "r", "Reveal map (debug overmap editor only)", true),
+    ("OVERMAP", "d", "Teleport to cursor (debug overmap editor only)", true),
+    // Slice 13 minigame contexts (keybindings.json
+    // SOKOBAN / MINESWEEPER / LIGHTSON + cardinal/QUIT).
+    ("SOKOBAN", "= / +", "Next level", true),
+    ("SOKOBAN", "-", "Previous level", true),
+    ("SOKOBAN", "r", "Reset level", true),
+    ("SOKOBAN", "u", "Undo move", true),
+    ("SOKOBAN", "h / j / k / l", "Move (push packages onto goals)", true),
+    ("MINESWEEPER", "n", "Create new level", true),
+    ("MINESWEEPER", "f", "Toggle flag", true),
+    ("MINESWEEPER", "Enter", "Reveal square", true),
+    ("MINESWEEPER", "h / j / k / l", "Move cursor", true),
+    ("LIGHTSON", "Space / 5", "Toggle lights", true),
+    ("LIGHTSON", "r", "Reset level", true),
+    ("LIGHTSON", "h / j / k / l / y / u / b / n", "Move cursor", true),
+];
+
+/// A text filter with CDDA's FILTER edit shape (shared
+/// by Help and ListItems; the selector/log filters
+/// predate it and keep their own fields): `/` or `f`
+/// opens entry on the committed text, typing filters
+/// live, Enter commits, Esc while editing clears and
+/// exits entry (CDDA HELP_KEYBINDINGS filter status,
+/// input_context.cpp display_menu), `r`/`R` resets a
+/// committed filter (RESET_FILTER).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TextFilter {
+    pub committed: String,
+    pub edit: Option<String>,
+}
+
+impl TextFilter {
+    /// The text the list filters on right now.
+    pub fn effective(&self) -> &str {
+        self.edit.as_deref().unwrap_or(&self.committed)
+    }
+    pub fn editing(&self) -> bool {
+        self.edit.is_some()
+    }
+    /// One key while editing. Returns true when consumed
+    /// (the caller resets its cursor on any change).
+    pub fn apply_edit_key(&mut self, key_code: i32) -> bool {
+        match key_code {
+            k if k == KEY_ENTER => {
+                self.committed = self.edit.take().unwrap_or_default();
+                true
+            }
+            k if k == KEY_ESCAPE => {
+                // CDDA: QUIT in filter status clears the
+                // filter and returns to the list.
+                self.edit = None;
+                self.committed.clear();
+                true
+            }
+            k if k == KEY_BACKSPACE => {
+                if let Some(edit) = &mut self.edit {
+                    edit.pop();
+                }
+                true
+            }
+            k if (32..127).contains(&k) => {
+                if let (Some(edit), Some(ch)) =
+                    (&mut self.edit, char::from_u32(k as u32))
+                {
+                    edit.push(ch);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+    /// Open entry (`/` / `f` / `F`, the FILTER binding).
+    pub fn open_edit(&mut self) -> bool {
+        self.edit = Some(self.committed.clone());
+        true
+    }
+    /// RESET_FILTER (`r` / `R`).
+    pub fn reset(&mut self) -> bool {
+        if self.committed.is_empty() {
+            false
+        } else {
+            self.committed.clear();
+            true
+        }
+    }
+    /// Case-insensitive substring match (every token).
+    pub fn matches(&self, haystack: &str) -> bool {
+        let text = self.effective().to_lowercase();
+        if text.is_empty() {
+            return true;
+        }
+        let hay = haystack.to_lowercase();
+        text.split_whitespace().all(|t| hay.contains(t))
+    }
+}
+
+/// One ListItems row (slice 1): a visible ground stack
+/// or creature, world-built from real state (visible
+/// tiles only, MAX_VIEW_DISTANCE — CDDA
+/// `list_items_monsters` verifies visibility per entry).
+#[derive(Debug, Clone, Default)]
+pub struct UiListEntry {
+    pub name: String,
+    pub count: u16,
+    /// Chebyshev distance (CDDA `rl_dist`).
+    pub distance: i32,
+    /// Short direction from the player ("NE", "W", ...;
+    /// "" on the player's tile).
+    pub direction: String,
+    pub pos: [i32; 3],
+    /// Item category id (items; "" for monsters).
+    pub category: String,
+    /// Examine detail: def description when the defs
+    /// carry one, else "" (never invented prose).
+    pub description: String,
+}
+
+/// ListItems sort modes (CDDA `list_item_sort_mode`
+/// cycle on `s`: DISTANCE -> NAME -> CATEGORY_DISTANCE
+/// -> CATEGORY_NAME -> DISTANCE, game.cpp list_items).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ListSort {
+    #[default]
+    Distance,
+    Name,
+    CategoryDistance,
+    CategoryName,
+}
+
+impl ListSort {
+    pub fn next(self) -> ListSort {
+        match self {
+            ListSort::Distance => ListSort::Name,
+            ListSort::Name => ListSort::CategoryDistance,
+            ListSort::CategoryDistance => ListSort::CategoryName,
+            ListSort::CategoryName => ListSort::Distance,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            ListSort::Distance => "distance",
+            ListSort::Name => "name",
+            ListSort::CategoryDistance => "category, distance",
+            ListSort::CategoryName => "category, name",
+        }
+    }
+}
+
+/// Which ListItems tab is up (CDDA `vmenu_show_items`;
+/// Tab / NEXT_TAB switches).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ListTab {
+    #[default]
+    Items,
+    Monsters,
+}
+
+/// Where Options returns on Esc/`q` (slice 1): the
+/// MainMenu Settings tab when opened from there (the
+/// pre-slice-1 behaviour), Gameplay when opened in-game
+/// (action menu / palette) — never stranded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OptionsOrigin {
+    #[default]
+    MainMenu,
+    Gameplay,
+}
+
+/// One side of the compare screen (slice 2): the real
+/// def fields the sim carries for an item — from a carried
+/// row (`UiItemRow`) or a recipe result (`CraftRecipe`).
+/// Fields CDDA's item info shows that defs do not carry
+/// (melee damage/to-hit, armor protection values) are
+/// absent here and named on the screen, never invented.
+#[derive(Debug, Clone, Default)]
+pub struct CompareItem {
+    pub name: String,
+    pub count: u16,
+    pub category: String,
+    pub weight_g: u64,
+    pub volume_ml: u64,
+    pub length_mm: u64,
+    pub price_cents: Option<i64>,
+    pub materials: Vec<String>,
+    pub description: String,
+    pub worn: bool,
+    pub wielded: bool,
+    /// Slice 2b: condition damage + Classic property
+    /// lines (recipe results are undamaged).
+    pub damage: i32,
+    pub props: Vec<String>,
+}
+
+impl CompareItem {
+    fn from_row(row: &UiItemRow, category_name: String) -> CompareItem {
+        CompareItem {
+            name: row.name.clone(),
+            count: row.count,
+            category: category_name,
+            weight_g: row.weight_g,
+            volume_ml: row.volume_ml,
+            length_mm: row.length_mm,
+            price_cents: row.price_cents,
+            materials: row.materials.clone(),
+            description: row.description.clone(),
+            worn: row.worn,
+            wielded: row.wielded,
+            damage: row.damage,
+            props: row.props.clone(),
+        }
+    }
+    fn from_recipe(r: &CraftRecipe) -> CompareItem {
+        CompareItem {
+            name: r.result_name.clone(),
+            count: 1,
+            category: r.item_category.clone().unwrap_or_default(),
+            weight_g: r.weight_g.unwrap_or(0),
+            volume_ml: r.volume_ml.unwrap_or(0),
+            length_mm: r.length_mm.unwrap_or(0),
+            price_cents: r.price_cents,
+            materials: r.materials.clone(),
+            description: r.description.clone(),
+            worn: false,
+            wielded: false,
+            damage: 0,
+            props: r.props.clone(),
+        }
+    }
+}
+
+/// Where compare returns on Esc (slice 2): the menu that
+/// opened it, with that menu's cursor restored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CompareOrigin {
+    #[default]
+    Gameplay,
+    Inventory,
+    Crafting,
+}
+
+impl CompareOrigin {
+    fn state(self) -> UiState {
+        match self {
+            CompareOrigin::Gameplay => UiState::Gameplay,
+            CompareOrigin::Inventory => UiState::Inventory,
+            CompareOrigin::Crafting => UiState::Crafting,
+        }
+    }
+}
+
+/// One related-recipes row (slice 2): a section heading
+/// (`recipe_idx` None) or a recipe in that section.
+#[derive(Debug, Clone)]
+pub struct RelatedRow {
+    pub section: &'static str,
+    pub label: String,
+    pub recipe_idx: Option<usize>,
+}
+
+/// One action-menu row (slice 1).
+#[derive(Debug, Clone)]
+pub struct ActionMenuEntry {
+    pub label: String,
+    /// Key hint shown at the right ("" for categories).
+    pub key_hint: String,
+    pub kind: ActionMenuKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionMenuKind {
+    Category(usize),
+    Action(PaletteAction),
+    Back,
+}
+
+/// Action-menu categories and their entries, in CDDA
+/// `handle_action_menu` order (action.cpp: Look /
+/// Interact / Inventory / Combat / Craft / Info /
+/// Misc), restricted to actions the sim actually
+/// implements — an entry exists only if its key does
+/// (unimplemented CDDA actions are a declared gap, not
+/// listed-and-faked). Each entry executes by replaying
+/// its key through the world's dispatch, exactly as
+/// the palette does.
+pub const ACTION_CATEGORIES: &[(&str, &[(&str, char)])] = &[
+    (
+        "Look",
+        &[
+            ("Look around", ';'),
+            ("List all items around the player", 'V'),
+            ("View map", 'm'),
+        ],
+    ),
+    (
+        "Interact",
+        &[
+            ("Examine nearby terrain or furniture", 'e'),
+            ("Open door", 'o'),
+            ("Close door", 'c'),
+            ("Smash nearby terrain", 's'),
+            ("Pick up items from one nearby tile", 'g'),
+            ("Chat with NPC", 'C'),
+        ],
+    ),
+    (
+        "Inventory",
+        &[
+            ("Open inventory", 'i'),
+            ("Advanced Inventory Manager", '/'),
+            ("Compare items", 'I'),
+            ("Drop item", 'd'),
+            ("Drop item to adjacent tile", 'D'),
+            ("Wield", 'w'),
+            ("Wear item", 'W'),
+            ("Take off worn item", 'T'),
+            ("Consume item (all items)", 'E'),
+            ("Use item", 'a'),
+            ("Read", 'R'),
+            ("Disassemble items", '('),
+            ("Sort armor", '+'),
+        ],
+    ),
+    (
+        "Combat",
+        &[("Fire wielded item", 'f'), ("Throw item", 't')],
+    ),
+    (
+        "Craft",
+        &[("Craft items", '&'), ("Construct terrain", '*')],
+    ),
+    (
+        "Info",
+        &[
+            ("View player info", '@'),
+            ("View message log", 'P'),
+            ("View missions", 'M'),
+            ("View factions", '#'),
+            ("Open diary / achievements / scores", ')'),
+            ("View/activate bionics", 'p'),
+            ("View/activate mutations", '['),
+            ("View medical", 'N'),
+            ("View body status", '{'),
+        ],
+    ),
+    (
+        "Misc",
+        &[
+            ("Wait for several minutes", '|'),
+            ("Sleep", '$'),
+            ("Control vehicle", '^'),
+            ("Zones manager", 'Y'),
+        ],
+    ),
 ];
 
 /// One line of the look-around tile panel (Lane P5), with
@@ -2672,9 +4033,9 @@ pub fn character_encumbrance(view: &UiView) -> [PartEncumbrance; 6] {
 /// sim knows about the current throw/shot — weapon or
 /// thrown item, compatible carried ammo stacks with the
 /// selected one marked, firing mode, cursor distance and
-/// whether it is inside the shared range cap. No hit
-/// percentage: the sim has no dispersion model, so none
-/// is invented.
+/// whether it is inside the shared range cap. Slice 9
+/// adds the aim session facts (Classic panel only; the
+/// Modern targeting document/grid does not read them).
 #[derive(Debug, Clone, Default)]
 pub struct UiTargetView {
     pub throw_item: Option<String>,
@@ -2689,6 +4050,74 @@ pub struct UiTargetView {
     pub distance_tenths: i32,
     pub max_range: i32,
     pub in_range: bool,
+    /// Visible creatures in range (CDDA panel_cursor_info
+    /// "Targets: N").
+    pub targets: usize,
+    pub snap_to_target: bool,
+    pub shifting_view: bool,
+    /// Aim facts (Fire targeting only; None for throw,
+    /// which has no aim actions upstream).
+    pub aim: Option<UiAimView>,
+}
+
+/// Aim session facts for the Classic targeting panel
+/// (slice 9; model in aim.rs): CDDA's Recoil band and
+/// Steadiness percentage, the declared dispersion and
+/// exact hit chance, and turns-to-fire per aim type
+/// (CDDA print_ranged_chance's Regular/Careful/Precise
+/// rows, in sim turns).
+#[derive(Debug, Clone, Default)]
+pub struct UiAimView {
+    pub recoil_word: String,
+    pub steadiness_pct: i32,
+    pub dispersion: i32,
+    pub hit_pct: i32,
+    pub confidence: String,
+    /// (label, key, turns to fire incl. the fire turn).
+    pub aim_rows: Vec<(String, char, u32)>,
+}
+
+/// One mission row for the Missions screen (slice 5;
+/// world-built from missions.rs state).
+#[derive(Debug, Clone)]
+pub struct UiMission {
+    pub id: u32,
+    pub name: String,
+    pub description: String,
+    pub origin: String,
+    pub faction_name: String,
+    pub target: String,
+    pub reward: String,
+    pub status: crate::missions::MissionStatus,
+    pub deadline_label: Option<String>,
+    pub finished_label: Option<String>,
+}
+
+/// One diary page for the Diary screen (slice 5).
+#[derive(Debug, Clone)]
+pub struct UiDiaryPage {
+    /// CDDA head text: "Entry: i/n, <date>".
+    pub head: String,
+    pub date_label: String,
+    pub text: String,
+    pub changes: Vec<String>,
+}
+
+/// Diary + scores data (slice 5; only built while the
+/// Diary or Scores state is up).
+#[derive(Debug, Clone)]
+pub struct UiDiary {
+    pub owner: String,
+    pub pages: Vec<UiDiaryPage>,
+    /// (date label, text), oldest first.
+    pub events: Vec<(String, String)>,
+    pub kills: Vec<(String, u32)>,
+    pub total_kills: u32,
+    pub crafts: u32,
+    pub missions_completed: u32,
+    pub missions_failed: u32,
+    pub missions_active: usize,
+    pub days_survived: i64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -2829,6 +4258,340 @@ pub struct UiView {
     /// Vehicle editing slice 1: the shared view model,
     /// world-built only in the VehicleInteract state.
     pub veh_edit: Option<crate::veh_edit::VehEditView>,
+    /// ListItems rows (slice 1; only built while the
+    /// ListItems state is up): visible ground stacks and
+    /// visible creatures, world-built.
+    pub nearby_items: Vec<UiListEntry>,
+    pub nearby_monsters: Vec<UiListEntry>,
+    /// Repair selector data (slice 2b; only built while
+    /// RepairSelect is up): candidate rows, the tool's
+    /// name, and CDDA's "Skill used: X (n)" hint part.
+    pub repair_rows: Vec<RepairRow>,
+    pub repair_tool_name: String,
+    pub repair_skill_line: String,
+    /// Volume capacity accounting (slice 3): used /
+    /// capacity ml under the declared model (world.rs).
+    /// Classic inventory header + advinv panes read these.
+    pub volume_used_ml: u64,
+    pub volume_capacity_ml: u64,
+    /// Advanced-inventory pane data (slice 3; only built
+    /// while AdvancedInventory is up).
+    pub adv_panes: [AdvPaneView; 2],
+    /// Examine-contents overlay (slice 3; built while the
+    /// Ui's contents overlay is open).
+    pub contents: Option<ContentsView>,
+    /// Overmap publish (slice 4; only built while the
+    /// Overmap state is up): derived cells with sprite
+    /// ids + overlays (overmap.rs).
+    pub overmap: Option<crate::overmap::OvermapView>,
+    /// Missions rows (slice 5; only built while the
+    /// Missions state is up), all statuses in add order;
+    /// the screen filters by tab.
+    pub missions: Vec<UiMission>,
+    /// Current objective mission id, if set.
+    pub mission_objective: Option<u32>,
+    /// OTHER FACTIONS rows (slice 5; only built while
+    /// the Factions state is up): known factions other
+    /// than your_followers, name-sorted.
+    pub factions: Vec<crate::factions::Faction>,
+    /// Diary/scores data (slice 5).
+    pub diary: Option<UiDiary>,
+    /// Bionics rows (slice 6; only built while Bionics
+    /// is up), install order; the screen tabs/sorts.
+    pub bionics: Vec<UiBionicRow>,
+    /// Carried fuel for installed fueled bionics
+    /// (slice 6): (item name, fuel material, units).
+    pub bionic_fuel: Vec<(String, String, u16)>,
+    /// Mutation rows (slice 6; only built while
+    /// Mutations is up), add order; player_display=false
+    /// defs are filtered world-side (CDDA hides them).
+    pub mutations: Vec<UiMutationRow>,
+    /// Worn rows in worn order (slice 6; built while
+    /// SortArmor/Medical/BodyStatus is up).
+    pub worn_rows: Vec<UiWornRow>,
+    /// Per-part summary (slice 6; Medical/BodyStatus/
+    /// SortArmor): HP, worn covering, coverage,
+    /// encumbrance, protection averages.
+    pub part_rows: Vec<UiPartRow>,
+    /// Construction data (slice 7; only built while
+    /// Construction is up): category tabs + group/stage
+    /// rows with availability (construction.rs).
+    pub construction: crate::construction::UiConstruction,
+    /// Zone rows (slice 7; only built while Zones is
+    /// up), manager order, ALL zones (the screen applies
+    /// the shown/distant filter so SHOW_ALL_ZONES is a
+    /// view toggle).
+    pub zones: Vec<UiZoneRow>,
+    /// Zone-type picker rows (slice 7): visible types
+    /// name-sorted (clzones.cpp query_type), personal
+    /// flag carried for the personal picker.
+    pub zone_types: Vec<UiZoneTypeRow>,
+    /// Manager data (slice 8; only built while a manager
+    /// state is up): clones of the world-owned manager
+    /// states (managers.rs). Colors state is Ui-owned
+    /// (global config, like menu style) and not here.
+    pub managers: UiManagerView,
+    /// Slice 10 chargen/worldgen data (only built while
+    /// a new-game state or the MainMenu is up).
+    pub chargen: crate::chargen::ChargenView,
+    /// Created character's name / profession display
+    /// name (slice 10); empty for scene-started games.
+    pub player_name: String,
+    pub player_profession: String,
+    /// Created world names (slice 10 World tab); empty =
+    /// the scene stands in as the one world.
+    pub worlds: Vec<String>,
+    /// Slice 11 chat/dialogue data (only built while a
+    /// chat/dialogue/trade/npc-menu state is up).
+    pub chat_entries: Vec<crate::npc::ChatEntry>,
+    /// "Talk to whom?" names, in selection order.
+    pub chat_select: Vec<String>,
+    pub dialogue: Option<DialogueView>,
+    pub trade: Option<TradeView>,
+    pub npc_menu: Option<NpcMenuView>,
+    /// Slice 12 debug data (only built while a debug /
+    /// editmap state is up): debug-mode flag + filters,
+    /// picker rows, the published editmap surface.
+    pub debug_mode: bool,
+    pub debug_filters: Vec<bool>,
+    pub pick_rows: Vec<crate::debug::PickRow>,
+    pub editmap: Option<crate::editmap::EditmapView>,
+}
+
+/// Slice 11 dialogue window data (dialogue_win.cpp shape):
+/// the NPC, its faction + opinion summary, the current
+/// line (also the last history entry), and the response
+/// texts with their DIALOGUE_CHOOSE_RESPONSE hotkeys.
+#[derive(Debug, Clone, Default)]
+pub struct DialogueView {
+    pub name: String,
+    pub faction_name: String,
+    pub opinion_line: String,
+    pub line: String,
+    pub responses: Vec<String>,
+    pub hotkeys: Vec<char>,
+}
+
+/// One trade-selector row: a stack with its per-unit
+/// adjusted price (npctrade trading_price, cents).
+#[derive(Debug, Clone, Default)]
+pub struct TradeRow {
+    pub name: String,
+    pub count: u16,
+    pub price_cents: i64,
+    /// False when the NPC will never buy it (TRADER_AVOID /
+    /// priceless): the row cannot be marked on the player
+    /// pane (CDDA wants_to_buy).
+    pub sellable: bool,
+}
+
+/// Slice 11 trade data (trade_ui shape): trader pane left,
+/// "You" right, the Credit/Debt/Exchange header, and the
+/// live balance inputs (rules computes prices; the Ui
+/// tracks marks/cursors/focus).
+#[derive(Debug, Clone, Default)]
+pub struct TradeView {
+    pub npc_name: String,
+    pub npc_rows: Vec<TradeRow>,
+    pub player_rows: Vec<TradeRow>,
+    /// Ally free exchange ("Exchange" header).
+    pub exchange: bool,
+    /// Existing opinion.owed, cents.
+    pub owed_cents: i64,
+    pub credit_cents: i64,
+}
+
+/// Slice 11 examine-NPC menu data (npc_menu entries:
+/// hotkey, label, enabled).
+#[derive(Debug, Clone, Default)]
+pub struct NpcMenuView {
+    pub name: String,
+    pub entries: Vec<(char, String, bool)>,
+}
+
+/// What the chat menu asks the world to execute
+/// (rules::execute_chat_action).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatAction {
+    Choose(usize),
+    /// Yell-sentence / emote text entered (string_input).
+    Text(crate::npc::ChatKind, String),
+    Cancel,
+}
+
+/// "Talk to whom?" outcome (rules::execute_chat_action).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatSelectAction {
+    Choose(usize),
+    Cancel,
+}
+
+/// Dialogue outcome (rules::execute_dialogue_action).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DialogueAction {
+    Choose(usize),
+    /// DIALOGUE_CHOOSE_RESPONSE side action L/S/A/Y/O.
+    Side(char),
+    /// QUIT: pick the best quit response, if any.
+    Quit,
+}
+
+/// Trade outcome (rules::execute_trade_action); marks are
+/// read back from the Ui.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TradeAction {
+    Confirm,
+    Cancel,
+}
+
+/// Examine-NPC menu outcome (rules::execute_npc_menu_action).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NpcMenuAction {
+    Choose(usize),
+    Cancel,
+}
+
+/// Slice-8 manager view data: the world-owned states,
+/// cloned per publish while a manager is up (small).
+#[derive(Debug, Clone, Default)]
+pub struct UiManagerView {
+    pub autopickup: crate::managers::AutoPickupState,
+    pub safemode: crate::managers::SafemodeState,
+    pub autonotes: crate::managers::AutoNotesState,
+    pub distractions: crate::managers::DistractionState,
+}
+
+/// One Zones-manager row (slice 7): a real zone joined
+/// with its type def, world-built.
+#[derive(Debug, Clone, Default)]
+pub struct UiZoneRow {
+    pub id: u32,
+    pub type_id: String,
+    pub type_name: String,
+    pub name: String,
+    pub enabled: bool,
+    pub personal: bool,
+    pub displayed: bool,
+    pub is_vehicle: bool,
+    /// Absolute rect (personal resolved vs the player).
+    pub start: [i32; 3],
+    pub end: [i32; 3],
+    pub center: [i32; 3],
+    /// trig_dist to center + short direction (CDDA's
+    /// manager columns).
+    pub distance: i32,
+    pub direction: String,
+    /// Options pane rows (get_descriptions shape).
+    pub options: Vec<(String, String)>,
+    pub has_options: bool,
+}
+
+/// One zone-type picker row (slice 7).
+#[derive(Debug, Clone, Default)]
+pub struct UiZoneTypeRow {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub can_be_personal: bool,
+}
+
+/// One Bionics-screen row (slice 6): installed entry
+/// joined with its def (bionics.cpp bionic_data).
+/// Costs/capacity are joules.
+#[derive(Debug, Clone, Default)]
+pub struct UiBionicRow {
+    /// Index into `player_bionics` (execution identity).
+    pub index: usize,
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub invlet: char,
+    pub powered: bool,
+    pub activatable: bool,
+    pub toggled: bool,
+    pub fueled: bool,
+    pub act_j: i64,
+    pub deact_j: i64,
+    pub react_j: i64,
+    pub trigger_j: i64,
+    pub charge_time_s: i64,
+    pub capacity_j: i64,
+    pub fuel_options: Vec<String>,
+    pub fuel_efficiency: f32,
+    pub show_sprite: bool,
+    pub safe_fuel: bool,
+    pub auto_start: bool,
+    /// No def in the imported table (scene-seeded id the
+    /// corpus does not know): shown honestly, activation
+    /// refuses by name.
+    pub def_missing: bool,
+}
+
+/// One Mutations-screen row (slice 6): trait entry
+/// joined with its mutation def.
+#[derive(Debug, Clone, Default)]
+pub struct UiMutationRow {
+    pub index: usize,
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub invlet: char,
+    pub powered: bool,
+    pub active: bool,
+    pub cost: i32,
+    pub kcal: bool,
+    pub thirst: bool,
+    pub sleepiness: bool,
+    pub mana: bool,
+    pub cooldown_s: i64,
+    pub points: Option<i32>,
+    pub starting_trait: bool,
+    pub purifiable: bool,
+    pub show_sprite: bool,
+    pub def_missing: bool,
+}
+
+/// One worn piece for Sort Armor / body screens
+/// (slice 6), in worn order.
+#[derive(Debug, Clone, Default)]
+pub struct UiWornRow {
+    pub id: u32,
+    pub string_id: String,
+    pub name: String,
+    /// Derived layer names (slice-2b data).
+    pub layers: Vec<String>,
+    /// Natural-order rank (defs::layer_rank of the
+    /// outermost declared layer; NORMAL when none).
+    pub layer_rank: i32,
+    /// Effective covered parts (CHANGE_SIDE flip
+    /// applied to arm/leg sides).
+    pub covers: Vec<String>,
+    pub hidden: bool,
+    pub side_flipped: bool,
+    /// Covers exactly one side of an arm/leg pair.
+    pub sided: bool,
+    pub invlet: Option<char>,
+    /// INTEGRATED flag: cannot move/remove (CDDA).
+    pub integrated: bool,
+    pub warmth: Option<i32>,
+    /// Slice-2b property lines for the info pane.
+    pub props: Vec<String>,
+}
+
+/// One body part's summary (slice 6).
+#[derive(Debug, Clone, Default)]
+pub struct UiPartRow {
+    pub name: String,
+    pub hp: i32,
+    /// Worn pieces covering this part, worn order.
+    pub worn: Vec<String>,
+    /// Mean coverage % of covering portions.
+    pub coverage_avg: Option<i32>,
+    /// Summed def encumbrance range.
+    pub encumbrance: (i32, i32),
+    /// Mean portion protection (bash/cut).
+    pub protection_bash: Option<f32>,
+    pub protection_cut: Option<f32>,
 }
 
 /// Layout numbers shared by the renderer and the click
@@ -3010,11 +4773,50 @@ impl TransferPrompt {
 /// rules path as the key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemainingClick {
+    /// Action-menu entry click (slice 1): execute entry
+    /// index through the same path as Enter on it.
+    ActionMenuEntry(usize),
     BlindThrow,
     ConfirmTarget,
     SwitchAmmo,
     SwitchMode,
     WaitEntry(usize),
+    /// Repair selector: clicking the selected row
+    /// confirms the repair (slice 2b).
+    RepairConfirm,
+    /// Advanced inventory: clicking the selected row
+    /// moves a single item (slice 3).
+    AdvMoveSingle,
+    /// Missions: clicking the selected ACTIVE row sets
+    /// it as current objective (CDDA double-click /
+    /// CONFIRM; slice-2 mouse parity shape).
+    MissionObjective(u32),
+    /// Bionics/Mutations: clicking the selected row
+    /// activates it (CONFIRM shape, slice 6).
+    BionicToggle(usize),
+    MutationToggle(usize),
+    /// Construction: clicking the selected group confirms
+    /// it (Enter shape, slice 7) — world arms the target
+    /// prompt or refuses by name.
+    ConstructionConfirm,
+    /// Zones: clicking the selected zone opens its edit
+    /// menu (Enter shape, slice 7).
+    ZoneEdit,
+    /// Slice 11: chat-menu / talk-to-whom / dialogue
+    /// response / npc-menu entry clicks (Enter shape).
+    ChatEntry(usize),
+    ChatSelectEntry(usize),
+    DialogueResponse(usize),
+    NpcMenuEntry(usize),
+    /// Slice 12: clicking the selected debug-menu /
+    /// debug-mode / picker row confirms it (Enter shape).
+    DebugConfirm,
+    /// Slice 12: clicking the editmap cursor cell in a
+    /// confirm mode (teleport / kill-area) confirms it.
+    EditConfirm,
+    /// Slice 13: clicking the selected game-choice /
+    /// difficulty row confirms it (Enter shape).
+    MinigameConfirm,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3143,6 +4945,370 @@ fn strip_markup_tags(text: &str) -> String {
     out
 }
 
+/// Overmap execution request (slice 4): keys that mutate
+/// world state (notes/danger/destination/explored) or
+/// need a world refusal (travel/missions) are the world's,
+/// dispatched centrally in rules.rs
+/// `execute_overmap_action` — the AdvAction shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OvermapAction {
+    SetNote { pos: [i32; 3], text: String },
+    DeleteNote { pos: [i32; 3] },
+    MarkDanger { pos: [i32; 3], radius: Option<i32> },
+    ToggleExplored { pos: [i32; 3] },
+    ChooseDestination { pos: [i32; 3] },
+    GoToDestination,
+    Missions,
+    Look { pos: [i32; 3] },
+}
+
+/// Overmap sub-mode (slice 4): CDDA's modal prompts over
+/// the map — string input (create/edit note, search),
+/// query_int (danger radius), query_yn (delete / remove
+/// danger), the notes list (OVERMAP_NOTES context), and
+/// search-result cycling. Esc cancels back to the map
+/// (or the list) exactly as CDDA's popups do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OvermapMode {
+    Map,
+    NoteEntry { pos: [i32; 3], buf: String, then_danger: bool, from_list: bool },
+    DangerRadius { pos: [i32; 3], buf: String, from_list: bool },
+    Confirm { prompt: String, action: OvermapAction, from_list: bool },
+    NotesList { cursor: usize },
+    SearchEntry { buf: String },
+    SearchResults { term: String, results: Vec<[i32; 3]>, idx: usize, prev_cursor: [i32; 3] },
+}
+
+/// Missions execution request (slice 5): CONFIRM sets
+/// the current objective — world state, dispatched
+/// centrally in rules.rs `execute_mission_action`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MissionAction {
+    SetObjective { id: u32 },
+}
+
+/// Diary execution request (slice 5): page mutations +
+/// export are the world's, dispatched centrally in
+/// rules.rs `execute_diary_action`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiaryAction {
+    NewPage,
+    SetPageText { idx: usize, text: String },
+    DeletePage { idx: usize },
+    Export,
+}
+
+/// Bionics execution request (slice 6): activation,
+/// refuel and the toggles mutate world state, dispatched
+/// centrally in rules.rs `execute_bionic_action`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BionicAction {
+    Toggle { index: usize },
+    Refuel { index: usize },
+    ToggleSafeFuel { index: usize },
+    ToggleAutoStart { index: usize },
+    ToggleSprite { index: usize },
+    Reassign { index: usize, invlet: char },
+}
+
+/// Bionics sort modes (CDDA pick_sort_mode uilist:
+/// p Power usage / n Name / i Manual (shortcut) /
+/// o None). Manual = invlet order (declared bounded
+/// reading of CDDA's shortcut sort).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BionicSort {
+    #[default]
+    None,
+    Power,
+    Name,
+    Manual,
+}
+
+impl BionicSort {
+    pub fn label(self) -> &'static str {
+        match self {
+            BionicSort::None => "None",
+            BionicSort::Power => "Power usage",
+            BionicSort::Name => "Name",
+            BionicSort::Manual => "Manual (shortcut)",
+        }
+    }
+}
+
+/// Bionics modal sub-mode (slice 6): sort picker and
+/// the two-step reassign (pick row, then letter).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BionicMode {
+    #[default]
+    Normal,
+    SortPick,
+    ReassignPick,
+    ReassignLetter { index: usize },
+}
+
+/// Mutations execution request (slice 6), dispatched
+/// centrally in rules.rs `execute_mutation_action`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MutationAction {
+    Toggle { index: usize },
+    ToggleSprite { index: usize },
+    Reassign { index: usize, invlet: char },
+}
+
+/// Mutations modal sub-mode (slice 6): hiding mode
+/// (`,` then invlet, mutation_ui.cpp) and reassign.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MutationMode {
+    #[default]
+    Normal,
+    Hiding,
+    ReassignPick,
+    ReassignLetter { index: usize },
+}
+
+/// Sort-armor execution request (slice 6), dispatched
+/// centrally in rules.rs `execute_sort_armor_action`
+/// (remove shares the TakeOff verb; equip shares the
+/// Wear verb selector).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SortArmorAction {
+    Move { from: usize, to: usize },
+    SortLayers,
+    Remove { id: u32 },
+    ToggleHidden { id: u32 },
+    ChangeSide { id: u32 },
+    AssignInvlets,
+}
+
+/// Sort-armor modal sub-mode (slice 6): CDDA query_yn
+/// prompts and the F1 usage-help overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SortMode {
+    #[default]
+    Normal,
+    ConfirmRemove { id: u32 },
+    ConfirmSide { id: u32 },
+    ConfirmAssign,
+    UsageHelp,
+}
+
+/// Construction execution request (slice 7): confirm
+/// arms the target prompt or refuses by name; build
+/// executes at the chosen adjacent tile. Dispatched
+/// centrally in rules.rs `execute_construction_action`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConstructionAction {
+    Confirm { group_id: String },
+    Build { group_id: String, dir: (i32, i32) },
+}
+
+/// Construction modal sub-mode (slice 7): the
+/// "Construct where?" direction prompt
+/// (place_construction's choose_adjacent, kept over the
+/// menu grid — declared presentation deviation).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ConstructionMode {
+    #[default]
+    Normal,
+    Target { group_id: String },
+}
+
+/// Zones execution request (slice 7): every world
+/// mutation of the zones manager, dispatched centrally
+/// in rules.rs `execute_zone_action`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ZoneAction {
+    Add {
+        name: String,
+        type_id: String,
+        personal: bool,
+        start: [i32; 3],
+        end: [i32; 3],
+        options: crate::zones::ZoneOptions,
+    },
+    Remove { id: u32 },
+    Swap { id: u32, dir: i32 },
+    SetEnabled { id: u32, enabled: bool },
+    ToggleDisplay { id: u32 },
+    SetPersonalEnabled { ids: Vec<u32>, enabled: bool },
+    EditName { id: u32, name: String },
+    EditType {
+        id: u32,
+        type_id: String,
+        options: crate::zones::ZoneOptions,
+    },
+    EditOptions {
+        id: u32,
+        options: crate::zones::ZoneOptions,
+    },
+    SetPosition { id: u32, start: [i32; 3], end: [i32; 3] },
+    ShowOnMap { id: u32 },
+    /// Save-changes prompt answers (query_ynq): yes keeps
+    /// the session's edits, no reverts to the snapshot
+    /// taken when the manager opened (CDDA's zmgr-temp).
+    QuitSave,
+    QuitRevert,
+}
+
+/// A zones create/edit flow in progress (slice 7):
+/// type -> options -> name -> position, CDDA's order.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ZoneFlow {
+    pub personal: bool,
+    /// Some(id) when editing an existing zone.
+    pub edit_id: Option<u32>,
+    pub type_id: String,
+    pub options: crate::zones::ZoneOptions,
+    pub name: String,
+}
+
+/// Zones modal sub-mode (slice 7): CDDA's popups over
+/// the manager — type picker (uilist), options/name
+/// string entry, first/second point selection
+/// (look_around select_zone), the edit uilist, move
+/// position, and the save-changes query_ynq.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ZoneMode {
+    #[default]
+    Normal,
+    TypePick {
+        flow: ZoneFlow,
+        filter: TextFilter,
+        cursor: usize,
+    },
+    OptionsEntry {
+        flow: ZoneFlow,
+        buf: String,
+    },
+    NameEntry {
+        flow: ZoneFlow,
+        buf: String,
+    },
+    Position {
+        flow: ZoneFlow,
+        first: Option<[i32; 3]>,
+        cursor_pos: [i32; 3],
+    },
+    EditMenu {
+        id: u32,
+        cursor: usize,
+    },
+    MovePosition {
+        id: u32,
+        cursor_pos: [i32; 3],
+        size: [i32; 3],
+    },
+    SaveConfirm,
+}
+
+/// Manager execution request (slice 8): every world
+/// mutation of the five managers, dispatched centrally
+/// in rules.rs `execute_manager_action` (Joey's
+/// centralized-dispatcher rule; keys and clicks land
+/// here, no duplicated handler logic).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManagerAction {
+    /// QUIT with no modal up: the world decides between
+    /// the save-changes prompt and closing (snapshot
+    /// compare, CDDA stuff_changed).
+    QuitRequest,
+    QuitSave,
+    QuitRevert,
+    /// Auto-notes close prompt (auto_note.cpp: AUTO_NOTES
+    /// master off but map-extras on).
+    MasterPrompt { enable: bool },
+    /// SWITCH_*_OPTION (`s`): immediate, outside the
+    /// save-changes revert (CDDA saves the option at once).
+    ToggleOption,
+    AddRule { pattern: String },
+    EditRule { scope: crate::managers::RuleScope, idx: usize, pattern: String },
+    RemoveRule { scope: crate::managers::RuleScope, idx: usize },
+    CopyRule { scope: crate::managers::RuleScope, idx: usize },
+    SwapRule { scope: crate::managers::RuleScope, idx: usize },
+    SetRuleActive { scope: crate::managers::RuleScope, idx: usize, active: bool },
+    /// MOVE_RULE_UP/DOWN: delta is the CDDA code's swap
+    /// direction (+1 for MOVE_RULE_UP `=`, -1 for
+    /// MOVE_RULE_DOWN `-` — upstream naming kept).
+    MoveRule { scope: crate::managers::RuleScope, idx: usize, delta: i32 },
+    ToggleExclude { scope: crate::managers::RuleScope, idx: usize },
+    TestRule { scope: crate::managers::RuleScope, idx: usize },
+    AddDefaultRuleset { scope: crate::managers::RuleScope },
+    CycleAttitude { scope: crate::managers::RuleScope, idx: usize },
+    SetProximity { scope: crate::managers::RuleScope, idx: usize, value: i32 },
+    ToggleWhitelist { scope: crate::managers::RuleScope, idx: usize },
+    ToggleCategory { scope: crate::managers::RuleScope, idx: usize },
+    CycleMovement { scope: crate::managers::RuleScope, idx: usize },
+    AutoNoteSetEnabled { scope: crate::managers::RuleScope, cat: &'static str, on: bool },
+    AutoNoteSetCustom {
+        scope: crate::managers::RuleScope,
+        cat: &'static str,
+        custom: Option<(String, String)>,
+    },
+    /// Distraction row toggle; idx 15 is Toggle all.
+    DistractionToggle { idx: usize },
+    ColorSetCustom { row: String, invert: bool, target: String },
+    ColorRemoveCustom { row: String, invert: bool },
+    ColorLoadTemplate { file: &'static str },
+    ColorLoadBase { file: &'static str },
+}
+
+/// What a manager string entry is editing (slice 8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MgrEditPurpose {
+    AutoPickupAdd,
+    AutoPickupEdit { idx: usize },
+    SafemodeAdd,
+    SafemodeEdit { idx: usize },
+    SafemodeProximity { idx: usize },
+    AutoNoteSymbol { cat: &'static str },
+}
+
+/// What a manager list picker is choosing (slice 8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MgrPickPurpose {
+    ColorCustom { row: String, invert: bool },
+    Template,
+    BaseTheme,
+    AutoNoteColor { cat: &'static str, symbol: String },
+}
+
+/// Manager modal sub-mode (slice 8): CDDA's popups over
+/// the managers — string entry, test-rule list, color /
+/// template / theme pickers, save-changes query, and the
+/// auto-notes master-option query.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum MgrMode {
+    #[default]
+    Normal,
+    Edit { title: String, buf: String, purpose: MgrEditPurpose },
+    Test { title: String, lines: Vec<String>, scroll: usize },
+    Pick { title: String, items: Vec<String>, cursor: usize, purpose: MgrPickPurpose },
+    SaveConfirm,
+    MasterConfirm,
+}
+
+/// Verb-selector return context (slice 6): EQUIP_ARMOR
+/// / EQUIP_ARMOR_HERE open the shared Wear selector and
+/// return to Sort Armor (CDDA's wear activity returns
+/// to the sort screen). `insert_index` is the worn-order
+/// splice position for EQUIP_ARMOR_HERE.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerbReturn {
+    pub sort_tab: usize,
+    pub sort_cursor: usize,
+    pub insert_index: Option<usize>,
+}
+
+/// Diary modal sub-mode (slice 5): CDDA's string editor
+/// (CONFIRM) and query_yn popups (delete/export).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiaryMode {
+    Normal,
+    Edit { idx: usize, buf: String },
+    ConfirmDelete { idx: usize },
+    ConfirmExport,
+}
+
 pub struct Ui {
     state: UiState,
     /// Menu presentation style (menu redesign, slice 1):
@@ -3199,7 +5365,7 @@ pub struct Ui {
     /// verb, which is not part of the state), effective
     /// filter, source-rows fingerprint, Modern tab,
     /// collapsed-sections fingerprint).
-    sel_cache_key: Option<(UiState, u8, String, u64, usize, u64)>,
+    sel_cache_key: Option<(UiState, u8, String, u64, usize, u64, u64)>,
     /// Match count of the current display model BEFORE
     /// collapse hides rows (filter + tab matches): the
     /// Modern search box counts matches, not visible rows,
@@ -3324,7 +5490,7 @@ pub struct Ui {
     /// recipe list plus its Modern display rows (headings +
     /// row views) and the pre-collapse match count.
     craft_cache: Option<(
-        (usize, usize, String, u64, u64, u64),
+        (usize, usize, String, u64, u64, u64, Option<usize>, usize),
         Vec<usize>,
         Vec<CraftDisplayRow>,
         usize,
@@ -3410,6 +5576,263 @@ pub struct Ui {
     /// session, present exactly while VehicleInteract is
     /// open. Cleared on close and on any other `open`.
     veh_edit: Option<crate::veh_edit::VehEditSession>,
+    /// Classic-menus slice 1: Help filter + the state
+    /// Esc returns to (Gameplay, or Look/List/Action when
+    /// `?` opened it over one of those — CDDA registers
+    /// HELP_KEYBINDINGS in those contexts too).
+    help_filter: TextFilter,
+    help_prev: UiState,
+    /// ListItems: filter, tab, sort, return state (Look
+    /// when opened with `V` from Look, else Gameplay),
+    /// and whether the examine detail line is up.
+    list_filter: TextFilter,
+    list_tab: ListTab,
+    list_sort: ListSort,
+    list_prev: UiState,
+    list_detail: bool,
+    /// Slice 11 dialogue history (speaker, text) +
+    /// infobox scroll offset; trade focus/cursors/marks/
+    /// notice/deal-query; npc-menu detail lines; chat
+    /// sentence/emote text entry.
+    dialogue_history: Vec<(String, String)>,
+    dialogue_scroll: usize,
+    trade_focus_npc: bool,
+    trade_cursors: [usize; 2],
+    trade_marks: [Vec<u16>; 2],
+    trade_notice: String,
+    trade_confirm: bool,
+    npc_menu_detail: Vec<String>,
+    chat_text: Option<(crate::npc::ChatKind, String)>,
+    /// Slice 12 debug/editmap transient state.
+    debug_category: Option<usize>,
+    debug_notice: String,
+    pick: Option<PickState>,
+    text_entry: Option<TextState>,
+    edit: EditState,
+    overmap_debug: OvermapDebugMode,
+    /// Slice 13 minigame transient state.
+    minigame: MinigameUi,
+    /// ActionMenu: the open category (None = top level).
+    action_category: Option<usize>,
+    /// Options return origin (slice 1).
+    options_origin: OptionsOrigin,
+    /// Batch crafting (slice 2, CDDA CYCLE_BATCH): the
+    /// corpus index of the recipe batch mode is sizing,
+    /// or None outside batch mode. While Some, the cursor
+    /// IS the batch size minus one (CDDA: `batch_size =
+    /// line + 1` over 50 copies of the recipe,
+    /// crafting_gui.cpp) and the recipe list underneath
+    /// is untouched, so `b` again restores it.
+    craft_batch_recipe: Option<usize>,
+    /// Inventory favorites (slice 2, CDDA INVENTORY
+    /// TOGGLE_FAVORITE): item string ids, session-only
+    /// like crafting favorites (no save system). Bounded
+    /// identity: per item kind (sim stacks), where CDDA
+    /// favorites are per item instance.
+    item_favorites: std::collections::HashSet<String>,
+    /// Compare (slice 2): the picked sides (first None
+    /// while DEFAULTMODE `I` still needs its first pick),
+    /// the return origin, and the origin menu's cursor to
+    /// restore on Esc.
+    compare_first: Option<CompareItem>,
+    compare_second: Option<CompareItem>,
+    compare_origin: CompareOrigin,
+    compare_saved_cursor: usize,
+    /// Related recipes (slice 2): the computed rows and
+    /// the crafting cursor to restore on Esc.
+    related_rows: Vec<RelatedRow>,
+    related_saved_cursor: usize,
+    /// Repair selector (slice 2b): the repair tool's item
+    /// wire id (identity survives carried reordering).
+    repair_tool_id: Option<u32>,
+    /// Advanced inventory (slice 3): each pane's source,
+    /// container-parent stack (ITEMS_PARENT `x` walks it
+    /// back), focused pane (0 left / 1 right), per-pane
+    /// cursors, sort mode, filter, category-selection
+    /// mode (`t`), the notice line (CDDA popup refusals),
+    /// the MOVE_VARIABLE quantity prompt buffer, and the
+    /// examine-detail overlay flag.
+    adv_sources: [AdvSource; 2],
+    adv_parents: [Vec<(AdvSource, usize)>; 2],
+    adv_focus: usize,
+    adv_cursors: [usize; 2],
+    adv_sort: AdvSort,
+    adv_filter: TextFilter,
+    adv_category_mode: bool,
+    adv_notice: String,
+    adv_qty: Option<String>,
+    adv_detail: bool,
+    /// Examine-contents overlay (slice 3): the container
+    /// kind whose contents are up, over Inventory or
+    /// AdvancedInventory. Esc closes the overlay only.
+    contents_for: Option<u32>,
+    contents_cursor: usize,
+    /// Overmap (slice 4): cursor omt cell, uistate
+    /// toggles (session state, survives close/reopen like
+    /// CDDA's), zoom level (0..=2 glyph-grid scale),
+    /// modal sub-mode, and the legend notice line.
+    overmap_cursor: [i32; 3],
+    overmap_toggles: crate::overmap::OvermapToggles,
+    overmap_zoom: usize,
+    overmap_mode: OvermapMode,
+    overmap_notice: String,
+    /// Missions (slice 5): tab (0 active / 1 completed /
+    /// 2 failed) and the return state (Gameplay, or
+    /// Overmap when opened with OVERMAP `M`). The list
+    /// cursor is the shared `cursor`.
+    mission_tab: usize,
+    mission_prev: UiState,
+    /// Factions (slice 5): tab 0..5 (YOUR FACTION /
+    /// YOUR FOLLOWERS / OTHER FACTIONS / LORE /
+    /// CREATURES); shared `cursor` lists the tab.
+    faction_tab: usize,
+    /// Diary (slice 5): focused pane (0 pages / 1 changes
+    /// / 2 text, CDDA window_mode), page cursor, change
+    /// cursor, text scroll, modal sub-mode.
+    diary_pane: usize,
+    diary_page: usize,
+    diary_change: usize,
+    diary_scroll: usize,
+    diary_mode: DiaryMode,
+    /// Scores (slice 5): tab 0..4 (achievements /
+    /// conducts / scores / kills).
+    scores_tab: usize,
+    /// Bionics (slice 6): tab (0 active / 1 passive),
+    /// examine mode, sort mode, modal sub-mode, detail
+    /// scroll, notice line (CDDA popup shape).
+    bionic_tab: usize,
+    bionic_examine: bool,
+    bionic_sort: BionicSort,
+    bionic_mode: BionicMode,
+    bionic_scroll: usize,
+    /// Mutations (slice 6): tab, examine, modal, scroll.
+    mutation_tab: usize,
+    mutation_examine: bool,
+    mutation_mode: MutationMode,
+    mutation_scroll: usize,
+    /// Medical (slice 6): focused column (0 health /
+    /// 1 effects / 2 stats), per-column row cursors,
+    /// info scroll.
+    medical_col: usize,
+    medical_cursors: [usize; 3],
+    medical_scroll: usize,
+    /// Body status (slice 6): info scroll (shared
+    /// `cursor` lists the parts).
+    body_scroll: usize,
+    /// Sort armor (slice 6): tab (0 All, 1..=6 parts),
+    /// piece selected for moving (worn id), modal,
+    /// info scroll.
+    sort_tab: usize,
+    sort_selected: Option<u32>,
+    sort_mode: SortMode,
+    sort_scroll: usize,
+    /// Slice-6 notice line (CDDA popup refusals shown
+    /// on-screen as well as logged).
+    slice6_notice: String,
+    /// Verb-selector return (slice 6 sort-armor equip).
+    verb_return: Option<VerbReturn>,
+    /// Construction (slice 7): category tab index,
+    /// FILTER text, hide-unavailable toggle (CDDA's
+    /// function-static — session state, survives reopen),
+    /// detail scroll, modal sub-mode, notice line, and
+    /// the last selected group (uistate memory).
+    con_tab: usize,
+    con_filter: TextFilter,
+    con_hide_unavailable: bool,
+    con_scroll: usize,
+    con_mode: ConstructionMode,
+    con_notice: String,
+    con_last_group: Option<String>,
+    /// Zones (slice 7): show-all toggle (reset per open,
+    /// CDDA local), modal sub-mode, stuff_changed (the
+    /// save-prompt gate), notice line.
+    zone_show_all: bool,
+    zone_mode: ZoneMode,
+    zone_changed: bool,
+    zone_notice: String,
+    /// Overmap return context (slice 7 SHOW_ZONE_ON_MAP):
+    /// Esc/q/m/Enter return to Zones with cursor +
+    /// show-all + changed restored.
+    overmap_zone_return: Option<(usize, bool, bool)>,
+    /// Help-over-slice-7 return context: (cursor,
+    /// con_tab, zone_show_all, zone_changed) restored
+    /// when Help closes back to Construction/Zones.
+    help_slice7: Option<(usize, usize, bool, bool)>,
+    /// Managers (slice 8): return origin (MainMenu
+    /// Settings row vs Gameplay, the Options shape), the
+    /// global/character tab, focused column, modal
+    /// sub-mode, notice line, a pending click-confirm
+    /// (click selected row = Enter), a pending
+    /// Settings-open the world must snapshot for, and
+    /// the Help-over-manager return context.
+    mgr_origin: OptionsOrigin,
+    mgr_settings_row: usize,
+    mgr_scope: crate::managers::RuleScope,
+    mgr_col: usize,
+    mgr_mode: MgrMode,
+    mgr_notice: String,
+    mgr_click_confirm: bool,
+    mgr_open_pending: Option<ManagerKind>,
+    help_manager: Option<(usize, crate::managers::RuleScope, usize)>,
+    /// Colors state (slice 8): Ui-owned global config
+    /// (CDDA colors are config, not save state), applied
+    /// to the Classic grid by `apply_color_remap`. The
+    /// snapshot is taken when the manager opens; "no" to
+    /// Save changes restores it.
+    colors: crate::managers::ColorState,
+    colors_snapshot: Option<crate::managers::ColorState>,
+    /// Slice 10 worldgen/chargen view state: chargen
+    /// tab + per-tab cursors (persist across tab
+    /// switches), list-tab filters/sorts, notice line,
+    /// modal sub-mode, a pending world action parked by
+    /// clicks / MainMenu Enter (rules executes it), and
+    /// the worldgen/advanced/template/manage cursors.
+    cg_tab: usize,
+    cg_cursors: [usize; 8],
+    cg_filters: [TextFilter; 4],
+    cg_sort_name: [bool; 4],
+    cg_notice: String,
+    cg_mode: CgMode,
+    cg_pending: Option<crate::chargen::NewGameAction>,
+    wg_cursor: usize,
+    adv_cursor: usize,
+    tmpl_cursor: usize,
+    manage_cursor: usize,
+}
+
+/// Slice 10 modal sub-modes (query_yn / string_input /
+/// uilist pickers over the worldgen/chargen screens).
+#[derive(Debug, Clone, PartialEq)]
+pub enum CgMode {
+    Normal,
+    /// query_yn: y runs `action` (after any queued
+    /// follow-up queries), n/Esc/q cancels the chain.
+    Confirm {
+        prompt: String,
+        action: crate::chargen::NewGameAction,
+        then: Vec<(String, crate::chargen::NewGameAction)>,
+    },
+    TextEdit {
+        title: String,
+        buf: String,
+        purpose: CgEdit,
+    },
+    /// CHOOSE_LOCATION picker (cursor 0 = random).
+    LocationSelect { cursor: usize },
+    /// Bounded calendar-date editor (# / &).
+    DateEdit { game: bool, date: crate::chargen::CalDate },
+    /// Template LOAD/DELETE/CANCEL popup (l/d/c).
+    TemplateChoice { name: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CgEdit {
+    WorldName,
+    Advanced(usize),
+    CharName,
+    TemplateName,
+    Age,
+    Height,
 }
 
 impl std::fmt::Debug for Ui {
@@ -3513,6 +5936,120 @@ impl Ui {
             context_click: None,
             pending_context_anchor: None,
             veh_edit: None,
+            dialogue_history: Vec::new(),
+            dialogue_scroll: 0,
+            trade_focus_npc: true,
+            trade_cursors: [0, 0],
+            trade_marks: [Vec::new(), Vec::new()],
+            trade_notice: String::new(),
+            trade_confirm: false,
+            npc_menu_detail: Vec::new(),
+            chat_text: None,
+            debug_category: None,
+            debug_notice: String::new(),
+            pick: None,
+            text_entry: None,
+            edit: EditState::default(),
+            overmap_debug: OvermapDebugMode::None,
+            minigame: MinigameUi::default(),
+            help_filter: TextFilter::default(),
+            help_prev: UiState::Gameplay,
+            list_filter: TextFilter::default(),
+            list_tab: ListTab::Items,
+            list_sort: ListSort::Distance,
+            list_prev: UiState::Gameplay,
+            list_detail: false,
+            action_category: None,
+            options_origin: OptionsOrigin::MainMenu,
+            craft_batch_recipe: None,
+            item_favorites: std::collections::HashSet::new(),
+            compare_first: None,
+            compare_second: None,
+            compare_origin: CompareOrigin::Gameplay,
+            compare_saved_cursor: 0,
+            related_rows: Vec::new(),
+            related_saved_cursor: 0,
+            repair_tool_id: None,
+            adv_sources: [AdvSource::Inventory, AdvSource::Tile(0, 0)],
+            adv_parents: [Vec::new(), Vec::new()],
+            adv_focus: 0,
+            adv_cursors: [0, 0],
+            adv_sort: AdvSort::None,
+            adv_filter: TextFilter::default(),
+            adv_category_mode: false,
+            adv_notice: String::new(),
+            adv_qty: None,
+            adv_detail: false,
+            contents_for: None,
+            contents_cursor: 0,
+            overmap_cursor: [0, 0, 0],
+            overmap_toggles: crate::overmap::OvermapToggles::default(),
+            overmap_zoom: 0,
+            overmap_mode: OvermapMode::Map,
+            overmap_notice: String::new(),
+            mission_tab: 0,
+            mission_prev: UiState::Gameplay,
+            faction_tab: 0,
+            diary_pane: 0,
+            diary_page: 0,
+            diary_change: 0,
+            diary_scroll: 0,
+            diary_mode: DiaryMode::Normal,
+            scores_tab: 0,
+            bionic_tab: 0,
+            bionic_examine: false,
+            bionic_sort: BionicSort::None,
+            bionic_mode: BionicMode::Normal,
+            bionic_scroll: 0,
+            mutation_tab: 0,
+            mutation_examine: false,
+            mutation_mode: MutationMode::Normal,
+            mutation_scroll: 0,
+            medical_col: 0,
+            medical_cursors: [0; 3],
+            medical_scroll: 0,
+            body_scroll: 0,
+            sort_tab: 0,
+            sort_selected: None,
+            sort_mode: SortMode::Normal,
+            sort_scroll: 0,
+            slice6_notice: String::new(),
+            verb_return: None,
+            con_tab: 0,
+            con_filter: TextFilter::default(),
+            con_hide_unavailable: false,
+            con_scroll: 0,
+            con_mode: ConstructionMode::Normal,
+            con_notice: String::new(),
+            con_last_group: None,
+            zone_show_all: false,
+            zone_mode: ZoneMode::Normal,
+            zone_changed: false,
+            zone_notice: String::new(),
+            overmap_zone_return: None,
+            help_slice7: None,
+            mgr_origin: OptionsOrigin::Gameplay,
+            mgr_settings_row: 0,
+            mgr_scope: crate::managers::RuleScope::Global,
+            mgr_col: 0,
+            mgr_mode: MgrMode::Normal,
+            mgr_notice: String::new(),
+            mgr_click_confirm: false,
+            mgr_open_pending: None,
+            help_manager: None,
+            colors: crate::managers::ColorState::default(),
+            colors_snapshot: None,
+            cg_tab: 0,
+            cg_cursors: [0; 8],
+            cg_filters: Default::default(),
+            cg_sort_name: [false; 4],
+            cg_notice: String::new(),
+            cg_mode: CgMode::Normal,
+            cg_pending: None,
+            wg_cursor: 0,
+            adv_cursor: 0,
+            tmpl_cursor: 0,
+            manage_cursor: 0,
         }
     }
 
@@ -4078,6 +6615,63 @@ impl Ui {
                 action: PaletteAction::Key(*key),
             })
             .collect();
+        // Options (slice 1): no CDDA key to replay, so it
+        // is not in PALETTE_ACTIONS; the entry opens
+        // Options with a Gameplay return origin.
+        if matches("options settings menu style interface") {
+            out.push(PaletteEntry {
+                label: "Options".to_string(),
+                detail: "menu style and interface settings".to_string(),
+                key_hint: String::new(),
+                keywords: "options settings".to_string(),
+                action: PaletteAction::Options,
+            });
+        }
+        // Managers (slice 8): same shape — unbound
+        // DEFAULTMODE actions, opened directly.
+        for kind in ManagerKind::ALL {
+            if matches(&format!("{} {} {}", kind.label(), kind.detail(), kind.keywords())) {
+                out.push(PaletteEntry {
+                    label: kind.label().to_string(),
+                    detail: kind.detail().to_string(),
+                    key_hint: String::new(),
+                    keywords: kind.keywords().to_string(),
+                    action: PaletteAction::Manager(kind),
+                });
+            }
+        }
+        // Debug (slice 12): unbound CDDA actions, opened
+        // directly (the managers shape). Debug menu
+        // first so "debug" + Enter opens the menu.
+        if matches("debug menu wish spawn teleport editmap kill reveal cheat") {
+            out.push(PaletteEntry {
+                label: "Debug menu".to_string(),
+                detail: "debug functions (wish, spawn, teleport, edit map)".to_string(),
+                key_hint: String::new(),
+                keywords: "debug wish spawn teleport editmap".to_string(),
+                action: PaletteAction::DebugMenu,
+            });
+        }
+        if matches("toggle debug mode filters") {
+            out.push(PaletteEntry {
+                label: "Toggle debug mode".to_string(),
+                detail: "debug mode and log filters".to_string(),
+                key_hint: String::new(),
+                keywords: "debug mode filters".to_string(),
+                action: PaletteAction::DebugMode,
+            });
+        }
+        // Play a game (slice 13): declared entry, device
+        // gating in the world dispatcher.
+        if matches("play game sokoban minesweeper lights handheld console") {
+            out.push(PaletteEntry {
+                label: "Play a game".to_string(),
+                detail: "Sokoban, Minesweeper, Lights on! (needs a game device)".to_string(),
+                key_hint: String::new(),
+                keywords: "play game sokoban minesweeper lights".to_string(),
+                action: PaletteAction::PlayGame,
+            });
+        }
         if !tokens.is_empty() {
             if let Some(index) = &self.craft_index {
                 for (i, r) in index.recipes.iter().enumerate() {
@@ -4185,9 +6779,25 @@ impl Ui {
         match self.char_tab {
             CharacterTab::Stats => {
                 let st = view.stats;
+                // Slice 10: a created character's identity
+                // heads the Stats tab; scene-started games
+                // (no name) render exactly as before.
+                let identity = if view.player_name.is_empty() {
+                    Vec::new()
+                } else {
+                    let mut lines = vec![plain(format!("Name: {}", view.player_name))];
+                    if !view.player_profession.is_empty() {
+                        lines.push(plain(format!(
+                            "Profession: {}",
+                            view.player_profession
+                        )));
+                    }
+                    vec![section("identity", "Identity", lines)]
+                };
                 let mean = parts.iter().sum::<i32>() / 6;
                 let v = view.character.vitals;
-                vec![
+                let mut sections = identity;
+                sections.extend([
                     section("attributes", "Attributes", vec![
                         plain(format!("Strength: {}", st.strength)),
                         plain(format!("Dexterity: {}", st.dexterity)),
@@ -4213,7 +6823,8 @@ impl Ui {
                         plain(format!("Rest: {}", v.rest)),
                         plain(format!("Moon: {}", view.character.moon_phase)),
                     ]),
-                ]
+                ]);
+                sections
             }
             CharacterTab::Encumbrance => {
                 let enc = character_encumbrance(view);
@@ -4292,7 +6903,7 @@ impl Ui {
                 } else {
                     view.character.traits.iter().map(|t| {
                         if t.description.is_empty() {
-                            plain(format!("{} - no description in defs (trait defs not imported)", t.name))
+                            plain(format!("{} - (no description in defs)", t.name))
                         } else {
                             plain(format!("{} - {}", t.name, t.description))
                         }
@@ -4687,7 +7298,7 @@ impl Ui {
         view.title = Some("Options / Interface".to_string());
         view.rows = Some(rows);
         view.cursor = self.cursor as i32;
-        view.footer = Some("j/k move   Enter: select   t: Settings   Esc: back".to_string());
+        view.footer = Some("j/k move   Enter: select   Esc/q: back".to_string());
         view.cell_w = self.font.cell_w;
         view.cell_h = self.font.cell_h;
         view
@@ -6663,12 +9274,1539 @@ impl Ui {
         self.transfer_click = None;
         self.remaining_click = None;
         self.context_click = None;
+        // Slice 1 states reset per open; Options opened
+        // through the generic path is the MainMenu entry
+        // (in-game entry uses `open_options`).
+        self.help_filter = TextFilter::default();
+        self.list_filter = TextFilter::default();
+        // Slice 2 transient state never survives a screen
+        // change (compare/related openers set state
+        // directly, not through `open`, so their origin
+        // cursor/batch survive the round trip).
+        // item_favorites deliberately survive: session
+        // state like craft_favorites.
+        self.craft_batch_recipe = None;
+        self.compare_first = None;
+        if state != UiState::RepairSelect {
+            self.repair_tool_id = None;
+        }
+        self.compare_second = None;
+        self.related_rows.clear();
+        self.list_detail = false;
+        self.action_category = None;
+        if state == UiState::Options {
+            self.options_origin = OptionsOrigin::MainMenu;
+        }
         if state == UiState::Character {
             self.char_tab = CharacterTab::Stats;
+        }
+        // Slice 3: advinv defaults (left Inventory, right
+        // Directly below you — CDDA's saved-layout default
+        // shape) and no contents overlay survive a screen
+        // change.
+        self.adv_sources = [AdvSource::Inventory, AdvSource::Tile(0, 0)];
+        self.adv_parents = [Vec::new(), Vec::new()];
+        self.adv_focus = 0;
+        self.adv_cursors = [0, 0];
+        self.adv_sort = AdvSort::None;
+        self.adv_filter = TextFilter::default();
+        self.adv_category_mode = false;
+        self.adv_notice.clear();
+        self.adv_qty = None;
+        self.adv_detail = false;
+        self.contents_for = None;
+        self.contents_cursor = 0;
+        // Slice 4: overmap opens centred on the player
+        // (CDDA origin_pos); toggles/zoom are session
+        // uistate and survive, the modal sub-mode does not.
+        self.overmap_mode = OvermapMode::Map;
+        self.overmap_notice.clear();
+        if state == UiState::Overmap {
+            self.overmap_cursor =
+                crate::overmap::omt_of(player_pos.unwrap_or([0, 0, 0]));
+        }
+        // Slice 11: dialogue history starts empty (rules
+        // seeds the greeting line), trade starts focused
+        // on the trader pane with no marks, the npc menu
+        // with no detail, chat with no text entry.
+        if state == UiState::Dialogue {
+            self.dialogue_history.clear();
+            self.dialogue_scroll = 0;
+        }
+        if state == UiState::Trade {
+            self.trade_focus_npc = true;
+            self.trade_cursors = [0, 0];
+            self.trade_marks = [Vec::new(), Vec::new()];
+            self.trade_notice.clear();
+            self.trade_confirm = false;
+        }
+        if state == UiState::NpcMenu {
+            self.npc_menu_detail.clear();
+        }
+        if state == UiState::ChatMenu {
+            self.chat_text = None;
+        }
+        // Slice 12: debug/editmap modal state never
+        // survives a screen change (openers set their
+        // context after this reset). The editmap cursor
+        // starts on the player (CDDA target = player pos).
+        if state != UiState::DebugPick {
+            self.pick = None;
+            self.text_entry = None;
+        }
+        if state == UiState::DebugMenu {
+            self.debug_category = None;
+            self.debug_notice.clear();
+        }
+        if state == UiState::EditMap {
+            let p = player_pos.unwrap_or([0, 0, 0]);
+            self.edit = EditState { cursor: p, origin: p, ..EditState::default() };
+        }
+        if state != UiState::Overmap {
+            self.overmap_debug = OvermapDebugMode::None;
         }
         if state == UiState::LookAround || state == UiState::Targeting {
             self.look_cursor = player_pos.unwrap_or([0, 0, 0]);
         }
+        // Slice 5: missions/factions/diary/scores open on
+        // their first tab/pane; modal diary state never
+        // survives a screen change. Diary page cursor is
+        // clamped at render/key time (the Ui does not own
+        // the page count).
+        if state == UiState::Missions {
+            self.mission_tab = 0;
+        }
+        if state == UiState::Factions {
+            self.faction_tab = 0;
+        }
+        if state == UiState::Diary {
+            self.diary_pane = 0;
+            self.diary_change = 0;
+            self.diary_scroll = 0;
+        }
+        if state == UiState::Scores {
+            self.scores_tab = 0;
+        }
+        self.diary_mode = DiaryMode::Normal;
+        // Slice 6: modal sub-modes and notices never
+        // survive a screen change; tabs reset on open
+        // (bionics/mutations initial tab is refined by
+        // the openers in rules.rs, which know the counts).
+        self.bionic_mode = BionicMode::Normal;
+        self.mutation_mode = MutationMode::Normal;
+        self.sort_mode = SortMode::Normal;
+        self.sort_selected = None;
+        self.slice6_notice.clear();
+        if state != UiState::VerbSelect {
+            self.verb_return = None;
+        }
+        if state == UiState::Bionics {
+            self.bionic_tab = 0;
+            self.bionic_examine = false;
+            self.bionic_scroll = 0;
+        }
+        if state == UiState::Mutations {
+            self.mutation_tab = 0;
+            self.mutation_examine = false;
+            self.mutation_scroll = 0;
+        }
+        if state == UiState::Medical {
+            self.medical_col = 0;
+            self.medical_cursors = [0; 3];
+            self.medical_scroll = 0;
+        }
+        if state == UiState::BodyStatus {
+            self.body_scroll = 0;
+            // Torso first (CDDA opens on the torso part).
+            self.cursor = crate::world::BP_TORSO;
+        }
+        if state == UiState::SortArmor {
+            self.sort_tab = 0;
+            self.sort_scroll = 0;
+        }
+        // Slice 7: modal sub-modes and notices never
+        // survive a screen change. Construction keeps its
+        // tab + hide-unavailable toggle across opens
+        // (CDDA uistate / function-static) but clears the
+        // filter (construction_menu clears it on entry);
+        // zones resets show-all + changed per open
+        // (CDDA locals).
+        self.con_mode = ConstructionMode::Normal;
+        self.con_notice.clear();
+        self.con_scroll = 0;
+        if state == UiState::Construction {
+            self.con_filter = TextFilter::default();
+        }
+        self.zone_mode = ZoneMode::Normal;
+        self.zone_notice.clear();
+        if state == UiState::Zones {
+            self.zone_show_all = false;
+            self.zone_changed = false;
+        }
+        if state != UiState::Overmap {
+            self.overmap_zone_return = None;
+        }
+        // Slice 8: manager modal state never survives a
+        // screen change (open_manager sets origin/tab
+        // after this reset).
+        self.mgr_mode = MgrMode::Normal;
+        self.mgr_notice.clear();
+        self.mgr_col = 0;
+        self.mgr_click_confirm = false;
+        // Slice 10: entering a new-game screen fresh
+        // resets its view state (tab POINTS, cursors,
+        // filters, modal). Help over one does NOT come
+        // through here with a new-game target, so the
+        // round trip keeps the screen as it was.
+        if state.is_new_game() {
+            self.cg_tab = 0;
+            self.cg_cursors = [0; 8];
+            self.cg_filters = Default::default();
+            self.cg_sort_name = [false; 4];
+            self.cg_notice.clear();
+            self.cg_mode = CgMode::Normal;
+            self.wg_cursor = 0;
+            self.adv_cursor = 0;
+            self.tmpl_cursor = 0;
+            self.manage_cursor = 0;
+        }
+    }
+
+    /// Slice 10: land on a MainMenu tab/sub-item (the
+    /// return shape for worldgen/chargen aborts and
+    /// world creation).
+    pub fn open_main_menu(&mut self, tab: usize, sub: usize) {
+        self.open(UiState::MainMenu, None);
+        self.cursor = tab.min(MENU_TABS.len() - 1);
+        self.sub_cursor = sub;
+    }
+
+    /// Slice 10 accessors for rules.rs.
+    pub fn take_cg_pending(&mut self) -> Option<crate::chargen::NewGameAction> {
+        self.cg_pending.take()
+    }
+    pub fn cg_set_tab(&mut self, tab: usize) {
+        self.cg_tab = tab.min(7);
+    }
+    pub fn cg_set_notice(&mut self, notice: String) {
+        self.cg_notice = notice;
+    }
+    pub fn cg_capturing(&self) -> bool {
+        self.cg_mode != CgMode::Normal
+            || self.cg_filters.iter().any(|f| f.editing())
+    }
+
+    // ---- Slice 8 managers -----------------------------------
+    //
+    // Entry deviation (declared, slice-1 Options shape):
+    // CDDA reaches the five managers from the Esc
+    // main-menu popup (handle_main_menu, action.cpp) and
+    // MainMenu Settings (main_menu.cpp: Autopickup /
+    // Safemode / Colors). The sim's Esc on the map is
+    // pinned to cancel/no-op, so in-game entry is the
+    // action menu / command palette beside Options, and
+    // Settings entries open with origin-tracked return.
+    // Keyboard inside each manager is its CDDA context
+    // exactly (keybindings.json); mouse row/tab clicks
+    // are the only addition.
+
+    /// First manager list row / page size (shared by the
+    /// renderer and the click hit-test).
+    const MGR_LIST_TOP: usize = 5;
+    fn mgr_page_rows(&self) -> usize {
+        self.layout().rows.saturating_sub(8).max(1)
+    }
+
+    /// Open a manager with a return origin. The world
+    /// snapshots state for the save-changes revert
+    /// (rules.rs `open_manager`); Settings entry through
+    /// `apply_menu_key`/click parks `mgr_open_pending`
+    /// for the same snapshot.
+    pub fn open_manager(&mut self, kind: ManagerKind, origin: OptionsOrigin, settings_row: usize) {
+        self.open(kind.state(), None);
+        self.mgr_origin = origin;
+        self.mgr_settings_row = settings_row;
+        self.mgr_scope = match kind {
+            // auto_note.cpp opens on the Character tab.
+            ManagerKind::AutoNotes => crate::managers::RuleScope::Character,
+            _ => crate::managers::RuleScope::Global,
+        };
+        self.mgr_col = 0;
+        self.mgr_mode = MgrMode::Normal;
+        self.mgr_notice.clear();
+        if kind == ManagerKind::Colors {
+            self.colors_snapshot = Some(self.colors.clone());
+        }
+    }
+
+    pub fn mgr_open_pending(&mut self) -> Option<ManagerKind> {
+        self.mgr_open_pending.take()
+    }
+    pub fn mgr_capturing(&self) -> bool {
+        self.mgr_mode != MgrMode::Normal
+    }
+    pub fn take_mgr_click_confirm(&mut self) -> bool {
+        std::mem::take(&mut self.mgr_click_confirm)
+    }
+    pub fn mgr_scope(&self) -> crate::managers::RuleScope {
+        self.mgr_scope
+    }
+    pub fn set_mgr_mode(&mut self, mode: MgrMode) {
+        self.mgr_mode = mode;
+    }
+    pub fn set_mgr_notice(&mut self, notice: String) {
+        self.mgr_notice = notice;
+    }
+    pub fn colors_state(&self) -> &crate::managers::ColorState {
+        &self.colors
+    }
+    pub fn colors_mut(&mut self) -> &mut crate::managers::ColorState {
+        &mut self.colors
+    }
+    pub fn colors_changed(&self) -> bool {
+        self.colors_snapshot.as_ref().is_some_and(|s| *s != self.colors)
+    }
+    pub fn colors_revert(&mut self) {
+        if let Some(snap) = self.colors_snapshot.take() {
+            self.colors = snap;
+        }
+    }
+
+    /// Leave a manager for its origin (Gameplay, or the
+    /// MainMenu Settings tab on the entry's row).
+    pub fn manager_back(&mut self) {
+        match self.mgr_origin {
+            OptionsOrigin::Gameplay => {
+                self.state = UiState::Gameplay;
+            }
+            OptionsOrigin::MainMenu => {
+                self.state = UiState::MainMenu;
+                self.cursor = TAB_SETTINGS;
+                self.sub_cursor = self.mgr_settings_row;
+            }
+        }
+        self.mgr_mode = MgrMode::Normal;
+    }
+
+    /// Discovered auto-note categories in category order
+    /// (the manager lists only discovered extras,
+    /// auto_note.cpp).
+    fn autonote_rows(
+        view: &UiView,
+    ) -> Vec<&'static crate::managers::AutoNoteCategory> {
+        crate::managers::AUTONOTE_CATEGORIES
+            .iter()
+            .filter(|c| view.managers.autonotes.discovered.contains(c.id))
+            .collect()
+    }
+
+    fn mgr_len(&self, view: &UiView) -> usize {
+        match self.state {
+            UiState::AutoPickup => {
+                view.managers.autopickup.rules(self.mgr_scope).len()
+            }
+            UiState::Safemode => {
+                view.managers.safemode.rules(self.mgr_scope).len()
+            }
+            UiState::AutoNotes => Self::autonote_rows(view).len(),
+            UiState::Distraction => crate::managers::DISTRACTIONS.len() + 1,
+            UiState::Colors => crate::managers::color_row_names().len(),
+            _ => 0,
+        }
+    }
+
+    fn mgr_max_col(&self) -> usize {
+        match self.state {
+            UiState::AutoPickup => 1,
+            UiState::Safemode => 5,
+            UiState::Colors => 1,
+            _ => 0,
+        }
+    }
+
+    /// Manager keys: view keys are the Ui's, world
+    /// mutations return a `ManagerAction` for the
+    /// centralized dispatcher (the zones shape). Never a
+    /// turn.
+    pub fn apply_manager_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<ManagerAction>) {
+        use crate::managers::RuleScope;
+        let len = self.mgr_len(view);
+        if len > 0 && self.cursor >= len {
+            self.cursor = len - 1;
+        }
+        // Modal sub-modes capture keys first.
+        match self.mgr_mode.clone() {
+            MgrMode::Edit { title, mut buf, purpose } => {
+                match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.mgr_mode = MgrMode::Normal;
+                        return (true, None);
+                    }
+                    k if k == KEY_BACKSPACE => {
+                        buf.pop();
+                        self.mgr_mode = MgrMode::Edit { title, buf, purpose };
+                        return (true, None);
+                    }
+                    k if k == KEY_ENTER => {
+                        self.mgr_mode = MgrMode::Normal;
+                        return (true, self.mgr_edit_submit(purpose, buf, view));
+                    }
+                    _ => {}
+                }
+                if let Some(ch) = char::from_u32(key_code as u32) {
+                    if (32..127).contains(&key_code) {
+                        match purpose {
+                            MgrEditPurpose::AutoNoteSymbol { .. } => {
+                                if buf.is_empty() {
+                                    buf.push(ch);
+                                }
+                            }
+                            MgrEditPurpose::SafemodeProximity { .. } => {
+                                if ch.is_ascii_digit() || (ch == '-' && buf.is_empty()) {
+                                    buf.push(ch);
+                                }
+                            }
+                            _ => buf.push(ch),
+                        }
+                        self.mgr_mode = MgrMode::Edit { title, buf, purpose };
+                        return (true, None);
+                    }
+                }
+                return (false, None);
+            }
+            MgrMode::Test { title, lines, mut scroll } => {
+                let page = self.mgr_page_rows();
+                let max = lines.len().saturating_sub(page);
+                match key_code {
+                    k if k == KEY_ESCAPE || k == KEY_ENTER => {
+                        self.mgr_mode = MgrMode::Normal;
+                        return (true, None);
+                    }
+                    k if k == KEY_UP => scroll = scroll.saturating_sub(1),
+                    k if k == KEY_DOWN => scroll = (scroll + 1).min(max),
+                    k if k == KEY_PAGE_UP => scroll = scroll.saturating_sub(page),
+                    k if k == KEY_PAGE_DOWN => scroll = (scroll + page).min(max),
+                    _ => match char::from_u32(key_code as u32) {
+                        Some('q' | 'Q' | ' ') => {
+                            self.mgr_mode = MgrMode::Normal;
+                            return (true, None);
+                        }
+                        Some('k') => scroll = scroll.saturating_sub(1),
+                        Some('j') => scroll = (scroll + 1).min(max),
+                        _ => return (false, None),
+                    },
+                }
+                self.mgr_mode = MgrMode::Test { title, lines, scroll };
+                return (true, None);
+            }
+            MgrMode::Pick { title, items, mut cursor, purpose } => {
+                let n = items.len();
+                match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.mgr_mode = MgrMode::Normal;
+                        return (true, None);
+                    }
+                    k if k == KEY_ENTER => {
+                        self.mgr_mode = MgrMode::Normal;
+                        let picked = items.get(cursor).cloned().unwrap_or_default();
+                        return (true, Some(self.mgr_pick_submit(purpose, picked)));
+                    }
+                    k if k == KEY_UP => {
+                        cursor = cursor.checked_sub(1).unwrap_or(n.saturating_sub(1));
+                    }
+                    k if k == KEY_DOWN => {
+                        cursor = if n == 0 { 0 } else { (cursor + 1) % n };
+                    }
+                    _ => match char::from_u32(key_code as u32) {
+                        Some('q' | 'Q') => {
+                            self.mgr_mode = MgrMode::Normal;
+                            return (true, None);
+                        }
+                        Some('k') => {
+                            cursor = cursor.checked_sub(1).unwrap_or(n.saturating_sub(1));
+                        }
+                        Some('j') => {
+                            cursor = if n == 0 { 0 } else { (cursor + 1) % n };
+                        }
+                        _ => return (false, None),
+                    },
+                }
+                self.mgr_mode = MgrMode::Pick { title, items, cursor, purpose };
+                return (true, None);
+            }
+            MgrMode::SaveConfirm => {
+                return match char::from_u32(key_code as u32) {
+                    Some('y' | 'Y') => (true, Some(ManagerAction::QuitSave)),
+                    Some('n' | 'N') => (true, Some(ManagerAction::QuitRevert)),
+                    _ if key_code == KEY_ESCAPE => {
+                        (true, Some(ManagerAction::QuitRevert))
+                    }
+                    _ => (false, None),
+                };
+            }
+            MgrMode::MasterConfirm => {
+                return match char::from_u32(key_code as u32) {
+                    Some('y' | 'Y') => {
+                        (true, Some(ManagerAction::MasterPrompt { enable: true }))
+                    }
+                    Some('n' | 'N') => {
+                        (true, Some(ManagerAction::MasterPrompt { enable: false }))
+                    }
+                    _ if key_code == KEY_ESCAPE => {
+                        (true, Some(ManagerAction::MasterPrompt { enable: false }))
+                    }
+                    _ => (false, None),
+                };
+            }
+            MgrMode::Normal => {}
+        }
+        // QUIT (all five contexts): Esc / q / Q / Space.
+        if key_code == KEY_ESCAPE
+            || matches!(char::from_u32(key_code as u32), Some('q' | 'Q' | ' '))
+        {
+            return (true, Some(ManagerAction::QuitRequest));
+        }
+        // NEXT_TAB cycles global/character (auto-notes:
+        // character/global) where the manager has tabs.
+        if key_code == KEY_TAB
+            && matches!(
+                self.state,
+                UiState::AutoPickup | UiState::Safemode | UiState::AutoNotes
+            )
+        {
+            self.mgr_scope = match self.mgr_scope {
+                RuleScope::Global => RuleScope::Character,
+                RuleScope::Character => RuleScope::Global,
+            };
+            self.cursor = 0;
+            self.mgr_col = 0;
+            return (true, None);
+        }
+        // Column navigation (register_leftright: h/l +
+        // arrows); distraction Left/Right toggles instead
+        // (distraction_manager.cpp CONFIRM/LEFT/RIGHT).
+        let left = key_code == KEY_LEFT
+            || char::from_u32(key_code as u32) == Some('h');
+        let right = key_code == KEY_RIGHT
+            || char::from_u32(key_code as u32) == Some('l');
+        if left || right {
+            if self.state == UiState::Distraction {
+                return (true, Some(ManagerAction::DistractionToggle { idx: self.cursor }));
+            }
+            let max = self.mgr_max_col();
+            let next = if left {
+                self.mgr_col.saturating_sub(1)
+            } else {
+                (self.mgr_col + 1).min(max)
+            };
+            if next != self.mgr_col {
+                self.mgr_col = next;
+                return (true, None);
+            }
+            return (false, None);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return (changed, None);
+        }
+        let scope = self.mgr_scope;
+        let idx = self.cursor;
+        let has_row = len > 0;
+        if key_code == KEY_ENTER {
+            return (true, self.mgr_confirm(view));
+        }
+        let Some(ch) = char::from_u32(key_code as u32) else {
+            return (false, None);
+        };
+        match self.state {
+            UiState::AutoPickup => match ch {
+                'a' | 'A' => {
+                    self.mgr_mode = MgrMode::Edit {
+                        title: "Pickup Rule:".to_string(),
+                        buf: String::new(),
+                        purpose: MgrEditPurpose::AutoPickupAdd,
+                    };
+                    (true, None)
+                }
+                'r' | 'R' if has_row => {
+                    (true, Some(ManagerAction::RemoveRule { scope, idx }))
+                }
+                'c' | 'C' if has_row => {
+                    self.cursor = len;
+                    (true, Some(ManagerAction::CopyRule { scope, idx }))
+                }
+                'm' | 'M' if has_row => {
+                    let other = match scope {
+                        RuleScope::Global => {
+                            view.managers.autopickup.character.len()
+                        }
+                        RuleScope::Character => {
+                            view.managers.autopickup.global.len()
+                        }
+                    };
+                    self.mgr_scope = match scope {
+                        RuleScope::Global => RuleScope::Character,
+                        RuleScope::Character => RuleScope::Global,
+                    };
+                    self.cursor = other;
+                    (true, Some(ManagerAction::SwapRule { scope, idx }))
+                }
+                'e' | 'E' if has_row => (
+                    true,
+                    Some(ManagerAction::SetRuleActive { scope, idx, active: true }),
+                ),
+                'd' | 'D' if has_row => (
+                    true,
+                    Some(ManagerAction::SetRuleActive { scope, idx, active: false }),
+                ),
+                // MOVE_RULE_UP swaps with the NEXT row and
+                // MOVE_RULE_DOWN with the PREVIOUS in CDDA's
+                // code (auto_pickup.cpp) — upstream naming
+                // kept verbatim, cursor follows the rule.
+                '=' | '+' if has_row && idx + 1 < len => {
+                    self.cursor = idx + 1;
+                    (true, Some(ManagerAction::MoveRule { scope, idx, delta: 1 }))
+                }
+                '-' if has_row && idx > 0 => {
+                    self.cursor = idx - 1;
+                    (true, Some(ManagerAction::MoveRule { scope, idx, delta: -1 }))
+                }
+                't' | 'T' if has_row => {
+                    (true, Some(ManagerAction::TestRule { scope, idx }))
+                }
+                's' | 'S' => (true, Some(ManagerAction::ToggleOption)),
+                _ => (false, None),
+            },
+            UiState::Safemode => match ch {
+                '~' | '`' => {
+                    self.cursor = len + 1;
+                    (true, Some(ManagerAction::AddDefaultRuleset { scope }))
+                }
+                'a' | 'A' => {
+                    // CDDA appends an empty rule; Enter on
+                    // the rule column edits it.
+                    self.cursor = len;
+                    (true, Some(ManagerAction::AddRule { pattern: String::new() }))
+                }
+                'r' | 'R' if has_row => {
+                    (true, Some(ManagerAction::RemoveRule { scope, idx }))
+                }
+                'c' | 'C' if has_row => {
+                    self.cursor = len;
+                    (true, Some(ManagerAction::CopyRule { scope, idx }))
+                }
+                'm' | 'M' if has_row => {
+                    let other = match scope {
+                        RuleScope::Global => view.managers.safemode.character.len(),
+                        RuleScope::Character => view.managers.safemode.global.len(),
+                    };
+                    self.mgr_scope = match scope {
+                        RuleScope::Global => RuleScope::Character,
+                        RuleScope::Character => RuleScope::Global,
+                    };
+                    self.cursor = other;
+                    (true, Some(ManagerAction::SwapRule { scope, idx }))
+                }
+                'e' | 'E' if has_row => (
+                    true,
+                    Some(ManagerAction::SetRuleActive { scope, idx, active: true }),
+                ),
+                'd' | 'D' if has_row => (
+                    true,
+                    Some(ManagerAction::SetRuleActive { scope, idx, active: false }),
+                ),
+                '=' | '+' if has_row && idx + 1 < len => {
+                    self.cursor = idx + 1;
+                    (true, Some(ManagerAction::MoveRule { scope, idx, delta: 1 }))
+                }
+                '-' if has_row && idx > 0 => {
+                    self.cursor = idx - 1;
+                    (true, Some(ManagerAction::MoveRule { scope, idx, delta: -1 }))
+                }
+                't' | 'T' if has_row => {
+                    (true, Some(ManagerAction::TestRule { scope, idx }))
+                }
+                's' | 'S' => (true, Some(ManagerAction::ToggleOption)),
+                _ => (false, None),
+            },
+            UiState::AutoNotes => match ch {
+                'e' | 'E' if has_row => {
+                    let cat = Self::autonote_rows(view)[idx].id;
+                    (
+                        true,
+                        Some(ManagerAction::AutoNoteSetEnabled { scope, cat, on: true }),
+                    )
+                }
+                'd' | 'D' if has_row => {
+                    let cat = Self::autonote_rows(view)[idx].id;
+                    (
+                        true,
+                        Some(ManagerAction::AutoNoteSetEnabled { scope, cat, on: false }),
+                    )
+                }
+                's' | 'S' => (true, Some(ManagerAction::ToggleOption)),
+                '=' if has_row => {
+                    let cat = Self::autonote_rows(view)[idx].id;
+                    let buf = view
+                        .managers
+                        .autonotes
+                        .custom(scope, cat)
+                        .map(|(s, _)| s.clone())
+                        .unwrap_or_default();
+                    self.mgr_mode = MgrMode::Edit {
+                        title: "Custom symbol:".to_string(),
+                        buf,
+                        purpose: MgrEditPurpose::AutoNoteSymbol { cat },
+                    };
+                    (true, None)
+                }
+                _ => (false, None),
+            },
+            UiState::Distraction => (false, None),
+            UiState::Colors => match ch {
+                'r' | 'R' => {
+                    let row = crate::managers::color_row_names()[idx].clone();
+                    (
+                        true,
+                        Some(ManagerAction::ColorRemoveCustom {
+                            row,
+                            invert: self.mgr_col == 1,
+                        }),
+                    )
+                }
+                't' | 'T' => {
+                    self.mgr_mode = MgrMode::Pick {
+                        title: "Load template:".to_string(),
+                        items: crate::managers::COLOR_TEMPLATES
+                            .iter()
+                            .map(|t| t.file.to_string())
+                            .collect(),
+                        cursor: 0,
+                        purpose: MgrPickPurpose::Template,
+                    };
+                    (true, None)
+                }
+                'c' | 'C' => {
+                    let items: Vec<String> = crate::managers::BASE_THEMES
+                        .iter()
+                        .map(|t| t.file.to_string())
+                        .collect();
+                    let cursor = items
+                        .iter()
+                        .position(|f| f == self.colors.base_theme)
+                        .unwrap_or(0);
+                    self.mgr_mode = MgrMode::Pick {
+                        title: "Load a color theme:".to_string(),
+                        items,
+                        cursor,
+                        purpose: MgrPickPurpose::BaseTheme,
+                    };
+                    (true, None)
+                }
+                _ => (false, None),
+            },
+            _ => (false, None),
+        }
+    }
+
+    /// CONFIRM (Enter) per manager/column.
+    fn mgr_confirm(&mut self, view: &UiView) -> Option<ManagerAction> {
+        let scope = self.mgr_scope;
+        let idx = self.cursor;
+        match self.state {
+            UiState::AutoPickup => {
+                let rule = view.managers.autopickup.rules(scope).get(idx)?;
+                if self.mgr_col == 0 {
+                    self.mgr_mode = MgrMode::Edit {
+                        title: "Pickup Rule:".to_string(),
+                        buf: rule.pattern.clone(),
+                        purpose: MgrEditPurpose::AutoPickupEdit { idx },
+                    };
+                    None
+                } else {
+                    Some(ManagerAction::ToggleExclude { scope, idx })
+                }
+            }
+            UiState::Safemode => {
+                let rule = view.managers.safemode.rules(scope).get(idx)?.clone();
+                match self.mgr_col {
+                    0 => {
+                        self.mgr_mode = MgrMode::Edit {
+                            title: "Safe Mode Rule:".to_string(),
+                            buf: rule.pattern.clone(),
+                            purpose: MgrEditPurpose::SafemodeEdit { idx },
+                        };
+                        None
+                    }
+                    1 => Some(ManagerAction::CycleAttitude { scope, idx }),
+                    2 => {
+                        self.mgr_mode = MgrMode::Edit {
+                            title: "Proximity:".to_string(),
+                            buf: rule.proximity.to_string(),
+                            purpose: MgrEditPurpose::SafemodeProximity { idx },
+                        };
+                        None
+                    }
+                    3 => Some(ManagerAction::ToggleWhitelist { scope, idx }),
+                    4 => Some(ManagerAction::ToggleCategory { scope, idx }),
+                    _ => Some(ManagerAction::CycleMovement { scope, idx }),
+                }
+            }
+            UiState::AutoNotes => {
+                let cat = Self::autonote_rows(view).get(idx)?.id;
+                let on = !view.managers.autonotes.enabled(scope, cat);
+                Some(ManagerAction::AutoNoteSetEnabled { scope, cat, on })
+            }
+            UiState::Distraction => {
+                Some(ManagerAction::DistractionToggle { idx })
+            }
+            UiState::Colors => {
+                let names = crate::managers::color_row_names();
+                let row = names.get(idx)?.clone();
+                let invert = self.mgr_col == 1;
+                let current = if invert {
+                    self.colors.invert_custom.get(&row)
+                } else {
+                    self.colors.custom.get(&row)
+                };
+                let cursor = current
+                    .and_then(|c| names.iter().position(|n| n == c))
+                    .unwrap_or(idx);
+                self.mgr_mode = MgrMode::Pick {
+                    title: if invert {
+                        "Custom Invert color:".to_string()
+                    } else {
+                        "Custom Normal color:".to_string()
+                    },
+                    items: names,
+                    cursor,
+                    purpose: MgrPickPurpose::ColorCustom { row, invert },
+                };
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn mgr_edit_submit(
+        &mut self,
+        purpose: MgrEditPurpose,
+        buf: String,
+        view: &UiView,
+    ) -> Option<ManagerAction> {
+        let scope = self.mgr_scope;
+        match purpose {
+            MgrEditPurpose::AutoPickupAdd => {
+                // CDDA: empty pattern cancels the add.
+                if buf.trim().is_empty() {
+                    None
+                } else {
+                    self.cursor =
+                        view.managers.autopickup.rules(scope).len();
+                    Some(ManagerAction::AddRule { pattern: buf })
+                }
+            }
+            MgrEditPurpose::AutoPickupEdit { idx } => {
+                // CDDA: empty edit leaves the pattern.
+                if buf.trim().is_empty() {
+                    None
+                } else {
+                    Some(ManagerAction::EditRule { scope, idx, pattern: buf })
+                }
+            }
+            MgrEditPurpose::SafemodeAdd => {
+                Some(ManagerAction::AddRule { pattern: buf })
+            }
+            MgrEditPurpose::SafemodeEdit { idx } => {
+                Some(ManagerAction::EditRule { scope, idx, pattern: buf })
+            }
+            MgrEditPurpose::SafemodeProximity { idx } => {
+                // CDDA: empty resets to the option value.
+                let value = buf
+                    .trim()
+                    .parse::<i32>()
+                    .unwrap_or(crate::managers::SAFEMODE_PROXIMITY_DEFAULT);
+                Some(ManagerAction::SetProximity { scope, idx, value })
+            }
+            MgrEditPurpose::AutoNoteSymbol { cat } => {
+                if buf.is_empty() {
+                    // Empty unsets the custom symbol.
+                    Some(ManagerAction::AutoNoteSetCustom {
+                        scope,
+                        cat,
+                        custom: None,
+                    })
+                } else {
+                    // Then the color picker (auto_note.cpp).
+                    let items = Self::autonote_color_names();
+                    let current = view
+                        .managers
+                        .autonotes
+                        .custom(scope, cat)
+                        .map(|(_, c)| c.clone())
+                        .unwrap_or_else(|| {
+                            crate::managers::AUTONOTE_CATEGORIES
+                                .iter()
+                                .find(|c| c.id == cat)
+                                .map(|c| c.color.to_string())
+                                .unwrap_or_default()
+                        });
+                    let cursor =
+                        items.iter().position(|n| *n == current).unwrap_or(0);
+                    self.mgr_mode = MgrMode::Pick {
+                        title: "Custom symbol color:".to_string(),
+                        items,
+                        cursor,
+                        purpose: MgrPickPurpose::AutoNoteColor {
+                            cat,
+                            symbol: buf,
+                        },
+                    };
+                    None
+                }
+            }
+        }
+    }
+
+    fn autonote_color_names() -> Vec<String> {
+        [
+            "black", "white", "light_gray", "dark_gray", "red", "light_red",
+            "green", "light_green", "blue", "light_blue", "cyan",
+            "light_cyan", "magenta", "pink", "yellow", "brown",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+    }
+
+    fn mgr_pick_submit(
+        &mut self,
+        purpose: MgrPickPurpose,
+        picked: String,
+    ) -> ManagerAction {
+        match purpose {
+            MgrPickPurpose::ColorCustom { row, invert } => {
+                ManagerAction::ColorSetCustom { row, invert, target: picked }
+            }
+            MgrPickPurpose::Template => {
+                let file = crate::managers::COLOR_TEMPLATES
+                    .iter()
+                    .find(|t| t.file == picked)
+                    .map(|t| t.file)
+                    .unwrap_or("default.json");
+                ManagerAction::ColorLoadTemplate { file }
+            }
+            MgrPickPurpose::BaseTheme => {
+                let file = crate::managers::BASE_THEMES
+                    .iter()
+                    .find(|t| t.file == picked)
+                    .map(|t| t.file)
+                    .unwrap_or("base_colors-default.json");
+                ManagerAction::ColorLoadBase { file }
+            }
+            MgrPickPurpose::AutoNoteColor { cat, symbol } => {
+                ManagerAction::AutoNoteSetCustom {
+                    scope: self.mgr_scope,
+                    cat,
+                    custom: Some((symbol, picked)),
+                }
+            }
+        }
+    }
+
+    /// Manager click (mouse only): tab click switches
+    /// scope; row click selects; clicking the selected
+    /// row confirms (Enter shape, world executes); picker
+    /// row click selects + confirms.
+    fn apply_manager_click(&mut self, col: usize, row: usize, view: &UiView) -> bool {
+        let layout = self.layout();
+        // Picker overlay geometry (shared with render).
+        let page_rows = self.mgr_page_rows();
+        if let MgrMode::Pick { items, cursor, .. } = &mut self.mgr_mode {
+            let visible = items.len().min(page_rows);
+            let (x0, y0, w, h) = Self::mgr_overlay_rect(&layout, visible);
+            if col < x0 || col >= x0 + w || row < y0 + 1 || row >= y0 + h - 1 {
+                return false;
+            }
+            let page = h.saturating_sub(2).max(1);
+            let top = if *cursor >= page { *cursor + 1 - page } else { 0 };
+            let idx = top + (row - (y0 + 1));
+            if idx >= items.len() {
+                return false;
+            }
+            *cursor = idx;
+            self.mgr_click_confirm = true;
+            return true;
+        }
+        if self.mgr_mode != MgrMode::Normal {
+            return false;
+        }
+        // Tab row.
+        if row == 2
+            && matches!(
+                self.state,
+                UiState::AutoPickup | UiState::Safemode | UiState::AutoNotes
+            )
+        {
+            let labels = self.mgr_tab_labels();
+            let mut x = 2usize;
+            for (scope, label) in labels {
+                let w = label.chars().count();
+                if col >= x && col < x + w {
+                    if scope != self.mgr_scope {
+                        self.mgr_scope = scope;
+                        self.cursor = 0;
+                        self.mgr_col = 0;
+                        return true;
+                    }
+                    return false;
+                }
+                x += w + 1;
+            }
+            return false;
+        }
+        if row < Self::MGR_LIST_TOP {
+            return false;
+        }
+        let len = self.mgr_len(view);
+        let page = self.mgr_page_rows();
+        let cursor = self.cursor.min(len.saturating_sub(1));
+        let top = if cursor >= page { cursor + 1 - page } else { 0 };
+        let idx = top + (row - Self::MGR_LIST_TOP);
+        if idx >= len {
+            return false;
+        }
+        if idx == self.cursor {
+            self.mgr_click_confirm = true;
+            return true;
+        }
+        self.cursor = idx;
+        true
+    }
+
+    fn mgr_tab_labels(&self) -> Vec<(crate::managers::RuleScope, String)> {
+        use crate::managers::RuleScope;
+        let order = if self.state == UiState::AutoNotes {
+            [RuleScope::Character, RuleScope::Global]
+        } else {
+            [RuleScope::Global, RuleScope::Character]
+        };
+        order
+            .iter()
+            .map(|&scope| {
+                let name = match scope {
+                    RuleScope::Global => "Global",
+                    RuleScope::Character => "Character",
+                };
+                let label = if scope == self.mgr_scope {
+                    format!("[<{name}>]")
+                } else {
+                    format!("[{name}]")
+                };
+                (scope, label)
+            })
+            .collect()
+    }
+
+    /// Centered overlay rect for manager popups (shared
+    /// by renderer and click hit-test).
+    fn mgr_overlay_rect(layout: &Layout, content: usize) -> (usize, usize, usize, usize) {
+        let w = (layout.cols.saturating_sub(8)).clamp(30, 64);
+        let h = (content + 2).clamp(5, layout.rows.saturating_sub(4).max(5));
+        let x = layout.cols.saturating_sub(w) / 2;
+        let y = layout.rows.saturating_sub(h) / 2;
+        (x, y, w, h)
+    }
+
+    fn render_manager(&mut self, view: &UiView, layout: &Layout) {
+        let tab_labels = self.mgr_tab_labels();
+        let mgr_len = self.mgr_len(view);
+        let mgr_page = self.mgr_page_rows();
+        let mgr_notice = self.mgr_notice.clone();
+        let color_names = crate::managers::color_row_names();
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        let (title, header, colhead, footer): (String, String, String, String) =
+            match self.state {
+                UiState::AutoPickup => (
+                    "Auto pickup manager".to_string(),
+                    format!(
+                        "Auto pickup enabled: {}  (s: switch option)",
+                        if view.managers.autopickup.enabled { "True" } else { "False" }
+                    ),
+                    format!("{:<38} Inc/Exc", "Rule"),
+                    "a add  r remove  c copy  m swap tab  e/d enable/disable  =/- move  t test  Enter edit  Tab tab  Esc quit"
+                        .to_string(),
+                ),
+                UiState::Safemode => (
+                    "Safe mode manager".to_string(),
+                    format!(
+                        "Safe mode enabled: {}  (s: switch option)",
+                        if view.managers.safemode.enabled { "True" } else { "False" }
+                    ),
+                    format!(
+                        "{:<28} {:<9} {:<6} {:<10} {:<8} Mode",
+                        "Rule", "Attitude", "Dist", "B/W", "Category"
+                    ),
+                    "~ default ruleset  a add  r remove  c copy  m swap  e/d enable/disable  =/- move  t test  Enter edit column  Esc quit"
+                        .to_string(),
+                ),
+                UiState::AutoNotes => (
+                    "Auto notes manager".to_string(),
+                    format!(
+                        "Auto notes enabled: {}  (s: switch option)",
+                        if view.managers.autonotes.map_extras_enabled {
+                            "True"
+                        } else {
+                            "False"
+                        }
+                    ),
+                    format!("{:<28} {:<8} Enabled", "Map Extra", "Symbol"),
+                    "e enable  d disable  Enter toggle  = custom symbol  s switch option  Tab tab  Esc quit"
+                        .to_string(),
+                ),
+                UiState::Distraction => {
+                    let desc = if self.cursor < crate::managers::DISTRACTIONS.len() {
+                        crate::managers::DISTRACTIONS[self.cursor].1
+                    } else {
+                        "Toggle all distractions."
+                    };
+                    (
+                        "Distraction manager".to_string(),
+                        desc.to_string(),
+                        format!("{:<34} State", "Distraction"),
+                        "Enter/Left/Right toggle  Esc quit".to_string(),
+                    )
+                }
+                UiState::Colors => (
+                    "Color manager".to_string(),
+                    "r remove custom  t load template  c load a color theme  Enter edit  Some color changes may require a restart."
+                        .to_string(),
+                    format!("{:<20} {:<22} Invert", "Colorname", "Normal"),
+                    "Left/Right column  Enter edit  r remove custom  t template  c base colors  Esc quit"
+                        .to_string(),
+                ),
+                _ => return,
+            };
+        g.text_bold(2, 0, &title, COL_WHITE, COL_BG);
+        g.text(2, 1, &header, COL_LIGHT_GRAY, COL_BG);
+        if matches!(
+            self.state,
+            UiState::AutoPickup | UiState::Safemode | UiState::AutoNotes
+        ) {
+            let mut x = 2usize;
+            for (scope, label) in &tab_labels {
+                let scope = *scope;
+                let (fg, bg) = if scope == self.mgr_scope {
+                    (COL_BG, COL_ACCENT)
+                } else {
+                    (COL_FG, COL_BG)
+                };
+                x = g.text(x, 2, &label, fg, bg) + 1;
+            }
+        }
+        g.text(2, 3, &colhead, COL_DIM, COL_BG);
+        // Row lines.
+        let mut lines: Vec<(String, bool)> = Vec::new(); // (text, dim)
+        match self.state {
+            UiState::AutoPickup => {
+                for rule in view.managers.autopickup.rules(self.mgr_scope) {
+                    let inactive = if rule.active { "" } else { " (inactive)" };
+                    lines.push((
+                        format!(
+                            "{:<38} {}{}",
+                            rule.pattern,
+                            if rule.exclude { "Exclude" } else { "Include" },
+                            inactive
+                        ),
+                        !rule.active,
+                    ));
+                }
+                if lines.is_empty() {
+                    lines.push(("(no rules — a adds one)".to_string(), true));
+                }
+            }
+            UiState::Safemode => {
+                if view.managers.safemode.empty() {
+                    lines.push((
+                        "Safe mode manager is currently inactive.".to_string(),
+                        true,
+                    ));
+                    lines.push((
+                        "Default rules are used. Add a rule to activate.".to_string(),
+                        true,
+                    ));
+                    lines.push((
+                        "Press ~ to add a default ruleset to get started.".to_string(),
+                        true,
+                    ));
+                } else {
+                    for rule in view.managers.safemode.rules(self.mgr_scope) {
+                        let inactive = if rule.active { "" } else { " (inactive)" };
+                        lines.push((
+                            format!(
+                                "{:<28} {:<9} {:<6} {:<10} {:<8} {}{}",
+                                rule.pattern,
+                                rule.attitude.label(),
+                                rule.proximity,
+                                if rule.whitelist { "Whitelist" } else { "Blacklist" },
+                                rule.category.label(),
+                                rule.movement.label(),
+                                inactive
+                            ),
+                            !rule.active,
+                        ));
+                    }
+                    if lines.is_empty() {
+                        lines.push(("(no rules in this tab)".to_string(), true));
+                    }
+                }
+            }
+            UiState::AutoNotes => {
+                let rows = Self::autonote_rows(view);
+                if rows.is_empty() {
+                    lines.push((
+                        "Discover more special encounters to populate this list"
+                            .to_string(),
+                        true,
+                    ));
+                } else {
+                    for cat in rows {
+                        let (symbol, _color) = view
+                            .managers
+                            .autonotes
+                            .custom(self.mgr_scope, cat.id)
+                            .map(|(s, c)| (s.clone(), c.clone()))
+                            .unwrap_or_else(|| {
+                                (cat.symbol.to_string(), cat.color.to_string())
+                            });
+                        let on = view.managers.autonotes.enabled(self.mgr_scope, cat.id);
+                        lines.push((
+                            format!(
+                                "{:<28} {:<8} {}",
+                                cat.name,
+                                symbol,
+                                if on { "yes" } else { "no" }
+                            ),
+                            !on,
+                        ));
+                    }
+                }
+            }
+            UiState::Distraction => {
+                for (i, (name, _)) in crate::managers::DISTRACTIONS.iter().enumerate() {
+                    let on = view.managers.distractions.enabled[i];
+                    lines.push((
+                        format!(
+                            "{:<34} {}",
+                            name,
+                            if on { "Enabled" } else { "Disabled" }
+                        ),
+                        !on,
+                    ));
+                }
+                let all_on = view.managers.distractions.toggle_all;
+                lines.push((
+                    format!(
+                        "{:<34} {}",
+                        "Toggle all",
+                        if all_on { "Enabled" } else { "Disabled" }
+                    ),
+                    !all_on,
+                ));
+            }
+            UiState::Colors => {
+                for name in crate::managers::color_row_names() {
+                    let (fg, bg) = self
+                        .colors
+                        .resolved_pair(&name, false)
+                        .unwrap_or((COL_FG, COL_BG));
+                    let normal = match self.colors.custom.get(&name) {
+                        Some(c) => format!("{name} -> {c}"),
+                        None => name.clone(),
+                    };
+                    let invert = match self.colors.invert_custom.get(&name) {
+                        Some(c) => format!("invert -> {c}"),
+                        None => "invert".to_string(),
+                    };
+                    lines.push((
+                        format!("{:<20} {:<22} {}", name, normal, invert),
+                        false,
+                    ));
+                    // Sample swatch in the row's own colors
+                    // at the right edge (drawn after text).
+                    let _ = (fg, bg);
+                }
+            }
+            _ => {}
+        }
+        let len = mgr_len;
+        let cursor = if len == 0 { 0 } else { self.cursor.min(len - 1) };
+        let page = mgr_page;
+        let top = if cursor >= page { cursor + 1 - page } else { 0 };
+        for (i, (text, dim)) in lines.iter().skip(top).take(page).enumerate() {
+            let idx = top + i;
+            let y = Self::MGR_LIST_TOP + i;
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            let selected = idx == cursor && len > 0;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(0, y, layout.cols, 1, bg);
+                g.text(0, y, ">", COL_WHITE, bg);
+            }
+            let fg = if *dim { COL_DIM } else { COL_FG };
+            g.text(2, y, text, fg, bg);
+            if self.state == UiState::Colors {
+                if let Some(name) = color_names.get(idx) {
+                    if let Some((fg, bg2)) = self.colors.resolved_pair(name, false) {
+                        let x = layout.cols.saturating_sub(6);
+                        g.text(x, y, "Text", fg, bg2);
+                    }
+                }
+            }
+        }
+        if !mgr_notice.is_empty() && layout.rows >= 2 {
+            g.text(2, layout.rows - 2, &mgr_notice, COL_YELLOW, COL_BG);
+        }
+        if layout.rows >= 1 {
+            g.text(2, layout.rows - 1, &footer, COL_DIM, COL_BG);
+        }
+        self.render_mgr_overlay(layout);
+    }
+
+    fn render_mgr_overlay(&mut self, layout: &Layout) {
+        let (title, body): (String, Vec<String>) = match &self.mgr_mode {
+            MgrMode::Normal => return,
+            MgrMode::Edit { title, buf, purpose } => {
+                let mut body = vec![format!("{buf}_")];
+                match purpose {
+                    MgrEditPurpose::AutoPickupAdd
+                    | MgrEditPurpose::AutoPickupEdit { .. } => {
+                        body.push(String::new());
+                        body.push("Wildcard * matches any text.".to_string());
+                        body.push("m:material = any material matches;".to_string());
+                        body.push("M:material = all materials match.".to_string());
+                    }
+                    MgrEditPurpose::SafemodeProximity { .. } => {
+                        body.push("0 = any distance. Empty resets.".to_string());
+                    }
+                    MgrEditPurpose::AutoNoteSymbol { .. } => {
+                        body.push("One character; empty unsets.".to_string());
+                    }
+                    _ => {}
+                }
+                (title.clone(), body)
+            }
+            MgrMode::Test { title, lines, scroll } => {
+                let page = self.mgr_page_rows();
+                let mut body: Vec<String> =
+                    lines.iter().skip(*scroll).take(page).cloned().collect();
+                body.push(String::new());
+                body.push(
+                    "Content/suffix matches are not displayed. Esc closes."
+                        .to_string(),
+                );
+                (title.clone(), body)
+            }
+            MgrMode::Pick { title, items, cursor, .. } => {
+                let page = self.mgr_page_rows();
+                let top = if *cursor >= page { cursor + 1 - page } else { 0 };
+                let body = items
+                    .iter()
+                    .enumerate()
+                    .skip(top)
+                    .take(page)
+                    .map(|(i, item)| {
+                        if i == *cursor {
+                            format!("> {item}")
+                        } else {
+                            format!("  {item}")
+                        }
+                    })
+                    .collect();
+                (title.clone(), body)
+            }
+            MgrMode::SaveConfirm => (
+                "Save changes?".to_string(),
+                vec!["y: save    n/Esc: revert".to_string()],
+            ),
+            MgrMode::MasterConfirm => (
+                "Enable auto notes?".to_string(),
+                vec![
+                    "Auto notes (master option) is off.".to_string(),
+                    "y: enable    n/Esc: leave off".to_string(),
+                ],
+            ),
+        };
+        let content = match &self.mgr_mode {
+            MgrMode::Pick { items, .. } => items.len().min(self.mgr_page_rows()),
+            _ => body.len(),
+        };
+        let (x0, y0, w, h) = Self::mgr_overlay_rect(layout, content);
+        let g = &mut self.grid;
+        g.fill_bg(x0, y0, w, h, COL_BG);
+        g.border(x0, y0, w, h, COL_ACCENT, COL_BG);
+        g.text_bold(x0 + 2, y0, &format!(" {title} "), COL_WHITE, COL_BG);
+        for (i, line) in body.iter().enumerate() {
+            if y0 + 1 + i >= y0 + h - 1 {
+                break;
+            }
+            let selected = line.starts_with("> ");
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(x0 + 1, y0 + 1 + i, w - 2, 1, bg);
+            }
+            g.text(x0 + 2, y0 + 1 + i, line, COL_FG, bg);
+        }
+    }
+
+    /// Colors application (slice 8): remap the Classic
+    /// grid's mapped UI colors through the custom/theme
+    /// state. Declared mapping (sim palette constant ->
+    /// CDDA color name): WHITE->c_white,
+    /// LIGHT_GRAY/FG->c_light_gray, DIM->c_dark_gray,
+    /// RED->c_light_red, LIGHT_RED->c_light_red,
+    /// GREEN/LIGHT_GREEN->c_light_green, BLUE->c_blue,
+    /// LIGHT_BLUE/ACCENT->c_light_blue, CYAN->c_cyan,
+    /// LIGHT_CYAN->c_light_cyan, YELLOW->c_yellow,
+    /// BROWN->c_brown, PINK->c_pink, BG->c_black, and
+    /// the selection hilite bg -> c_light_gray's invert.
+    /// An entry remaps only when it has a custom override
+    /// or a non-default base theme is loaded, so the
+    /// default state renders byte-identical to before.
+    /// Unmapped CDDA colors (h_*, fg/bg combos) are the
+    /// named remainder.
+    fn apply_color_remap(&mut self) {
+        if self.colors.is_default() {
+            return;
+        }
+        let theme_default = self.colors.base_theme == "base_colors-default.json";
+        let mut map: Vec<([u8; 4], [u8; 4])> = Vec::new();
+        let entries: [([u8; 4], &str); 15] = [
+            (COL_WHITE, "c_white"),
+            (COL_LIGHT_GRAY, "c_light_gray"),
+            (COL_FG, "c_light_gray"),
+            (COL_DIM, "c_dark_gray"),
+            (COL_RED, "c_light_red"),
+            (COL_LIGHT_RED, "c_light_red"),
+            (COL_GREEN, "c_light_green"),
+            (COL_LIGHT_GREEN, "c_light_green"),
+            (COL_BLUE, "c_blue"),
+            (COL_LIGHT_BLUE, "c_light_blue"),
+            (COL_ACCENT, "c_light_blue"),
+            (COL_CYAN, "c_cyan"),
+            (COL_LIGHT_CYAN, "c_light_cyan"),
+            (COL_YELLOW, "c_yellow"),
+            (COL_BROWN, "c_brown"),
+        ];
+        for (from, name) in entries {
+            if theme_default && !self.colors.custom.contains_key(name) {
+                continue;
+            }
+            if let Some((fg, _)) = self.colors.resolved_pair(name, false) {
+                if fg != from {
+                    map.push((from, fg));
+                }
+            }
+        }
+        // Pink + background + hilite invert.
+        if !theme_default || self.colors.custom.contains_key("c_pink") {
+            if let Some((fg, _)) = self.colors.resolved_pair("c_pink", false) {
+                map.push((COL_PINK, fg));
+            }
+        }
+        if !theme_default || self.colors.custom.contains_key("c_black") {
+            if let Some((fg, _)) = self.colors.resolved_pair("c_black", false) {
+                map.push((COL_BG, fg));
+            }
+        }
+        if !theme_default || self.colors.invert_custom.contains_key("c_light_gray") {
+            if let Some((_, bg)) = self.colors.resolved_pair("c_light_gray", true) {
+                map.push((COL_HILITE_BG, bg));
+            }
+        }
+        if map.is_empty() {
+            return;
+        }
+        for cell in &mut self.grid.cells {
+            for (from, to) in &map {
+                if cell.fg == *from {
+                    cell.fg = *to;
+                }
+                if cell.bg == *from {
+                    cell.bg = *to;
+                }
+            }
+        }
+    }
+
+    /// Slice-6 openers with initial-tab rules: CDDA
+    /// bionics/mutations open on ACTIVE when any
+    /// activatable entry exists, else PASSIVE
+    /// (bionics_ui.cpp / mutation_ui.cpp tab init).
+    pub fn open_bionics(&mut self, any_active: bool) {
+        self.open(UiState::Bionics, None);
+        self.bionic_tab = if any_active { 0 } else { 1 };
+    }
+    pub fn open_mutations(&mut self, any_active: bool) {
+        self.open(UiState::Mutations, None);
+        self.mutation_tab = if any_active { 0 } else { 1 };
+    }
+    /// Return to Sort Armor after the equip selector
+    /// (slice 6), restoring tab/cursor.
+    pub fn reopen_sort_armor(&mut self, tab: usize, cursor: usize) {
+        self.open(UiState::SortArmor, None);
+        self.sort_tab = tab;
+        self.cursor = cursor;
+    }
+    pub fn verb_return(&self) -> Option<VerbReturn> {
+        self.verb_return
+    }
+    pub fn set_verb_return(&mut self, ret: Option<VerbReturn>) {
+        self.verb_return = ret;
+    }
+    pub fn sort_tab(&self) -> usize {
+        self.sort_tab
+    }
+    /// True while a slice-6 modal captures keys (`?`
+    /// help must not open over it).
+    pub fn slice6_capturing(&self) -> bool {
+        self.bionic_mode != BionicMode::Normal
+            || self.mutation_mode != MutationMode::Normal
+            || self.sort_mode != SortMode::Normal
+    }
+    pub fn set_slice6_notice(&mut self, notice: String) {
+        self.slice6_notice = notice;
+    }
+
+    /// Open Missions over `prev` (Gameplay `M`, or
+    /// Overmap `M` — Esc returns there).
+    pub fn open_missions(&mut self, prev: UiState) {
+        self.open(UiState::Missions, None);
+        self.mission_prev = prev;
+    }
+
+    pub fn mission_tab(&self) -> usize {
+        self.mission_tab
+    }
+    pub fn faction_tab(&self) -> usize {
+        self.faction_tab
+    }
+    pub fn diary_page(&self) -> usize {
+        self.diary_page
+    }
+    pub fn scores_tab(&self) -> usize {
+        self.scores_tab
+    }
+    /// True while a diary modal (edit/query) captures
+    /// keys — `?` help must not open over it.
+    pub fn diary_capturing(&self) -> bool {
+        self.diary_mode != DiaryMode::Normal
     }
 
     /// Open the verb selector (Lane M2a) for `verb`: a
@@ -6819,6 +10957,1390 @@ impl Ui {
     pub fn close_vehicle_interact(&mut self) {
         self.veh_edit = None;
         self.state = UiState::Gameplay;
+    }
+
+    // ---- Classic-menus slice 1: Help / ListItems /
+    // ActionMenu / in-game Options ---------------------
+
+    /// Open Help over `prev` (Esc/`q` return there).
+    pub fn open_help(&mut self, prev: UiState) {
+        // Slice 3: Help over advinv returns to the same
+        // panes (CDDA registers HELP_KEYBINDINGS in
+        // ADVANCED_INVENTORY); `open` would reset them.
+        let om_cursor = self.overmap_cursor;
+        // Slice 5: Help over missions/factions/diary/
+        // scores returns to the same tab/pane/page (CDDA
+        // registers HELP_KEYBINDINGS in all four).
+        let slice5 = (
+            self.mission_tab,
+            self.mission_prev,
+            self.faction_tab,
+            self.diary_pane,
+            self.diary_page,
+            self.scores_tab,
+            self.cursor,
+        );
+        // Slice 7: Help over construction/zones returns
+        // to the same tab/cursor/toggles (CDDA registers
+        // HELP_KEYBINDINGS in both contexts).
+        self.help_slice7 = if matches!(
+            prev,
+            UiState::Construction | UiState::Zones
+        ) {
+            Some((
+                self.cursor,
+                self.con_tab,
+                self.zone_show_all,
+                self.zone_changed,
+            ))
+        } else {
+            None
+        };
+        // Slice 8: Help over a manager returns to the
+        // same tab/column/cursor (HELP_KEYBINDINGS is
+        // registered in all five manager contexts).
+        self.help_manager = if prev.is_manager() {
+            Some((self.cursor, self.mgr_scope, self.mgr_col))
+        } else {
+            None
+        };
+        let mgr_origin = (self.mgr_origin, self.mgr_settings_row);
+        let adv = (
+            self.adv_sources,
+            self.adv_parents.clone(),
+            self.adv_focus,
+            self.adv_cursors,
+            self.adv_sort,
+        );
+        self.open(UiState::Help, None);
+        self.help_prev = prev;
+        self.mgr_origin = mgr_origin.0;
+        self.mgr_settings_row = mgr_origin.1;
+        if prev == UiState::Overmap {
+            self.overmap_cursor = om_cursor;
+        }
+        if prev == UiState::AdvancedInventory {
+            self.adv_sources = adv.0;
+            self.adv_parents = adv.1;
+            self.adv_focus = adv.2;
+            self.adv_cursors = adv.3;
+            self.adv_sort = adv.4;
+        }
+        // Slice 6: Help over bionics/mutations/medical/
+        // body/sort returns to the same tab/cursor (CDDA
+        // registers HELP_KEYBINDINGS in all five).
+        let slice6 = (
+            self.bionic_tab,
+            self.bionic_examine,
+            self.bionic_sort,
+            self.mutation_tab,
+            self.mutation_examine,
+            self.medical_col,
+            self.medical_cursors,
+            self.sort_tab,
+            self.sort_selected,
+            self.cursor,
+        );
+        if matches!(
+            prev,
+            UiState::Missions | UiState::Factions | UiState::Diary | UiState::Scores
+        ) {
+            self.mission_tab = slice5.0;
+            self.mission_prev = slice5.1;
+            self.faction_tab = slice5.2;
+            self.diary_pane = slice5.3;
+            self.diary_page = slice5.4;
+            self.scores_tab = slice5.5;
+            self.cursor = slice5.6;
+        }
+        if matches!(
+            prev,
+            UiState::Bionics
+                | UiState::Mutations
+                | UiState::Medical
+                | UiState::BodyStatus
+                | UiState::SortArmor
+        ) {
+            self.bionic_tab = slice6.0;
+            self.bionic_examine = slice6.1;
+            self.bionic_sort = slice6.2;
+            self.mutation_tab = slice6.3;
+            self.mutation_examine = slice6.4;
+            self.medical_col = slice6.5;
+            self.medical_cursors = slice6.6;
+            self.sort_tab = slice6.7;
+            self.sort_selected = slice6.8;
+            self.cursor = slice6.9;
+        }
+    }
+
+    /// Help rows under the current filter, in table order.
+    pub fn help_rows(&self) -> Vec<(&'static str, &'static str, &'static str, bool)> {
+        KEYBINDINGS
+            .iter()
+            .copied()
+            .filter(|(ctx, key, name, _)| {
+                self.help_filter
+                    .matches(&format!("{ctx} {key} {name}"))
+            })
+            .collect()
+    }
+
+    pub fn help_filter(&self) -> &TextFilter {
+        &self.help_filter
+    }
+
+    /// Open ListItems over `prev`. `show_monsters` picks
+    /// the initial tab (CDDA: if the current list is
+    /// empty, switch to the non-empty one).
+    pub fn open_list_items(&mut self, prev: UiState, show_monsters: bool) {
+        self.open(UiState::ListItems, None);
+        self.list_prev = prev;
+        self.list_tab = if show_monsters {
+            ListTab::Monsters
+        } else {
+            ListTab::Items
+        };
+        self.list_sort = ListSort::Distance;
+    }
+
+    pub fn list_tab(&self) -> ListTab {
+        self.list_tab
+    }
+    pub fn list_sort(&self) -> ListSort {
+        self.list_sort
+    }
+
+    /// ListItems rows for the current tab, filtered and
+    /// sorted (CDDA sort cycle; monsters sort by
+    /// distance/name — category modes collapse to those).
+    pub fn list_display_entries(&self, view: &UiView) -> Vec<UiListEntry> {
+        let src = match self.list_tab {
+            ListTab::Items => &view.nearby_items,
+            ListTab::Monsters => &view.nearby_monsters,
+        };
+        let mut rows: Vec<UiListEntry> = src
+            .iter()
+            .filter(|e| {
+                self.list_filter
+                    .matches(&format!("{} {}", e.name, e.category))
+            })
+            .cloned()
+            .collect();
+        let name_key = |e: &UiListEntry| e.name.to_lowercase();
+        match self.list_sort {
+            ListSort::Distance => rows.sort_by(|a, b| {
+                a.distance
+                    .cmp(&b.distance)
+                    .then_with(|| name_key(a).cmp(&name_key(b)))
+            }),
+            ListSort::Name => rows.sort_by(|a, b| {
+                name_key(a)
+                    .cmp(&name_key(b))
+                    .then_with(|| a.distance.cmp(&b.distance))
+            }),
+            ListSort::CategoryDistance => rows.sort_by(|a, b| {
+                a.category
+                    .cmp(&b.category)
+                    .then_with(|| a.distance.cmp(&b.distance))
+                    .then_with(|| name_key(a).cmp(&name_key(b)))
+            }),
+            ListSort::CategoryName => rows.sort_by(|a, b| {
+                a.category
+                    .cmp(&b.category)
+                    .then_with(|| name_key(a).cmp(&name_key(b)))
+            }),
+        }
+        rows
+    }
+
+    /// Open the action menu (Enter in Gameplay).
+    pub fn open_actions_menu(&mut self) {
+        self.open(UiState::ActionMenu, None);
+    }
+
+    /// Action-menu rows for the current level. Top level
+    /// is CDDA's shape (categories, then Help) plus
+    /// Options: DEVIATION (assistant default for Joey to
+    /// weigh) — in CDDA Options/managers live in the Esc
+    /// main-menu popup (`handle_main_menu`, action.cpp),
+    /// not the action menu; the sim's Esc on the map is
+    /// pinned to cancel/no-op (input_codes_gate) and its
+    /// MainMenu is the entry screen, so the action menu
+    /// is the in-game Options home that does not break
+    /// either. Slice 8 lists the five managers beside
+    /// Options on the same declared deviation (CDDA
+    /// handle_main_menu order).
+    pub fn action_menu_rows(&self) -> Vec<ActionMenuEntry> {
+        match self.action_category {
+            None => {
+                let mut rows: Vec<ActionMenuEntry> = ACTION_CATEGORIES
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (name, _))| ActionMenuEntry {
+                        label: format!("{name}\u{2026}"),
+                        key_hint: String::new(),
+                        kind: ActionMenuKind::Category(i),
+                    })
+                    .collect();
+                rows.push(ActionMenuEntry {
+                    label: "Help\u{2026}".to_string(),
+                    key_hint: "0".to_string(),
+                    kind: ActionMenuKind::Action(PaletteAction::Key('0')),
+                });
+                rows.push(ActionMenuEntry {
+                    label: "Options".to_string(),
+                    key_hint: String::new(),
+                    kind: ActionMenuKind::Action(PaletteAction::Options),
+                });
+                for kind in ManagerKind::ALL {
+                    rows.push(ActionMenuEntry {
+                        label: kind.label().to_string(),
+                        key_hint: String::new(),
+                        kind: ActionMenuKind::Action(PaletteAction::Manager(kind)),
+                    });
+                }
+                // Slice 12: Debug + Toggle debug mode.
+                // DECLARED DEVIATION (debug.rs): CDDA's
+                // action menu shows its Debug category
+                // only when ACTION_DEBUG is bound; both
+                // actions are unbound by default and the
+                // sim has no binding editor, so these
+                // empty-hint rows are the enabling route
+                // (slice-8 managers shape).
+                rows.push(ActionMenuEntry {
+                    label: "Debug\u{2026}".to_string(),
+                    key_hint: String::new(),
+                    kind: ActionMenuKind::Action(PaletteAction::DebugMenu),
+                });
+                rows.push(ActionMenuEntry {
+                    label: "Toggle debug mode".to_string(),
+                    key_hint: String::new(),
+                    kind: ActionMenuKind::Action(PaletteAction::DebugMode),
+                });
+                // Slice 13: Play a game (declared entry,
+                // device-gated; minigames.rs docs).
+                rows.push(ActionMenuEntry {
+                    label: "Play a game\u{2026}".to_string(),
+                    key_hint: String::new(),
+                    kind: ActionMenuKind::Action(PaletteAction::PlayGame),
+                });
+                rows
+            }
+            Some(cat) => {
+                let mut rows: Vec<ActionMenuEntry> = ACTION_CATEGORIES[cat]
+                    .1
+                    .iter()
+                    .map(|(label, key)| ActionMenuEntry {
+                        label: label.to_string(),
+                        key_hint: key.to_string(),
+                        kind: ActionMenuKind::Action(PaletteAction::Key(*key)),
+                    })
+                    .collect();
+                rows.push(ActionMenuEntry {
+                    label: "Back\u{2026}".to_string(),
+                    key_hint: String::new(),
+                    kind: ActionMenuKind::Back,
+                });
+                rows
+            }
+        }
+    }
+
+    /// Activate action-menu row `idx` (Enter or click —
+    /// one path): category/back navigation happens here;
+    /// an action row returns its action for the world to
+    /// execute through the centralized dispatcher.
+    pub fn action_menu_activate(&mut self, idx: usize) -> Option<PaletteAction> {
+        let rows = self.action_menu_rows();
+        let entry = rows.get(idx)?;
+        match entry.kind {
+            ActionMenuKind::Category(cat) => {
+                self.action_category = Some(cat);
+                self.cursor = 0;
+                None
+            }
+            ActionMenuKind::Back => {
+                self.action_category = None;
+                self.cursor = 0;
+                None
+            }
+            ActionMenuKind::Action(action) => Some(action),
+        }
+    }
+
+    /// Open Options with an explicit return origin.
+    pub fn open_options(&mut self, origin: OptionsOrigin) {
+        self.open(UiState::Options, None);
+        self.options_origin = origin;
+    }
+
+    pub fn options_origin(&self) -> OptionsOrigin {
+        self.options_origin
+    }
+
+    // ---- Classic-menus slice 2: compare / related ----
+
+    /// Category display name for a carried row (compare).
+    fn compare_category_name(view: &UiView, row: &UiItemRow) -> String {
+        view.item_categories
+            .iter()
+            .find(|(id, _, _)| id == &row.category)
+            .map(|c| c.1.clone())
+            .unwrap_or_else(|| row.category.clone())
+    }
+
+    /// Open the compare selector (slice 2). `first` is
+    /// pre-picked from Inventory (cursor item) / Crafting
+    /// (recipe result); None for DEFAULTMODE `I`, which
+    /// picks both (CDDA `game_menus::inv::compare`,
+    /// game_inventory.cpp: "Select two items to compare
+    /// them."). Bounded: carried stacks only — CDDA also
+    /// offers nearby ground/vehicle items, which the sim
+    /// view does not carry as rows (declared). The origin
+    /// cursor (and crafting batch mode) survive: state is
+    /// set directly, not through `open`.
+    pub fn open_compare_select(
+        &mut self,
+        origin: CompareOrigin,
+        first: Option<CompareItem>,
+    ) {
+        self.compare_saved_cursor = self.cursor;
+        self.compare_origin = origin;
+        self.compare_first = first;
+        self.compare_second = None;
+        self.state = UiState::CompareSelect;
+        self.cursor = 0;
+    }
+
+    /// Inventory `I`: compare the cursor item with a
+    /// picked carried item. DEVIATION (task-directed,
+    /// declared): CDDA 0.I-1 has no INVENTORY COMPARE
+    /// binding (keybindings.json: COMPARE is CRAFTING +
+    /// LIST_ITEMS, `compare` is DEFAULTMODE); the flow
+    /// mirrors CDDA's crafting compare with the cursor
+    /// item as the fixed side. False when nothing is
+    /// carried / no cursor row (caller logs CDDA's
+    /// "There are no items to compare.").
+    pub fn open_compare_from_inventory(&mut self, view: &UiView) -> bool {
+        self.sel_ensure(view);
+        let Some(src) = self.cursor_source() else {
+            return false;
+        };
+        let Some(row) = view.carried_rows.get(src) else {
+            return false;
+        };
+        let first = CompareItem::from_row(row, Self::compare_category_name(view, row));
+        self.open_compare_select(CompareOrigin::Inventory, Some(first));
+        true
+    }
+
+    /// Crafting `I` (CDDA COMPARE, "Compare recipe to item
+    /// in inventory"): recipe result vs a picked carried
+    /// item (crafting_gui.cpp compare_recipe_with_item).
+    pub fn open_compare_from_crafting(&mut self, view: &UiView) -> bool {
+        if view.carried_rows.is_empty() {
+            return false;
+        }
+        let Some(recipe) = self.craft_selected_recipe(view) else {
+            return false;
+        };
+        let first = CompareItem::from_recipe(&recipe);
+        self.open_compare_select(CompareOrigin::Crafting, Some(first));
+        true
+    }
+
+    /// Leave compare (selector or screen) back to the
+    /// origin menu with its cursor restored.
+    fn close_compare(&mut self) -> bool {
+        self.state = self.compare_origin.state();
+        self.cursor = self.compare_saved_cursor;
+        self.compare_first = None;
+        self.compare_second = None;
+        true
+    }
+
+    /// Pick the compare selector's cursor row (Enter or
+    /// click on the selected row): first pick arms the
+    /// second, second pick opens the compare screen.
+    fn compare_pick(&mut self, view: &UiView) -> bool {
+        let Some(row) = view.carried_rows.get(self.cursor) else {
+            return false;
+        };
+        let item = CompareItem::from_row(row, Self::compare_category_name(view, row));
+        if self.compare_first.is_none() {
+            self.compare_first = Some(item);
+            self.cursor = 0;
+        } else {
+            self.compare_second = Some(item);
+            self.state = UiState::Compare;
+            self.cursor = 0;
+        }
+        true
+    }
+
+    fn apply_compare_select_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        let len = view.carried_rows.len();
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return changed;
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => return self.close_compare(),
+            k if k == KEY_ENTER => return self.compare_pick(view),
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q') => self.close_compare(),
+            _ => false,
+        }
+    }
+
+    fn apply_compare_key(&mut self, key_code: i32) -> bool {
+        // CDDA compare_item_menu: QUIT closes (scroll keys
+        // exist upstream; the bounded screen fits one
+        // page, declared).
+        match key_code {
+            k if k == KEY_ESCAPE => self.close_compare(),
+            _ => match char::from_u32(key_code as u32) {
+                Some('q') => self.close_compare(),
+                _ => false,
+            },
+        }
+    }
+
+    /// Open the repair selector (slice 2b) for the tool
+    /// stack `tool_id`: CDDA's `game_menus::inv::repair`.
+    /// State is set through `open` (cursor/filter reset);
+    /// the tool identity is stored after, since `open`
+    /// clears it for every other state.
+    pub fn open_repair(&mut self, tool_id: u32, player_pos: Option<[i32; 3]>) {
+        self.open(UiState::RepairSelect, player_pos);
+        self.repair_tool_id = Some(tool_id);
+    }
+
+    pub fn repair_tool_id(&self) -> Option<u32> {
+        self.repair_tool_id
+    }
+
+    /// Repair selector keys: navigation, Esc/`q` back to
+    /// Gameplay (CDDA's selector cancel — "Never mind.").
+    /// Enter executes, so the world intercepts it first.
+    fn apply_repair_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        let len = view.repair_rows.len();
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return changed;
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                self.repair_tool_id = None;
+                true
+            }
+            _ => match char::from_u32(key_code as u32) {
+                Some('q') => {
+                    self.state = UiState::Gameplay;
+                    self.repair_tool_id = None;
+                    true
+                }
+                _ => false,
+            },
+        }
+    }
+
+    /// Open related recipes (`L`, CDDA RELATED_RECIPES):
+    /// COMPONENTS = recipes producing the selected
+    /// recipe's component items, RESULTS = recipes using
+    /// its result as a component (crafting_gui.cpp
+    /// peek_related_recipe), computed from the corpus.
+    /// Bounded: all corpus recipes (CDDA lists known
+    /// recipes; the sim has no learned state, declared),
+    /// deduped by recipe, name-sorted per section.
+    /// False when nothing is related / no selection.
+    pub fn open_related(&mut self, view: &UiView) -> bool {
+        let cursor = self.cursor;
+        let Some(current_idx) = self.craft_ensure_list(view).get(cursor).copied() else {
+            return false;
+        };
+        let Some(index) = self.craft_index.clone() else {
+            return false;
+        };
+        let current = &index.recipes[current_idx];
+        let component_ids: Vec<&str> = current
+            .components
+            .iter()
+            .flat_map(|g| g.iter().map(|(id, _, _)| id.as_str()))
+            .collect();
+        let mut seen: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        seen.insert(current_idx);
+        let mut section_rows = |section: &'static str,
+                                pred: &dyn Fn(&CraftRecipe) -> bool|
+         -> Vec<RelatedRow> {
+            let mut hits: Vec<usize> = index
+                .recipes
+                .iter()
+                .enumerate()
+                .filter(|(i, r)| !seen.contains(i) && pred(r))
+                .map(|(i, _)| i)
+                .collect();
+            hits.sort_by_key(|&i| index.recipes[i].result_name.to_lowercase());
+            hits.into_iter()
+                .filter(|i| seen.insert(*i))
+                .map(|i| RelatedRow {
+                    section,
+                    label: index.recipes[i].result_name.clone(),
+                    recipe_idx: Some(i),
+                })
+                .collect()
+        };
+        let components = section_rows("COMPONENTS", &|r: &CraftRecipe| {
+            component_ids.contains(&r.result.as_str())
+        });
+        let result_id = current.result.clone();
+        let results = section_rows("RESULTS", &|r: &CraftRecipe| {
+            r.components
+                .iter()
+                .flat_map(|g| g.iter())
+                .any(|(id, _, _)| id == &result_id)
+        });
+        if components.is_empty() && results.is_empty() {
+            return false;
+        }
+        let mut rows = Vec::new();
+        if !components.is_empty() {
+            rows.push(RelatedRow {
+                section: "COMPONENTS",
+                label: "COMPONENTS".to_string(),
+                recipe_idx: None,
+            });
+            rows.extend(components);
+        }
+        if !results.is_empty() {
+            rows.push(RelatedRow {
+                section: "RESULTS",
+                label: "RESULTS".to_string(),
+                recipe_idx: None,
+            });
+            rows.extend(results);
+        }
+        self.related_rows = rows;
+        self.related_saved_cursor = self.cursor;
+        self.state = UiState::RelatedRecipes;
+        // Cursor starts on the first recipe row, not a heading.
+        self.cursor = self
+            .related_rows
+            .iter()
+            .position(|r| r.recipe_idx.is_some())
+            .unwrap_or(0);
+        true
+    }
+
+    /// Move the related cursor, skipping section headings.
+    fn related_move(&mut self, delta: i32) -> bool {
+        let len = self.related_rows.len();
+        if len == 0 {
+            return false;
+        }
+        let mut next = self.cursor as i32;
+        loop {
+            next += delta.signum();
+            if next < 0 || next >= len as i32 {
+                return false;
+            }
+            if self.related_rows[next as usize].recipe_idx.is_some() {
+                break;
+            }
+        }
+        // Page moves land delta rows away, then settle on
+        // a recipe row.
+        if delta.abs() > 1 {
+            let target = (self.cursor as i32 + delta).clamp(0, len as i32 - 1);
+            let mut t = target;
+            while t >= 0
+                && t < len as i32
+                && self.related_rows[t as usize].recipe_idx.is_none()
+            {
+                t += delta.signum();
+            }
+            if t >= 0 && t < len as i32 {
+                next = t;
+            }
+        }
+        if next as usize == self.cursor {
+            return false;
+        }
+        self.cursor = next as usize;
+        true
+    }
+
+    /// Jump to the related cursor's recipe (Enter / click
+    /// on the selected row): CDDA sets the crafting filter
+    /// to the recipe name; the sim does that and lands the
+    /// cursor on the exact recipe in the filtered list.
+    fn related_jump(&mut self, view: &UiView) -> bool {
+        let Some(row) = self.related_rows.get(self.cursor) else {
+            return false;
+        };
+        let Some(ri) = row.recipe_idx else {
+            return false;
+        };
+        let Some(name) = self
+            .craft_index
+            .as_ref()
+            .and_then(|i| i.recipes.get(ri))
+            .map(|r| r.result_name.clone())
+        else {
+            return false;
+        };
+        self.craft_filter = name;
+        self.craft_edit = None;
+        self.craft_cache = None;
+        self.state = UiState::Crafting;
+        self.craft_detail_scroll = 0;
+        self.craft_list_top = 0;
+        let pos = self.craft_ensure_list(view).iter().position(|&x| x == ri);
+        self.cursor = pos.unwrap_or(0);
+        true
+    }
+
+    // ---- Classic-menus slice 3: advanced inventory ----
+    //
+    // CDDA `advanced_inventory::process_action`
+    // (advanced_inv.cpp): source keys change the FOCUSED
+    // pane's square (`change_square`), h/l/Tab move focus
+    // (LEFT/RIGHT/TOGGLE_TAB), Enter/M/,/m move to the
+    // other pane, s sorts, * favorites, e examines, o
+    // examines contents, u unloads, p toggles auto-pickup.
+    // Execution keys are world-intercepted (rules.rs
+    // `execute_adv_action`); everything here is view state.
+
+    pub fn adv_sources(&self) -> [AdvSource; 2] {
+        self.adv_sources
+    }
+    pub fn adv_focus(&self) -> usize {
+        self.adv_focus
+    }
+    pub fn adv_sort(&self) -> AdvSort {
+        self.adv_sort
+    }
+    pub fn set_adv_notice(&mut self, notice: String) {
+        self.adv_notice = notice;
+    }
+    pub fn adv_notice(&self) -> &str {
+        &self.adv_notice
+    }
+    /// The quantity prompt buffer while MOVE_VARIABLE
+    /// entry is open.
+    pub fn adv_qty_prompt(&self) -> Option<&str> {
+        self.adv_qty.as_deref()
+    }
+    pub fn close_adv_qty(&mut self) {
+        self.adv_qty = None;
+    }
+    pub fn adv_detail_open(&self) -> bool {
+        self.adv_detail
+    }
+    pub fn adv_filter_editing(&self) -> bool {
+        self.adv_filter.editing()
+    }
+    pub fn contents_for(&self) -> Option<u32> {
+        self.contents_for
+    }
+    pub fn open_contents(&mut self, container: u32) {
+        self.contents_for = Some(container);
+        self.contents_cursor = 0;
+    }
+    pub fn close_contents(&mut self) {
+        self.contents_for = None;
+    }
+    /// Contents-overlay cursor move (Inventory overlay;
+    /// advinv routes through apply_adv_key).
+    pub fn contents_move(&mut self, view: &UiView, delta: i32) -> bool {
+        let len = view.contents.as_ref().map_or(0, |c| c.rows.len());
+        if len == 0 {
+            return false;
+        }
+        let next = (self.contents_cursor as i32 + delta)
+            .clamp(0, len as i32 - 1) as usize;
+        if next == self.contents_cursor {
+            return false;
+        }
+        self.contents_cursor = next;
+        true
+    }
+
+    /// One pane's rows in display order: filter applied,
+    /// then the sort mode (stable, so equal keys keep
+    /// source order). Renderer, click, and execution all
+    /// read this order, so the cursor row is the moved row.
+    pub fn adv_display_rows(&self, view: &UiView, pane: usize) -> Vec<AdvRow> {
+        let mut rows: Vec<AdvRow> = view.adv_panes[pane]
+            .rows
+            .iter()
+            .filter(|r| self.adv_filter.matches(&r.row.name))
+            .cloned()
+            .collect();
+        match self.adv_sort {
+            AdvSort::None => {}
+            AdvSort::Name => rows.sort_by(|a, b| a.row.name.cmp(&b.row.name)),
+            AdvSort::Weight => rows.sort_by_key(|r| {
+                std::cmp::Reverse(r.row.weight_g * r.row.count as u64)
+            }),
+            AdvSort::Volume => rows.sort_by_key(|r| {
+                std::cmp::Reverse(r.row.volume_ml * r.row.count as u64)
+            }),
+            AdvSort::Density => rows.sort_by(|a, b| {
+                let d = |r: &AdvRow| {
+                    if r.row.volume_ml == 0 {
+                        0.0
+                    } else {
+                        r.row.weight_g as f64 / r.row.volume_ml as f64
+                    }
+                };
+                d(b).partial_cmp(&d(a)).unwrap_or(std::cmp::Ordering::Equal)
+            }),
+            AdvSort::Category => rows.sort_by(|a, b| {
+                a.row
+                    .category
+                    .cmp(&b.row.category)
+                    .then_with(|| a.row.name.cmp(&b.row.name))
+            }),
+            AdvSort::Damage => {
+                rows.sort_by_key(|r| std::cmp::Reverse(r.row.damage))
+            }
+            AdvSort::Price => rows.sort_by_key(|r| {
+                std::cmp::Reverse(r.row.price_cents.unwrap_or(0))
+            }),
+            AdvSort::Stacks => {
+                rows.sort_by_key(|r| std::cmp::Reverse(r.row.count))
+            }
+        }
+        rows
+    }
+
+    /// The focused pane's cursor row in display order.
+    pub fn adv_selected(&self, view: &UiView) -> Option<AdvRow> {
+        let rows = self.adv_display_rows(view, self.adv_focus);
+        rows.get(self.adv_cursors[self.adv_focus].min(rows.len().saturating_sub(1)))
+            .cloned()
+    }
+
+    fn adv_clamp_cursors(&mut self, view: &UiView) {
+        for pane in 0..2 {
+            let len = self.adv_display_rows(view, pane).len();
+            if self.adv_cursors[pane] >= len {
+                self.adv_cursors[pane] = len.saturating_sub(1);
+            }
+        }
+    }
+
+    fn adv_move_cursor(&mut self, view: &UiView, delta: i32) -> bool {
+        let rows = self.adv_display_rows(view, self.adv_focus);
+        if rows.is_empty() {
+            return false;
+        }
+        let cur = self.adv_cursors[self.adv_focus].min(rows.len() - 1);
+        let next = if self.adv_category_mode && delta != 0 {
+            // CATEGORY_SELECTION: j/k jump between
+            // categories (advanced_inv.cpp scroll_category).
+            let cat = &rows[cur].row.category;
+            if delta > 0 {
+                (cur + 1..rows.len())
+                    .find(|&i| &rows[i].row.category != cat)
+                    .unwrap_or(cur)
+            } else {
+                (0..cur)
+                    .rev()
+                    .find(|&i| &rows[i].row.category != cat)
+                    .map(|i| {
+                        let c = rows[i].row.category.clone();
+                        (0..=i)
+                            .find(|&j| rows[j].row.category == c)
+                            .unwrap_or(i)
+                    })
+                    .unwrap_or(cur)
+            }
+        } else {
+            (cur as i32 + delta).clamp(0, rows.len() as i32 - 1) as usize
+        };
+        if next == cur {
+            return false;
+        }
+        self.adv_cursors[self.adv_focus] = next;
+        true
+    }
+
+    /// Change the focused pane's source (CDDA
+    /// `change_square`): selecting the other pane's source
+    /// swaps focus instead (CDDA swap_panes), container /
+    /// parent walk the parent stack, dragged vehicle
+    /// refuses with CDDA's popup text (the sim has no
+    /// dragged-vehicle state — declared).
+    fn adv_change_source(&mut self, view: &UiView, source: AdvSource) -> bool {
+        let focus = self.adv_focus;
+        match source {
+            AdvSource::DraggedVehicle => {
+                self.adv_notice = "You aren't dragging a vehicle.".to_string();
+                true
+            }
+            AdvSource::Container(_) => {
+                // `c` enters the cursor item as a container.
+                let Some(sel) = self.adv_selected(view) else {
+                    self.adv_notice = "That isn't a container.".to_string();
+                    return true;
+                };
+                if sel.row.container_capacity_ml == 0 {
+                    self.adv_notice = "That isn't a container.".to_string();
+                    return true;
+                }
+                if self.adv_sources[1 - focus] == AdvSource::Container(sel.item) {
+                    self.adv_focus = 1 - focus;
+                    return true;
+                }
+                let prev = self.adv_sources[focus];
+                let prev_cursor = self.adv_cursors[focus];
+                self.adv_parents[focus].push((prev, prev_cursor));
+                self.adv_sources[focus] = AdvSource::Container(sel.item);
+                self.adv_cursors[focus] = 0;
+                self.adv_notice.clear();
+                true
+            }
+            _ => {
+                if self.adv_sources[1 - focus] == source
+                    && self.adv_sources[focus] != source
+                {
+                    // CDDA swap_panes: the square is already
+                    // up on the other side.
+                    self.adv_focus = 1 - focus;
+                    return true;
+                }
+                self.adv_sources[focus] = source;
+                self.adv_parents[focus].clear();
+                self.adv_cursors[focus] = 0;
+                self.adv_notice.clear();
+                true
+            }
+        }
+    }
+
+    fn adv_parent(&mut self) -> bool {
+        let focus = self.adv_focus;
+        if !matches!(self.adv_sources[focus], AdvSource::Container(_)) {
+            self.adv_notice = "You aren't in a container.".to_string();
+            return true;
+        }
+        match self.adv_parents[focus].pop() {
+            Some((prev, prev_cursor)) => {
+                // CDDA target_item_after_recalc: land back
+                // on the container row we entered from.
+                self.adv_sources[focus] = prev;
+                self.adv_cursors[focus] = prev_cursor;
+                self.adv_notice.clear();
+            }
+            None => {
+                self.adv_sources[focus] = AdvSource::Inventory;
+                self.adv_cursors[focus] = 0;
+            }
+        }
+        true
+    }
+
+    fn apply_adv_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        // Contents overlay / detail / quantity prompt /
+        // filter entry each capture keys first.
+        if self.contents_for.is_some() {
+            let len = view.contents.as_ref().map_or(0, |c| c.rows.len());
+            match key_code {
+                k if k == KEY_ESCAPE => {
+                    self.contents_for = None;
+                    return true;
+                }
+                k if k == KEY_DOWN => {
+                    if len > 0 && self.contents_cursor + 1 < len {
+                        self.contents_cursor += 1;
+                        return true;
+                    }
+                    return false;
+                }
+                k if k == KEY_UP => {
+                    if self.contents_cursor > 0 {
+                        self.contents_cursor -= 1;
+                        return true;
+                    }
+                    return false;
+                }
+                _ => {}
+            }
+            return match char::from_u32(key_code as u32) {
+                Some('q') => {
+                    self.contents_for = None;
+                    true
+                }
+                Some('j') if len > 0 && self.contents_cursor + 1 < len => {
+                    self.contents_cursor += 1;
+                    true
+                }
+                Some('k') if self.contents_cursor > 0 => {
+                    self.contents_cursor -= 1;
+                    true
+                }
+                _ => false,
+            };
+        }
+        if self.adv_detail {
+            match key_code {
+                k if k == KEY_ESCAPE => {
+                    self.adv_detail = false;
+                    return true;
+                }
+                _ => {}
+            }
+            return match char::from_u32(key_code as u32) {
+                Some('q' | 'e') => {
+                    self.adv_detail = false;
+                    true
+                }
+                _ => false,
+            };
+        }
+        if self.adv_qty.is_some() {
+            // MOVE_VARIABLE quantity entry: digits type,
+            // Backspace edits, Esc cancels; Enter confirms
+            // (world-intercepted before this handler).
+            match key_code {
+                k if k == KEY_ESCAPE => {
+                    self.adv_qty = None;
+                    return true;
+                }
+                k if k == KEY_BACKSPACE => {
+                    if let Some(buf) = &mut self.adv_qty {
+                        buf.pop();
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+            if let Some(ch) = char::from_u32(key_code as u32) {
+                if ch.is_ascii_digit() {
+                    if let Some(buf) = &mut self.adv_qty {
+                        if buf.len() < 6 {
+                            buf.push(ch);
+                        }
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+        if self.adv_filter.editing() {
+            let changed = self.adv_filter.apply_edit_key(key_code);
+            if changed {
+                self.adv_cursors = [0, 0];
+            }
+            return changed;
+        }
+        self.adv_clamp_cursors(view);
+        // KEYPAD_1..9 / KEYPAD_0 source squares,
+        // KEYPAD_DIVIDE filter, KEYPAD_MULTIPLY favorite
+        // (the context's keyboard_code bindings).
+        if (KEY_KEYPAD_0..=KEY_KEYPAD_0 + 9).contains(&key_code) {
+            let n = key_code - KEY_KEYPAD_0;
+            if n == 0 {
+                return self.adv_change_source(view, AdvSource::Inventory);
+            }
+            let dx = (n - 1) % 3 - 1;
+            let dy = 1 - (n - 1) / 3;
+            return self.adv_change_source(view, AdvSource::Tile(dx, dy));
+        }
+        if key_code == KEY_KEYPAD_DIVIDE {
+            return self.adv_filter.open_edit();
+        }
+        if key_code == KEY_KEYPAD_MULTIPLY {
+            if let Some(sel) = self.adv_selected(view) {
+                if !sel.row.item_id.is_empty() {
+                    if !self.item_favorites.remove(&sel.row.item_id) {
+                        self.item_favorites.insert(sel.row.item_id.clone());
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return true;
+            }
+            k if k == KEY_TAB => {
+                self.adv_focus = 1 - self.adv_focus;
+                return true;
+            }
+            k if k == KEY_UP => return self.adv_move_cursor(view, -1),
+            k if k == KEY_DOWN => return self.adv_move_cursor(view, 1),
+            k if k == KEY_LEFT => {
+                self.adv_focus = 0;
+                return true;
+            }
+            k if k == KEY_RIGHT => {
+                self.adv_focus = 1;
+                return true;
+            }
+            k if k == KEY_PAGE_UP => return self.adv_move_cursor(view, -10),
+            k if k == KEY_PAGE_DOWN => return self.adv_move_cursor(view, 10),
+            k if k == KEY_HOME => {
+                self.adv_cursors[self.adv_focus] = 0;
+                return true;
+            }
+            k if k == KEY_END => {
+                let len = self.adv_display_rows(view, self.adv_focus).len();
+                self.adv_cursors[self.adv_focus] = len.saturating_sub(1);
+                return true;
+            }
+            // Enter / M / , / u / p / o execute world rules
+            // and are intercepted before this handler.
+            k if k == KEY_ENTER => return false,
+            _ => {}
+        }
+        let Some(ch) = char::from_u32(key_code as u32) else {
+            return false;
+        };
+        // Keypad source squares arrive as KEYPAD_1..9 codes
+        // (no char form); handled below via key_code.
+        match ch {
+            'q' | 'Q' | ' ' => {
+                // QUIT (Esc/q/Q/Space in the context).
+                self.state = UiState::Gameplay;
+                true
+            }
+            'j' => self.adv_move_cursor(view, 1),
+            'k' => self.adv_move_cursor(view, -1),
+            'h' => {
+                self.adv_focus = 0;
+                true
+            }
+            'l' => {
+                self.adv_focus = 1;
+                true
+            }
+            '>' => self.adv_move_cursor(view, 10),
+            '<' => self.adv_move_cursor(view, -10),
+            // ITEMS_* squares: numpad layout digits.
+            '7' => self.adv_change_source(view, AdvSource::Tile(-1, -1)),
+            '8' => self.adv_change_source(view, AdvSource::Tile(0, -1)),
+            '9' => self.adv_change_source(view, AdvSource::Tile(1, -1)),
+            '4' => self.adv_change_source(view, AdvSource::Tile(-1, 0)),
+            '5' => self.adv_change_source(view, AdvSource::Tile(0, 0)),
+            '6' => self.adv_change_source(view, AdvSource::Tile(1, 0)),
+            '1' => self.adv_change_source(view, AdvSource::Tile(-1, 1)),
+            '2' => self.adv_change_source(view, AdvSource::Tile(0, 1)),
+            '3' => self.adv_change_source(view, AdvSource::Tile(1, 1)),
+            'i' | 'I' | '0' => {
+                self.adv_change_source(view, AdvSource::Inventory)
+            }
+            'a' | 'A' => self.adv_change_source(view, AdvSource::Around),
+            'd' | 'D' => {
+                self.adv_change_source(view, AdvSource::DraggedVehicle)
+            }
+            'w' | 'W' => self.adv_change_source(view, AdvSource::Worn),
+            'c' | 'C' => {
+                // Placeholder source; adv_change_source
+                // resolves the cursor container.
+                self.adv_change_source(view, AdvSource::Container(0))
+            }
+            'x' | 'X' => self.adv_parent(),
+            's' | 'S' => {
+                self.adv_sort = self.adv_sort.next();
+                self.adv_notice.clear();
+                true
+            }
+            't' => {
+                self.adv_category_mode = !self.adv_category_mode;
+                true
+            }
+            'v' | 'V' => {
+                // TOGGLE_VEH: no vehicle cargo model in the
+                // sim (declared) — CDDA's popup text.
+                self.adv_notice =
+                    "There's no vehicle storage space there.".to_string();
+                true
+            }
+            '*' => match self.adv_selected(view) {
+                Some(sel) if !sel.row.item_id.is_empty() => {
+                    if !self.item_favorites.remove(&sel.row.item_id) {
+                        self.item_favorites.insert(sel.row.item_id.clone());
+                    }
+                    true
+                }
+                _ => false,
+            },
+            'e' | 'E' => {
+                if self.adv_selected(view).is_some() {
+                    self.adv_detail = true;
+                    true
+                } else {
+                    false
+                }
+            }
+            'm' => {
+                // MOVE_VARIABLE_ITEM: quantity prompt.
+                if self.adv_selected(view).is_some() {
+                    self.adv_qty = Some(String::new());
+                    true
+                } else {
+                    false
+                }
+            }
+            '/' | 'f' | 'F' => self.adv_filter.open_edit(),
+            'r' | 'R' => {
+                let changed = self.adv_filter.reset();
+                if changed {
+                    self.adv_cursors = [0, 0];
+                }
+                changed
+            }
+            _ => false,
+        }
+    }
+
+    fn apply_related_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        let page = self.classic_page_rows() as i32;
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Crafting;
+                self.cursor = self.related_saved_cursor;
+                return true;
+            }
+            k if k == KEY_ENTER => return self.related_jump(view),
+            k if k == KEY_UP => return self.related_move(-1),
+            k if k == KEY_DOWN => return self.related_move(1),
+            k if k == KEY_PAGE_UP => return self.related_move(-page),
+            k if k == KEY_PAGE_DOWN => return self.related_move(page),
+            k if k == KEY_HOME => {
+                let first = self
+                    .related_rows
+                    .iter()
+                    .position(|r| r.recipe_idx.is_some())
+                    .unwrap_or(0);
+                if self.cursor == first {
+                    return false;
+                }
+                self.cursor = first;
+                return true;
+            }
+            k if k == KEY_END => {
+                let last = self
+                    .related_rows
+                    .iter()
+                    .rposition(|r| r.recipe_idx.is_some())
+                    .unwrap_or(0);
+                if self.cursor == last {
+                    return false;
+                }
+                self.cursor = last;
+                return true;
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q') => {
+                self.state = UiState::Crafting;
+                self.cursor = self.related_saved_cursor;
+                true
+            }
+            Some('j') => self.related_move(1),
+            Some('k') => self.related_move(-1),
+            _ => false,
+        }
+    }
+
+    /// Shared list navigation for the slice-1 states:
+    /// Up/Down, j/k, PgUp/PgDn, Home/End (HELP_KEYBINDINGS
+    /// / LIST_ITEMS register PAGE_UP/PAGE_DOWN/HOME/END;
+    /// j/k are the UP/DOWN bindings). Returns Some(true)
+    /// when the key was navigation (changed or clamped).
+    fn classic_list_nav(&mut self, key_code: i32, len: usize) -> Option<bool> {
+        let page = self.classic_page_rows() as i32;
+        match key_code {
+            k if k == KEY_UP => Some(self.move_cursor(-1, len)),
+            k if k == KEY_DOWN => Some(self.move_cursor(1, len)),
+            k if k == KEY_PAGE_UP => Some(self.move_cursor(-page, len)),
+            k if k == KEY_PAGE_DOWN => Some(self.move_cursor(page, len)),
+            k if k == KEY_HOME => Some(self.move_cursor(-(len as i32), len)),
+            k if k == KEY_END => Some(self.move_cursor(len as i32, len)),
+            _ => match char::from_u32(key_code as u32) {
+                Some('j') => Some(self.move_cursor(1, len)),
+                Some('k') => Some(self.move_cursor(-1, len)),
+                _ => None,
+            },
+        }
+    }
+
+    /// Visible row count of the full-frame classic list
+    /// (title + filter + footer rows reserved).
+    fn classic_page_rows(&self) -> usize {
+        self.layout().rows.saturating_sub(6).max(1)
+    }
+
+    /// First visible row index keeping the cursor in the
+    /// page (the palette_top pattern, shared by renderer
+    /// and click hit-test).
+    fn classic_list_top(&self, page: usize) -> usize {
+        if self.cursor >= page {
+            self.cursor + 1 - page
+        } else {
+            0
+        }
+    }
+
+    /// Help keys: FILTER search (`/`/`f`), RESET_FILTER
+    /// (`r`), navigation, Esc/`q` close when not editing
+    /// (DISPLAY_HELP QUIT is Esc/q; HELP_KEYBINDINGS QUIT
+    /// is Esc-only because `q` is search text — while
+    /// editing, `q` types, which is exactly that rule).
+    /// Close Help back to the state it opened over,
+    /// restoring slice-7 tab/cursor/toggles.
+    fn close_help(&mut self) {
+        self.state = self.help_prev;
+        if let Some((cursor, scope, col)) = self.help_manager.take() {
+            self.cursor = cursor;
+            self.mgr_scope = scope;
+            self.mgr_col = col;
+        }
+        if let Some((cursor, con_tab, show_all, changed)) =
+            self.help_slice7.take()
+        {
+            self.cursor = cursor;
+            self.con_tab = con_tab;
+            self.zone_show_all = show_all;
+            self.zone_changed = changed;
+        }
+    }
+
+    fn apply_help_key(&mut self, key_code: i32) -> bool {
+        if self.help_filter.editing() {
+            let changed = self.help_filter.apply_edit_key(key_code);
+            if changed {
+                self.cursor = 0;
+            }
+            return changed;
+        }
+        let len = self.help_rows().len();
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return changed;
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.close_help();
+                return true;
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q') => {
+                self.close_help();
+                true
+            }
+            Some('/' | 'f' | 'F') => self.help_filter.open_edit(),
+            Some('r' | 'R') => {
+                let changed = self.help_filter.reset();
+                if changed {
+                    self.cursor = 0;
+                }
+                changed
+            }
+            _ => false,
+        }
+    }
+
+    /// ListItems keys (LIST_ITEMS / LIST_MONSTERS
+    /// contexts): Tab switches tab, `s`/`S` sort (items),
+    /// `e`/`E` examine detail, FILTER search, navigation,
+    /// Esc/`q` close to the return state. Declared gaps:
+    /// COMPARE (`I`/`c`), PRIORITY (`+`/`-`), TRAVEL_TO
+    /// (`T`), safemode blacklist (`a`/`r` on monsters),
+    /// look/fire from monsters — not bound, not faked.
+    fn apply_list_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        if self.list_filter.editing() {
+            let changed = self.list_filter.apply_edit_key(key_code);
+            if changed {
+                self.cursor = 0;
+            }
+            return changed;
+        }
+        let len = self.list_display_entries(view).len();
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return changed;
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = self.list_prev;
+                return true;
+            }
+            k if k == KEY_TAB => {
+                self.list_tab = match self.list_tab {
+                    ListTab::Items => ListTab::Monsters,
+                    ListTab::Monsters => ListTab::Items,
+                };
+                self.cursor = 0;
+                self.list_detail = false;
+                return true;
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q') => {
+                self.state = self.list_prev;
+                true
+            }
+            Some('s' | 'S') if self.list_tab == ListTab::Items => {
+                self.list_sort = self.list_sort.next();
+                self.cursor = 0;
+                true
+            }
+            Some('e' | 'E') => {
+                if len == 0 {
+                    false
+                } else {
+                    self.list_detail = !self.list_detail;
+                    true
+                }
+            }
+            Some('/' | 'f' | 'F') => self.list_filter.open_edit(),
+            Some('r' | 'R') => {
+                let changed = self.list_filter.reset();
+                if changed {
+                    self.cursor = 0;
+                }
+                changed
+            }
+            _ => false,
+        }
+    }
+
+    /// Action-menu keys: navigation, Esc/`q` back a level
+    /// (category -> top -> Gameplay). Enter executes —
+    /// world-intercepted, a no-op here (selector shape).
+    fn apply_actions_key(&mut self, key_code: i32) -> bool {
+        let len = self.action_menu_rows().len();
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return changed;
+        }
+        let back = |ui: &mut Ui| {
+            if ui.action_category.is_some() {
+                ui.action_category = None;
+                ui.cursor = 0;
+            } else {
+                ui.state = UiState::Gameplay;
+            }
+            true
+        };
+        match key_code {
+            k if k == KEY_ESCAPE => back(self),
+            k if k == KEY_ENTER => false,
+            _ => match char::from_u32(key_code as u32) {
+                Some('q') => back(self),
+                _ => false,
+            },
+        }
     }
 
     /// Open the extended description over the current look
@@ -7015,6 +12537,45 @@ impl Ui {
             .nth(self.cursor)
     }
 
+    /// Whether item kind `item_id` is a session favorite
+    /// (slice 2).
+    pub fn item_is_favorite(&self, item_id: &str) -> bool {
+        self.item_favorites.contains(item_id)
+    }
+
+    /// Toggle the cursor stack's favorite (`*`, CDDA
+    /// INVENTORY TOGGLE_FAVORITE — inventory_selector
+    /// registers it for its columns, so Drop/DropAdjacent
+    /// share it; Pickup/VerbSelect are bounded out,
+    /// declared). The cursor follows its stack to the
+    /// pinned position. No turn.
+    fn inv_toggle_favorite(&mut self, view: &UiView) -> bool {
+        if !matches!(
+            self.state,
+            UiState::Inventory | UiState::Drop | UiState::DropAdjacent
+        ) {
+            return false;
+        }
+        self.sel_ensure(view);
+        let Some(src) = self.cursor_source() else {
+            return false;
+        };
+        let Some(row) = view.carried_rows.get(src) else {
+            return false;
+        };
+        if row.item_id.is_empty() {
+            return false;
+        }
+        let id = row.item_id.clone();
+        if !self.item_favorites.remove(&id) {
+            self.item_favorites.insert(id);
+        }
+        self.inv_cursor_restore = Some(src);
+        self.sel_cache_key = None;
+        self.sel_ensure(view);
+        true
+    }
+
     /// The effective selector filter: the edit buffer while
     /// filter entry is open (the list filters live on it,
     /// crafting-style), else the committed filter.
@@ -7188,6 +12749,23 @@ impl Ui {
         } else {
             0
         };
+        // Slice 2 favorites pin (Classic selector family
+        // only; Modern presentation not approved yet —
+        // interim): fingerprint so a toggle rebuilds.
+        let pin_active = !modern_inv && !modern_sel;
+        let fav_fp: u64 = if pin_active {
+            let mut ids: Vec<&String> = self.item_favorites.iter().collect();
+            ids.sort();
+            let mut h: u64 = 0xcbf29ce484222325;
+            for id in ids {
+                for b in id.bytes().chain([0]) {
+                    h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+                }
+            }
+            h
+        } else {
+            0
+        };
         let key = (
             self.state,
             verb_disc,
@@ -7195,6 +12773,7 @@ impl Ui {
             fp,
             tab,
             collapsed_fp,
+            fav_fp,
         );
         if self.sel_cache_key.as_ref() == Some(&key) {
             return;
@@ -7222,8 +12801,22 @@ impl Ui {
                 .unwrap_or(i32::MAX)
         };
         // Stable sort by category rank: source order survives
-        // within a group.
-        idx.sort_by_key(|&i| rank_of(&src[i].category));
+        // within a group. Slice 2: favorites pin first
+        // within their category group in Classic (bounded
+        // form of CDDA inventory_column::sort_compare,
+        // which puts favorites first in the column;
+        // inventory_ui.cpp). Modern order is unchanged
+        // until its presentation is approved (interim).
+        if pin_active && !self.item_favorites.is_empty() {
+            idx.sort_by_key(|&i| {
+                (
+                    rank_of(&src[i].category),
+                    !self.item_favorites.contains(&src[i].item_id),
+                )
+            });
+        } else {
+            idx.sort_by_key(|&i| rank_of(&src[i].category));
+        }
         // Matches before collapse hides rows — the search
         // box's count, stable across collapse/expand.
         self.sel_match_count = idx.len();
@@ -7478,8 +13071,70 @@ impl Ui {
             UiState::ItemAction => _view.action_entries.len(),
             UiState::WaitMenu => _view.wait_entries.len(),
             UiState::Crafting => self.craft_list_len(),
+            UiState::Help => self.help_rows().len(),
+            UiState::CompareSelect => _view.carried_rows.len(),
+            UiState::RelatedRecipes => self.related_rows.len(),
+            UiState::RepairSelect => _view.repair_rows.len(),
+            UiState::AdvancedInventory => {
+                self.adv_display_rows(_view, self.adv_focus).len()
+            }
+            UiState::ListItems => self.list_display_entries(_view).len(),
+            UiState::ActionMenu => self.action_menu_rows().len(),
+            UiState::Missions => self.mission_rows(_view).len(),
+            UiState::Factions => {
+                if self.faction_tab == 2 {
+                    _view.factions.len()
+                } else {
+                    0
+                }
+            }
+            UiState::Bionics => self.bionic_display_rows(_view).len(),
+            UiState::Mutations => self.mutation_display_rows(_view).len(),
+            UiState::BodyStatus => _view.part_rows.len(),
+            UiState::SortArmor => self.sort_display_rows(_view).len(),
+            UiState::Construction => self.construction_display_rows(_view).len(),
+            UiState::Zones => self.zone_display_rows(_view).len(),
+            UiState::AutoPickup
+            | UiState::Safemode
+            | UiState::AutoNotes
+            | UiState::Distraction
+            | UiState::Colors => self.mgr_len(_view),
             UiState::Palette => self.palette_entries().len(),
+            UiState::WorldGen => 7,
+            UiState::WorldGenOptions => crate::chargen::ADVANCED_ROWS,
+            UiState::WorldGenMods => 1,
+            UiState::TemplateSelect => _view.chargen.templates.len() + 1,
+            UiState::WorldManage => 6,
+            UiState::CharGen => self.cg_list_len(_view),
             UiState::ContextMenu => self.context_entries.len(),
+            UiState::ChatMenu => _view.chat_entries.len(),
+            UiState::ChatSelect => _view.chat_select.len(),
+            UiState::Dialogue => {
+                _view.dialogue.as_ref().map_or(0, |d| d.responses.len())
+            }
+            UiState::Trade => _view.trade.as_ref().map_or(0, |t| {
+                if self.trade_focus_npc {
+                    t.npc_rows.len()
+                } else {
+                    t.player_rows.len()
+                }
+            }),
+            UiState::NpcMenu => {
+                _view.npc_menu.as_ref().map_or(0, |m| m.entries.len())
+            }
+            UiState::DebugMenu => match self.debug_category {
+                None => crate::debug::DEBUG_CATEGORIES.len(),
+                Some(cat) => crate::debug::DEBUG_CATEGORIES[cat].entries.len(),
+            },
+            UiState::DebugMode => 2 + crate::debug::DEBUG_FILTERS.len(),
+            UiState::DebugPick => self.pick_display_rows(_view).len(),
+            UiState::EditMap => 0,
+            UiState::GameChoice => crate::minigames::GAME_CHOICES.len(),
+            UiState::Minesweeper => match self.minigame.mine_phase {
+                MinePhase::Difficulty => 4,
+                _ => 0,
+            },
+            UiState::Sokoban | UiState::LightsOn => 0,
             UiState::MainMenu => MENU_TABS.len(),
             _ => 0,
         }
@@ -7618,6 +13273,70 @@ impl Ui {
         if self.state == UiState::MessageLog {
             return self.apply_log_key(key_code, view);
         }
+        // Classic-menus slice 1 states: own key sets,
+        // Classic in both styles (interim Modern rule).
+        if self.state == UiState::Help {
+            return self.apply_help_key(key_code);
+        }
+        if self.state == UiState::ListItems {
+            return self.apply_list_key(key_code, view);
+        }
+        if self.state == UiState::ActionMenu {
+            return self.apply_actions_key(key_code);
+        }
+        // Classic-menus slice 2 states: own key sets,
+        // Classic in both styles (interim Modern rule).
+        if self.state == UiState::CompareSelect {
+            return self.apply_compare_select_key(key_code, view);
+        }
+        if self.state == UiState::Compare {
+            return self.apply_compare_key(key_code);
+        }
+        if self.state == UiState::RelatedRecipes {
+            return self.apply_related_key(key_code, view);
+        }
+        if self.state == UiState::RepairSelect {
+            return self.apply_repair_key(key_code, view);
+        }
+        if self.state == UiState::AdvancedInventory {
+            return self.apply_adv_key(key_code, view);
+        }
+        if self.state == UiState::Overmap {
+            // World-mutating keys are intercepted in
+            // rules.rs before this; a bare Ui applies the
+            // view half and drops the action.
+            return self.apply_overmap_key(key_code, view).0;
+        }
+        if self.state == UiState::Missions {
+            return self.apply_missions_key(key_code, view).0;
+        }
+        if self.state == UiState::Factions {
+            return self.apply_factions_key(key_code, view);
+        }
+        if self.state == UiState::Diary {
+            return self.apply_diary_key(key_code, view).0;
+        }
+        if self.state == UiState::Scores {
+            return self.apply_scores_key(key_code, view);
+        }
+        // Slice 6 states: world-mutating keys dispatch
+        // centrally in rules.rs; a bare Ui applies the
+        // view half and drops the action (overmap shape).
+        if self.state == UiState::Bionics {
+            return self.apply_bionics_key(key_code, view).0;
+        }
+        if self.state == UiState::Mutations {
+            return self.apply_mutations_key(key_code, view).0;
+        }
+        if self.state == UiState::Medical {
+            return self.apply_medical_key(key_code, view);
+        }
+        if self.state == UiState::BodyStatus {
+            return self.apply_body_key(key_code, view);
+        }
+        if self.state == UiState::SortArmor {
+            return self.apply_sort_armor_key(key_code, view).0;
+        }
         // Crafting has its own key set too (Parity P4: tabs,
         // subtabs, filter entry, favourites — CDDA's CRAFTING
         // keybindings context), handled wholesale below.
@@ -7630,6 +13349,17 @@ impl Ui {
         // Command palette (slice 5): letters type the query,
         // arrows move, Enter executes (world-intercepted),
         // Esc returns to the state it opened over.
+        if self.state.is_manager() {
+            // World-mutating keys dispatch centrally in
+            // rules.rs; a bare Ui applies the view half.
+            return self.apply_manager_key(key_code, view).0;
+        }
+        // Slice 10 new-game states: same shape (rules
+        // intercepts first for Shift+Tab modifiers; the
+        // action parks in cg_pending either way).
+        if self.state.is_new_game() {
+            return self.apply_new_game_key(key_code, 0, view).0;
+        }
         if self.state == UiState::Palette {
             return self.apply_palette_key(key_code);
         }
@@ -7798,6 +13528,17 @@ impl Ui {
             }
             '-' if self.state.is_selector() => {
                 self.adjust_sel_quantity(view, -1)
+            }
+            // Slice 2: `*` toggles the cursor item's
+            // favorite (CDDA INVENTORY TOGGLE_FAVORITE).
+            // Both styles via the shared handler; the
+            // marker/pin are Classic-only (interim).
+            '*' if matches!(
+                self.state,
+                UiState::Inventory | UiState::Drop | UiState::DropAdjacent
+            ) =>
+            {
+                self.inv_toggle_favorite(view)
             }
             // Parity P3: an invlet letter selects its row
             // (CDDA's persistent item hotkeys). The movement
@@ -8133,12 +13874,16 @@ impl Ui {
         }
     }
 
-    /// Targeting keys (Lane M2): CDDA's targeting context
-    /// reduced to the sim's model — the movement keys (vi +
-    /// arrows) move the shared look cursor one tile (no
-    /// fast-scroll toggle, no extended description), Esc/`q`
-    /// cancels back to gameplay, and Enter confirms the
-    /// throw/shot (world-intercepted, a no-op here).
+    /// Targeting cursor keys (Lane M2 + slice 9): CDDA
+    /// TARGET directions are vi + arrows + numpad +
+    /// main-row digits (keybindings LEFT/RIGHT/...;
+    /// `5` is AIM, `0` CENTER — world-intercepted), and
+    /// QUIT is Esc/`q`/`Q`/Space. `a` is AIMED_SHOT and
+    /// `w` is unbound here (the WASD aliases are gone
+    /// from Targeting; Look keeps its own set). Every
+    /// executing TARGET key (aim family, cycle, toggles,
+    /// `o`/`s`/`F`, FIRE `f`/Enter) is world-intercepted
+    /// in rules.rs before this handler.
     fn apply_target_key(&mut self, key_code: i32, look_bounds: ([i32; 3], [i32; 3])) -> bool {
         match key_code {
             k if k == KEY_ESCAPE => {
@@ -8160,22 +13905,21 @@ impl Ui {
             return false;
         };
         match ch {
-            'q' => {
+            'q' | 'Q' | ' ' => {
                 self.state = UiState::Gameplay;
                 true
             }
-            // Same movement set as Look, minus `s`: in
-            // Targeting `s` is switch-mode (world-intercepted
-            // before this handler), so south stays `j`.
-            // `d` east removed 2026-12-09 (not CDDA movement).
-            'h' | 'a' => self.move_look(-1, 0, look_bounds),
-            'l' => self.move_look(1, 0, look_bounds),
-            'k' | 'w' => self.move_look(0, -1, look_bounds),
-            'j' => self.move_look(0, 1, look_bounds),
-            'y' => self.move_look(-1, -1, look_bounds),
-            'u' => self.move_look(1, -1, look_bounds),
-            'b' => self.move_look(-1, 1, look_bounds),
-            'n' => self.move_look(1, 1, look_bounds),
+            // CDDA TARGET directions: vi keys and the
+            // numpad-layout digits (`5` AIM and `0`
+            // CENTER are world-intercepted).
+            'h' | '4' => self.move_look(-1, 0, look_bounds),
+            'l' | '6' => self.move_look(1, 0, look_bounds),
+            'k' | '8' => self.move_look(0, -1, look_bounds),
+            'j' | '2' => self.move_look(0, 1, look_bounds),
+            'y' | '7' => self.move_look(-1, -1, look_bounds),
+            'u' | '9' => self.move_look(1, -1, look_bounds),
+            'b' | '1' => self.move_look(-1, 1, look_bounds),
+            'n' | '3' => self.move_look(1, 1, look_bounds),
             _ => false,
         }
     }
@@ -8543,6 +14287,9 @@ impl Ui {
     /// the menus have no activation semantics, so a click
     /// never confirms anything.
     pub fn apply_click(&mut self, x: i32, y: i32, view: &UiView) -> bool {
+        if self.state.is_classic_interim() {
+            return self.apply_classic_click(x, y, view);
+        }
         // Crafting (Parity P4) has tab/subtab/list geometry
         // of its own, and its tabs must answer even when the
         // current list is empty (e.g. the FAVORITE tab) — so
@@ -8830,6 +14577,10 @@ impl Ui {
         if delta == 0 {
             return false;
         }
+        // Slice 10: wheel moves the new-game cursor.
+        if self.state.is_new_game() {
+            return self.apply_new_game_wheel(delta, view);
+        }
         // MessageLog (Lane M1): the wheel scrolls the text —
         // the established convention (+1 = selection DOWN,
         // toward newer content) moves the view toward the
@@ -8857,7 +14608,11 @@ impl Ui {
             if over_detail {
                 return self.craft_scroll_detail(delta, view);
             }
-            let len = self.craft_ensure_list(view).len();
+            let len = if self.craft_in_batch() {
+                50
+            } else {
+                self.craft_ensure_list(view).len()
+            };
             if len == 0 {
                 return false;
             }
@@ -8877,6 +14632,31 @@ impl Ui {
         // LookAround's wheel belongs to the world cursor.
         if self.state == UiState::LookAround {
             return false;
+        }
+        // Overmap wheel = zoom (mouse only; z/Z are the
+        // CDDA keys). +1 = down = zoom out.
+        if self.state == UiState::Overmap {
+            if self.overmap_capturing() {
+                return false;
+            }
+            let before = self.overmap_zoom;
+            if delta > 0 {
+                self.overmap_zoom = self.overmap_zoom.saturating_sub(1);
+            } else {
+                self.overmap_zoom = (self.overmap_zoom + 1).min(2);
+            }
+            return self.overmap_zoom != before;
+        }
+        // Medical wheel: move within the focused column.
+        if self.state == UiState::Medical {
+            return self.medical_move(view, delta.signum());
+        }
+        // Diary wheel: move within the focused pane.
+        if self.state == UiState::Diary {
+            if self.diary_capturing() {
+                return false;
+            }
+            return self.diary_move(delta, view);
         }
         // Transfer screen: the wheel moves the focused
         // panel's cursor.
@@ -9091,10 +14871,63 @@ impl Ui {
             UiState::ItemAction => self.render_action_menu(view, &layout),
             UiState::Targeting => self.render_look(view, &layout),
             UiState::WaitMenu => self.render_wait_menu(view, &layout),
+            UiState::Help => self.render_help(view, &layout),
+            UiState::CompareSelect => self.render_compare_select(view, &layout),
+            UiState::Compare => self.render_compare(view, &layout),
+            UiState::RelatedRecipes => self.render_related(view, &layout),
+            UiState::RepairSelect => self.render_repair(view, &layout),
+            UiState::AdvancedInventory => self.render_adv(view, &layout),
+            UiState::Overmap => self.render_overmap(view, &layout),
+            UiState::Missions => self.render_missions(view, &layout),
+            UiState::Factions => self.render_factions(view, &layout),
+            UiState::Diary => self.render_diary(view, &layout),
+            UiState::Scores => self.render_scores(view, &layout),
+            UiState::Bionics => self.render_bionics(view, &layout),
+            UiState::Mutations => self.render_mutations(view, &layout),
+            UiState::Medical => self.render_medical(view, &layout),
+            UiState::BodyStatus => self.render_body_status(view, &layout),
+            UiState::SortArmor => self.render_sort_armor(view, &layout),
+            UiState::Construction => self.render_construction(view, &layout),
+            UiState::Zones => self.render_zones(view, &layout),
+            UiState::AutoPickup
+            | UiState::Safemode
+            | UiState::AutoNotes
+            | UiState::Distraction
+            | UiState::Colors => self.render_manager(view, &layout),
+            UiState::ListItems => self.render_list_items(view, &layout),
+            UiState::ActionMenu => self.render_actions_menu(view, &layout),
             UiState::Palette => self.render_palette(view, &layout),
             UiState::ContextMenu => self.render_context_menu(view, &layout),
             UiState::VehicleInteract => self.render_vehicle_interact(view, &layout),
+            UiState::WorldGen => self.render_worldgen(view, &layout),
+            UiState::WorldGenMods => self.render_worldgen_mods(view, &layout),
+            UiState::WorldGenOptions => self.render_worldgen_options(view, &layout),
+            UiState::CharGen => self.render_chargen(view, &layout),
+            UiState::TemplateSelect => self.render_templates(view, &layout),
+            UiState::WorldManage => self.render_world_manage(view, &layout),
+            UiState::ChatMenu => self.render_chat_menu(view, &layout),
+            UiState::ChatSelect => self.render_chat_select(view, &layout),
+            UiState::Dialogue => self.render_dialogue(view, &layout),
+            UiState::Trade => self.render_trade(view, &layout),
+            UiState::NpcMenu => self.render_npc_menu(view, &layout),
+            UiState::DebugMenu => self.render_debug_menu(view, &layout),
+            UiState::DebugMode => self.render_debug_mode(view, &layout),
+            UiState::DebugPick => self.render_debug_pick(view, &layout),
+            UiState::EditMap => self.render_editmap(view, &layout),
+            UiState::GameChoice => self.render_game_choice(view, &layout),
+            UiState::Sokoban => self.render_sokoban(view, &layout),
+            UiState::Minesweeper => self.render_minesweeper(view, &layout),
+            UiState::LightsOn => self.render_lightson(view, &layout),
         }
+        // Slice 3 examine-contents overlay sits over
+        // Inventory / AdvancedInventory.
+        if self.contents_for.is_some() {
+            self.render_contents_overlay(view, &layout);
+        }
+        // Slice 8 colors: custom/theme overrides remap
+        // the Classic grid's mapped UI colors (declared
+        // mapping in apply_color_remap; default = no-op).
+        self.apply_color_remap();
     }
 
     /// The gameplay sidebar (Lane P2, parity map §2.1):
@@ -9301,11 +15134,9 @@ impl Ui {
             .max()
             .unwrap_or(0);
         let longest_in = (longest_mm as f64 / 25.4).round() as i64;
-        let vol_ml: u64 = view
-            .carried_rows
-            .iter()
-            .map(|x| x.volume_ml * x.count as u64)
-            .sum();
+        // Slice 3: real volume accounting (used/capacity
+        // from container pockets, world.rs declared model)
+        // replaces the pre-slice fake "Free Volume: 0.00".
         let lines = [
             format!(
                 "Longest Length (in.): {}   Weight (lbs): {:.1}/{:.1}",
@@ -9313,7 +15144,12 @@ impl Ui {
                 lbs(view.carried_weight_g),
                 lbs(view.weight_capacity_g)
             ),
-            format!("Free Volume (L): 0.00   Volume (L): {:.2}", litres(vol_ml)),
+            format!(
+                "Free Volume (L): {:.2}   Volume (L): {:.2}/{:.2}",
+                litres(view.volume_capacity_ml.saturating_sub(view.volume_used_ml)),
+                litres(view.volume_used_ml),
+                litres(view.volume_capacity_ml)
+            ),
             "Free Holster Volume (L): 0.00   Used Holsters: 0/ 0".to_string(),
         ];
         let g = &mut self.grid;
@@ -9372,6 +15208,11 @@ impl Ui {
         self.sel_fit(page);
         let src: &[UiItemRow] = match self.state {
             UiState::Pickup => &view.ground_rows,
+            // VerbSelect rows index verb_rows (the Classic
+            // draw read carried_rows here — wrong stacks
+            // under the eligibility headings; slice 2 fix
+            // found by the drop-worn gate).
+            UiState::VerbSelect => &view.verb_rows,
             _ => &view.carried_rows,
         };
         let selector = self.state.is_selector();
@@ -9410,6 +15251,8 @@ impl Ui {
             }
         }
         let item_count = self.sel_item_count();
+        let favorites = self.item_favorites.clone();
+        let drop_state = matches!(self.state, UiState::Drop | UiState::DropAdjacent);
         let g = &mut self.grid;
         if item_count == 0 {
             g.text(win.1 + 2, lt, empty_text, COL_DIM, COL_BG);
@@ -9439,9 +15282,31 @@ impl Ui {
                     if selector {
                         line.push_str(if marked { "- [x] " } else { "- [ ] " });
                     }
+                    // Slice 2: favorite marker (CDDA prints
+                    // favorites starred/white; bounded "* "
+                    // prefix) and, in the multidrop selector,
+                    // the worn marker (DRO-06: worn rows are
+                    // droppable directly — dropping unwears).
+                    if favorites.contains(&row.item_id) {
+                        line.push_str("* ");
+                    }
+                    // Slice 2b: CDDA's condition indicator
+                    // before a damaged item's name (Classic
+                    // selector family only — Modern rows
+                    // draw elsewhere and stay unchanged
+                    // until the mockup is approved).
+                    if row.damage > 0 {
+                        line.push_str(crate::defs::DefRegistry::damage_indicator(
+                            row.damage,
+                        ));
+                        line.push(' ');
+                    }
                     line.push_str(&row.name);
                     if row.count > 1 {
                         line.push_str(&format!(" × {}", row.count));
+                    }
+                    if drop_state && row.worn {
+                        line.push_str(" (worn)");
                     }
                     let fg = if selected { COL_ACCENT } else { COL_FG };
                     g.text(win.1 + 2, y, &line, fg, bg);
@@ -9892,15 +15757,31 @@ impl Ui {
         if entries.is_empty() {
             return;
         }
+        // Slice 2b Classic detail: CDDA's
+        // inventory_item_menu draws the item info pane
+        // beside the verb list; the bounded form appends
+        // the condition/property lines under the verbs in
+        // the same box (Classic only — the Modern action
+        // renderer above is unchanged).
+        let detail: Vec<String> = self
+            .action_source
+            .and_then(|src| view.carried_rows.get(src))
+            .map(|row| {
+                let mut lines = vec![row.name.clone()];
+                lines.extend(row.props.iter().cloned());
+                lines
+            })
+            .unwrap_or_default();
         let win = self.sel_window(layout);
-        let (t, _l, _b, r) = win;
+        let (t, _l, b, r) = win;
         let w = entries
             .iter()
             .map(|e| 4 + e.verb.menu_label().chars().count())
+            .chain(detail.iter().map(|l| l.chars().count() + 2))
             .max()
             .unwrap_or(10)
             + 2;
-        let h = entries.len() + 2;
+        let h = (entries.len() + detail.len() + 3).min(b.saturating_sub(t));
         let (x0, y0) = (r + 1 - w.min(r), t + 1);
         let g = &mut self.grid;
         g.fill_bg(x0, y0, w, h, COL_BG);
@@ -9920,6 +15801,14 @@ impl Ui {
                 fg,
                 bg,
             );
+        }
+        for (i, line) in detail.iter().enumerate() {
+            let y = y0 + 2 + entries.len() + i;
+            if y >= y0 + h.saturating_sub(1) {
+                break;
+            }
+            let fg = if i == 0 { COL_ACCENT } else { COL_DIM };
+            g.text(x0 + 2, y, line, fg, COL_BG);
         }
     }
 
@@ -10158,7 +16047,7 @@ impl Ui {
         // Resolve everything the drawing needs into owned
         // values first (the grid borrow below is exclusive).
         let list = self.craft_ensure_list(view).to_vec();
-        let len = list.len();
+        let len = if self.craft_in_batch() { 50 } else { list.len() };
         let page = craft_content_rows(layout);
         if self.cursor < self.craft_list_top {
             self.craft_list_top = self.cursor;
@@ -10171,22 +16060,56 @@ impl Ui {
             self.craft_list_top = max_top;
         }
         let top = self.craft_list_top;
-        let selected = list.get(self.cursor).copied();
+        let selected = match self.craft_batch_recipe {
+            Some(ri) => Some(ri),
+            None => list.get(self.cursor).copied(),
+        };
         let tab_spans = self.craft_tab_spans(layout);
         let sub_spans = self.craft_sub_spans(layout);
         let detail_w = layout.cols.saturating_sub(CRAFT_DETAIL_COL + 1).max(8);
+        let batch_recipe = self.craft_batch_recipe;
         let (rows_data, detail_lines, verdict) = match (&self.craft_index, selected) {
             (Some(index), Some(_)) => {
-                let rows_data: Vec<(String, bool)> = list[top..]
-                    .iter()
-                    .take(page)
-                    .map(|&ri| {
+                // Batch mode (slice 2): CDDA's 50 lines
+                // "%2dx %s" of the sized recipe, each
+                // line's availability at its batch size.
+                let rows_data: Vec<(String, bool)> = match batch_recipe {
+                    Some(ri) => {
                         let r = &index.recipes[ri];
-                        (craft_trim_name(&r.result_name), craft_can_craft(r, view))
-                    })
-                    .collect();
+                        (top..(top + page).min(50))
+                            .map(|i| {
+                                (
+                                    format!(
+                                        "{:2}x {}",
+                                        i + 1,
+                                        craft_trim_name(&r.result_name)
+                                    ),
+                                    craft_requirements_batch(r, view, i + 1).can_craft,
+                                )
+                            })
+                            .collect()
+                    }
+                    None => list[top..]
+                        .iter()
+                        .take(page)
+                        .map(|&ri| {
+                            let r = &index.recipes[ri];
+                            (craft_trim_name(&r.result_name), craft_can_craft(r, view))
+                        })
+                        .collect(),
+                };
                 let detail = selected.map(|ri| self.craft_detail_lines(ri, view, detail_w));
-                let verdict = selected.map(|ri| craft_verdict(&index.recipes[ri], view));
+                let verdict = selected.map(|ri| {
+                    let req = craft_requirements_batch(
+                        &index.recipes[ri],
+                        view,
+                        self.craft_batch_size(),
+                    );
+                    (
+                        req.verdict.clone(),
+                        if req.can_craft { COL_GREEN } else { COL_RED },
+                    )
+                });
                 (rows_data, detail, verdict)
             }
             _ => (Vec::new(), None, None),
@@ -10314,6 +16237,8 @@ impl Ui {
         if layout.rows >= 6 {
             let keys = if editing.is_some() {
                 "Enter: apply filter    Esc: cancel"
+            } else if batch_recipe.is_some() {
+                "Enter: craft batch  b: exit batch  j/k: batch size  Esc: close"
             } else {
                 "Enter: craft  f: filter  r: reset filter  *: favourite  Tab: category  Left/Right: subcategory  j/k: select"
             };
@@ -10861,6 +16786,8 @@ impl Ui {
             self.craft_fav_fp(),
             craft_view_fp(view),
             self.craft_modern_fp(),
+            self.craft_batch_recipe,
+            self.craft_batch_size(),
         );
         let stale = self
             .craft_cache
@@ -10922,7 +16849,15 @@ impl Ui {
                     if collapsed {
                         continue;
                     }
-                    let req = craft_requirements(r, view);
+                    // Slice 2: the batch recipe's row
+                    // verdict is batch-scaled, matching
+                    // detail/execution (no Modern batch
+                    // widget — interim, declared).
+                    let req = if self.craft_batch_recipe == Some(ri) {
+                        craft_requirements_batch(r, view, self.craft_batch_size())
+                    } else {
+                        craft_requirements(r, view)
+                    };
                     rows.push(CraftDisplayRow::Recipe(CraftRowView {
                         ordinal: visible.len(),
                         recipe_id: r.id.clone(),
@@ -10950,11 +16885,16 @@ impl Ui {
                     self.cursor = pos;
                 }
             }
-            let len = list.len();
-            if len == 0 {
-                self.cursor = 0;
-            } else if self.cursor >= len {
-                self.cursor = len - 1;
+            // Batch mode: the cursor is the batch size
+            // (0..50), not a list ordinal — never clamp it
+            // against the recipe list underneath.
+            if self.craft_batch_recipe.is_none() {
+                let len = list.len();
+                if len == 0 {
+                    self.cursor = 0;
+                } else if self.cursor >= len {
+                    self.cursor = len - 1;
+                }
             }
             self.craft_cache = Some((key, list, rows, match_count));
         }
@@ -10965,11 +16905,61 @@ impl Ui {
     /// corpus), if the visible list has one. The execution
     /// path's selection read.
     pub fn craft_selected_recipe(&mut self, view: &UiView) -> Option<CraftRecipe> {
+        // Batch mode: the sized recipe, whatever the
+        // batch cursor (size) is.
+        if let Some(ri) = self.craft_batch_recipe {
+            return self
+                .craft_index
+                .as_ref()
+                .and_then(|index| index.recipes.get(ri).cloned());
+        }
         let cursor = self.cursor;
         let ri = self.craft_ensure_list(view).get(cursor).copied()?;
         self.craft_index
             .as_ref()
             .and_then(|index| index.recipes.get(ri).cloned())
+    }
+
+    /// Batch size (slice 2): cursor+1 in batch mode
+    /// (CDDA `batch_size = line + 1`, capped at the 50
+    /// batch lines), else 1. The execution path
+    /// (`confirm_craft`) reads exactly this.
+    pub fn craft_batch_size(&self) -> usize {
+        if self.craft_batch_recipe.is_some() {
+            (self.cursor + 1).min(50)
+        } else {
+            1
+        }
+    }
+
+    /// Whether batch mode is up (slice 2).
+    pub fn craft_in_batch(&self) -> bool {
+        self.craft_batch_recipe.is_some()
+    }
+
+    /// Toggle batch mode (`b`, CDDA CYCLE_BATCH): entering
+    /// sizes the cursor recipe (cursor resets to batch 1,
+    /// CDDA's recalc line=0); leaving restores the recipe
+    /// list with the cursor back on that recipe (CDDA
+    /// keepline). No turn either way.
+    fn craft_toggle_batch(&mut self, view: &UiView) -> bool {
+        if let Some(ri) = self.craft_batch_recipe.take() {
+            self.craft_cursor_restore = Some(ri);
+            self.craft_cache = None;
+            self.craft_detail_scroll = 0;
+            let _ = self.craft_ensure_list(view);
+            return true;
+        }
+        let cursor = self.cursor;
+        let Some(ri) = self.craft_ensure_list(view).get(cursor).copied() else {
+            return false;
+        };
+        self.craft_batch_recipe = Some(ri);
+        self.cursor = 0;
+        self.craft_list_top = 0;
+        self.craft_detail_scroll = 0;
+        self.craft_cache = None;
+        true
     }
 
     /// Whether filter entry is open (slice 3: Enter
@@ -11021,7 +17011,7 @@ impl Ui {
             return None;
         }
         let r = self.craft_selected_recipe(view)?;
-        let req = craft_requirements(&r, view);
+        let req = craft_requirements_batch(&r, view, self.craft_batch_size());
         Some(CraftVerdictView {
             recipe_id: r.id.clone(),
             recipe_name: r.result_name.clone(),
@@ -11048,6 +17038,9 @@ impl Ui {
     /// recipe is captured so it is followed if it stays
     /// visible.
     pub fn toggle_craft_can_craft_only(&mut self, view: &UiView) -> bool {
+        if self.craft_in_batch() {
+            return false;
+        }
         if self.state != UiState::Crafting || !self.craft_modern() {
             return false;
         }
@@ -11069,6 +17062,9 @@ impl Ui {
     /// only, inert while a search filter overrides
     /// collapse. View state, no turn.
     pub fn toggle_craft_section(&mut self, key: &str, view: &UiView) -> bool {
+        if self.craft_in_batch() {
+            return false;
+        }
         if self.state != UiState::Crafting || !self.craft_modern() {
             return false;
         }
@@ -11089,6 +17085,9 @@ impl Ui {
     /// click; the same assignment Classic's grid tab click
     /// makes). No turn.
     pub fn select_craft_tab(&mut self, tab: usize) -> bool {
+        if self.craft_in_batch() {
+            return false;
+        }
         let n = self.craft_index.as_ref().map_or(0, |i| i.tabs.len());
         if tab >= n || tab == self.craft_tab {
             return false;
@@ -11106,6 +17105,9 @@ impl Ui {
     /// subtab click; Classic's grid subtab click shape).
     /// No turn.
     pub fn select_craft_sub(&mut self, sub: usize) -> bool {
+        if self.craft_in_batch() {
+            return false;
+        }
         let n = self
             .craft_index
             .as_ref()
@@ -11125,6 +17127,9 @@ impl Ui {
     /// Select a visible-list row by ordinal (the Modern
     /// row click: mouse-first selection). No turn.
     pub fn select_craft_row(&mut self, ordinal: usize, view: &UiView) -> bool {
+        if self.craft_in_batch() {
+            return false;
+        }
         let len = self.craft_ensure_list(view).len();
         if ordinal >= len || ordinal == self.cursor {
             return false;
@@ -11148,8 +17153,9 @@ impl Ui {
             .as_ref()
             .map(|i| i.tabs.clone())
             .unwrap_or_default();
+        let batch = self.craft_batch_size();
         let selected = self.craft_selected_recipe(view).map(|r| {
-            let req = craft_requirements(&r, view);
+            let req = craft_requirements_batch(&r, view, batch);
             let dark_text = if r.flags.iter().any(|f| f == "BLIND_EASY") {
                 "Easy"
             } else if r.flags.iter().any(|f| f == "BLIND_HARD") {
@@ -11163,7 +17169,14 @@ impl Ui {
                 description: r.description.clone(),
                 skill_used: r.skill_used.clone(),
                 difficulty: r.difficulty,
-                time_text: r.time_seconds.map(fmt_craft_duration),
+                // Batch-scaled (linear, declared in
+                // craft_requirements_batch): existing
+                // Modern fields stay truthful while `b`
+                // sizes a batch; no batch label/widget is
+                // added to Modern (interim).
+                time_text: r
+                    .time_seconds
+                    .map(|t| fmt_craft_duration(t * batch as i64)),
                 dark_text,
                 nearby: view.craft_have.get(&r.result).copied().unwrap_or(0),
                 verdict: req.verdict.clone(),
@@ -11281,8 +17294,13 @@ impl Ui {
     /// Toggle the selected recipe's session favourite (`*`,
     /// CDDA's TOGGLE_FAVORITE).
     fn craft_toggle_favorite(&mut self, view: &UiView) -> bool {
-        let cursor = self.cursor;
-        let selected = self.craft_ensure_list(view).get(cursor).copied();
+        let selected = match self.craft_batch_recipe {
+            Some(ri) => Some(ri),
+            None => {
+                let cursor = self.cursor;
+                self.craft_ensure_list(view).get(cursor).copied()
+            }
+        };
         let Some(ri) = selected else { return false };
         let Some(index) = &self.craft_index else { return false };
         let id = index.recipes[ri].id.clone();
@@ -11298,8 +17316,13 @@ impl Ui {
     fn craft_scroll_detail(&mut self, delta: i32, view: &UiView) -> bool {
         let layout = self.layout();
         let page = craft_content_rows(&layout);
-        let cursor = self.cursor;
-        let selected = self.craft_ensure_list(view).get(cursor).copied();
+        let selected = match self.craft_batch_recipe {
+            Some(ri) => Some(ri),
+            None => {
+                let cursor = self.cursor;
+                self.craft_ensure_list(view).get(cursor).copied()
+            }
+        };
         let Some(ri) = selected else { return false };
         let width = layout.cols.saturating_sub(CRAFT_DETAIL_COL + 1).max(8);
         let lines = self.craft_detail_lines(ri, view, width);
@@ -11338,7 +17361,11 @@ impl Ui {
             }
             return true;
         }
-        let len = self.craft_ensure_list(view).len();
+        let len = if self.craft_in_batch() {
+            50
+        } else {
+            self.craft_ensure_list(view).len()
+        };
         if self.craft_edit.is_some() {
             match key_code {
                 k if k == KEY_ENTER => {
@@ -11377,10 +17404,20 @@ impl Ui {
         }
         match key_code {
             k if k == KEY_ESCAPE => {
+                // CDDA QUIT leaves crafting entirely, batch
+                // mode included (crafting_gui.cpp).
+                self.craft_batch_recipe = None;
                 self.state = UiState::Gameplay;
                 return true;
             }
             k if k == KEY_TAB => {
+                if self.craft_in_batch() {
+                    // Declared bounded deviation: CDDA
+                    // cycles the tab underneath the batch
+                    // list; the sim keeps batch sizing modal
+                    // (b/Esc/f leave it).
+                    return false;
+                }
                 let n = self.craft_index.as_ref().map_or(0, |i| i.tabs.len());
                 if n == 0 {
                     return false;
@@ -11393,8 +17430,12 @@ impl Ui {
                 self.craft_cache = None;
                 return true;
             }
-            k if k == KEY_LEFT => return self.craft_step_sub(-1),
-            k if k == KEY_RIGHT => return self.craft_step_sub(1),
+            k if k == KEY_LEFT => {
+                return !self.craft_in_batch() && self.craft_step_sub(-1)
+            }
+            k if k == KEY_RIGHT => {
+                return !self.craft_in_batch() && self.craft_step_sub(1)
+            }
             k if k == KEY_UP => return self.craft_move(-1, len),
             k if k == KEY_DOWN => return self.craft_move(1, len),
             k if k == KEY_PAGE_UP => {
@@ -11432,14 +17473,26 @@ impl Ui {
         };
         match ch {
             'q' => {
+                self.craft_batch_recipe = None;
                 self.state = UiState::Gameplay;
                 true
             }
-            'h' => self.craft_step_sub(-1),
-            'l' => self.craft_step_sub(1),
+            // CDDA LEFT/RIGHT in batch mode: inert
+            // (crafting_gui.cpp `if( batch ) continue`).
+            'h' if !self.craft_in_batch() => self.craft_step_sub(-1),
+            'l' if !self.craft_in_batch() => self.craft_step_sub(1),
             'k' => self.craft_move(-1, len),
             'j' => self.craft_move(1, len),
+            // CYCLE_BATCH (`b`): toggle batch sizing.
+            'b' => self.craft_toggle_batch(view),
+            // RELATED_RECIPES (`L`): inert in batch mode
+            // (bounded; b exits batch first).
+            'L' if !self.craft_in_batch() => self.open_related(view),
             'f' | '/' => {
+                // CDDA FILTER exits batch selection first.
+                if self.craft_in_batch() {
+                    self.craft_toggle_batch(view);
+                }
                 self.craft_edit = Some(self.craft_filter.clone());
                 true
             }
@@ -11508,7 +17561,11 @@ impl Ui {
             return false;
         }
         if cy >= CRAFT_LIST_TOP && cy < layout.rows.saturating_sub(3) && cx < CRAFT_DETAIL_COL {
-            let len = self.craft_ensure_list(view).len();
+            let len = if self.craft_in_batch() {
+                50
+            } else {
+                self.craft_ensure_list(view).len()
+            };
             let idx = self.craft_list_top + (cy - CRAFT_LIST_TOP);
             if idx < len && idx != self.cursor {
                 self.cursor = idx;
@@ -11714,6 +17771,28 @@ impl Ui {
             craft_wrap(out, &s, width, fg, false);
         };
         line(&mut out, "Crafter: You".to_string(), COL_FG);
+        // Batch mode (slice 2): size + linear batch time
+        // (no batch_time_factors in defs — declared in
+        // craft_requirements_batch; CDDA prints "Batch
+        // time savings" here when the recipe has factors).
+        let batch = if self.craft_batch_recipe == Some(recipe_idx) {
+            self.craft_batch_size()
+        } else {
+            1
+        };
+        if self.craft_batch_recipe == Some(recipe_idx) {
+            line(&mut out, format!("Batch: x{batch}"), COL_FG);
+            if let Some(t) = r.time_seconds {
+                line(
+                    &mut out,
+                    format!(
+                        "Batch time to complete: {}",
+                        fmt_craft_duration(t * batch as i64)
+                    ),
+                    COL_FG,
+                );
+            }
+        }
         line(
             &mut out,
             match &r.skill_used {
@@ -11755,7 +17834,7 @@ impl Ui {
         // Requirement lines from the one evaluation
         // (slice 3): same texts the Modern pane shows,
         // cumulative-allocation have-counts.
-        let req = craft_requirements(r, view);
+        let req = craft_requirements_batch(r, view, batch);
         if !req.tools.is_empty() {
             out.push(("Tools required:".to_string(), COL_FG, true));
             for t in &req.tools {
@@ -11778,7 +17857,15 @@ impl Ui {
         }
         out.push((String::new(), COL_FG, false));
         out.push(("Recipe Result".to_string(), COL_ACCENT, true));
-        line(&mut out, format!("Result: {}", r.result_name), COL_FG);
+        line(
+            &mut out,
+            if batch > 1 {
+                format!("Result: {} x{batch}", r.result_name)
+            } else {
+                format!("Result: {}", r.result_name)
+            },
+            COL_FG,
+        );
         line(&mut out, "Origin: 'Dark Days Ahead'".to_string(), COL_DIM);
         if !r.description.is_empty() {
             for para in r.description.split('\n') {
@@ -12715,6 +18802,7060 @@ impl Ui {
         );
     }
 
+    /// Full-frame Classic list (slice 1 Help/ListItems):
+    /// title row 1, subtitle/filter row 2, rows from
+    /// row 3 with a `>` cursor marker, footer on the
+    /// last row. Geometry shared with the click
+    /// hit-test (`apply_classic_click`): rows start at
+    /// grid row 3, first visible row is
+    /// `classic_list_top(page)`.
+    fn render_classic_list(
+        &mut self,
+        layout: &Layout,
+        title: &str,
+        subtitle: &str,
+        rows: &[String],
+        empty_text: &str,
+        footer: &str,
+    ) {
+        let page = self.classic_page_rows();
+        let top = self.classic_list_top(page);
+        let cursor = self.cursor;
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.rows > 1 {
+            g.text_bold(2, 1, title, COL_ACCENT, COL_BG);
+        }
+        if layout.rows > 2 {
+            g.text(2, 2, subtitle, COL_DIM, COL_BG);
+        }
+        if rows.is_empty() {
+            g.text(2, 3, empty_text, COL_DIM, COL_BG);
+        }
+        for (i, row) in rows.iter().enumerate().skip(top).take(page) {
+            let y = 3 + (i - top);
+            if y >= layout.rows.saturating_sub(1) {
+                break;
+            }
+            let selected = i == cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, COL_HILITE_BG);
+            }
+            let fg = if selected { COL_ACCENT } else { COL_FG };
+            let marker = if selected { ">" } else { " " };
+            g.text(2, y, &format!("{marker} {row}"), fg, bg);
+        }
+        if layout.rows >= 1 {
+            g.text(2, layout.rows - 1, footer, COL_DIM, COL_BG);
+        }
+    }
+
+    /// Help (slice 1): searchable keybinding list.
+    /// Classic grid in both styles (interim rule).
+    fn render_help(&mut self, _view: &UiView, layout: &Layout) {
+        let rows: Vec<String> = self
+            .help_rows()
+            .iter()
+            .map(|(ctx, key, name, implemented)| {
+                let suffix = if *implemented {
+                    ""
+                } else {
+                    "  (not yet in sim)"
+                };
+                format!("{key:<18} {name}  [{ctx}]{suffix}")
+            })
+            .collect();
+        let filter = self.help_filter.effective().to_string();
+        let subtitle = if self.help_filter.editing() {
+            format!("Filter: {filter}_   ({} matches)", rows.len())
+        } else if filter.is_empty() {
+            format!("{} keybindings   / filter", rows.len())
+        } else {
+            format!("Filter: {filter}   ({} matches)   r reset", rows.len())
+        };
+        self.render_classic_list(
+            layout,
+            "Help - Keybindings",
+            &subtitle,
+            &rows,
+            "(no matching keybindings)",
+            "j/k move   / filter   r reset   Esc/q close",
+        );
+    }
+
+    /// ListItems (slice 1): visible items/monsters.
+    /// Classic grid in both styles (interim rule).
+    fn render_list_items(&mut self, view: &UiView, layout: &Layout) {
+        let entries = self.list_display_entries(view);
+        let rows: Vec<String> = entries
+            .iter()
+            .map(|e| {
+                let count = if e.count > 1 {
+                    format!(" x{}", e.count)
+                } else {
+                    String::new()
+                };
+                let cat = if e.category.is_empty() {
+                    String::new()
+                } else {
+                    format!("  [{}]", e.category)
+                };
+                format!(
+                    "{}{count}  {} {}{cat}",
+                    e.name, e.distance, e.direction
+                )
+            })
+            .collect();
+        let (title, empty) = match self.list_tab {
+            ListTab::Items => ("Items", "(You don't see any items around you!)"),
+            ListTab::Monsters => {
+                ("Monsters", "(You don't see any monsters around you!)")
+            }
+        };
+        let filter = self.list_filter.effective().to_string();
+        let subtitle = format!(
+            "<Tab> {}   sort: {}   {} listed{}",
+            title,
+            self.list_sort.label(),
+            rows.len(),
+            if filter.is_empty() {
+                String::new()
+            } else {
+                format!("   Filter: {filter}")
+            }
+        );
+        let detail = if self.list_detail {
+            entries.get(self.cursor).map(|e| {
+                if e.description.is_empty() {
+                    format!(
+                        "Examine: {} - {} tiles {}",
+                        e.name, e.distance, e.direction
+                    )
+                } else {
+                    format!("Examine: {} - {}", e.name, e.description)
+                }
+            })
+        } else {
+            None
+        };
+        self.render_classic_list(
+            layout,
+            title,
+            &subtitle,
+            &rows,
+            empty,
+            "Tab items/monsters   s sort   e examine   / filter   Esc/q close",
+        );
+        if let Some(detail) = detail {
+            let y = layout.rows.saturating_sub(2);
+            let text: String = detail
+                .chars()
+                .take(layout.cols.saturating_sub(4))
+                .collect();
+            self.grid.text(2, y, &text, COL_YELLOW, COL_BG);
+        }
+    }
+
+    /// Action menu (slice 1): centred popup over the
+    /// gameplay sidebar (CDDA uilist shape; palette
+    /// window geometry). Classic in both styles.
+    fn render_actions_menu(&mut self, view: &UiView, layout: &Layout) {
+        self.render_gameplay(view, layout);
+        let (t, l, b, r) = self.palette_window(layout);
+        let rows = self.action_menu_rows();
+        let page = b.saturating_sub(t + 4).max(1);
+        let top = self.classic_list_top(page);
+        let title = match self.action_category {
+            None => "Actions".to_string(),
+            Some(cat) => format!("Actions: {}", ACTION_CATEGORIES[cat].0),
+        };
+        let g = &mut self.grid;
+        g.fill_bg(l, t, r - l + 1, b - t + 1, COL_BG);
+        g.border(l, t, r - l + 1, b - t + 1, COL_FG, COL_BG);
+        g.text_bold(l + 2, t + 1, &title, COL_ACCENT, COL_BG);
+        for (i, entry) in rows.iter().enumerate().skip(top).take(page) {
+            let y = t + 3 + (i - top);
+            let selected = i == self.cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(l + 1, y, r - l - 1, 1, COL_HILITE_BG);
+            }
+            let fg = if selected { COL_ACCENT } else { COL_FG };
+            let marker = if selected { ">" } else { " " };
+            g.text(l + 2, y, &format!("{marker} {}", entry.label), fg, bg);
+            if !entry.key_hint.is_empty() {
+                let kx = r.saturating_sub(1 + entry.key_hint.chars().count());
+                g.text(kx, y, &entry.key_hint, COL_DIM, bg);
+            }
+        }
+        g.text(
+            l + 2,
+            b - 1,
+            "Enter/click: choose   Esc/q: back",
+            COL_DIM,
+            COL_BG,
+        );
+    }
+
+    /// Compare selector (slice 2): carried stacks under
+    /// CDDA's hint. Classic grid in both styles (interim).
+    fn render_compare_select(&mut self, view: &UiView, layout: &Layout) {
+        let rows: Vec<String> = view
+            .carried_rows
+            .iter()
+            .map(|r| {
+                let mut line = String::new();
+                if self.item_favorites.contains(&r.item_id) {
+                    line.push_str("* ");
+                }
+                if r.damage > 0 {
+                    line.push_str(crate::defs::DefRegistry::damage_indicator(
+                        r.damage,
+                    ));
+                    line.push(' ');
+                }
+                line.push_str(&r.name);
+                if r.count > 1 {
+                    line.push_str(&format!(" x{}", r.count));
+                }
+                if r.worn {
+                    line.push_str(" (worn)");
+                }
+                if r.wielded {
+                    line.push_str(" (wielded)");
+                }
+                line
+            })
+            .collect();
+        let subtitle = match &self.compare_first {
+            Some(first) => format!(
+                "Select item to compare with.   First: {}",
+                first.name
+            ),
+            None => "Select two items to compare them.".to_string(),
+        };
+        self.render_classic_list(
+            layout,
+            "Compare",
+            &subtitle,
+            &rows,
+            "There are no items to compare.",
+            "j/k move   Enter/click: select   Esc/q: back",
+        );
+    }
+
+    /// Compare screen (slice 2): CDDA compare_item_menu's
+    /// two columns over the def fields the sim carries.
+    /// Absent fields say "(not in defs)"; the footer names
+    /// the CDDA info fields defs lack entirely.
+    fn render_compare(&mut self, _view: &UiView, layout: &Layout) {
+        let cols = layout.cols;
+        let mid = cols / 2;
+        let width = mid.saturating_sub(4).max(8);
+        let column = |item: &CompareItem| -> Vec<(String, bool)> {
+            let mut out: Vec<(String, bool)> = Vec::new();
+            let push = |out: &mut Vec<(String, bool)>, s: String| {
+                let mut wrapped: Vec<(String, [u8; 4], bool)> = Vec::new();
+                craft_wrap(&mut wrapped, &s, width, COL_FG, false);
+                out.extend(wrapped.into_iter().map(|(t, _, _)| (t, false)));
+            };
+            out.push((item.name.clone(), true));
+            push(
+                &mut out,
+                format!(
+                    "Category: {}",
+                    if item.category.is_empty() {
+                        "(not in defs)".to_string()
+                    } else {
+                        item.category.clone()
+                    }
+                ),
+            );
+            push(&mut out, format!("Count: {}", item.count));
+            push(
+                &mut out,
+                format!(
+                    "Weight: {}",
+                    if item.weight_g > 0 {
+                        fmt_craft_weight(item.weight_g)
+                    } else {
+                        "(not in defs)".to_string()
+                    }
+                ),
+            );
+            push(
+                &mut out,
+                format!(
+                    "Volume: {}",
+                    if item.volume_ml > 0 {
+                        fmt_craft_volume(item.volume_ml)
+                    } else {
+                        "(not in defs)".to_string()
+                    }
+                ),
+            );
+            push(
+                &mut out,
+                format!(
+                    "Length: {}",
+                    if item.length_mm > 0 {
+                        fmt_craft_length(item.length_mm)
+                    } else {
+                        "(not in defs)".to_string()
+                    }
+                ),
+            );
+            push(
+                &mut out,
+                match item.price_cents {
+                    Some(p) => format!("Price: ${}.{:02}", p.abs() / 100, p.abs() % 100),
+                    None => "Price: (not in defs)".to_string(),
+                },
+            );
+            push(
+                &mut out,
+                format!(
+                    "Material: {}",
+                    if item.materials.is_empty() {
+                        "(not in defs)".to_string()
+                    } else {
+                        item.materials.join(", ")
+                    }
+                ),
+            );
+            // Slice 2b: condition + item properties
+            // (protection/warmth/coverage/encumbrance/
+            // layer/material) from the def + material
+            // table — replaces slice 2's "(not in defs)"
+            // armor footer where the corpus supplies them.
+            for line in &item.props {
+                // The column already prints Material above.
+                if !line.starts_with("Material:") {
+                    push(&mut out, line.clone());
+                }
+            }
+            if item.worn {
+                push(&mut out, "Worn: yes".to_string());
+            }
+            if item.wielded {
+                push(&mut out, "Wielded: yes".to_string());
+            }
+            out.push((String::new(), false));
+            if item.description.is_empty() {
+                push(&mut out, "Description: (not in defs)".to_string());
+            } else {
+                for para in item.description.split('\n') {
+                    if !para.trim().is_empty() {
+                        push(&mut out, para.to_string());
+                    }
+                }
+            }
+            out
+        };
+        let left = self.compare_first.as_ref().map(column).unwrap_or_default();
+        let right = self.compare_second.as_ref().map(column).unwrap_or_default();
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.rows > 1 {
+            g.text_bold(2, 1, "Compare", COL_ACCENT, COL_BG);
+        }
+        for y in 3..layout.rows.saturating_sub(2) {
+            g.put(mid, y, '│', COL_DIM, COL_BG);
+        }
+        for (i, (text, bold)) in left.iter().enumerate() {
+            let y = 3 + i;
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            if *bold {
+                g.text_bold(2, y, text, COL_ACCENT, COL_BG);
+            } else {
+                g.text(2, y, text, COL_FG, COL_BG);
+            }
+        }
+        for (i, (text, bold)) in right.iter().enumerate() {
+            let y = 3 + i;
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            if *bold {
+                g.text_bold(mid + 2, y, text, COL_ACCENT, COL_BG);
+            } else {
+                g.text(mid + 2, y, text, COL_FG, COL_BG);
+            }
+        }
+        if layout.rows >= 2 {
+            g.text(
+                2,
+                layout.rows - 2,
+                "Melee damage / to-hit: not in defs.",
+                COL_DIM,
+                COL_BG,
+            );
+            g.text(2, layout.rows - 1, "Esc/q: back", COL_DIM, COL_BG);
+        }
+    }
+
+    /// Repair selector (slice 2b): CDDA's "Repair what?"
+    /// with the preset columns (materials available,
+    /// success/damage chance, difficulty) and the hint
+    /// line (tool + skill). Classic grid in both styles
+    /// (interim).
+    fn render_repair(&mut self, view: &UiView, layout: &Layout) {
+        let rows: Vec<String> = view
+            .repair_rows
+            .iter()
+            .map(|r| {
+                let cond = if r.condition.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", r.condition)
+                };
+                format!(
+                    "{} {}{cond}   {} ({}/{})   success {:.1}%   damage {:.1}%   difficulty {}",
+                    r.indicator,
+                    r.name,
+                    r.component_name,
+                    r.have,
+                    r.need,
+                    r.success_pct,
+                    r.damage_pct,
+                    r.difficulty
+                )
+            })
+            .collect();
+        let subtitle = format!(
+            "Tool: {} | {} | MATERIALS AVAILABLE / SUCCESS CHANCE / DAMAGE CHANCE / DIFFICULTY",
+            view.repair_tool_name, view.repair_skill_line
+        );
+        self.render_classic_list(
+            layout,
+            "Repair what?",
+            &subtitle,
+            &rows,
+            "You have no items that could be repaired.",
+            "j/k move   Enter/click: repair   Esc/q: never mind",
+        );
+    }
+
+    /// Advanced inventory (slice 3): CDDA's two panes.
+    /// Classic grid in both styles (interim rule). Pane
+    /// headers carry the source name + volume accounting;
+    /// the focused pane is bracketed. Rows show favorite /
+    /// condition / worn / wielded / container-contents /
+    /// auto-pickup markers and stack weight/volume.
+    // ---- Classic-menus slice 4: Overmap ------------------
+
+    pub fn overmap_cursor(&self) -> [i32; 3] {
+        self.overmap_cursor
+    }
+    pub fn overmap_toggles(&self) -> crate::overmap::OvermapToggles {
+        self.overmap_toggles
+    }
+    pub fn overmap_mode(&self) -> &OvermapMode {
+        &self.overmap_mode
+    }
+    /// True while a modal prompt (string input / query)
+    /// captures keys — `?` help must not open over it.
+    pub fn overmap_capturing(&self) -> bool {
+        !matches!(self.overmap_mode, OvermapMode::Map)
+    }
+
+    /// Map-area geometry: (map width cells, map height
+    /// cells, legend x). CDDA's legend sidebar is
+    /// OVERMAP_LEGEND_WIDTH = clamp(TERMX/5, 28, 55).
+    fn overmap_geometry(&self, layout: &Layout) -> (usize, usize, usize) {
+        let legend_w = (layout.cols / 5).clamp(28, 55).min(layout.cols.saturating_sub(10));
+        let map_w = layout.cols.saturating_sub(legend_w + 1).max(1);
+        let map_h = layout.rows.saturating_sub(2).max(1);
+        (map_w, map_h, map_w + 1)
+    }
+    fn overmap_scale(&self) -> (i32, i32) {
+        match self.overmap_zoom {
+            0 => (1, 1),
+            1 => (2, 1),
+            _ => (3, 2),
+        }
+    }
+
+    /// Overmap keys: CDDA 0.I-1 OVERMAP context exactly
+    /// (keybindings.json OVERMAP + overmap_ui.cpp
+    /// display()). Returns (changed, world action).
+    /// Uppercase toggle/note keys are shift bindings
+    /// (keyboard_char), so lowercase vi-keys stay
+    /// directions. No turn anywhere here.
+    pub fn apply_overmap_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<OvermapAction>) {
+        use crate::overmap::{FAST_SCROLL_OFFSET, OVERMAP_DEPTH, OVERMAP_HEIGHT};
+        let ch = char::from_u32(key_code as u32);
+        // Modal sub-modes first.
+        match self.overmap_mode.clone() {
+            OvermapMode::NoteEntry { pos, mut buf, then_danger, from_list } => {
+                match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.overmap_mode = if from_list {
+                            OvermapMode::NotesList { cursor: self.cursor }
+                        } else {
+                            OvermapMode::Map
+                        };
+                        return (true, None);
+                    }
+                    k if k == KEY_BACKSPACE => {
+                        buf.pop();
+                        self.overmap_mode = OvermapMode::NoteEntry { pos, buf, then_danger, from_list };
+                        return (true, None);
+                    }
+                    k if k == KEY_ENTER => {
+                        let existing = view
+                            .overmap
+                            .as_ref()
+                            .and_then(|v| v.notes.iter().find(|(p, _)| *p == pos))
+                            .map(|(_, n)| n.text.clone());
+                        if buf.is_empty() {
+                            if existing.is_some() && !then_danger {
+                                // CDDA: empty edit of an
+                                // existing note asks to delete.
+                                self.overmap_mode = OvermapMode::Confirm {
+                                    prompt: "Really delete note?".to_string(),
+                                    action: OvermapAction::DeleteNote { pos },
+                                    from_list,
+                                };
+                                return (true, None);
+                            }
+                            self.overmap_mode = if from_list {
+                                OvermapMode::NotesList { cursor: self.cursor }
+                            } else {
+                                OvermapMode::Map
+                            };
+                            return (true, None);
+                        }
+                        if then_danger {
+                            self.overmap_mode = OvermapMode::DangerRadius {
+                                pos,
+                                buf: String::new(),
+                                from_list,
+                            };
+                        } else {
+                            self.overmap_mode = if from_list {
+                                OvermapMode::NotesList { cursor: self.cursor }
+                            } else {
+                                OvermapMode::Map
+                            };
+                        }
+                        return (true, Some(OvermapAction::SetNote { pos, text: buf }));
+                    }
+                    k if (32..127).contains(&k) => {
+                        if let Some(c) = ch {
+                            buf.push(c);
+                        }
+                        self.overmap_mode = OvermapMode::NoteEntry { pos, buf, then_danger, from_list };
+                        return (true, None);
+                    }
+                    _ => return (false, None),
+                }
+            }
+            OvermapMode::DangerRadius { pos, mut buf, from_list } => {
+                match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.overmap_mode = if from_list {
+                            OvermapMode::NotesList { cursor: self.cursor }
+                        } else {
+                            OvermapMode::Map
+                        };
+                        return (true, None);
+                    }
+                    k if k == KEY_BACKSPACE => {
+                        buf.pop();
+                        self.overmap_mode = OvermapMode::DangerRadius { pos, buf, from_list };
+                        return (true, None);
+                    }
+                    k if k == KEY_ENTER => {
+                        let radius: i32 = buf.parse().unwrap_or(0).clamp(0, 20);
+                        self.overmap_mode = if from_list {
+                            OvermapMode::NotesList { cursor: self.cursor }
+                        } else {
+                            OvermapMode::Map
+                        };
+                        return (true, Some(OvermapAction::MarkDanger { pos, radius: Some(radius) }));
+                    }
+                    _ => {
+                        if let Some(c) = ch.filter(|c| c.is_ascii_digit()) {
+                            if buf.len() < 2 {
+                                buf.push(c);
+                            }
+                            self.overmap_mode = OvermapMode::DangerRadius { pos, buf, from_list };
+                            return (true, None);
+                        }
+                        return (false, None);
+                    }
+                }
+            }
+            OvermapMode::Confirm { action, from_list, .. } => {
+                match ch {
+                    Some('y' | 'Y') => {
+                        self.overmap_mode = if from_list {
+                            OvermapMode::NotesList { cursor: self.cursor }
+                        } else {
+                            OvermapMode::Map
+                        };
+                        return (true, Some(action));
+                    }
+                    Some('n' | 'N' | 'q') => {
+                        self.overmap_mode = if from_list {
+                            OvermapMode::NotesList { cursor: self.cursor }
+                        } else {
+                            OvermapMode::Map
+                        };
+                        return (true, None);
+                    }
+                    _ if key_code == KEY_ESCAPE => {
+                        self.overmap_mode = if from_list {
+                            OvermapMode::NotesList { cursor: self.cursor }
+                        } else {
+                            OvermapMode::Map
+                        };
+                        return (true, None);
+                    }
+                    _ => return (false, None),
+                }
+            }
+            OvermapMode::NotesList { cursor } => {
+                let notes = view.overmap.as_ref().map(|v| v.notes.clone()).unwrap_or_default();
+                let len = notes.len();
+                let cur = cursor.min(len.saturating_sub(1));
+                self.cursor = cur;
+                match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.overmap_mode = OvermapMode::Map;
+                        return (true, None);
+                    }
+                    k if k == KEY_ENTER => {
+                        if let Some((pos, _)) = notes.get(cur) {
+                            self.overmap_cursor = *pos;
+                        }
+                        self.overmap_mode = OvermapMode::Map;
+                        return (true, None);
+                    }
+                    k if k == KEY_DOWN => {
+                        if cur + 1 < len {
+                            self.overmap_mode = OvermapMode::NotesList { cursor: cur + 1 };
+                            return (true, None);
+                        }
+                        return (false, None);
+                    }
+                    k if k == KEY_UP => {
+                        if cur > 0 {
+                            self.overmap_mode = OvermapMode::NotesList { cursor: cur - 1 };
+                            return (true, None);
+                        }
+                        return (false, None);
+                    }
+                    _ => {}
+                }
+                return match ch {
+                    Some('q' | 'Q') => {
+                        self.overmap_mode = OvermapMode::Map;
+                        (true, None)
+                    }
+                    Some('j') if cur + 1 < len => {
+                        self.overmap_mode = OvermapMode::NotesList { cursor: cur + 1 };
+                        (true, None)
+                    }
+                    Some('k') if cur > 0 => {
+                        self.overmap_mode = OvermapMode::NotesList { cursor: cur - 1 };
+                        (true, None)
+                    }
+                    // OVERMAP_NOTES: EDIT_NOTE E, DELETE_NOTE
+                    // D, MARK_DANGER R on the selected note.
+                    Some('E') => match notes.get(cur) {
+                        Some((pos, note)) => {
+                            self.overmap_mode = OvermapMode::NoteEntry {
+                                pos: *pos,
+                                buf: note.text.clone(),
+                                then_danger: false,
+                                from_list: true,
+                            };
+                            (true, None)
+                        }
+                        None => (false, None),
+                    },
+                    Some('D') => match notes.get(cur) {
+                        Some((pos, _)) => {
+                            self.overmap_mode = OvermapMode::Confirm {
+                                prompt: "Really delete note?".to_string(),
+                                action: OvermapAction::DeleteNote { pos: *pos },
+                                from_list: true,
+                            };
+                            (true, None)
+                        }
+                        None => (false, None),
+                    },
+                    Some('R') => match notes.get(cur) {
+                        Some((pos, note)) => {
+                            if note.danger_radius.is_some() {
+                                self.overmap_mode = OvermapMode::Confirm {
+                                    prompt: "Remove dangerous mark?".to_string(),
+                                    action: OvermapAction::MarkDanger { pos: *pos, radius: None },
+                                    from_list: true,
+                                };
+                            } else {
+                                self.overmap_mode = OvermapMode::DangerRadius {
+                                    pos: *pos,
+                                    buf: String::new(),
+                                    from_list: true,
+                                };
+                            }
+                            (true, None)
+                        }
+                        None => (false, None),
+                    },
+                    _ => (false, None),
+                }
+            }
+            OvermapMode::SearchEntry { mut buf } => {
+                match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.overmap_mode = OvermapMode::Map;
+                        return (true, None);
+                    }
+                    k if k == KEY_BACKSPACE => {
+                        buf.pop();
+                        self.overmap_mode = OvermapMode::SearchEntry { buf };
+                        return (true, None);
+                    }
+                    k if k == KEY_ENTER => {
+                        if buf.is_empty() {
+                            self.overmap_mode = OvermapMode::Map;
+                            return (true, None);
+                        }
+                        // CDDA search(): notes + seen terrain
+                        // names matching the term (comma =
+                        // any, -term = exclude; bounded to
+                        // the published cells).
+                        let term = buf.to_lowercase();
+                        let mut results: Vec<[i32; 3]> = Vec::new();
+                        if let Some(v) = &view.overmap {
+                            for cell in &v.cells {
+                                let hay = format!(
+                                    "{} {}",
+                                    cell.name,
+                                    cell.note.as_deref().unwrap_or("")
+                                )
+                                .to_lowercase();
+                                if cell.explored && hay.contains(&term) {
+                                    results.push(cell.pos);
+                                }
+                            }
+                            for (pos, note) in &v.notes {
+                                if note.text.to_lowercase().contains(&term)
+                                    && !results.contains(pos)
+                                {
+                                    results.push(*pos);
+                                }
+                            }
+                        }
+                        results.sort_by_key(|p| {
+                            (p[0] - self.overmap_cursor[0]).abs()
+                                + (p[1] - self.overmap_cursor[1]).abs()
+                        });
+                        if results.is_empty() {
+                            self.overmap_notice =
+                                format!("No results found for \"{buf}\".");
+                            self.overmap_mode = OvermapMode::Map;
+                            return (true, None);
+                        }
+                        let prev_cursor = self.overmap_cursor;
+                        self.overmap_cursor = results[0];
+                        self.overmap_mode = OvermapMode::SearchResults {
+                            term: buf,
+                            results,
+                            idx: 0,
+                            prev_cursor,
+                        };
+                        return (true, None);
+                    }
+                    k if (32..127).contains(&k) => {
+                        if let Some(c) = ch {
+                            buf.push(c);
+                        }
+                        self.overmap_mode = OvermapMode::SearchEntry { buf };
+                        return (true, None);
+                    }
+                    _ => return (false, None),
+                }
+            }
+            OvermapMode::SearchResults { term, results, idx, prev_cursor } => {
+                match key_code {
+                    k if k == KEY_ENTER => {
+                        self.overmap_mode = OvermapMode::Map;
+                        return (true, None);
+                    }
+                    k if k == KEY_ESCAPE => {
+                        self.overmap_cursor = prev_cursor;
+                        self.overmap_mode = OvermapMode::Map;
+                        return (true, None);
+                    }
+                    k if k == KEY_TAB => {
+                        let next = (idx + 1) % results.len();
+                        self.overmap_cursor = results[next];
+                        self.overmap_mode = OvermapMode::SearchResults {
+                            term,
+                            results,
+                            idx: next,
+                            prev_cursor,
+                        };
+                        return (true, None);
+                    }
+                    _ => return (false, None),
+                }
+            }
+            OvermapMode::Map => {}
+        }
+
+        // Map mode.
+        let step = if self.overmap_toggles.fast_scroll { FAST_SCROLL_OFFSET } else { 1 };
+        let dir = match key_code {
+            k if k == KEY_LEFT => Some((-1, 0)),
+            k if k == KEY_RIGHT => Some((1, 0)),
+            k if k == KEY_UP => Some((0, -1)),
+            k if k == KEY_DOWN => Some((0, 1)),
+            k => keypad_dir(k),
+        }
+        .or_else(|| match ch {
+            Some('h') => Some((-1, 0)),
+            Some('j') => Some((0, 1)),
+            Some('k') => Some((0, -1)),
+            Some('l') => Some((1, 0)),
+            Some('y') => Some((-1, -1)),
+            Some('u') => Some((1, -1)),
+            Some('b') => Some((-1, 1)),
+            Some('n') => Some((1, 1)),
+            _ => None,
+        });
+        if let Some((dx, dy)) = dir {
+            self.overmap_cursor[0] += dx * step;
+            self.overmap_cursor[1] += dy * step;
+            return (true, None);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE || k == KEY_ENTER => {
+                // QUIT (Esc) / CONFIRM (Enter) close the map
+                // (back to Zones when opened from there,
+                // slice 7 SHOW_ZONE_ON_MAP).
+                self.close_overmap();
+                return (true, None);
+            }
+            k if k == KEY_KEYPAD_0 => {
+                if let Some(v) = &view.overmap {
+                    self.overmap_cursor = v.player;
+                }
+                return (true, None);
+            }
+            k if k == KEY_PAGE_UP => {
+                self.overmap_cursor[2] =
+                    (self.overmap_cursor[2] + 1).min(OVERMAP_HEIGHT);
+                return (true, None);
+            }
+            k if k == KEY_PAGE_DOWN => {
+                self.overmap_cursor[2] =
+                    (self.overmap_cursor[2] - 1).max(-OVERMAP_DEPTH);
+                return (true, None);
+            }
+            _ => {}
+        }
+        let Some(c) = ch else { return (false, None) };
+        let t = &mut self.overmap_toggles;
+        match c {
+            // QUIT: m / q / Q / Space.
+            'm' | 'q' | 'Q' | ' ' => {
+                self.close_overmap();
+                (true, None)
+            }
+            // CENTER (0): on the player.
+            '0' => {
+                if let Some(v) = &view.overmap {
+                    self.overmap_cursor = v.player;
+                }
+                (true, None)
+            }
+            // LEVEL_UP / LEVEL_DOWN.
+            '<' => {
+                self.overmap_cursor[2] =
+                    (self.overmap_cursor[2] + 1).min(OVERMAP_HEIGHT);
+                (true, None)
+            }
+            '>' => {
+                self.overmap_cursor[2] =
+                    (self.overmap_cursor[2] - 1).max(-OVERMAP_DEPTH);
+                (true, None)
+            }
+            // zoom_in / zoom_out (glyph-grid scale).
+            'z' => {
+                self.overmap_zoom = (self.overmap_zoom + 1).min(2);
+                (true, None)
+            }
+            'Z' => {
+                self.overmap_zoom = self.overmap_zoom.saturating_sub(1);
+                (true, None)
+            }
+            // look (;): look around at the cursor cell.
+            ';' => (true, Some(OvermapAction::Look { pos: self.overmap_cursor })),
+            // CREATE_NOTE (N): create/edit at cursor.
+            'N' => {
+                let pos = self.overmap_cursor;
+                let buf = view
+                    .overmap
+                    .as_ref()
+                    .and_then(|v| v.notes.iter().find(|(p, _)| *p == pos))
+                    .map(|(_, n)| n.text.clone())
+                    .unwrap_or_default();
+                self.overmap_mode = OvermapMode::NoteEntry {
+                    pos,
+                    buf,
+                    then_danger: false,
+                    from_list: false,
+                };
+                (true, None)
+            }
+            // DELETE_NOTE (D): query_yn when a note exists.
+            'D' => {
+                let pos = self.overmap_cursor;
+                let has = view
+                    .overmap
+                    .as_ref()
+                    .is_some_and(|v| v.notes.iter().any(|(p, _)| *p == pos));
+                if has {
+                    self.overmap_mode = OvermapMode::Confirm {
+                        prompt: "Really delete note?".to_string(),
+                        action: OvermapAction::DeleteNote { pos },
+                        from_list: false,
+                    };
+                    (true, None)
+                } else {
+                    (false, None)
+                }
+            }
+            // MARK_DANGER (R): remove (query_yn), radius
+            // prompt, or create a danger note first.
+            'R' => {
+                let pos = self.overmap_cursor;
+                let note = view
+                    .overmap
+                    .as_ref()
+                    .and_then(|v| v.notes.iter().find(|(p, _)| *p == pos))
+                    .map(|(_, n)| n.clone());
+                match note {
+                    Some(n) if n.danger_radius.is_some() => {
+                        self.overmap_mode = OvermapMode::Confirm {
+                            prompt: "Remove dangerous mark?".to_string(),
+                            action: OvermapAction::MarkDanger { pos, radius: None },
+                            from_list: false,
+                        };
+                    }
+                    Some(_) => {
+                        self.overmap_mode = OvermapMode::DangerRadius {
+                            pos,
+                            buf: String::new(),
+                            from_list: false,
+                        };
+                    }
+                    None => {
+                        self.overmap_mode = OvermapMode::NoteEntry {
+                            pos,
+                            buf: String::new(),
+                            then_danger: true,
+                            from_list: false,
+                        };
+                    }
+                }
+                (true, None)
+            }
+            // LIST_NOTES (L).
+            'L' => {
+                let notes = view.overmap.as_ref().map(|v| &v.notes);
+                let cursor = notes
+                    .and_then(|ns| ns.iter().position(|(p, _)| *p == self.overmap_cursor))
+                    .unwrap_or(0);
+                self.cursor = cursor;
+                self.overmap_mode = OvermapMode::NotesList { cursor };
+                (true, None)
+            }
+            // SEARCH (/).
+            '/' => {
+                self.overmap_mode = OvermapMode::SearchEntry { buf: String::new() };
+                (true, None)
+            }
+            // Toggles. CDDA blinking/overlays interplay:
+            // turning blinking off forces overlays on;
+            // toggling overlays while blinking turns
+            // blinking off (overmap_ui.cpp). The sim has
+            // no blink timer: overlays render in their
+            // shown phase (declared).
+            'B' => {
+                t.blinking = !t.blinking;
+                if !t.blinking {
+                    t.overlays = true;
+                }
+                self.overmap_notice =
+                    format!("Blinking: {}", if t.blinking { "on" } else { "off" });
+                (true, None)
+            }
+            'O' => {
+                if t.blinking {
+                    t.blinking = false;
+                    t.overlays = false;
+                } else {
+                    t.overlays = !t.overlays;
+                }
+                self.overmap_notice =
+                    format!("Overlays: {}", if t.overlays { "on" } else { "off" });
+                (true, None)
+            }
+            'G' => {
+                t.map_notes = !t.map_notes;
+                self.overmap_notice =
+                    format!("Map notes: {}", if t.map_notes { "on" } else { "off" });
+                (true, None)
+            }
+            'C' => {
+                t.city_labels = !t.city_labels;
+                self.overmap_notice =
+                    format!("City labels: {}", if t.city_labels { "on" } else { "off" });
+                (true, None)
+            }
+            'A' => {
+                t.land_use_codes = !t.land_use_codes;
+                self.overmap_notice = format!(
+                    "Land use codes: {}",
+                    if t.land_use_codes { "on" } else { "off" }
+                );
+                (true, None)
+            }
+            'V' => {
+                t.map_reveals = !t.map_reveals;
+                self.overmap_notice = format!(
+                    "Map reveals: {}",
+                    if t.map_reveals { "on" } else { "off" }
+                );
+                (true, None)
+            }
+            // Layers the sim does not have: toggle state
+            // is real, the legend says there is no such
+            // layer — never faked content.
+            'H' => {
+                t.hordes = !t.hordes;
+                self.overmap_notice = if t.hordes {
+                    "(no horde layer in sim)".to_string()
+                } else {
+                    "Hordes: off".to_string()
+                };
+                (true, None)
+            }
+            'w' => {
+                t.weather = !t.weather;
+                self.overmap_notice = if t.weather {
+                    "(no per-cell weather layer)".to_string()
+                } else {
+                    "Weather: off".to_string()
+                };
+                (true, None)
+            }
+            'T' => {
+                t.forest_trails = !t.forest_trails;
+                self.overmap_notice = if t.forest_trails {
+                    "(no forest-trail layer)".to_string()
+                } else {
+                    "Forest trails: off".to_string()
+                };
+                (true, None)
+            }
+            // TOGGLE_EXPLORED (E): real per-cell state.
+            'E' => (true, Some(OvermapAction::ToggleExplored { pos: self.overmap_cursor })),
+            // TOGGLE_FAST_TRAVEL (x/X): state only.
+            'x' | 'X' => {
+                t.fast_travel = !t.fast_travel;
+                self.overmap_notice = format!(
+                    "Fast travel: {}",
+                    if t.fast_travel { "on" } else { "off" }
+                );
+                (true, None)
+            }
+            // TOGGLE_FAST_SCROLL (f).
+            'f' => {
+                t.fast_scroll = !t.fast_scroll;
+                self.overmap_notice = format!(
+                    "Fast scroll: {}",
+                    if t.fast_scroll { "on" } else { "off" }
+                );
+                (true, None)
+            }
+            // CHOOSE_DESTINATION (W): destination marker.
+            'W' => (true, Some(OvermapAction::ChooseDestination { pos: self.overmap_cursor })),
+            // CENTER_ON_DESTINATION (c).
+            'c' => {
+                if let Some(d) = view.overmap.as_ref().and_then(|v| v.destination) {
+                    self.overmap_cursor = d;
+                    (true, None)
+                } else {
+                    (false, None)
+                }
+            }
+            // GO_TO_DESTINATION (g): world refuses travel
+            // execution (declared, no worldgen travel).
+            'g' => (true, Some(OvermapAction::GoToDestination)),
+            // MISSIONS (M): slice 5; world declares the gap.
+            'M' => (true, Some(OvermapAction::Missions)),
+            _ => (false, None),
+        }
+    }
+
+    /// Overmap (slice 4): Classic glyph grid + legend
+    /// sidebar (CDDA draw_ascii + draw_om_sidebar shape).
+    /// The sprite layer over the published ids is the
+    /// named engine remainder (overmap.rs); this grid is
+    /// the no-tileset fallback + parity oracle, rendered
+    /// in both styles (interim rule).
+    fn render_overmap(&mut self, view: &UiView, layout: &Layout) {
+        let (map_w, map_h, legend_x) = self.overmap_geometry(layout);
+        let (sx, sy) = self.overmap_scale();
+        let toggles = self.overmap_toggles;
+        let cursor = self.overmap_cursor;
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(1, 0, "Overmap", COL_ACCENT, COL_BG);
+        let Some(om) = &view.overmap else {
+            g.text(1, 1, "(no overmap data)", COL_DIM, COL_BG);
+            return;
+        };
+        // Danger-area cells (within a danger note's radius).
+        let danger_cells: Vec<([i32; 3], i32)> = om
+            .notes
+            .iter()
+            .filter_map(|(p, n)| n.danger_radius.map(|r| (*p, r)))
+            .collect();
+        let origin = [
+            cursor[0] - (map_w as i32 / sx) / 2,
+            cursor[1] - (map_h as i32 / sy) / 2,
+        ];
+        for cell in &om.cells {
+            if cell.pos[2] != cursor[2] {
+                continue;
+            }
+            let gx = (cell.pos[0] - origin[0]) * sx;
+            let gy = 1 + (cell.pos[1] - origin[1]) * sy;
+            if gx < 0 || gy < 1 || gx as usize >= map_w || gy as usize > map_h {
+                continue;
+            }
+            let in_danger = toggles.overlays
+                && danger_cells.iter().any(|(p, r)| {
+                    (cell.pos[0] - p[0]).abs().max((cell.pos[1] - p[1]).abs()) <= *r
+                });
+            let mut bg = COL_BG;
+            if in_danger {
+                bg = [90, 30, 30, 255];
+            }
+            if toggles.map_reveals && cell.explored {
+                bg = COL_HILITE_BG;
+            }
+            if cell.is_destination && toggles.overlays {
+                bg = [90, 80, 30, 255];
+            }
+            if cell.is_cursor {
+                bg = COL_HILITE_BG;
+            }
+            let (glyph, fg) = if cell.is_player && toggles.overlays {
+                ('@', COL_WHITE)
+            } else if toggles.overlays && cell.zone_marker.is_some() {
+                // Slice 7 displayed-zone marker.
+                ('Z', COL_YELLOW)
+            } else if toggles.overlays && toggles.map_notes && cell.note_glyph.is_some() {
+                (
+                    cell.note_glyph.unwrap(),
+                    if cell.danger_radius.is_some() { COL_LIGHT_RED } else { COL_YELLOW },
+                )
+            } else if toggles.land_use_codes {
+                (cell.land_use_glyph.unwrap_or(cell.glyph), cell.color)
+            } else {
+                (cell.glyph, cell.color)
+            };
+            for dy in 0..sy {
+                for dx in 0..sx {
+                    let ch = if dx == 0 && dy == 0 { glyph } else { ' ' };
+                    g.put((gx + dx) as usize, (gy + dy) as usize, ch, fg, bg);
+                }
+            }
+        }
+        // City label (scene place name at the player cell).
+        if toggles.city_labels && !om.place_name.is_empty() {
+            let gx = (om.player[0] - origin[0]) * sx + 2;
+            let gy = 1 + (om.player[1] - origin[1]) * sy;
+            if gx >= 0 && gy >= 1 && (gx as usize) < map_w && (gy as usize) <= map_h {
+                let label: String = om
+                    .place_name
+                    .chars()
+                    .take(map_w.saturating_sub(gx as usize))
+                    .collect();
+                g.text(gx as usize, gy as usize, &label, COL_LIGHT_GREEN, COL_BG);
+            }
+        }
+        // Legend sidebar.
+        let lx = legend_x;
+        let mut ly = 0usize;
+        let mut line = |g: &mut CellGrid, text: &str, fg: [u8; 4]| {
+            if ly < layout.rows {
+                let text: String = text
+                    .chars()
+                    .take(layout.cols.saturating_sub(lx + 1))
+                    .collect();
+                g.text(lx, ly, &text, fg, COL_BG);
+                ly += 1;
+            }
+        };
+        line(g, &format!("Overmap  z={}", cursor[2]), COL_ACCENT);
+        if toggles.city_labels {
+            line(g, &om.place_name, COL_LIGHT_GREEN);
+        }
+        if let Some(cell) = om.cursor_cell() {
+            line(
+                g,
+                &format!("{} ({}, {}, {})", cell.name, cursor[0], cursor[1], cursor[2]),
+                COL_FG,
+            );
+            line(g, &format!("sprite: {}", cell.sprite_id), COL_DIM);
+            if let Some(note) = &cell.note {
+                let (_, off) = crate::overmap::note_display(note);
+                line(g, &format!("Note: {}", &note[off.min(note.len())..]), COL_YELLOW);
+            }
+            if let Some(r) = cell.danger_radius {
+                line(g, &format!("DANGEROUS AREA! (R={r})"), COL_LIGHT_RED);
+            }
+            if let Some(zone) = &cell.zone_marker {
+                line(g, &format!("Zone: {zone}"), COL_YELLOW);
+            }
+        }
+        if let Some(d) = om.destination {
+            line(g, &format!("Destination: ({}, {}, {})", d[0], d[1], d[2]), COL_YELLOW);
+        }
+        if toggles.fast_travel {
+            line(g, "Fast travel: on", COL_YELLOW);
+        }
+        if !self.overmap_notice.is_empty() {
+            // Wrap the notice to the legend width.
+            let notice = self.overmap_notice.clone();
+            let width = layout.cols.saturating_sub(lx + 1).max(10);
+            let mut cur = String::new();
+            for word in notice.split_whitespace() {
+                if !cur.is_empty() && cur.len() + 1 + word.len() > width {
+                    line(g, &cur, COL_LIGHT_BLUE);
+                    cur = word.to_string();
+                } else {
+                    if !cur.is_empty() {
+                        cur.push(' ');
+                    }
+                    cur.push_str(word);
+                }
+            }
+            if !cur.is_empty() {
+                line(g, &cur, COL_LIGHT_BLUE);
+            }
+        }
+        line(g, "", COL_DIM);
+        let on_off = |b: bool| if b { "on" } else { "off" };
+        for (label, val) in [
+            ("Overlays", toggles.overlays),
+            ("Blinking", toggles.blinking),
+            ("Map notes", toggles.map_notes),
+            ("City labels", toggles.city_labels),
+            ("Land use codes", toggles.land_use_codes),
+            ("Map reveals", toggles.map_reveals),
+            ("Hordes", toggles.hordes),
+            ("Weather", toggles.weather),
+            ("Forest trails", toggles.forest_trails),
+            ("Fast travel", toggles.fast_travel),
+            ("Fast scroll", toggles.fast_scroll),
+        ] {
+            line(g, &format!("{label}: {}", on_off(val)), COL_DIM);
+        }
+        line(g, "", COL_DIM);
+        for hint in [
+            "hjkl/yubn move  0 center",
+            "N note  D delete  R danger",
+            "L notes  / search  ; look",
+            "W destination  g go  c center",
+            "O/C/G/A/V/H/w/T/B/E toggles",
+            "x fast travel  f fast scroll",
+            "z/Z zoom  </> level",
+            "m/Esc/q close",
+        ] {
+            line(g, hint, COL_DIM);
+        }
+        // Modal sub-mode surfaces.
+        match &self.overmap_mode {
+            OvermapMode::Map => {}
+            OvermapMode::NoteEntry { buf, then_danger, .. } => {
+                let title = if *then_danger { "Create a danger note." } else { "Note:" };
+                let y = layout.rows.saturating_sub(2);
+                g.fill_bg(0, y, layout.cols, 1, COL_HILITE_BG);
+                g.text(1, y, &format!("{title} {buf}_"), COL_YELLOW, COL_HILITE_BG);
+            }
+            OvermapMode::DangerRadius { buf, .. } => {
+                let y = layout.rows.saturating_sub(2);
+                g.fill_bg(0, y, layout.cols, 1, COL_HILITE_BG);
+                g.text(
+                    1,
+                    y,
+                    &format!("Danger radius in overmap squares? (0-20) {buf}_"),
+                    COL_LIGHT_RED,
+                    COL_HILITE_BG,
+                );
+            }
+            OvermapMode::Confirm { prompt, .. } => {
+                let y = layout.rows.saturating_sub(2);
+                g.fill_bg(0, y, layout.cols, 1, COL_HILITE_BG);
+                g.text(1, y, &format!("{prompt} (y/n)"), COL_YELLOW, COL_HILITE_BG);
+            }
+            OvermapMode::SearchEntry { buf } => {
+                let y = layout.rows.saturating_sub(2);
+                g.fill_bg(0, y, layout.cols, 1, COL_HILITE_BG);
+                g.text(1, y, &format!("Search term: {buf}_"), COL_YELLOW, COL_HILITE_BG);
+            }
+            OvermapMode::SearchResults { term, results, idx, .. } => {
+                let y = layout.rows.saturating_sub(2);
+                g.fill_bg(0, y, layout.cols, 1, COL_HILITE_BG);
+                g.text(
+                    1,
+                    y,
+                    &format!(
+                        "Search: {term}  {}/{}  Tab next  Enter confirm  Esc quit",
+                        idx + 1,
+                        results.len()
+                    ),
+                    COL_YELLOW,
+                    COL_HILITE_BG,
+                );
+            }
+            OvermapMode::NotesList { cursor: list_cursor } => {
+                // Notes list over the legend (CDDA uilist).
+                let x0 = legend_x.saturating_sub(20);
+                let w = layout.cols.saturating_sub(x0);
+                g.fill_bg(x0, 0, w, layout.rows, COL_BG);
+                g.text_bold(
+                    x0 + 1,
+                    0,
+                    &format!("Map notes ({})", om.notes.len()),
+                    COL_ACCENT,
+                    COL_BG,
+                );
+                g.text(
+                    x0 + 1,
+                    1,
+                    "Enter center  E edit  R danger  D delete  Esc close",
+                    COL_DIM,
+                    COL_BG,
+                );
+                for (i, (pos, note)) in om.notes.iter().enumerate() {
+                    let y = 3 + i;
+                    if y >= layout.rows.saturating_sub(1) {
+                        break;
+                    }
+                    let (glyph, off) = crate::overmap::note_display(&note.text);
+                    let danger = match note.danger_radius {
+                        Some(r) => format!("  DANGEROUS AREA! (R={r})"),
+                        None => String::new(),
+                    };
+                    let marker = if i == *list_cursor { ">" } else { " " };
+                    let bg = if i == *list_cursor { COL_HILITE_BG } else { COL_BG };
+                    g.fill_bg(x0, y, w, 1, bg);
+                    g.text(
+                        x0 + 1,
+                        y,
+                        &format!(
+                            "{marker} [{glyph}] {}  ({}, {}){danger}",
+                            &note.text[off.min(note.text.len())..],
+                            pos[0],
+                            pos[1]
+                        ),
+                        COL_FG,
+                        bg,
+                    );
+                }
+                if om.notes.is_empty() {
+                    g.text(x0 + 1, 3, "(no map notes)", COL_DIM, COL_BG);
+                }
+            }
+        }
+    }
+
+    // ---- Classic-menus slice 5: missions / factions /
+    // diary / scores -----------------------------------
+    //
+    // Interim Classic in both styles (no MenuView/HudView
+    // publish), exactly as slices 1-4. Keys are CDDA's
+    // contexts (mission_ui.cpp, faction.cpp display(),
+    // diary_ui.cpp, scores_ui.cpp): navigate_ui_list
+    // (j/k/arrows/PgUp/PgDn/Home/End), leftright +
+    // NEXT_TAB for tabs/panes (PREV_TAB/BackTab is not
+    // representable in sim input — the crafting
+    // declaration), CONFIRM, QUIT (Esc/q/Q/space, the
+    // generic QUIT binding), HELP_KEYBINDINGS (`?`,
+    // world-intercepted). World-mutating keys return an
+    // action for the centralized rules.rs dispatchers.
+
+    fn mission_tab_status(tab: usize) -> crate::missions::MissionStatus {
+        use crate::missions::MissionStatus;
+        match tab {
+            1 => MissionStatus::Completed,
+            2 => MissionStatus::Failed,
+            _ => MissionStatus::Active,
+        }
+    }
+
+    /// Missions in the current tab, add order.
+    fn mission_rows<'a>(&self, view: &'a UiView) -> Vec<&'a UiMission> {
+        let status = Self::mission_tab_status(self.mission_tab);
+        view.missions.iter().filter(|m| m.status == status).collect()
+    }
+
+    /// Missions keys. Returns (changed, action).
+    pub fn apply_missions_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<MissionAction>) {
+        let len = self.mission_rows(view).len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return (changed, None);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = self.mission_prev;
+                return (true, None);
+            }
+            k if k == KEY_TAB || k == KEY_RIGHT => {
+                self.mission_tab = (self.mission_tab + 1) % 3;
+                self.cursor = 0;
+                return (true, None);
+            }
+            k if k == KEY_LEFT => {
+                self.mission_tab = (self.mission_tab + 2) % 3;
+                self.cursor = 0;
+                return (true, None);
+            }
+            k if k == KEY_ENTER => {
+                // CONFIRM: set current objective, ACTIVE
+                // tab only (mission_ui.cpp).
+                if self.mission_tab == 0 {
+                    if let Some(m) = self.mission_rows(view).get(self.cursor) {
+                        return (true, Some(MissionAction::SetObjective { id: m.id }));
+                    }
+                }
+                return (false, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => {
+                self.state = self.mission_prev;
+                (true, None)
+            }
+            Some('l') => {
+                self.mission_tab = (self.mission_tab + 1) % 3;
+                self.cursor = 0;
+                (true, None)
+            }
+            Some('h') => {
+                self.mission_tab = (self.mission_tab + 2) % 3;
+                self.cursor = 0;
+                (true, None)
+            }
+            _ => (false, None),
+        }
+    }
+
+    /// Factions keys (pure view state: CONFIRM talks to a
+    /// follower / renames a camp in CDDA — the sim has
+    /// neither, so CONFIRM is an honest no-op, declared).
+
+    // ---- Slice 11: chat / dialogue / trade / npc menu ----
+
+    /// True while the chat sentence/emote text entry is up
+    /// (rules routes Text input here).
+    pub fn chat_capturing(&self) -> bool {
+        self.state == UiState::ChatMenu && self.chat_text.is_some()
+    }
+
+    pub fn dialogue_push_history(&mut self, speaker: &str, text: &str) {
+        self.dialogue_history
+            .push((speaker.to_string(), text.to_string()));
+        self.dialogue_scroll = 0;
+        self.cursor = 0;
+    }
+
+    pub fn set_npc_menu_detail(&mut self, lines: Vec<String>) {
+        self.npc_menu_detail = lines;
+    }
+
+    pub fn trade_marks(&self) -> [Vec<u16>; 2] {
+        self.trade_marks.clone()
+    }
+
+    pub fn set_trade_notice(&mut self, notice: String) {
+        self.trade_notice = notice;
+        self.trade_confirm = false;
+    }
+
+    pub fn trade_confirming(&self) -> bool {
+        self.trade_confirm
+    }
+
+    pub fn set_trade_confirm(&mut self, confirm: bool) {
+        self.trade_confirm = confirm;
+        if confirm {
+            self.trade_notice.clear();
+        }
+    }
+
+    fn trade_ensure_marks(&mut self, view: &UiView) {
+        if let Some(t) = &view.trade {
+            for (pane, rows) in [&t.npc_rows, &t.player_rows].into_iter().enumerate() {
+                if self.trade_marks[pane].len() != rows.len() {
+                    self.trade_marks[pane].resize(rows.len(), 0);
+                }
+            }
+        }
+    }
+
+    /// trade_ui `_balance`: owed + value you give - value
+    /// you take (cents). Positive = NPC owes you.
+    pub fn trade_balance(&self, view: &UiView) -> i64 {
+        let Some(t) = &view.trade else { return 0 };
+        let mut balance = t.owed_cents;
+        for (i, row) in t.player_rows.iter().enumerate() {
+            balance += row.price_cents * self.trade_marks[1].get(i).copied().unwrap_or(0) as i64;
+        }
+        for (i, row) in t.npc_rows.iter().enumerate() {
+            balance -= row.price_cents * self.trade_marks[0].get(i).copied().unwrap_or(0) as i64;
+        }
+        balance
+    }
+
+    /// Chat menu keys (game::chat uilist): entry hotkeys,
+    /// j/k + arrows + Enter, QUIT cancels (no turn). The
+    /// sentence/emote entries open the string_input text
+    /// entry (Enter commits, Esc cancels it).
+    pub fn apply_chat_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<ChatAction>) {
+        if let Some((kind, buf)) = &mut self.chat_text {
+            let kind = *kind;
+            match key_code {
+                k if k == KEY_ESCAPE => {
+                    self.chat_text = None;
+                    return (true, None);
+                }
+                k if k == KEY_ENTER => {
+                    let text = buf.trim().to_string();
+                    self.chat_text = None;
+                    return (true, Some(ChatAction::Text(kind, text)));
+                }
+                k if k == KEY_BACKSPACE => {
+                    buf.pop();
+                    return (true, None);
+                }
+                _ => {
+                    if let Some(c) = char::from_u32(key_code as u32) {
+                        if !c.is_control() && buf.chars().count() < 120 {
+                            buf.push(c);
+                            return (true, None);
+                        }
+                    }
+                    return (false, None);
+                }
+            }
+        }
+        let len = view.chat_entries.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return (changed, None);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => return (true, Some(ChatAction::Cancel)),
+            k if k == KEY_ENTER => {
+                if self.cursor < len {
+                    return (true, Some(ChatAction::Choose(self.cursor)));
+                }
+                return (false, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => (true, Some(ChatAction::Cancel)),
+            Some(c) => match view.chat_entries.iter().position(|e| e.key == c) {
+                Some(i) => {
+                    self.cursor = i;
+                    (true, Some(ChatAction::Choose(i)))
+                }
+                None => (false, None),
+            },
+            None => (false, None),
+        }
+    }
+
+    /// Start the sentence/emote text entry (rules calls
+    /// this when the entry is chosen; the entry itself is
+    /// not executed until text commits).
+    pub fn chat_begin_text(&mut self, kind: crate::npc::ChatKind) {
+        self.chat_text = Some((kind, String::new()));
+    }
+
+    /// "Talk to whom?" keys (creature_select_menu uilist
+    /// MENU_AUTOASSIGN): a/b/c… hotkeys, nav, Enter, QUIT.
+    pub fn apply_chat_select_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<ChatSelectAction>) {
+        let len = view.chat_select.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return (changed, None);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => return (true, Some(ChatSelectAction::Cancel)),
+            k if k == KEY_ENTER => {
+                if self.cursor < len {
+                    return (true, Some(ChatSelectAction::Choose(self.cursor)));
+                }
+                return (false, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => (true, Some(ChatSelectAction::Cancel)),
+            Some(c) if c.is_ascii_lowercase() => {
+                let i = (c as usize) - ('a' as usize);
+                if i < len {
+                    self.cursor = i;
+                    (true, Some(ChatSelectAction::Choose(i)))
+                } else {
+                    (false, None)
+                }
+            }
+            _ => (false, None),
+        }
+    }
+
+    /// Dialogue keys (DIALOGUE_CHOOSE_RESPONSE +
+    /// dialogue::opt): response hotkeys (alphabets skipping
+    /// j/k/q and the side actions), j/k/arrows/Home/End/
+    /// PgUp/PgDn move, Enter CONFIRM, Esc/q/Q/space QUIT,
+    /// L/S/A/Y/O side actions, </, and >/.. scroll the
+    /// history infobox.
+    pub fn apply_dialogue_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<DialogueAction>) {
+        let Some(d) = &view.dialogue else {
+            return (false, None);
+        };
+        let len = d.responses.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return (changed, None);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => return (true, Some(DialogueAction::Quit)),
+            k if k == KEY_ENTER => {
+                if self.cursor < len {
+                    return (true, Some(DialogueAction::Choose(self.cursor)));
+                }
+                return (false, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => (true, Some(DialogueAction::Quit)),
+            Some(c @ ('L' | 'S' | 'A' | 'Y' | 'O')) => {
+                (true, Some(DialogueAction::Side(c)))
+            }
+            Some('<' | ',') => {
+                self.dialogue_scroll = self.dialogue_scroll.saturating_add(1);
+                (true, None)
+            }
+            Some('>' | '.') => {
+                self.dialogue_scroll = self.dialogue_scroll.saturating_sub(1);
+                (true, None)
+            }
+            Some(c) => match d.hotkeys.iter().position(|&h| h == c) {
+                Some(i) => {
+                    self.cursor = i;
+                    (true, Some(DialogueAction::Choose(i)))
+                }
+                None => (false, None),
+            },
+            None => (false, None),
+        }
+    }
+
+    /// Trade keys (INVENTORY context + trade_selector):
+    /// Tab SWITCH_LISTS, l/Right/6 TOGGLE_ENTRY, =/+ and -
+    /// count, j/k/arrows nav, F1 AUTO_BALANCE, F2
+    /// BANK_BALANCE, Enter CONFIRM (deal query / refusal
+    /// via rules), Esc/q/Q QUIT. Space is QUIT in this
+    /// context too (generic QUIT binding) — marking is
+    /// TOGGLE_ENTRY, never Space.
+    pub fn apply_trade_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<TradeAction>) {
+        self.trade_ensure_marks(view);
+        if self.trade_confirm {
+            return match char::from_u32(key_code as u32) {
+                Some('y' | 'Y') => {
+                    // Flag stays set: rules reads it to
+                    // distinguish the deal-query acceptance
+                    // from the first CONFIRM, then clears it.
+                    (true, Some(TradeAction::Confirm))
+                }
+                Some('n' | 'N') => {
+                    self.trade_confirm = false;
+                    (true, None)
+                }
+                _ if key_code == KEY_ESCAPE => {
+                    self.trade_confirm = false;
+                    (true, None)
+                }
+                _ => (false, None),
+            };
+        }
+        let Some(t) = &view.trade else {
+            return (false, None);
+        };
+        let pane = if self.trade_focus_npc { 0 } else { 1 };
+        let rows = if pane == 0 { &t.npc_rows } else { &t.player_rows };
+        let len = rows.len();
+        if self.trade_cursors[pane] >= len {
+            self.trade_cursors[pane] = len.saturating_sub(1);
+        }
+        self.cursor = self.trade_cursors[pane];
+        match key_code {
+            k if k == KEY_ESCAPE => return (true, Some(TradeAction::Cancel)),
+            k if k == KEY_TAB => {
+                self.trade_focus_npc = !self.trade_focus_npc;
+                self.cursor = self.trade_cursors[if self.trade_focus_npc { 0 } else { 1 }];
+                return (true, None);
+            }
+            k if k == KEY_ENTER => return (true, Some(TradeAction::Confirm)),
+            k if k == KEY_F1 => {
+                // autobalance (trade_ui.cpp): mark more of
+                // the highlighted row to close the balance.
+                let balance = self.trade_balance(view);
+                let sign: i64 = if pane == 1 { -1 } else { 1 };
+                if (sign < 0 && balance < 0) || (sign > 0 && balance > 0) {
+                    if let Some(row) = rows.get(self.trade_cursors[pane]) {
+                        let price = row.price_cents * sign;
+                        if price != 0 {
+                            let num = balance as f64 / price as f64;
+                            let extra = if sign < 0 { num.ceil() } else { num.floor() };
+                            let cur = self.trade_marks[pane][self.trade_cursors[pane]];
+                            let avail = row.count.saturating_sub(cur);
+                            let add = (extra.max(0.0) as u16).min(avail);
+                            if add > 0 && (pane == 0 || row.sellable) {
+                                self.trade_marks[pane][self.trade_cursors[pane]] =
+                                    cur + add;
+                                return (true, None);
+                            }
+                        }
+                    }
+                }
+                return (false, None);
+            }
+            k if k == KEY_F1 + 1 => {
+                // CAPITALISM option off (CDDA default): the
+                // popup line, as a notice.
+                self.trade_notice =
+                    "Your promises of digital payment mean nothing here.".to_string();
+                return (true, None);
+            }
+            k if k == KEY_RIGHT => return (self.trade_toggle(view, pane), None),
+            k if k == KEY_UP || k == KEY_DOWN || k == KEY_PAGE_UP || k == KEY_PAGE_DOWN
+                || k == KEY_HOME || k == KEY_END =>
+            {
+                let changed = self.classic_list_nav(key_code, len).unwrap_or(false);
+                self.trade_cursors[pane] = self.cursor;
+                return (changed, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => (true, Some(TradeAction::Cancel)),
+            Some('j' | 'k') => {
+                let changed = self.classic_list_nav(key_code, len).unwrap_or(false);
+                self.trade_cursors[pane] = self.cursor;
+                (changed, None)
+            }
+            Some('l' | '6') => (self.trade_toggle(view, pane), None),
+            Some('=' | '+') => (self.trade_adjust(view, pane, 1), None),
+            Some('-') => (self.trade_adjust(view, pane, -1), None),
+            _ => (false, None),
+        }
+    }
+
+    fn trade_toggle(&mut self, view: &UiView, pane: usize) -> bool {
+        let Some(t) = &view.trade else { return false };
+        let rows = if pane == 0 { &t.npc_rows } else { &t.player_rows };
+        let Some(row) = rows.get(self.trade_cursors[pane]) else {
+            return false;
+        };
+        if pane == 1 && !row.sellable {
+            self.trade_notice = format!("{} will never buy this.", t.npc_name);
+            return true;
+        }
+        let mark = &mut self.trade_marks[pane][self.trade_cursors[pane]];
+        *mark = if *mark == 0 { 1 } else { 0 };
+        self.trade_notice.clear();
+        true
+    }
+
+    fn trade_adjust(&mut self, view: &UiView, pane: usize, delta: i32) -> bool {
+        let Some(t) = &view.trade else { return false };
+        let rows = if pane == 0 { &t.npc_rows } else { &t.player_rows };
+        let Some(row) = rows.get(self.trade_cursors[pane]) else {
+            return false;
+        };
+        if pane == 1 && !row.sellable && delta > 0 {
+            self.trade_notice = format!("{} will never buy this.", t.npc_name);
+            return true;
+        }
+        let mark = &mut self.trade_marks[pane][self.trade_cursors[pane]];
+        let next = (*mark as i32 + delta).clamp(0, row.count as i32) as u16;
+        if next == *mark {
+            return false;
+        }
+        *mark = next;
+        self.trade_notice.clear();
+        true
+    }
+
+    /// Examine-NPC menu keys (npc_menu uilist): entry
+    /// hotkeys, nav, Enter, QUIT.
+    pub fn apply_npc_menu_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<NpcMenuAction>) {
+        let Some(m) = &view.npc_menu else {
+            return (false, None);
+        };
+        let len = m.entries.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return (changed, None);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => return (true, Some(NpcMenuAction::Cancel)),
+            k if k == KEY_ENTER => {
+                if self.cursor < len {
+                    return (true, Some(NpcMenuAction::Choose(self.cursor)));
+                }
+                return (false, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => (true, Some(NpcMenuAction::Cancel)),
+            Some(c) => match m.entries.iter().position(|(k, _, _)| *k == c) {
+                Some(i) => {
+                    self.cursor = i;
+                    (true, Some(NpcMenuAction::Choose(i)))
+                }
+                None => (false, None),
+            },
+            None => (false, None),
+        }
+    }
+
+    pub fn apply_factions_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        let len = if self.faction_tab == 2 {
+            view.factions.len()
+        } else {
+            0
+        };
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return changed;
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return true;
+            }
+            k if k == KEY_TAB || k == KEY_RIGHT => {
+                self.faction_tab = (self.faction_tab + 1) % 5;
+                self.cursor = 0;
+                return true;
+            }
+            k if k == KEY_LEFT => {
+                self.faction_tab = (self.faction_tab + 4) % 5;
+                self.cursor = 0;
+                return true;
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => {
+                self.state = UiState::Gameplay;
+                true
+            }
+            Some('l') => {
+                self.faction_tab = (self.faction_tab + 1) % 5;
+                self.cursor = 0;
+                true
+            }
+            Some('h') => {
+                self.faction_tab = (self.faction_tab + 4) % 5;
+                self.cursor = 0;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Diary keys. Returns (changed, action). Modal
+    /// sub-modes (edit/query) capture first.
+    pub fn apply_diary_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<DiaryAction>) {
+        let pages = view.diary.as_ref().map_or(0, |d| d.pages.len());
+        if self.diary_page >= pages {
+            self.diary_page = pages.saturating_sub(1);
+        }
+        match std::mem::replace(&mut self.diary_mode, DiaryMode::Normal) {
+            DiaryMode::Edit { idx, mut buf } => {
+                match key_code {
+                    k if k == KEY_ENTER => {
+                        return (true, Some(DiaryAction::SetPageText { idx, text: buf }));
+                    }
+                    k if k == KEY_ESCAPE => return (true, None),
+                    k if k == KEY_BACKSPACE => {
+                        buf.pop();
+                    }
+                    k if (32..127).contains(&k) => {
+                        if let Some(c) = char::from_u32(k as u32) {
+                            buf.push(c);
+                        }
+                    }
+                    _ => {}
+                }
+                self.diary_mode = DiaryMode::Edit { idx, buf };
+                return (true, None);
+            }
+            DiaryMode::ConfirmDelete { idx } => {
+                return match char::from_u32(key_code as u32) {
+                    Some('y' | 'Y') => (true, Some(DiaryAction::DeletePage { idx })),
+                    _ => (true, None),
+                };
+            }
+            DiaryMode::ConfirmExport => {
+                return match char::from_u32(key_code as u32) {
+                    Some('y' | 'Y') => (true, Some(DiaryAction::Export)),
+                    _ => (true, None),
+                };
+            }
+            DiaryMode::Normal => {}
+        }
+        // Pane navigation (leftright / NEXT_TAB cycles
+        // PAGE -> CHANGE -> TEXT, diary_ui.cpp).
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return (true, None);
+            }
+            k if k == KEY_TAB || k == KEY_RIGHT => {
+                self.diary_pane = (self.diary_pane + 1) % 3;
+                self.diary_scroll = 0;
+                return (true, None);
+            }
+            k if k == KEY_LEFT => {
+                self.diary_pane = (self.diary_pane + 2) % 3;
+                self.diary_scroll = 0;
+                return (true, None);
+            }
+            k if k == KEY_ENTER => {
+                // CONFIRM = edit text (string editor).
+                if pages > 0 {
+                    let text = view
+                        .diary
+                        .as_ref()
+                        .and_then(|d| d.pages.get(self.diary_page))
+                        .map(|p| p.text.clone())
+                        .unwrap_or_default();
+                    self.diary_mode = DiaryMode::Edit {
+                        idx: self.diary_page,
+                        buf: text,
+                    };
+                    return (true, None);
+                }
+                return (false, None);
+            }
+            k if k == KEY_UP || k == KEY_DOWN || k == KEY_PAGE_UP || k == KEY_PAGE_DOWN
+                || k == KEY_HOME || k == KEY_END =>
+            {
+                let delta = match key_code {
+                    k if k == KEY_UP => -1,
+                    k if k == KEY_DOWN => 1,
+                    k if k == KEY_PAGE_UP => -10,
+                    k if k == KEY_PAGE_DOWN => 10,
+                    k if k == KEY_HOME => i32::MIN / 2,
+                    _ => i32::MAX / 2,
+                };
+                return (self.diary_move(delta, view), None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            // QUIT (generic binding ESC/q/Q/SPACE).
+            Some('q' | 'Q' | ' ') => {
+                self.state = UiState::Gameplay;
+                (true, None)
+            }
+            Some('l') => {
+                self.diary_pane = (self.diary_pane + 1) % 3;
+                self.diary_scroll = 0;
+                (true, None)
+            }
+            Some('h') => {
+                self.diary_pane = (self.diary_pane + 2) % 3;
+                self.diary_scroll = 0;
+                (true, None)
+            }
+            Some('j') => (self.diary_move(1, view), None),
+            Some('k') => (self.diary_move(-1, view), None),
+            // NEW_PAGE (n): world creates, cursor follows
+            // to the new last page (rules.rs sets it via
+            // `diary_goto_last_page` after execution).
+            Some('n') => (true, Some(DiaryAction::NewPage)),
+            Some('d') => {
+                if pages > 0 {
+                    self.diary_mode = DiaryMode::ConfirmDelete {
+                        idx: self.diary_page,
+                    };
+                    (true, None)
+                } else {
+                    (false, None)
+                }
+            }
+            Some('e') => {
+                self.diary_mode = DiaryMode::ConfirmExport;
+                (true, None)
+            }
+            // VIEW_SCORES (v).
+            Some('v') => {
+                self.state = UiState::Scores;
+                self.scores_tab = 0;
+                (true, None)
+            }
+            _ => (false, None),
+        }
+    }
+
+    /// navigate_ui_list within the focused diary pane.
+    fn diary_move(&mut self, delta: i32, view: &UiView) -> bool {
+        let Some(diary) = &view.diary else {
+            return false;
+        };
+        let (cur, len) = match self.diary_pane {
+            0 => (self.diary_page, diary.pages.len()),
+            1 => (
+                self.diary_change,
+                diary
+                    .pages
+                    .get(self.diary_page)
+                    .map_or(0, |p| p.changes.len()),
+            ),
+            _ => (self.diary_scroll, usize::MAX / 2),
+        };
+        if len == 0 {
+            return false;
+        }
+        let next = (cur as i64 + delta as i64).clamp(0, len as i64 - 1) as usize;
+        if next == cur {
+            return false;
+        }
+        match self.diary_pane {
+            0 => {
+                self.diary_page = next;
+                self.diary_change = 0;
+                self.diary_scroll = 0;
+            }
+            1 => self.diary_change = next,
+            _ => self.diary_scroll = next,
+        }
+        true
+    }
+
+    /// After NEW_PAGE execution: cursor to the new page,
+    /// pane back to pages (diary_ui.cpp).
+    pub fn diary_goto_last_page(&mut self, pages: usize) {
+        self.diary_page = pages.saturating_sub(1);
+        self.diary_pane = 0;
+        self.diary_change = 0;
+        self.diary_scroll = 0;
+    }
+
+    /// Scores keys (pure view state; Esc/q returns to
+    /// Diary, the window it opened from).
+    pub fn apply_scores_key(&mut self, key_code: i32, _view: &UiView) -> bool {
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Diary;
+                return true;
+            }
+            k if k == KEY_TAB || k == KEY_RIGHT => {
+                self.scores_tab = (self.scores_tab + 1) % 4;
+                return true;
+            }
+            k if k == KEY_LEFT => {
+                self.scores_tab = (self.scores_tab + 3) % 4;
+                return true;
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => {
+                self.state = UiState::Diary;
+                true
+            }
+            Some('l') => {
+                self.scores_tab = (self.scores_tab + 1) % 4;
+                true
+            }
+            Some('h') => {
+                self.scores_tab = (self.scores_tab + 3) % 4;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    // ---- Classic-menus slice 6: bionics / mutations /
+    // medical / body status / sort armor -------------
+    //
+    // Keyboard is CDDA 0.I-1's contexts exactly
+    // (keybindings.json + bionics_ui.cpp /
+    // mutation_ui.cpp / medical_ui.cpp / bodygraph.cpp /
+    // armor_layers.cpp). Load-bearing subtleties:
+    // - BIONICS/MUTATIONS register updown (8/2/arrows
+    //   only): j/k/h/l are invlets there, NOT navigation.
+    // - MEDICAL/SORT_ARMOR register cardinal (j/k/h/l).
+    // - BODYGRAPH registers navigate_ui_list (j/k +
+    //   PgUp/PgDn/Home/End).
+    // - QUIT is the generic Esc/q/Q/Space in all five;
+    //   in bionics QUIT wins over an assigned q invlet,
+    //   in mutations an assigned q activates first
+    //   (the char handler runs before QUIT there).
+
+    /// Bionics rows for the current tab, sorted per
+    /// `bionic_sort` (CDDA power sort: fueled first at
+    /// -1 kJ x efficiency, then act+over-time; ties by
+    /// name — bionics_ui.cpp sort_bionics).
+    pub fn bionic_display_rows(&self, view: &UiView) -> Vec<UiBionicRow> {
+        let mut rows: Vec<UiBionicRow> = view
+            .bionics
+            .iter()
+            .filter(|r| r.activatable == (self.bionic_tab == 0))
+            .cloned()
+            .collect();
+        match self.bionic_sort {
+            BionicSort::None => {}
+            BionicSort::Name => {
+                rows.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            }
+            BionicSort::Manual => rows.sort_by_key(|r| {
+                crate::world::INVLET_CHARS
+                    .find(r.invlet)
+                    .unwrap_or(usize::MAX)
+            }),
+            BionicSort::Power => {
+                let key = |r: &UiBionicRow| -> i64 {
+                    if r.fueled {
+                        (-1000.0 * r.fuel_efficiency as f64) as i64
+                    } else {
+                        r.act_j + r.react_j
+                    }
+                };
+                rows.sort_by(|a, b| {
+                    key(a)
+                        .cmp(&key(b))
+                        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                });
+            }
+        }
+        rows
+    }
+
+    /// Bionics keys. Returns (changed, action).
+    pub fn apply_bionics_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<BionicAction>) {
+        let rows = self.bionic_display_rows(view);
+        let len = rows.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        let cur = rows.get(self.cursor).cloned();
+        // Modal sub-modes capture first.
+        match self.bionic_mode {
+            BionicMode::SortPick => {
+                self.bionic_mode = BionicMode::Normal;
+                return match char::from_u32(key_code as u32) {
+                    Some('p') => {
+                        self.bionic_sort = BionicSort::Power;
+                        self.cursor = 0;
+                        (true, None)
+                    }
+                    Some('n') => {
+                        self.bionic_sort = BionicSort::Name;
+                        self.cursor = 0;
+                        (true, None)
+                    }
+                    Some('i') => {
+                        self.bionic_sort = BionicSort::Manual;
+                        self.cursor = 0;
+                        (true, None)
+                    }
+                    Some('o') => {
+                        self.bionic_sort = BionicSort::None;
+                        self.cursor = 0;
+                        (true, None)
+                    }
+                    _ => (true, None),
+                };
+            }
+            BionicMode::ReassignLetter { index } => {
+                if key_code == KEY_ESCAPE {
+                    self.bionic_mode = BionicMode::Normal;
+                    return (true, None);
+                }
+                if let Some(c) = char::from_u32(key_code as u32) {
+                    if crate::world::INVLET_CHARS.contains(c) {
+                        self.bionic_mode = BionicMode::Normal;
+                        return (true, Some(BionicAction::Reassign { index, invlet: c }));
+                    }
+                    if c == ' ' {
+                        self.bionic_mode = BionicMode::Normal;
+                        return (
+                            true,
+                            Some(BionicAction::Reassign { index, invlet: '\0' }),
+                        );
+                    }
+                }
+                return (true, None);
+            }
+            BionicMode::ReassignPick => {
+                // Pick the row (Enter or its invlet), Esc
+                // cancels (CDDA reassigning mode).
+                if key_code == KEY_ESCAPE {
+                    self.bionic_mode = BionicMode::Normal;
+                    return (true, None);
+                }
+                if key_code == KEY_ENTER {
+                    if let Some(r) = cur {
+                        self.bionic_mode = BionicMode::ReassignLetter { index: r.index };
+                    } else {
+                        self.bionic_mode = BionicMode::Normal;
+                    }
+                    return (true, None);
+                }
+                if let Some(c) = char::from_u32(key_code as u32) {
+                    if let Some(pos) = rows.iter().position(|r| r.invlet == c && c != '\0') {
+                        self.cursor = pos;
+                        self.bionic_mode =
+                            BionicMode::ReassignLetter { index: rows[pos].index };
+                        return (true, None);
+                    }
+                }
+                if let Some(changed) = self.updown_nav(key_code, len) {
+                    return (changed, None);
+                }
+                return (true, None);
+            }
+            BionicMode::Normal => {}
+        }
+        if let Some(changed) = self.updown_nav(key_code, len) {
+            self.bionic_scroll = 0;
+            return (changed, None);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return (true, None);
+            }
+            k if k == KEY_TAB => {
+                self.bionic_tab = (self.bionic_tab + 1) % 2;
+                self.cursor = 0;
+                self.bionic_scroll = 0;
+                return (true, None);
+            }
+            k if k == KEY_ENTER => {
+                return match cur {
+                    Some(r) => (true, Some(BionicAction::Toggle { index: r.index })),
+                    None => (false, None),
+                };
+            }
+            _ => {}
+        }
+        let Some(c) = char::from_u32(key_code as u32) else {
+            return (false, None);
+        };
+        // QUIT wins over invlets in bionics (the action
+        // resolves before ANY_INPUT there).
+        if matches!(c, 'q' | 'Q' | ' ') {
+            self.state = UiState::Gameplay;
+            return (true, None);
+        }
+        match c {
+            '!' => {
+                self.bionic_examine = !self.bionic_examine;
+                self.bionic_scroll = 0;
+                (true, None)
+            }
+            's' => {
+                self.bionic_mode = BionicMode::SortPick;
+                (true, None)
+            }
+            '=' => {
+                self.bionic_mode = BionicMode::ReassignPick;
+                (true, None)
+            }
+            'R' => match cur {
+                Some(r) => (true, Some(BionicAction::Refuel { index: r.index })),
+                None => (false, None),
+            },
+            'S' => match cur {
+                Some(r) => (true, Some(BionicAction::ToggleSafeFuel { index: r.index })),
+                None => (false, None),
+            },
+            'A' => match cur {
+                Some(r) => (true, Some(BionicAction::ToggleAutoStart { index: r.index })),
+                None => (false, None),
+            },
+            'H' => match cur {
+                Some(r) => (true, Some(BionicAction::ToggleSprite { index: r.index })),
+                None => (false, None),
+            },
+            '<' | ',' => {
+                self.bionic_scroll = self.bionic_scroll.saturating_sub(1);
+                (true, None)
+            }
+            '>' | '.' => {
+                self.bionic_scroll += 1;
+                (true, None)
+            }
+            _ => {
+                // ANY_INPUT invlet: jump + activate (or
+                // jump + examine in examine mode).
+                if let Some(pos) = rows.iter().position(|r| r.invlet == c && c != '\0') {
+                    self.cursor = pos;
+                    self.bionic_scroll = 0;
+                    if self.bionic_examine {
+                        return (true, None);
+                    }
+                    return (
+                        true,
+                        Some(BionicAction::Toggle { index: rows[pos].index }),
+                    );
+                }
+                (false, None)
+            }
+        }
+    }
+
+    /// updown navigation (BIONICS/MUTATIONS): 8/2 and
+    /// arrows only — j/k are invlets in those contexts.
+    fn updown_nav(&mut self, key_code: i32, len: usize) -> Option<bool> {
+        match key_code {
+            k if k == KEY_UP => Some(self.move_cursor(-1, len)),
+            k if k == KEY_DOWN => Some(self.move_cursor(1, len)),
+            _ => match char::from_u32(key_code as u32) {
+                Some('8') => Some(self.move_cursor(-1, len)),
+                Some('2') => Some(self.move_cursor(1, len)),
+                _ => None,
+            },
+        }
+    }
+
+    /// Mutations rows for the current tab (add order;
+    /// CDDA lists in cached_mutations order).
+    pub fn mutation_display_rows(&self, view: &UiView) -> Vec<UiMutationRow> {
+        view.mutations
+            .iter()
+            .filter(|r| r.active == (self.mutation_tab == 0))
+            .cloned()
+            .collect()
+    }
+
+    /// Mutations keys. Returns (changed, action).
+    pub fn apply_mutations_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<MutationAction>) {
+        let rows = self.mutation_display_rows(view);
+        let len = rows.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        let cur = rows.get(self.cursor).cloned();
+        match self.mutation_mode {
+            MutationMode::Hiding => {
+                // `,` hiding mode: invlet toggles sprite;
+                // Esc/q exits the mode (mutation_ui.cpp).
+                if key_code == KEY_ESCAPE {
+                    self.mutation_mode = MutationMode::Normal;
+                    return (true, None);
+                }
+                if let Some(c) = char::from_u32(key_code as u32) {
+                    if let Some(pos) = rows.iter().position(|r| r.invlet == c && c != '\0') {
+                        self.cursor = pos;
+                        return (
+                            true,
+                            Some(MutationAction::ToggleSprite { index: rows[pos].index }),
+                        );
+                    }
+                    if matches!(c, 'q' | 'Q' | ' ' | ',') {
+                        self.mutation_mode = MutationMode::Normal;
+                        return (true, None);
+                    }
+                }
+                if let Some(changed) = self.updown_nav(key_code, len) {
+                    return (changed, None);
+                }
+                return (true, None);
+            }
+            MutationMode::ReassignLetter { index } => {
+                if key_code == KEY_ESCAPE {
+                    self.mutation_mode = MutationMode::Normal;
+                    return (true, None);
+                }
+                if let Some(c) = char::from_u32(key_code as u32) {
+                    if crate::world::INVLET_CHARS.contains(c) {
+                        self.mutation_mode = MutationMode::Normal;
+                        return (true, Some(MutationAction::Reassign { index, invlet: c }));
+                    }
+                    if c == ' ' {
+                        self.mutation_mode = MutationMode::Normal;
+                        return (
+                            true,
+                            Some(MutationAction::Reassign { index, invlet: '\0' }),
+                        );
+                    }
+                }
+                return (true, None);
+            }
+            MutationMode::ReassignPick => {
+                if key_code == KEY_ESCAPE {
+                    self.mutation_mode = MutationMode::Normal;
+                    return (true, None);
+                }
+                if key_code == KEY_ENTER {
+                    if let Some(r) = cur {
+                        self.mutation_mode =
+                            MutationMode::ReassignLetter { index: r.index };
+                    } else {
+                        self.mutation_mode = MutationMode::Normal;
+                    }
+                    return (true, None);
+                }
+                if let Some(c) = char::from_u32(key_code as u32) {
+                    if let Some(pos) = rows.iter().position(|r| r.invlet == c && c != '\0') {
+                        self.cursor = pos;
+                        self.mutation_mode =
+                            MutationMode::ReassignLetter { index: rows[pos].index };
+                        return (true, None);
+                    }
+                }
+                if let Some(changed) = self.updown_nav(key_code, len) {
+                    return (changed, None);
+                }
+                return (true, None);
+            }
+            MutationMode::Normal => {}
+        }
+        if let Some(changed) = self.updown_nav(key_code, len) {
+            self.mutation_scroll = 0;
+            return (changed, None);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return (true, None);
+            }
+            k if k == KEY_TAB => {
+                self.mutation_tab = (self.mutation_tab + 1) % 2;
+                self.cursor = 0;
+                self.mutation_scroll = 0;
+                return (true, None);
+            }
+            k if k == KEY_ENTER => {
+                return match cur {
+                    Some(r) => (true, Some(MutationAction::Toggle { index: r.index })),
+                    None => (false, None),
+                };
+            }
+            _ => {}
+        }
+        let Some(c) = char::from_u32(key_code as u32) else {
+            return (false, None);
+        };
+        match c {
+            '!' => {
+                self.mutation_examine = !self.mutation_examine;
+                self.mutation_scroll = 0;
+                (true, None)
+            }
+            ',' => {
+                self.mutation_mode = MutationMode::Hiding;
+                (true, None)
+            }
+            '=' => {
+                self.mutation_mode = MutationMode::ReassignPick;
+                (true, None)
+            }
+            '<' => {
+                self.mutation_scroll = self.mutation_scroll.saturating_sub(1);
+                (true, None)
+            }
+            '>' => {
+                self.mutation_scroll += 1;
+                (true, None)
+            }
+            _ => {
+                // Invlet first (mutations char handler runs
+                // before QUIT): an assigned q activates.
+                if let Some(pos) = rows.iter().position(|r| r.invlet == c && c != '\0') {
+                    self.cursor = pos;
+                    self.mutation_scroll = 0;
+                    if self.mutation_examine {
+                        return (true, None);
+                    }
+                    return (
+                        true,
+                        Some(MutationAction::Toggle { index: rows[pos].index }),
+                    );
+                }
+                if matches!(c, 'q' | 'Q' | ' ') {
+                    self.state = UiState::Gameplay;
+                    return (true, None);
+                }
+                (false, None)
+            }
+        }
+    }
+
+    /// Medical STATS column lines (label, value):
+    /// CDDA disp_medical stats over the sim's real
+    /// stats/vitals/speed.
+    pub fn medical_stat_lines(view: &UiView) -> Vec<(String, String)> {
+        let v = view.character.vitals;
+        vec![
+            ("Current Speed".to_string(), format!("{}", view.speed)),
+            ("Strength".to_string(), format!("{}", view.stats.strength)),
+            ("Dexterity".to_string(), format!("{}", view.stats.dexterity)),
+            ("Intelligence".to_string(), format!("{}", view.stats.intelligence)),
+            ("Perception".to_string(), format!("{}", view.stats.perception)),
+            ("Pain".to_string(), format!("{}", v.pain)),
+            ("Hunger".to_string(), format!("{}", v.hunger)),
+            ("Thirst".to_string(), format!("{}", v.thirst)),
+            ("Weariness".to_string(), format!("{}", v.weariness)),
+            ("Focus".to_string(), format!("{}", v.focus)),
+            ("Mood".to_string(), format!("{}", v.mood)),
+            ("Stamina".to_string(), format!("{}%", v.stamina_percent)),
+        ]
+    }
+
+    fn medical_col_len(&self, view: &UiView, col: usize) -> usize {
+        match col {
+            0 => view.part_rows.len(),
+            1 => view.character.effects.len().max(1),
+            _ => Self::medical_stat_lines(view).len(),
+        }
+    }
+
+    /// Medical keys (pure view; APPLY `A` is intercepted
+    /// in rules.rs — it opens the Apply verb selector).
+    pub fn apply_medical_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        for col in 0..3 {
+            let len = self.medical_col_len(view, col);
+            if self.medical_cursors[col] >= len {
+                self.medical_cursors[col] = len.saturating_sub(1);
+            }
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return true;
+            }
+            k if k == KEY_LEFT => {
+                self.medical_col = (self.medical_col + 2) % 3;
+                return true;
+            }
+            k if k == KEY_RIGHT => {
+                self.medical_col = (self.medical_col + 1) % 3;
+                return true;
+            }
+            k if k == KEY_UP => return self.medical_move(view, -1),
+            k if k == KEY_DOWN => return self.medical_move(view, 1),
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => {
+                self.state = UiState::Gameplay;
+                true
+            }
+            Some('h') => {
+                self.medical_col = (self.medical_col + 2) % 3;
+                true
+            }
+            Some('l') => {
+                self.medical_col = (self.medical_col + 1) % 3;
+                true
+            }
+            Some('k') => self.medical_move(view, -1),
+            Some('j') => self.medical_move(view, 1),
+            Some('<' | ',') => {
+                self.medical_scroll = self.medical_scroll.saturating_sub(1);
+                true
+            }
+            Some('>' | '.') => {
+                self.medical_scroll += 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn medical_move(&mut self, view: &UiView, delta: i32) -> bool {
+        let col = self.medical_col;
+        let len = self.medical_col_len(view, col);
+        if len == 0 {
+            return false;
+        }
+        let cur = self.medical_cursors[col] as i32;
+        let next = (cur + delta).clamp(0, len as i32 - 1) as usize;
+        if next == self.medical_cursors[col] {
+            return false;
+        }
+        self.medical_cursors[col] = next;
+        self.medical_scroll = 0;
+        true
+    }
+
+    /// Body-status keys (pure view; BODYGRAPH
+    /// navigate_ui_list + scroll info). CONFIRM/RIGHT
+    /// enter CDDA's nested sub-part graph — the sim's
+    /// six-part model has no sub-parts, so they are an
+    /// honest no-op (declared).
+    pub fn apply_body_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        let len = view.part_rows.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            self.body_scroll = 0;
+            return changed;
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return true;
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => {
+                self.state = UiState::Gameplay;
+                true
+            }
+            Some('<' | ',') => {
+                self.body_scroll = self.body_scroll.saturating_sub(1);
+                true
+            }
+            Some('>' | '.') => {
+                self.body_scroll += 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Sort-armor tabs: All + the six parts (CDDA tabs
+    /// are every bodypart + All; the sim's part set is
+    /// the six-part model, All first — declared).
+    pub const SORT_TABS: [&'static str; 7] = [
+        "All", "Head", "Torso", "L Arm", "R Arm", "L Leg", "R Leg",
+    ];
+
+    /// Worn rows for the current sort tab, worn order.
+    pub fn sort_display_rows(&self, view: &UiView) -> Vec<UiWornRow> {
+        if self.sort_tab == 0 {
+            return view.worn_rows.clone();
+        }
+        let cover = ["head", "torso", "arm_l", "arm_r", "leg_l", "leg_r"]
+            [self.sort_tab - 1];
+        view.worn_rows
+            .iter()
+            .filter(|r| r.covers.iter().any(|c| c == cover))
+            .cloned()
+            .collect()
+    }
+
+    /// Sort-armor keys. Returns (changed, action);
+    /// EQUIP_ARMOR/EQUIP_ARMOR_HERE return the Equip
+    /// pseudo-action through `sort_equip_request`
+    /// (rules.rs opens the shared Wear selector).
+    pub fn apply_sort_armor_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<SortArmorAction>) {
+        let rows = self.sort_display_rows(view);
+        let len = rows.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        let cur = rows.get(self.cursor).cloned();
+        // Modal query_yn / help capture first.
+        match self.sort_mode {
+            SortMode::ConfirmRemove { id } => {
+                self.sort_mode = SortMode::Normal;
+                return match char::from_u32(key_code as u32) {
+                    Some('y' | 'Y') => (true, Some(SortArmorAction::Remove { id })),
+                    _ => (true, None),
+                };
+            }
+            SortMode::ConfirmSide { id } => {
+                self.sort_mode = SortMode::Normal;
+                return match char::from_u32(key_code as u32) {
+                    Some('y' | 'Y') => (true, Some(SortArmorAction::ChangeSide { id })),
+                    _ => (true, None),
+                };
+            }
+            SortMode::ConfirmAssign => {
+                self.sort_mode = SortMode::Normal;
+                return match char::from_u32(key_code as u32) {
+                    Some('y' | 'Y') => (true, Some(SortArmorAction::AssignInvlets)),
+                    _ => (true, None),
+                };
+            }
+            SortMode::UsageHelp => {
+                if key_code == KEY_ESCAPE
+                    || matches!(char::from_u32(key_code as u32), Some('q' | 'Q' | ' '))
+                {
+                    self.sort_mode = SortMode::Normal;
+                }
+                return (true, None);
+            }
+            SortMode::Normal => {}
+        }
+        // Cursor movement; with a piece selected for
+        // moving (MOVE_ARMOR), movement splices it in
+        // the worn order (armor_layers.cpp).
+        let nav = match key_code {
+            k if k == KEY_UP => Some(-1),
+            k if k == KEY_DOWN => Some(1),
+            k if k == KEY_PAGE_UP => Some(-10),
+            k if k == KEY_PAGE_DOWN => Some(10),
+            _ => match char::from_u32(key_code as u32) {
+                Some('k') => Some(-1),
+                Some('j') => Some(1),
+                _ => None,
+            },
+        };
+        if let Some(delta) = nav {
+            if len == 0 {
+                return (false, None);
+            }
+            let next = (self.cursor as i32 + delta).clamp(0, len as i32 - 1) as usize;
+            if next == self.cursor {
+                return (false, None);
+            }
+            if let Some(sel_id) = self.sort_selected {
+                // Splice in the FULL worn order: from the
+                // selected piece's worn index to the
+                // target row's worn index.
+                let from = view.worn_rows.iter().position(|r| r.id == sel_id);
+                let to_id = rows[next].id;
+                let to = view.worn_rows.iter().position(|r| r.id == to_id);
+                self.cursor = next;
+                self.sort_scroll = 0;
+                if let (Some(from), Some(to)) = (from, to) {
+                    if from != to {
+                        return (true, Some(SortArmorAction::Move { from, to }));
+                    }
+                }
+                return (true, None);
+            }
+            self.cursor = next;
+            self.sort_scroll = 0;
+            return (true, None);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return (true, None);
+            }
+            k if k == KEY_TAB || k == KEY_RIGHT => {
+                self.sort_tab = (self.sort_tab + 1) % Self::SORT_TABS.len();
+                self.cursor = 0;
+                self.sort_scroll = 0;
+                return (true, None);
+            }
+            k if k == KEY_LEFT => {
+                self.sort_tab =
+                    (self.sort_tab + Self::SORT_TABS.len() - 1) % Self::SORT_TABS.len();
+                self.cursor = 0;
+                self.sort_scroll = 0;
+                return (true, None);
+            }
+            k if k == KEY_ENTER => {
+                return (self.sort_toggle_select(cur.as_ref()), None);
+            }
+            k if k == KEY_F1 => {
+                self.sort_mode = SortMode::UsageHelp;
+                return (true, None);
+            }
+            _ => {}
+        }
+        let Some(c) = char::from_u32(key_code as u32) else {
+            return (false, None);
+        };
+        match c {
+            'q' | 'Q' | ' ' => {
+                self.state = UiState::Gameplay;
+                (true, None)
+            }
+            'h' => {
+                self.sort_tab =
+                    (self.sort_tab + Self::SORT_TABS.len() - 1) % Self::SORT_TABS.len();
+                self.cursor = 0;
+                (true, None)
+            }
+            'l' => {
+                self.sort_tab = (self.sort_tab + 1) % Self::SORT_TABS.len();
+                self.cursor = 0;
+                (true, None)
+            }
+            's' => (self.sort_toggle_select(cur.as_ref()), None),
+            'S' => {
+                self.sort_selected = None;
+                (true, Some(SortArmorAction::SortLayers))
+            }
+            'c' => match cur {
+                Some(r) if r.sided => {
+                    self.sort_mode = SortMode::ConfirmSide { id: r.id };
+                    (true, None)
+                }
+                Some(r) => {
+                    self.slice6_notice =
+                        format!("The {} cannot be worn on either side.", r.name);
+                    (true, None)
+                }
+                None => (false, None),
+            },
+            'u' => match cur {
+                Some(r) if r.integrated => {
+                    self.slice6_notice =
+                        "You can't remove your integrated armor!".to_string();
+                    (true, None)
+                }
+                Some(r) => {
+                    self.sort_mode = SortMode::ConfirmRemove { id: r.id };
+                    (true, None)
+                }
+                None => (false, None),
+            },
+            'H' => match cur {
+                Some(r) => (true, Some(SortArmorAction::ToggleHidden { id: r.id })),
+                None => (false, None),
+            },
+            'r' => {
+                self.sort_mode = SortMode::ConfirmAssign;
+                (true, None)
+            }
+            '<' | ',' => {
+                self.sort_scroll = self.sort_scroll.saturating_sub(1);
+                (true, None)
+            }
+            '>' | '.' => {
+                self.sort_scroll += 1;
+                (true, None)
+            }
+            // EQUIP_ARMOR / EQUIP_ARMOR_HERE are handled
+            // in rules.rs (they open the Wear selector).
+            _ => (false, None),
+        }
+    }
+
+    /// MOVE_ARMOR toggle (slice 6): select/deselect the
+    /// cursor piece for reordering. Integrated armor
+    /// cannot move (CDDA popup, as notice).
+    fn sort_toggle_select(&mut self, cur: Option<&UiWornRow>) -> bool {
+        let Some(r) = cur else {
+            return false;
+        };
+        if self.sort_selected == Some(r.id) {
+            self.sort_selected = None;
+            return true;
+        }
+        if r.integrated {
+            self.slice6_notice =
+                "Can't move your integrated armor!".to_string();
+            return true;
+        }
+        self.sort_selected = Some(r.id);
+        true
+    }
+
+    /// Worn-order insert index for EQUIP_ARMOR_HERE:
+    /// the cursor row's worn index (0 when the tab list
+    /// is empty — innermost).
+    pub fn sort_insert_index(&self, view: &UiView) -> usize {
+        let rows = self.sort_display_rows(view);
+        match rows.get(self.cursor) {
+            Some(r) => view
+                .worn_rows
+                .iter()
+                .position(|w| w.id == r.id)
+                .unwrap_or(view.worn_rows.len()),
+            None => view.worn_rows.len(),
+        }
+    }
+
+    /// Tab bar line: `[ACTIVE]  COMPLETED  FAILED`.
+    // ---- Classic-menus slice 7: construction + zones --
+    //
+    // Keyboard is CDDA 0.I-1's contexts exactly
+    // (keybindings.json CONSTRUCTION / ZONES_MANAGER +
+    // construction.cpp construction_menu + game.cpp
+    // zones_manager). Load-bearing subtleties:
+    // - CONSTRUCTION registers navigate_ui_list (j/k),
+    //   leftright (h/l) for category tabs, NEXT_TAB /
+    //   PREV_TAB, FILTER, RESET_FILTER, CONFIRM, QUIT,
+    //   HELP_KEYBINDINGS, plus TOGGLE_UNAVAILABLE_
+    //   CONSTRUCTIONS (`;`) and SCROLL_STAGE_UP/DOWN
+    //   (`<`/`>`, also shift-`,`/shift-`.` codes).
+    //   `/` filters (FILTER wins over HELP_KEYBINDINGS'
+    //   `/`); `?` is help.
+    // - ZONES_MANAGER registers navigate_ui_list,
+    //   CONFIRM (edit), QUIT, and the ADD/REMOVE/MOVE/
+    //   SHOW/TOGGLE/ENABLE/DISABLE/SHOW_ALL actions.
+    //   CHANGE_FACTION (`F`) is debug-only registration:
+    //   in normal play `F` does nothing.
+    // - Zone type picker / edit menu are CDDA uilists:
+    //   navigate, hotkey chars, FILTER `/`, CONFIRM,
+    //   QUIT Esc (UILIST.QUIT is Esc-only).
+
+    /// Construction groups for the current tab/filter/
+    /// hide-unavailable state (construction_menu's
+    /// available list): FILTER tab matches group names by
+    /// case-insensitive substring (lcmatch — exact
+    /// substring, not the tokenized TextFilter match);
+    /// other tabs match the group's category (ALL = all);
+    /// hide-unavailable drops groups with no buildable
+    /// stage.
+    pub fn construction_display_rows(
+        &self,
+        view: &UiView,
+    ) -> Vec<crate::construction::UiConstructionGroup> {
+        let cats = &view.construction.categories;
+        let tab_id = cats
+            .get(self.con_tab.min(cats.len().saturating_sub(1)))
+            .map(|(id, _)| id.as_str())
+            .unwrap_or("ALL");
+        let filter = self.con_filter.effective().to_lowercase();
+        view.construction
+            .groups
+            .iter()
+            .filter(|g| {
+                if tab_id == "FILTER" {
+                    filter.is_empty()
+                        || g.name.to_lowercase().contains(&filter)
+                } else if tab_id == "ALL" || tab_id == "DECONSTRUCT" {
+                    // CDDA lists deconstruction groups under
+                    // ALL as well; the DECONSTRUCT tab holds
+                    // the deconstruct-category groups (none
+                    // in the 0.I-1 corpus carry that
+                    // category — the tab reads empty honestly
+                    // unless the corpus gains some).
+                    tab_id == "ALL" || g.category == "DECONSTRUCT"
+                } else {
+                    g.category == tab_id
+                }
+            })
+            .filter(|g| !self.con_hide_unavailable || g.buildable)
+            .cloned()
+            .collect()
+    }
+
+    /// Restore the construction cursor to the last
+    /// selected group (CDDA uistate last_construction),
+    /// called by the opener once the view exists.
+    pub fn restore_construction_cursor(&mut self, view: &UiView) {
+        if let Some(last) = self.con_last_group.clone() {
+            let rows = self.construction_display_rows(view);
+            if let Some(i) = rows.iter().position(|g| g.group_id == last) {
+                self.cursor = i;
+            }
+        }
+    }
+
+    pub fn set_construction_notice(&mut self, notice: String) {
+        self.con_notice = notice;
+    }
+
+    /// Arm the "Construct where?" prompt (world confirm
+    /// path; CDDA place_construction).
+    pub fn arm_construction_target(&mut self, group_id: String) {
+        self.con_mode = ConstructionMode::Target { group_id };
+        self.con_notice.clear();
+    }
+
+    /// True while a slice-7 modal captures keys (`?`
+    /// help must not open over it; filter/name entry
+    /// types `?` instead).
+    pub fn slice7_capturing(&self) -> bool {
+        self.con_filter.editing()
+            || self.con_mode != ConstructionMode::Normal
+            || self.zone_mode != ZoneMode::Normal
+    }
+
+    /// Construction keys. Returns (changed, action).
+    pub fn apply_construction_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<ConstructionAction>) {
+        // Target prompt captures first: direction keys
+        // name the adjacent tile (choose_adjacent);
+        // QUIT cancels back to the list (bounded: CDDA
+        // exits to gameplay on cancel of the whole flow;
+        // the menu staying open is the declared
+        // presentation deviation).
+        if let ConstructionMode::Target { group_id } = self.con_mode.clone() {
+            if key_code == KEY_ESCAPE {
+                self.con_mode = ConstructionMode::Normal;
+                return (true, None);
+            }
+            let dir = match key_code {
+                k if k == KEY_LEFT => Some((-1, 0)),
+                k if k == KEY_RIGHT => Some((1, 0)),
+                k if k == KEY_UP => Some((0, -1)),
+                k if k == KEY_DOWN => Some((0, 1)),
+                k => keypad_dir(k),
+            }
+            .or_else(|| match char::from_u32(key_code as u32) {
+                Some('h') => Some((-1, 0)),
+                Some('j') => Some((0, 1)),
+                Some('k') => Some((0, -1)),
+                Some('l') => Some((1, 0)),
+                Some('y') => Some((-1, -1)),
+                Some('u') => Some((1, -1)),
+                Some('b') => Some((-1, 1)),
+                Some('n') => Some((1, 1)),
+                _ => None,
+            });
+            return match dir {
+                Some(dir) => {
+                    self.con_mode = ConstructionMode::Normal;
+                    (true, Some(ConstructionAction::Build { group_id, dir }))
+                }
+                None => (false, None),
+            };
+        }
+        // Filter entry captures (string input popup):
+        // Enter commits and switches to the FILTER tab
+        // (construction_menu), Esc clears.
+        if self.con_filter.editing() {
+            let was_enter = key_code == KEY_ENTER;
+            let changed = self.con_filter.apply_edit_key(key_code);
+            if changed {
+                self.cursor = 0;
+                self.con_scroll = 0;
+                if was_enter {
+                    if let Some(i) = view
+                        .construction
+                        .categories
+                        .iter()
+                        .position(|(id, _)| id == "FILTER")
+                    {
+                        self.con_tab = i;
+                    }
+                }
+            }
+            return (changed, None);
+        }
+        let rows = self.construction_display_rows(view);
+        let len = rows.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            self.con_scroll = 0;
+            if let Some(g) = rows.get(self.cursor) {
+                self.con_last_group = Some(g.group_id.clone());
+            }
+            return (changed, None);
+        }
+        let cats_len = view.construction.categories.len().max(1);
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                self.state = UiState::Gameplay;
+                return (true, None);
+            }
+            k if k == KEY_TAB => {
+                self.con_tab = (self.con_tab + 1) % cats_len;
+                self.cursor = 0;
+                self.con_scroll = 0;
+                return (true, None);
+            }
+            k if k == KEY_ENTER => {
+                if let Some(g) = rows.get(self.cursor) {
+                    self.con_last_group = Some(g.group_id.clone());
+                    return (
+                        true,
+                        Some(ConstructionAction::Confirm {
+                            group_id: g.group_id.clone(),
+                        }),
+                    );
+                }
+                return (false, None);
+            }
+            k if k == KEY_LEFT => {
+                self.con_tab = (self.con_tab + cats_len - 1) % cats_len;
+                self.cursor = 0;
+                self.con_scroll = 0;
+                return (true, None);
+            }
+            k if k == KEY_RIGHT => {
+                self.con_tab = (self.con_tab + 1) % cats_len;
+                self.cursor = 0;
+                self.con_scroll = 0;
+                return (true, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q' | 'Q' | ' ') => {
+                self.state = UiState::Gameplay;
+                (true, None)
+            }
+            Some('h') => {
+                self.con_tab = (self.con_tab + cats_len - 1) % cats_len;
+                self.cursor = 0;
+                self.con_scroll = 0;
+                (true, None)
+            }
+            Some('l') => {
+                self.con_tab = (self.con_tab + 1) % cats_len;
+                self.cursor = 0;
+                self.con_scroll = 0;
+                (true, None)
+            }
+            // TOGGLE_UNAVAILABLE_CONSTRUCTIONS.
+            Some(';') => {
+                self.con_hide_unavailable = !self.con_hide_unavailable;
+                self.cursor = 0;
+                self.con_scroll = 0;
+                (true, None)
+            }
+            // SCROLL_STAGE_UP / DOWN (detail scroll).
+            Some('<') => {
+                self.con_scroll = self.con_scroll.saturating_sub(1);
+                (true, None)
+            }
+            Some('>') => {
+                self.con_scroll += 1;
+                (true, None)
+            }
+            // FILTER (`f`/`F`/`/`; keypad divide handled
+            // by the caller shape — code check below).
+            Some('f' | 'F' | '/') => {
+                self.con_filter.open_edit();
+                (true, None)
+            }
+            // RESET_FILTER: only on the FILTER tab with a
+            // non-empty filter (construction_menu).
+            Some('r' | 'R') => {
+                let on_filter = view
+                    .construction
+                    .categories
+                    .get(self.con_tab)
+                    .is_some_and(|(id, _)| id == "FILTER");
+                if on_filter && self.con_filter.reset() {
+                    self.con_tab = 0;
+                    self.cursor = 0;
+                    self.con_scroll = 0;
+                    (true, None)
+                } else {
+                    (false, None)
+                }
+            }
+            _ => {
+                if key_code == KEY_KEYPAD_DIVIDE {
+                    self.con_filter.open_edit();
+                    (true, None)
+                } else {
+                    (false, None)
+                }
+            }
+        }
+    }
+
+    /// Zones shown in the manager (game.cpp get_zones):
+    /// shown faction + hidden-type filter are world-side
+    /// (rows carry every zone; hidden types never reach
+    /// the view), distant filter is view-side so
+    /// SHOW_ALL_ZONES toggles without a rebuild.
+    pub fn zone_display_rows(&self, view: &UiView) -> Vec<UiZoneRow> {
+        view.zones
+            .iter()
+            .filter(|z| {
+                self.zone_show_all
+                    || crate::zones::rl_dist(
+                        view.player_pos.unwrap_or([0, 0, 0]),
+                        z.center,
+                    ) <= crate::zones::MAX_VIEW_DISTANCE
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Zone-type picker rows for a flow (query_type:
+    /// visible types name-sorted; personal picker only
+    /// can_be_personal), filter applied.
+    fn zone_type_rows(
+        &self,
+        view: &UiView,
+        flow: &ZoneFlow,
+        filter: &TextFilter,
+    ) -> Vec<UiZoneTypeRow> {
+        view.zone_types
+            .iter()
+            .filter(|t| !flow.personal || t.can_be_personal)
+            .filter(|t| filter.matches(&t.name))
+            .cloned()
+            .collect()
+    }
+
+    pub fn set_zone_notice(&mut self, notice: String) {
+        self.zone_notice = notice;
+    }
+
+    /// Open the overmap centered on a zone
+    /// (SHOW_ZONE_ON_MAP / display_zones): Esc/q/m/Enter
+    /// return to the manager with its state restored.
+    pub fn open_overmap_from_zones(&mut self, center_omt: [i32; 3]) {
+        self.overmap_zone_return =
+            Some((self.cursor, self.zone_show_all, self.zone_changed));
+        self.state = UiState::Overmap;
+        self.overmap_cursor = center_omt;
+        self.overmap_mode = OvermapMode::Map;
+        self.overmap_notice.clear();
+    }
+
+    /// Close the overmap: back to Zones when it was
+    /// opened from there, else Gameplay.
+    fn close_overmap(&mut self) {
+        if let Some((cursor, show_all, changed)) =
+            self.overmap_zone_return.take()
+        {
+            self.state = UiState::Zones;
+            self.cursor = cursor;
+            self.zone_show_all = show_all;
+            self.zone_changed = changed;
+            self.zone_mode = ZoneMode::Normal;
+        } else {
+            self.state = UiState::Gameplay;
+        }
+    }
+
+    /// Zones keys. Returns (changed, action).
+    pub fn apply_zones_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<ZoneAction>) {
+        let ch = char::from_u32(key_code as u32);
+        // Modal sub-modes capture first.
+        match self.zone_mode.clone() {
+            ZoneMode::SaveConfirm => {
+                // query_ynq YESNOQUIT: Y/y yes, N/n no,
+                // Q/q/Esc quit (stay in the manager).
+                return match ch {
+                    Some('y' | 'Y') => {
+                        self.zone_mode = ZoneMode::Normal;
+                        self.zone_changed = false;
+                        self.state = UiState::Gameplay;
+                        (true, Some(ZoneAction::QuitSave))
+                    }
+                    Some('n' | 'N') => {
+                        self.zone_mode = ZoneMode::Normal;
+                        self.zone_changed = false;
+                        self.state = UiState::Gameplay;
+                        (true, Some(ZoneAction::QuitRevert))
+                    }
+                    Some('q' | 'Q') => {
+                        self.zone_mode = ZoneMode::Normal;
+                        (true, None)
+                    }
+                    _ if key_code == KEY_ESCAPE => {
+                        self.zone_mode = ZoneMode::Normal;
+                        (true, None)
+                    }
+                    _ => (false, None),
+                };
+            }
+            ZoneMode::TypePick { flow, mut filter, mut cursor } => {
+                if filter.editing() {
+                    let changed = filter.apply_edit_key(key_code);
+                    if changed {
+                        cursor = 0;
+                    }
+                    self.zone_mode = ZoneMode::TypePick { flow, filter, cursor };
+                    return (changed, None);
+                }
+                let rows = self.zone_type_rows(view, &flow, &filter);
+                let len = rows.len();
+                cursor = cursor.min(len.saturating_sub(1));
+                let nav = match key_code {
+                    k if k == KEY_UP => Some(-1),
+                    k if k == KEY_DOWN => Some(1),
+                    k if k == KEY_PAGE_UP => Some(-10),
+                    k if k == KEY_PAGE_DOWN => Some(10),
+                    k if k == KEY_HOME => Some(-(len as i32)),
+                    k if k == KEY_END => Some(len as i32),
+                    _ => match ch {
+                        Some('k') => Some(-1),
+                        Some('j') => Some(1),
+                        _ => None,
+                    },
+                };
+                if let Some(delta) = nav {
+                    cursor = (cursor as i32 + delta)
+                        .clamp(0, len.saturating_sub(1) as i32)
+                        as usize;
+                    self.zone_mode = ZoneMode::TypePick { flow, filter, cursor };
+                    return (true, None);
+                }
+                match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.zone_mode = ZoneMode::Normal;
+                        return (true, None);
+                    }
+                    k if k == KEY_ENTER => {
+                        let Some(row) = rows.get(cursor).cloned() else {
+                            return (false, None);
+                        };
+                        let mut flow = flow;
+                        flow.type_id = row.id.clone();
+                        flow.options = Default::default();
+                        // Options query at creation
+                        // (query_at_creation), then name
+                        // (add) or straight to the edit
+                        // action (edit type).
+                        if crate::zones::ZoneOptions::has_options(&row.id) {
+                            self.zone_mode = ZoneMode::OptionsEntry {
+                                flow,
+                                buf: String::new(),
+                            };
+                        } else if let Some(id) = flow.edit_id {
+                            self.zone_mode = ZoneMode::Normal;
+                            self.zone_changed = true;
+                            return (
+                                true,
+                                Some(ZoneAction::EditType {
+                                    id,
+                                    type_id: row.id,
+                                    options: flow.options,
+                                }),
+                            );
+                        } else {
+                            self.zone_mode = ZoneMode::NameEntry {
+                                buf: row.name.clone(),
+                                flow,
+                            };
+                        }
+                        return (true, None);
+                    }
+                    _ => {}
+                }
+                return match ch {
+                    Some('/') => {
+                        filter.open_edit();
+                        self.zone_mode =
+                            ZoneMode::TypePick { flow, filter, cursor };
+                        (true, None)
+                    }
+                    _ if key_code == KEY_KEYPAD_DIVIDE => {
+                        filter.open_edit();
+                        self.zone_mode =
+                            ZoneMode::TypePick { flow, filter, cursor };
+                        (true, None)
+                    }
+                    _ => (false, None),
+                };
+            }
+            ZoneMode::OptionsEntry { flow, mut buf } => {
+                let yes_no = crate::zones::ZoneOptions::prompt(&flow.type_id)
+                    .is_some_and(|(_, yn)| yn);
+                if yes_no {
+                    return match ch {
+                        Some('y' | 'Y' | 'n' | 'N') => {
+                            let mut flow = flow;
+                            flow.options.ignore_contents =
+                                matches!(ch, Some('y' | 'Y'));
+                            self.zone_after_options(view, flow)
+                        }
+                        _ if key_code == KEY_ESCAPE => {
+                            self.zone_mode = ZoneMode::Normal;
+                            (true, None)
+                        }
+                        _ => (false, None),
+                    };
+                }
+                return match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.zone_mode = ZoneMode::Normal;
+                        (true, None)
+                    }
+                    k if k == KEY_BACKSPACE => {
+                        buf.pop();
+                        self.zone_mode = ZoneMode::OptionsEntry { flow, buf };
+                        (true, None)
+                    }
+                    k if k == KEY_ENTER => {
+                        let mut flow = flow;
+                        flow.options.mark = buf;
+                        self.zone_after_options(view, flow)
+                    }
+                    k if (32..127).contains(&k) => {
+                        if let Some(c) = ch {
+                            buf.push(c);
+                        }
+                        self.zone_mode = ZoneMode::OptionsEntry { flow, buf };
+                        (true, None)
+                    }
+                    _ => (false, None),
+                };
+            }
+            ZoneMode::NameEntry { flow, mut buf } => {
+                return match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.zone_mode = ZoneMode::Normal;
+                        (true, None)
+                    }
+                    k if k == KEY_BACKSPACE => {
+                        buf.pop();
+                        self.zone_mode = ZoneMode::NameEntry { flow, buf };
+                        (true, None)
+                    }
+                    k if k == KEY_ENTER => {
+                        // query_name: empty becomes
+                        // "<no name>" on edit; on add the
+                        // default was prefilled.
+                        let name = if buf.is_empty() {
+                            "<no name>".to_string()
+                        } else {
+                            buf
+                        };
+                        if let Some(id) = flow.edit_id {
+                            self.zone_mode = ZoneMode::Normal;
+                            self.zone_changed = true;
+                            (true, Some(ZoneAction::EditName { id, name }))
+                        } else {
+                            let mut flow = flow;
+                            flow.name = name;
+                            self.zone_mode = ZoneMode::Position {
+                                flow,
+                                first: None,
+                                cursor_pos: view
+                                    .player_pos
+                                    .unwrap_or([0, 0, 0]),
+                            };
+                            (true, None)
+                        }
+                    }
+                    k if (32..127).contains(&k) => {
+                        if let Some(c) = ch {
+                            buf.push(c);
+                        }
+                        self.zone_mode = ZoneMode::NameEntry { flow, buf };
+                        (true, None)
+                    }
+                    _ => (false, None),
+                };
+            }
+            ZoneMode::Position { flow, first, mut cursor_pos } => {
+                if let Some(new_pos) = self.zone_cursor_move(key_code, view, cursor_pos) {
+                    cursor_pos = new_pos;
+                    self.zone_mode =
+                        ZoneMode::Position { flow, first, cursor_pos };
+                    return (true, None);
+                }
+                return match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.zone_mode = ZoneMode::Normal;
+                        (true, None)
+                    }
+                    k if k == KEY_ENTER => match first {
+                        None => {
+                            self.zone_mode = ZoneMode::Position {
+                                flow,
+                                first: Some(cursor_pos),
+                                cursor_pos,
+                            };
+                            (true, None)
+                        }
+                        Some(first_pos) => {
+                            self.zone_mode = ZoneMode::Normal;
+                            self.zone_changed = true;
+                            let (start, end) =
+                                Self::normalize_rect(first_pos, cursor_pos);
+                            if let Some(id) = flow.edit_id {
+                                (
+                                    true,
+                                    Some(ZoneAction::SetPosition {
+                                        id,
+                                        start: Self::rel_rect(
+                                            start,
+                                            flow.personal,
+                                            view,
+                                        ),
+                                        end: Self::rel_rect(end, flow.personal, view),
+                                    }),
+                                )
+                            } else {
+                                (
+                                    true,
+                                    Some(ZoneAction::Add {
+                                        name: flow.name,
+                                        type_id: flow.type_id,
+                                        personal: flow.personal,
+                                        start: Self::rel_rect(
+                                            start,
+                                            flow.personal,
+                                            view,
+                                        ),
+                                        end: Self::rel_rect(end, flow.personal, view),
+                                        options: flow.options,
+                                    }),
+                                )
+                            }
+                        }
+                    },
+                    _ => match ch {
+                        Some('q' | 'Q' | ' ') => {
+                            self.zone_mode = ZoneMode::Normal;
+                            (true, None)
+                        }
+                        _ => (false, None),
+                    },
+                };
+            }
+            ZoneMode::MovePosition { id, mut cursor_pos, size } => {
+                if let Some(new_pos) = self.zone_cursor_move(key_code, view, cursor_pos) {
+                    cursor_pos = new_pos;
+                    self.zone_mode =
+                        ZoneMode::MovePosition { id, cursor_pos, size };
+                    return (true, None);
+                }
+                return match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.zone_mode = ZoneMode::Normal;
+                        (true, None)
+                    }
+                    k if k == KEY_ENTER => {
+                        self.zone_mode = ZoneMode::Normal;
+                        let row = view.zones.iter().find(|z| z.id == id);
+                        let personal =
+                            row.is_some_and(|z| z.personal);
+                        let start = cursor_pos;
+                        let end = [
+                            cursor_pos[0] + size[0],
+                            cursor_pos[1] + size[1],
+                            cursor_pos[2] + size[2],
+                        ];
+                        // CDDA: unchanged start = no change.
+                        if row.is_some_and(|z| z.start == start) {
+                            return (true, None);
+                        }
+                        self.zone_changed = true;
+                        (
+                            true,
+                            Some(ZoneAction::SetPosition {
+                                id,
+                                start: Self::rel_rect(start, personal, view),
+                                end: Self::rel_rect(end, personal, view),
+                            }),
+                        )
+                    }
+                    _ => match ch {
+                        Some('q' | 'Q' | ' ') => {
+                            self.zone_mode = ZoneMode::Normal;
+                            (true, None)
+                        }
+                        _ => (false, None),
+                    },
+                };
+            }
+            ZoneMode::EditMenu { id, mut cursor } => {
+                let row = view.zones.iter().find(|z| z.id == id).cloned();
+                let Some(row) = row else {
+                    self.zone_mode = ZoneMode::Normal;
+                    return (true, None);
+                };
+                // uilist entries 1..5 with hotkeys;
+                // disabled entries (no options / vehicle)
+                // refuse selection.
+                let enabled = [
+                    true,
+                    true,
+                    row.has_options,
+                    !row.is_vehicle,
+                    !row.is_vehicle,
+                ];
+                let pick = match ch {
+                    Some(c @ '1'..='5') => Some(c as usize - '1' as usize),
+                    _ if key_code == KEY_ENTER => Some(cursor),
+                    _ => None,
+                };
+                if let Some(idx) = pick {
+                    if !enabled[idx] {
+                        return (false, None);
+                    }
+                    return self.zone_edit_pick(view, &row, idx);
+                }
+                let nav = match key_code {
+                    k if k == KEY_UP => Some(-1),
+                    k if k == KEY_DOWN => Some(1),
+                    _ => match ch {
+                        Some('k') => Some(-1),
+                        Some('j') => Some(1),
+                        _ => None,
+                    },
+                };
+                if let Some(delta) = nav {
+                    cursor = (cursor as i32 + delta).clamp(0, 4) as usize;
+                    self.zone_mode = ZoneMode::EditMenu { id, cursor };
+                    return (true, None);
+                }
+                return match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.zone_mode = ZoneMode::Normal;
+                        (true, None)
+                    }
+                    _ => (false, None),
+                };
+            }
+            ZoneMode::Normal => {}
+        }
+        // Manager list keys (ZONES_MANAGER context).
+        let rows = self.zone_display_rows(view);
+        let len = rows.len();
+        if self.cursor >= len {
+            self.cursor = len.saturating_sub(1);
+        }
+        if let Some(changed) = self.classic_list_nav(key_code, len) {
+            return (changed, None);
+        }
+        let cur = rows.get(self.cursor).cloned();
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                return (true, self.zone_quit());
+            }
+            k if k == KEY_ENTER => {
+                if let Some(row) = cur {
+                    self.zone_mode =
+                        ZoneMode::EditMenu { id: row.id, cursor: 0 };
+                    return (true, None);
+                }
+                return (false, None);
+            }
+            _ => {}
+        }
+        match ch {
+            Some('q' | 'Q' | ' ') => (true, self.zone_quit()),
+            // ADD_ZONE / ADD_PERSONAL_ZONE.
+            Some('a' | 'A') => {
+                self.zone_mode = ZoneMode::TypePick {
+                    flow: ZoneFlow::default(),
+                    filter: TextFilter::default(),
+                    cursor: 0,
+                };
+                (true, None)
+            }
+            Some('p' | 'P') => {
+                self.zone_mode = ZoneMode::TypePick {
+                    flow: ZoneFlow {
+                        personal: true,
+                        ..Default::default()
+                    },
+                    filter: TextFilter::default(),
+                    cursor: 0,
+                };
+                (true, None)
+            }
+            // SHOW_ALL_ZONES (active index resets, CDDA).
+            Some('s' | 'S') => {
+                self.zone_show_all = !self.zone_show_all;
+                self.cursor = 0;
+                (true, None)
+            }
+            // ENABLE/DISABLE_PERSONAL_ZONES over the
+            // SHOWN list (CDDA iterates `zones`).
+            Some('z' | 'Z') => {
+                let ids: Vec<u32> = rows
+                    .iter()
+                    .filter(|z| z.personal && !z.enabled)
+                    .map(|z| z.id)
+                    .collect();
+                if ids.is_empty() {
+                    (false, None)
+                } else {
+                    self.zone_changed = true;
+                    (
+                        true,
+                        Some(ZoneAction::SetPersonalEnabled {
+                            ids,
+                            enabled: true,
+                        }),
+                    )
+                }
+            }
+            Some('x' | 'X') => {
+                let ids: Vec<u32> = rows
+                    .iter()
+                    .filter(|z| z.personal && z.enabled)
+                    .map(|z| z.id)
+                    .collect();
+                if ids.is_empty() {
+                    (false, None)
+                } else {
+                    self.zone_changed = true;
+                    (
+                        true,
+                        Some(ZoneAction::SetPersonalEnabled {
+                            ids,
+                            enabled: false,
+                        }),
+                    )
+                }
+            }
+            _ => {
+                let Some(row) = cur else {
+                    return (false, None);
+                };
+                match ch {
+                    // REMOVE_ZONE (no confirmation, CDDA;
+                    // active index decrements).
+                    Some('r' | 'R') => {
+                        self.zone_changed = true;
+                        self.cursor = self.cursor.saturating_sub(1);
+                        (true, Some(ZoneAction::Remove { id: row.id }))
+                    }
+                    // MOVE_ZONE_UP (`=`/`+`) / DOWN (`-`):
+                    // cursor follows the zone.
+                    Some('=' | '+') => {
+                        if self.cursor == 0 {
+                            (false, None)
+                        } else {
+                            self.zone_changed = true;
+                            self.cursor -= 1;
+                            (
+                                true,
+                                Some(ZoneAction::Swap {
+                                    id: row.id,
+                                    dir: -1,
+                                }),
+                            )
+                        }
+                    }
+                    Some('-') => {
+                        if self.cursor + 1 >= len {
+                            (false, None)
+                        } else {
+                            self.zone_changed = true;
+                            self.cursor += 1;
+                            (
+                                true,
+                                Some(ZoneAction::Swap {
+                                    id: row.id,
+                                    dir: 1,
+                                }),
+                            )
+                        }
+                    }
+                    Some('m' | 'M') => {
+                        (true, Some(ZoneAction::ShowOnMap { id: row.id }))
+                    }
+                    Some('t' | 'T') => {
+                        self.zone_changed = true;
+                        (
+                            true,
+                            Some(ZoneAction::ToggleDisplay { id: row.id }),
+                        )
+                    }
+                    Some('e' | 'E') => {
+                        self.zone_changed = true;
+                        (
+                            true,
+                            Some(ZoneAction::SetEnabled {
+                                id: row.id,
+                                enabled: true,
+                            }),
+                        )
+                    }
+                    Some('d' | 'D') => {
+                        self.zone_changed = true;
+                        (
+                            true,
+                            Some(ZoneAction::SetEnabled {
+                                id: row.id,
+                                enabled: false,
+                            }),
+                        )
+                    }
+                    // CHANGE_FACTION is debug-only: `F`
+                    // does nothing in normal play.
+                    _ => (false, None),
+                }
+            }
+        }
+    }
+
+    /// QUIT from the manager: save prompt when changed
+    /// (query_ynq "Save changes?"), else close.
+    fn zone_quit(&mut self) -> Option<ZoneAction> {
+        if self.zone_changed {
+            self.zone_mode = ZoneMode::SaveConfirm;
+            None
+        } else {
+            self.state = UiState::Gameplay;
+            None
+        }
+    }
+
+    /// After the options query: name entry (add), edit
+    /// action (edit type / edit options).
+    fn zone_after_options(
+        &mut self,
+        view: &UiView,
+        flow: ZoneFlow,
+    ) -> (bool, Option<ZoneAction>) {
+        if let Some(id) = flow.edit_id {
+            self.zone_mode = ZoneMode::Normal;
+            self.zone_changed = true;
+            // Edit-type flow carries a new type_id that
+            // differs from the zone's current one;
+            // edit-options keeps it.
+            let current = view
+                .zones
+                .iter()
+                .find(|z| z.id == id)
+                .map(|z| z.type_id.clone());
+            if current.as_deref() != Some(flow.type_id.as_str()) {
+                (
+                    true,
+                    Some(ZoneAction::EditType {
+                        id,
+                        type_id: flow.type_id,
+                        options: flow.options,
+                    }),
+                )
+            } else {
+                (
+                    true,
+                    Some(ZoneAction::EditOptions {
+                        id,
+                        options: flow.options,
+                    }),
+                )
+            }
+        } else {
+            let suggestion = if flow.options.mark.is_empty() {
+                view.zone_types
+                    .iter()
+                    .find(|t| t.id == flow.type_id)
+                    .map(|t| t.name.clone())
+                    .unwrap_or_default()
+            } else {
+                flow.options.mark.clone()
+            };
+            self.zone_mode = ZoneMode::NameEntry { flow, buf: suggestion };
+            (true, None)
+        }
+    }
+
+    /// Edit-menu selection (game.cpp CONFIRM uilist).
+    fn zone_edit_pick(
+        &mut self,
+        view: &UiView,
+        row: &UiZoneRow,
+        idx: usize,
+    ) -> (bool, Option<ZoneAction>) {
+        let flow = ZoneFlow {
+            personal: row.personal,
+            edit_id: Some(row.id),
+            type_id: row.type_id.clone(),
+            options: Default::default(),
+            name: row.name.clone(),
+        };
+        match idx {
+            0 => {
+                self.zone_mode = ZoneMode::NameEntry {
+                    buf: row.name.clone(),
+                    flow,
+                };
+            }
+            1 => {
+                self.zone_mode = ZoneMode::TypePick {
+                    flow,
+                    filter: TextFilter::default(),
+                    cursor: 0,
+                };
+            }
+            2 => {
+                self.zone_mode = ZoneMode::OptionsEntry {
+                    flow,
+                    buf: String::new(),
+                };
+            }
+            3 => {
+                self.zone_mode = ZoneMode::Position {
+                    flow,
+                    first: None,
+                    cursor_pos: view.player_pos.unwrap_or([0, 0, 0]),
+                };
+            }
+            _ => {
+                self.zone_mode = ZoneMode::MovePosition {
+                    id: row.id,
+                    cursor_pos: row.start,
+                    size: [
+                        row.end[0] - row.start[0],
+                        row.end[1] - row.start[1],
+                        row.end[2] - row.start[2],
+                    ],
+                };
+            }
+        }
+        (true, None)
+    }
+
+    /// Position-selection cursor movement (LOOK context
+    /// directions + LEVEL_UP/DOWN + CENTER), shared by
+    /// first/second point and move-position.
+    fn zone_cursor_move(
+        &self,
+        key_code: i32,
+        view: &UiView,
+        cursor_pos: [i32; 3],
+    ) -> Option<[i32; 3]> {
+        let dir = match key_code {
+            k if k == KEY_LEFT => Some((-1, 0)),
+            k if k == KEY_RIGHT => Some((1, 0)),
+            k if k == KEY_UP => Some((0, -1)),
+            k if k == KEY_DOWN => Some((0, 1)),
+            k => keypad_dir(k),
+        }
+        .or_else(|| match char::from_u32(key_code as u32) {
+            Some('h') => Some((-1, 0)),
+            Some('j') => Some((0, 1)),
+            Some('k') => Some((0, -1)),
+            Some('l') => Some((1, 0)),
+            Some('y') => Some((-1, -1)),
+            Some('u') => Some((1, -1)),
+            Some('b') => Some((-1, 1)),
+            Some('n') => Some((1, 1)),
+            _ => None,
+        });
+        if let Some((dx, dy)) = dir {
+            return Some([
+                cursor_pos[0] + dx,
+                cursor_pos[1] + dy,
+                cursor_pos[2],
+            ]);
+        }
+        // CENTER (`0` / KEYPAD_0): cursor back to the
+        // player tile (look_around CENTER).
+        if key_code == KEY_KEYPAD_0
+            || char::from_u32(key_code as u32) == Some('0')
+        {
+            return view.player_pos;
+        }
+        let dz = match key_code {
+            k if k == KEY_PAGE_UP => Some(1),
+            k if k == KEY_PAGE_DOWN => Some(-1),
+            _ => match char::from_u32(key_code as u32) {
+                // LEVEL_UP (`<`, shift-`,` code) /
+                // LEVEL_DOWN (`>`, shift-`.` code).
+                Some('<' | ',') => Some(1),
+                Some('>' | '.') => Some(-1),
+                _ => None,
+            },
+        }?;
+        Some([cursor_pos[0], cursor_pos[1], cursor_pos[2] + dz])
+    }
+
+
+    /// Rect min/max normalization per axis
+    /// (query_position).
+    fn normalize_rect(
+        a: [i32; 3],
+        b: [i32; 3],
+    ) -> ([i32; 3], [i32; 3]) {
+        (
+            [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])],
+            [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])],
+        )
+    }
+
+    /// Personal zones store rect corners relative to
+    /// the player (query_personal_position).
+    fn rel_rect(pos: [i32; 3], personal: bool, view: &UiView) -> [i32; 3] {
+        if personal {
+            let p = view.player_pos.unwrap_or([0, 0, 0]);
+            [pos[0] - p[0], pos[1] - p[1], pos[2] - p[2]]
+        } else {
+            pos
+        }
+    }
+
+    fn tab_bar(tabs: &[&str], active: usize) -> String {
+        tabs.iter()
+            .enumerate()
+            .map(|(i, t)| {
+                if i == active {
+                    format!("[{t}]")
+                } else {
+                    format!(" {t} ")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Word-wrap plain text to `width` (detail panes).
+    fn wrap_plain(text: &str, width: usize) -> Vec<String> {
+        let cells: Vec<(char, [u8; 4])> = text.chars().map(|c| (c, COL_FG)).collect();
+        fold_cells(&cells, width.max(1))
+            .into_iter()
+            .map(|line| line.into_iter().map(|(c, _)| c).collect())
+            .collect()
+    }
+
+    /// CDDA energy display (units::display_energy):
+    /// kJ with one decimal trimmed, else J.
+    fn energy_label(joules: i64) -> String {
+        if joules.abs() >= 1000 && joules % 100 == 0 {
+            let kj = joules as f64 / 1000.0;
+            if kj.fract() == 0.0 {
+                format!("{}kJ", kj as i64)
+            } else {
+                format!("{kj:.1}kJ")
+            }
+        } else {
+            format!("{joules}J")
+        }
+    }
+
+    /// Bionic row power string (bionics_ui.cpp
+    /// bionic_power_string, bounded to imported fields).
+    fn bionic_power_string(r: &UiBionicRow) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if r.act_j > 0 {
+            parts.push(format!("{} act", Self::energy_label(r.act_j)));
+        }
+        if r.deact_j > 0 {
+            parts.push(format!("{} deact", Self::energy_label(r.deact_j)));
+        }
+        if r.trigger_j > 0 {
+            parts.push(format!("{} trigger", Self::energy_label(r.trigger_j)));
+        }
+        if r.react_j != 0 {
+            if r.charge_time_s > 1 {
+                parts.push(format!(
+                    "{}/{} turns",
+                    Self::energy_label(r.react_j),
+                    r.charge_time_s
+                ));
+            } else {
+                parts.push(format!("{}/turn", Self::energy_label(r.react_j)));
+            }
+        }
+        if r.capacity_j != 0 {
+            parts.push(format!("capacity {}", Self::energy_label(r.capacity_j)));
+        }
+        if r.toggled {
+            parts.push(if r.powered { "ON" } else { "OFF" }.to_string());
+        } else if r.powered {
+            parts.push("ON".to_string());
+        }
+        if !r.show_sprite {
+            parts.push("(hidden)".to_string());
+        }
+        if r.safe_fuel {
+            parts.push("(fuel saving ON)".to_string());
+        }
+        if r.auto_start {
+            parts.push("(auto-start)".to_string());
+        }
+        parts.join(", ")
+    }
+
+    fn render_bionics(&mut self, view: &UiView, layout: &Layout) {
+        let rows = self.bionic_display_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let active_n = view.bionics.iter().filter(|r| r.activatable).count();
+        let passive_n = view.bionics.len() - active_n;
+        let (power, max_power) = view.character.power;
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Bionics", COL_ACCENT, COL_BG);
+        g.text(
+            2,
+            2,
+            &format!(
+                "Bionic Power: {}/{}",
+                Self::energy_label(power),
+                Self::energy_label(max_power)
+            ),
+            COL_FG,
+            COL_BG,
+        );
+        let mode = match self.bionic_mode {
+            BionicMode::ReassignPick | BionicMode::ReassignLetter { .. } => "Reassigning",
+            _ if self.bionic_examine => "Examining",
+            _ => "Activating",
+        };
+        g.text(
+            2,
+            3,
+            &format!(
+                "{}  [Tab] Switch tabs  [=] Reassign  [S] Toggle fuel saving mode  [H] Toggle sprite visibility  [s] Sort: {}",
+                mode,
+                self.bionic_sort.label()
+            ),
+            COL_DIM,
+            COL_BG,
+        );
+        g.text(
+            2,
+            4,
+            &Self::tab_bar(
+                &[
+                    &format!("ACTIVE ({active_n})"),
+                    &format!("PASSIVE ({passive_n})"),
+                ],
+                self.bionic_tab,
+            ),
+            COL_FG,
+            COL_BG,
+        );
+        if !view.bionic_fuel.is_empty() {
+            let fuel: Vec<String> = view
+                .bionic_fuel
+                .iter()
+                .map(|(name, mat, n)| format!("{name} ({mat}) x{n}"))
+                .collect();
+            g.text(
+                2,
+                layout.rows.saturating_sub(3),
+                &format!("Available Fuel: {}", fuel.join(", ")),
+                COL_DIM,
+                COL_BG,
+            );
+        }
+        let list_w = (layout.cols / 2).max(30);
+        let detail_x = list_w + 4;
+        let page = layout.rows.saturating_sub(9).max(1);
+        let top = if cursor >= page { cursor + 1 - page } else { 0 };
+        if rows.is_empty() {
+            let empty = if self.bionic_tab == 0 {
+                "No activatable bionics installed."
+            } else {
+                "No passive bionics installed."
+            };
+            g.text(2, 6, empty, COL_DIM, COL_BG);
+        }
+        for (i, r) in rows.iter().enumerate().skip(top).take(page) {
+            let y = 6 + (i - top);
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            let selected = i == cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+            }
+            let invlet = if r.invlet == '\0' { ' ' } else { r.invlet };
+            let power_str = Self::bionic_power_string(r);
+            let label = if power_str.is_empty() {
+                format!("{} {}", invlet, r.name)
+            } else {
+                format!("{} {}, {}", invlet, r.name, power_str)
+            };
+            let label: String = label.chars().take(list_w).collect();
+            g.text(2, y, &label, if selected { COL_ACCENT } else { COL_FG }, bg);
+        }
+        // Detail pane: examine description (always shown
+        // for the cursor row; CDDA shows it in examine
+        // mode — bounded: shown in both, mode line says
+        // which mode Enter acts in).
+        if let Some(r) = rows.get(cursor) {
+            let width = layout.cols.saturating_sub(detail_x + 2).max(10);
+            let mut lines: Vec<String> = vec![r.name.clone()];
+            let power_str = Self::bionic_power_string(r);
+            if !power_str.is_empty() {
+                lines.push(format!("Power usage: {power_str}"));
+            }
+            if r.fueled {
+                lines.push(format!(
+                    "Fuel: {} (efficiency {})",
+                    r.fuel_options.join(", "),
+                    r.fuel_efficiency
+                ));
+            }
+            lines.push(String::new());
+            if r.def_missing {
+                lines.push("(no bionic def in defs)".to_string());
+            } else if r.description.is_empty() {
+                lines.push("(no description in defs)".to_string());
+            } else {
+                lines.extend(Self::wrap_plain(&r.description, width));
+            }
+            let scroll = self.bionic_scroll.min(lines.len().saturating_sub(1));
+            for (i, line) in lines.iter().skip(scroll).enumerate() {
+                let y = 6 + i;
+                if y >= layout.rows.saturating_sub(2) {
+                    break;
+                }
+                g.text(detail_x, y, line, COL_FG, COL_BG);
+            }
+        }
+        if self.bionic_mode == BionicMode::SortPick {
+            let y = layout.rows.saturating_sub(4);
+            g.text(
+                2,
+                y,
+                "Sort bionics by: [p] Power usage  [n] Name  [i] Manual (shortcut)  [o] None",
+                COL_YELLOW,
+                COL_BG,
+            );
+        }
+        if matches!(self.bionic_mode, BionicMode::ReassignLetter { .. }) {
+            g.text(
+                2,
+                layout.rows.saturating_sub(4),
+                "Enter new letter. Space to clear. Esc to cancel.",
+                COL_YELLOW,
+                COL_BG,
+            );
+        }
+        if !self.slice6_notice.is_empty() {
+            g.text(
+                2,
+                layout.rows.saturating_sub(2),
+                &self.slice6_notice.clone(),
+                COL_YELLOW,
+                COL_BG,
+            );
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "8/2 move   Enter activate   ! examine   R refuel   A auto-start   Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    fn render_mutations(&mut self, view: &UiView, layout: &Layout) {
+        let rows = self.mutation_display_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let active_n = view.mutations.iter().filter(|r| r.active).count();
+        let passive_n = view.mutations.len() - active_n;
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Mutations", COL_ACCENT, COL_BG);
+        let mode = match self.mutation_mode {
+            MutationMode::Hiding => "Hiding",
+            MutationMode::ReassignPick | MutationMode::ReassignLetter { .. } => {
+                "Reassigning"
+            }
+            _ if self.mutation_examine => "Examining",
+            _ => "Activating",
+        };
+        g.text(
+            2,
+            2,
+            &format!(
+                "{mode}  [Tab] Switch tabs  [=] Reassign  [,] Toggle sprite visibility"
+            ),
+            COL_DIM,
+            COL_BG,
+        );
+        g.text(
+            2,
+            3,
+            &Self::tab_bar(
+                &[
+                    &format!("ACTIVE ({active_n})"),
+                    &format!("PASSIVE ({passive_n})"),
+                ],
+                self.mutation_tab,
+            ),
+            COL_FG,
+            COL_BG,
+        );
+        let list_w = (layout.cols / 2).max(30);
+        let detail_x = list_w + 4;
+        let page = layout.rows.saturating_sub(8).max(1);
+        let top = if cursor >= page { cursor + 1 - page } else { 0 };
+        if rows.is_empty() {
+            g.text(2, 5, "None", COL_DIM, COL_BG);
+        }
+        for (i, r) in rows.iter().enumerate().skip(top).take(page) {
+            let y = 5 + (i - top);
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            let selected = i == cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+            }
+            let invlet = if r.invlet == '\0' { ' ' } else { r.invlet };
+            let mut label = format!("{} {}", invlet, r.name);
+            if r.cost != 0 {
+                let mut units: Vec<&str> = Vec::new();
+                if r.kcal {
+                    units.push("kcal");
+                }
+                if r.thirst {
+                    units.push("thirst");
+                }
+                if r.sleepiness {
+                    units.push("sleepiness");
+                }
+                if r.mana {
+                    units.push("mana");
+                }
+                label.push_str(&format!(" - {} {}", r.cost, units.join("/")));
+                if r.cooldown_s > 0 {
+                    label.push_str(&format!("/ {}s", r.cooldown_s));
+                }
+            }
+            if r.powered {
+                label.push_str(" - Active");
+            }
+            if !r.show_sprite {
+                label.push_str(" (hidden)");
+            }
+            let label: String = label.chars().take(list_w).collect();
+            g.text(2, y, &label, if selected { COL_ACCENT } else { COL_FG }, bg);
+        }
+        if let Some(r) = rows.get(cursor) {
+            let width = layout.cols.saturating_sub(detail_x + 2).max(10);
+            let mut lines: Vec<String> = vec![r.name.clone()];
+            if let Some(points) = r.points {
+                lines.push(format!("Points: {points}"));
+            }
+            if r.starting_trait {
+                lines.push("Starting trait".to_string());
+            }
+            lines.push(String::new());
+            if r.def_missing {
+                lines.push("(no mutation def in defs)".to_string());
+            } else if r.description.is_empty() {
+                lines.push("(no description in defs)".to_string());
+            } else {
+                lines.extend(Self::wrap_plain(&r.description, width));
+            }
+            if !r.purifiable {
+                lines.push(String::new());
+                lines.push(
+                    "This mutation cannot be removed with purifier.".to_string(),
+                );
+            }
+            let scroll = self.mutation_scroll.min(lines.len().saturating_sub(1));
+            for (i, line) in lines.iter().skip(scroll).enumerate() {
+                let y = 5 + i;
+                if y >= layout.rows.saturating_sub(2) {
+                    break;
+                }
+                g.text(detail_x, y, line, COL_FG, COL_BG);
+            }
+        }
+        if matches!(self.mutation_mode, MutationMode::ReassignLetter { .. }) {
+            g.text(
+                2,
+                layout.rows.saturating_sub(3),
+                "Enter new letter. Space to clear. Esc to cancel.",
+                COL_YELLOW,
+                COL_BG,
+            );
+        }
+        if !self.slice6_notice.is_empty() {
+            g.text(
+                2,
+                layout.rows.saturating_sub(2),
+                &self.slice6_notice.clone(),
+                COL_YELLOW,
+                COL_BG,
+            );
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "8/2 move   Enter activate   ! examine   </> scroll info   Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    fn hp_bar(hp: i32) -> String {
+        let filled = ((hp.clamp(0, 100) as usize) * 10) / 100;
+        format!("[{}{}]", "#".repeat(filled), "-".repeat(10 - filled))
+    }
+
+    fn render_medical(&mut self, view: &UiView, layout: &Layout) {
+        let v = view.character.vitals;
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Medical", COL_ACCENT, COL_BG);
+        g.text(
+            2,
+            2,
+            &format!(
+                "Pain: {}   Hunger: {}   Thirst: {}   Weariness: {}",
+                v.pain, v.hunger, v.thirst, v.weariness
+            ),
+            COL_FG,
+            COL_BG,
+        );
+        g.text(
+            2,
+            3,
+            "[</>] Scroll info  [A] Use item  [?] Keybindings",
+            COL_DIM,
+            COL_BG,
+        );
+        let col_w = (layout.cols / 3).max(24);
+        let headers = ["HEALTH", "EFFECTS", "STATS"];
+        for (col, header) in headers.iter().enumerate() {
+            let x = 2 + col * col_w;
+            let marker = if col == self.medical_col { ">" } else { " " };
+            g.text_bold(x, 5, &format!("{marker} {header}"), COL_ACCENT, COL_BG);
+        }
+        // HEALTH column: part HP bars + effect tags.
+        let effect_ids: Vec<&str> = view
+            .character
+            .effects
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        for (i, part) in view.part_rows.iter().enumerate() {
+            let y = 6 + i;
+            if y >= layout.rows.saturating_sub(8) {
+                break;
+            }
+            let selected = self.medical_col == 0 && self.medical_cursors[0] == i;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, col_w, 1, COL_HILITE_BG);
+            }
+            let mut tags = String::new();
+            if effect_ids.contains(&"bleed") {
+                tags.push_str(" [BLEEDING]");
+            }
+            if effect_ids.contains(&"bite") {
+                tags.push_str(" [BITTEN]");
+            }
+            if effect_ids.contains(&"infected") {
+                tags.push_str(" [SEPTIC]");
+            }
+            let label = format!(
+                "{} {} {}/100{}",
+                part.name,
+                Self::hp_bar(part.hp),
+                part.hp,
+                tags
+            );
+            let label: String = label.chars().take(col_w).collect();
+            g.text(2, y, &label, if selected { COL_ACCENT } else { COL_FG }, bg);
+        }
+        // EFFECTS column.
+        let ex = 2 + col_w;
+        if view.character.effects.is_empty() {
+            g.text(ex, 6, "None", COL_DIM, COL_BG);
+        }
+        for (i, e) in view.character.effects.iter().enumerate() {
+            let y = 6 + i;
+            if y >= layout.rows.saturating_sub(8) {
+                break;
+            }
+            let selected = self.medical_col == 1 && self.medical_cursors[1] == i;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(ex - 1, y, col_w, 1, COL_HILITE_BG);
+            }
+            let dur = e
+                .duration_seconds
+                .map(|d| format!(", {d}s"))
+                .unwrap_or_default();
+            let label = format!("{} (intensity {}{})", e.name, e.intensity, dur);
+            let label: String = label.chars().take(col_w).collect();
+            g.text(ex, y, &label, if selected { COL_ACCENT } else { COL_FG }, bg);
+        }
+        // STATS column.
+        let sx = 2 + 2 * col_w;
+        for (i, (label, value)) in Self::medical_stat_lines(view).iter().enumerate() {
+            let y = 6 + i;
+            if y >= layout.rows.saturating_sub(8) {
+                break;
+            }
+            let selected = self.medical_col == 2 && self.medical_cursors[2] == i;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(sx - 1, y, col_w, 1, COL_HILITE_BG);
+            }
+            let text = format!("{label}: {value}");
+            let text: String = text.chars().take(col_w).collect();
+            g.text(sx, y, &text, if selected { COL_ACCENT } else { COL_FG }, bg);
+        }
+        // Detail pane for the selected row.
+        let detail_y = layout.rows.saturating_sub(7);
+        let mut lines: Vec<String> = Vec::new();
+        match self.medical_col {
+            0 => {
+                if let Some(part) = view.part_rows.get(self.medical_cursors[0]) {
+                    lines.push(format!("{} STATS", part.name.to_uppercase()));
+                    lines.push(format!(
+                        "Health: {}/100 {}",
+                        part.hp,
+                        Self::hp_bar(part.hp)
+                    ));
+                    lines.push(format!(
+                        "Encumbrance: {}-{}",
+                        part.encumbrance.0, part.encumbrance.1
+                    ));
+                    if let Some(cov) = part.coverage_avg {
+                        lines.push(format!("Coverage (avg): {cov}%"));
+                    }
+                    if let (Some(b), Some(c)) =
+                        (part.protection_bash, part.protection_cut)
+                    {
+                        lines.push(format!("Protection (avg): bash {b:.1}, cut {c:.1}"));
+                    }
+                    if part.worn.is_empty() {
+                        lines.push("Worn: nothing".to_string());
+                    } else {
+                        lines.push(format!("Worn: {}", part.worn.join(", ")));
+                    }
+                }
+            }
+            1 => {
+                if let Some(e) = view.character.effects.get(self.medical_cursors[1]) {
+                    lines.push(format!("Effect: {}", e.name));
+                    lines.push(format!("Intensity: {}", e.intensity));
+                    if let Some(d) = e.duration_seconds {
+                        lines.push(format!("Duration: {d}s remaining"));
+                    }
+                } else {
+                    lines.push("No active effects.".to_string());
+                }
+            }
+            _ => {
+                if let Some((label, value)) =
+                    Self::medical_stat_lines(view).get(self.medical_cursors[2])
+                {
+                    lines.push(format!("{label}: {value}"));
+                }
+            }
+        }
+        let scroll = self.medical_scroll.min(lines.len().saturating_sub(1));
+        for (i, line) in lines.iter().skip(scroll).enumerate() {
+            let y = detail_y + i;
+            if y >= layout.rows.saturating_sub(1) {
+                break;
+            }
+            g.text(2, y, line, COL_FG, COL_BG);
+        }
+        if !self.slice6_notice.is_empty() {
+            g.text(
+                2,
+                layout.rows.saturating_sub(2),
+                &self.slice6_notice.clone(),
+                COL_YELLOW,
+                COL_BG,
+            );
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "h/l columns   j/k move   A use item   Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    fn render_body_status(&mut self, view: &UiView, layout: &Layout) {
+        let cursor = self.cursor.min(view.part_rows.len().saturating_sub(1));
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "< Body status >", COL_ACCENT, COL_BG);
+        let list_w = (layout.cols / 3).max(24);
+        let detail_x = list_w + 4;
+        for (i, part) in view.part_rows.iter().enumerate() {
+            let y = 3 + i;
+            let selected = i == cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+            }
+            let marker = if selected { ">" } else { " " };
+            let label = format!(
+                "{marker} {} {} {}/100",
+                part.name,
+                Self::hp_bar(part.hp),
+                part.hp
+            );
+            let label: String = label.chars().take(list_w).collect();
+            g.text(2, y, &label, if selected { COL_ACCENT } else { COL_FG }, bg);
+        }
+        if let Some(part) = view.part_rows.get(cursor) {
+            let mut lines: Vec<String> = vec![
+                part.name.clone(),
+                format!("Health: {}/100 {}", part.hp, Self::hp_bar(part.hp)),
+            ];
+            if view.character.effects.is_empty() {
+                lines.push("Effects: none".to_string());
+            } else {
+                let names: Vec<String> = view
+                    .character
+                    .effects
+                    .iter()
+                    .map(|e| format!("{} ({})", e.name, e.intensity))
+                    .collect();
+                lines.push(format!("Effects: {}", names.join(", ")));
+            }
+            if part.worn.is_empty() {
+                lines.push("Worn: nothing".to_string());
+            } else {
+                lines.push("Worn:".to_string());
+                for name in &part.worn {
+                    lines.push(format!("  {name}"));
+                }
+            }
+            match part.coverage_avg {
+                Some(cov) => lines.push(format!("Coverage (Avg.): {cov}%")),
+                None => lines.push("Coverage (Avg.): -".to_string()),
+            }
+            lines.push(format!(
+                "Encumbrance: {}-{}",
+                part.encumbrance.0, part.encumbrance.1
+            ));
+            match (part.protection_bash, part.protection_cut) {
+                (Some(b), Some(c)) => {
+                    lines.push(format!("Protection (Avg.): bash {b:.1}, cut {c:.1}"))
+                }
+                _ => lines.push("Protection (Avg.): -".to_string()),
+            }
+            let scroll = self.body_scroll.min(lines.len().saturating_sub(1));
+            for (i, line) in lines.iter().skip(scroll).enumerate() {
+                let y = 3 + i;
+                if y >= layout.rows.saturating_sub(1) {
+                    break;
+                }
+                g.text(detail_x, y, line, COL_FG, COL_BG);
+            }
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "j/k move   </> scroll info   Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    /// Encumbrance penalty marker for a part (CDDA
+    /// get_item_penalties shape): out-of-order layers or
+    /// same-layer stacking on the part.
+    fn sort_part_penalty(view: &UiView, cover: &str) -> bool {
+        let covering: Vec<&UiWornRow> = view
+            .worn_rows
+            .iter()
+            .filter(|r| r.covers.iter().any(|c| c == cover))
+            .collect();
+        for i in 0..covering.len() {
+            for j in (i + 1)..covering.len() {
+                if covering[i].layer_rank >= covering[j].layer_rank {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn render_sort_armor(&mut self, view: &UiView, layout: &Layout) {
+        let rows = self.sort_display_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Sort Armor", COL_ACCENT, COL_BG);
+        g.text(
+            2,
+            2,
+            &format!("<< {} >>", Self::SORT_TABS[self.sort_tab]),
+            COL_FG,
+            COL_BG,
+        );
+        g.text(
+            2,
+            3,
+            "[H] Hide sprite. [c] Change side. Press [F1] for help. Press [?] to change keybindings.",
+            COL_DIM,
+            COL_BG,
+        );
+        let list_w = (layout.cols / 3).max(28);
+        let detail_x = list_w + 4;
+        let right_x = (layout.cols * 2 / 3).max(detail_x + 24);
+        let page = layout.rows.saturating_sub(9).max(1);
+        let top = if cursor >= page { cursor + 1 - page } else { 0 };
+        g.text(2, 5, "(Innermost)", COL_DIM, COL_BG);
+        if rows.is_empty() {
+            g.text(2, 6, "<empty>", COL_DIM, COL_BG);
+        }
+        for (i, r) in rows.iter().enumerate().skip(top).take(page) {
+            let y = 6 + (i - top);
+            if y >= layout.rows.saturating_sub(3) {
+                break;
+            }
+            let selected = i == cursor;
+            let moving = self.sort_selected == Some(r.id);
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+            }
+            let marker = if moving {
+                "*"
+            } else if selected {
+                ">"
+            } else {
+                " "
+            };
+            let layer = r
+                .layers
+                .first()
+                .map(|l| crate::defs::layer_display_name(l).to_string())
+                .unwrap_or_else(|| "Normal".to_string());
+            let mut label = format!("{marker} {} [{layer}]", r.name);
+            if r.hidden {
+                label.push_str(" H (hidden)");
+            }
+            if let Some(invlet) = r.invlet {
+                label.push_str(&format!(" (invlet {invlet})"));
+            }
+            if r.side_flipped {
+                label.push_str(" (other side)");
+            }
+            let label: String = label.chars().take(list_w).collect();
+            g.text(
+                2,
+                y,
+                &label,
+                if moving {
+                    COL_YELLOW
+                } else if selected {
+                    COL_ACCENT
+                } else {
+                    COL_FG
+                },
+                bg,
+            );
+        }
+        g.text(
+            2,
+            layout.rows.saturating_sub(3),
+            "(Outermost)",
+            COL_DIM,
+            COL_BG,
+        );
+        // Middle: item info pane.
+        if let Some(r) = rows.get(cursor) {
+            let mut lines: Vec<String> = vec![r.name.clone()];
+            lines.extend(r.props.iter().cloned());
+            let scroll = self.sort_scroll.min(lines.len().saturating_sub(1));
+            for (i, line) in lines.iter().skip(scroll).enumerate() {
+                let y = 5 + i;
+                if y >= layout.rows.saturating_sub(2) {
+                    break;
+                }
+                let width = right_x.saturating_sub(detail_x + 1).max(10);
+                let line: String = line.chars().take(width).collect();
+                g.text(detail_x, y, &line, COL_FG, COL_BG);
+            }
+        }
+        // Right: per-part encumbrance summary.
+        g.text_bold(right_x, 5, "Encumbrance", COL_ACCENT, COL_BG);
+        let covers = ["head", "torso", "arm_l", "arm_r", "leg_l", "leg_r"];
+        for (i, part) in view.part_rows.iter().enumerate() {
+            let y = 6 + i;
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            let penalty = if Self::sort_part_penalty(view, covers[i]) {
+                " +"
+            } else {
+                ""
+            };
+            g.text(
+                right_x,
+                y,
+                &format!(
+                    "{}: {}-{}{}",
+                    part.name, part.encumbrance.0, part.encumbrance.1, penalty
+                ),
+                COL_FG,
+                COL_BG,
+            );
+        }
+        let warmth: i32 = view.worn_rows.iter().filter_map(|r| r.warmth).sum();
+        g.text(
+            right_x,
+            13,
+            &format!("Warmth: {warmth}"),
+            COL_FG,
+            COL_BG,
+        );
+        // Modal overlays.
+        match self.sort_mode {
+            SortMode::ConfirmRemove { .. } => {
+                g.text(
+                    2,
+                    layout.rows.saturating_sub(2),
+                    "Remove selected armor? (y/n)",
+                    COL_YELLOW,
+                    COL_BG,
+                );
+            }
+            SortMode::ConfirmSide { id } => {
+                let name = view
+                    .worn_rows
+                    .iter()
+                    .find(|r| r.id == id)
+                    .map(|r| r.name.clone())
+                    .unwrap_or_default();
+                g.text(
+                    2,
+                    layout.rows.saturating_sub(2),
+                    &format!("Swap side for {name}? (y/n)"),
+                    COL_YELLOW,
+                    COL_BG,
+                );
+            }
+            SortMode::ConfirmAssign => {
+                g.text(
+                    2,
+                    layout.rows.saturating_sub(2),
+                    "Reassign inventory letters for armor? (y/n)",
+                    COL_YELLOW,
+                    COL_BG,
+                );
+            }
+            SortMode::UsageHelp => {
+                let lines = [
+                    "Sort armor help",
+                    "",
+                    "Use the movement keys to scroll the panes.",
+                    "Select a piece of armor for reordering with [s] or Enter,",
+                    "then move it up/down in the layer stack.",
+                    "Press [r] to assign inventory letters to armor.",
+                    "Press [c] to change the side a sided piece is worn on.",
+                    "Press [H] to toggle sprite visibility.",
+                    "Press [S] to sort armor into its natural layer order.",
+                    "Press [e] to equip armor, [E] to equip it here in the stack.",
+                    "Press [u] to remove the selected armor.",
+                    "Encumbrance rises when layers stack or are worn out of order;",
+                    "a + marks a part carrying such a penalty.",
+                    "",
+                    "Esc/q closes this help.",
+                ];
+                for (i, line) in lines.iter().enumerate() {
+                    let y = 5 + i;
+                    if y >= layout.rows.saturating_sub(1) {
+                        break;
+                    }
+                    g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, COL_BG);
+                    g.text(2, y, line, COL_FG, COL_BG);
+                }
+            }
+            SortMode::Normal => {}
+        }
+        if !self.slice6_notice.is_empty() && self.sort_mode == SortMode::Normal {
+            g.text(
+                2,
+                layout.rows.saturating_sub(2),
+                &self.slice6_notice.clone(),
+                COL_YELLOW,
+                COL_BG,
+            );
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "j/k move   s select   S sort   e equip   E equip here   u remove   Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    /// Construction screen (slice 7): category tabs,
+    /// group list, stage detail pane (construction_menu
+    /// shape, bounded to the Classic grid).
+    fn render_construction(&mut self, view: &UiView, layout: &Layout) {
+        let rows = self.construction_display_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Construction", COL_ACCENT, COL_BG);
+        // Category tabs in file order (ALL first, FILTER
+        // last), two rows so every tab name is visible.
+        let cats = &view.construction.categories;
+        let names: Vec<&str> = cats.iter().map(|(_, n)| n.as_str()).collect();
+        let split = names.len().div_ceil(2);
+        if !names.is_empty() {
+            g.text(2, 2, &Self::tab_bar(&names[..split], self.con_tab.min(split - 1)), COL_FG, COL_BG);
+            if names.len() > split {
+                let active2 = if self.con_tab >= split {
+                    self.con_tab - split
+                } else {
+                    usize::MAX
+                };
+                g.text(2, 3, &Self::tab_bar(&names[split..], active2), COL_FG, COL_BG);
+            }
+        }
+        // Filter / mode banner row.
+        match &self.con_mode {
+            ConstructionMode::Target { group_id } => {
+                let name = view
+                    .construction
+                    .groups
+                    .iter()
+                    .find(|gr| &gr.group_id == group_id)
+                    .map(|gr| gr.name.clone())
+                    .unwrap_or_else(|| group_id.clone());
+                g.text(
+                    2,
+                    4,
+                    &format!(
+                        "Construct where? {name} (direction key; Esc cancels)"
+                    ),
+                    COL_YELLOW,
+                    COL_BG,
+                );
+            }
+            ConstructionMode::Normal => {
+                if self.con_filter.editing()
+                    || !self.con_filter.effective().is_empty()
+                {
+                    g.text(
+                        2,
+                        4,
+                        &format!(
+                            "Search: {}{}",
+                            self.con_filter.effective(),
+                            if self.con_filter.editing() { "_" } else { "" }
+                        ),
+                        COL_YELLOW,
+                        COL_BG,
+                    );
+                } else if self.con_hide_unavailable {
+                    g.text(
+                        2,
+                        4,
+                        "Hiding unavailable constructions",
+                        COL_DIM,
+                        COL_BG,
+                    );
+                }
+            }
+        }
+        let list_w = (layout.cols / 2).max(30);
+        let detail_x = list_w + 4;
+        let page = layout.rows.saturating_sub(9).max(1);
+        let top = if cursor >= page { cursor + 1 - page } else { 0 };
+        if rows.is_empty() {
+            let empty = if view.construction.groups.is_empty() {
+                "You can not construct anything here."
+            } else {
+                "(no constructions match)"
+            };
+            g.text(2, 6, empty, COL_DIM, COL_BG);
+        }
+        for (i, r) in rows.iter().enumerate().skip(top).take(page) {
+            let y = 6 + (i - top);
+            if y >= layout.rows.saturating_sub(3) {
+                break;
+            }
+            let selected = i == cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+            }
+            let marker = if selected { ">" } else { " " };
+            let suffix = if r.buildable { "" } else { " (unavailable)" };
+            let label: String =
+                format!("{marker} {}{suffix}", r.name).chars().take(list_w).collect();
+            g.text(
+                2,
+                y,
+                &label,
+                if selected {
+                    COL_ACCENT
+                } else if r.buildable {
+                    COL_FG
+                } else {
+                    COL_DIM
+                },
+                bg,
+            );
+        }
+        // Detail pane: stages of the selected group
+        // (construction_menu detail buffer; `<`/`>`
+        // scroll it).
+        if let Some(group) = rows.get(cursor) {
+            let width = layout.cols.saturating_sub(detail_x + 2).max(10);
+            let mut lines: Vec<(String, [u8; 4])> = Vec::new();
+            let multi = group.stages.len() > 1;
+            for (i, stage) in group.stages.iter().enumerate() {
+                if self.con_hide_unavailable && !stage.buildable {
+                    // CDDA detail skips spot-invalid stages
+                    // when hiding; bounded: skip unbuildable.
+                    continue;
+                }
+                if multi {
+                    lines.push((
+                        format!(
+                            "Stage/Variant #{}: {}",
+                            i + 1,
+                            stage.result_name
+                        ),
+                        COL_ACCENT,
+                    ));
+                } else {
+                    lines.push((
+                        format!("Result: {}", stage.result_name),
+                        COL_ACCENT,
+                    ));
+                }
+                if !stage.result_desc.is_empty() {
+                    for line in Self::wrap_plain(&stage.result_desc, width) {
+                        lines.push((line, COL_DIM));
+                    }
+                }
+                if stage.skills.is_empty() {
+                    lines.push(("Required skills: N/A".to_string(), COL_FG));
+                } else {
+                    let text = stage
+                        .skills
+                        .iter()
+                        .map(|(s, lvl, _)| format!("{s} {lvl}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    lines.push((format!("Required skills: {text}"), COL_FG));
+                }
+                if !stage.pre_terrain_names.is_empty() {
+                    lines.push((
+                        format!(
+                            "Requires: {}",
+                            stage.pre_terrain_names.join(", ")
+                        ),
+                        COL_FG,
+                    ));
+                }
+                if let Some(note) = &stage.pre_note {
+                    lines.push((format!("Annotation: {note}"), COL_DIM));
+                }
+                lines.push((
+                    format!(
+                        "Time: {}",
+                        crate::construction::duration_label(
+                            stage.time_seconds
+                        )
+                    ),
+                    COL_FG,
+                ));
+                for (text, ok) in &stage.requirements {
+                    lines.push((
+                        format!("{} {text}", if *ok { "+" } else { "-" }),
+                        if *ok { COL_GREEN } else { COL_RED },
+                    ));
+                }
+                for reason in &stage.reasons {
+                    for line in Self::wrap_plain(reason, width) {
+                        lines.push((line, COL_RED));
+                    }
+                }
+                lines.push((String::new(), COL_FG));
+            }
+            let scroll = self.con_scroll.min(lines.len().saturating_sub(1));
+            for (i, (line, color)) in lines.iter().skip(scroll).enumerate() {
+                let y = 6 + i;
+                if y >= layout.rows.saturating_sub(3) {
+                    break;
+                }
+                let text: String = line.chars().take(width).collect();
+                g.text(detail_x, y, &text, *color, COL_BG);
+            }
+        }
+        if !self.con_notice.is_empty() {
+            let text: String =
+                self.con_notice.chars().take(layout.cols.saturating_sub(4)).collect();
+            g.text(2, layout.rows.saturating_sub(2), &text, COL_YELLOW, COL_BG);
+        }
+        if layout.rows >= 1 {
+            let toggle = if self.con_hide_unavailable {
+                "; show unavailable"
+            } else {
+                "; hide unavailable"
+            };
+            g.text(
+                2,
+                layout.rows - 1,
+                &format!(
+                    "h/l/Tab category   / filter   {toggle}   </> scroll stage   Enter construct   Esc/q close"
+                ),
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    /// Zones manager screen (slice 7): zone list +
+    /// options pane (zones_manager shape), with the
+    /// modal popups rendered over the list area.
+    fn render_zones(&mut self, view: &UiView, layout: &Layout) {
+        let rows = self.zone_display_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let pick_types = match &self.zone_mode {
+            ZoneMode::TypePick { flow, filter, .. } => {
+                self.zone_type_rows(view, flow, filter)
+            }
+            _ => Vec::new(),
+        };
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Zones manager", COL_ACCENT, COL_BG);
+        let show_label = if self.zone_show_all {
+            "Showing all zones"
+        } else {
+            "Hiding distant zones"
+        };
+        g.text(
+            2,
+            2,
+            &format!(
+                "[a] Add  [p] Personal  [r] Remove  [e] Enable  [d] Disable  [t] Toggle zone display  [z] Enable personal  [x] Disable personal"
+            ),
+            COL_DIM,
+            COL_BG,
+        );
+        g.text(
+            2,
+            3,
+            &format!(
+                "[=] Move up  [-] Move down  [Enter] Edit  [s] {show_label}  [m] Map   Shown faction: {}",
+                crate::zones::ZONES_FACTION
+            ),
+            COL_DIM,
+            COL_BG,
+        );
+        let list_w = (layout.cols / 2).max(30);
+        let detail_x = list_w + 4;
+        let page = layout.rows.saturating_sub(9).max(1);
+        match &self.zone_mode {
+            ZoneMode::TypePick { flow: _, filter, cursor: pick } => {
+                let types = &pick_types;
+                let pick = (*pick).min(types.len().saturating_sub(1));
+                g.text(2, 5, "Select zone type:", COL_YELLOW, COL_BG);
+                if filter.editing() || !filter.effective().is_empty() {
+                    g.text(
+                        24,
+                        5,
+                        &format!("Filter: {}_", filter.effective()),
+                        COL_YELLOW,
+                        COL_BG,
+                    );
+                }
+                let top = if pick >= page { pick + 1 - page } else { 0 };
+                if types.is_empty() {
+                    g.text(2, 6, "(no zone types match)", COL_DIM, COL_BG);
+                }
+                for (i, t) in types.iter().enumerate().skip(top).take(page) {
+                    let y = 6 + (i - top);
+                    if y >= layout.rows.saturating_sub(3) {
+                        break;
+                    }
+                    let selected = i == pick;
+                    let bg = if selected { COL_HILITE_BG } else { COL_BG };
+                    if selected {
+                        g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+                    }
+                    let label: String = format!(
+                        "{} {}",
+                        if selected { ">" } else { " " },
+                        t.name
+                    )
+                    .chars()
+                    .take(list_w)
+                    .collect();
+                    g.text(
+                        2,
+                        y,
+                        &label,
+                        if selected { COL_ACCENT } else { COL_FG },
+                        bg,
+                    );
+                }
+                if let Some(t) = types.get(pick) {
+                    let width =
+                        layout.cols.saturating_sub(detail_x + 2).max(10);
+                    g.text(detail_x, 6, &t.name, COL_ACCENT, COL_BG);
+                    for (i, line) in
+                        Self::wrap_plain(&t.description, width).iter().enumerate()
+                    {
+                        g.text(detail_x, 8 + i, line, COL_FG, COL_BG);
+                    }
+                }
+            }
+            ZoneMode::OptionsEntry { flow, buf } => {
+                let (title, yes_no) =
+                    crate::zones::ZoneOptions::prompt(&flow.type_id)
+                        .unwrap_or(("Options:", false));
+                if yes_no {
+                    g.text(
+                        2,
+                        6,
+                        &format!("{title} [y]es [n]o"),
+                        COL_YELLOW,
+                        COL_BG,
+                    );
+                } else {
+                    g.text(
+                        2,
+                        6,
+                        &format!("{title} {buf}_"),
+                        COL_YELLOW,
+                        COL_BG,
+                    );
+                }
+            }
+            ZoneMode::NameEntry { buf, .. } => {
+                g.text(
+                    2,
+                    6,
+                    &format!("Zone name: {buf}_"),
+                    COL_YELLOW,
+                    COL_BG,
+                );
+            }
+            ZoneMode::Position { first, cursor_pos, .. } => {
+                let title = if first.is_none() {
+                    "Select first point."
+                } else {
+                    "Select second point."
+                };
+                g.text(2, 6, title, COL_YELLOW, COL_BG);
+                g.text(
+                    2,
+                    8,
+                    &format!(
+                        "Cursor: ({}, {}, {})",
+                        cursor_pos[0], cursor_pos[1], cursor_pos[2]
+                    ),
+                    COL_FG,
+                    COL_BG,
+                );
+                if let Some(f) = first {
+                    g.text(
+                        2,
+                        9,
+                        &format!(
+                            "First point: ({}, {}, {})",
+                            f[0], f[1], f[2]
+                        ),
+                        COL_FG,
+                        COL_BG,
+                    );
+                }
+                g.text(
+                    2,
+                    11,
+                    "Direction keys move, Enter selects, Esc cancels.",
+                    COL_DIM,
+                    COL_BG,
+                );
+            }
+            ZoneMode::MovePosition { cursor_pos, size, .. } => {
+                g.text(2, 6, "Moving zone.", COL_YELLOW, COL_BG);
+                g.text(
+                    2,
+                    8,
+                    &format!(
+                        "New start: ({}, {}, {})  size ({}, {}, {})",
+                        cursor_pos[0],
+                        cursor_pos[1],
+                        cursor_pos[2],
+                        size[0] + 1,
+                        size[1] + 1,
+                        size[2] + 1
+                    ),
+                    COL_FG,
+                    COL_BG,
+                );
+                g.text(
+                    2,
+                    11,
+                    "Direction keys move, Enter selects, Esc cancels.",
+                    COL_DIM,
+                    COL_BG,
+                );
+            }
+            ZoneMode::EditMenu { id, cursor: pick } => {
+                g.text(
+                    2,
+                    5,
+                    "What do you want to change:",
+                    COL_YELLOW,
+                    COL_BG,
+                );
+                let row = view.zones.iter().find(|z| z.id == *id);
+                let options_label = if row
+                    .is_some_and(|z| z.type_id == "LOOT_CUSTOM")
+                {
+                    "Edit filter"
+                } else {
+                    "Edit options"
+                };
+                let entries = [
+                    ("Edit name", true),
+                    ("Edit type", true),
+                    (
+                        options_label,
+                        row.is_some_and(|z| z.has_options),
+                    ),
+                    (
+                        "Edit position",
+                        row.is_some_and(|z| !z.is_vehicle),
+                    ),
+                    (
+                        "Move position",
+                        row.is_some_and(|z| !z.is_vehicle),
+                    ),
+                ];
+                for (i, (label, enabled)) in entries.iter().enumerate() {
+                    let y = 6 + i;
+                    let selected = i == *pick;
+                    let bg = if selected { COL_HILITE_BG } else { COL_BG };
+                    if selected {
+                        g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+                    }
+                    g.text(
+                        2,
+                        y,
+                        &format!("{} {}", i + 1, label),
+                        if !enabled {
+                            COL_DIM
+                        } else if selected {
+                            COL_ACCENT
+                        } else {
+                            COL_FG
+                        },
+                        bg,
+                    );
+                }
+            }
+            ZoneMode::SaveConfirm => {
+                g.text(
+                    2,
+                    6,
+                    "Save changes? [y]es [n]o [q]uit",
+                    COL_YELLOW,
+                    COL_BG,
+                );
+            }
+            ZoneMode::Normal => {
+                let top = if cursor >= page {
+                    cursor + 1 - page
+                } else {
+                    0
+                };
+                if rows.is_empty() {
+                    g.text(2, 6, "No Zones defined.", COL_DIM, COL_BG);
+                }
+                for (i, r) in rows.iter().enumerate().skip(top).take(page) {
+                    let y = 6 + (i - top);
+                    if y >= layout.rows.saturating_sub(3) {
+                        break;
+                    }
+                    let selected = i == cursor;
+                    let bg = if selected { COL_HILITE_BG } else { COL_BG };
+                    if selected {
+                        g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+                    }
+                    let marker = if selected { ">>" } else { "  " };
+                    let personal = if r.personal { "P: " } else { "" };
+                    let mut label = format!(
+                        "{marker} {personal}{}  {} {}",
+                        r.name, r.distance, r.direction
+                    );
+                    if !r.enabled {
+                        label.push_str(" (disabled)");
+                    }
+                    if !r.displayed {
+                        label.push_str(" (not shown)");
+                    }
+                    if r.is_vehicle {
+                        label.push_str(" *");
+                    }
+                    let label: String =
+                        label.chars().take(list_w).collect();
+                    g.text(
+                        2,
+                        y,
+                        &label,
+                        if selected {
+                            COL_ACCENT
+                        } else if r.enabled {
+                            COL_FG
+                        } else {
+                            COL_DIM
+                        },
+                        bg,
+                    );
+                }
+                // Options pane: selected zone's type +
+                // option descriptions + rect.
+                if let Some(r) = rows.get(cursor) {
+                    g.text(detail_x, 6, &r.type_name, COL_ACCENT, COL_BG);
+                    let mut y = 7;
+                    if r.has_options {
+                        g.text(detail_x, y, "Options", COL_FG, COL_BG);
+                        y += 1;
+                        for (k, v) in &r.options {
+                            g.text(
+                                detail_x + 2,
+                                y,
+                                &format!("{k}: {v}"),
+                                COL_FG,
+                                COL_BG,
+                            );
+                            y += 1;
+                        }
+                    }
+                    g.text(
+                        detail_x,
+                        y + 1,
+                        &format!(
+                            "Rect: ({}, {}, {}) - ({}, {}, {})",
+                            r.start[0],
+                            r.start[1],
+                            r.start[2],
+                            r.end[0],
+                            r.end[1],
+                            r.end[2]
+                        ),
+                        COL_DIM,
+                        COL_BG,
+                    );
+                }
+            }
+        }
+        if !self.zone_notice.is_empty() {
+            let text: String =
+                self.zone_notice.chars().take(layout.cols.saturating_sub(4)).collect();
+            g.text(2, layout.rows.saturating_sub(2), &text, COL_YELLOW, COL_BG);
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "j/k move   Enter edit   Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+
+
+    fn money(cents: i64) -> String {
+        let sign = if cents < 0 { "-" } else { "" };
+        let a = cents.abs();
+        format!("{sign}${}.{:02}", a / 100, a % 100)
+    }
+
+    /// Chat menu (game::chat uilist "What do you want to
+    /// do?"): hotkey entries; the sentence/emote text
+    /// entry prompts below.
+    fn render_chat_menu(&mut self, view: &UiView, layout: &Layout) {
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "What do you want to do?", COL_ACCENT, COL_BG);
+        for (i, e) in view.chat_entries.iter().enumerate() {
+            let y = 3 + i;
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            let selected = i == self.cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, COL_HILITE_BG);
+            }
+            g.text(
+                2,
+                y,
+                &format!("{}) {}", e.key, e.label),
+                if selected { COL_ACCENT } else { COL_FG },
+                bg,
+            );
+        }
+        if let Some((kind, buf)) = &self.chat_text {
+            let prompt = match kind {
+                crate::npc::ChatKind::Emote => "Emote:",
+                _ => "Yell:",
+            };
+            let y = 4 + view.chat_entries.len();
+            if y < layout.rows.saturating_sub(1) {
+                g.text(2, y, &format!("{prompt} {buf}_"), COL_YELLOW, COL_BG);
+            }
+        }
+        g.text(
+            2,
+            layout.rows.saturating_sub(1),
+            "j/k move  Enter choose  Esc cancel",
+            COL_DIM,
+            COL_BG,
+        );
+    }
+
+    fn render_chat_select(&mut self, view: &UiView, layout: &Layout) {
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Talk to whom?", COL_ACCENT, COL_BG);
+        for (i, name) in view.chat_select.iter().enumerate() {
+            let y = 3 + i;
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            let selected = i == self.cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, COL_HILITE_BG);
+            }
+            let key = char::from_u32('a' as u32 + i as u32).unwrap_or('?');
+            g.text(
+                2,
+                y,
+                &format!("{key}) {name}"),
+                if selected { COL_ACCENT } else { COL_FG },
+                bg,
+            );
+        }
+        g.text(
+            2,
+            layout.rows.saturating_sub(1),
+            "j/k move  Enter choose  Esc cancel",
+            COL_DIM,
+            COL_BG,
+        );
+    }
+
+    /// First grid row of the dialogue responses (shared by
+    /// render + click).
+    fn dialogue_response_top(layout: &Layout, count: usize) -> usize {
+        layout.rows.saturating_sub(3 + count)
+    }
+
+    /// Dialogue window (dialogue_win.cpp): header
+    /// "Dialogue: <name>", faction + opinion summary,
+    /// history infobox, side actions right (L/S/A/Y/O),
+    /// "Your response:" + hotkeyed responses.
+    fn render_dialogue(&mut self, view: &UiView, layout: &Layout) {
+        let Some(d) = &view.dialogue else {
+            self.grid.clear(COL_BG);
+            return;
+        };
+        let (name, faction, opinion, responses, hotkeys) = (
+            d.name.clone(),
+            d.faction_name.clone(),
+            d.opinion_line.clone(),
+            d.responses.clone(),
+            d.hotkeys.clone(),
+        );
+        let history = self.dialogue_history.clone();
+        let scroll = self.dialogue_scroll;
+        let cursor = self.cursor;
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.border(0, 0, layout.cols, layout.rows, COL_DIM, COL_BG);
+        g.text_bold(2, 1, &format!("Dialogue: {name}"), COL_ACCENT, COL_BG);
+        g.text(
+            2,
+            2,
+            &format!("{faction} — {opinion}"),
+            COL_DIM,
+            COL_BG,
+        );
+        // Side actions (DIALOGUE_CHOOSE_RESPONSE).
+        let side_x = layout.cols.saturating_sub(20);
+        for (i, label) in [
+            "[L] Look at",
+            "[S] Size up stats",
+            "[A] Assess personality",
+            "[Y] Yell",
+            "[O] Check opinion",
+        ]
+        .iter()
+        .enumerate()
+        {
+            g.text(side_x, 4 + i, label, COL_LIGHT_BLUE, COL_BG);
+        }
+        // History infobox.
+        let resp_top = Self::dialogue_response_top(layout, responses.len());
+        let hist_top = 4usize;
+        let hist_bottom = resp_top.saturating_sub(2);
+        let width = side_x.saturating_sub(4).max(20);
+        let mut lines: Vec<String> = Vec::new();
+        for (speaker, text) in &history {
+            for (i, part) in Self::wrap_plain(text, width.saturating_sub(2)).into_iter().enumerate() {
+                if i == 0 {
+                    lines.push(format!("{speaker}: {part}"));
+                } else {
+                    lines.push(format!("  {part}"));
+                }
+            }
+            lines.push(String::new());
+        }
+        let page = hist_bottom.saturating_sub(hist_top);
+        let end = lines.len().saturating_sub(scroll.min(lines.len()));
+        let start = end.saturating_sub(page);
+        for (i, line) in lines[start..end].iter().enumerate() {
+            g.text(2, hist_top + i, line, COL_FG, COL_BG);
+        }
+        g.text(2, resp_top.saturating_sub(1), "Your response:", COL_ACCENT, COL_BG);
+        for (i, resp) in responses.iter().enumerate() {
+            let y = resp_top + i;
+            let selected = i == cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, COL_HILITE_BG);
+            }
+            let key = hotkeys.get(i).copied().unwrap_or('?');
+            g.text(
+                2,
+                y,
+                &format!("{key}) {resp}"),
+                if selected { COL_ACCENT } else { COL_FG },
+                bg,
+            );
+        }
+        g.text(
+            2,
+            layout.rows.saturating_sub(1),
+            "j/k move  Enter choose  L/S/A/Y/O side actions  Esc end conversation",
+            COL_DIM,
+            COL_BG,
+        );
+    }
+
+    /// Trade selector (trade_ui.cpp): trader pane left,
+    /// "You" right, Credit/Debt/Exchange header, balance +
+    /// notice/deal query at the foot.
+    fn render_trade(&mut self, view: &UiView, layout: &Layout) {
+        self.trade_ensure_marks(view);
+        let Some(t) = &view.trade else {
+            self.grid.clear(COL_BG);
+            return;
+        };
+        let balance = self.trade_balance(view);
+        let marks = self.trade_marks.clone();
+        let cursors = self.trade_cursors;
+        let focus_npc = self.trade_focus_npc;
+        let notice = self.trade_notice.clone();
+        let confirm = self.trade_confirm;
+        let (npc_name, npc_rows, player_rows, exchange, credit) = (
+            t.npc_name.clone(),
+            t.npc_rows.clone(),
+            t.player_rows.clone(),
+            t.exchange,
+            t.credit_cents,
+        );
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, &format!("Trade with {npc_name}"), COL_ACCENT, COL_BG);
+        let header = if exchange {
+            "Exchange".to_string()
+        } else if balance > 0 {
+            format!("Credit {}", Self::money(balance))
+        } else if balance < 0 {
+            format!("Debt {}", Self::money(-balance))
+        } else {
+            "Even".to_string()
+        };
+        g.text(2, 2, &header, COL_YELLOW, COL_BG);
+        if !exchange {
+            g.text(
+                30,
+                2,
+                &format!("Credit extended: {}", Self::money(credit)),
+                COL_DIM,
+                COL_BG,
+            );
+        }
+        let pane_w = (layout.cols / 2).saturating_sub(3).max(20);
+        for (pane, (title, rows)) in [(&npc_name, &npc_rows), (&"You".to_string(), &player_rows)]
+            .into_iter()
+            .enumerate()
+        {
+            let x = if pane == 0 { 2 } else { pane_w + 5 };
+            let focused = (pane == 0) == focus_npc;
+            g.text_bold(
+                x,
+                3,
+                &format!("{}{}", if focused { "> " } else { "  " }, title),
+                if focused { COL_ACCENT } else { COL_DIM },
+                COL_BG,
+            );
+            for (i, row) in rows.iter().enumerate() {
+                let y = 4 + i;
+                if y >= layout.rows.saturating_sub(4) {
+                    break;
+                }
+                let selected = focused && i == cursors[pane];
+                let bg = if selected { COL_HILITE_BG } else { COL_BG };
+                if selected {
+                    g.fill_bg(x - 1, y, pane_w, 1, COL_HILITE_BG);
+                }
+                let mark = marks[pane].get(i).copied().unwrap_or(0);
+                let mark_s = if mark > 0 {
+                    format!("[{mark}] ")
+                } else {
+                    "    ".to_string()
+                };
+                let unsellable = pane == 1 && !row.sellable;
+                let label = format!(
+                    "{mark_s}{} x{} {}",
+                    row.name,
+                    row.count,
+                    if unsellable {
+                        "will never buy".to_string()
+                    } else {
+                        Self::money(row.price_cents)
+                    }
+                );
+                let label: String = label.chars().take(pane_w).collect();
+                g.text(
+                    x,
+                    y,
+                    &label,
+                    if unsellable {
+                        COL_DIM
+                    } else if selected {
+                        COL_ACCENT
+                    } else {
+                        COL_FG
+                    },
+                    bg,
+                );
+            }
+        }
+        let foot = layout.rows.saturating_sub(3);
+        g.text(
+            2,
+            foot,
+            &format!("Balance: {}", Self::money(balance)),
+            COL_FG,
+            COL_BG,
+        );
+        if confirm {
+            g.text(
+                2,
+                foot + 1,
+                "Looks like a deal! Accept this trade? (y/n)",
+                COL_YELLOW,
+                COL_BG,
+            );
+        } else if !notice.is_empty() {
+            g.text(2, foot + 1, &notice, COL_RED, COL_BG);
+        }
+        g.text(
+            2,
+            layout.rows.saturating_sub(1),
+            "Tab switch panes  l mark  +/- count  F1 auto-balance  Enter confirm  Esc cancel",
+            COL_DIM,
+            COL_BG,
+        );
+    }
+
+    /// Examine-NPC menu (npc_menu uilist) + detail pane
+    /// (examine status / wounds).
+    fn render_npc_menu(&mut self, view: &UiView, layout: &Layout) {
+        let Some(m) = &view.npc_menu else {
+            self.grid.clear(COL_BG);
+            return;
+        };
+        let (name, entries) = (m.name.clone(), m.entries.clone());
+        let detail = self.npc_menu_detail.clone();
+        let cursor = self.cursor;
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(
+            2,
+            1,
+            &format!("What to do with {name}?"),
+            COL_ACCENT,
+            COL_BG,
+        );
+        for (i, (key, label, enabled)) in entries.iter().enumerate() {
+            let y = 3 + i;
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            let selected = i == cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, COL_HILITE_BG);
+            }
+            g.text(
+                2,
+                y,
+                &format!("{key}) {label}"),
+                if !enabled {
+                    COL_DIM
+                } else if selected {
+                    COL_ACCENT
+                } else {
+                    COL_FG
+                },
+                bg,
+            );
+        }
+        let detail_x = (layout.cols / 2).max(30);
+        for (i, line) in detail.iter().enumerate() {
+            let y = 3 + i;
+            if y >= layout.rows.saturating_sub(2) {
+                break;
+            }
+            for (j, part) in Self::wrap_plain(line, layout.cols.saturating_sub(detail_x + 2))
+                .into_iter()
+                .enumerate()
+            {
+                if y + j < layout.rows.saturating_sub(1) {
+                    g.text(detail_x, y + j, &part, COL_FG, COL_BG);
+                }
+            }
+        }
+        g.text(
+            2,
+            layout.rows.saturating_sub(1),
+            "j/k move  Enter choose  Esc cancel",
+            COL_DIM,
+            COL_BG,
+        );
+    }
+
+    fn render_missions(&mut self, view: &UiView, layout: &Layout) {
+        let rows = self.mission_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let objective_name = view
+            .mission_objective
+            .and_then(|id| view.missions.iter().find(|m| m.id == id))
+            .map(|m| m.name.clone());
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Your missions", COL_ACCENT, COL_BG);
+        g.text(
+            2,
+            2,
+            &Self::tab_bar(&["ACTIVE", "COMPLETED", "FAILED"], self.mission_tab),
+            COL_FG,
+            COL_BG,
+        );
+        if let Some(name) = &objective_name {
+            g.text(2, 3, &format!("Current objective: {name}"), COL_YELLOW, COL_BG);
+        }
+        let list_w = (layout.cols / 3).max(20);
+        let detail_x = list_w + 4;
+        let page = layout.rows.saturating_sub(7).max(1);
+        let top = if cursor >= page { cursor + 1 - page } else { 0 };
+        if rows.is_empty() {
+            let empty = match self.mission_tab {
+                1 => "You haven't completed any missions!",
+                2 => "You haven't failed any missions!",
+                _ => "You have no active missions!",
+            };
+            g.text(2, 5, empty, COL_DIM, COL_BG);
+        }
+        for (i, m) in rows.iter().enumerate().skip(top).take(page) {
+            let y = 5 + (i - top);
+            if y >= layout.rows.saturating_sub(1) {
+                break;
+            }
+            let selected = i == cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+            }
+            let marker = if selected { ">" } else { " " };
+            let star = if view.mission_objective == Some(m.id) {
+                " *"
+            } else {
+                ""
+            };
+            let label: String = format!("{marker} {}{star}", m.name)
+                .chars()
+                .take(list_w)
+                .collect();
+            g.text(2, y, &label, if selected { COL_ACCENT } else { COL_FG }, bg);
+        }
+        // Detail pane (mission_ui draw_selected_description
+        // shape over the bounded record).
+        if let Some(m) = rows.get(cursor) {
+            let width = layout.cols.saturating_sub(detail_x + 2).max(10);
+            let mut lines: Vec<String> = vec![format!("Mission: {}", m.name)];
+            if !m.origin.is_empty() {
+                lines.push(format!("Given by: {}", m.origin));
+            }
+            if !m.faction_name.is_empty() {
+                lines.push(format!("Faction: {}", m.faction_name));
+            }
+            lines.push(String::new());
+            lines.extend(Self::wrap_plain(&m.description, width));
+            if !m.target.is_empty() {
+                lines.push(String::new());
+                lines.push(format!("Target: {}", m.target));
+            }
+            if !m.reward.is_empty() {
+                lines.push(format!("Reward: {}", m.reward));
+            }
+            if let Some(deadline) = &m.deadline_label {
+                if self.mission_tab == 0 {
+                    lines.push(format!("Deadline: {deadline}"));
+                }
+            }
+            if let Some(finished) = &m.finished_label {
+                let verb = if self.mission_tab == 1 {
+                    "Completed"
+                } else {
+                    "Failed at"
+                };
+                lines.push(format!("{verb}: {finished}"));
+            }
+            for (i, line) in lines.iter().enumerate() {
+                let y = 5 + i;
+                if y >= layout.rows.saturating_sub(1) {
+                    break;
+                }
+                g.text(detail_x, y, line, COL_FG, COL_BG);
+            }
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "Tab/h/l tabs   j/k move   Enter set objective   Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    fn render_factions(&mut self, view: &UiView, layout: &Layout) {
+        let cursor = self.cursor.min(view.factions.len().saturating_sub(1));
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Factions", COL_ACCENT, COL_BG);
+        g.text(
+            2,
+            2,
+            &Self::tab_bar(
+                &[
+                    "YOUR FACTION",
+                    "YOUR FOLLOWERS",
+                    "OTHER FACTIONS",
+                    "LORE",
+                    "CREATURES",
+                ],
+                self.faction_tab,
+            ),
+            COL_FG,
+            COL_BG,
+        );
+        let list_w = (layout.cols / 3).max(20);
+        let detail_x = list_w + 4;
+        match self.faction_tab {
+            0 => {
+                g.text(2, 5, "You have no camps", COL_LIGHT_RED, COL_BG);
+            }
+            1 => {
+                g.text(2, 5, "You have no followers", COL_LIGHT_RED, COL_BG);
+            }
+            2 => {
+                if view.factions.is_empty() {
+                    g.text(
+                        2,
+                        5,
+                        "You don't know of any factions.",
+                        COL_LIGHT_RED,
+                        COL_BG,
+                    );
+                }
+                let page = layout.rows.saturating_sub(7).max(1);
+                let top = if cursor >= page { cursor + 1 - page } else { 0 };
+                for (i, f) in view.factions.iter().enumerate().skip(top).take(page) {
+                    let y = 5 + (i - top);
+                    if y >= layout.rows.saturating_sub(1) {
+                        break;
+                    }
+                    let selected = i == cursor;
+                    let bg = if selected { COL_HILITE_BG } else { COL_BG };
+                    if selected {
+                        g.fill_bg(1, y, list_w, 1, COL_HILITE_BG);
+                    }
+                    let marker = if selected { ">" } else { " " };
+                    g.text(
+                        2,
+                        y,
+                        &format!("{marker} {}", f.name),
+                        if selected { COL_ACCENT } else { COL_FG },
+                        bg,
+                    );
+                }
+                if let Some(f) = view.factions.get(cursor) {
+                    let width = layout.cols.saturating_sub(detail_x + 2).max(10);
+                    // faction::faction_display: attitude line
+                    // + description. Opinion axes/size/power
+                    // are real state shown under it (CDDA
+                    // keeps them off this screen; the sim
+                    // shows its bounded record — declared).
+                    let mut lines = vec![
+                        format!(
+                            "Attitude to you:           {}",
+                            crate::factions::fac_ranking_text(f.likes_u)
+                        ),
+                        String::new(),
+                    ];
+                    lines.extend(Self::wrap_plain(&f.description, width));
+                    lines.push(String::new());
+                    lines.push(format!(
+                        "Likes: {}   Respects: {}   Trusts: {}",
+                        f.likes_u, f.respects_u, f.trusts_u
+                    ));
+                    lines.push(format!("Size: {}   Power: {}", f.size, f.power));
+                    for (i, line) in lines.iter().enumerate() {
+                        let y = 5 + i;
+                        if y >= layout.rows.saturating_sub(1) {
+                            break;
+                        }
+                        g.text(detail_x, y, line, COL_LIGHT_GRAY, COL_BG);
+                    }
+                }
+            }
+            3 => {
+                g.text(
+                    2,
+                    5,
+                    "You haven't learned anything about the world.",
+                    COL_LIGHT_RED,
+                    COL_BG,
+                );
+            }
+            _ => {
+                let width = layout.cols.saturating_sub(4).max(10);
+                let text = "You haven't recorded sightings of any creatures.  \
+                            Taking photos can be a good way to keep track of them.";
+                for (i, line) in Self::wrap_plain(text, width).iter().enumerate() {
+                    g.text(2, 5 + i, line, COL_LIGHT_RED, COL_BG);
+                }
+            }
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "Tab/h/l tabs   j/k move   Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    fn render_diary(&mut self, view: &UiView, layout: &Layout) {
+        let empty = UiDiary {
+            owner: String::new(),
+            pages: Vec::new(),
+            events: Vec::new(),
+            kills: Vec::new(),
+            total_kills: 0,
+            crafts: 0,
+            missions_completed: 0,
+            missions_failed: 0,
+            missions_active: 0,
+            days_survived: 0,
+        };
+        let diary = view.diary.as_ref().unwrap_or(&empty);
+        let page_idx = self.diary_page.min(diary.pages.len().saturating_sub(1));
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(
+            2,
+            1,
+            &format!("{}'s Diary", diary.owner),
+            COL_ACCENT,
+            COL_BG,
+        );
+        g.text(
+            2,
+            2,
+            "n New page, Enter Edit text, d Delete page, e Export diary, \
+             v View achievements, scores, and kills",
+            COL_DIM,
+            COL_BG,
+        );
+        // Pages pane (left).
+        let pages_w = (layout.cols / 4).max(18);
+        let pane_name = ["pages", "changes", "text"][self.diary_pane.min(2)];
+        g.text(
+            2,
+            3,
+            &format!("pages: {}   [pane: {pane_name}]", diary.pages.len()),
+            if self.diary_pane == 0 { COL_ACCENT } else { COL_DIM },
+            COL_BG,
+        );
+        let page_rows = layout.rows.saturating_sub(9).max(1);
+        let top = if page_idx >= page_rows {
+            page_idx + 1 - page_rows
+        } else {
+            0
+        };
+        for (i, p) in diary.pages.iter().enumerate().skip(top).take(page_rows) {
+            let y = 4 + (i - top);
+            let selected = i == page_idx;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(1, y, pages_w, 1, COL_HILITE_BG);
+            }
+            let marker = if selected { ">" } else { " " };
+            let label: String = format!("{marker} {}. {}", i + 1, p.date_label)
+                .chars()
+                .take(pages_w)
+                .collect();
+            g.text(2, y, &label, if selected { COL_ACCENT } else { COL_FG }, bg);
+        }
+        // Change list + page text (right), head text above.
+        let x = pages_w + 4;
+        let width = layout.cols.saturating_sub(x + 2).max(10);
+        if let Some(page) = diary.pages.get(page_idx) {
+            g.text(x, 3, &page.head, COL_YELLOW, COL_BG);
+            let mut y = 4;
+            g.text(
+                x,
+                y,
+                "Changes:",
+                if self.diary_pane == 1 { COL_ACCENT } else { COL_DIM },
+                COL_BG,
+            );
+            y += 1;
+            if page.changes.is_empty() {
+                g.text(x + 2, y, "(no changes since last page)", COL_DIM, COL_BG);
+                y += 1;
+            }
+            for (i, line) in page.changes.iter().enumerate() {
+                if y >= layout.rows.saturating_sub(6) {
+                    break;
+                }
+                let selected = self.diary_pane == 1 && i == self.diary_change;
+                let bg = if selected { COL_HILITE_BG } else { COL_BG };
+                if selected {
+                    g.fill_bg(x, y, width, 1, COL_HILITE_BG);
+                }
+                g.text(x + 2, y, line, COL_FG, bg);
+                y += 1;
+            }
+            y += 1;
+            g.text(
+                x,
+                y,
+                "Entry:",
+                if self.diary_pane == 2 { COL_ACCENT } else { COL_DIM },
+                COL_BG,
+            );
+            y += 1;
+            let text = if let DiaryMode::Edit { buf, .. } = &self.diary_mode {
+                format!("{buf}_")
+            } else {
+                page.text.clone()
+            };
+            let lines = Self::wrap_plain(&text, width);
+            for line in lines.iter().skip(self.diary_scroll) {
+                if y >= layout.rows.saturating_sub(4) {
+                    break;
+                }
+                g.text(x + 2, y, line, COL_FG, COL_BG);
+                y += 1;
+            }
+        } else {
+            g.text(x, 3, "(no pages yet — press n for a new page)", COL_DIM, COL_BG);
+        }
+        // Recent recorded events (the sim's event log
+        // under the page area; CDDA folds these into the
+        // change list — declared presentation).
+        let ey = layout.rows.saturating_sub(4);
+        g.text(2, ey, "Recent events:", COL_DIM, COL_BG);
+        for (i, (when, text)) in diary.events.iter().rev().take(2).enumerate() {
+            let line: String = format!("{when}  {text}")
+                .chars()
+                .take(layout.cols.saturating_sub(4))
+                .collect();
+            g.text(2, ey + 1 + i, &line, COL_LIGHT_GRAY, COL_BG);
+        }
+        // Modal prompts.
+        match &self.diary_mode {
+            DiaryMode::ConfirmDelete { .. } => {
+                let y = layout.rows.saturating_sub(2);
+                g.fill_bg(0, y, layout.cols, 1, COL_HILITE_BG);
+                g.text(1, y, "Really delete Page? (y/n)", COL_YELLOW, COL_HILITE_BG);
+            }
+            DiaryMode::ConfirmExport => {
+                let y = layout.rows.saturating_sub(2);
+                g.fill_bg(0, y, layout.cols, 1, COL_HILITE_BG);
+                g.text(1, y, "Export Diary as .txt? (y/n)", COL_YELLOW, COL_HILITE_BG);
+            }
+            DiaryMode::Edit { .. } => {
+                let y = layout.rows.saturating_sub(2);
+                g.fill_bg(0, y, layout.cols, 1, COL_HILITE_BG);
+                g.text(
+                    1,
+                    y,
+                    "Editing page text — Enter save, Esc cancel",
+                    COL_YELLOW,
+                    COL_HILITE_BG,
+                );
+            }
+            DiaryMode::Normal => {}
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "Tab/h/l panes   j/k move   n new   Enter edit   d delete   e export   v scores   Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    fn render_scores(&mut self, view: &UiView, layout: &Layout) {
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Your scores", COL_ACCENT, COL_BG);
+        g.text(
+            2,
+            2,
+            &Self::tab_bar(
+                &["ACHIEVEMENTS", "CONDUCTS", "SCORES", "KILLS"],
+                self.scores_tab,
+            ),
+            COL_FG,
+            COL_BG,
+        );
+        let diary = view.diary.as_ref();
+        let mut lines: Vec<String> = Vec::new();
+        match self.scores_tab {
+            0 => {
+                // No achievement state in the sim yet —
+                // empty honestly (declared).
+                lines.push("(no achievements recorded)".to_string());
+            }
+            1 => {
+                lines.push("(no conducts recorded)".to_string());
+            }
+            2 => {
+                if let Some(d) = diary {
+                    lines.push(format!("Days survived: {}", d.days_survived));
+                    lines.push(format!("Missions completed: {}", d.missions_completed));
+                    lines.push(format!("Missions failed: {}", d.missions_failed));
+                    lines.push(format!("Missions active: {}", d.missions_active));
+                    lines.push(format!("Items crafted: {}", d.crafts));
+                    lines.push(format!("Total kills: {}", d.total_kills));
+                }
+            }
+            _ => {
+                if let Some(d) = diary {
+                    if d.kills.is_empty() {
+                        lines.push("(no kills yet)".to_string());
+                    }
+                    for (name, count) in &d.kills {
+                        lines.push(format!("{name}: {count}"));
+                    }
+                    lines.push(String::new());
+                    lines.push(format!("Total kills: {}", d.total_kills));
+                }
+            }
+        }
+        for (i, line) in lines.iter().enumerate() {
+            let y = 4 + i;
+            if y >= layout.rows.saturating_sub(1) {
+                break;
+            }
+            g.text(2, y, line, COL_FG, COL_BG);
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "Tab/h/l tabs   Esc/q back to diary",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    fn render_adv(&mut self, view: &UiView, layout: &Layout) {
+        let mid = layout.cols / 2;
+        let page = layout.rows.saturating_sub(7).max(1);
+        let panes: [Vec<AdvRow>; 2] = [
+            self.adv_display_rows(view, 0),
+            self.adv_display_rows(view, 1),
+        ];
+        let cursors = self.adv_cursors;
+        let focus = self.adv_focus;
+        let favorites = self.item_favorites.clone();
+        let subtitle = if !self.adv_notice.is_empty() {
+            self.adv_notice.clone()
+        } else if self.adv_filter.editing() {
+            format!("Filter: {}_", self.adv_filter.effective())
+        } else {
+            let cat = if self.adv_category_mode {
+                "   category selection"
+            } else {
+                ""
+            };
+            let filt = if self.adv_filter.effective().is_empty() {
+                String::new()
+            } else {
+                format!("   Filter: {}", self.adv_filter.effective())
+            };
+            format!(
+                "Sort: {}{cat}{filt}   Volume (L): {:.2}/{:.2}",
+                self.adv_sort.label(),
+                litres(view.volume_used_ml),
+                litres(view.volume_capacity_ml)
+            )
+        };
+        let qty_line = self.adv_qty.as_ref().map(|buf| {
+            let max = self
+                .adv_selected(view)
+                .map_or(0, |r| r.row.count);
+            format!("Move how many? {buf}_ (max {max})   Enter: move   Esc: cancel")
+        });
+        let detail = if self.adv_detail {
+            self.adv_selected(view).map(|sel| {
+                let r = &sel.row;
+                let mut lines = vec![
+                    r.name.clone(),
+                    format!(
+                        "Count: {}   Weight: {:.1} lbs   Volume: {:.2} L",
+                        r.count,
+                        lbs(r.weight_g * r.count as u64),
+                        litres(r.volume_ml * r.count as u64)
+                    ),
+                ];
+                if r.length_mm > 0 {
+                    lines.push(format!(
+                        "Length: {:.1} in",
+                        r.length_mm as f64 / 25.4
+                    ));
+                }
+                if !r.description.is_empty() {
+                    lines.push(r.description.clone());
+                }
+                lines.extend(r.props.iter().cloned());
+                if r.container_capacity_ml > 0 {
+                    lines.push(format!(
+                        "Contents: {} units (o examines, c opens)",
+                        r.contents_units
+                    ));
+                }
+                lines
+            })
+        } else {
+            None
+        };
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.rows > 1 {
+            g.text_bold(2, 1, "Advanced Inventory Manager", COL_ACCENT, COL_BG);
+        }
+        if layout.rows > 2 {
+            let fg = if self.adv_notice.is_empty() {
+                COL_DIM
+            } else {
+                COL_YELLOW
+            };
+            g.text(2, 2, &subtitle, fg, COL_BG);
+        }
+        for pane in 0..2 {
+            let x0 = if pane == 0 { 2 } else { mid + 2 };
+            let width = if pane == 0 {
+                mid.saturating_sub(4)
+            } else {
+                layout.cols.saturating_sub(mid + 4)
+            };
+            let pv = &view.adv_panes[pane];
+            let vol = match pv.capacity_ml {
+                Some(cap) => format!(
+                    "  {:.2}/{:.2} L",
+                    litres(pv.used_ml),
+                    litres(cap)
+                ),
+                None => format!("  {:.2} L", litres(pv.used_ml)),
+            };
+            let header = if pane == focus {
+                format!("[{}]{vol}", pv.title)
+            } else {
+                format!(" {}{vol}", pv.title)
+            };
+            let header: String = header.chars().take(width.max(4)).collect();
+            g.text_bold(x0, 3, &header, COL_PINK, COL_BG);
+            let rows = &panes[pane];
+            if rows.is_empty() {
+                g.text(x0, 4, "(empty)", COL_DIM, COL_BG);
+            }
+            let cursor = cursors[pane].min(rows.len().saturating_sub(1));
+            let top = if cursor >= page {
+                cursor + 1 - page
+            } else {
+                0
+            };
+            for (i, adv) in rows.iter().enumerate().skip(top).take(page) {
+                let y = 4 + (i - top);
+                if y >= layout.rows.saturating_sub(2) {
+                    break;
+                }
+                let r = &adv.row;
+                let selected = pane == focus && i == cursor;
+                let bg = if selected { COL_HILITE_BG } else { COL_BG };
+                if selected {
+                    g.fill_bg(x0 - 1, y, width + 2, 1, COL_HILITE_BG);
+                }
+                let mut line = String::new();
+                if favorites.contains(&r.item_id) {
+                    line.push_str("* ");
+                }
+                if r.damage > 0 {
+                    line.push_str(crate::defs::DefRegistry::damage_indicator(
+                        r.damage,
+                    ));
+                    line.push(' ');
+                }
+                line.push_str(&r.name);
+                if r.count > 1 {
+                    line.push_str(&format!(" x{}", r.count));
+                }
+                if r.worn {
+                    line.push_str(" (worn)");
+                }
+                if r.wielded {
+                    line.push_str(" (wielded)");
+                }
+                if r.container_capacity_ml > 0 && r.contents_units > 0 {
+                    line.push_str(&format!(" [{} inside]", r.contents_units));
+                }
+                if r.auto_pickup {
+                    line.push_str(" (auto-pickup)");
+                }
+                let wv = format!(
+                    "{:.1} lbs {:.2} L",
+                    lbs(r.weight_g * r.count as u64),
+                    litres(r.volume_ml * r.count as u64)
+                );
+                let name_w = width.saturating_sub(wv.chars().count() + 3).max(4);
+                let line: String = line.chars().take(name_w).collect();
+                let marker = if selected { ">" } else { " " };
+                let fg = if selected { COL_ACCENT } else { COL_FG };
+                g.text(x0, y, &format!("{marker} {line}"), fg, bg);
+                let wx = x0 + width.saturating_sub(wv.chars().count());
+                g.text(wx, y, &wv, COL_DIM, bg);
+            }
+        }
+        for y in 3..layout.rows.saturating_sub(2) {
+            g.put(mid, y, '│', COL_DIM, COL_BG);
+        }
+        if let Some(line) = qty_line {
+            let y = layout.rows.saturating_sub(3);
+            g.text(2, y, &line, COL_YELLOW, COL_BG);
+        }
+        if layout.rows >= 2 {
+            g.text(
+                2,
+                layout.rows - 2,
+                "1-9 tiles  i inventory  a around  w worn  c container  x parent  d dragged  h/l/Tab pane",
+                COL_DIM,
+                COL_BG,
+            );
+            g.text(
+                2,
+                layout.rows - 1,
+                "Enter move  M stack  , all  m some  s sort  * favorite  e examine  o contents  u unload  p auto-pickup  / filter  Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+        if let Some(lines) = detail {
+            let w = (layout.cols * 2 / 3).max(20);
+            let h = (lines.len() + 4).min(layout.rows.saturating_sub(2).max(4));
+            let x0 = layout.cols.saturating_sub(w) / 2;
+            let y0 = layout.rows.saturating_sub(h) / 2;
+            g.fill_bg(x0, y0, w, h, COL_BG);
+            g.border(x0, y0, w, h, COL_FG, COL_BG);
+            for (i, line) in lines.iter().enumerate() {
+                if i + 2 >= h - 1 {
+                    break;
+                }
+                let text: String = line.chars().take(w.saturating_sub(4)).collect();
+                if i == 0 {
+                    g.text_bold(x0 + 2, y0 + 1 + i, &text, COL_ACCENT, COL_BG);
+                } else {
+                    g.text(x0 + 2, y0 + 1 + i, &text, COL_FG, COL_BG);
+                }
+            }
+            g.text(x0 + 2, y0 + h - 2, "Esc/q: back", COL_DIM, COL_BG);
+        }
+    }
+
+    /// Examine-contents overlay (slice 3): the container's
+    /// contents with used/capacity, over Inventory or
+    /// AdvancedInventory. Classic grid in both styles.
+    fn render_contents_overlay(&mut self, view: &UiView, layout: &Layout) {
+        let Some(contents) = &view.contents else {
+            return;
+        };
+        let w = (layout.cols * 2 / 3).max(24);
+        let h = (contents.rows.len() + 6).min(layout.rows.saturating_sub(2).max(6));
+        let x0 = layout.cols.saturating_sub(w) / 2;
+        let y0 = layout.rows.saturating_sub(h) / 2;
+        let cursor = self
+            .contents_cursor
+            .min(contents.rows.len().saturating_sub(1));
+        let g = &mut self.grid;
+        g.fill_bg(x0, y0, w, h, COL_BG);
+        g.border(x0, y0, w, h, COL_FG, COL_BG);
+        g.text_bold(x0 + 2, y0 + 1, &contents.title, COL_ACCENT, COL_BG);
+        g.text(
+            x0 + 2,
+            y0 + 2,
+            &format!(
+                "Volume (L): {:.2}/{:.2}",
+                litres(contents.used_ml),
+                litres(contents.capacity_ml)
+            ),
+            COL_DIM,
+            COL_BG,
+        );
+        if contents.rows.is_empty() {
+            g.text(x0 + 2, y0 + 4, "(empty)", COL_DIM, COL_BG);
+        }
+        for (i, r) in contents.rows.iter().enumerate() {
+            let y = y0 + 4 + i;
+            if y >= y0 + h - 2 {
+                break;
+            }
+            let selected = i == cursor;
+            let bg = if selected { COL_HILITE_BG } else { COL_BG };
+            if selected {
+                g.fill_bg(x0 + 1, y, w - 2, 1, COL_HILITE_BG);
+            }
+            let mut line = r.name.clone();
+            if r.count > 1 {
+                line.push_str(&format!(" x{}", r.count));
+            }
+            let wv = format!(
+                "{:.1} lbs {:.2} L",
+                lbs(r.weight_g * r.count as u64),
+                litres(r.volume_ml * r.count as u64)
+            );
+            let marker = if selected { ">" } else { " " };
+            let fg = if selected { COL_ACCENT } else { COL_FG };
+            g.text(x0 + 2, y, &format!("{marker} {line}"), fg, bg);
+            let wx = x0 + w - 2 - wv.chars().count();
+            g.text(wx, y, &wv, COL_DIM, bg);
+        }
+        g.text(x0 + 2, y0 + h - 2, "Esc/q: back", COL_DIM, COL_BG);
+    }
+
+    /// Related recipes (slice 2): COMPONENTS / RESULTS
+    /// sections; Enter jumps the crafting cursor.
+    fn render_related(&mut self, _view: &UiView, layout: &Layout) {
+        let rows: Vec<String> = self
+            .related_rows
+            .iter()
+            .map(|r| {
+                if r.recipe_idx.is_none() {
+                    r.label.clone()
+                } else {
+                    format!("  {}", r.label)
+                }
+            })
+            .collect();
+        self.render_classic_list(
+            layout,
+            "Related recipes:",
+            "Recipes producing its components, and recipes using its result",
+            &rows,
+            "(no related recipes)",
+            "j/k move   Enter/click: jump to recipe   Esc/q: back",
+        );
+    }
+
+    /// Click for the slice-1 list states (mouse parity):
+    /// Help/ListItems click selects the row (full-frame
+    /// geometry, rows from grid row 3); ActionMenu click
+    /// executes the entry (pending request the world
+    /// drains, the context-menu shape).
+    fn apply_classic_click(&mut self, x: i32, y: i32, view: &UiView) -> bool {
+        let layout = self.layout();
+        let col = (x.max(0) as usize) / layout.cell_w.max(1) as usize;
+        let row = (y.max(0) as usize) / layout.cell_h.max(1) as usize;
+        // Slice 10 new-game click (mouse only).
+        if self.state.is_new_game() {
+            return self.apply_new_game_click(col, row, view);
+        }
+        // Slice 8 manager click (mouse only).
+        if self.state.is_manager() {
+            return self.apply_manager_click(col, row, view);
+        }
+        // Slice 13 board click (mouse only): click a cell
+        // to move the cursor there; clicking the cursor
+        // cell confirms (Minesweeper CONFIRM / Lights On
+        // toggle); Sokoban click an adjacent cell to move.
+        if matches!(self.state, UiState::Sokoban | UiState::LightsOn)
+            || (self.state == UiState::Minesweeper
+                && self.minigame.mine_phase == MinePhase::Playing)
+        {
+            return self.apply_minigame_click(col, row);
+        }
+        // Slice 11 click (mouse only): chat/select/npc-menu
+        // rows from row 3; dialogue responses at the foot;
+        // trade pane rows focus/select, selected toggles.
+        if matches!(
+            self.state,
+            UiState::ChatMenu | UiState::ChatSelect | UiState::NpcMenu
+        ) {
+            if self.chat_capturing() || row < 3 {
+                return false;
+            }
+            let idx = row - 3;
+            if idx >= self.list_len(view) {
+                return false;
+            }
+            self.cursor = idx;
+            self.remaining_click = Some(match self.state {
+                UiState::ChatMenu => RemainingClick::ChatEntry(idx),
+                UiState::ChatSelect => RemainingClick::ChatSelectEntry(idx),
+                _ => RemainingClick::NpcMenuEntry(idx),
+            });
+            return true;
+        }
+        if self.state == UiState::Dialogue {
+            let count = view.dialogue.as_ref().map_or(0, |d| d.responses.len());
+            let top = Self::dialogue_response_top(&layout, count);
+            if row < top || row >= top + count {
+                return false;
+            }
+            let idx = row - top;
+            self.cursor = idx;
+            self.remaining_click = Some(RemainingClick::DialogueResponse(idx));
+            return true;
+        }
+        if self.state == UiState::Trade {
+            if self.trade_confirm || row < 4 {
+                return false;
+            }
+            self.trade_ensure_marks(view);
+            let Some(t) = &view.trade else { return false };
+            let pane_w = (layout.cols / 2).saturating_sub(3).max(20);
+            let pane = if col < pane_w + 3 { 0 } else { 1 };
+            let rows = if pane == 0 { t.npc_rows.len() } else { t.player_rows.len() };
+            let idx = row - 4;
+            if idx >= rows {
+                return false;
+            }
+            let was_focused = (pane == 0) == self.trade_focus_npc;
+            self.trade_focus_npc = pane == 0;
+            if was_focused && idx == self.trade_cursors[pane] {
+                return self.trade_toggle(view, pane);
+            }
+            self.trade_cursors[pane] = idx;
+            self.cursor = idx;
+            return true;
+        }
+        // Slice 4 overmap click (CDDA SELECT): move the
+        // cursor to the clicked cell. Mouse only; no
+        // invented keyboard binding.
+        if self.state == UiState::Overmap {
+            if self.overmap_capturing() {
+                return false;
+            }
+            let (map_w, map_h, _) = self.overmap_geometry(&layout);
+            let (sx, sy) = self.overmap_scale();
+            if col >= map_w || row < 1 || row > map_h {
+                return false;
+            }
+            let origin = [
+                self.overmap_cursor[0] - (map_w as i32 / sx) / 2,
+                self.overmap_cursor[1] - (map_h as i32 / sy) / 2,
+            ];
+            let cell = [
+                origin[0] + col as i32 / sx,
+                origin[1] + (row as i32 - 1) / sy,
+                self.overmap_cursor[2],
+            ];
+            if cell == self.overmap_cursor {
+                return false;
+            }
+            self.overmap_cursor = cell;
+            return true;
+        }
+        // Slice 3 advinv click (mouse parity): click a
+        // pane row to focus/select it; click the selected
+        // row to move a single item (world executes).
+        if self.state == UiState::AdvancedInventory {
+            if self.contents_for.is_some() || self.adv_detail {
+                self.contents_for = None;
+                self.adv_detail = false;
+                return true;
+            }
+            if row < 4 {
+                return false;
+            }
+            let pane = if col < layout.cols / 2 { 0 } else { 1 };
+            let rows = self.adv_display_rows(view, pane);
+            let page = layout.rows.saturating_sub(7).max(1);
+            let cursor = self.adv_cursors[pane].min(rows.len().saturating_sub(1));
+            let top = if cursor >= page { cursor + 1 - page } else { 0 };
+            let idx = top + (row - 4);
+            if idx >= rows.len() {
+                return false;
+            }
+            if pane == self.adv_focus && idx == cursor {
+                self.remaining_click = Some(RemainingClick::AdvMoveSingle);
+                return true;
+            }
+            self.adv_focus = pane;
+            self.adv_cursors[pane] = idx;
+            return true;
+        }
+        if self.state == UiState::ActionMenu {
+            let (t, l, b, r) = self.palette_window(&layout);
+            if col < l || col > r || row < t + 3 || row >= b {
+                return false;
+            }
+            let page = b.saturating_sub(t + 4).max(1);
+            let idx = self.classic_list_top(page) + (row - (t + 3));
+            if idx >= self.action_menu_rows().len() {
+                return false;
+            }
+            self.cursor = idx;
+            self.remaining_click = Some(RemainingClick::ActionMenuEntry(idx));
+            return true;
+        }
+        // Slice 5 click (mouse only): missions/factions
+        // list rows start at row 5 in the left pane;
+        // clicking the selected ACTIVE mission sets the
+        // objective (CDDA double-click/CONFIRM shape).
+        if matches!(self.state, UiState::Missions | UiState::Factions) {
+            let list_w = (layout.cols / 3).max(20);
+            if row < 5 || col > list_w + 1 {
+                return false;
+            }
+            let len = self.list_len(view);
+            let page = layout.rows.saturating_sub(7).max(1);
+            let cursor = self.cursor.min(len.saturating_sub(1));
+            let top = if cursor >= page { cursor + 1 - page } else { 0 };
+            let idx = top + (row - 5);
+            if idx >= len {
+                return false;
+            }
+            if idx == self.cursor && self.state == UiState::Missions && self.mission_tab == 0 {
+                if let Some(m) = self.mission_rows(view).get(idx) {
+                    self.remaining_click = Some(RemainingClick::MissionObjective(m.id));
+                    return true;
+                }
+                return false;
+            }
+            if idx == self.cursor {
+                return false;
+            }
+            self.cursor = idx;
+            return true;
+        }
+        // Slice 5 diary click: select a page row.
+        if self.state == UiState::Diary {
+            if self.diary_capturing() || row < 4 {
+                return false;
+            }
+            let pages = view.diary.as_ref().map_or(0, |d| d.pages.len());
+            let pages_w = (layout.cols / 4).max(18);
+            if col > pages_w + 1 {
+                return false;
+            }
+            let page_rows = layout.rows.saturating_sub(9).max(1);
+            let cur = self.diary_page.min(pages.saturating_sub(1));
+            let top = if cur >= page_rows { cur + 1 - page_rows } else { 0 };
+            let idx = top + (row - 4);
+            if idx >= pages || idx == self.diary_page {
+                return false;
+            }
+            self.diary_page = idx;
+            self.diary_pane = 0;
+            self.diary_change = 0;
+            self.diary_scroll = 0;
+            return true;
+        }
+        // Slice 6 click (mouse only): bionics/mutations/
+        // sort list rows; clicking the selected bionic/
+        // mutation activates it (CONFIRM shape), clicking
+        // the selected armor toggles MOVE_ARMOR selection.
+        if matches!(
+            self.state,
+            UiState::Bionics | UiState::Mutations | UiState::SortArmor | UiState::BodyStatus
+        ) {
+            if self.slice6_capturing() {
+                return false;
+            }
+            let (list_top, list_w) = match self.state {
+                UiState::Bionics => (6, (layout.cols / 2).max(30)),
+                UiState::Mutations => (5, (layout.cols / 2).max(30)),
+                UiState::SortArmor => (6, (layout.cols / 3).max(28)),
+                _ => (3, (layout.cols / 3).max(24)),
+            };
+            if row < list_top || col > list_w + 1 {
+                return false;
+            }
+            let len = self.list_len(view);
+            let page = layout.rows.saturating_sub(9).max(1);
+            let cursor = self.cursor.min(len.saturating_sub(1));
+            let top = if cursor >= page { cursor + 1 - page } else { 0 };
+            let idx = if self.state == UiState::BodyStatus {
+                row - list_top
+            } else {
+                top + (row - list_top)
+            };
+            if idx >= len {
+                return false;
+            }
+            if idx == self.cursor {
+                return match self.state {
+                    UiState::Bionics => {
+                        match self.bionic_display_rows(view).get(idx) {
+                            Some(r) => {
+                                self.remaining_click =
+                                    Some(RemainingClick::BionicToggle(r.index));
+                                true
+                            }
+                            None => false,
+                        }
+                    }
+                    UiState::Mutations => {
+                        match self.mutation_display_rows(view).get(idx) {
+                            Some(r) => {
+                                self.remaining_click =
+                                    Some(RemainingClick::MutationToggle(r.index));
+                                true
+                            }
+                            None => false,
+                        }
+                    }
+                    UiState::SortArmor => {
+                        let rows = self.sort_display_rows(view);
+                        self.sort_toggle_select(rows.get(idx))
+                    }
+                    _ => false,
+                };
+            }
+            self.cursor = idx;
+            return true;
+        }
+        // Slice 6 medical click: select column/row.
+        if self.state == UiState::Medical {
+            if row < 6 {
+                return false;
+            }
+            let col_w = (layout.cols / 3).max(24);
+            let col_idx = ((col.saturating_sub(2)) / col_w).min(2);
+            let idx = row - 6;
+            if idx >= self.medical_col_len(view, col_idx) {
+                return false;
+            }
+            if col_idx == self.medical_col && idx == self.medical_cursors[col_idx] {
+                return false;
+            }
+            self.medical_col = col_idx;
+            self.medical_cursors[col_idx] = idx;
+            return true;
+        }
+        // Slice 7 click (mouse only): construction/zones
+        // list rows start at row 6; clicking the selected
+        // row confirms (construction Enter shape / zones
+        // edit menu). Modal modes capture clicks off.
+        if matches!(self.state, UiState::Construction | UiState::Zones) {
+            if self.slice7_capturing() {
+                return false;
+            }
+            let list_w = (layout.cols / 2).max(30);
+            if row < 6 || col > list_w + 1 {
+                return false;
+            }
+            let len = self.list_len(view);
+            let page = layout.rows.saturating_sub(9).max(1);
+            let cursor = self.cursor.min(len.saturating_sub(1));
+            let top = if cursor >= page { cursor + 1 - page } else { 0 };
+            let idx = top + (row - 6);
+            if idx >= len {
+                return false;
+            }
+            if idx == self.cursor {
+                self.remaining_click = Some(match self.state {
+                    UiState::Construction => {
+                        RemainingClick::ConstructionConfirm
+                    }
+                    _ => RemainingClick::ZoneEdit,
+                });
+                return true;
+            }
+            self.cursor = idx;
+            return true;
+        }
+        // Slice 12 editmap click (mouse only): click a
+        // cell to move the cursor there; clicking the
+        // cursor cell confirms in teleport/kill-area
+        // modes (SELECT shape).
+        if self.state == UiState::EditMap {
+            let Some((mx, my, mw, mh)) = self.edit_map_rect(&layout) else {
+                return false;
+            };
+            if col < mx || col >= mx + mw || row < my || row >= my + mh {
+                return false;
+            }
+            let cell = [
+                self.edit.cursor[0] + (col as i32 - mx as i32) - mw as i32 / 2,
+                self.edit.cursor[1] + (row as i32 - my as i32) - mh as i32 / 2,
+                self.edit.cursor[2],
+            ];
+            if cell == self.edit.cursor {
+                if matches!(self.edit.mode, EditMode::Teleport | EditMode::KillArea) {
+                    self.remaining_click = Some(RemainingClick::EditConfirm);
+                    return true;
+                }
+                return false;
+            }
+            self.edit.cursor = cell;
+            if !self.edit.shaping {
+                self.edit.origin = cell;
+            }
+            return true;
+        }
+        let len = self.list_len(view);
+        if len == 0 || row < 3 {
+            return false;
+        }
+        let page = self.classic_page_rows();
+        let idx = self.classic_list_top(page) + (row - 3);
+        if idx >= len {
+            return false;
+        }
+        if idx == self.cursor {
+            // Slice 2 mouse parity: clicking the selected
+            // row confirms it (CDDA SELECT on the selected
+            // entry is CONFIRM) in the pick/jump lists.
+            return match self.state {
+                UiState::CompareSelect => self.compare_pick(view),
+                UiState::RelatedRecipes => self.related_jump(view),
+                UiState::RepairSelect => {
+                    self.remaining_click = Some(RemainingClick::RepairConfirm);
+                    true
+                }
+                UiState::DebugMenu | UiState::DebugMode | UiState::DebugPick => {
+                    self.remaining_click = Some(RemainingClick::DebugConfirm);
+                    true
+                }
+                UiState::GameChoice | UiState::Minesweeper => {
+                    self.remaining_click = Some(RemainingClick::MinigameConfirm);
+                    true
+                }
+                _ => false,
+            };
+        }
+        if self.state == UiState::RelatedRecipes
+            && self.related_rows.get(idx).is_some_and(|r| r.recipe_idx.is_none())
+        {
+            return false; // section heading selects nothing
+        }
+        self.cursor = idx;
+        true
+    }
+
     /// The selector renderer (Pickup / Drop / DropAdjacent;
     /// Lane M1 behaviour, Parity P3 geometry): CDDA's
     /// inventory_selector windows — Pickup at rows 10..34,
@@ -12893,6 +26034,72 @@ impl Ui {
                 row += 1;
             }
         }
+        // Slice 9 Classic targeting panel: CDDA
+        // target_ui panel order — cursor range/targets,
+        // firing mode + ammo, Recoil band, then the aim
+        // rows (Steadiness, declared dispersion and hit
+        // chance, Regular/Careful/Precise turns-to-fire).
+        // Classic only: the Modern targeting grid above
+        // is unchanged (interim rule).
+        if !modern && state == UiState::Targeting {
+            if let Some(t) = &view.target {
+                let mut info: Vec<(String, [u8; 4])> = Vec::new();
+                info.push((
+                    format!(
+                        "Range: {}/{}  Targets: {}",
+                        (t.distance_tenths + 5) / 10,
+                        t.max_range,
+                        t.targets
+                    ),
+                    if t.in_range { COL_LIGHT_GRAY } else { COL_LIGHT_RED },
+                ));
+                if let Some(item) = &t.throw_item {
+                    info.push((format!("Throwing: {item}"), COL_LIGHT_GRAY));
+                } else {
+                    info.push((format!("Firing mode: {}", t.mode), COL_LIGHT_GRAY));
+                    for (name, n, sel) in &t.ammo {
+                        if *sel {
+                            info.push((format!("Ammo: {name} ({n})"), COL_LIGHT_GRAY));
+                        }
+                    }
+                    if let Some(a) = &t.aim {
+                        info.push((format!("Recoil: {}", a.recoil_word), COL_LIGHT_GRAY));
+                        info.push((
+                            format!("Steadiness: {}%", a.steadiness_pct),
+                            COL_LIGHT_GRAY,
+                        ));
+                        info.push((
+                            format!("Dispersion: {}", a.dispersion),
+                            COL_LIGHT_GRAY,
+                        ));
+                        info.push((
+                            format!("Hit chance: {}% ({})", a.hit_pct, a.confidence),
+                            COL_LIGHT_GRAY,
+                        ));
+                        for (label, key, turns) in &a.aim_rows {
+                            info.push((
+                                format!("[{key}] {label} Aim | Turns to fire: {turns}"),
+                                COL_LIGHT_GRAY,
+                            ));
+                        }
+                    }
+                }
+                info.push((
+                    format!(
+                        "Snap-to-target: {}  Shift view: {}",
+                        if t.snap_to_target { "on" } else { "off" },
+                        if t.shifting_view { "on" } else { "off" }
+                    ),
+                    COL_DIM,
+                ));
+                for (line, fg) in info {
+                    if row > last_content_row { break; }
+                    g.text(sb + 2, row, &line, fg, COL_BG);
+                    row += 1;
+                }
+                row += 1;
+            }
+        }
         'lines: for line in &view.look_lines {
             let fg = match line.kind {
                 LookLineKind::Area => COL_YELLOW,
@@ -12974,16 +26181,33 @@ impl Ui {
             }
         } else if layout.rows >= 4 {
             if state == UiState::Targeting {
-                // Lane M2: the targeting hints are its
-                // confirm/cancel keys.
-                g.text(
-                    sb + 2,
-                    layout.rows - 3,
-                    "Enter - Confirm target",
-                    COL_LIGHT_GREEN,
-                    COL_BG,
-                );
-                g.text(sb + 2, layout.rows - 2, "Esc - Cancel", COL_GREEN, COL_BG);
+                // Slice 9: CDDA draw_controls_list wording
+                // for the TARGET context.
+                if target_throw.is_none() {
+                    g.text(
+                        sb + 2,
+                        layout.rows - 3,
+                        "[Tab] Cycle targets; [f] to fire.",
+                        COL_LIGHT_GREEN,
+                        COL_BG,
+                    );
+                    g.text(
+                        sb + 2,
+                        layout.rows - 2,
+                        "[.] steady aim. [,] stop aiming.",
+                        COL_GREEN,
+                        COL_BG,
+                    );
+                } else {
+                    g.text(
+                        sb + 2,
+                        layout.rows - 3,
+                        "[Tab] Cycle targets; [f] to throw.",
+                        COL_LIGHT_GREEN,
+                        COL_BG,
+                    );
+                    g.text(sb + 2, layout.rows - 2, "Esc - Cancel", COL_GREEN, COL_BG);
+                }
             } else {
                 g.text(
                     sb + 2,
@@ -13062,11 +26286,25 @@ impl Ui {
     pub fn menu_sub_items(&self, view: &UiView) -> Vec<String> {
         match self.cursor {
             TAB_NEW_GAME => NEW_GAME_ITEMS.iter().map(|s| s.to_string()).collect(),
-            TAB_LOAD => vec![format!("{} (1)", view.scene_name)],
-            TAB_WORLD => vec![
-                "Create World".to_string(),
-                format!("{} (1)", view.scene_name),
-            ],
+            TAB_LOAD => {
+                // Display-only (save excluded): the
+                // created worlds, or the scene as the one
+                // world before any creation.
+                if view.worlds.is_empty() {
+                    vec![format!("{} (1)", view.scene_name)]
+                } else {
+                    view.worlds.iter().map(|w| format!("{w} (1)")).collect()
+                }
+            }
+            TAB_WORLD => {
+                let mut items = vec!["Create World".to_string()];
+                if view.worlds.is_empty() {
+                    items.push(format!("{} (1)", view.scene_name));
+                } else {
+                    items.extend(view.worlds.iter().map(|w| format!("{w} (1)")));
+                }
+                items
+            }
             TAB_SETTINGS => SETTINGS_ITEMS.iter().map(|s| s.to_string()).collect(),
             _ => Vec::new(),
         }
@@ -13158,6 +26396,37 @@ impl Ui {
                     self.open(UiState::Options, None);
                     return true;
                 }
+                // Slice 8: Settings > Autopickup /
+                // Safemode / Colors open the managers
+                // (main_menu.cpp indices 2/3/4) with
+                // origin-tracked return; the world
+                // snapshots via mgr_open_pending.
+                if self.cursor == TAB_SETTINGS {
+                    let kind = match self.sub_cursor {
+                        2 => Some(ManagerKind::AutoPickup),
+                        3 => Some(ManagerKind::Safemode),
+                        4 => Some(ManagerKind::Colors),
+                        _ => None,
+                    };
+                    if let Some(kind) = kind {
+                        let row = self.sub_cursor;
+                        self.open_manager(kind, OptionsOrigin::MainMenu, row);
+                        self.mgr_open_pending = Some(kind);
+                        return true;
+                    }
+                }
+                // Slice 10: New Game / World entries are
+                // functional (main_menu.cpp new_character_tab
+                // / world_tab); the world executes the
+                // parked action. Load / Tutorial stay
+                // display-only (save system excluded).
+                if matches!(self.cursor, TAB_NEW_GAME | TAB_WORLD) {
+                    self.cg_pending = Some(crate::chargen::NewGameAction::MenuEnter {
+                        tab: self.cursor,
+                        sub: self.sub_cursor,
+                    });
+                    return true;
+                }
                 return false;
             }
             k if k == KEY_PAGE_UP => return self.menu_scroll_or_sub(-22, view),
@@ -13207,6 +26476,28 @@ impl Ui {
                     self.open(UiState::Options, None);
                     return true;
                 }
+                if self.cursor == TAB_SETTINGS {
+                    let kind = match idx {
+                        2 => Some(ManagerKind::AutoPickup),
+                        3 => Some(ManagerKind::Safemode),
+                        4 => Some(ManagerKind::Colors),
+                        _ => None,
+                    };
+                    if let Some(kind) = kind {
+                        self.open_manager(kind, OptionsOrigin::MainMenu, idx);
+                        self.mgr_open_pending = Some(kind);
+                        return true;
+                    }
+                }
+                // Slice 10: clicking a New Game / World row
+                // activates it (mouse addition, Enter's path).
+                if matches!(self.cursor, TAB_NEW_GAME | TAB_WORLD) {
+                    self.cg_pending = Some(crate::chargen::NewGameAction::MenuEnter {
+                        tab: self.cursor,
+                        sub: idx,
+                    });
+                    return true;
+                }
                 return changed;
             }
             return false;
@@ -13227,9 +26518,20 @@ impl Ui {
             let (bx, by, bw, bh) = menu_sub_box(&geom, self.cursor, &items);
             if cx > bx && cx + 1 < bx + bw && cy > by && cy + 1 < by + bh {
                 let idx = cy - by - 1;
-                if idx < items.len() && idx != self.sub_cursor {
+                if idx < items.len() {
+                    let changed = idx != self.sub_cursor;
                     self.sub_cursor = idx;
-                    return true;
+                    // Slice 10: New Game / World rows
+                    // activate on click (Enter's path).
+                    if matches!(self.cursor, TAB_NEW_GAME | TAB_WORLD) {
+                        self.cg_pending =
+                            Some(crate::chargen::NewGameAction::MenuEnter {
+                                tab: self.cursor,
+                                sub: idx,
+                            });
+                        return true;
+                    }
+                    return changed;
                 }
             }
         }
@@ -13305,9 +26607,16 @@ impl Ui {
     /// the sub-menu cursor back on the Options entry it
     /// came from (the `open` reset would land on MOTD).
     fn options_back(&mut self) -> bool {
-        self.state = UiState::MainMenu;
-        self.cursor = TAB_SETTINGS;
-        self.sub_cursor = 0;
+        match self.options_origin {
+            OptionsOrigin::Gameplay => {
+                self.state = UiState::Gameplay;
+            }
+            OptionsOrigin::MainMenu => {
+                self.state = UiState::MainMenu;
+                self.cursor = TAB_SETTINGS;
+                self.sub_cursor = 0;
+            }
+        }
         true
     }
 
@@ -13958,6 +27267,3911 @@ fn menu_sub_box(
     let x = geom.tabs[tab].0;
     let bottom = geom.tab_row - 2;
     (x, bottom + 1 - h, w, h)
+}
+
+impl Ui {
+    // ---- Slice 10: worldgen / chargen -------------------
+    //
+    // Classic screens + CDDA keys (chargen.rs module
+    // docs); mouse row/tab clicks are the only addition.
+    // View state lives here; every world mutation returns
+    // a NewGameAction for rules' execute_new_game_action
+    // (clicks and MainMenu Enter park it in cg_pending).
+
+    const CG_TABS: [&str; 8] = [
+        "POINTS", "SCENARIO", "PROFESSION", "BACKGROUND", "STATS", "TRAITS", "SKILLS",
+        "DESCRIPTION",
+    ];
+    const CG_LIST_TOP: usize = 5;
+
+    fn cg_page(&self) -> usize {
+        self.layout().rows.saturating_sub(9).max(1)
+    }
+
+    /// Filter slot for a list tab (scenario/profession/
+    /// background/traits), None for the other tabs.
+    fn cg_filter_slot(tab: usize) -> Option<usize> {
+        match tab {
+            1 => Some(0),
+            2 => Some(1),
+            3 => Some(2),
+            5 => Some(3),
+            _ => None,
+        }
+    }
+
+    /// Display indices for a list tab under its filter +
+    /// sort (points, then name; `s` toggles name sort --
+    /// CDDA SORT). Traits sort points descending.
+    fn cg_display(&self, view: &UiView, tab: usize) -> Vec<usize> {
+        let cg = &view.chargen;
+        let Some(slot) = Self::cg_filter_slot(tab) else {
+            return Vec::new();
+        };
+        let filter = &self.cg_filters[slot];
+        let by_name = self.cg_sort_name[slot];
+        let mut rows: Vec<(usize, String, i32)> = match tab {
+            1 => cg
+                .scenarios
+                .iter()
+                .enumerate()
+                .map(|(i, r)| (i, r.name.clone(), r.points))
+                .collect(),
+            2 => cg
+                .professions
+                .iter()
+                .enumerate()
+                .map(|(i, r)| (i, r.name.clone(), r.points))
+                .collect(),
+            3 => cg
+                .hobbies
+                .iter()
+                .enumerate()
+                .map(|(i, r)| (i, r.name.clone(), r.points))
+                .collect(),
+            _ => cg
+                .traits
+                .iter()
+                .enumerate()
+                .map(|(i, r)| (i, r.name.clone(), r.points))
+                .collect(),
+        };
+        rows.retain(|(_, name, _)| filter.matches(name));
+        if by_name {
+            rows.sort_by(|a, b| a.1.cmp(&b.1));
+        } else if tab == 5 {
+            rows.sort_by(|a, b| b.2.cmp(&a.2).then(a.1.cmp(&b.1)));
+        } else {
+            rows.sort_by(|a, b| a.2.cmp(&b.2).then(a.1.cmp(&b.1)));
+        }
+        rows.into_iter().map(|(i, _, _)| i).collect()
+    }
+
+    fn cg_list_len(&self, view: &UiView) -> usize {
+        match self.cg_tab {
+            0 => view
+                .chargen
+                .session
+                .as_ref()
+                .map_or(1, |s| s.world.offered_pools().len()),
+            4 => 4,
+            6 => view.chargen.skills.len(),
+            7 => 7,
+            tab => self.cg_display(view, tab).len(),
+        }
+    }
+
+    fn cg_cursor(&self, view: &UiView) -> usize {
+        let len = self.cg_list_len(view);
+        if len == 0 {
+            0
+        } else {
+            self.cg_cursors[self.cg_tab].min(len - 1)
+        }
+    }
+
+    fn cg_move(&mut self, view: &UiView, delta: i32) -> bool {
+        let len = self.cg_list_len(view);
+        if len == 0 {
+            return false;
+        }
+        let cur = self.cg_cursor(view) as i32;
+        let next = (cur + delta).rem_euclid(len as i32) as usize;
+        if next == self.cg_cursors[self.cg_tab] {
+            return false;
+        }
+        self.cg_cursors[self.cg_tab] = next;
+        true
+    }
+
+    /// Sync a single-select tab's cursor to the current
+    /// selection on entry (scenario/profession/pool), and
+    /// BACKGROUND to its first selected hobby.
+    fn cg_sync_cursor(&mut self, view: &UiView) {
+        let Some(session) = &view.chargen.session else {
+            return;
+        };
+        let build = &session.build;
+        match self.cg_tab {
+            0 => {
+                let offered = session.world.offered_pools();
+                if let Some(i) = offered.iter().position(|p| *p == session.pool) {
+                    self.cg_cursors[0] = i;
+                }
+            }
+            1 | 2 | 3 => {
+                let display = self.cg_display(view, self.cg_tab);
+                let want = match self.cg_tab {
+                    1 => view
+                        .chargen
+                        .scenarios
+                        .iter()
+                        .position(|r| r.id == build.scenario),
+                    2 => view
+                        .chargen
+                        .professions
+                        .iter()
+                        .position(|r| r.id == build.profession),
+                    _ => view
+                        .chargen
+                        .hobbies
+                        .iter()
+                        .position(|r| build.hobbies.contains(&r.id)),
+                };
+                if let Some(want) = want {
+                    if let Some(i) = display.iter().position(|d| *d == want) {
+                        self.cg_cursors[self.cg_tab] = i;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn cg_goto_tab(&mut self, view: &UiView, tab: usize) -> bool {
+        let tab = tab % 8;
+        if tab == self.cg_tab {
+            return false;
+        }
+        self.cg_tab = tab;
+        self.cg_notice.clear();
+        self.cg_sync_cursor(view);
+        true
+    }
+
+    /// Tab on DESCRIPTION: CDDA finish validation +
+    /// query chain (overspend popup as the notice line;
+    /// unspent / empty-name / final queries).
+    fn cg_finish_attempt(&mut self, view: &UiView) -> bool {
+        use crate::chargen::NewGameAction;
+        if let Some(popup) = &view.chargen.overspend {
+            self.cg_notice = popup.clone();
+            return true;
+        }
+        let mut queries: Vec<(String, NewGameAction)> = Vec::new();
+        if view.chargen.unspent {
+            queries.push((
+                "Remaining points will be discarded, are you sure you want to proceed?"
+                    .to_string(),
+                NewGameAction::FinishChar,
+            ));
+        }
+        let name_empty = view
+            .chargen
+            .session
+            .as_ref()
+            .is_some_and(|s| s.build.name.trim().is_empty());
+        if name_empty {
+            queries.push((
+                "Are you SURE you're finished? Your name will be randomly generated."
+                    .to_string(),
+                NewGameAction::FinishChar,
+            ));
+        } else {
+            queries.push((
+                "Are you SURE you're finished?".to_string(),
+                NewGameAction::FinishChar,
+            ));
+        }
+        let (prompt, action) = queries.remove(0);
+        self.cg_mode = CgMode::Confirm {
+            prompt,
+            action,
+            then: queries,
+        };
+        true
+    }
+
+    fn cg_confirm(
+        &mut self,
+        prompt: &str,
+        action: crate::chargen::NewGameAction,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        self.cg_mode = CgMode::Confirm {
+            prompt: prompt.to_string(),
+            action,
+            then: Vec::new(),
+        };
+        (true, None)
+    }
+
+    /// Modal key handling; None = not modal.
+    fn cg_modal_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> Option<(bool, Option<crate::chargen::NewGameAction>)> {
+        use crate::chargen::NewGameAction;
+        match self.cg_mode.clone() {
+            CgMode::Normal => None,
+            CgMode::Confirm { action, then, .. } => {
+                let ch = char::from_u32(key_code as u32);
+                match ch {
+                    Some('y' | 'Y') => {
+                        if then.is_empty() {
+                            self.cg_mode = CgMode::Normal;
+                            Some((true, Some(action)))
+                        } else {
+                            let mut then = then;
+                            let (prompt, next) = then.remove(0);
+                            self.cg_mode = CgMode::Confirm {
+                                prompt,
+                                action: next,
+                                then,
+                            };
+                            Some((true, None))
+                        }
+                    }
+                    Some('n' | 'N' | 'q' | 'Q') => {
+                        self.cg_mode = CgMode::Normal;
+                        Some((true, None))
+                    }
+                    _ if key_code == KEY_ESCAPE => {
+                        self.cg_mode = CgMode::Normal;
+                        Some((true, None))
+                    }
+                    _ => Some((false, None)),
+                }
+            }
+            CgMode::TextEdit { title, mut buf, purpose } => {
+                match key_code {
+                    k if k == KEY_ENTER => {
+                        self.cg_mode = CgMode::Normal;
+                        let action = match purpose {
+                            CgEdit::WorldName => NewGameAction::SetWorldName(buf),
+                            CgEdit::Advanced(row) => {
+                                NewGameAction::AdvancedSetText { row, text: buf }
+                            }
+                            CgEdit::CharName => NewGameAction::SetName(buf),
+                            CgEdit::TemplateName => NewGameAction::SaveTemplate(buf),
+                            CgEdit::Age => match buf.trim().parse::<i32>() {
+                                Ok(v) => NewGameAction::SetAge(v),
+                                Err(_) => return Some((true, None)),
+                            },
+                            CgEdit::Height => match buf.trim().parse::<i32>() {
+                                Ok(v) => NewGameAction::SetHeight(v),
+                                Err(_) => return Some((true, None)),
+                            },
+                        };
+                        Some((true, Some(action)))
+                    }
+                    k if k == KEY_ESCAPE => {
+                        self.cg_mode = CgMode::Normal;
+                        Some((true, None))
+                    }
+                    k if k == KEY_BACKSPACE => {
+                        buf.pop();
+                        self.cg_mode = CgMode::TextEdit { title, buf, purpose };
+                        Some((true, None))
+                    }
+                    k if (32..127).contains(&k) => {
+                        if let Some(ch) = char::from_u32(k as u32) {
+                            buf.push(ch);
+                        }
+                        self.cg_mode = CgMode::TextEdit { title, buf, purpose };
+                        Some((true, None))
+                    }
+                    _ => Some((false, None)),
+                }
+            }
+            CgMode::LocationSelect { cursor } => {
+                let len = view.chargen.locations.len() + 1;
+                match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.cg_mode = CgMode::Normal;
+                        Some((true, None))
+                    }
+                    k if k == KEY_UP => {
+                        let next = (cursor + len - 1) % len;
+                        self.cg_mode = CgMode::LocationSelect { cursor: next };
+                        Some((true, None))
+                    }
+                    k if k == KEY_DOWN => {
+                        let next = (cursor + 1) % len;
+                        self.cg_mode = CgMode::LocationSelect { cursor: next };
+                        Some((true, None))
+                    }
+                    k if k == KEY_ENTER => {
+                        self.cg_mode = CgMode::Normal;
+                        let loc = if cursor == 0 {
+                            None
+                        } else {
+                            view.chargen
+                                .locations
+                                .get(cursor - 1)
+                                .map(|(id, _)| id.clone())
+                        };
+                        Some((true, Some(NewGameAction::SetLocation(loc))))
+                    }
+                    _ => match char::from_u32(key_code as u32) {
+                        Some('j') => {
+                            let next = (cursor + 1) % len;
+                            self.cg_mode = CgMode::LocationSelect { cursor: next };
+                            Some((true, None))
+                        }
+                        Some('k') => {
+                            let next = (cursor + len - 1) % len;
+                            self.cg_mode = CgMode::LocationSelect { cursor: next };
+                            Some((true, None))
+                        }
+                        Some('q') => {
+                            self.cg_mode = CgMode::Normal;
+                            Some((true, None))
+                        }
+                        _ => Some((false, None)),
+                    },
+                }
+            }
+            CgMode::DateEdit { game, mut date } => {
+                let mut changed = true;
+                match key_code {
+                    k if k == KEY_ESCAPE => {
+                        self.cg_mode = CgMode::Normal;
+                        return Some((true, None));
+                    }
+                    k if k == KEY_ENTER => {
+                        self.cg_mode = CgMode::Normal;
+                        return Some((
+                            true,
+                            Some(NewGameAction::SetDate { game, date }),
+                        ));
+                    }
+                    k if k == KEY_LEFT => date.add_days(-1),
+                    k if k == KEY_RIGHT => date.add_days(1),
+                    k if k == KEY_UP => date.hour = (date.hour + 1).rem_euclid(24),
+                    k if k == KEY_DOWN => date.hour = (date.hour + 23).rem_euclid(24),
+                    k if k == KEY_PAGE_UP => date.add_days(-7),
+                    k if k == KEY_PAGE_DOWN => date.add_days(7),
+                    _ => match char::from_u32(key_code as u32) {
+                        Some('h') => date.add_days(-1),
+                        Some('l') => date.add_days(1),
+                        Some('k') => date.hour = (date.hour + 1).rem_euclid(24),
+                        Some('j') => date.hour = (date.hour + 23).rem_euclid(24),
+                        Some('~') => {
+                            date = if game {
+                                crate::chargen::CalDate::default_game()
+                            } else {
+                                crate::chargen::CalDate::default_cataclysm()
+                            }
+                        }
+                        _ => changed = false,
+                    },
+                }
+                if changed {
+                    self.cg_mode = CgMode::DateEdit { game, date };
+                }
+                Some((changed, None))
+            }
+            CgMode::TemplateChoice { name } => {
+                match char::from_u32(key_code as u32) {
+                    Some('l' | 'L') => {
+                        self.cg_mode = CgMode::Normal;
+                        Some((true, Some(NewGameAction::LoadTemplate(name))))
+                    }
+                    Some('d' | 'D') => {
+                        self.cg_mode = CgMode::Confirm {
+                            prompt: format!("Delete template {name}?"),
+                            action: NewGameAction::DeleteTemplate(name),
+                            then: Vec::new(),
+                        };
+                        Some((true, None))
+                    }
+                    Some('c' | 'C' | 'q') => {
+                        self.cg_mode = CgMode::Normal;
+                        Some((true, None))
+                    }
+                    _ if key_code == KEY_ESCAPE => {
+                        self.cg_mode = CgMode::Normal;
+                        Some((true, None))
+                    }
+                    _ => Some((false, None)),
+                }
+            }
+        }
+    }
+
+    /// Slice 10 key dispatch. Returns (changed, action);
+    /// the action also parks in cg_pending so bare-Ui /
+    /// click / right-click paths execute it too.
+    pub fn apply_new_game_key(
+        &mut self,
+        key_code: i32,
+        modifiers: u32,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        let (changed, action) = self.apply_new_game_key_inner(key_code, modifiers, view);
+        if let Some(action) = &action {
+            self.cg_pending = Some(action.clone());
+        }
+        (changed, action)
+    }
+
+    fn apply_new_game_key_inner(
+        &mut self,
+        key_code: i32,
+        modifiers: u32,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        if let Some(result) = self.cg_modal_key(key_code, view) {
+            return result;
+        }
+        match self.state {
+            UiState::WorldGen => self.apply_worldgen_key(key_code, view),
+            UiState::WorldGenOptions => self.apply_worldgen_options_key(key_code, view),
+            UiState::WorldGenMods => self.apply_worldgen_mods_key(key_code, view),
+            UiState::CharGen => self.apply_chargen_key(key_code, modifiers, view),
+            UiState::TemplateSelect => self.apply_templates_key(key_code, view),
+            UiState::WorldManage => self.apply_world_manage_key(key_code, view),
+            _ => (false, None),
+        }
+    }
+
+    fn apply_worldgen_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        let ch = char::from_u32(key_code as u32);
+        match key_code {
+            k if k == KEY_UP => {
+                self.wg_cursor = (self.wg_cursor + 6) % 7;
+                return (true, None);
+            }
+            k if k == KEY_DOWN => {
+                self.wg_cursor = (self.wg_cursor + 1) % 7;
+                return (true, None);
+            }
+            k if k == KEY_LEFT || k == KEY_RIGHT => {
+                let dir = if k == KEY_LEFT { -1 } else { 1 };
+                return self.wg_adjust(dir);
+            }
+            k if k == KEY_ENTER => return self.wg_activate(view),
+            k if k == KEY_ESCAPE => {
+                return self.cg_confirm(
+                    "Do you want to abort World Generation?",
+                    NewGameAction::AbortWorld,
+                );
+            }
+            k if k == KEY_KEYPAD_MULTIPLY => {
+                return (true, Some(NewGameAction::RandomWorldName));
+            }
+            _ => {}
+        }
+        match ch {
+            Some('j') => {
+                self.wg_cursor = (self.wg_cursor + 1) % 7;
+                (true, None)
+            }
+            Some('k') => {
+                self.wg_cursor = (self.wg_cursor + 6) % 7;
+                (true, None)
+            }
+            Some('h') => self.wg_adjust(-1),
+            Some('l') => self.wg_adjust(1),
+            Some('m' | 'M') => {
+                self.open(UiState::WorldGenMods, None);
+                (true, None)
+            }
+            Some('s' | 'S') => {
+                self.open(UiState::WorldGenOptions, None);
+                (true, None)
+            }
+            Some('f' | 'F') => self.wg_finish(view),
+            Some('a' | 'A') => (true, Some(NewGameAction::RandomizeSliders)),
+            Some('r' | 'R') => self.cg_confirm(
+                "Are you sure you want to reset this world?",
+                NewGameAction::ResetWorld,
+            ),
+            Some('*') => (true, Some(NewGameAction::RandomWorldName)),
+            Some('q' | 'Q' | ' ') => self.cg_confirm(
+                "Do you want to abort World Generation?",
+                NewGameAction::AbortWorld,
+            ),
+            _ => (false, None),
+        }
+    }
+
+    fn wg_adjust(
+        &mut self,
+        dir: i32,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        match self.wg_cursor {
+            1..=3 => (
+                true,
+                Some(NewGameAction::SliderAdjust {
+                    slider: self.wg_cursor - 1,
+                    dir,
+                }),
+            ),
+            4..=6 => {
+                // Button row: Left/Right walk the buttons.
+                let next = (self.wg_cursor as i32 - 4 + dir).rem_euclid(3) as usize + 4;
+                let changed = next != self.wg_cursor;
+                self.wg_cursor = next;
+                (changed, None)
+            }
+            _ => (false, None),
+        }
+    }
+
+    fn wg_finish(
+        &mut self,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        let name_empty = view
+            .chargen
+            .session
+            .as_ref()
+            .is_some_and(|s| s.world.name.trim().is_empty());
+        let prompt = if name_empty {
+            "Are you SURE you're finished? World name will be randomly generated."
+        } else {
+            "Are you SURE you're finished?"
+        };
+        self.cg_confirm(prompt, NewGameAction::FinishWorld)
+    }
+
+    fn wg_activate(
+        &mut self,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        match self.wg_cursor {
+            0 => {
+                let buf = view
+                    .chargen
+                    .session
+                    .as_ref()
+                    .map(|s| s.world.name.clone())
+                    .unwrap_or_default();
+                self.cg_mode = CgMode::TextEdit {
+                    title: "World name:".to_string(),
+                    buf,
+                    purpose: CgEdit::WorldName,
+                };
+                (true, None)
+            }
+            4 => self.wg_finish(view),
+            5 => self.cg_confirm(
+                "Are you sure you want to reset this world?",
+                NewGameAction::ResetWorld,
+            ),
+            6 => (true, Some(NewGameAction::RandomizeSliders)),
+            _ => (false, None),
+        }
+    }
+
+    fn apply_worldgen_options_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        let len = crate::chargen::ADVANCED_ROWS;
+        match key_code {
+            k if k == KEY_UP => {
+                self.adv_cursor = (self.adv_cursor + len - 1) % len;
+                return (true, None);
+            }
+            k if k == KEY_DOWN => {
+                self.adv_cursor = (self.adv_cursor + 1) % len;
+                return (true, None);
+            }
+            k if k == KEY_LEFT => {
+                return (
+                    true,
+                    Some(NewGameAction::AdvancedAdjust {
+                        row: self.adv_cursor,
+                        dir: -1,
+                    }),
+                );
+            }
+            k if k == KEY_RIGHT => {
+                return (
+                    true,
+                    Some(NewGameAction::AdvancedAdjust {
+                        row: self.adv_cursor,
+                        dir: 1,
+                    }),
+                );
+            }
+            k if k == KEY_ENTER => return self.adv_activate(view),
+            k if k == KEY_ESCAPE => {
+                return (true, Some(NewGameAction::BackToWorldGen));
+            }
+            k if k == KEY_PAGE_UP => {
+                self.adv_cursor = self.adv_cursor.saturating_sub(10);
+                return (true, None);
+            }
+            k if k == KEY_PAGE_DOWN => {
+                self.adv_cursor = (self.adv_cursor + 10).min(len - 1);
+                return (true, None);
+            }
+            k if k == KEY_HOME => {
+                self.adv_cursor = 0;
+                return (true, None);
+            }
+            k if k == KEY_END => {
+                self.adv_cursor = len - 1;
+                return (true, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('j') => {
+                self.adv_cursor = (self.adv_cursor + 1) % len;
+                (true, None)
+            }
+            Some('k') => {
+                self.adv_cursor = (self.adv_cursor + len - 1) % len;
+                (true, None)
+            }
+            Some('h') => (
+                true,
+                Some(NewGameAction::AdvancedAdjust {
+                    row: self.adv_cursor,
+                    dir: -1,
+                }),
+            ),
+            Some('l') => (
+                true,
+                Some(NewGameAction::AdvancedAdjust {
+                    row: self.adv_cursor,
+                    dir: 1,
+                }),
+            ),
+            Some('q' | 'Q' | ' ') => (true, Some(NewGameAction::BackToWorldGen)),
+            _ => (false, None),
+        }
+    }
+
+    fn adv_activate(
+        &mut self,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        let row = self.adv_cursor;
+        if crate::chargen::WorldOptions::advanced_is_numeric(row) {
+            let buf = view
+                .chargen
+                .session
+                .as_ref()
+                .map(|s| {
+                    s.world
+                        .advanced_rows()
+                        .get(row)
+                        .map(|(_, v)| v.trim_end_matches('%').to_string())
+                        .unwrap_or_default()
+                })
+                .unwrap_or_default();
+            let title = view
+                .chargen
+                .session
+                .as_ref()
+                .and_then(|s| s.world.advanced_rows().get(row).map(|(l, _)| l.clone()))
+                .unwrap_or_default();
+            self.cg_mode = CgMode::TextEdit {
+                title: format!("{title}:"),
+                buf,
+                purpose: CgEdit::Advanced(row),
+            };
+            (true, None)
+        } else {
+            (
+                true,
+                Some(NewGameAction::AdvancedAdjust { row, dir: 1 }),
+            )
+        }
+    }
+
+    fn apply_worldgen_mods_key(
+        &mut self,
+        key_code: i32,
+        _view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        match key_code {
+            k if k == KEY_ENTER => return (true, Some(NewGameAction::ToggleMod)),
+            k if k == KEY_ESCAPE => {
+                return (true, Some(NewGameAction::BackToWorldGen));
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some(' ') => (true, Some(NewGameAction::ToggleMod)),
+            Some('s') => (true, Some(NewGameAction::SaveDefaultMods)),
+            Some('v') => {
+                self.cg_notice =
+                    "Dark Days Ahead: Core content for Cataclysm-DDA".to_string();
+                (true, None)
+            }
+            Some('>' | '.' | '<' | ',') => {
+                self.cg_notice =
+                    "Only the core mod category is in the sim's def corpus.".to_string();
+                (true, None)
+            }
+            Some('=' | '+' | '-') => {
+                self.cg_notice =
+                    "The core mod cannot be moved or disabled.".to_string();
+                (true, None)
+            }
+            Some('q' | 'Q') => (true, Some(NewGameAction::BackToWorldGen)),
+            _ => (false, None),
+        }
+    }
+
+    fn apply_templates_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        let len = view.chargen.templates.len() + 1;
+        match key_code {
+            k if k == KEY_UP => {
+                self.tmpl_cursor = (self.tmpl_cursor + len - 1) % len;
+                return (true, None);
+            }
+            k if k == KEY_DOWN => {
+                self.tmpl_cursor = (self.tmpl_cursor + 1) % len;
+                return (true, None);
+            }
+            k if k == KEY_ENTER => return self.tmpl_activate(view),
+            k if k == KEY_ESCAPE => {
+                self.open_main_menu(TAB_NEW_GAME, 1);
+                return (true, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('j') => {
+                self.tmpl_cursor = (self.tmpl_cursor + 1) % len;
+                (true, None)
+            }
+            Some('k') => {
+                self.tmpl_cursor = (self.tmpl_cursor + len - 1) % len;
+                (true, None)
+            }
+            Some('q') => {
+                self.open_main_menu(TAB_NEW_GAME, 1);
+                (true, None)
+            }
+            _ => (false, None),
+        }
+    }
+
+    fn tmpl_activate(
+        &mut self,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        let templates = &view.chargen.templates;
+        if self.tmpl_cursor >= templates.len() {
+            self.open_main_menu(TAB_NEW_GAME, 1);
+            return (true, None);
+        }
+        self.cg_mode = CgMode::TemplateChoice {
+            name: templates[self.tmpl_cursor].clone(),
+        };
+        (true, None)
+    }
+
+    fn apply_world_manage_key(
+        &mut self,
+        key_code: i32,
+        _view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        match key_code {
+            k if k == KEY_UP => {
+                self.manage_cursor = (self.manage_cursor + 5) % 6;
+                return (true, None);
+            }
+            k if k == KEY_DOWN => {
+                self.manage_cursor = (self.manage_cursor + 1) % 6;
+                return (true, None);
+            }
+            k if k == KEY_ENTER => return self.manage_activate(self.manage_cursor),
+            k if k == KEY_ESCAPE => {
+                self.open_main_menu(TAB_WORLD, 1);
+                return (true, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('j') => {
+                self.manage_cursor = (self.manage_cursor + 1) % 6;
+                (true, None)
+            }
+            Some('k') => {
+                self.manage_cursor = (self.manage_cursor + 5) % 6;
+                (true, None)
+            }
+            // world_tab hotkeys (main_menu.cpp).
+            Some('m') => self.manage_activate(0),
+            Some('s') => self.manage_activate(1),
+            Some('t') => self.manage_activate(2),
+            Some('c') => self.manage_activate(3),
+            Some('d') => self.manage_activate(4),
+            Some('r') => self.manage_activate(5),
+            Some('q') => {
+                self.open_main_menu(TAB_WORLD, 1);
+                (true, None)
+            }
+            _ => (false, None),
+        }
+    }
+
+    fn manage_activate(
+        &mut self,
+        idx: usize,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        self.manage_cursor = idx;
+        match idx {
+            4 => self.cg_confirm(
+                "Are you sure you want to delete this world?",
+                NewGameAction::ManageWorld(4),
+            ),
+            5 => self.cg_confirm(
+                "Are you sure you want to reset this world?",
+                NewGameAction::ManageWorld(5),
+            ),
+            _ => (true, Some(NewGameAction::ManageWorld(idx))),
+        }
+    }
+
+    fn apply_chargen_key(
+        &mut self,
+        key_code: i32,
+        modifiers: u32,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        // Filter entry captures printable keys (CDDA
+        // filter status); Enter commits, Esc clears.
+        if let Some(slot) = Self::cg_filter_slot(self.cg_tab) {
+            if self.cg_filters[slot].editing() {
+                let changed = self.cg_filters[slot].apply_edit_key(key_code);
+                if changed {
+                    self.cg_cursors[self.cg_tab] = 0;
+                }
+                return (changed, None);
+            }
+        }
+        let ch = char::from_u32(key_code as u32);
+        // Tab navigation (NEXT_TAB / PREV_TAB).
+        if key_code == KEY_TAB {
+            if modifiers & 1 != 0 {
+                let prev = (self.cg_tab + 7) % 8;
+                return (self.cg_goto_tab(view, prev), None);
+            }
+            if self.cg_tab == 7 {
+                return (self.cg_finish_attempt(view), None);
+            }
+            let next = self.cg_tab + 1;
+            return (self.cg_goto_tab(view, next), None);
+        }
+        if key_code == KEY_ESCAPE {
+            return self.cg_confirm("Return to main menu?", NewGameAction::QuitChar);
+        }
+        // Gender/outfit on the tabs CDDA registers them
+        // (scenario, professions incl. background,
+        // description).
+        if matches!(self.cg_tab, 1 | 2 | 3 | 7) {
+            match ch {
+                Some('@') => return (true, Some(NewGameAction::ToggleGender)),
+                Some('$') => return (true, Some(NewGameAction::ToggleOutfit)),
+                _ => {}
+            }
+        }
+        // Calendar keys on SCENARIO + DESCRIPTION.
+        if matches!(self.cg_tab, 1 | 7) {
+            match ch {
+                Some('#') => {
+                    let date = view
+                        .chargen
+                        .session
+                        .as_ref()
+                        .map(|s| s.build.start_cataclysm)
+                        .unwrap_or_else(crate::chargen::CalDate::default_cataclysm);
+                    self.cg_mode = CgMode::DateEdit { game: false, date };
+                    return (true, None);
+                }
+                Some('&') => {
+                    let date = view
+                        .chargen
+                        .session
+                        .as_ref()
+                        .map(|s| s.build.start_game)
+                        .unwrap_or_else(crate::chargen::CalDate::default_game);
+                    self.cg_mode = CgMode::DateEdit { game: true, date };
+                    return (true, None);
+                }
+                Some('~') => return (true, Some(NewGameAction::ResetCalendar)),
+                _ => {}
+            }
+        }
+        // List-tab filter/sort/randomize.
+        if let Some(slot) = Self::cg_filter_slot(self.cg_tab) {
+            match ch {
+                Some('f' | '/') => {
+                    self.cg_filters[slot].open_edit();
+                    return (true, None);
+                }
+                Some('r') => {
+                    let changed = self.cg_filters[slot].reset();
+                    if changed {
+                        self.cg_cursors[self.cg_tab] = 0;
+                    }
+                    return (changed, None);
+                }
+                Some('s') => {
+                    self.cg_sort_name[slot] = !self.cg_sort_name[slot];
+                    self.cg_cursors[self.cg_tab] = 0;
+                    return (true, None);
+                }
+                Some('*') => {
+                    let action = match self.cg_tab {
+                        1 => NewGameAction::RandomizeScenario,
+                        2 => NewGameAction::RandomizeProfession,
+                        3 => NewGameAction::RandomizeHobby,
+                        _ => NewGameAction::RandomizeTraits,
+                    };
+                    return (true, Some(action));
+                }
+                _ => {}
+            }
+            if key_code == KEY_KEYPAD_MULTIPLY {
+                let action = match self.cg_tab {
+                    1 => NewGameAction::RandomizeScenario,
+                    2 => NewGameAction::RandomizeProfession,
+                    3 => NewGameAction::RandomizeHobby,
+                    _ => NewGameAction::RandomizeTraits,
+                };
+                return (true, Some(action));
+            }
+            if key_code == KEY_KEYPAD_DIVIDE {
+                self.cg_filters[slot].open_edit();
+                return (true, None);
+            }
+        }
+        // Navigation (navigate-ui-list).
+        let page = self.cg_page() as i32;
+        match key_code {
+            k if k == KEY_UP => return (self.cg_move(view, -1), None),
+            k if k == KEY_DOWN => return (self.cg_move(view, 1), None),
+            k if k == KEY_PAGE_UP => return (self.cg_move(view, -page), None),
+            k if k == KEY_PAGE_DOWN => return (self.cg_move(view, page), None),
+            k if k == KEY_HOME => {
+                let changed = self.cg_cursors[self.cg_tab] != 0;
+                self.cg_cursors[self.cg_tab] = 0;
+                return (changed, None);
+            }
+            k if k == KEY_END => {
+                let len = self.cg_list_len(view);
+                let last = len.saturating_sub(1);
+                let changed = self.cg_cursors[self.cg_tab] != last;
+                self.cg_cursors[self.cg_tab] = last;
+                return (changed, None);
+            }
+            k if k == KEY_LEFT => return self.cg_left_right(view, -1),
+            k if k == KEY_RIGHT => return self.cg_left_right(view, 1),
+            k if k == KEY_ENTER => return self.cg_activate(view),
+            _ => {}
+        }
+        match ch {
+            Some('j') => (self.cg_move(view, 1), None),
+            Some('k') => (self.cg_move(view, -1), None),
+            Some('h') => self.cg_left_right(view, -1),
+            Some('l') => self.cg_left_right(view, 1),
+            _ => {
+                if self.cg_tab == 7 {
+                    self.cg_description_key(ch, view)
+                } else {
+                    (false, None)
+                }
+            }
+        }
+    }
+
+    fn cg_left_right(
+        &mut self,
+        view: &UiView,
+        dir: i32,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        match self.cg_tab {
+            4 => (
+                true,
+                Some(NewGameAction::StatAdjust {
+                    index: self.cg_cursor(view),
+                    dir,
+                }),
+            ),
+            6 => {
+                let cursor = self.cg_cursor(view);
+                match view.chargen.skills.get(cursor) {
+                    Some(skill) => (
+                        true,
+                        Some(NewGameAction::SkillAdjust {
+                            id: skill.id.clone(),
+                            dir,
+                        }),
+                    ),
+                    None => (false, None),
+                }
+            }
+            5 => {
+                // TRAITS Left/Right page (CDDA trait pages;
+                // bounded to list paging).
+                let page = self.cg_page() as i32;
+                (self.cg_move(view, dir * page), None)
+            }
+            7 => {
+                let action = match self.cg_cursor(view) {
+                    1 => Some(NewGameAction::ToggleGender),
+                    2 => Some(NewGameAction::ToggleOutfit),
+                    3 => Some(NewGameAction::HeightAdjust(dir)),
+                    4 => Some(NewGameAction::AgeAdjust(dir)),
+                    5 => Some(NewGameAction::BloodCycle(dir)),
+                    _ => None,
+                };
+                match action {
+                    Some(action) => (true, Some(action)),
+                    None => (false, None),
+                }
+            }
+            _ => (false, None),
+        }
+    }
+
+    fn cg_activate(
+        &mut self,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        let cursor = self.cg_cursor(view);
+        match self.cg_tab {
+            0 => {
+                let offered = view
+                    .chargen
+                    .session
+                    .as_ref()
+                    .map(|s| s.world.offered_pools())
+                    .unwrap_or_default();
+                match offered.get(cursor) {
+                    Some(pool) => (true, Some(NewGameAction::SetPool(*pool))),
+                    None => (false, None),
+                }
+            }
+            1 | 2 | 3 | 5 => {
+                let display = self.cg_display(view, self.cg_tab);
+                let Some(&idx) = display.get(cursor) else {
+                    return (false, None);
+                };
+                let action = match self.cg_tab {
+                    1 => view
+                        .chargen
+                        .scenarios
+                        .get(idx)
+                        .map(|r| NewGameAction::SetScenario(r.id.clone())),
+                    2 => view
+                        .chargen
+                        .professions
+                        .get(idx)
+                        .map(|r| NewGameAction::SetProfession(r.id.clone())),
+                    3 => view
+                        .chargen
+                        .hobbies
+                        .get(idx)
+                        .map(|r| NewGameAction::ToggleHobby(r.id.clone())),
+                    _ => view
+                        .chargen
+                        .traits
+                        .get(idx)
+                        .map(|r| NewGameAction::ToggleTrait(r.id.clone())),
+                };
+                match action {
+                    Some(action) => (true, Some(action)),
+                    None => (false, None),
+                }
+            }
+            7 => self.cg_description_activate(view),
+            _ => (false, None),
+        }
+    }
+
+    fn cg_description_activate(
+        &mut self,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        let build = view.chargen.session.as_ref().map(|s| &s.build);
+        match self.cg_cursor(view) {
+            0 => {
+                self.cg_mode = CgMode::TextEdit {
+                    title: "Name:".to_string(),
+                    buf: build.map(|b| b.name.clone()).unwrap_or_default(),
+                    purpose: CgEdit::CharName,
+                };
+                (true, None)
+            }
+            1 => (true, Some(NewGameAction::ToggleGender)),
+            2 => (true, Some(NewGameAction::ToggleOutfit)),
+            3 => {
+                self.cg_mode = CgMode::TextEdit {
+                    title: "Height (cm):".to_string(),
+                    buf: build.map(|b| b.height_cm.to_string()).unwrap_or_default(),
+                    purpose: CgEdit::Height,
+                };
+                (true, None)
+            }
+            4 => {
+                self.cg_mode = CgMode::TextEdit {
+                    title: "Age:".to_string(),
+                    buf: build.map(|b| b.age.to_string()).unwrap_or_default(),
+                    purpose: CgEdit::Age,
+                };
+                (true, None)
+            }
+            5 => (true, Some(NewGameAction::BloodCycle(1))),
+            6 => {
+                self.cg_mode = CgMode::LocationSelect { cursor: 0 };
+                (true, None)
+            }
+            _ => (false, None),
+        }
+    }
+
+    fn cg_description_key(
+        &mut self,
+        ch: Option<char>,
+        view: &UiView,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        match ch {
+            Some('!') => {
+                let buf = view
+                    .chargen
+                    .session
+                    .as_ref()
+                    .map(|s| s.build.name.clone())
+                    .unwrap_or_default();
+                self.cg_mode = CgMode::TextEdit {
+                    title: "Template name:".to_string(),
+                    buf,
+                    purpose: CgEdit::TemplateName,
+                };
+                (true, None)
+            }
+            Some('n') => (true, Some(NewGameAction::RandomName)),
+            Some('*') => (true, Some(NewGameAction::RandomDescription)),
+            Some('%') => {
+                let allowed = view
+                    .chargen
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.allow_reroll);
+                if allowed {
+                    (
+                        true,
+                        Some(NewGameAction::Reroll {
+                            with_scenario: false,
+                        }),
+                    )
+                } else {
+                    (false, None)
+                }
+            }
+            Some('^') => {
+                let allowed = view
+                    .chargen
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.allow_reroll);
+                if allowed {
+                    (
+                        true,
+                        Some(NewGameAction::Reroll {
+                            with_scenario: true,
+                        }),
+                    )
+                } else {
+                    (false, None)
+                }
+            }
+            Some('/') => {
+                self.cg_mode = CgMode::LocationSelect { cursor: 0 };
+                (true, None)
+            }
+            // CHOOSE_CITY C is registered upstream only
+            // under SELECT_STARTING_CITY (default off):
+            // unbound here, as upstream.
+            _ => (false, None),
+        }
+    }
+
+    // ---- Slice 10 rendering ---------------------------------
+
+    fn cg_footer(&mut self, layout: &Layout, footer: &str) {
+        let g = &mut self.grid;
+        if !self.cg_notice.is_empty() && layout.rows >= 3 {
+            let notice = self.cg_notice.clone();
+            g.text(2, layout.rows - 3, &notice, COL_YELLOW, COL_BG);
+        }
+        if layout.rows >= 2 {
+            g.text(2, layout.rows - 2, footer, COL_DIM, COL_BG);
+        }
+    }
+
+    fn render_cg_modal(&mut self, view: &UiView, layout: &Layout) {
+        let (title, body): (String, Vec<String>) = match &self.cg_mode {
+            CgMode::Normal => return,
+            CgMode::Confirm { prompt, .. } => (
+                prompt.clone(),
+                vec!["(y)es / (n)o".to_string()],
+            ),
+            CgMode::TextEdit { title, buf, .. } => {
+                (title.clone(), vec![format!("{buf}_")])
+            }
+            CgMode::LocationSelect { cursor } => {
+                let mut lines = vec![format!(
+                    "{}Random location",
+                    if *cursor == 0 { "> " } else { "  " }
+                )];
+                for (i, (_, name)) in view.chargen.locations.iter().enumerate() {
+                    lines.push(format!(
+                        "{}{}",
+                        if *cursor == i + 1 { "> " } else { "  " },
+                        name
+                    ));
+                }
+                ("Choose starting location".to_string(), lines)
+            }
+            CgMode::DateEdit { game, date } => (
+                if *game {
+                    "Game start date".to_string()
+                } else {
+                    "Cataclysm start date".to_string()
+                },
+                vec![
+                    date.label(),
+                    "Left/Right: day  PgUp/PgDn: week  Up/Down: hour".to_string(),
+                    "Enter: confirm  Esc: cancel  ~: reset".to_string(),
+                ],
+            ),
+            CgMode::TemplateChoice { name } => (
+                name.clone(),
+                vec!["(l)oad / (d)elete / (c)ancel".to_string()],
+            ),
+        };
+        let w = body
+            .iter()
+            .map(|l| l.chars().count())
+            .chain(std::iter::once(title.chars().count()))
+            .max()
+            .unwrap_or(0)
+            + 4;
+        let w = w.min(layout.cols.saturating_sub(2)).max(10);
+        let h = body.len() + 4;
+        let x0 = layout.cols.saturating_sub(w) / 2;
+        let y0 = layout.rows.saturating_sub(h) / 2;
+        let g = &mut self.grid;
+        g.fill_bg(x0, y0, w, h, COL_BG);
+        g.border(x0, y0, w, h, COL_FG, COL_BG);
+        g.text_bold(x0 + 2, y0 + 1, &title, COL_WHITE, COL_BG);
+        for (i, line) in body.iter().enumerate() {
+            g.text(x0 + 2, y0 + 3 + i, line, COL_FG, COL_BG);
+        }
+    }
+
+    fn render_worldgen(&mut self, view: &UiView, layout: &Layout) {
+        let session = view.chargen.session.clone();
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.cols >= 4 && layout.rows >= 8 {
+            g.border(0, 0, layout.cols, layout.rows, COL_FG, COL_BG);
+        }
+        g.text_bold(2, 1, "< Create World >", COL_ACCENT, COL_BG);
+        let Some(session) = session else {
+            g.text(2, 3, "(no worldgen session)", COL_DIM, COL_BG);
+            return;
+        };
+        let world = &session.world;
+        let cursor = self.wg_cursor;
+        let row_bg = |idx: usize| {
+            if idx == cursor {
+                COL_HILITE_BG
+            } else {
+                COL_BG
+            }
+        };
+        // World name (cursor row 0).
+        g.fill_bg(1, 3, layout.cols.saturating_sub(2), 1, row_bg(0));
+        g.text(
+            2,
+            3,
+            &format!("World name: {}", world.name),
+            COL_FG,
+            row_bg(0),
+        );
+        // Sliders (cursor rows 1..=3).
+        for (i, slider) in crate::chargen::SLIDERS.iter().enumerate() {
+            let y = 5 + i * 2;
+            if y >= layout.rows.saturating_sub(4) {
+                break;
+            }
+            let bg = row_bg(i + 1);
+            g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, bg);
+            let level = world.sliders[i];
+            let mut bar = String::new();
+            for l in 0..slider.levels.len() {
+                bar.push(if l == level { '#' } else { '-' });
+            }
+            g.text(
+                2,
+                y,
+                &format!(
+                    "{}: [{}] {}",
+                    slider.name,
+                    bar,
+                    world.slider_level_name(i)
+                ),
+                COL_FG,
+                bg,
+            );
+            let desc = if world.custom {
+                "Custom (advanced options changed)"
+            } else {
+                slider.levels[level].description
+            };
+            g.text(4, y + 1, desc, COL_DIM, COL_BG);
+        }
+        // Buttons (cursor rows 4..=6).
+        let by = 12.min(layout.rows.saturating_sub(6));
+        let mut x = 2usize;
+        for (i, label) in ["[f] Finish", "[r] Reset", "[a] Randomize"]
+            .iter()
+            .enumerate()
+        {
+            let bg = row_bg(4 + i);
+            x = g.text(x, by, label, COL_FG, bg) + 3;
+        }
+        g.text(2, by + 2, "[s] - Advanced options", COL_FG, COL_BG);
+        g.text(2, by + 3, "[m] - Open mod manager", COL_FG, COL_BG);
+        g.text(
+            2,
+            by + 5,
+            &format!("Seed: {}  (advanced options)", world.seed),
+            COL_DIM,
+            COL_BG,
+        );
+        self.cg_footer(
+            layout,
+            "Up/Down select  Left/Right slider  Enter edit/activate  * random name  Esc abort  ? help",
+        );
+        self.render_cg_modal(view, layout);
+    }
+
+    fn render_worldgen_options(&mut self, view: &UiView, layout: &Layout) {
+        let session = view.chargen.session.clone();
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.cols >= 4 && layout.rows >= 8 {
+            g.border(0, 0, layout.cols, layout.rows, COL_FG, COL_BG);
+        }
+        g.text_bold(2, 1, "Advanced options", COL_ACCENT, COL_BG);
+        let Some(session) = session else {
+            return;
+        };
+        let rows = session.world.advanced_rows();
+        for (i, (label, value)) in rows.iter().enumerate() {
+            let y = 3 + i;
+            if y >= layout.rows.saturating_sub(3) {
+                break;
+            }
+            let bg = if i == self.adv_cursor {
+                COL_HILITE_BG
+            } else {
+                COL_BG
+            };
+            g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, bg);
+            g.text(2, y, &format!("{label}: {value}"), COL_FG, bg);
+        }
+        self.cg_footer(
+            layout,
+            "Up/Down select  Left/Right adjust  Enter edit/cycle  Esc back  ? help",
+        );
+        self.render_cg_modal(view, layout);
+    }
+
+    fn render_worldgen_mods(&mut self, view: &UiView, layout: &Layout) {
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.cols >= 4 && layout.rows >= 8 {
+            g.border(0, 0, layout.cols, layout.rows, COL_FG, COL_BG);
+        }
+        g.text_bold(2, 1, "Mod manager", COL_ACCENT, COL_BG);
+        g.fill_bg(1, 3, layout.cols.saturating_sub(2), 1, COL_HILITE_BG);
+        g.text(
+            2,
+            3,
+            "[x] Dark Days Ahead (dda) - core, active",
+            COL_FG,
+            COL_HILITE_BG,
+        );
+        g.text(
+            2,
+            5,
+            "Only core content is imported in the sim's def corpus;",
+            COL_DIM,
+            COL_BG,
+        );
+        g.text(
+            2,
+            6,
+            "other mods are unavailable (declared).",
+            COL_DIM,
+            COL_BG,
+        );
+        if view
+            .chargen
+            .session
+            .as_ref()
+            .is_some_and(|s| s.world.mods_default_saved)
+        {
+            g.text(2, 8, "Saved as default mods.", COL_GREEN, COL_BG);
+        }
+        self.cg_footer(
+            layout,
+            "Enter toggle  s save as default  v description  </> category  Esc back  ? help",
+        );
+        self.render_cg_modal(view, layout);
+    }
+
+    fn render_templates(&mut self, view: &UiView, layout: &Layout) {
+        let page = self.cg_page();
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.cols >= 4 && layout.rows >= 8 {
+            g.border(0, 0, layout.cols, layout.rows, COL_FG, COL_BG);
+        }
+        g.text_bold(2, 1, "Preset Character", COL_ACCENT, COL_BG);
+        let templates = &view.chargen.templates;
+        let mut y = 3usize;
+        if templates.is_empty() {
+            g.text(2, y, "No templates found!", COL_YELLOW, COL_BG);
+            y += 2;
+        }
+        let cursor = self.tmpl_cursor.min(templates.len());
+        let top = if cursor >= page { cursor + 1 - page } else { 0 };
+        for (i, name) in templates.iter().enumerate().skip(top).take(page) {
+            let bg = if i == cursor { COL_HILITE_BG } else { COL_BG };
+            g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, bg);
+            g.text(2, y, name, COL_FG, bg);
+            y += 1;
+        }
+        let bg = if cursor == templates.len() {
+            COL_HILITE_BG
+        } else {
+            COL_BG
+        };
+        g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, bg);
+        g.text(2, y, "<- Back to Main Menu", COL_FG, bg);
+        g.text(
+            2,
+            y + 2,
+            "Templates are in-memory (save system excluded).",
+            COL_DIM,
+            COL_BG,
+        );
+        self.cg_footer(layout, "Up/Down select  Enter load/delete  q back");
+        self.render_cg_modal(view, layout);
+    }
+
+    fn render_world_manage(&mut self, view: &UiView, layout: &Layout) {
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.cols >= 4 && layout.rows >= 8 {
+            g.border(0, 0, layout.cols, layout.rows, COL_FG, COL_BG);
+        }
+        let name = view
+            .chargen
+            .session
+            .as_ref()
+            .map(|s| s.world.name.clone())
+            .unwrap_or_else(|| view.scene_name.clone());
+        g.text_bold(2, 1, &format!("World: {name}"), COL_ACCENT, COL_BG);
+        let entries = [
+            "[m] Show World Mods",
+            "[s] Copy World Settings",
+            "[t] Character to Template",
+            "[c] Toggle World Compression",
+            "[d] Delete World",
+            "[r] Reset World",
+        ];
+        for (i, entry) in entries.iter().enumerate() {
+            let y = 3 + i;
+            let bg = if i == self.manage_cursor {
+                COL_HILITE_BG
+            } else {
+                COL_BG
+            };
+            g.fill_bg(1, y, layout.cols.saturating_sub(2), 1, bg);
+            let suffix = if i == 3 {
+                let on = view
+                    .chargen
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.world.compression);
+                if on { " (on)" } else { " (off)" }
+            } else {
+                ""
+            };
+            g.text(2, y, &format!("{entry}{suffix}"), COL_FG, bg);
+        }
+        self.cg_footer(layout, "Up/Down select  Enter confirm  q back");
+        self.render_cg_modal(view, layout);
+    }
+
+    fn cg_tab_spans(&self) -> Vec<(usize, usize)> {
+        let mut spans = Vec::new();
+        let mut x = 2usize;
+        for (i, tab) in Self::CG_TABS.iter().enumerate() {
+            let label = if i == self.cg_tab {
+                format!("[{tab}]")
+            } else {
+                tab.to_string()
+            };
+            let w = label.chars().count();
+            spans.push((x, x + w));
+            x += w + 2;
+        }
+        spans
+    }
+
+    fn render_chargen(&mut self, view: &UiView, layout: &Layout) {
+        let session = view.chargen.session.clone();
+        let spans = self.cg_tab_spans();
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.cols >= 4 && layout.rows >= 8 {
+            g.border(0, 0, layout.cols, layout.rows, COL_FG, COL_BG);
+        }
+        // Tab bar.
+        for (i, (start, _)) in spans.iter().enumerate() {
+            let label = if i == self.cg_tab {
+                format!("[{}]", Self::CG_TABS[i])
+            } else {
+                Self::CG_TABS[i].to_string()
+            };
+            if i == self.cg_tab {
+                g.text_bold(*start, 1, &label, COL_ACCENT, COL_HILITE_BG);
+            } else {
+                g.text(*start, 1, &label, COL_FG, COL_BG);
+            }
+        }
+        let Some(session) = session else {
+            g.text(2, 3, "(no chargen session)", COL_DIM, COL_BG);
+            return;
+        };
+        g.text(
+            2,
+            2,
+            &format!(
+                "{}    {} / {}",
+                view.chargen.points_line,
+                session.build.name,
+                session.build.profession
+            ),
+            COL_LIGHT_GRAY,
+            COL_BG,
+        );
+        if let Some(slot) = Self::cg_filter_slot(self.cg_tab) {
+            let filter = &self.cg_filters[slot];
+            let text = filter.effective();
+            if filter.editing() || !text.is_empty() {
+                g.text(
+                    2,
+                    3,
+                    &format!("Filter: {text}{}", if filter.editing() { "_" } else { "" }),
+                    COL_YELLOW,
+                    COL_BG,
+                );
+            }
+        }
+        match self.cg_tab {
+            0 => self.render_cg_points(view, layout, &session),
+            4 => self.render_cg_stats(view, layout, &session),
+            6 => self.render_cg_skills(view, layout, &session),
+            7 => self.render_cg_description(view, layout, &session),
+            _ => self.render_cg_list(view, layout, &session),
+        }
+        let footer = match self.cg_tab {
+            0 => "Up/Down select pool  Enter confirm  Tab next  Esc quit  ? help",
+            4 => "Up/Down select stat  Left/Right adjust  Tab next  Esc quit  ? help",
+            6 => "Up/Down select skill  Left/Right allocate  Tab next  Esc quit  ? help",
+            7 => "Enter edit  @ gender  $ outfit  ! template  n name  * random  #/& dates  / location  Tab finish  Esc quit",
+            _ => "Up/Down select  Enter confirm  f filter  r reset  s sort  * random  @ gender  $ outfit  Tab next  Esc quit",
+        };
+        self.cg_footer(layout, footer);
+        self.render_cg_modal(view, layout);
+    }
+
+    fn render_cg_points(
+        &mut self,
+        view: &UiView,
+        layout: &Layout,
+        session: &crate::chargen::NewGameSession,
+    ) {
+        let offered = session.world.offered_pools();
+        let cursor = self.cg_cursor(view);
+        let mut y = Self::CG_LIST_TOP;
+        for (i, pool) in offered.iter().enumerate() {
+            let bg = if i == cursor { COL_HILITE_BG } else { COL_BG };
+            let mark = if *pool == session.pool { "*" } else { " " };
+            self.grid.fill_bg(1, y, layout.cols.saturating_sub(2), 1, bg);
+            self.grid
+                .text(2, y, &format!("{mark} {}", pool.label()), COL_FG, bg);
+            y += 1;
+            for line in Self::wrap_plain(pool.description(), layout.cols.saturating_sub(8)) {
+                self.grid.text(4, y, &line, COL_DIM, COL_BG);
+                y += 1;
+            }
+            y += 1;
+        }
+    }
+
+    fn render_cg_list(
+        &mut self,
+        view: &UiView,
+        layout: &Layout,
+        session: &crate::chargen::NewGameSession,
+    ) {
+        let tab = self.cg_tab;
+        let display = self.cg_display(view, tab);
+        let cursor = self.cg_cursor(view);
+        let page = self.cg_page();
+        let top = if cursor >= page { cursor + 1 - page } else { 0 };
+        let list_w = (layout.cols * 55 / 100).max(30);
+        let build = &session.build;
+        for (row, &idx) in display.iter().skip(top).take(page).enumerate() {
+            let y = Self::CG_LIST_TOP + row;
+            if y >= layout.rows.saturating_sub(3) {
+                break;
+            }
+            let pos = top + row;
+            let bg = if pos == cursor { COL_HILITE_BG } else { COL_BG };
+            let (label, selected) = match tab {
+                1 => {
+                    let r = &view.chargen.scenarios[idx];
+                    (
+                        format!("{} ({})", r.name, r.points),
+                        r.id == build.scenario,
+                    )
+                }
+                2 => {
+                    let r = &view.chargen.professions[idx];
+                    (
+                        format!("{} ({})", r.name, r.points),
+                        r.id == build.profession,
+                    )
+                }
+                3 => {
+                    let r = &view.chargen.hobbies[idx];
+                    (
+                        format!("{} ({})", r.name, r.points),
+                        build.hobbies.contains(&r.id),
+                    )
+                }
+                _ => {
+                    let r = &view.chargen.traits[idx];
+                    let locked = view.chargen.locked_traits.contains(&r.id);
+                    (
+                        format!(
+                            "{} ({}){}",
+                            r.name,
+                            r.points,
+                            if locked { " [locked]" } else { "" }
+                        ),
+                        build.traits.contains(&r.id) || locked,
+                    )
+                }
+            };
+            self.grid.fill_bg(1, y, list_w, 1, bg);
+            self.grid.text(
+                2,
+                y,
+                &format!("{} {}", if selected { "*" } else { " " }, label),
+                COL_FG,
+                bg,
+            );
+        }
+        if display.is_empty() {
+            self.grid
+                .text(2, Self::CG_LIST_TOP, "(no matches)", COL_DIM, COL_BG);
+        }
+        // Detail pane for the cursor row.
+        let detail_x = list_w + 3;
+        if detail_x + 10 < layout.cols {
+            if let Some(&idx) = display.get(cursor) {
+                let mut lines: Vec<String> = Vec::new();
+                match tab {
+                    1 => {
+                        let r = &view.chargen.scenarios[idx];
+                        lines.push(r.name.clone());
+                        if !r.start_name.is_empty() {
+                            lines.push(format!("Start: {}", r.start_name));
+                        }
+                        lines.extend(Self::wrap_plain(
+                            &r.description,
+                            layout.cols - detail_x - 2,
+                        ));
+                    }
+                    2 | 3 => {
+                        let r = if tab == 2 {
+                            &view.chargen.professions[idx]
+                        } else {
+                            &view.chargen.hobbies[idx]
+                        };
+                        lines.push(r.name.clone());
+                        lines.extend(Self::wrap_plain(
+                            &r.description,
+                            layout.cols - detail_x - 2,
+                        ));
+                        if !r.skills.is_empty() {
+                            lines.push(format!(
+                                "Skills: {}",
+                                r.skills
+                                    .iter()
+                                    .map(|(id, lvl)| format!("{id} {lvl}"))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ));
+                        }
+                        if !r.traits.is_empty() {
+                            lines.push(format!("Traits: {}", r.traits.join(", ")));
+                        }
+                        if !r.items.is_empty() {
+                            lines.push("Gear:".to_string());
+                            for item in r.items.iter().take(12) {
+                                lines.push(format!("  {item}"));
+                            }
+                        }
+                    }
+                    _ => {
+                        let r = &view.chargen.traits[idx];
+                        lines.push(r.name.clone());
+                        lines.extend(Self::wrap_plain(
+                            &r.description,
+                            layout.cols - detail_x - 2,
+                        ));
+                    }
+                }
+                for (i, line) in lines.iter().enumerate() {
+                    let y = Self::CG_LIST_TOP + i;
+                    if y >= layout.rows.saturating_sub(3) {
+                        break;
+                    }
+                    self.grid.text(detail_x, y, line, COL_LIGHT_GRAY, COL_BG);
+                }
+            }
+        }
+    }
+
+    fn render_cg_stats(
+        &mut self,
+        view: &UiView,
+        layout: &Layout,
+        session: &crate::chargen::NewGameSession,
+    ) {
+        let names = ["Strength", "Dexterity", "Intelligence", "Perception"];
+        let cursor = self.cg_cursor(view);
+        for (i, name) in names.iter().enumerate() {
+            let y = Self::CG_LIST_TOP + i * 2;
+            let value = session.build.stats[i];
+            let desc = match value {
+                v if v >= 20 => "inhuman",
+                v if v > 14 => "extraordinary",
+                v if v > 12 => "top 1%",
+                v if v > 10 => "top 10%",
+                v if v > 8 => "above average",
+                8 => "average human",
+                v if v > 6 => "below average",
+                v if v > 4 => "impaired",
+                _ => "incapacitated",
+            };
+            let bg = if i == cursor { COL_HILITE_BG } else { COL_BG };
+            self.grid
+                .fill_bg(1, y, layout.cols.saturating_sub(2), 1, bg);
+            self.grid.text(
+                2,
+                y,
+                &format!("{name}: {value} ({desc})"),
+                COL_FG,
+                bg,
+            );
+        }
+        let max = if session.pool == crate::chargen::PoolType::Freeform {
+            20
+        } else {
+            14
+        };
+        self.grid.text(
+            2,
+            Self::CG_LIST_TOP + 9,
+            &format!("Stats range 4..{max} in this pool."),
+            COL_DIM,
+            COL_BG,
+        );
+    }
+
+    fn render_cg_skills(
+        &mut self,
+        view: &UiView,
+        layout: &Layout,
+        session: &crate::chargen::NewGameSession,
+    ) {
+        let cursor = self.cg_cursor(view);
+        let skills = &view.chargen.skills;
+        let per_col = skills.len().div_ceil(2).max(1);
+        // Profession/hobby bonuses for the (+n) display.
+        let mut bonus: std::collections::HashMap<String, i32> = Default::default();
+        if let Some(prof) = view
+            .chargen
+            .professions
+            .iter()
+            .find(|r| r.id == session.build.profession)
+        {
+            for (id, lvl) in &prof.skills {
+                *bonus.entry(id.clone()).or_default() += lvl;
+            }
+        }
+        for hobby in &session.build.hobbies {
+            if let Some(prof) = view.chargen.hobbies.iter().find(|r| &r.id == hobby) {
+                for (id, lvl) in &prof.skills {
+                    *bonus.entry(id.clone()).or_default() += lvl;
+                }
+            }
+        }
+        for (i, skill) in skills.iter().enumerate() {
+            let col = i / per_col;
+            let row = i % per_col;
+            let x = 2 + col * 36;
+            let y = Self::CG_LIST_TOP + row;
+            if y >= layout.rows.saturating_sub(3) || x + 30 >= layout.cols {
+                continue;
+            }
+            let allocated = session.build.skills.get(&skill.id).copied().unwrap_or(0);
+            let extra = bonus.get(&skill.id).copied().unwrap_or(0);
+            let bg = if i == cursor { COL_HILITE_BG } else { COL_BG };
+            self.grid.fill_bg(x - 1, y, 35, 1, bg);
+            let label = if extra > 0 {
+                format!("{}: {} (+{})", skill.id, allocated, extra)
+            } else {
+                format!("{}: {}", skill.id, allocated)
+            };
+            self.grid.text(x, y, &label, COL_FG, bg);
+        }
+        if let Some(skill) = skills.get(cursor) {
+            let y = Self::CG_LIST_TOP + per_col + 1;
+            if y < layout.rows.saturating_sub(3) {
+                self.grid
+                    .text(2, y, &skill.name, COL_LIGHT_GRAY, COL_BG);
+                for (i, line) in Self::wrap_plain(
+                    &skill.description,
+                    layout.cols.saturating_sub(6),
+                )
+                .iter()
+                .take(3)
+                .enumerate()
+                {
+                    if y + 1 + i < layout.rows.saturating_sub(3) {
+                        self.grid.text(2, y + 1 + i, line, COL_DIM, COL_BG);
+                    }
+                }
+            }
+        }
+    }
+
+    fn render_cg_description(
+        &mut self,
+        view: &UiView,
+        layout: &Layout,
+        session: &crate::chargen::NewGameSession,
+    ) {
+        let build = &session.build;
+        let cursor = self.cg_cursor(view);
+        let location = match &build.location {
+            Some(id) => view
+                .chargen
+                .locations
+                .iter()
+                .find(|(lid, _)| lid == id)
+                .map(|(_, name)| name.clone())
+                .unwrap_or_else(|| id.clone()),
+            None => "Random location".to_string(),
+        };
+        let rows = [
+            format!("Name: {}", build.name),
+            format!("Gender: {}", if build.male { "Male" } else { "Female" }),
+            format!(
+                "Outfit: {}",
+                if build.outfit_male { "Male" } else { "Female" }
+            ),
+            format!("Height: {} cm", build.height_cm),
+            format!("Age: {}", build.age),
+            format!("Blood: {}", build.blood),
+            format!("Location: {location}"),
+        ];
+        for (i, row) in rows.iter().enumerate() {
+            let y = Self::CG_LIST_TOP + i;
+            let bg = if i == cursor { COL_HILITE_BG } else { COL_BG };
+            self.grid
+                .fill_bg(1, y, layout.cols.saturating_sub(2), 1, bg);
+            self.grid.text(2, y, row, COL_FG, bg);
+        }
+        let scenario_name = view
+            .chargen
+            .scenarios
+            .iter()
+            .find(|r| r.id == build.scenario)
+            .map(|r| r.name.clone())
+            .unwrap_or_else(|| build.scenario.clone());
+        let profession_name = view
+            .chargen
+            .professions
+            .iter()
+            .find(|r| r.id == build.profession)
+            .map(|r| r.name.clone())
+            .unwrap_or_else(|| build.profession.clone());
+        let summary = [
+            format!("Scenario: {scenario_name}"),
+            format!("Profession: {profession_name}"),
+            format!(
+                "Stats: STR {} DEX {} INT {} PER {}",
+                build.stats[0], build.stats[1], build.stats[2], build.stats[3]
+            ),
+            format!(
+                "Cataclysm: {}",
+                build.start_cataclysm.label()
+            ),
+            format!("Game start: {}", build.start_game.label()),
+            format!("World: {}", session.world.name),
+        ];
+        for (i, line) in summary.iter().enumerate() {
+            let y = Self::CG_LIST_TOP + 8 + i;
+            if y >= layout.rows.saturating_sub(3) {
+                break;
+            }
+            self.grid.text(2, y, line, COL_LIGHT_GRAY, COL_BG);
+        }
+        if session.allow_reroll {
+            let y = Self::CG_LIST_TOP + 15;
+            if y < layout.rows.saturating_sub(3) {
+                self.grid.text(
+                    2,
+                    y,
+                    "% reroll character   ^ reroll character and scenario",
+                    COL_DIM,
+                    COL_BG,
+                );
+            }
+        }
+    }
+
+    // ---- Slice 10 mouse (only addition) ----------------------
+
+    fn apply_new_game_click(&mut self, col: usize, row: usize, view: &UiView) -> bool {
+        let layout = self.layout();
+        // Modal: confirm yes/no halves; location rows.
+        match self.cg_mode.clone() {
+            CgMode::Confirm { .. } => {
+                let key = if col < layout.cols / 2 { 'y' } else { 'n' };
+                return self.apply_new_game_key(key as i32, 0, view).0;
+            }
+            CgMode::LocationSelect { .. } => {
+                let h = view.chargen.locations.len() + 5;
+                let y0 = layout.rows.saturating_sub(h) / 2;
+                if row >= y0 + 3 && row < y0 + 3 + view.chargen.locations.len() + 1 {
+                    let idx = row - (y0 + 3);
+                    self.cg_mode = CgMode::LocationSelect { cursor: idx };
+                    return self.apply_new_game_key(KEY_ENTER, 0, view).0;
+                }
+                return false;
+            }
+            CgMode::Normal => {}
+            _ => return false,
+        }
+        match self.state {
+            UiState::WorldGen => {
+                let by = 12.min(layout.rows.saturating_sub(6));
+                if row == 3 {
+                    self.wg_cursor = 0;
+                    return self.wg_activate(view).0;
+                }
+                for i in 0..3 {
+                    if row == 5 + i * 2 {
+                        if self.wg_cursor == i + 1 {
+                            let dir = if col < layout.cols / 2 { -1 } else { 1 };
+                            let (changed, action) = self.wg_adjust(dir);
+                            if let Some(action) = action {
+                                self.cg_pending = Some(action);
+                            }
+                            return changed;
+                        }
+                        self.wg_cursor = i + 1;
+                        return true;
+                    }
+                }
+                if row == by {
+                    // Button spans from the renderer.
+                    let idx = if col < 14 {
+                        4
+                    } else if col < 26 {
+                        5
+                    } else {
+                        6
+                    };
+                    self.wg_cursor = idx;
+                    let (changed, action) = self.wg_activate(view);
+                    if let Some(action) = action {
+                        self.cg_pending = Some(action);
+                    }
+                    return changed;
+                }
+                if row == by + 2 {
+                    self.open(UiState::WorldGenOptions, None);
+                    return true;
+                }
+                if row == by + 3 {
+                    self.open(UiState::WorldGenMods, None);
+                    return true;
+                }
+                false
+            }
+            UiState::WorldGenOptions => {
+                if row < 3 {
+                    return false;
+                }
+                let idx = row - 3;
+                if idx >= crate::chargen::ADVANCED_ROWS {
+                    return false;
+                }
+                if idx == self.adv_cursor {
+                    let (changed, action) = self.adv_activate(view);
+                    if let Some(action) = action {
+                        self.cg_pending = Some(action);
+                    }
+                    return changed;
+                }
+                self.adv_cursor = idx;
+                true
+            }
+            UiState::WorldGenMods => {
+                if row == 3 {
+                    self.cg_pending = Some(crate::chargen::NewGameAction::ToggleMod);
+                    return true;
+                }
+                false
+            }
+            UiState::TemplateSelect => {
+                let templates = view.chargen.templates.len();
+                let base = if templates == 0 { 5 } else { 3 };
+                if row < base {
+                    return false;
+                }
+                let idx = row - base;
+                if idx > templates {
+                    return false;
+                }
+                if idx == self.tmpl_cursor {
+                    return self.tmpl_activate(view).0;
+                }
+                self.tmpl_cursor = idx;
+                true
+            }
+            UiState::WorldManage => {
+                if !(3..9).contains(&row) {
+                    return false;
+                }
+                let idx = row - 3;
+                if idx == self.manage_cursor {
+                    let (changed, action) = self.manage_activate(idx);
+                    if let Some(action) = action {
+                        self.cg_pending = Some(action);
+                    }
+                    return changed;
+                }
+                self.manage_cursor = idx;
+                true
+            }
+            UiState::CharGen => self.apply_chargen_click(col, row, view),
+            _ => false,
+        }
+    }
+
+    fn apply_chargen_click(&mut self, col: usize, row: usize, view: &UiView) -> bool {
+        if row == 1 {
+            for (i, (start, end)) in self.cg_tab_spans().iter().enumerate() {
+                if col >= *start && col < *end {
+                    return self.cg_goto_tab(view, i);
+                }
+            }
+            return false;
+        }
+        if row < Self::CG_LIST_TOP {
+            return false;
+        }
+        let rel = row - Self::CG_LIST_TOP;
+        match self.cg_tab {
+            4 => {
+                if rel % 2 == 1 || rel / 2 >= 4 {
+                    return false;
+                }
+                let idx = rel / 2;
+                if idx == self.cg_cursor(view) {
+                    let dir = if col < 20 { -1 } else { 1 };
+                    let (changed, action) = self.cg_left_right(view, dir);
+                    if let Some(action) = action {
+                        self.cg_pending = Some(action);
+                    }
+                    return changed;
+                }
+                self.cg_cursors[4] = idx;
+                true
+            }
+            6 => {
+                let per_col = view.chargen.skills.len().div_ceil(2).max(1);
+                if rel >= per_col {
+                    return false;
+                }
+                let column = if col >= 38 { 1 } else { 0 };
+                let idx = column * per_col + rel;
+                if idx >= view.chargen.skills.len() {
+                    return false;
+                }
+                if idx == self.cg_cursor(view) {
+                    let dir = if col % 36 < 18 { -1 } else { 1 };
+                    let (changed, action) = self.cg_left_right(view, dir);
+                    if let Some(action) = action {
+                        self.cg_pending = Some(action);
+                    }
+                    return changed;
+                }
+                self.cg_cursors[6] = idx;
+                true
+            }
+            7 => {
+                if rel >= 7 {
+                    return false;
+                }
+                if rel == self.cg_cursor(view) {
+                    let (changed, action) = self.cg_activate(view);
+                    if let Some(action) = action {
+                        self.cg_pending = Some(action);
+                    }
+                    return changed;
+                }
+                self.cg_cursors[7] = rel;
+                true
+            }
+            0 => {
+                // Pool rows with wrapped descriptions:
+                // approximate by re-walking the layout.
+                let offered = view
+                    .chargen
+                    .session
+                    .as_ref()
+                    .map(|s| s.world.offered_pools())
+                    .unwrap_or_default();
+                let mut y = Self::CG_LIST_TOP;
+                for (i, pool) in offered.iter().enumerate() {
+                    if row == y {
+                        if i == self.cg_cursor(view) {
+                            let (changed, action) = self.cg_activate(view);
+                            if let Some(action) = action {
+                                self.cg_pending = Some(action);
+                            }
+                            return changed;
+                        }
+                        self.cg_cursors[0] = i;
+                        return true;
+                    }
+                    y += 2 + Self::wrap_plain(
+                        pool.description(),
+                        self.layout().cols.saturating_sub(8),
+                    )
+                    .len();
+                }
+                false
+            }
+            _ => {
+                let display = self.cg_display(view, self.cg_tab);
+                let cursor = self.cg_cursor(view);
+                let page = self.cg_page();
+                let top = if cursor >= page { cursor + 1 - page } else { 0 };
+                let idx = top + rel;
+                if idx >= display.len() {
+                    return false;
+                }
+                if idx == cursor {
+                    let (changed, action) = self.cg_activate(view);
+                    if let Some(action) = action {
+                        self.cg_pending = Some(action);
+                    }
+                    return changed;
+                }
+                self.cg_cursors[self.cg_tab] = idx;
+                true
+            }
+        }
+    }
+
+    /// Wheel over a new-game screen moves its cursor.
+    fn apply_new_game_wheel(&mut self, delta: i32, view: &UiView) -> bool {
+        if self.cg_capturing() {
+            return false;
+        }
+        let step = delta.signum();
+        match self.state {
+            UiState::WorldGen => {
+                self.wg_cursor = (self.wg_cursor as i32 + step).rem_euclid(7) as usize;
+                true
+            }
+            UiState::WorldGenOptions => {
+                let len = crate::chargen::ADVANCED_ROWS as i32;
+                self.adv_cursor =
+                    (self.adv_cursor as i32 + step).rem_euclid(len) as usize;
+                true
+            }
+            UiState::TemplateSelect => {
+                let len = (view.chargen.templates.len() + 1) as i32;
+                self.tmpl_cursor =
+                    (self.tmpl_cursor as i32 + step).rem_euclid(len) as usize;
+                true
+            }
+            UiState::WorldManage => {
+                self.manage_cursor =
+                    (self.manage_cursor as i32 + step).rem_euclid(6) as usize;
+                true
+            }
+            UiState::CharGen => self.cg_move(view, step),
+            _ => false,
+        }
+    }
+
+}
+
+
+// ---- Classic-menus slice 12: debug / editmap Ui ----
+
+/// Debug picker transient state (DebugPick).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickState {
+    pub purpose: crate::debug::PickPurpose,
+    pub title: String,
+    pub filter: TextFilter,
+    /// Where Esc returns (DebugMenu / EditMap / Gameplay).
+    pub return_state: UiState,
+}
+
+/// Debug text-entry transient state (DebugPick).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextState {
+    pub purpose: crate::debug::TextPurpose,
+    pub title: String,
+    pub buf: String,
+    pub return_state: UiState,
+}
+
+/// What the EditMap surface is for: the editor itself,
+/// short-range teleport cursor (CDDA look_around), or
+/// kill-area rectangle (two points).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EditMode {
+    #[default]
+    Normal,
+    Teleport,
+    KillArea,
+}
+
+/// Editmap transient state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditState {
+    pub cursor: [i32; 3],
+    pub origin: [i32; 3],
+    pub shape: crate::editmap::EditShape,
+    pub show_all: bool,
+    pub notice: String,
+    pub mode: EditMode,
+    /// Kill-area first point, once placed.
+    pub kill_first: Option<[i32; 3]>,
+    /// In `select_shape` (Tab): resizing/moving.
+    pub shaping: bool,
+    pub move_all: bool,
+    /// Pre-shape (cursor, origin, shape) for Esc cancel.
+    pub saved: Option<([i32; 3], [i32; 3], crate::editmap::EditShape)>,
+}
+
+impl Default for EditState {
+    fn default() -> Self {
+        EditState {
+            cursor: [0, 0, 0],
+            origin: [0, 0, 0],
+            shape: crate::editmap::EditShape::Point,
+            show_all: false,
+            notice: String::new(),
+            mode: EditMode::Normal,
+            kill_first: None,
+            shaping: false,
+            move_all: false,
+            saved: None,
+        }
+    }
+}
+
+/// Overmap debug sub-mode (slice 12): CDDA's overmap
+/// editor (`debug_editor = true`) registers REVEAL_MAP
+/// `r` + LONG_TELEPORT `d`; long-range teleport opens
+/// the same choose-point surface with Enter/`d`
+/// confirming. Normal overmap keys are untouched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OvermapDebugMode {
+    #[default]
+    None,
+    Editor,
+    TeleportLong,
+}
+
+/// Debug execution request (slice 12): keys that mutate
+/// world state are the world's, dispatched centrally in
+/// rules.rs `execute_debug_action` /
+/// `execute_pick_action` / `execute_text_action` /
+/// `execute_editmap_action`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DebugUiAction {
+    Entry(crate::debug::DebugAction),
+    ToggleMode,
+    ToggleAllFilters,
+    ToggleFilter(usize),
+    Pick(crate::debug::PickPurpose, String),
+    Text(crate::debug::TextPurpose, String, UiState),
+    EditConfirm,
+    EditFeature(char),
+}
+
+impl Ui {
+    pub fn open_debug_menu(&mut self, player_pos: Option<[i32; 3]>) {
+        self.open(UiState::DebugMenu, player_pos);
+    }
+    pub fn open_debug_mode(&mut self, player_pos: Option<[i32; 3]>) {
+        self.open(UiState::DebugMode, player_pos);
+    }
+    pub fn open_pick(
+        &mut self,
+        purpose: crate::debug::PickPurpose,
+        title: &str,
+        return_state: UiState,
+    ) {
+        self.state = UiState::DebugPick;
+        self.cursor = 0;
+        self.text_entry = None;
+        self.pick = Some(PickState {
+            purpose,
+            title: title.to_string(),
+            filter: TextFilter::default(),
+            return_state,
+        });
+    }
+    pub fn open_text(
+        &mut self,
+        purpose: crate::debug::TextPurpose,
+        title: &str,
+        return_state: UiState,
+    ) {
+        self.state = UiState::DebugPick;
+        self.cursor = 0;
+        self.pick = None;
+        self.text_entry = Some(TextState {
+            purpose,
+            title: title.to_string(),
+            buf: String::new(),
+            return_state,
+        });
+    }
+    pub fn open_editmap(&mut self, player_pos: Option<[i32; 3]>, mode: EditMode) {
+        self.open(UiState::EditMap, player_pos);
+        self.edit.mode = mode;
+    }
+    /// Return to the editor after a feature picker,
+    /// preserving cursor/origin/shape (open() would
+    /// reset them).
+    pub fn open_editmap_keep(&mut self) {
+        self.state = UiState::EditMap;
+        self.pick = None;
+        self.text_entry = None;
+        self.cursor = 0;
+    }
+    pub fn edit_state(&self) -> &EditState {
+        &self.edit
+    }
+    pub fn edit_state_mut(&mut self) -> &mut EditState {
+        &mut self.edit
+    }
+    pub fn pick_purpose(&self) -> Option<crate::debug::PickPurpose> {
+        self.pick.as_ref().map(|p| p.purpose.clone())
+    }
+    pub fn overmap_debug(&self) -> OvermapDebugMode {
+        self.overmap_debug
+    }
+    pub fn set_overmap_debug(&mut self, mode: OvermapDebugMode) {
+        self.overmap_debug = mode;
+    }
+    pub fn set_debug_notice(&mut self, notice: String) {
+        self.debug_notice = notice;
+    }
+    /// True while a debug text/filter entry captures keys
+    /// (the `?` help-over-state gate).
+    pub fn debug_capturing(&self) -> bool {
+        self.text_entry.is_some()
+            || self.pick.as_ref().is_some_and(|p| p.filter.editing())
+    }
+
+    /// Picker rows under the active filter (world rows
+    /// are in the view; filtering is Ui-side, the Help
+    /// shape).
+    pub fn pick_display_rows(&self, view: &UiView) -> Vec<crate::debug::PickRow> {
+        let Some(pick) = &self.pick else { return Vec::new() };
+        view.pick_rows
+            .iter()
+            .filter(|r| pick.filter.matches(&format!("{} {} {}", r.label, r.detail, r.id)))
+            .cloned()
+            .collect()
+    }
+
+    /// DebugMenu / DebugMode / DebugPick keys. View keys
+    /// are the Ui's; execution returns a DebugUiAction.
+    pub fn apply_debug_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<DebugUiAction>) {
+        let ch = char::from_u32(key_code as u32);
+        match self.state {
+            UiState::DebugMenu => self.apply_debug_menu_key(key_code, ch),
+            UiState::DebugMode => self.apply_debug_mode_key(key_code, ch, view),
+            UiState::DebugPick => self.apply_debug_pick_key(key_code, ch, view),
+            _ => (false, None),
+        }
+    }
+
+    fn apply_debug_menu_key(
+        &mut self,
+        key_code: i32,
+        ch: Option<char>,
+    ) -> (bool, Option<DebugUiAction>) {
+        use crate::debug::DEBUG_CATEGORIES;
+        // Esc only: 'q' is a CDDA hotkey here (Quick
+        // setup category, Quickload entry).
+        if key_code == KEY_ESCAPE {
+            if self.debug_category.is_some() {
+                self.debug_category = None;
+                self.cursor = 0;
+                self.debug_notice.clear();
+                return (true, None);
+            }
+            self.state = UiState::Gameplay;
+            return (true, None);
+        }
+        let len = match self.debug_category {
+            None => DEBUG_CATEGORIES.len(),
+            Some(cat) => DEBUG_CATEGORIES[cat].entries.len(),
+        };
+        match key_code {
+            k if k == KEY_DOWN => return (self.move_cursor(1, len), None),
+            k if k == KEY_UP => return (self.move_cursor(-1, len), None),
+            k if k == KEY_PAGE_DOWN => {
+                return (self.move_cursor(self.classic_page_rows() as i32, len), None)
+            }
+            k if k == KEY_PAGE_UP => {
+                return (self.move_cursor(-(self.classic_page_rows() as i32), len), None)
+            }
+            _ => {}
+        }
+        if matches!(ch, Some('j')) {
+            return (self.move_cursor(1, len), None);
+        }
+        if matches!(ch, Some('k')) {
+            // 'k' is also Kill NPCs inside Map; CDDA uilist
+            // hotkeys win over navigation there. Only
+            // navigate when no entry claims the key.
+            let claimed = self.debug_category.is_some_and(|cat| {
+                DEBUG_CATEGORIES[cat].entries.iter().any(|e| e.hotkey == 'k')
+            });
+            if !claimed {
+                return (self.move_cursor(-1, len), None);
+            }
+        }
+        // Hotkey / Enter activation (CDDA uilist shape;
+        // duplicate CDDA hotkeys resolve first-match,
+        // Enter on the cursor row is authoritative).
+        let activate = |ui: &mut Ui, idx: usize| -> (bool, Option<DebugUiAction>) {
+            match ui.debug_category {
+                None => {
+                    ui.debug_category = Some(idx);
+                    ui.cursor = 0;
+                    ui.debug_notice.clear();
+                    (true, None)
+                }
+                Some(cat) => {
+                    let entry = DEBUG_CATEGORIES[cat].entries[idx];
+                    match entry.action {
+                        Some(action) => (true, Some(DebugUiAction::Entry(action))),
+                        None => {
+                            ui.debug_notice = format!(
+                                "{}: {}",
+                                entry.label,
+                                entry.unavailable.unwrap_or("unavailable")
+                            );
+                            (true, None)
+                        }
+                    }
+                }
+            }
+        };
+        if key_code == KEY_ENTER {
+            let idx = self.cursor.min(len.saturating_sub(1));
+            return activate(self, idx);
+        }
+        if let Some(c) = ch {
+            let idx = match self.debug_category {
+                None => DEBUG_CATEGORIES.iter().position(|cat| cat.hotkey == c),
+                Some(cat) => DEBUG_CATEGORIES[cat]
+                    .entries
+                    .iter()
+                    .position(|e| e.hotkey == c),
+            };
+            if let Some(idx) = idx {
+                self.cursor = idx;
+                return activate(self, idx);
+            }
+        }
+        (false, None)
+    }
+
+    fn apply_debug_mode_key(
+        &mut self,
+        key_code: i32,
+        ch: Option<char>,
+        _view: &UiView,
+    ) -> (bool, Option<DebugUiAction>) {
+        let len = 2 + crate::debug::DEBUG_FILTERS.len();
+        if key_code == KEY_ESCAPE || ch == Some('q') {
+            self.state = UiState::Gameplay;
+            return (true, None);
+        }
+        match key_code {
+            k if k == KEY_DOWN => return (self.move_cursor(1, len), None),
+            k if k == KEY_UP => return (self.move_cursor(-1, len), None),
+            k if k == KEY_PAGE_DOWN => {
+                return (self.move_cursor(self.classic_page_rows() as i32, len), None)
+            }
+            k if k == KEY_PAGE_UP => {
+                return (self.move_cursor(-(self.classic_page_rows() as i32), len), None)
+            }
+            _ => {}
+        }
+        // CDDA handle_debug_mode: 'd' toggles the mode,
+        // 't' toggles all filters; filter rows toggle by
+        // Enter/click (their auto-assigned hotkeys skip
+        // d/t — bounded to Enter here, declared).
+        match ch {
+            Some('d') => return (true, Some(DebugUiAction::ToggleMode)),
+            Some('t') => return (true, Some(DebugUiAction::ToggleAllFilters)),
+            Some('j') => return (self.move_cursor(1, len), None),
+            Some('k') => return (self.move_cursor(-1, len), None),
+            _ => {}
+        }
+        if key_code == KEY_ENTER {
+            return match self.cursor {
+                0 => (true, Some(DebugUiAction::ToggleMode)),
+                1 => (true, Some(DebugUiAction::ToggleAllFilters)),
+                i => (true, Some(DebugUiAction::ToggleFilter(i - 2))),
+            };
+        }
+        (false, None)
+    }
+
+    fn apply_debug_pick_key(
+        &mut self,
+        key_code: i32,
+        ch: Option<char>,
+        view: &UiView,
+    ) -> (bool, Option<DebugUiAction>) {
+        // Text entry (query_int / query_coordinate).
+        if let Some(text) = &mut self.text_entry {
+            match key_code {
+                k if k == KEY_ESCAPE => {
+                    let ret = text.return_state;
+                    self.text_entry = None;
+                    self.state = ret;
+                    self.cursor = 0;
+                    return (true, None);
+                }
+                k if k == KEY_BACKSPACE => {
+                    text.buf.pop();
+                    return (true, None);
+                }
+                k if k == KEY_ENTER => {
+                    let text = self.text_entry.take().expect("checked");
+                    return (true, Some(DebugUiAction::Text(text.purpose, text.buf, text.return_state)));
+                }
+                k if (32..127).contains(&k) => {
+                    if let Some(c) = ch {
+                        text.buf.push(c);
+                    }
+                    return (true, None);
+                }
+                _ => return (false, None),
+            }
+        }
+        if self.pick.is_none() {
+            return (false, None);
+        }
+        if self.pick.as_ref().is_some_and(|p| p.filter.editing()) {
+            let changed = self
+                .pick
+                .as_mut()
+                .is_some_and(|p| p.filter.apply_edit_key(key_code));
+            if changed {
+                self.cursor = 0;
+            }
+            return (changed, None);
+        }
+        let pick = self.pick.as_ref().expect("checked");
+        let rows = self.pick_display_rows(view);
+        let len = rows.len();
+        if key_code == KEY_ESCAPE
+            || (ch == Some('q') && !rows.iter().any(|r| r.hotkey == Some('q')))
+        {
+            let ret = pick.return_state;
+            self.pick = None;
+            self.state = ret;
+            self.cursor = 0;
+            return (true, None);
+        }
+        match key_code {
+            k if k == KEY_DOWN => return (self.move_cursor(1, len), None),
+            k if k == KEY_UP => return (self.move_cursor(-1, len), None),
+            k if k == KEY_PAGE_DOWN => {
+                return (self.move_cursor(self.classic_page_rows() as i32, len), None)
+            }
+            k if k == KEY_PAGE_UP => {
+                return (self.move_cursor(-(self.classic_page_rows() as i32), len), None)
+            }
+            _ => {}
+        }
+        // Submenu hotkeys (CDDA character_edit_menu etc.)
+        // win over filter/navigation letters.
+        if let Some(c) = ch {
+            if let Some(idx) = rows.iter().position(|r| r.hotkey == Some(c)) {
+                self.cursor = idx;
+                return self.pick_activate(view, idx);
+            }
+        }
+        match ch {
+            Some('/') | Some('f') => {
+                if let Some(pick) = &mut self.pick {
+                    pick.filter.open_edit();
+                }
+                (true, None)
+            }
+            Some('r') | Some('R') => {
+                let reset = self.pick.as_mut().is_some_and(|p| p.filter.reset());
+                if reset {
+                    self.cursor = 0;
+                }
+                (reset, None)
+            }
+            Some('j') => (self.move_cursor(1, len), None),
+            Some('k') => (self.move_cursor(-1, len), None),
+            _ if key_code == KEY_ENTER => {
+                if len == 0 {
+                    (false, None)
+                } else {
+                    let idx = self.cursor.min(len - 1);
+                    self.pick_activate(view, idx)
+                }
+            }
+            _ => (false, None),
+        }
+    }
+
+    fn pick_activate(
+        &mut self,
+        view: &UiView,
+        idx: usize,
+    ) -> (bool, Option<DebugUiAction>) {
+        let rows = self.pick_display_rows(view);
+        let Some(row) = rows.get(idx) else { return (false, None) };
+        if !row.enabled {
+            self.debug_notice = format!("{}: {}", row.label, row.reason);
+            return (true, None);
+        }
+        let purpose = self.pick.as_ref().expect("picker up").purpose.clone();
+        (true, Some(DebugUiAction::Pick(purpose, row.id.clone())))
+    }
+
+    /// EditMap keys (EDITMAP / EDITMAP_SHAPE contexts).
+    /// Movement/shape/show-all are Ui-side; feature keys
+    /// and confirm return actions for the world.
+    pub fn apply_editmap_key(
+        &mut self,
+        key_code: i32,
+        _view: &UiView,
+    ) -> (bool, Option<DebugUiAction>) {
+        let ch = char::from_u32(key_code as u32);
+        // Shape sub-mode (select_shape).
+        if self.edit.shaping {
+            match key_code {
+                k if k == KEY_ESCAPE => {
+                    if let Some((cursor, origin, shape)) = self.edit.saved.take() {
+                        self.edit.cursor = cursor;
+                        self.edit.origin = origin;
+                        self.edit.shape = shape;
+                    }
+                    self.edit.shaping = false;
+                    return (true, None);
+                }
+                k if k == KEY_ENTER => {
+                    self.edit.shaping = false;
+                    self.edit.saved = None;
+                    return (true, None);
+                }
+                k if k == KEY_TAB => {
+                    if self.edit.move_all {
+                        self.edit.move_all = false;
+                        self.edit.shaping = false;
+                        self.edit.saved = None;
+                    } else {
+                        self.edit.move_all = true;
+                    }
+                    return (true, None);
+                }
+                _ => {}
+            }
+            match ch {
+                Some('s') if !self.edit.move_all => {
+                    return (true, Some(DebugUiAction::EditFeature('s')));
+                }
+                Some('s') => {
+                    self.edit.move_all = false;
+                    return (true, None);
+                }
+                Some('m') => {
+                    self.edit.move_all = true;
+                    return (true, None);
+                }
+                Some('y') => {
+                    std::mem::swap(&mut self.edit.origin, &mut self.edit.cursor);
+                    return (true, None);
+                }
+                Some('z') if !self.edit.move_all => {
+                    self.edit.cursor = self.edit.origin;
+                    return (true, None);
+                }
+                Some('v') => {
+                    self.edit.show_all = !self.edit.show_all;
+                    return (true, None);
+                }
+                _ => {}
+            }
+            if let Some((dx, dy, dz)) = edit_dir(key_code, ch) {
+                self.edit_move(dx, dy, dz, self.edit.move_all);
+                return (true, None);
+            }
+            return (false, None);
+        }
+        if key_code == KEY_ESCAPE {
+            self.state = UiState::Gameplay;
+            return (true, None);
+        }
+        if key_code == KEY_TAB && self.edit.mode == EditMode::Normal {
+            self.edit.shaping = true;
+            self.edit.move_all = false;
+            self.edit.saved = Some((self.edit.cursor, self.edit.origin, self.edit.shape));
+            return (true, None);
+        }
+        if key_code == KEY_ENTER
+            && matches!(self.edit.mode, EditMode::Teleport | EditMode::KillArea)
+        {
+            return (true, Some(DebugUiAction::EditConfirm));
+        }
+        if let Some((dx, dy, dz)) = edit_dir(key_code, ch) {
+            self.edit_move(dx, dy, dz, false);
+            if self.edit.shape == crate::editmap::EditShape::Point {
+                self.edit.origin = self.edit.cursor;
+            }
+            return (true, None);
+        }
+        match ch {
+            Some('v') => {
+                self.edit.show_all = !self.edit.show_all;
+                (true, None)
+            }
+            Some(c @ ('e' | 'r' | 't' | 'f' | 'a' | 'i' | 'm' | 'o'))
+                if self.edit.mode == EditMode::Normal =>
+            {
+                (true, Some(DebugUiAction::EditFeature(c)))
+            }
+            _ => (false, None),
+        }
+    }
+
+    fn edit_move(&mut self, dx: i32, dy: i32, dz: i32, move_origin: bool) {
+        self.edit.cursor[0] += dx;
+        self.edit.cursor[1] += dy;
+        self.edit.cursor[2] += dz;
+        if move_origin {
+            self.edit.origin[0] += dx;
+            self.edit.origin[1] += dy;
+            self.edit.origin[2] += dz;
+        }
+    }
+
+    /// Editmap map window geometry (shared renderer /
+    /// click): (x, y, w, h) in cells.
+    fn edit_map_rect(&self, layout: &Layout) -> Option<(usize, usize, usize, usize)> {
+        if layout.cols < 50 || layout.rows < 12 {
+            return None;
+        }
+        let w = (layout.cols - 42).min(61);
+        let h = layout.rows - 5;
+        Some((2, 3, w, h))
+    }
+
+    fn render_debug_menu(&mut self, view: &UiView, layout: &Layout) {
+        use crate::debug::DEBUG_CATEGORIES;
+        let (title, subtitle, rows) = match self.debug_category {
+            None => (
+                "Debug Functions".to_string(),
+                format!(
+                    "debug mode {}   (using these will cheat not only the game, but yourself)",
+                    if view.debug_mode { "ON" } else { "OFF" }
+                ),
+                DEBUG_CATEGORIES
+                    .iter()
+                    .map(|c| format!("{}  {}\u{2026}", c.hotkey, c.name))
+                    .collect::<Vec<_>>(),
+            ),
+            Some(cat) => (
+                format!("Debug Functions: {}", DEBUG_CATEGORIES[cat].name),
+                if self.debug_notice.is_empty() {
+                    "hotkey or Enter chooses; unavailable entries name their reason".to_string()
+                } else {
+                    self.debug_notice.clone()
+                },
+                DEBUG_CATEGORIES[cat]
+                    .entries
+                    .iter()
+                    .map(|e| {
+                        let suffix = if e.action.is_none() {
+                            format!("  [unavailable: {}]", e.unavailable.unwrap_or(""))
+                        } else {
+                            String::new()
+                        };
+                        format!("{}  {}{}", e.hotkey, e.label, suffix)
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+        };
+        self.render_classic_list(
+            layout,
+            &title,
+            &subtitle,
+            &rows,
+            "(no entries)",
+            "j/k move   hotkey/Enter choose   Esc/q back",
+        );
+    }
+
+    fn render_debug_mode(&mut self, view: &UiView, layout: &Layout) {
+        let mut rows = vec![
+            format!("d  Debug Mode ({})", if view.debug_mode { "ON" } else { "OFF" }),
+            "t  Toggle all filters".to_string(),
+        ];
+        for (i, name) in crate::debug::DEBUG_FILTERS.iter().enumerate() {
+            let on = view.debug_filters.get(i).copied().unwrap_or(true);
+            rows.push(format!("   {}  {}", if on { "[x]" } else { "[ ]" }, name));
+        }
+        self.render_classic_list(
+            layout,
+            "Debug Mode Filters",
+            "d toggles debug mode, t toggles all filters, Enter toggles a filter",
+            &rows,
+            "(no filters)",
+            "j/k move   d mode   t all   Enter toggle   Esc/q close",
+        );
+    }
+
+    fn render_debug_pick(&mut self, view: &UiView, layout: &Layout) {
+        if let Some(text) = self.text_entry.clone() {
+            let rows = vec![format!("{}_", text.buf)];
+            self.render_classic_list(
+                layout,
+                &text.title,
+                "type, Enter confirms, Esc cancels",
+                &rows,
+                "",
+                "Enter confirm   Esc cancel",
+            );
+            return;
+        }
+        let Some(pick) = &self.pick else { return };
+        let rows = self.pick_display_rows(view);
+        let filter = pick.filter.effective().to_string();
+        let subtitle = if pick.filter.editing() {
+            format!("Filter: {filter}_   ({} matches)", rows.len())
+        } else if !self.debug_notice.is_empty() {
+            self.debug_notice.clone()
+        } else if filter.is_empty() {
+            format!("{} entries   / filter", rows.len())
+        } else {
+            format!("Filter: {filter}   ({} matches)   r reset", rows.len())
+        };
+        let title = pick.title.clone();
+        let lines: Vec<String> = rows
+            .iter()
+            .map(|r| {
+                let hot = r.hotkey.map(|h| format!("{h}  ")).unwrap_or_default();
+                let suffix = if r.enabled {
+                    String::new()
+                } else {
+                    format!("  [unavailable: {}]", r.reason)
+                };
+                if r.detail.is_empty() {
+                    format!("{hot}{}{suffix}", r.label)
+                } else {
+                    format!("{hot}{}  {}{suffix}", r.label, r.detail)
+                }
+            })
+            .collect();
+        self.render_classic_list(
+            layout,
+            &title,
+            &subtitle,
+            &lines,
+            "(no matching entries)",
+            "j/k move   / filter   r reset   Enter choose   Esc/q back",
+        );
+    }
+
+    fn render_editmap(&mut self, view: &UiView, layout: &Layout) {
+        let rect = self.edit_map_rect(layout);
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        let (title, hint) = match self.edit.mode {
+            EditMode::Normal => (
+                "Map editor",
+                "e terrain  r furniture  t traps  f fields  a rads  i items  m monster  o overmap  v show all  Tab shape  Esc quit",
+            ),
+            EditMode::Teleport => ("Teleport - short range", "move cursor, Enter teleports, Esc cancels"),
+            EditMode::KillArea => (
+                "Kill in Area",
+                if self.edit.kill_first.is_none() {
+                    "move cursor, Enter sets first point, Esc cancels"
+                } else {
+                    "move cursor, Enter kills in rectangle, Esc cancels"
+                },
+            ),
+        };
+        if layout.rows > 1 {
+            g.text_bold(2, 1, title, COL_ACCENT, COL_BG);
+        }
+        let shape_line = format!(
+            "cursor ({}, {}, {})  shape: {}{}  show all: {}{}",
+            self.edit.cursor[0],
+            self.edit.cursor[1],
+            self.edit.cursor[2],
+            self.edit.shape.label(),
+            if self.edit.shaping {
+                if self.edit.move_all { " (moving selection)" } else { " (resizing: s shape, m move, y swap, z start, Enter confirm)" }
+            } else {
+                ""
+            },
+            if self.edit.show_all { "on" } else { "off" },
+            if self.edit.notice.is_empty() {
+                String::new()
+            } else {
+                format!("  {}", self.edit.notice)
+            },
+        );
+        if layout.rows > 2 {
+            g.text(2, 2, &shape_line, COL_DIM, COL_BG);
+        }
+        let Some((mx, my, mw, mh)) = rect else {
+            return;
+        };
+        if let Some(ev) = &view.editmap {
+            for cell in &ev.cells {
+                let cx = mx as i32 + (cell.pos[0] - self.edit.cursor[0]) + mw as i32 / 2;
+                let cy = my as i32 + (cell.pos[1] - self.edit.cursor[1]) + mh as i32 / 2;
+                if cx < mx as i32 || cy < my as i32 || cx >= (mx + mw) as i32 || cy >= (my + mh) as i32 {
+                    continue;
+                }
+                let (glyph, fg) = if cell.is_player {
+                    ('@', COL_WHITE)
+                } else if !cell.creature_id.is_empty() {
+                    ('M', COL_RED)
+                } else if !self.edit.show_all && !cell.remembered {
+                    (' ', COL_BG)
+                } else {
+                    (cell.glyph, cell.color)
+                };
+                let bg = if cell.is_cursor {
+                    COL_HILITE_BG
+                } else if cell.in_target {
+                    [70, 60, 30, 255]
+                } else {
+                    COL_BG
+                };
+                let glyph = if cell.is_cursor && glyph == ' ' { 'X' } else { glyph };
+                g.set(cx as usize, cy as usize, Cell { ch: glyph, fg, bg, bold: cell.is_cursor, underline: false });
+            }
+            // Info panel: cursor cell ids (sprite seam).
+            let ix = mx + mw + 2;
+            if let Some(cell) = ev.cells.iter().find(|c| c.is_cursor) {
+                let lines = [
+                    format!("tile ({}, {}, {})", cell.pos[0], cell.pos[1], cell.pos[2]),
+                    format!("terrain: {}", cell.terrain_id),
+                    format!("furniture: {}", if cell.furniture_id.is_empty() { "(none)" } else { &cell.furniture_id }),
+                    format!("trap: {}", if cell.trap_id.is_empty() { "(none)" } else { &cell.trap_id }),
+                    format!("fields: {}", if cell.field_ids.is_empty() { "(none)".to_string() } else { cell.field_ids.join(", ") }),
+                    format!("items: {}", if cell.item_ids.is_empty() { "(none)".to_string() } else { cell.item_ids.join(", ") }),
+                    format!("creature: {}", if cell.creature_id.is_empty() { "(none)" } else { &cell.creature_id }),
+                    format!("sprite: {}", cell.sprite_id),
+                    format!(
+                        "fallback: {}",
+                        cell.sprite_fallback.as_deref().unwrap_or("(glyph)")
+                    ),
+                    format!("radiation: {}", cell.radiation),
+                ];
+                for (i, line) in lines.iter().enumerate() {
+                    if my + i < layout.rows.saturating_sub(1) {
+                        g.text(ix, my + i, line, COL_FG, COL_BG);
+                    }
+                }
+            }
+        }
+        if layout.rows >= 1 {
+            g.text(2, layout.rows - 1, hint, COL_DIM, COL_BG);
+        }
+    }
+}
+
+
+// ---- Classic-menus slice 13: minigames Ui ----
+
+/// Minesweeper sub-phase: CDDA asks difficulty first
+/// (uilist, allow_cancel = false), Custom then asks
+/// width / height / bombs (string_input_popup loop).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MinePhase {
+    Difficulty,
+    Custom { stage: u8, buf: String, w: usize, h: usize },
+    Playing,
+}
+
+/// Slice 13 transient state (minigames.rs logic).
+#[derive(Debug, Clone, Default)]
+pub struct MinigameUi {
+    device: String,
+    seed: i64,
+    notice: String,
+    sokoban: Option<crate::minigames::Sokoban>,
+    mines: Option<crate::minigames::Minesweeper>,
+    lights: Option<crate::minigames::LightsOn>,
+    mine_phase: MinePhase,
+    pending: Option<MinigameAction>,
+}
+
+impl Default for MinePhase {
+    fn default() -> Self {
+        MinePhase::Difficulty
+    }
+}
+
+/// Minigame execution request (slice 13): leaving a game
+/// spends CDDA's 15-minute ACT_GAME chunk and logs the
+/// score — the world's, dispatched centrally in rules.rs
+/// `execute_minigame_action`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MinigameAction {
+    Exit {
+        kind: crate::minigames::GameKind,
+        raw_score: i32,
+        device: String,
+        /// CDDA popup line on win/boom, logged at exit.
+        message: Option<String>,
+    },
+}
+
+/// CDDA cardinal keys (UP/DOWN/LEFT/RIGHT bindings):
+/// vi keys, arrows, main-row 8/2/4/6, keypad 8/2/4/6.
+fn cardinal_dir(key_code: i32, ch: Option<char>) -> Option<(i32, i32)> {
+    match key_code {
+        k if k == KEY_LEFT => return Some((-1, 0)),
+        k if k == KEY_RIGHT => return Some((1, 0)),
+        k if k == KEY_UP => return Some((0, -1)),
+        k if k == KEY_DOWN => return Some((0, 1)),
+        k if k == KEY_KEYPAD_0 + 4 => return Some((-1, 0)),
+        k if k == KEY_KEYPAD_0 + 6 => return Some((1, 0)),
+        k if k == KEY_KEYPAD_0 + 8 => return Some((0, -1)),
+        k if k == KEY_KEYPAD_0 + 2 => return Some((0, 1)),
+        _ => {}
+    }
+    match ch {
+        Some('h' | '4') => Some((-1, 0)),
+        Some('l' | '6') => Some((1, 0)),
+        Some('k' | '8') => Some((0, -1)),
+        Some('j' | '2') => Some((0, 1)),
+        _ => None,
+    }
+}
+
+/// CDDA register_directions (Lights On): cardinal plus
+/// diagonals y/u/b/n, 7/9/1/3, keypad diagonals.
+fn directions_dir(key_code: i32, ch: Option<char>) -> Option<(i32, i32)> {
+    if let Some(d) = cardinal_dir(key_code, ch) {
+        return Some(d);
+    }
+    if let Some(d) = keypad_dir(key_code) {
+        return Some(d);
+    }
+    match ch {
+        Some('y' | '7') => Some((-1, -1)),
+        Some('u' | '9') => Some((1, -1)),
+        Some('b' | '1') => Some((-1, 1)),
+        Some('n' | '3') => Some((1, 1)),
+        _ => None,
+    }
+}
+
+impl Ui {
+    /// Open "What do you want to play?" on a device
+    /// (Apply PORTABLE_GAME / declared palette entry).
+    pub fn open_game_choice(&mut self, device: String, seed: i64) {
+        self.open(UiState::GameChoice, None);
+        self.minigame = MinigameUi {
+            device,
+            seed,
+            ..MinigameUi::default()
+        };
+    }
+
+    pub fn take_minigame_pending(&mut self) -> Option<MinigameAction> {
+        self.minigame.pending.take()
+    }
+
+    fn minigame_exit(
+        &mut self,
+        kind: crate::minigames::GameKind,
+        raw_score: i32,
+        message: Option<String>,
+    ) -> (bool, Option<MinigameAction>) {
+        self.state = UiState::Gameplay;
+        (
+            true,
+            Some(MinigameAction::Exit {
+                kind,
+                raw_score,
+                device: self.minigame.device.clone(),
+                message,
+            }),
+        )
+    }
+
+    /// Minigame keys (SOKOBAN / MINESWEEPER / LIGHTSON
+    /// contexts + the choice uilist). View/logic keys are
+    /// the Ui's; leaving returns a MinigameAction.
+    pub fn apply_minigame_key(
+        &mut self,
+        key_code: i32,
+    ) -> (bool, Option<MinigameAction>) {
+        use crate::minigames::GameKind;
+        let ch = char::from_u32(key_code as u32);
+        match self.state {
+            UiState::GameChoice => {
+                if key_code == KEY_ESCAPE || matches!(ch, Some('q' | 'Q' | ' ')) {
+                    self.state = UiState::Gameplay;
+                    return (true, None);
+                }
+                let len = crate::minigames::GAME_CHOICES.len();
+                match key_code {
+                    k if k == KEY_DOWN => return (self.move_cursor(1, len), None),
+                    k if k == KEY_UP => return (self.move_cursor(-1, len), None),
+                    _ => {}
+                }
+                let idx = if key_code == KEY_ENTER {
+                    Some(self.cursor.min(len - 1))
+                } else if ch == Some('j') {
+                    return (self.move_cursor(1, len), None);
+                } else if ch == Some('k') {
+                    return (self.move_cursor(-1, len), None);
+                } else {
+                    ch.and_then(|c| {
+                        crate::minigames::GAME_CHOICES
+                            .iter()
+                            .position(|(hot, _, _, _)| *hot == c)
+                    })
+                };
+                let Some(idx) = idx else { return (false, None) };
+                self.cursor = idx;
+                let (_, label, game, reason) = crate::minigames::GAME_CHOICES[idx];
+                match game {
+                    None => {
+                        self.minigame.notice = format!("{label}: {reason}");
+                        (true, None)
+                    }
+                    Some(GameKind::Sokoban) => {
+                        self.minigame.sokoban =
+                            Some(crate::minigames::Sokoban::new());
+                        self.minigame.notice.clear();
+                        self.state = UiState::Sokoban;
+                        (true, None)
+                    }
+                    Some(GameKind::Minesweeper) => {
+                        self.minigame.mines = None;
+                        self.minigame.mine_phase = MinePhase::Difficulty;
+                        self.minigame.notice.clear();
+                        self.cursor = 0;
+                        self.state = UiState::Minesweeper;
+                        (true, None)
+                    }
+                    Some(GameKind::LightsOn) => {
+                        let seed = self.minigame.seed;
+                        self.minigame.seed = seed.wrapping_add(1);
+                        self.minigame.lights =
+                            Some(crate::minigames::LightsOn::new(seed));
+                        self.minigame.notice.clear();
+                        self.state = UiState::LightsOn;
+                        (true, None)
+                    }
+                }
+            }
+            UiState::Sokoban => {
+                let Some(g) = &mut self.minigame.sokoban else {
+                    self.state = UiState::Gameplay;
+                    return (true, None);
+                };
+                if key_code == KEY_ESCAPE || matches!(ch, Some('q' | 'Q' | ' ')) {
+                    let raw = g.score();
+                    return self.minigame_exit(GameKind::Sokoban, raw, None);
+                }
+                if let Some((dx, dy)) = cardinal_dir(key_code, ch) {
+                    use crate::minigames::SokobanEvent;
+                    let won_level = g.level_index() + 1;
+                    let ev = g.move_dir(dx, dy);
+                    self.minigame.notice = match ev {
+                        SokobanEvent::Won => {
+                            format!("Level {won_level} complete!")
+                        }
+                        _ => String::new(),
+                    };
+                    return (true, None);
+                }
+                match ch {
+                    Some('=' | '+') => g.next_level(),
+                    Some('-') => g.prev_level(),
+                    Some('r') => g.reset(),
+                    Some('u') => {
+                        g.undo();
+                    }
+                    _ if key_code == ui_share::input::KEY_KEYPAD_PLUS => {
+                        g.next_level()
+                    }
+                    _ if key_code == ui_share::input::KEY_KEYPAD_MINUS => {
+                        g.prev_level()
+                    }
+                    _ => return (false, None),
+                }
+                self.minigame.notice.clear();
+                (true, None)
+            }
+            UiState::Minesweeper => self.apply_minesweeper_key(key_code, ch),
+            UiState::LightsOn => {
+                let Some(g) = &mut self.minigame.lights else {
+                    self.state = UiState::Gameplay;
+                    return (true, None);
+                };
+                // QUIT is Esc/q/Q here: Space is TOGGLE_SPACE.
+                if key_code == KEY_ESCAPE || matches!(ch, Some('q' | 'Q')) {
+                    let raw = g.score();
+                    return self.minigame_exit(GameKind::LightsOn, raw, None);
+                }
+                if matches!(ch, Some(' ' | '5'))
+                    || key_code == KEY_KEYPAD_0 + 5
+                {
+                    let won = g.toggle();
+                    self.minigame.notice = if won {
+                        "Congratulations, you won!".to_string()
+                    } else {
+                        String::new()
+                    };
+                    return (true, None);
+                }
+                if ch == Some('r') {
+                    g.reset();
+                    self.minigame.notice.clear();
+                    return (true, None);
+                }
+                if let Some((dx, dy)) = directions_dir(key_code, ch) {
+                    g.move_cursor(dx, dy);
+                    return (true, None);
+                }
+                (false, None)
+            }
+            _ => (false, None),
+        }
+    }
+
+    fn apply_minesweeper_key(
+        &mut self,
+        key_code: i32,
+        ch: Option<char>,
+    ) -> (bool, Option<MinigameAction>) {
+        use crate::minigames::{GameKind, MineEvent, Minesweeper};
+        match self.minigame.mine_phase.clone() {
+            MinePhase::Difficulty => {
+                // CDDA: allow_cancel = false — no QUIT here.
+                let len = 4;
+                match key_code {
+                    k if k == KEY_DOWN => return (self.move_cursor(1, len), None),
+                    k if k == KEY_UP => return (self.move_cursor(-1, len), None),
+                    _ => {}
+                }
+                let idx = if key_code == KEY_ENTER {
+                    Some(self.cursor.min(len - 1))
+                } else if ch == Some('j') {
+                    return (self.move_cursor(1, len), None);
+                } else if ch == Some('k') {
+                    return (self.move_cursor(-1, len), None);
+                } else {
+                    ch.and_then(|c| match c {
+                        'b' => Some(0),
+                        'i' => Some(1),
+                        'e' => Some(2),
+                        'c' => Some(3),
+                        _ => None,
+                    })
+                };
+                let Some(idx) = idx else { return (false, None) };
+                self.cursor = idx;
+                if idx < 3 {
+                    let (_, _, w, h, bombs) =
+                        crate::minigames::MINE_DIFFICULTIES[idx];
+                    let seed = self.minigame.seed;
+                    self.minigame.seed = seed.wrapping_add(1);
+                    self.minigame.mines = Some(Minesweeper::new(w, h, bombs, seed));
+                    self.minigame.mine_phase = MinePhase::Playing;
+                    self.minigame.notice.clear();
+                } else {
+                    self.minigame.mine_phase = MinePhase::Custom {
+                        stage: 0,
+                        buf: String::new(),
+                        w: 0,
+                        h: 0,
+                    };
+                    self.minigame.notice.clear();
+                }
+                (true, None)
+            }
+            MinePhase::Custom { stage, mut buf, w, h } => {
+                if key_code == KEY_ESCAPE {
+                    // Declared: CDDA re-asks forever; Esc
+                    // backs out to the difficulty list.
+                    self.minigame.mine_phase = MinePhase::Difficulty;
+                    self.cursor = 3;
+                    return (true, None);
+                }
+                if key_code == KEY_BACKSPACE {
+                    buf.pop();
+                    self.minigame.mine_phase =
+                        MinePhase::Custom { stage, buf, w, h };
+                    return (true, None);
+                }
+                if let Some(c) = ch.filter(|c| c.is_ascii_digit()) {
+                    if buf.len() < 4 {
+                        buf.push(c);
+                    }
+                    self.minigame.mine_phase =
+                        MinePhase::Custom { stage, buf, w, h };
+                    return (true, None);
+                }
+                if key_code != KEY_ENTER {
+                    return (false, None);
+                }
+                let val: usize = buf.parse().unwrap_or(0);
+                let (min, max) = match stage {
+                    0 => (crate::minigames::MINE_MIN, crate::minigames::MINE_MAX_W),
+                    1 => (crate::minigames::MINE_MIN, crate::minigames::MINE_MAX_H),
+                    _ => {
+                        let area = w * h;
+                        (area / 10, area * 6 / 10)
+                    }
+                };
+                if val < min || val > max {
+                    self.minigame.notice =
+                        format!("Min: {min} Max: {max} (CDDA re-asks)");
+                    self.minigame.mine_phase = MinePhase::Custom {
+                        stage,
+                        buf: String::new(),
+                        w,
+                        h,
+                    };
+                    return (true, None);
+                }
+                self.minigame.notice.clear();
+                match stage {
+                    0 => {
+                        self.minigame.mine_phase = MinePhase::Custom {
+                            stage: 1,
+                            buf: String::new(),
+                            w: val,
+                            h,
+                        };
+                    }
+                    1 => {
+                        self.minigame.mine_phase = MinePhase::Custom {
+                            stage: 2,
+                            buf: String::new(),
+                            w,
+                            h: val,
+                        };
+                    }
+                    _ => {
+                        let seed = self.minigame.seed;
+                        self.minigame.seed = seed.wrapping_add(1);
+                        self.minigame.mines =
+                            Some(Minesweeper::new(w, h, val, seed));
+                        self.minigame.mine_phase = MinePhase::Playing;
+                    }
+                }
+                (true, None)
+            }
+            MinePhase::Playing => {
+                let Some(g) = &mut self.minigame.mines else {
+                    self.minigame.mine_phase = MinePhase::Difficulty;
+                    return (true, None);
+                };
+                if key_code == KEY_ESCAPE || matches!(ch, Some('q' | 'Q' | ' ')) {
+                    let raw = g.score();
+                    return self.minigame_exit(GameKind::Minesweeper, raw, None);
+                }
+                if ch == Some('n') {
+                    self.minigame.mine_phase = MinePhase::Difficulty;
+                    self.cursor = 0;
+                    self.minigame.notice.clear();
+                    return (true, None);
+                }
+                if ch == Some('f') {
+                    g.flag();
+                    return (true, None);
+                }
+                // KEYPAD_ENTER reuses KEY_ENTER (ui-share).
+                if key_code == KEY_ENTER {
+                    return match g.confirm() {
+                        MineEvent::Boom => {
+                            let raw = g.score();
+                            self.minigame_exit(
+                                GameKind::Minesweeper,
+                                raw,
+                                Some(
+                                    "Boom, you're dead!  Better luck next time."
+                                        .to_string(),
+                                ),
+                            )
+                        }
+                        MineEvent::Won => {
+                            let raw = g.score();
+                            self.minigame_exit(
+                                GameKind::Minesweeper,
+                                raw,
+                                Some("Congratulations, you won!".to_string()),
+                            )
+                        }
+                        _ => (true, None),
+                    };
+                }
+                if let Some((dx, dy)) = cardinal_dir(key_code, ch) {
+                    g.move_cursor(dx, dy);
+                    return (true, None);
+                }
+                (false, None)
+            }
+        }
+    }
+
+    /// Board origin in cells (renderer + click share it).
+    fn minigame_board_origin() -> (usize, usize) {
+        (4, 6)
+    }
+
+    fn apply_minigame_click(&mut self, col: usize, row: usize) -> bool {
+        let (ox, oy) = Self::minigame_board_origin();
+        if col < ox || row < oy {
+            return false;
+        }
+        let (cx, cy) = (col - ox, row - oy);
+        match self.state {
+            UiState::Sokoban => {
+                let Some(g) = &self.minigame.sokoban else { return false };
+                if cx >= g.width() || cy >= g.height() {
+                    return false;
+                }
+                let (px, py) = g.player();
+                let (dx, dy) = (cx as i32 - px, cy as i32 - py);
+                if dx.abs() + dy.abs() != 1 {
+                    return false;
+                }
+                let key = match (dx, dy) {
+                    (1, 0) => 'l',
+                    (-1, 0) => 'h',
+                    (0, 1) => 'j',
+                    _ => 'k',
+                };
+                let (changed, action) = self.apply_minigame_key(key as i32);
+                self.minigame.pending = action;
+                changed
+            }
+            UiState::Minesweeper => {
+                let Some(g) = &mut self.minigame.mines else { return false };
+                if cx >= g.width() || cy >= g.height() {
+                    return false;
+                }
+                if g.cursor() == (cx, cy) {
+                    let (changed, action) = self.apply_minigame_key(KEY_ENTER);
+                    self.minigame.pending = action;
+                    return changed;
+                }
+                g.set_cursor(cx, cy);
+                true
+            }
+            UiState::LightsOn => {
+                let Some(g) = &mut self.minigame.lights else { return false };
+                if cx >= g.width() || cy >= g.height() {
+                    return false;
+                }
+                if g.cursor() == (cx, cy) {
+                    let (changed, action) = self.apply_minigame_key('5' as i32);
+                    self.minigame.pending = action;
+                    return changed;
+                }
+                g.set_cursor(cx, cy);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn render_game_choice(&mut self, _view: &UiView, layout: &Layout) {
+        let rows: Vec<String> = crate::minigames::GAME_CHOICES
+            .iter()
+            .map(|(hot, label, game, reason)| {
+                if game.is_some() {
+                    format!("{hot}  {label}")
+                } else {
+                    format!("{hot}  {label}  [{reason}]")
+                }
+            })
+            .collect();
+        let subtitle = if self.minigame.notice.is_empty() {
+            format!("on your {}", self.minigame.device)
+        } else {
+            self.minigame.notice.clone()
+        };
+        self.render_classic_list(
+            layout,
+            "What do you want to play?",
+            &subtitle,
+            &rows,
+            "",
+            "j/k move   hotkey/Enter choose   Esc/q cancel",
+        );
+    }
+
+    fn render_sokoban(&mut self, _view: &UiView, layout: &Layout) {
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.rows > 1 {
+            g.text_bold(2, 1, "Sokoban", COL_ACCENT, COL_BG);
+        }
+        let Some(game) = &self.minigame.sokoban else { return };
+        let lines = [
+            format!("Level: {}/{}", game.level_index() + 1, game.level_count()),
+            format!("Score: {}", game.score()),
+            format!("Moves: {}", game.moves()),
+            format!("Total moves: {}", game.total_moves()),
+        ];
+        for (i, line) in lines.iter().enumerate() {
+            if 2 + i < layout.rows {
+                g.text(3, 2 + i, line, COL_FG, COL_BG);
+            }
+        }
+        if !self.minigame.notice.is_empty() && layout.rows > 2 {
+            g.text(24, 2, &self.minigame.notice, COL_GREEN, COL_BG);
+        }
+        let (ox, oy) = Self::minigame_board_origin();
+        for y in 0..game.height() {
+            for x in 0..game.width() {
+                let c = game.cell(x as i32, y as i32);
+                // CDDA draws goals as red-background
+                // space/$/@; the Classic grid keeps the
+                // level glyphs (. and *) with goal colour.
+                let (glyph, fg) = match c {
+                    '#' => ('#', COL_FG),
+                    '$' => ('$', COL_ACCENT),
+                    '*' => ('*', COL_GREEN),
+                    '.' => ('.', COL_RED),
+                    '@' | '+' => ('@', COL_GREEN),
+                    _ => (' ', COL_BG),
+                };
+                if ox + x < layout.cols && oy + y < layout.rows.saturating_sub(1) {
+                    g.set(
+                        ox + x,
+                        oy + y,
+                        Cell { ch: glyph, fg, bg: COL_BG, bold: c == '@', underline: false },
+                    );
+                }
+            }
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "<+> next  <-> prev  <r>eset  <q>uit  <u>ndo move  (h/j/k/l move)",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+
+    fn render_minesweeper(&mut self, _view: &UiView, layout: &Layout) {
+        match self.minigame.mine_phase.clone() {
+            MinePhase::Difficulty => {
+                let mut rows: Vec<String> = crate::minigames::MINE_DIFFICULTIES
+                    .iter()
+                    .map(|(label, hot, w, h, bombs)| {
+                        format!("{hot}  {label}  ({w}x{h}, {bombs} bombs)")
+                    })
+                    .collect();
+                rows.push("c  Custom".to_string());
+                self.render_classic_list(
+                    layout,
+                    "Game Difficulty",
+                    "Minesweeper",
+                    &rows,
+                    "",
+                    "j/k move   hotkey/Enter choose",
+                );
+            }
+            MinePhase::Custom { stage, buf, .. } => {
+                let title = match stage {
+                    0 => "Level width:",
+                    1 => "Level height:",
+                    _ => "Number of bombs:",
+                };
+                let subtitle = if self.minigame.notice.is_empty() {
+                    "type a number, Enter confirms".to_string()
+                } else {
+                    self.minigame.notice.clone()
+                };
+                let rows = vec![format!("{buf}_")];
+                self.render_classic_list(
+                    layout,
+                    title,
+                    &subtitle,
+                    &rows,
+                    "",
+                    "Enter confirm   Esc back",
+                );
+            }
+            MinePhase::Playing => {
+                let g = &mut self.grid;
+                g.clear(COL_BG);
+                if layout.rows > 1 {
+                    g.text_bold(2, 1, "Minesweeper", COL_ACCENT, COL_BG);
+                }
+                let Some(game) = &self.minigame.mines else { return };
+                let flags = (0..game.height())
+                    .flat_map(|y| (0..game.width()).map(move |x| (x, y)))
+                    .filter(|&(x, y)| game.flagged_at(x, y))
+                    .count();
+                if layout.rows > 2 {
+                    g.text(
+                        3,
+                        2,
+                        &format!(
+                            "{}x{}  bombs: {}  flags: {}",
+                            game.width(),
+                            game.height(),
+                            game.bomb_count(),
+                            flags
+                        ),
+                        COL_FG,
+                        COL_BG,
+                    );
+                }
+                let (ox, oy) = Self::minigame_board_origin();
+                for y in 0..game.height() {
+                    for x in 0..game.width() {
+                        let glyph = game.display_at(x, y);
+                        let fg = match glyph {
+                            '#' => COL_FG,
+                            '!' => COL_ACCENT,
+                            '*' => COL_RED,
+                            ' ' => COL_DIM,
+                            _ => COL_GREEN,
+                        };
+                        let bg = if game.cursor() == (x, y) {
+                            COL_HILITE_BG
+                        } else {
+                            COL_BG
+                        };
+                        if ox + x < layout.cols
+                            && oy + y < layout.rows.saturating_sub(1)
+                        {
+                            g.set(
+                                ox + x,
+                                oy + y,
+                                Cell {
+                                    ch: glyph,
+                                    fg,
+                                    bg,
+                                    bold: game.cursor() == (x, y),
+                                    underline: false,
+                                },
+                            );
+                        }
+                    }
+                }
+                if layout.rows >= 1 {
+                    g.text(
+                        2,
+                        layout.rows - 1,
+                        "<n>ew level  <f>lag  <q>uit  Enter reveal  (h/j/k/l move)",
+                        COL_DIM,
+                        COL_BG,
+                    );
+                }
+            }
+        }
+    }
+
+    fn render_lightson(&mut self, _view: &UiView, layout: &Layout) {
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        if layout.rows > 1 {
+            g.text_bold(2, 1, "Lights on!", COL_ACCENT, COL_BG);
+        }
+        let Some(game) = &self.minigame.lights else { return };
+        if layout.rows > 2 {
+            g.text(
+                3,
+                2,
+                &format!("Wins: {}  Score: {}", game.wins(), game.score()),
+                COL_FG,
+                COL_BG,
+            );
+        }
+        if !self.minigame.notice.is_empty() && layout.rows > 3 {
+            g.text(3, 3, &self.minigame.notice, COL_GREEN, COL_BG);
+        }
+        let (ox, oy) = Self::minigame_board_origin();
+        for y in 0..game.height() {
+            for x in 0..game.width() {
+                let on = game.on_at(x, y);
+                let glyph = if on { '#' } else { '-' };
+                let fg = if on { COL_FG } else { COL_DIM };
+                let bg = if game.cursor() == (x, y) {
+                    COL_HILITE_BG
+                } else {
+                    COL_BG
+                };
+                if ox + x < layout.cols && oy + y < layout.rows.saturating_sub(1) {
+                    g.set(
+                        ox + x,
+                        oy + y,
+                        Cell {
+                            ch: glyph,
+                            fg,
+                            bg,
+                            bold: game.cursor() == (x, y),
+                            underline: false,
+                        },
+                    );
+                }
+            }
+        }
+        let legend_y = oy + game.height() + 1;
+        if legend_y + 2 < layout.rows {
+            g.text(2, legend_y, "Game goal: Switch all the lights on.", COL_DIM, COL_BG);
+            g.text(2, legend_y + 1, "Legend: # on, - off.", COL_DIM, COL_BG);
+            g.text(
+                2,
+                legend_y + 2,
+                "Toggle lights switches selected light and 4 its neighbors.",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "<spacebar or 5> toggle lights  <r>eset  <q>uit",
+                COL_DIM,
+                COL_BG,
+            );
+        }
+    }
+}
+
+/// EDITMAP direction keys: vi/arrows/numpad + wide
+/// H/J/K/L (5 tiles, CDDA *_WIDE) + level </>/PgUp/PgDn.
+fn edit_dir(key_code: i32, ch: Option<char>) -> Option<(i32, i32, i32)> {
+    match key_code {
+        k if k == KEY_LEFT => return Some((-1, 0, 0)),
+        k if k == KEY_RIGHT => return Some((1, 0, 0)),
+        k if k == KEY_UP => return Some((0, -1, 0)),
+        k if k == KEY_DOWN => return Some((0, 1, 0)),
+        k if k == KEY_PAGE_UP => return Some((0, 0, 1)),
+        k if k == KEY_PAGE_DOWN => return Some((0, 0, -1)),
+        k if (KEY_KEYPAD_0 + 1..=KEY_KEYPAD_0 + 9).contains(&k) && k != KEY_KEYPAD_0 + 5 => {
+            let n = k - KEY_KEYPAD_0;
+            return Some(((n - 1) % 3 - 1, 1 - (n - 1) / 3, 0));
+        }
+        _ => {}
+    }
+    match ch {
+        Some('h' | '4') => Some((-1, 0, 0)),
+        Some('l' | '6') => Some((1, 0, 0)),
+        Some('k' | '8') => Some((0, -1, 0)),
+        Some('j' | '2') => Some((0, 1, 0)),
+        Some('y' | '7') => Some((-1, -1, 0)),
+        Some('u' | '9') => Some((1, -1, 0)),
+        Some('b' | '1') => Some((-1, 1, 0)),
+        Some('n' | '3') => Some((1, 1, 0)),
+        Some('H') => Some((-5, 0, 0)),
+        Some('L') => Some((5, 0, 0)),
+        Some('K') => Some((0, -5, 0)),
+        Some('J') => Some((0, 5, 0)),
+        Some('<') => Some((0, 0, 1)),
+        Some('>') => Some((0, 0, -1)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

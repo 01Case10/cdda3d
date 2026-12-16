@@ -452,6 +452,20 @@ impl LogMessage {
 }
 
 #[derive(Debug)]
+/// The shared repair evaluation (slice 2b): component
+/// need/have, material difficulty, and CDDA's chances.
+struct RepairEval {
+    component_id: u32,
+    component_name: String,
+    have: i64,
+    need: i64,
+    difficulty: i32,
+    success: f32,
+    damage_chance: f32,
+    skill_id: String,
+    skill_level: i32,
+}
+
 pub struct World {
     pub name: String,
     /// Authored place name for the sidebar header (Lane
@@ -586,12 +600,76 @@ pub struct World {
     /// firing-mode data (named data gap), so every gun
     /// offers both modes; `s`/`F` in targeting toggles.
     pub fire_burst: bool,
+    /// Aim session state (Classic-menus slice 9,
+    /// aim.rs): recoil/dispersion, aim turns, tracked
+    /// creature, snap-to-target / shift-view toggles.
+    pub aim: crate::aim::AimState,
     /// The worn set (Lane M2b): item wire ids of carried
     /// stacks currently worn. Same designation model as
     /// `wielded` — a worn stack is still carried (its weight
     /// still counts), and the designation prunes when the
     /// stack leaves `carried` entirely.
     worn: Vec<u32>,
+    /// Sort-armor bounded state (Classic-menus slice 6),
+    /// keyed by item wire id like `item_damage`:
+    /// TOGGLE_CLOTH hidden set, CHANGE_SIDE flipped set
+    /// (sided pieces only — see `execute_sort_armor_action`),
+    /// and ASSIGN_INVLETS letters. Retained keyed by kind
+    /// when a piece is removed (the item_damage shape).
+    worn_hidden: HashSet<u32>,
+    worn_side_flipped: HashSet<u32>,
+    item_invlets: HashMap<u32, char>,
+    /// Item condition (Classic-menus slice 2b): raw CDDA
+    /// damage (0..=4000, itype.h `damage_max_`) per carried
+    /// stack, keyed by item wire id — the same designation
+    /// identity as `wielded`/`worn`, because the carried
+    /// list holds at most one stack per kind. DECLARED
+    /// bounded model: condition is per-STACK, not
+    /// per-instance (CDDA's is per item instance), so a
+    /// stack of 3 shares one condition, a fresh unit
+    /// joining a damaged stack inherits it, and ground
+    /// stacks carry no condition (the entry is retained
+    /// keyed by kind, so re-picking the kind up restores
+    /// it). Absent = undamaged. Degradation (CDDA's
+    /// irreparable floor) and reinforced (negative damage)
+    /// are not modelled — repair can reach fully intact.
+    item_damage: HashMap<u32, i32>,
+    /// Container contents (Classic-menus slice 3, INV-17):
+    /// container item wire id -> contents stacks
+    /// (item wire id, count), in insertion order.
+    /// DECLARED bounded model, the slice-2b per-stack
+    /// shape: contents are keyed by container KIND (the
+    /// carried list holds at most one stack per kind), so
+    /// a stack of 2 backpacks shares one contents pool
+    /// whose capacity scales with the stack count, and
+    /// contents stay keyed to the kind when the container
+    /// is dropped / re-picked (like `item_damage`).
+    /// Nesting: a container inside a container keeps its
+    /// own contents entry (depth is bounded by the cycle
+    /// refusal in `execute_adv_move` — a container can
+    /// never enter itself or its own contents subtree).
+    /// Pocket assignment inside the container (which
+    /// pocket, holster/restriction rules, liquid phase)
+    /// is not modelled: the pool checks total CONTAINER
+    /// volume + weight capacity and the largest pocket's
+    /// `max_item_length`.
+    container_contents: HashMap<u32, Vec<(u32, u16)>>,
+    /// Manager states (Classic-menus slice 8,
+    /// managers.rs): auto-pickup rules (replacing the
+    /// slice-3 toggle set — advinv `p` now creates /
+    /// removes the exact-name character rule, one state
+    /// with the manager), safemode rules + stop state,
+    /// auto-notes categories, distraction toggles.
+    /// Colors state is Ui-owned global config.
+    pub autopickup: crate::managers::AutoPickupState,
+    pub safemode: crate::managers::SafemodeState,
+    pub autonotes: crate::managers::AutoNotesState,
+    pub distractions: crate::managers::DistractionState,
+    /// Manager snapshot taken when a manager opens
+    /// (CDDA's temp rules): "no" to Save changes reverts
+    /// to it. Option toggles are outside the snapshot
+    /// (CDDA saves them immediately).
+    pub manager_snapshot: Option<ManagerSnapshot>,
     /// The most recent PickResult the engine sent (S4): a pick
     /// is a query answer, recorded for the gates — it never
     /// mutates the world.
@@ -618,6 +696,24 @@ pub struct World {
     /// chargen baseline. Feeds the sidebar stat lines and the
     /// derived speed / weight capacity.
     pub player_stats: PlayerStats,
+    /// Slice 10 created-character identity: name +
+    /// profession/scenario ids. Empty for scene-started
+    /// games (their rendering is unchanged).
+    pub player_name: String,
+    pub player_profession: String,
+    pub player_scenario: String,
+    /// Slice 10 world state: the created world's options
+    /// (None until a world is created / a game starts),
+    /// the in-flight worldgen/chargen session, in-memory
+    /// character templates (save excluded), and the
+    /// MONSTER_SPEED creature-tick cadence accumulator.
+    pub world_options: Option<crate::chargen::WorldOptions>,
+    pub new_game: Option<crate::chargen::NewGameSession>,
+    pub templates: Vec<crate::chargen::CharTemplate>,
+    pub monster_speed_pct: i32,
+    pub monster_move_credit: i32,
+    /// Scene seed (slice 10: the default world seed).
+    pub scene_seed: i64,
     /// The player's skill levels (the skill model, Joey
     /// 2026-12-08): skill id -> level, seeded from the
     /// scene's `skills` key at world creation. Absent id =
@@ -660,6 +756,61 @@ pub struct World {
     /// the sim's stand-in for the game consuming the
     /// terrain/furniture itself (bash chains are S6).
     pub burned: HashSet<[i32; 3]>,
+    /// Overmap state (Classic-menus slice 4): notes /
+    /// danger marks / destination / explored overrides,
+    /// keyed by omt cell. The derived cells themselves
+    /// are computed per publish (`overmap_view`), never
+    /// stored — the scene tiles are the truth.
+    pub overmap: crate::overmap::OvermapState,
+    /// Slice 12 debug-mode state (debug.rs).
+    pub debug: crate::debug::DebugState,
+    /// Slice 12 per-tile radiation (editmap EDIT_RADS):
+    /// real stored state, published in the editmap view;
+    /// no gameplay effect yet (declared).
+    pub radiation: HashMap<[i32; 3], i32>,
+    /// Missions (Classic-menus slice 5): bounded mission
+    /// records + current objective (missions.rs). Empty
+    /// by default; scene `[[missions]]` seeds, the public
+    /// `add_mission` API adds at runtime.
+    pub missions: crate::missions::MissionState,
+    /// Factions (slice 5): the real 0.I-1 faction set,
+    /// seeded (factions.rs); opinion is live state.
+    pub factions: crate::factions::FactionState,
+    /// Diary + scores counters (slice 5, diary.rs):
+    /// pages, recorded events, kill/craft/mission
+    /// counters. Fed centrally (see `record_diary_event`).
+    pub diary: crate::diary::DiaryState,
+    /// Diary export directory (slice 5): CDDA writes
+    /// "<owner>s_diary.txt" into the world save dir; the
+    /// sim has no save dir, so the export target is this
+    /// field, defaulting to `./diary_exports` when None
+    /// (declared). Gates set it to a temp dir.
+    pub diary_export_dir: Option<std::path::PathBuf>,
+    /// Zones (Classic-menus slice 7): real zone state
+    /// (zones.rs). Empty by default — a fresh survivor
+    /// has no zones defined.
+    pub zones: crate::zones::ZoneState,
+    /// Zones snapshot taken when the manager opens
+    /// (CDDA's zmgr-temp save): answering "no" to
+    /// "Save changes?" reverts to it.
+    pub zones_snapshot: Option<crate::zones::ZoneState>,
+    /// NPCs (Classic-menus slice 11, npc.rs): bounded NPC
+    /// records keyed by entity id. Empty by default; scene
+    /// `[[npc]]` seeds.
+    pub npcs: crate::npc::NpcState,
+    /// Live dialogue session (slice 11), while Dialogue /
+    /// Trade is up.
+    pub dialogue: Option<crate::npc::DialogueSession>,
+    /// Whether ending the dialogue/trade session costs the
+    /// chat turn (game::chat's mod_moves; examine-initiated
+    /// talk does not).
+    pub dialogue_chat_turn: bool,
+    /// "Talk to whom?" candidate entity ids, in order.
+    pub chat_select: Vec<u64>,
+    /// Examine-NPC menu target entity id.
+    pub npc_menu_target: Option<u64>,
+    /// Trade partner entity id, while Trade is up.
+    pub trade_npc: Option<u64>,
 }
 
 /// The avatar's max HP (S5 sim constant). CDDA tracks HP per
@@ -724,6 +875,28 @@ impl Default for PlayerStats {
 /// Player vitals (slice 4): the header/sidebar facts
 /// CDDA shows. Defaults are a fresh, unhurt survivor;
 /// no metabolism/ticking simulation yet (follow-up).
+/// Manager save-changes snapshot (slice 8): the
+/// revertible part of the open manager's state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManagerSnapshot {
+    AutoPickup {
+        global: Vec<crate::managers::AutoPickupRule>,
+        character: Vec<crate::managers::AutoPickupRule>,
+    },
+    Safemode {
+        global: Vec<crate::managers::SafemodeRule>,
+        character: Vec<crate::managers::SafemodeRule>,
+    },
+    AutoNotes {
+        character_enabled: std::collections::HashSet<&'static str>,
+        global_disabled: std::collections::HashSet<&'static str>,
+        character_custom:
+            std::collections::HashMap<&'static str, (String, String)>,
+        global_custom:
+            std::collections::HashMap<&'static str, (String, String)>,
+    },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlayerVitals {
     pub focus: i64,
@@ -758,31 +931,79 @@ impl PlayerVitals {
     }
 }
 
-/// One trait entry. Trait defs are not in the imported
-/// corpus (0 trait defs), so name defaults to the id and
-/// description is empty until that import lands.
+/// One trait/mutation entry. CDDA traits ARE mutation
+/// defs (slice 6 import); name/description resolve from
+/// the def table at view time, so `name` here is only
+/// the pre-import fallback (the id). `powered` is the
+/// activatable-mutation on state, `invlet` its MUTATIONS
+/// screen letter, `show_sprite` the TOGGLE_SPRITE state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CharacterEntry {
     pub id: String,
     pub name: String,
     pub description: String,
+    pub powered: bool,
+    pub invlet: char,
+    pub show_sprite: bool,
 }
 impl CharacterEntry {
     pub fn from_id(id: &str) -> Self {
-        CharacterEntry { id: id.to_string(), name: id.to_string(), description: String::new() }
+        CharacterEntry {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            powered: false,
+            invlet: '\0',
+            show_sprite: true,
+        }
     }
 }
+/// One installed bionic (slice 6): `activated` is the
+/// powered state, `invlet` its BIONICS screen letter,
+/// `show_sprite`/`safe_fuel`/`auto_start` the bounded
+/// toggle states (TOGGLE_SPRITE / TOGGLE_SAFE_FUEL /
+/// TOGGLE_AUTO_START). Name/description resolve from
+/// the def table at view time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BionicEntry {
     pub id: String,
     pub name: String,
     pub description: String,
     pub activated: bool,
+    pub invlet: char,
+    pub show_sprite: bool,
+    pub safe_fuel: bool,
+    pub auto_start: bool,
 }
 impl BionicEntry {
     pub fn from_id(id: &str) -> Self {
-        BionicEntry { id: id.to_string(), name: id.to_string(), description: String::new(), activated: false }
+        BionicEntry {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            activated: false,
+            invlet: '\0',
+            show_sprite: true,
+            safe_fuel: false,
+            auto_start: false,
+        }
     }
+}
+
+/// CDDA's invlet alphabet for bionics/mutations
+/// (bionics_ui.cpp / mutation_ui.cpp `inv_chars`; `!`,
+/// `-`, `=` are reserved and never assigned).
+pub const INVLET_CHARS: &str =
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\"#&()*+./:;@[\\]^_{|}";
+
+/// First unassigned invlet from `INVLET_CHARS` given the
+/// taken set; '\0' when the alphabet is exhausted
+/// (CDDA leaves such entries letterless too).
+pub fn next_invlet(taken: &[char]) -> char {
+    INVLET_CHARS
+        .chars()
+        .find(|c| !taken.contains(c))
+        .unwrap_or('\0')
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectEntry {
@@ -1316,6 +1537,80 @@ impl World {
             entity_hp.insert(e.id, (max_hp * s.hp_frac as i32 + 127) / 255);
             entities.push(e);
         }
+        // NPCs (slice 11): entities after the spawns, in
+        // file order — type_def 0 with a character sprite
+        // (the billboard/glyph path every creature uses);
+        // the bounded record lives in NpcState.
+        let mut npc_state = crate::npc::NpcState::default();
+        {
+            let factions = crate::factions::FactionState::seeded();
+            for spec in &scene.npcs {
+                if factions.get(&spec.faction).is_none() {
+                    return Err(format!(
+                        "scene '{}': npc '{}' faction '{}' is not a seeded faction",
+                        scene.name, spec.name, spec.faction
+                    ));
+                }
+                let mut items: Vec<(u32, u16)> = Vec::new();
+                for item in &spec.items {
+                    let id = reg.id_of(Kind::Item, item);
+                    if id == 0 {
+                        return Err(format!(
+                            "scene '{}': npc '{}' item '{item}' is not an Item def",
+                            scene.name, spec.name
+                        ));
+                    }
+                    if let Some(stack) = items.iter_mut().find(|(i, _)| *i == id) {
+                        stack.1 += 1;
+                    } else {
+                        items.push((id, 1));
+                    }
+                }
+                if let Some(offer) = &spec.mission {
+                    for item in [&offer.item, &offer.reward_item] {
+                        if !item.is_empty() && reg.id_of(Kind::Item, item) == 0 {
+                            return Err(format!(
+                                "scene '{}': npc '{}' mission item '{item}' is not an Item def",
+                                scene.name, spec.name
+                            ));
+                        }
+                    }
+                }
+                let id = entities.len() as u64 + 1;
+                let mut e = EntityT::default();
+                e.id = id;
+                e.type_def = 0;
+                e.sprite_id = Some(
+                    spec.sprite
+                        .clone()
+                        .unwrap_or_else(|| "player_male".to_string()),
+                );
+                e.pos = Some(v3(spec.pos[0], spec.pos[1], spec.pos[2]));
+                e.facing = Facing::NONE;
+                e.hp_frac = 255;
+                entity_hp.insert(id, PLAYER_MAX_HP);
+                entities.push(e);
+                npc_state.npcs.push(crate::npc::Npc {
+                    entity_id: id,
+                    name: spec.name.clone(),
+                    faction: spec.faction.clone(),
+                    original_faction: spec.faction.clone(),
+                    opinion: spec.opinion,
+                    bravery: spec.bravery,
+                    altruism: spec.altruism,
+                    aggression: spec.aggression,
+                    intelligence: spec.intelligence,
+                    perception: spec.perception,
+                    speech: spec.speech,
+                    attitude: spec.attitude,
+                    items,
+                    mission_offer: spec.mission.clone(),
+                    assigned_mission: None,
+                    asked_to_follow_until: 0,
+                    home_pos: spec.pos,
+                });
+            }
+        }
         let next_entity_id = entities.len() as u64 + 1;
 
         // Vehicles as store entries (S6). The origin comes
@@ -1528,7 +1823,18 @@ impl World {
             wielded: None,
             selected_ammo: None,
             fire_burst: false,
+            aim: crate::aim::AimState::default(),
             worn: Vec::new(),
+            worn_hidden: HashSet::new(),
+            worn_side_flipped: HashSet::new(),
+            item_invlets: HashMap::new(),
+            item_damage: HashMap::new(),
+            container_contents: HashMap::new(),
+            autopickup: crate::managers::AutoPickupState::default(),
+            safemode: crate::managers::SafemodeState::default(),
+            autonotes: crate::managers::AutoNotesState::default(),
+            distractions: crate::managers::DistractionState::default(),
+            manager_snapshot: None,
             last_pick: None,
             messages: Vec::new(),
             hp: entity_hp,
@@ -1546,13 +1852,52 @@ impl World {
                 perception: s[3],
             }),
             player_skills: scene.skills.iter().cloned().collect(),
+            player_name: String::new(),
+            player_profession: String::new(),
+            player_scenario: String::new(),
+            world_options: None,
+            new_game: None,
+            templates: Vec::new(),
+            monster_speed_pct: 100,
+            monster_move_credit: 0,
+            scene_seed: scene.seed,
             player_vitals: {
                 let mut v = PlayerVitals::default();
                 for (k, value) in &scene.vitals { v.set(k, *value); }
                 v
             },
-            player_traits: scene.traits.iter().map(|id| CharacterEntry::from_id(id)).collect(),
-            player_bionics: scene.bionics.iter().map(|id| BionicEntry::from_id(id)).collect(),
+            // Slice 6: scene-seeded traits/bionics get
+            // invlets in seed order; starts_active
+            // mutations and activated_on_install bionics
+            // start powered (their defs' install state).
+            player_traits: {
+                let mut out: Vec<CharacterEntry> = Vec::new();
+                for id in &scene.traits {
+                    let taken: Vec<char> = out.iter().map(|t| t.invlet).collect();
+                    let mut entry = CharacterEntry::from_id(id);
+                    entry.invlet = next_invlet(&taken);
+                    entry.powered = reg
+                        .mutation(id)
+                        .map(|m| m.starts_active)
+                        .unwrap_or(false);
+                    out.push(entry);
+                }
+                out
+            },
+            player_bionics: {
+                let mut out: Vec<BionicEntry> = Vec::new();
+                for id in &scene.bionics {
+                    let taken: Vec<char> = out.iter().map(|b| b.invlet).collect();
+                    let mut entry = BionicEntry::from_id(id);
+                    entry.invlet = next_invlet(&taken);
+                    entry.activated = reg
+                        .bionic(id)
+                        .map(|b| b.activated_on_install)
+                        .unwrap_or(false);
+                    out.push(entry);
+                }
+                out
+            },
             player_effects: scene.effects.iter().map(|id| EffectEntry::from_id(id)).collect(),
             player_proficiencies: scene.proficiencies.iter().map(|id| ProficiencyEntry::from_id(id)).collect(),
             player_power: scene.power.map(|p| (p[0], p[1])).unwrap_or((0, 0)),
@@ -1560,6 +1905,44 @@ impl World {
             rng: Rng::new(scene.seed),
             effects: Vec::new(),
             burned: HashSet::new(),
+            overmap: crate::overmap::OvermapState::default(),
+            debug: crate::debug::DebugState::default(),
+            radiation: HashMap::new(),
+            missions: {
+                let mut state = crate::missions::MissionState::default();
+                for spec in &scene.missions {
+                    state.add(spec.clone());
+                }
+                state
+            },
+            factions: crate::factions::FactionState::seeded(),
+            diary: {
+                // Scene-seeded finished missions count in
+                // the scores counters too (the missions
+                // tabs and scores must agree).
+                let mut diary = crate::diary::DiaryState::default();
+                for spec in &scene.missions {
+                    match spec.status {
+                        Some(crate::missions::MissionStatus::Completed) => {
+                            diary.missions_completed += 1;
+                        }
+                        Some(crate::missions::MissionStatus::Failed) => {
+                            diary.missions_failed += 1;
+                        }
+                        _ => {}
+                    }
+                }
+                diary
+            },
+            diary_export_dir: None,
+            zones: crate::zones::ZoneState::default(),
+            zones_snapshot: None,
+            npcs: npc_state,
+            dialogue: None,
+            dialogue_chat_turn: false,
+            chat_select: Vec::new(),
+            npc_menu_target: None,
+            trade_npc: None,
         };
         world.recompute_visibility(reg);
         // Publish the initial UI frame into the store (the
@@ -1645,7 +2028,21 @@ impl World {
             // are world state, not def data).
             worn: false,
             wielded: false,
+            // Slice 2: favorite identity + compare fields.
+            item_id: def.map(|d| d.string_id.clone()).unwrap_or_default(),
+            materials: info.map(|i| i.materials.clone()).unwrap_or_default(),
             price_cents: info.and_then(|i| i.price_cents),
+            // Slice 2b: condition + property lines. Ground
+            // rows are undamaged (per-stack carried model);
+            // ui_view refills carried rows with the real
+            // damage and damage-scaled protection.
+            damage: 0,
+            props: def
+                .map(|d| reg.item_property_lines(d, 0))
+                .unwrap_or_default(),
+            container_capacity_ml: info.map_or(0, |i| i.container_capacity_ml()),
+            contents_units: 0,
+            auto_pickup: false,
         }
     }
 
@@ -1775,6 +2172,396 @@ impl World {
         out
     }
 
+
+    // -----------------------------------------------------------------
+    // Classic-menus slice 2b: repair (CDDA repair_item).
+    //
+    // CDDA's flow (0.I-1): Apply (`a`) a tool carrying the
+    // `repair_item` use action (sewing kit / welder / ...)
+    // opens the repair selector (`game_menus::inv::repair`,
+    // game_inventory.cpp — "Repair what?", columns MATERIALS
+    // AVAILABLE / SUCCESS CHANCE / DAMAGE CHANCE /
+    // DIFFICULTY), then the activity attempts repair at the
+    // tool's `move_cost` per attempt until the chosen repeat
+    // mode stops (activity_handlers.cpp repair_item_finish).
+    // There is NO repair entry in the item-action menu
+    // (game.cpp inventory_item_menu: `m` mend is faults) —
+    // Apply-the-tool is the verb, cited here so the menu
+    // does not grow an invented one.
+    //
+    // Bounded model, declared: confirm runs CDDA's FULL
+    // repeat mode (attempt until fully repaired, a damaging
+    // failure, components exhausted, or an attempt cap) —
+    // the repeat-choice menu, refit/practice actions, skill
+    // training, degradation floor, and tool charge/ammo
+    // consumption (thread/battery; the sim has no charge
+    // state) are not modelled. Chances, difficulty,
+    // component need, and the -1000-per-success step are
+    // CDDA's formulas verbatim (iuse_actor.cpp
+    // repair_chance / handle_components / repair).
+    // -----------------------------------------------------------------
+
+    /// One repair-selector row: a damaged carried stack the
+    /// tool's materials can address, with CDDA's preset
+    /// columns precomputed.
+    pub fn repair_candidates(
+        &self,
+        reg: &DefRegistry,
+        tool_id: u32,
+    ) -> Vec<crate::ui::RepairRow> {
+        let mut out = Vec::new();
+        for (source, &(id, _)) in self.carried.iter().enumerate() {
+            if id == tool_id || self.item_damage(id) <= 0 {
+                continue;
+            }
+            if !self.repair_material_match(reg, tool_id, id) {
+                continue;
+            }
+            if !Self::repairable_type(reg, id) {
+                continue;
+            }
+            let eval = self.repair_eval(reg, tool_id, id);
+            out.push(crate::ui::RepairRow {
+                source,
+                name: Self::item_display_name(reg, id),
+                damage: self.item_damage(id),
+                indicator: DefRegistry::damage_indicator(self.item_damage(id))
+                    .to_string(),
+                condition: reg
+                    .def_by_id(Kind::Item, id)
+                    .map(|d| reg.condition_adjective(d, self.item_damage(id)))
+                    .unwrap_or_default(),
+                component_name: eval.component_name,
+                have: eval.have,
+                need: eval.need,
+                success_pct: eval.success * 100.0,
+                damage_pct: eval.damage_chance * 100.0,
+                difficulty: eval.difficulty,
+            });
+        }
+        out
+    }
+
+    /// CDDA `can_repair_target`'s type gate, bounded:
+    /// count-by-charges (ammo summary) and NO_REPAIR items
+    /// cannot be repaired; firearms need gunsmithing (gun
+    /// summary). Comestibles are count-by-charges in CDDA
+    /// terms here (no per-instance condition applies).
+    fn repairable_type(reg: &DefRegistry, id: u32) -> bool {
+        let Some(info) = reg
+            .def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref())
+        else {
+            return false;
+        };
+        info.ammo.is_none()
+            && info.comestible.is_none()
+            && info.gun.is_none()
+            && !info.flags.iter().any(|f| f == "NO_REPAIR")
+    }
+
+    /// Whether any of the tool's repair materials is one of
+    /// the target's materials (`can_repair_with` bounded to
+    /// the item's material list; portion materials count
+    /// too).
+    fn repair_material_match(&self, reg: &DefRegistry, tool_id: u32, id: u32) -> bool {
+        let Some(repair) = reg
+            .def_by_id(Kind::Item, tool_id)
+            .and_then(|d| d.item.as_ref())
+            .and_then(|it| it.repair.as_ref())
+        else {
+            return false;
+        };
+        let Some(info) = reg
+            .def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref())
+        else {
+            return false;
+        };
+        let mut mats: Vec<&str> = info.materials.iter().map(String::as_str).collect();
+        for portion in &info.armor {
+            for (mat, _, _) in &portion.materials {
+                mats.push(mat.as_str());
+            }
+        }
+        repair
+            .materials
+            .iter()
+            .any(|m| mats.contains(&m.as_str()))
+    }
+
+    /// The shared repair evaluation: component, need/have,
+    /// difficulty, and CDDA's success/damage chances.
+    fn repair_eval(&self, reg: &DefRegistry, tool_id: u32, id: u32) -> RepairEval {
+        let tool_info = reg
+            .def_by_id(Kind::Item, tool_id)
+            .and_then(|d| d.item.as_ref());
+        let repair = tool_info.and_then(|it| it.repair.as_ref());
+        let info = reg
+            .def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref());
+        // Valid component: the first tool material the
+        // target is made of whose material def names a
+        // repaired_with item (get_valid_repair_materials;
+        // CDDA consumes any one valid component — bounded
+        // to the first, in tool-material order).
+        let mut component_id = 0u32;
+        let mut component_name = String::new();
+        if let (Some(repair), Some(info)) = (repair, info) {
+            for mat in &repair.materials {
+                if info.materials.contains(mat) {
+                    if let Some(comp) = reg
+                        .material(mat)
+                        .and_then(|m| m.repaired_with.as_deref())
+                    {
+                        component_id = reg.id_of(Kind::Item, comp);
+                        component_name = Self::item_display_name(reg, component_id);
+                        break;
+                    }
+                }
+            }
+        }
+        // handle_components: need = max(1, ceil(volume_ml *
+        // cost_scaling / 250)).
+        let volume_ml = info.and_then(|it| it.volume_ml).unwrap_or(0) as f32;
+        let cost_scaling = repair.and_then(|r| r.cost_scaling).unwrap_or(0.1);
+        let need = ((volume_ml * cost_scaling / 250.0).ceil() as i64).max(1);
+        let have = if component_id == 0 {
+            0
+        } else {
+            self.carried
+                .iter()
+                .filter(|(s, _)| *s == component_id)
+                .map(|(_, n)| *n as i64)
+                .sum()
+        };
+        // repair_recipe_difficulty: hardest material's
+        // repair_difficulty; 10 when none is defined.
+        let difficulty = info
+            .map(|it| {
+                it.materials
+                    .iter()
+                    .filter_map(|m| {
+                        reg.material(m).and_then(|md| md.repair_difficulty)
+                    })
+                    .max()
+                    .unwrap_or(10)
+            })
+            .unwrap_or(10);
+        // repair_chance (RT_REPAIR): action difficulty is
+        // the damage level.
+        let skill_id = repair.and_then(|r| r.skill.as_deref()).unwrap_or("");
+        let skill = self.player_skill(skill_id) as f32;
+        let tool_quality = repair.and_then(|r| r.tool_quality).unwrap_or(0) as f32;
+        let total_difficulty = difficulty + DefRegistry::damage_level(self.item_damage(id));
+        let mut damage_chance = (total_difficulty as f32
+            - skill
+            - (tool_quality + self.player_stats.dexterity as f32) / 5.0)
+            / 100.0;
+        damage_chance = damage_chance.clamp(0.0, 1.0);
+        let mut success =
+            (10.0 + 2.0 * skill - 2.0 * total_difficulty as f32 + tool_quality / 5.0)
+                / 100.0;
+        success = success.clamp(0.0, 1.0 - damage_chance);
+        RepairEval {
+            component_id,
+            component_name,
+            have,
+            need,
+            difficulty,
+            success,
+            damage_chance,
+            skill_id: skill_id.to_string(),
+            skill_level: skill as i32,
+        }
+    }
+
+    /// Why `tool_id` cannot repair `id`, in CDDA's
+    /// `can_repair_target` order with its messages, or
+    /// None when an attempt may proceed. The one addition
+    /// is the zero-success-chance refusal: CDDA lets the
+    /// attempt roll and fail damagingly ("beyond your
+    /// current level of expertise"); the bounded FULL loop
+    /// refuses up front with that line plus the numbers,
+    /// so a hopeless repair never silently eats time.
+    pub fn repair_refusal(
+        &self,
+        reg: &DefRegistry,
+        tool_id: u32,
+        id: u32,
+    ) -> Option<String> {
+        let tool_name = Self::item_display_name(reg, tool_id);
+        let name = Self::item_display_name(reg, id);
+        let repair = reg
+            .def_by_id(Kind::Item, tool_id)
+            .and_then(|d| d.item.as_ref())
+            .and_then(|it| it.repair.as_ref());
+        let Some(repair) = repair else {
+            return Some(format!("You cannot repair items with the {tool_name}."));
+        };
+        if !self.carried.iter().any(|(s, _)| *s == tool_id) {
+            return Some(format!("You do not have the {tool_name}."));
+        }
+        if !self.carried.iter().any(|(s, _)| *s == id) {
+            return Some("You do not have that item!".to_string());
+        }
+        let info = reg
+            .def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref());
+        if info.is_some_and(|it| it.gun.is_some()) {
+            return Some("That requires gunsmithing tools.".to_string());
+        }
+        if !Self::repairable_type(reg, id) {
+            return Some("You cannot repair this type of item.".to_string());
+        }
+        // The component item itself cannot be repaired by
+        // the tool that consumes it (can_repair_target).
+        let sid = reg.string_of(Kind::Item, id).unwrap_or("");
+        if repair.materials.iter().any(|m| {
+            reg.material(m)
+                .and_then(|md| md.repaired_with.as_deref())
+                == Some(sid)
+        }) {
+            return Some(
+                "This can be used to repair other items, not itself.".to_string(),
+            );
+        }
+        if !self.repair_material_match(reg, tool_id, id) {
+            let mats: Vec<String> = repair
+                .materials
+                .iter()
+                .map(|m| {
+                    let mat_name = reg
+                        .material(m)
+                        .and_then(|md| md.name.clone())
+                        .unwrap_or_else(|| m.clone());
+                    match reg.material(m).and_then(|md| md.repaired_with.as_deref()) {
+                        Some(comp) => format!(
+                            "{mat_name} (repaired using {})",
+                            Self::item_display_name(reg, reg.id_of(Kind::Item, comp))
+                        ),
+                        None => mat_name,
+                    }
+                })
+                .collect();
+            return Some(format!(
+                "Your {name} is not made of any of: {}",
+                mats.join(", ")
+            ));
+        }
+        if self.item_damage(id) <= 0 {
+            return Some(format!(
+                "You cannot improve your {name} any more this way."
+            ));
+        }
+        let eval = self.repair_eval(reg, tool_id, id);
+        if eval.component_id == 0 || eval.have < eval.need {
+            return Some(format!(
+                "You don't have enough clean {} to do that.  Have: {}, need: {}",
+                eval.component_name, eval.have, eval.need
+            ));
+        }
+        if eval.success <= 0.0 {
+            return Some(format!(
+                "It seems working on your {name} is just beyond your current level of expertise. ({} {}, difficulty {})",
+                eval.skill_id, eval.skill_level, eval.difficulty
+            ));
+        }
+        None
+    }
+
+    /// Execute a repair (the centralized dispatcher behind
+    /// the selector confirm and any future Modern entry):
+    /// CDDA's FULL repeat loop, bounded. Returns the
+    /// elapsed seconds the caller spends as the turn, or
+    /// None when refused (the refusal is logged; no time
+    /// passes). Each attempt costs the tool's move_cost
+    /// (100 moves = 1 second); each success consumes the
+    /// component need and removes one damage step (1000);
+    /// a damaging failure adds one step (destroying at the
+    /// ceiling) and stops.
+    pub fn execute_repair(
+        &mut self,
+        reg: &DefRegistry,
+        tool_id: u32,
+        id: u32,
+    ) -> Option<i64> {
+        if let Some(refusal) = self.repair_refusal(reg, tool_id, id) {
+            self.log(refusal);
+            return None;
+        }
+        let name = Self::item_display_name(reg, id);
+        let move_cost = reg
+            .def_by_id(Kind::Item, tool_id)
+            .and_then(|d| d.item.as_ref())
+            .and_then(|it| it.repair.as_ref())
+            .and_then(|r| r.move_cost)
+            .unwrap_or(500);
+        let attempt_seconds = ((move_cost as i64) / 100).max(1);
+        let mut seconds: i64 = 0;
+        // Attempt cap: CDDA's activity is interruptible;
+        // the bounded loop caps at 500 attempts so a
+        // near-zero success chance cannot eat a day.
+        for _ in 0..500 {
+            if self.item_damage(id) <= 0 {
+                break;
+            }
+            let eval = self.repair_eval(reg, tool_id, id);
+            if eval.success <= 0.0 {
+                self.log(format!(
+                    "It seems working on your {name} is just beyond your current level of expertise."
+                ));
+                break;
+            }
+            if eval.have < eval.need {
+                self.log(format!(
+                    "You don't have enough clean {} to do that.  Have: {}, need: {}",
+                    eval.component_name, eval.have, eval.need
+                ));
+                break;
+            }
+            seconds += attempt_seconds;
+            let roll = (self.rng.next_u64() % 1_000_000) as f32 / 1_000_000.0;
+            if roll > 1.0 - eval.damage_chance {
+                // Damaging failure (repair_item_actor::repair).
+                let before = DefRegistry::damage_indicator(self.item_damage(id));
+                let destroyed =
+                    self.mod_item_damage(reg, id, crate::defs::ITEM_DAMAGE_STEP);
+                if destroyed {
+                    self.log(format!("You damage your {name}!  You destroy it!"));
+                } else {
+                    let after =
+                        DefRegistry::damage_indicator(self.item_damage(id));
+                    self.log(format!(
+                        "You damage your {name}!  ( {before}-> {after})"
+                    ));
+                }
+                break;
+            }
+            if roll < eval.success {
+                let before = DefRegistry::damage_indicator(self.item_damage(id));
+                for _ in 0..eval.need {
+                    self.carried_remove_one(eval.component_id);
+                }
+                self.prune_designations();
+                self.mod_item_damage(reg, id, -crate::defs::ITEM_DAMAGE_STEP);
+                let after = DefRegistry::damage_indicator(self.item_damage(id));
+                if self.item_damage(id) > 0 {
+                    self.log(format!(
+                        "You repair your {name}!  ( {before}-> {after})"
+                    ));
+                } else {
+                    self.log(format!(
+                        "You repair your {name} completely!  ( {before}-> {after})"
+                    ));
+                }
+            }
+            // Neutral attempt: time passes, nothing changes
+            // (CDDA retries silently in the activity).
+        }
+        Some(seconds.max(attempt_seconds))
+    }
+
     /// The wait/sleep picker's entries (Lane M2): CDDA's
     /// `wait` popup (handle_action.cpp) — the fixed
     /// durations ('1'..'8') and the diurnal entries resolved
@@ -1857,6 +2644,79 @@ impl World {
         }
     }
 
+    /// Move the worn piece at `from` to index `to` in the
+    /// worn order (slice 6 MOVE_ARMOR): the real layer
+    /// stack order the Sort Armor screen edits. Indices
+    /// clamp; a no-op move changes nothing.
+    pub fn move_worn(&mut self, from: usize, to: usize) {
+        if from >= self.worn.len() || self.worn.is_empty() {
+            return;
+        }
+        let to = to.min(self.worn.len() - 1);
+        if from == to {
+            return;
+        }
+        let id = self.worn.remove(from);
+        self.worn.insert(to, id);
+    }
+
+    /// Insert a just-worn piece at a worn-order position
+    /// (slice 6 EQUIP_ARMOR_HERE): wear normally appends
+    /// (outermost); here the piece is spliced at `index`
+    /// (clamped), shifting outer pieces out.
+    pub fn insert_worn_at(&mut self, id: u32, index: usize) {
+        self.worn.retain(|&w| w != id);
+        let index = index.min(self.worn.len());
+        self.worn.insert(index, id);
+    }
+
+    /// Stable-sort the worn order by a rank key (slice 6
+    /// SORT_ARMOR natural layer order; the dispatcher
+    /// supplies def layer ranks).
+    pub fn sort_worn_by_rank(&mut self, rank: impl Fn(u32) -> i32) {
+        self.worn.sort_by_key(|&id| rank(id));
+    }
+
+    /// TOGGLE_CLOTH state for a worn piece (slice 6).
+    pub fn worn_hidden(&self, id: u32) -> bool {
+        self.worn_hidden.contains(&id)
+    }
+    pub fn set_worn_hidden(&mut self, id: u32, hidden: bool) {
+        if hidden {
+            self.worn_hidden.insert(id);
+        } else {
+            self.worn_hidden.remove(&id);
+        }
+    }
+
+    /// CHANGE_SIDE state (slice 6): true when the piece
+    /// was flipped to the opposite side.
+    pub fn worn_side_flipped(&self, id: u32) -> bool {
+        self.worn_side_flipped.contains(&id)
+    }
+    pub fn set_worn_side_flipped(&mut self, id: u32, flipped: bool) {
+        if flipped {
+            self.worn_side_flipped.insert(id);
+        } else {
+            self.worn_side_flipped.remove(&id);
+        }
+    }
+
+    /// ASSIGN_INVLETS letter for an item kind (slice 6).
+    pub fn item_invlet(&self, id: u32) -> Option<char> {
+        self.item_invlets.get(&id).copied()
+    }
+    pub fn set_item_invlet(&mut self, id: u32, invlet: Option<char>) {
+        match invlet {
+            Some(c) => {
+                self.item_invlets.insert(id, c);
+            }
+            None => {
+                self.item_invlets.remove(&id);
+            }
+        }
+    }
+
     /// Drop designations whose stack has left `carried`
     /// (Lane M2b): a designation lives exactly as long as
     /// its stack. Called after every carried mutation in
@@ -1870,6 +2730,51 @@ impl World {
             }
         }
         self.worn.retain(|id| self.carried.iter().any(|(s, _)| s == id));
+    }
+
+    /// Raw condition damage of the carried stack `id`
+    /// (slice 2b; 0 = undamaged / unknown).
+    pub fn item_damage(&self, id: u32) -> i32 {
+        self.item_damage.get(&id).copied().unwrap_or(0)
+    }
+
+    /// Set a stack's raw damage, clamped to CDDA's
+    /// 0..=4000 (fixture / future-progression write path,
+    /// the `set_player_skill` shape).
+    pub fn set_item_damage(&mut self, id: u32, damage: i32) {
+        let damage = damage.clamp(0, crate::defs::ITEM_DAMAGE_MAX);
+        if damage == 0 {
+            self.item_damage.remove(&id);
+        } else {
+            self.item_damage.insert(id, damage);
+        }
+    }
+
+    /// Apply a raw damage delta to a carried stack
+    /// (CDDA `item::mod_damage`): returns true when the
+    /// item is destroyed (damage would exceed 4000) — one
+    /// unit leaves carried, designations prune, and any
+    /// remaining units of the stack start undamaged (the
+    /// per-stack model's declared consequence).
+    /// UNBREAKABLE items never take damage.
+    pub fn mod_item_damage(&mut self, reg: &DefRegistry, id: u32, delta: i32) -> bool {
+        let unbreakable = reg
+            .def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref())
+            .is_some_and(|it| it.flags.iter().any(|f| f == "UNBREAKABLE"));
+        if unbreakable && delta > 0 {
+            return false;
+        }
+        let next = self.item_damage(id) + delta;
+        if delta > 0 && next > crate::defs::ITEM_DAMAGE_MAX {
+            self.item_damage.remove(&id);
+            if self.carried_remove_one(id) {
+                self.prune_designations();
+            }
+            return true;
+        }
+        self.set_item_damage(id, next);
+        false
     }
 
     /// The first carried stack in list order (S6 drop rule:
@@ -2236,12 +3141,26 @@ impl World {
     /// Display name of a creature entity (its monster
     /// def's name), for combat log lines.
     pub fn entity_display_name(&self, reg: &DefRegistry, id: u64) -> String {
+        // Slice 11: an NPC reads by its own name everywhere
+        // a creature name is shown.
+        if let Some(npc) = self.npcs.get(id) {
+            return npc.name.clone();
+        }
         self.entities
             .iter()
             .find(|e| e.id == id)
             .and_then(|e| reg.def_by_id(Kind::Monster, e.type_def))
             .map(|d| def_display_name(Some(d), d.id))
             .unwrap_or_else(|| "creature".to_string())
+    }
+
+    /// Faction display name by id (factions.rs seed);
+    /// unknown ids read as themselves.
+    pub fn faction_display_name(&self, id: &str) -> String {
+        self.factions
+            .get(id)
+            .map(|f| f.name.clone())
+            .unwrap_or_else(|| id.to_string())
     }
 
     /// Combat log: the player dealt `damage` to a
@@ -2267,6 +3186,11 @@ impl World {
             ],
         );
         if killed {
+            // Slice 5 diary/kill-tracker hook: CDDA counts
+            // avatar/follower kills only (kill_tracker.cpp
+            // notify); every player-damage path funnels
+            // through here, so this is the one seam.
+            self.diary.record_kill(self.game_turn, &name);
             self.log_entry(
                 MsgClass::Good,
                 MsgCategory::Kill,
@@ -2317,6 +3241,255 @@ impl World {
             _ => (h24 - 12, "PM"),
         };
         format!("{h12}:{min:02}:{sec:02}{ampm}")
+    }
+
+    /// ListItems data (Classic-menus slice 1): visible
+    /// ground stacks and visible creatures within
+    /// MAX_VIEW_DISTANCE (60) on the player's level —
+    /// CDDA `list_items_monsters` searches the reality
+    /// bubble and verifies visibility per entry
+    /// (game.cpp); the sim's visibility cache is that
+    /// verification. Real state only.
+    pub fn nearby_list_entries(
+        &self,
+        reg: &DefRegistry,
+    ) -> (Vec<crate::ui::UiListEntry>, Vec<crate::ui::UiListEntry>) {
+        let Some(player) = self.player_pos() else {
+            return (Vec::new(), Vec::new());
+        };
+        let direction = |pos: [i32; 3]| -> String {
+            let (dx, dy) = (pos[0] - player[0], pos[1] - player[1]);
+            let ns = if dy < 0 {
+                "N"
+            } else if dy > 0 {
+                "S"
+            } else {
+                ""
+            };
+            let ew = if dx < 0 {
+                "W"
+            } else if dx > 0 {
+                "E"
+            } else {
+                ""
+            };
+            format!("{ns}{ew}")
+        };
+        let distance = |pos: [i32; 3]| -> i32 {
+            (pos[0] - player[0])
+                .abs()
+                .max((pos[1] - player[1]).abs())
+        };
+        let mut items = Vec::new();
+        for &pos in &self.visible {
+            if pos[2] != player[2] || distance(pos) > 60 {
+                continue;
+            }
+            for (id, count) in self.tile_stacks(pos) {
+                if id == 0 || count == 0 {
+                    continue;
+                }
+                let row = Self::item_row(reg, id, count);
+                items.push(crate::ui::UiListEntry {
+                    name: row.name,
+                    count,
+                    distance: distance(pos),
+                    direction: direction(pos),
+                    pos,
+                    category: row.category,
+                    description: row.description,
+                });
+            }
+        }
+        let mut monsters = Vec::new();
+        for e in &self.entities {
+            if Some(e.id) == self.player_id {
+                continue;
+            }
+            let Some(pos) = e.pos.as_ref().map(|p| [p.x, p.y, p.z]) else {
+                continue;
+            };
+            if pos[2] != player[2]
+                || distance(pos) > 60
+                || !self.visible.contains(&pos)
+            {
+                continue;
+            }
+            let def = reg.def_by_id(Kind::Monster, e.type_def);
+            // Slice 11: NPCs list in the creatures tab with
+            // faction + opinion as the description (CDDA's
+            // list shows NPCs among the monsters).
+            let description = if let Some(npc) = self.npcs.get(e.id) {
+                format!(
+                    "{} — {}. {}",
+                    self.faction_display_name(&npc.faction),
+                    npc.attitude.label(),
+                    npc.opinion.opinion_text().replace('\n', " ")
+                )
+            } else {
+                def.and_then(|d| d.description.clone())
+                    .unwrap_or_default()
+            };
+            monsters.push(crate::ui::UiListEntry {
+                name: self.entity_display_name(reg, e.id),
+                count: 1,
+                distance: distance(pos),
+                direction: direction(pos),
+                pos,
+                category: String::new(),
+                description,
+            });
+        }
+        (items, monsters)
+    }
+
+    /// One advanced-inventory pane's view data (slice 3):
+    /// rows for `source` from real state. Ground sources
+    /// read tile piles; Around aggregates the 9 tiles
+    /// (each row keeps its tile); Worn is the worn subset
+    /// of carried; Container is the contents pool;
+    /// DraggedVehicle is honestly empty (no dragged
+    /// vehicle / vehicle-cargo item model in the sim —
+    /// declared; the `d` key refuses before a pane can
+    /// select it, this arm is the belt-and-braces empty).
+    pub fn adv_pane_view(
+        &self,
+        reg: &DefRegistry,
+        source: crate::ui::AdvSource,
+    ) -> crate::ui::AdvPaneView {
+        use crate::ui::AdvSource;
+        let make_row = |id: u32, n: u16, tile: Option<[i32; 3]>| {
+            let mut row = Self::item_row(reg, id, n);
+            row.worn = self.is_worn(id);
+            row.wielded = self.wielded_item() == Some(id);
+            row.damage = self.item_damage(id);
+            row.contents_units =
+                self.container_contents(id).iter().map(|&(_, c)| c).sum();
+            row.auto_pickup = self.auto_pickup_enabled(&row.name.clone());
+            crate::ui::AdvRow { row, item: id, tile }
+        };
+        let (title, rows, used_ml, capacity_ml) = match source {
+            AdvSource::Inventory => (
+                "Inventory".to_string(),
+                self.carried
+                    .iter()
+                    .map(|&(id, n)| make_row(id, n, None))
+                    .collect(),
+                self.volume_used_ml(reg),
+                Some(self.volume_capacity_ml(reg)),
+            ),
+            AdvSource::Worn => (
+                "Worn Items".to_string(),
+                self.carried
+                    .iter()
+                    .filter(|&&(id, _)| self.is_worn(id))
+                    .map(|&(id, n)| make_row(id, n, None))
+                    .collect(),
+                self.carried
+                    .iter()
+                    .filter(|&&(id, _)| self.is_worn(id))
+                    .map(|&(id, n)| {
+                        reg.def_by_id(Kind::Item, id)
+                            .and_then(|d| d.item.as_ref())
+                            .and_then(|it| it.volume_ml)
+                            .unwrap_or(0)
+                            * n as u64
+                    })
+                    .sum(),
+                None,
+            ),
+            AdvSource::Tile(dx, dy) => {
+                let tile = self
+                    .player_pos()
+                    .map(|p| [p[0] + dx, p[1] + dy, p[2]]);
+                let stacks = tile.map_or(Vec::new(), |t| self.tile_stacks(t));
+                let used: u64 = stacks
+                    .iter()
+                    .map(|&(id, n)| {
+                        reg.def_by_id(Kind::Item, id)
+                            .and_then(|d| d.item.as_ref())
+                            .and_then(|it| it.volume_ml)
+                            .unwrap_or(0)
+                            * n as u64
+                    })
+                    .sum();
+                (
+                    source.label(),
+                    stacks
+                        .iter()
+                        .map(|&(id, n)| make_row(id, n, tile))
+                        .collect(),
+                    used,
+                    None,
+                )
+            }
+            AdvSource::Around => {
+                let mut rows = Vec::new();
+                let mut used = 0u64;
+                if let Some(p) = self.player_pos() {
+                    for dy in -1..=1 {
+                        for dx in -1..=1 {
+                            let tile = [p[0] + dx, p[1] + dy, p[2]];
+                            for (id, n) in self.tile_stacks(tile) {
+                                used += reg
+                                    .def_by_id(Kind::Item, id)
+                                    .and_then(|d| d.item.as_ref())
+                                    .and_then(|it| it.volume_ml)
+                                    .unwrap_or(0)
+                                    * n as u64;
+                                rows.push(make_row(id, n, Some(tile)));
+                            }
+                        }
+                    }
+                }
+                ("Surrounding area".to_string(), rows, used, None)
+            }
+            AdvSource::Container(id) => (
+                format!("Container: {}", Self::item_display_name(reg, id)),
+                self.container_contents(id)
+                    .iter()
+                    .map(|&(cid, n)| make_row(cid, n, None))
+                    .collect(),
+                self.container_contents_volume_ml(reg, id),
+                Some(self.container_pool_capacity_ml(reg, id)),
+            ),
+            AdvSource::DraggedVehicle => {
+                ("Grabbed Vehicle".to_string(), Vec::new(), 0, None)
+            }
+        };
+        crate::ui::AdvPaneView {
+            title,
+            rows,
+            used_ml,
+            capacity_ml,
+        }
+    }
+
+    /// Examine-contents overlay data for container `id`.
+    pub fn contents_view(
+        &self,
+        reg: &DefRegistry,
+        id: u32,
+    ) -> crate::ui::ContentsView {
+        crate::ui::ContentsView {
+            title: format!("Contents of {}", Self::item_display_name(reg, id)),
+            rows: self
+                .container_contents(id)
+                .iter()
+                .map(|&(cid, n)| {
+                    let mut row = Self::item_row(reg, cid, n);
+                    row.contents_units = self
+                        .container_contents(cid)
+                        .iter()
+                        .map(|&(_, c)| c)
+                        .sum();
+                    row.auto_pickup = self.auto_pickup_enabled(&row.name.clone());
+                    row
+                })
+                .collect(),
+            used_ml: self.container_contents_volume_ml(reg, id),
+            capacity_ml: self.container_pool_capacity_ml(reg, id),
+        }
     }
 
     /// Assemble the render view from world state (plain data —
@@ -2377,6 +3550,18 @@ impl World {
                 let mut row = Self::item_row(reg, id, n);
                 row.worn = self.is_worn(id);
                 row.wielded = self.wielded_item() == Some(id);
+                row.damage = self.item_damage(id);
+                row.contents_units = self
+                    .container_contents(id)
+                    .iter()
+                    .map(|&(_, n)| n)
+                    .sum();
+                row.auto_pickup = self.auto_pickup_enabled(&row.name.clone());
+                if row.damage > 0 {
+                    if let Some(def) = reg.def_by_id(Kind::Item, id) {
+                        row.props = reg.item_property_lines(def, row.damage);
+                    }
+                }
                 row
             })
             .collect();
@@ -2412,11 +3597,22 @@ impl World {
                             description: String::new(),
                             worn: false,
                             wielded: false,
+                            item_id: String::new(),
+                            materials: Vec::new(),
                             price_cents: None,
+                            damage: 0,
+                            props: Vec::new(),
+                            container_capacity_ml: 0,
+                            contents_units: 0,
+                            auto_pickup: false,
                         }
                     } else {
                         let (id, n) = self.carried[m as usize];
-                        Self::item_row(reg, id, n)
+                        let mut row = Self::item_row(reg, id, n);
+                        row.worn = self.is_worn(id);
+                        row.wielded = self.wielded_item() == Some(id);
+                        row.damage = self.item_damage(id);
+                        row
                     }
                 })
                 .collect()
@@ -2475,12 +3671,29 @@ impl World {
         let character = {
             let in_character = self.ui.state() == UiState::Character;
             let skills = if in_character {
-                let mut ids: std::collections::BTreeSet<String> = reg
-                    .recipes()
+                // Slice 10: the imported skill table
+                // (sort_rank order, displayable skills) is
+                // the universe when present; older defs
+                // fall back to the recipe corpus ids.
+                let mut ids: Vec<String> = reg
+                    .skills()
                     .iter()
-                    .filter_map(|r| r.skill_used.clone())
+                    .filter(|k| k.display_category.as_deref() != Some("none"))
+                    .map(|k| k.id.clone())
                     .collect();
-                ids.extend(self.player_skills.keys().cloned());
+                if ids.is_empty() {
+                    let set: std::collections::BTreeSet<String> = reg
+                        .recipes()
+                        .iter()
+                        .filter_map(|r| r.skill_used.clone())
+                        .collect();
+                    ids = set.into_iter().collect();
+                }
+                for id in self.player_skills.keys() {
+                    if !ids.contains(id) {
+                        ids.push(id.clone());
+                    }
+                }
                 ids.into_iter()
                     .map(|id| {
                         let level = self.player_skill(&id);
@@ -2490,7 +3703,12 @@ impl World {
             } else {
                 Vec::new()
             };
-            let worn_armor = if in_character {
+            let worn_armor = if in_character
+                || matches!(
+                    self.ui.state(),
+                    UiState::Medical | UiState::BodyStatus | UiState::SortArmor
+                )
+            {
                 self.worn_items()
                     .iter()
                     .map(|&id| crate::ui::UiWornArmor {
@@ -2519,11 +3737,45 @@ impl World {
             crate::ui::UiCharacterView {
                 skills,
                 worn_armor,
-                traits: self.player_traits.clone(),
-                bionics: self.player_bionics.clone(),
+                // Slice 6: names/descriptions resolve from
+                // the imported bionic/mutation defs.
+                traits: self
+                    .player_traits
+                    .iter()
+                    .map(|t| {
+                        let mut t = t.clone();
+                        if let Some(def) = reg.mutation(&t.id) {
+                            t.name = def.name.clone();
+                            if let Some(desc) = &def.description {
+                                t.description = desc.clone();
+                            }
+                        }
+                        t
+                    })
+                    .collect(),
+                bionics: self
+                    .player_bionics
+                    .iter()
+                    .map(|b| {
+                        let mut b = b.clone();
+                        if let Some(def) = reg.bionic(&b.id) {
+                            b.name = def.name.clone();
+                            if let Some(desc) = &def.description {
+                                b.description = desc.clone();
+                            }
+                        }
+                        b
+                    })
+                    .collect(),
                 effects: self.player_effects.clone(),
                 proficiencies: self.player_proficiencies.clone(),
-                vitals: self.player_vitals,
+                vitals: {
+                    // Slice 8: the sidebar Safe line reads
+                    // the real safemode option state.
+                    let mut v = self.player_vitals;
+                    v.safe_mode = self.safemode.enabled;
+                    v
+                },
                 power: self.player_power,
                 moon_phase: self.moon_phase().to_string(),
             }
@@ -2588,6 +3840,27 @@ impl World {
             } else {
                 (None, Vec::new())
             };
+            // Slice 9 aim facts (Classic panel only).
+            let aim = if self.ui.target_throw().is_none() {
+                let floor = self.aim_floor();
+                let recoil = self.aim.recoil;
+                let range = (dist2 as f32).sqrt();
+                let (regular, careful, precise) = crate::aim::aim_thresholds(floor);
+                Some(crate::ui::UiAimView {
+                    recoil_word: crate::aim::recoil_word(recoil, floor).to_string(),
+                    steadiness_pct: crate::aim::steadiness_pct(recoil, floor),
+                    dispersion: recoil,
+                    hit_pct: crate::aim::hit_chance_pct(recoil, range),
+                    confidence: crate::aim::confidence_label(recoil, range).to_string(),
+                    aim_rows: vec![
+                        ("Regular".to_string(), 'a', crate::aim::aim_turns_to(recoil, floor, regular) + 1),
+                        ("Careful".to_string(), 'c', crate::aim::aim_turns_to(recoil, floor, careful) + 1),
+                        ("Precise".to_string(), 'p', crate::aim::aim_turns_to(recoil, floor, precise) + 1),
+                    ],
+                })
+            } else {
+                None
+            };
             Some(crate::ui::UiTargetView {
                 throw_item,
                 gun_name,
@@ -2597,7 +3870,211 @@ impl World {
                 distance_tenths: ((dist2 as f32).sqrt() * 10.0).round() as i32,
                 max_range: crate::rules::TARGET_MAX_RANGE,
                 in_range: dist2 <= crate::rules::TARGET_MAX_RANGE * crate::rules::TARGET_MAX_RANGE,
+                targets: self.target_list().len(),
+                snap_to_target: self.aim.snap_to_target,
+                shifting_view: self.aim.shifting_view,
+                aim,
             })
+        } else {
+            None
+        };
+        // Slice 2b repair selector data (only while it is
+        // up): candidate rows + CDDA's hint line inputs.
+        let (repair_rows, repair_tool_name, repair_skill_line) =
+            if self.ui.state() == UiState::RepairSelect {
+                match self.ui.repair_tool_id() {
+                    Some(tool_id) => {
+                        let repair = reg
+                            .def_by_id(Kind::Item, tool_id)
+                            .and_then(|d| d.item.as_ref())
+                            .and_then(|it| it.repair.as_ref());
+                        let skill_line = repair
+                            .and_then(|r| r.skill.as_deref())
+                            .map(|skill| {
+                                format!(
+                                    "Skill used: {skill} ({})",
+                                    self.player_skill(skill)
+                                )
+                            })
+                            .unwrap_or_default();
+                        (
+                            self.repair_candidates(reg, tool_id),
+                            Self::item_display_name(reg, tool_id),
+                            skill_line,
+                        )
+                    }
+                    None => (Vec::new(), String::new(), String::new()),
+                }
+            } else {
+                (Vec::new(), String::new(), String::new())
+            };
+        let (nearby_items, nearby_monsters) =
+            if self.ui.state() == UiState::ListItems {
+                self.nearby_list_entries(reg)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+        // Slice 3 advinv panes + contents overlay data.
+        let adv_panes = if self.ui.state() == UiState::AdvancedInventory {
+            let sources = self.ui.adv_sources();
+            [
+                self.adv_pane_view(reg, sources[0]),
+                self.adv_pane_view(reg, sources[1]),
+            ]
+        } else {
+            Default::default()
+        };
+        let contents = self
+            .ui
+            .contents_for()
+            .map(|id| self.contents_view(reg, id));
+        // Slice 4 overmap publish (sprite-id view; only
+        // built while the Overmap state is up).
+        let overmap = if self.ui.state() == UiState::Overmap {
+            Some(self.overmap_view(reg))
+        } else {
+            None
+        };
+        // Slice 5 view data (only built while the owning
+        // state is up; diary view also feeds Scores).
+        let missions = if self.ui.state() == UiState::Missions {
+            self.missions
+                .missions
+                .iter()
+                .map(|m| crate::ui::UiMission {
+                    id: m.id,
+                    name: m.name.clone(),
+                    description: m.description.clone(),
+                    origin: m.origin.clone(),
+                    faction_name: if m.faction.is_empty() {
+                        String::new()
+                    } else {
+                        self.factions.display_name(&m.faction)
+                    },
+                    target: m.target.clone(),
+                    reward: m.reward.clone(),
+                    status: m.status,
+                    deadline_label: m.deadline_turn.map(Self::diary_time_label),
+                    finished_label: m.finished_turn.map(Self::diary_time_label),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let factions = if self.ui.state() == UiState::Factions {
+            self.factions
+                .known_others()
+                .into_iter()
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let diary = if matches!(self.ui.state(), UiState::Diary | UiState::Scores) {
+            Some(crate::ui::UiDiary {
+                owner: self.name.clone(),
+                pages: self
+                    .diary
+                    .pages
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| crate::ui::UiDiaryPage {
+                        head: format!(
+                            "Entry: {}/{}, {}",
+                            i + 1,
+                            self.diary.pages.len(),
+                            Self::diary_time_label(p.turn)
+                        ),
+                        date_label: Self::diary_time_label(p.turn),
+                        text: p.text.clone(),
+                        changes: self.diary.change_lines(i),
+                    })
+                    .collect(),
+                events: self
+                    .diary
+                    .events
+                    .iter()
+                    .map(|e| (Self::diary_time_label(e.turn), e.text.clone()))
+                    .collect(),
+                kills: self.diary.kills.iter().map(|(k, v)| (k.clone(), *v)).collect(),
+                total_kills: self.diary.total_kills(),
+                crafts: self.diary.crafts,
+                missions_completed: self.diary.missions_completed,
+                missions_failed: self.diary.missions_failed,
+                missions_active: self.missions.count(crate::missions::MissionStatus::Active),
+                days_survived: self.game_turn.div_euclid(86_400).max(0),
+            })
+        } else {
+            None
+        };
+        // Slice 6 rows, built only while their state is up.
+        let bionics = if self.ui.state() == UiState::Bionics {
+            self.bionic_rows(reg)
+        } else {
+            Vec::new()
+        };
+        let bionic_fuel = if self.ui.state() == UiState::Bionics {
+            self.bionic_fuel(reg)
+        } else {
+            Vec::new()
+        };
+        let mutations = if self.ui.state() == UiState::Mutations {
+            self.mutation_rows(reg)
+        } else {
+            Vec::new()
+        };
+        let worn_rows = if matches!(
+            self.ui.state(),
+            UiState::SortArmor | UiState::Medical | UiState::BodyStatus
+        ) {
+            self.worn_rows(reg)
+        } else {
+            Vec::new()
+        };
+        let part_rows = if matches!(
+            self.ui.state(),
+            UiState::SortArmor | UiState::Medical | UiState::BodyStatus
+        ) {
+            self.part_rows(reg)
+        } else {
+            Vec::new()
+        };
+        // Slice 7 rows, built only while their state is up.
+        let construction = if self.ui.state() == UiState::Construction {
+            self.construction_view(reg)
+        } else {
+            Default::default()
+        };
+        let (zones, zone_types) = if self.ui.state() == UiState::Zones {
+            (self.zone_rows(reg), self.zone_type_rows(reg))
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        // Slice 8 manager data: clones while a manager is
+        // up (small state; colors is Ui-owned).
+        let managers = if self.ui.state().is_manager() {
+            crate::ui::UiManagerView {
+                autopickup: self.autopickup.clone(),
+                safemode: self.safemode.clone(),
+                autonotes: self.autonotes.clone(),
+                distractions: self.distractions.clone(),
+            }
+        } else {
+            crate::ui::UiManagerView::default()
+        };
+        let chargen = self.chargen_view(reg);
+        // Slice 12 debug/editmap view data (only while
+        // the owning state is up).
+        let pick_rows = if self.ui.state() == UiState::DebugPick {
+            self.ui
+                .pick_purpose()
+                .map(|purpose| self.debug_pick_rows(reg, &purpose))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let editmap = if self.ui.state() == UiState::EditMap {
+            Some(self.editmap_view(reg))
         } else {
             None
         };
@@ -2688,6 +4165,737 @@ impl World {
             } else {
                 None
             },
+            nearby_items,
+            nearby_monsters,
+            repair_rows,
+            repair_tool_name,
+            repair_skill_line,
+            volume_used_ml: self.volume_used_ml(reg),
+            volume_capacity_ml: self.volume_capacity_ml(reg),
+            adv_panes,
+            contents,
+            overmap,
+            missions,
+            mission_objective: self.missions.active_objective,
+            factions,
+            diary,
+            bionics,
+            bionic_fuel,
+            mutations,
+            worn_rows,
+            part_rows,
+            construction,
+            zones,
+            zone_types,
+            managers,
+            chargen,
+            player_name: self.player_name.clone(),
+            player_profession: reg
+                .profession(&self.player_profession)
+                .map(|p| p.name.clone())
+                .unwrap_or_default(),
+            worlds: self
+                .world_options
+                .as_ref()
+                .map(|w| vec![w.name.clone()])
+                .unwrap_or_default(),
+            chat_entries: if self.ui.state() == crate::ui::UiState::ChatMenu {
+                self.chat_entries()
+            } else {
+                Vec::new()
+            },
+            chat_select: if self.ui.state() == crate::ui::UiState::ChatSelect {
+                self.chat_select
+                    .iter()
+                    .filter_map(|id| self.npcs.get(*id).map(|n| n.name.clone()))
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            dialogue: if self.ui.state() == crate::ui::UiState::Dialogue {
+                self.dialogue_view()
+            } else {
+                None
+            },
+            trade: if self.ui.state() == crate::ui::UiState::Trade {
+                self.trade_view(reg)
+            } else {
+                None
+            },
+            npc_menu: if self.ui.state() == crate::ui::UiState::NpcMenu {
+                self.npc_menu_view()
+            } else {
+                None
+            },
+            debug_mode: self.debug.mode,
+            debug_filters: self.debug.filters.clone(),
+            pick_rows,
+            editmap,
+        }
+    }
+
+
+
+
+    // -----------------------------------------------------
+    // Classic-menus slice 6: bionics / mutations /
+    // medical / body / sort-armor view rows. The world
+    // joins installed entries with the slice-6 def
+    // tables; ui.rs renders plain rows.
+    // -----------------------------------------------------
+
+    /// Bionics rows (install order) joined with defs.
+    pub fn bionic_rows(&self, reg: &DefRegistry) -> Vec<crate::ui::UiBionicRow> {
+        self.player_bionics
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let def = reg.bionic(&entry.id);
+                crate::ui::UiBionicRow {
+                    index,
+                    id: entry.id.clone(),
+                    name: def
+                        .map(|d| d.name.clone())
+                        .unwrap_or_else(|| entry.name.clone()),
+                    description: def
+                        .and_then(|d| d.description.clone())
+                        .unwrap_or_else(|| entry.description.clone()),
+                    invlet: entry.invlet,
+                    powered: entry.activated,
+                    activatable: def.map(|d| d.activatable()).unwrap_or(false),
+                    toggled: def.map(|d| d.toggled()).unwrap_or(false),
+                    fueled: def.map(|d| d.fueled()).unwrap_or(false),
+                    act_j: def.and_then(|d| d.act_cost_j).unwrap_or(0),
+                    deact_j: def.and_then(|d| d.deact_cost_j).unwrap_or(0),
+                    react_j: def.and_then(|d| d.react_cost_j).unwrap_or(0),
+                    trigger_j: def.and_then(|d| d.trigger_cost_j).unwrap_or(0),
+                    charge_time_s: def.and_then(|d| d.charge_time_s).unwrap_or(0),
+                    capacity_j: def.and_then(|d| d.capacity_j).unwrap_or(0),
+                    fuel_options: def
+                        .map(|d| d.fuel_options.clone())
+                        .unwrap_or_default(),
+                    fuel_efficiency: def
+                        .and_then(|d| d.fuel_efficiency)
+                        .unwrap_or(1.0),
+                    show_sprite: entry.show_sprite,
+                    safe_fuel: entry.safe_fuel,
+                    auto_start: entry.auto_start,
+                    def_missing: def.is_none(),
+                }
+            })
+            .collect()
+    }
+
+    /// Carried fuel units for installed fueled bionics:
+    /// (item name, fuel material, units). A carried stack
+    /// is fuel when one of its def materials is in an
+    /// installed bionic's fuel_options (CDDA
+    /// get_bionic_fuels over BIONIC_FUEL_SOURCE items;
+    /// bounded: material match, no contents model).
+    pub fn bionic_fuel(&self, reg: &DefRegistry) -> Vec<(String, String, u16)> {
+        let mut wanted: Vec<String> = Vec::new();
+        for entry in &self.player_bionics {
+            if let Some(def) = reg.bionic(&entry.id) {
+                for opt in &def.fuel_options {
+                    if !wanted.contains(opt) {
+                        wanted.push(opt.clone());
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for &(id, n) in &self.carried {
+            let Some(info) = reg.def_by_id(Kind::Item, id).and_then(|d| d.item.as_ref())
+            else {
+                continue;
+            };
+            if let Some(mat) = info.materials.iter().find(|m| wanted.contains(m)) {
+                out.push((Self::item_display_name(reg, id), mat.clone(), n));
+            }
+        }
+        out
+    }
+
+    /// Mutation rows (add order) joined with defs;
+    /// player_display=false defs hidden (CDDA).
+    pub fn mutation_rows(&self, reg: &DefRegistry) -> Vec<crate::ui::UiMutationRow> {
+        self.player_traits
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                reg.mutation(&entry.id)
+                    .map(|d| d.player_display)
+                    .unwrap_or(true)
+            })
+            .map(|(index, entry)| {
+                let def = reg.mutation(&entry.id);
+                crate::ui::UiMutationRow {
+                    index,
+                    id: entry.id.clone(),
+                    name: def
+                        .map(|d| d.name.clone())
+                        .unwrap_or_else(|| entry.name.clone()),
+                    description: def
+                        .and_then(|d| d.description.clone())
+                        .unwrap_or_else(|| entry.description.clone()),
+                    invlet: entry.invlet,
+                    powered: entry.powered,
+                    active: def.map(|d| d.active).unwrap_or(false),
+                    cost: def.and_then(|d| d.cost).unwrap_or(0),
+                    kcal: def.map(|d| d.kcal).unwrap_or(false),
+                    thirst: def.map(|d| d.thirst).unwrap_or(false),
+                    sleepiness: def.map(|d| d.sleepiness).unwrap_or(false),
+                    mana: def.map(|d| d.mana).unwrap_or(false),
+                    cooldown_s: def.and_then(|d| d.cooldown_s).unwrap_or(0),
+                    points: def.and_then(|d| d.points),
+                    starting_trait: def.map(|d| d.starting_trait).unwrap_or(false),
+                    purifiable: def.map(|d| d.purifiable).unwrap_or(true),
+                    show_sprite: entry.show_sprite,
+                    def_missing: def.is_none(),
+                }
+            })
+            .collect()
+    }
+
+    /// Worn rows in worn order (slice 6), with effective
+    /// covers (CHANGE_SIDE flip applied).
+    pub fn worn_rows(&self, reg: &DefRegistry) -> Vec<crate::ui::UiWornRow> {
+        self.worn_items()
+            .iter()
+            .map(|&id| {
+                let def = reg.def_by_id(Kind::Item, id);
+                let info = def.and_then(|d| d.item.as_ref());
+                let flipped = self.worn_side_flipped(id);
+                let mut covers: Vec<String> = Vec::new();
+                if let Some(info) = info {
+                    for portion in &info.armor {
+                        for cover in &portion.covers {
+                            let cover = if flipped {
+                                match cover.as_str() {
+                                    "arm_l" => "arm_r",
+                                    "arm_r" => "arm_l",
+                                    "leg_l" => "leg_r",
+                                    "leg_r" => "leg_l",
+                                    "hand_l" => "hand_r",
+                                    "hand_r" => "hand_l",
+                                    "foot_l" => "foot_r",
+                                    "foot_r" => "foot_l",
+                                    other => other,
+                                }
+                                .to_string()
+                            } else {
+                                cover.clone()
+                            };
+                            if !covers.contains(&cover) {
+                                covers.push(cover);
+                            }
+                        }
+                    }
+                }
+                let sided = (covers.iter().any(|c| c == "arm_l")
+                    != covers.iter().any(|c| c == "arm_r"))
+                    || (covers.iter().any(|c| c == "leg_l")
+                        != covers.iter().any(|c| c == "leg_r"));
+                let layers = info.map(|i| i.layers.clone()).unwrap_or_default();
+                let layer_rank = layers
+                    .iter()
+                    .map(|l| crate::defs::layer_rank(l))
+                    .max()
+                    .unwrap_or(2);
+                crate::ui::UiWornRow {
+                    id,
+                    string_id: def
+                        .map(|d| d.string_id.clone())
+                        .unwrap_or_default(),
+                    name: Self::item_display_name(reg, id),
+                    layers,
+                    layer_rank,
+                    covers,
+                    hidden: self.worn_hidden(id),
+                    side_flipped: flipped,
+                    sided,
+                    invlet: self.item_invlet(id),
+                    integrated: info
+                        .map(|i| i.flags.iter().any(|f| f == "INTEGRATED"))
+                        .unwrap_or(false),
+                    warmth: info.and_then(|i| i.warmth),
+                    props: def
+                        .map(|d| reg.item_property_lines(d, self.item_damage(id)))
+                        .unwrap_or_default(),
+                }
+            })
+            .collect()
+    }
+
+    /// Per-part summary rows (slice 6): HP + worn
+    /// covering + coverage/encumbrance/protection
+    /// averages from slice-2b portion data.
+    pub fn part_rows(&self, reg: &DefRegistry) -> Vec<crate::ui::UiPartRow> {
+        let names = ["Head", "Torso", "L Arm", "R Arm", "L Leg", "R Leg"];
+        let covers = ["head", "torso", "arm_l", "arm_r", "leg_l", "leg_r"];
+        let worn = self.worn_rows(reg);
+        (0..6)
+            .map(|part| {
+                let cover = covers[part];
+                let covering: Vec<&crate::ui::UiWornRow> = worn
+                    .iter()
+                    .filter(|r| r.covers.iter().any(|c| c == cover))
+                    .collect();
+                let mut cov_sum = 0i32;
+                let mut cov_n = 0i32;
+                let mut enc = (0i32, 0i32);
+                let mut bash_sum = 0f32;
+                let mut cut_sum = 0f32;
+                let mut prot_n = 0i32;
+                for row in &covering {
+                    let Some(info) = reg
+                        .def_by_id(Kind::Item, row.id)
+                        .and_then(|d| d.item.as_ref())
+                    else {
+                        continue;
+                    };
+                    for portion in &info.armor {
+                        // Portion covers the part (pre-flip
+                        // covers; flip only swaps sides, so
+                        // match either side of the pair).
+                        let portion_covers = portion.covers.iter().any(|c| {
+                            c == cover
+                                || (row.side_flipped
+                                    && matches!(
+                                        (c.as_str(), cover),
+                                        ("arm_l", "arm_r")
+                                            | ("arm_r", "arm_l")
+                                            | ("leg_l", "leg_r")
+                                            | ("leg_r", "leg_l")
+                                    ))
+                        });
+                        if !portion_covers {
+                            continue;
+                        }
+                        if let Some(cov) = portion.coverage {
+                            cov_sum += cov;
+                            cov_n += 1;
+                        }
+                        match (portion.encumbrance_min, portion.encumbrance_max) {
+                            (Some(lo), Some(hi)) => {
+                                enc.0 += lo;
+                                enc.1 += hi;
+                            }
+                            (Some(v), None) | (None, Some(v)) => {
+                                enc.0 += v;
+                                enc.1 += v;
+                            }
+                            (None, None) => {}
+                        }
+                        if let (Some(b), Some(c)) = (
+                            reg.portion_protection(info, portion, "bash"),
+                            reg.portion_protection(info, portion, "cut"),
+                        ) {
+                            bash_sum += b;
+                            cut_sum += c;
+                            prot_n += 1;
+                        }
+                    }
+                }
+                crate::ui::UiPartRow {
+                    name: names[part].to_string(),
+                    hp: self.player_parts[part],
+                    worn: covering.iter().map(|r| r.name.clone()).collect(),
+                    coverage_avg: (cov_n > 0).then(|| cov_sum / cov_n),
+                    encumbrance: enc,
+                    protection_bash: (prot_n > 0)
+                        .then(|| bash_sum / prot_n as f32),
+                    protection_cut: (prot_n > 0).then(|| cut_sum / prot_n as f32),
+                }
+            })
+            .collect()
+    }
+
+    // -----------------------------------------------------
+    // Classic-menus slice 5: missions / factions / diary
+    // public APIs. These are the seams other systems use
+    // (NPC dialogue offers missions and moves opinion;
+    // goal evaluation completes/fails missions) — the
+    // Classic screens only read this state plus the one
+    // CDDA UI verb each (set objective; new/edit/delete/
+    // export page), dispatched centrally in rules.rs.
+    // -----------------------------------------------------
+
+    /// Add a mission (dialogue offer / scene seed shape);
+    /// records the diary event. Returns the mission id.
+    pub fn add_mission(&mut self, spec: crate::missions::MissionSpec) -> u32 {
+        let name = spec.name.clone();
+        let id = self.missions.add(spec);
+        self.record_diary_event(format!("Mission accepted: {name}."));
+        id
+    }
+
+    /// Complete an active mission: status transition +
+    /// diary counter/event + log line. False when
+    /// unknown/already finished.
+    pub fn complete_mission(&mut self, id: u32) -> bool {
+        self.finish_mission(id, crate::missions::MissionStatus::Completed)
+    }
+
+    /// Fail an active mission (same shape as complete).
+    pub fn fail_mission(&mut self, id: u32) -> bool {
+        self.finish_mission(id, crate::missions::MissionStatus::Failed)
+    }
+
+    fn finish_mission(&mut self, id: u32, status: crate::missions::MissionStatus) -> bool {
+        let Some(name) = self.missions.get(id).map(|m| m.name.clone()) else {
+            return false;
+        };
+        if !self.missions.finish(id, status, self.game_turn) {
+            return false;
+        }
+        match status {
+            crate::missions::MissionStatus::Completed => {
+                self.diary.missions_completed += 1;
+                self.record_diary_event(format!("Mission completed: {name}."));
+                self.log(format!("Mission completed: {name}."));
+            }
+            crate::missions::MissionStatus::Failed => {
+                self.diary.missions_failed += 1;
+                self.record_diary_event(format!("Mission failed: {name}."));
+                self.log(format!("Mission failed: {name}."));
+            }
+            crate::missions::MissionStatus::Active => unreachable!("finish gates Active out"),
+        }
+        true
+    }
+
+    /// Adjust a faction's opinion axes (CDDA likes_u /
+    /// respects_u / trusts_u deltas). False for an
+    /// unknown faction id.
+    pub fn adjust_faction_opinion(
+        &mut self,
+        id: &str,
+        likes_delta: i32,
+        respects_delta: i32,
+        trusts_delta: i32,
+    ) -> bool {
+        let Some(f) = self.factions.get_mut(id) else {
+            return false;
+        };
+        f.likes_u += likes_delta;
+        f.respects_u += respects_delta;
+        f.trusts_u += trusts_delta;
+        true
+    }
+
+    /// Mark a faction known/unknown to the player (CDDA
+    /// known_by_u — OTHER FACTIONS lists known only).
+    pub fn set_faction_known(&mut self, id: &str, known: bool) -> bool {
+        let Some(f) = self.factions.get_mut(id) else {
+            return false;
+        };
+        f.known_by_u = known;
+        true
+    }
+
+    /// The one central diary-event recorder (diary.rs):
+    /// every hook (kill/craft/mission/day) funnels here
+    /// or through the typed DiaryState wrappers.
+    pub fn record_diary_event(&mut self, text: impl Into<String>) {
+        self.diary.record_event(self.game_turn, text);
+    }
+
+    /// Diary day-rollover hook: crossing a calendar-day
+    /// boundary records survival. Called by both clock
+    /// paths (flush_turn per second, advance_clock jump)
+    /// so neither can skip the record.
+    fn note_day_rollover(&mut self, from: i64, to: i64) {
+        let (a, b) = (from.div_euclid(86_400), to.div_euclid(86_400));
+        if b > a {
+            self.diary.record_event(
+                to,
+                format!("You have survived {} day{}.", b, if b == 1 { "" } else { "s" }),
+            );
+        }
+    }
+
+    /// "Day N  h:mm:ssAM" label for a calendar turn
+    /// (diary head text / event stamps).
+    pub fn diary_time_label(turn: i64) -> String {
+        format!(
+            "Day {}  {}",
+            turn.div_euclid(86_400) + 1,
+            Self::time_of_day(turn)
+        )
+    }
+
+    /// Export the diary as .txt (CDDA export_to_txt):
+    /// head text + change list + page text per page,
+    /// then the recorded events. Writes
+    /// "<scene>s_diary.txt" under `diary_export_dir`
+    /// (default `./diary_exports`). Returns the path.
+    pub fn export_diary(&self) -> Result<std::path::PathBuf, String> {
+        let dir = self
+            .diary_export_dir
+            .clone()
+            .unwrap_or_else(|| std::path::PathBuf::from("diary_exports"));
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("diary export: cannot create {}: {e}", dir.display()))?;
+        let path = dir.join(format!("{}s_diary.txt", self.name));
+        let mut out = String::new();
+        for (i, page) in self.diary.pages.iter().enumerate() {
+            out.push_str(&format!(
+                "Entry: {}/{}, {}\n\n",
+                i + 1,
+                self.diary.pages.len(),
+                Self::diary_time_label(page.turn)
+            ));
+            for line in self.diary.change_lines(i) {
+                out.push_str(&line);
+                out.push('\n');
+            }
+            out.push_str(&page.text);
+            out.push_str("\n\n\n");
+        }
+        if !self.diary.events.is_empty() {
+            out.push_str("Events:\n");
+            for e in &self.diary.events {
+                out.push_str(&format!("{}  {}\n", Self::diary_time_label(e.turn), e.text));
+            }
+        }
+        std::fs::write(&path, out)
+            .map_err(|e| format!("diary export: cannot write {}: {e}", path.display()))?;
+        Ok(path)
+    }
+
+    /// The note at an omt cell, if any (slice 4 gate /
+    /// info accessor).
+    pub fn overmap_note(&self, pos: [i32; 3]) -> Option<crate::overmap::OvermapNote> {
+        self.overmap.notes.get(&pos).cloned()
+    }
+
+    /// Build the published overmap view (slice 4): cells
+    /// derived from the world extent at the cursor's z,
+    /// plus a margin ring, with sprite ids + overlays
+    /// (overmap.rs module docs declare the model and the
+    /// engine sprite-layer remainder). Explored = any
+    /// tile memory / visibility in the cell, flipped by a
+    /// TOGGLE_EXPLORED override; unexplored cells publish
+    /// as CDDA's `unexplored` whatever lies beneath.
+    /// Zones-manager rows (slice 7): every zone in
+    /// manager order joined with its type def. Hidden
+    /// types are filtered here (normal mode, game.cpp
+    /// get_zones); the distant filter is view-side.
+    pub fn zone_rows(&self, reg: &DefRegistry) -> Vec<crate::ui::UiZoneRow> {
+        let player = self.player_pos().unwrap_or([0, 0, 0]);
+        self.zones
+            .zones
+            .iter()
+            .filter(|z| {
+                !reg.zone_type(&z.type_id).is_some_and(|t| t.hidden)
+            })
+            .map(|z| {
+                let (start, end) = z.abs_rect(player);
+                let center = z.center(player);
+                let dx = (center[0] - player[0]) as f64;
+                let dy = (center[1] - player[1]) as f64;
+                crate::ui::UiZoneRow {
+                    id: z.id,
+                    type_id: z.type_id.clone(),
+                    type_name: reg
+                        .zone_type(&z.type_id)
+                        .map(|t| t.name.clone())
+                        .unwrap_or_else(|| z.type_id.clone()),
+                    name: z.name.clone(),
+                    enabled: z.enabled,
+                    personal: z.personal,
+                    displayed: z.displayed,
+                    is_vehicle: z.is_vehicle,
+                    start,
+                    end,
+                    center,
+                    distance: (dx * dx + dy * dy).sqrt().round() as i32,
+                    direction: crate::zones::direction_short(player, center)
+                        .to_string(),
+                    options: z.options.descriptions(&z.type_id),
+                    has_options: crate::zones::ZoneOptions::has_options(
+                        &z.type_id,
+                    ),
+                }
+            })
+            .collect()
+    }
+
+    /// Zone-type picker rows (slice 7): visible types
+    /// sorted by display name (clzones.cpp query_type).
+    pub fn zone_type_rows(
+        &self,
+        reg: &DefRegistry,
+    ) -> Vec<crate::ui::UiZoneTypeRow> {
+        let mut rows: Vec<crate::ui::UiZoneTypeRow> = reg
+            .zone_types()
+            .iter()
+            .filter(|t| !t.hidden)
+            .map(|t| crate::ui::UiZoneTypeRow {
+                id: t.id.clone(),
+                name: t.name.clone(),
+                description: t.description.clone().unwrap_or_default(),
+                can_be_personal: t.can_be_personal,
+            })
+            .collect();
+        rows.sort_by(|a, b| {
+            a.name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        rows
+    }
+
+    pub fn overmap_view(&self, reg: &DefRegistry) -> crate::overmap::OvermapView {
+        use crate::overmap::{classify, note_display, omt_of, oter_info, CellCounts, OMT_TILES};
+        let player = self.player_pos().map(omt_of).unwrap_or([0, 0, 0]);
+        let cursor = self.ui.overmap_cursor();
+        let z = cursor[2];
+        // Omt extent of blocks at this z, widened to cover
+        // cursor/player/destination/notes, plus margin.
+        let (mut lo, mut hi) = ([i32::MAX, i32::MAX], [i32::MIN, i32::MIN]);
+        let cover = |p: [i32; 3], lo: &mut [i32; 2], hi: &mut [i32; 2]| {
+            lo[0] = lo[0].min(p[0]); lo[1] = lo[1].min(p[1]);
+            hi[0] = hi[0].max(p[0]); hi[1] = hi[1].max(p[1]);
+        };
+        for b in &self.blocks {
+            if b.origin.z == z {
+                cover(omt_of([b.origin.x, b.origin.y, z]), &mut lo, &mut hi);
+                cover(
+                    omt_of([b.origin.x + SUBMAP as i32 - 1, b.origin.y + SUBMAP as i32 - 1, z]),
+                    &mut lo, &mut hi,
+                );
+            }
+        }
+        cover(cursor, &mut lo, &mut hi);
+        cover(player, &mut lo, &mut hi);
+        if let Some(d) = self.overmap.destination {
+            if d[2] == z { cover(d, &mut lo, &mut hi); }
+        }
+        for pos in self.overmap.notes.keys() {
+            if pos[2] == z { cover(*pos, &mut lo, &mut hi); }
+        }
+        // Slice 7: displayed zone centers publish a
+        // marker cell (cover them so distant zones are
+        // on the published extent).
+        let player_tile = self.player_pos().unwrap_or([0, 0, 0]);
+        let zone_markers: std::collections::HashMap<[i32; 3], String> =
+            self.zones
+                .zones
+                .iter()
+                .filter(|zn| zn.displayed)
+                .map(|zn| {
+                    (
+                        omt_of(zn.center(player_tile)),
+                        zn.name.clone(),
+                    )
+                })
+                .collect();
+        for pos in zone_markers.keys() {
+            if pos[2] == z { cover(*pos, &mut lo, &mut hi); }
+        }
+        if lo[0] == i32::MAX { lo = [player[0], player[1]]; hi = lo; }
+        let margin = 3;
+        lo = [lo[0] - margin, lo[1] - margin];
+        hi = [hi[0] + margin, hi[1] + margin];
+
+        // Per-cell tile-category counts + explored, from
+        // real tiles at this z.
+        let mut counts: HashMap<[i32; 3], CellCounts> = HashMap::new();
+        for b in &self.blocks {
+            if b.origin.z != z { continue; }
+            for (i, t) in b.tiles.iter().enumerate() {
+                let pos = [
+                    b.origin.x + (i % SUBMAP) as i32,
+                    b.origin.y + (i / SUBMAP) as i32,
+                    z,
+                ];
+                let c = counts.entry(omt_of(pos)).or_default();
+                c.total += 1;
+                let ter = reg.string_of(Kind::Terrain, t.terrain).unwrap_or("");
+                let furn = reg.string_of(Kind::Furniture, t.furniture).unwrap_or("");
+                let id = if furn.is_empty() { ter } else { furn };
+                if ter.contains("wall") || ter.contains("floor") || ter.contains("door")
+                    || ter.contains("window") || ter.contains("roof")
+                    || ter.contains("counter") || furn.contains("table")
+                {
+                    c.building += 1;
+                }
+                if ter.contains("floor") { c.floor += 1; }
+                if ter.contains("water") || ter.contains("swamp") { c.water += 1; }
+                if id.contains("tree") || ter.contains("forest") { c.trees += 1; }
+                if ter.contains("pavement") || ter.contains("asphalt")
+                    || ter.contains("road") || ter.contains("sidewalk")
+                {
+                    c.road += 1;
+                }
+                if ter.contains("rock") || ter.contains("stone") { c.rock += 1; }
+            }
+        }
+        let explored_of = |cell: [i32; 3]| -> bool {
+            let base = self.memory.keys().chain(self.visible.iter()).any(|p| {
+                p[2] == z && omt_of(*p) == cell
+            });
+            self.overmap
+                .explored_override
+                .get(&cell)
+                .copied()
+                .unwrap_or(base)
+        };
+
+        let mut cells = Vec::new();
+        for cy in lo[1]..=hi[1] {
+            for cx in lo[0]..=hi[0] {
+                let pos = [cx, cy, z];
+                let explored = explored_of(pos);
+                let derived = classify(counts.get(&pos).unwrap_or(&CellCounts::default()), z);
+                // Unexplored ground cells publish as
+                // unexplored; open_air/solid_earth are
+                // structural (no ground to explore).
+                let oter_id = if !explored && z == 0 { "unexplored" } else { derived };
+                let info = oter_info(oter_id);
+                let note = self.overmap.notes.get(&pos);
+                cells.push(crate::overmap::OvermapCellView {
+                    pos,
+                    oter_id: info.id.to_string(),
+                    sprite_id: info.id.to_string(),
+                    sprite_fallback: info.sprite_fallback.map(str::to_string),
+                    name: info.name.to_string(),
+                    glyph: info.glyph,
+                    color: crate::ui::cdda_color(info.color),
+                    land_use_glyph: info.land_use_glyph,
+                    explored,
+                    note: note.map(|n| n.text.clone()),
+                    note_glyph: note.map(|n| note_display(&n.text).0),
+                    danger_radius: note.and_then(|n| n.danger_radius),
+                    is_player: pos == player,
+                    is_cursor: pos == cursor,
+                    is_destination: self.overmap.destination == Some(pos),
+                    zone_marker: zone_markers.get(&pos).cloned(),
+                });
+                let _ = OMT_TILES;
+            }
+        }
+        let mut notes: Vec<([i32; 3], crate::overmap::OvermapNote)> = self
+            .overmap
+            .notes
+            .iter()
+            .filter(|(pos, _)| pos[2] == z)
+            .map(|(pos, n)| (*pos, n.clone()))
+            .collect();
+        notes.sort_by_key(|(pos, _)| *pos);
+        crate::overmap::OvermapView {
+            cells,
+            cursor,
+            player,
+            destination: self.overmap.destination,
+            place_name: self
+                .place_name
+                .clone()
+                .unwrap_or_else(|| self.name.clone()),
+            notes,
         }
     }
 
@@ -2934,11 +5142,27 @@ impl World {
                     format!(
                         "{} {}",
                         hp_bar_5(e.hp_frac as i32, 255, true),
-                        monster_name(reg, e)
+                        self.entity_display_name(reg, cid)
                     ),
                     K::Body,
                 ));
-                lines.push(line("Hostile!".to_string(), K::Body));
+                // Slice 11: an NPC's faction + attitude +
+                // opinion, never a blanket "Hostile!".
+                if let Some(npc) = self.npcs.get(cid) {
+                    lines.push(line(
+                        format!(
+                            "{} — {}",
+                            self.faction_display_name(&npc.faction),
+                            npc.attitude.label()
+                        ),
+                        K::Body,
+                    ));
+                    for part in npc.opinion.opinion_text().lines() {
+                        lines.push(line(part.to_string(), K::Body));
+                    }
+                } else {
+                    lines.push(line("Hostile!".to_string(), K::Body));
+                }
                 if let Some(desc) = reg
                     .def_by_id(Kind::Monster, e.type_def)
                     .and_then(|d| d.description.clone())
@@ -3058,6 +5282,28 @@ impl World {
             tabs.creature = v;
         } else if let Some(cid) = self.creature_id_at(pos) {
             if let Some(e) = self.entities.iter().find(|e| e.id == cid) {
+                // Slice 11: NPC creature tab — name, faction,
+                // attitude, opinion (honest bounded state).
+                if let Some(npc) = self.npcs.get(cid) {
+                    let mut v = vec![
+                        format!(
+                            "This is {} {}.",
+                            hp_bar_5(e.hp_frac as i32, 255, true),
+                            npc.name
+                        ),
+                        "--".to_string(),
+                        format!("Faction: {}", self.faction_display_name(&npc.faction)),
+                        format!("Attitude: {}", npc.attitude.label()),
+                        "--".to_string(),
+                    ];
+                    v.extend(
+                        npc.opinion
+                            .opinion_text()
+                            .lines()
+                            .map(|l| l.to_string()),
+                    );
+                    tabs.creature = v;
+                } else {
                 let mut v = vec![
                     "Origin: 'Dark Days Ahead'".to_string(),
                     "--".to_string(),
@@ -3077,6 +5323,7 @@ impl World {
                     v.push(desc);
                 }
                 tabs.creature = v;
+                }
             }
         }
         // Furniture + terrain tabs (the shared shape).
@@ -3166,12 +5413,19 @@ impl World {
 
     pub fn add_player_trait(&mut self, id: &str) {
         if !self.player_traits.iter().any(|t| t.id == id) {
-            self.player_traits.push(CharacterEntry::from_id(id));
+            let taken: Vec<char> = self.player_traits.iter().map(|t| t.invlet).collect();
+            let mut entry = CharacterEntry::from_id(id);
+            entry.invlet = next_invlet(&taken);
+            self.player_traits.push(entry);
         }
     }
     pub fn add_player_bionic(&mut self, id: &str) {
         if !self.player_bionics.iter().any(|b| b.id == id) {
-            self.player_bionics.push(BionicEntry::from_id(id));
+            let taken: Vec<char> =
+                self.player_bionics.iter().map(|b| b.invlet).collect();
+            let mut entry = BionicEntry::from_id(id);
+            entry.invlet = next_invlet(&taken);
+            self.player_bionics.push(entry);
         }
     }
     pub fn add_player_effect(&mut self, effect: EffectEntry) {
@@ -3281,6 +5535,56 @@ impl World {
         };
         let menu_modern = match self.ui.state() {
             UiState::Gameplay => false,
+            // Classic-menus interim (slices 1-2): Help /
+            // ListItems / ActionMenu / Compare / Related
+            // render the Classic
+            // grid under global Modern with NO MenuView
+            // publish and NO HudView seating/suppression
+            // until their Modern slices land.
+            UiState::Help
+            | UiState::ListItems
+            | UiState::ActionMenu
+            | UiState::CompareSelect
+            | UiState::Compare
+            | UiState::RelatedRecipes
+            | UiState::RepairSelect
+            | UiState::AdvancedInventory
+            | UiState::Overmap
+            | UiState::Missions
+            | UiState::Factions
+            | UiState::Diary
+            | UiState::Scores
+            | UiState::Bionics
+            | UiState::Mutations
+            | UiState::Medical
+            | UiState::BodyStatus
+            | UiState::SortArmor
+            | UiState::Construction
+            | UiState::Zones
+            | UiState::AutoPickup
+            | UiState::Safemode
+            | UiState::AutoNotes
+            | UiState::Distraction
+            | UiState::Colors
+            | UiState::WorldGen
+            | UiState::WorldGenMods
+            | UiState::WorldGenOptions
+            | UiState::CharGen
+            | UiState::TemplateSelect
+            | UiState::WorldManage
+            | UiState::ChatMenu
+            | UiState::ChatSelect
+            | UiState::Dialogue
+            | UiState::Trade
+            | UiState::NpcMenu
+            | UiState::DebugMenu
+            | UiState::DebugMode
+            | UiState::DebugPick
+            | UiState::EditMap
+            | UiState::GameChoice
+            | UiState::Sokoban
+            | UiState::Minesweeper
+            | UiState::LightsOn => false,
             UiState::Inventory => {
                 self.ui.effective_menu_style(MenuId::Inventory)
                     == MenuStyle::Modern
@@ -3309,7 +5613,10 @@ impl World {
         // `craft_requirements_message`'s, on this view).
         let view = self.ui_view(reg);
         let mut msgs = Vec::new();
-        if global_modern && !classic_override {
+        if global_modern
+            && !classic_override
+            && !self.ui.state().is_classic_interim()
+        {
             msgs.push(MessageT::HudView(Box::new(self.ui.hud_view(&view))));
         }
         if menu_modern {
@@ -3351,8 +5658,52 @@ impl World {
                 // Vehicle editing slice 1: interim generic
                 // rows (slice 5 builds the real document).
                 UiState::VehicleInteract => self.ui.vehicle_interact_menu_view(&view),
-                UiState::Gameplay => {
-                    unreachable!("menu_modern gates Gameplay out")
+                UiState::Gameplay
+                | UiState::Help
+                | UiState::ListItems
+                | UiState::ActionMenu
+                | UiState::CompareSelect
+                | UiState::Compare
+                | UiState::RelatedRecipes
+                | UiState::RepairSelect
+                | UiState::AdvancedInventory
+                | UiState::Overmap
+                | UiState::Missions
+                | UiState::Factions
+                | UiState::Diary
+                | UiState::Scores
+                | UiState::Bionics
+                | UiState::Mutations
+                | UiState::Medical
+                | UiState::BodyStatus
+                | UiState::SortArmor
+                | UiState::Construction
+                | UiState::Zones
+                | UiState::AutoPickup
+                | UiState::Safemode
+                | UiState::AutoNotes
+                | UiState::Distraction
+                | UiState::Colors
+                | UiState::WorldGen
+                | UiState::WorldGenMods
+                | UiState::WorldGenOptions
+                | UiState::CharGen
+                | UiState::TemplateSelect
+                | UiState::WorldManage
+                | UiState::ChatMenu
+                | UiState::ChatSelect
+                | UiState::Dialogue
+                | UiState::Trade
+                | UiState::NpcMenu
+                | UiState::DebugMenu
+                | UiState::DebugMode
+                | UiState::DebugPick
+                | UiState::EditMap
+                | UiState::GameChoice
+                | UiState::Sokoban
+                | UiState::Minesweeper
+                | UiState::LightsOn => {
+                    unreachable!("menu_modern gates these states out")
                 }
             };
             msgs.push(MessageT::MenuView(Box::new(payload)));
@@ -3675,6 +6026,12 @@ impl World {
         Some(self.blocks[b].tiles[i].furniture)
     }
 
+    /// Trap wire id at an absolute pos (0 = none).
+    pub fn trap_at(&self, pos: [i32; 3]) -> Option<u32> {
+        let (b, i) = self.tile_at(pos)?;
+        Some(self.blocks[b].tiles[i].trap)
+    }
+
     /// Set the terrain at an absolute pos and mark its submap
     /// dirty. Returns false if the pos is outside the scene.
     pub fn set_terrain(&mut self, pos: [i32; 3], terrain: u32) -> bool {
@@ -3876,6 +6233,508 @@ impl World {
         }
     }
 
+    /// Slice 10 chargen/worldgen view data: built while
+    /// a new-game state or the MainMenu is up (the
+    /// managers-view shape). Catalogs come from the
+    /// imported profession/skill/scenario tables,
+    /// filtered by the session scenario + meta-progress.
+
+    // -----------------------------------------------------
+    // Classic-menus slice 11: NPC chat/dialogue/trade view
+    // data + pricing. Execution lives in rules.rs
+    // (execute_chat_action / execute_dialogue_action /
+    // execute_trade_action / execute_npc_menu_action).
+    // -----------------------------------------------------
+
+    /// NPC at a tile, if any.
+    pub fn npc_at(&self, pos: [i32; 3]) -> Option<u64> {
+        self.creature_id_at(pos)
+            .filter(|id| self.npcs.is_npc(*id))
+    }
+
+    /// Talkable NPCs (game::chat): same z, visible,
+    /// rl_dist <= SEEX*2 (24). Sorted by distance, then id
+    /// (creature_select_menu order is bubble order; the
+    /// sim's is declared deterministic).
+    pub fn talkable_npcs(&self) -> Vec<u64> {
+        let Some(player) = self.player_pos() else {
+            return Vec::new();
+        };
+        let mut out: Vec<(i32, u64)> = Vec::new();
+        for npc in &self.npcs.npcs {
+            let Some(pos) = self.entity_pos(npc.entity_id) else {
+                continue;
+            };
+            if pos[2] != player[2] || !self.visible.contains(&pos) {
+                continue;
+            }
+            let dist = (pos[0] - player[0]).abs().max((pos[1] - player[1]).abs());
+            if dist <= 24 {
+                out.push((dist, npc.entity_id));
+            }
+        }
+        out.sort();
+        out.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// The chat menu entries (game::chat bounded set):
+    /// Talk (when someone is talkable), follower guard /
+    /// follow orders, Yell, Yell a sentence, Emote.
+    /// CDDA's activity/seminar/mount/danger entries need
+    /// systems the sim lacks — named gaps, not listed.
+    pub fn chat_entries(&self) -> Vec<crate::npc::ChatEntry> {
+        use crate::npc::{ChatEntry, ChatKind, OrderKind};
+        let mut entries = Vec::new();
+        let talkable = self.talkable_npcs();
+        if talkable.len() == 1 {
+            if let Some(npc) = self.npcs.get(talkable[0]) {
+                entries.push(ChatEntry {
+                    key: 't',
+                    label: format!("Talk to {}", npc.name),
+                    kind: ChatKind::Talk,
+                });
+            }
+        } else if talkable.len() > 1 {
+            entries.push(ChatEntry {
+                key: 't',
+                label: "Talk to…".to_string(),
+                kind: ChatKind::Talk,
+            });
+        }
+        let followers: Vec<&crate::npc::Npc> = self
+            .npcs
+            .npcs
+            .iter()
+            .filter(|n| n.is_ally())
+            .collect();
+        if followers.iter().any(|n| n.is_following()) {
+            entries.push(ChatEntry {
+                key: 'g',
+                label: "Tell your followers to guard".to_string(),
+                kind: ChatKind::Order(OrderKind::Guard),
+            });
+        }
+        if followers
+            .iter()
+            .any(|n| n.attitude == crate::npc::NpcAttitude::Guard)
+        {
+            entries.push(ChatEntry {
+                key: 'f',
+                label: "Tell your guards to follow".to_string(),
+                kind: ChatKind::Order(OrderKind::Follow),
+            });
+        }
+        entries.push(ChatEntry {
+            key: 'a',
+            label: "Yell".to_string(),
+            kind: ChatKind::Yell,
+        });
+        entries.push(ChatEntry {
+            key: 'b',
+            label: "Yell a sentence".to_string(),
+            kind: ChatKind::YellSentence,
+        });
+        entries.push(ChatEntry {
+            key: 'E',
+            label: "Emote".to_string(),
+            kind: ChatKind::Emote,
+        });
+        entries
+    }
+
+    pub fn dialogue_view(&self) -> Option<crate::ui::DialogueView> {
+        let session = self.dialogue.as_ref()?;
+        let npc = self.npcs.get(session.npc_id)?;
+        let op = &npc.opinion;
+        Some(crate::ui::DialogueView {
+            name: npc.name.clone(),
+            faction_name: self.faction_display_name(&npc.faction),
+            opinion_line: format!(
+                "Trust {}, Fear {}, Value {}, Anger {}",
+                op.trust, op.fear, op.value, op.anger
+            ),
+            line: session.line.clone(),
+            responses: session
+                .responses
+                .iter()
+                .map(|r| r.text.clone())
+                .collect(),
+            hotkeys: crate::npc::response_hotkeys(session.responses.len()),
+        })
+    }
+
+    /// CDDA `npc_trading::adjusted_price` bounded: base
+    /// price_cents, net_price_adjustment over INT + speech
+    /// (price_adjustment skill curve), price *= 1 +
+    /// 0.25*adjust, ceil. Faction price rules and the
+    /// NPC's per-item `value()` are not modelled (declared).
+    pub fn trading_price_cents(
+        &self,
+        reg: &DefRegistry,
+        npc: &crate::npc::Npc,
+        item_id: u32,
+        npc_sells: bool,
+    ) -> i64 {
+        let base = reg
+            .def_by_id(Kind::Item, item_id)
+            .and_then(|d| d.item.as_ref())
+            .and_then(|i| i.price_cents)
+            .unwrap_or(0);
+        if base <= 0 {
+            return 0;
+        }
+        let (seller_int, buyer_int, seller_speech, buyer_speech) = if npc_sells {
+            (
+                npc.intelligence,
+                self.player_stats.intelligence,
+                npc.speech,
+                self.player_skill("speech") as i32,
+            )
+        } else {
+            (
+                self.player_stats.intelligence,
+                npc.intelligence,
+                self.player_skill("speech") as i32,
+                npc.speech,
+            )
+        };
+        let int_diff = seller_int - buyer_int;
+        let int_adj = 1.0 + 0.05 * int_diff.abs().min(19) as f64;
+        let barter = (seller_speech - buyer_speech).clamp(-5, 5);
+        let skill = barter.abs().min(5) as f64;
+        let val = 0.045 * skill * skill - 0.025 * skill + 1.0;
+        let soc_adj = if barter >= 0 { val } else { 1.0 / val };
+        let adjust = if int_diff >= 0 {
+            int_adj * soc_adj
+        } else {
+            soc_adj / int_adj
+        };
+        let adjust = if npc_sells { adjust } else { -1.0 / adjust };
+        (base as f64 * (1.0 + 0.25 * adjust)).ceil() as i64
+    }
+
+    /// wants_to_buy bounded: TRADER_AVOID / priceless items
+    /// are never bought.
+    pub fn npc_will_buy(&self, reg: &DefRegistry, item_id: u32) -> bool {
+        let Some(def) = reg.def_by_id(Kind::Item, item_id) else {
+            return false;
+        };
+        let price = def
+            .item
+            .as_ref()
+            .and_then(|i| i.price_cents)
+            .unwrap_or(0);
+        price > 0
+            && !def
+                .item
+                .as_ref()
+                .map(|i| i.flags.iter().any(|f| f == "TRADER_AVOID"))
+                .unwrap_or(false)
+    }
+
+    pub fn trade_view(&self, reg: &DefRegistry) -> Option<crate::ui::TradeView> {
+        let npc = self.npcs.get(self.trade_npc?)?;
+        let npc_rows = npc
+            .items
+            .iter()
+            .map(|&(id, count)| crate::ui::TradeRow {
+                name: Self::item_display_name(reg, id),
+                count,
+                price_cents: self.trading_price_cents(reg, npc, id, true),
+                sellable: true,
+            })
+            .collect();
+        let player_rows = self
+            .carried_items()
+            .iter()
+            .map(|&(id, count)| crate::ui::TradeRow {
+                name: Self::item_display_name(reg, id),
+                count,
+                price_cents: self.trading_price_cents(reg, npc, id, false),
+                sellable: self.npc_will_buy(reg, id),
+            })
+            .collect();
+        Some(crate::ui::TradeView {
+            npc_name: npc.name.clone(),
+            npc_rows,
+            player_rows,
+            exchange: npc.exchanges_freely(),
+            owed_cents: npc.opinion.owed as i64,
+            credit_cents: npc.max_credit_extended().min(1_000_000_000),
+        })
+    }
+
+    /// npc_menu entries (bounded): Talk, Swap positions,
+    /// Push away, Examine wounds, Examine status, Trade
+    /// (ally), Attack. Use-item-on / sort-armor / disarm /
+    /// steal are named gaps.
+    pub fn npc_menu_view(&self) -> Option<crate::ui::NpcMenuView> {
+        let npc = self.npcs.get(self.npc_menu_target?)?;
+        let mut entries = vec![
+            ('t', "Talk".to_string(), true),
+            (
+                's',
+                "Swap positions".to_string(),
+                npc.is_ally() || npc.opinion.trust >= 0,
+            ),
+            (
+                'p',
+                "Push away".to_string(),
+                npc.attitude != crate::npc::NpcAttitude::Hostile,
+            ),
+            ('w', "Examine wounds".to_string(), true),
+            ('e', "Examine status".to_string(), true),
+        ];
+        if npc.is_ally() {
+            entries.push(('b', "Trade".to_string(), true));
+        }
+        entries.push(('a', "Attack".to_string(), true));
+        Some(crate::ui::NpcMenuView {
+            name: npc.name.clone(),
+            entries,
+        })
+    }
+
+    pub fn chargen_view(&self, reg: &DefRegistry) -> crate::chargen::ChargenView {
+        use crate::chargen::*;
+        if !self.ui.state().is_new_game() && self.ui.state() != UiState::MainMenu {
+            return ChargenView::default();
+        }
+        let session = self.new_game.clone();
+        let (scenario_id, meta, male, outfit_male) = match &session {
+            Some(s) => (
+                s.build.scenario.clone(),
+                s.world.meta_progress,
+                s.build.male,
+                s.build.outfit_male,
+            ),
+            None => ("evacuee".to_string(), true, true, true),
+        };
+        let professions = permitted_professions(reg, &scenario_id, meta)
+            .into_iter()
+            .map(|p| prof_row(p, male, outfit_male))
+            .collect();
+        let hobbies = reg
+            .professions()
+            .iter()
+            .filter(|p| p.hobby)
+            .filter(|p| !(meta && p.requirement.is_some()))
+            .map(|p| prof_row(p, male, outfit_male))
+            .collect();
+        let scenarios = reg
+            .scenarios()
+            .iter()
+            .filter(|s| !(meta && s.requirement.is_some()))
+            .map(|s| ScenRow {
+                id: s.id.clone(),
+                name: s.name.clone(),
+                description: s.description.clone().unwrap_or_default(),
+                points: s.point_cost(),
+                start_name: s.start_name.clone().unwrap_or_default(),
+            })
+            .collect();
+        let forbidden: Vec<String> = reg
+            .scenario(&scenario_id)
+            .map(|s| s.forbidden_traits.clone())
+            .unwrap_or_default();
+        let traits = reg
+            .mutations()
+            .iter()
+            .filter(|m| m.starting_trait && m.valid && m.player_display)
+            .filter(|m| !forbidden.contains(&m.id))
+            .map(|m| TraitRow {
+                id: m.id.clone(),
+                name: m.name.clone(),
+                description: m.description.clone().unwrap_or_default(),
+                points: m.points.unwrap_or(0),
+            })
+            .collect();
+        let skills = reg
+            .skills()
+            .iter()
+            .filter(|k| k.display_category.as_deref() != Some("none"))
+            .map(|k| SkillRow {
+                id: k.id.clone(),
+                name: k.name.clone(),
+                description: k.description.clone().unwrap_or_default(),
+            })
+            .collect();
+        let locations = reg
+            .scenario(&scenario_id)
+            .map(|s| {
+                s.allowed_locs
+                    .iter()
+                    .map(|id| {
+                        let name = reg
+                            .start_location(id)
+                            .map(|l| l.name.clone())
+                            .filter(|n| !n.is_empty())
+                            .unwrap_or_else(|| id.clone());
+                        (id.clone(), name)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (locked_traits, points_line, overspend, unspent) = match &session {
+            Some(s) => (
+                s.build.locked_traits(reg),
+                points_line(s.pool, reg, &s.build),
+                overspend_popup(s.pool, reg, &s.build).map(str::to_string),
+                has_unspent(s.pool, reg, &s.build),
+            ),
+            None => (Vec::new(), String::new(), None, false),
+        };
+        ChargenView {
+            session,
+            professions,
+            hobbies,
+            scenarios,
+            traits,
+            skills,
+            templates: self.templates.iter().map(|t| t.name.clone()).collect(),
+            locations,
+            locked_traits,
+            points_line,
+            overspend,
+            unspent,
+        }
+    }
+
+    /// Slice 10: clear carried/worn/wielded (created
+    /// character gear replaces the scene stand-in's).
+    pub fn clear_carried(&mut self) {
+        self.carried.clear();
+        self.worn.clear();
+        self.wielded = None;
+    }
+
+    /// Slice 10 SPAWN_DENSITY: scale the scene monster
+    /// population at game start (declared scene-population
+    /// scaling). Duplicates copy existing monsters onto
+    /// free passable tiles near them; excess removes from
+    /// the end. Deterministic (world RNG).
+    pub fn scale_monster_population(&mut self, reg: &DefRegistry, density: f32) {
+        let monsters: Vec<(u64, u32, Option<String>, [i32; 3])> = self
+            .entities
+            .iter()
+            .filter(|e| Some(e.id) != self.player_id)
+            .map(|e| {
+                let pos = e
+                    .pos
+                    .as_ref()
+                    .map(|p| [p.x, p.y, p.z])
+                    .unwrap_or([0, 0, 0]);
+                (e.id, e.type_def, e.sprite_id.clone(), pos)
+            })
+            .collect();
+        if monsters.is_empty() {
+            return;
+        }
+        let target = ((monsters.len() as f32 * density).round() as usize).min(200);
+        if target < monsters.len() {
+            let remove: Vec<u64> = monsters[target..].iter().map(|m| m.0).collect();
+            self.entities.retain(|e| !remove.contains(&e.id));
+            for id in remove {
+                self.hp.remove(&id);
+            }
+            return;
+        }
+        let mut spawned = monsters.len();
+        let mut guard = 0;
+        while spawned < target && guard < 4000 {
+            guard += 1;
+            let (_, _, sprite, pos) =
+                &monsters[(self.rng.below(monsters.len() as u64)) as usize];
+            let Some(sprite) = sprite.clone() else {
+                break;
+            };
+            let dx = self.rng.below(9) as i32 - 4;
+            let dy = self.rng.below(9) as i32 - 4;
+            let at = [pos[0] + dx, pos[1] + dy, pos[2]];
+            if self.entity_at(at).is_some() || !self.passable(reg, at) {
+                continue;
+            }
+            if self.spawn_monster(reg, &sprite, at).is_some() {
+                spawned += 1;
+            }
+        }
+    }
+
+    /// Slice 10 ITEM_SPAWNRATE: scale ground stack counts
+    /// at game start (declared). Stacks rounding to zero
+    /// are removed.
+    pub fn scale_ground_items(&mut self, rate: f32) {
+        if (rate - 1.0).abs() < f32::EPSILON {
+            return;
+        }
+        for block in &mut self.blocks {
+            let mut changed = false;
+            for tile in &mut block.tiles {
+                let before = tile.items.len();
+                tile.items.retain_mut(|(_, count)| {
+                    let next = (*count as f32 * rate).round();
+                    if next < 1.0 {
+                        false
+                    } else {
+                        *count = (next as u16).max(1);
+                        true
+                    }
+                });
+                if tile.items.len() != before {
+                    changed = true;
+                }
+            }
+            if changed {
+                self.dirty
+                    .insert((block.origin.x, block.origin.y, block.origin.z));
+            }
+        }
+    }
+
+    /// Slice 10 MONSTER_RESILIENCE: scale monster HP.
+    pub fn scale_monster_hp(&mut self, reg: &DefRegistry, pct: i32) {
+        if pct == 100 {
+            return;
+        }
+        let ids: Vec<u64> = self
+            .entities
+            .iter()
+            .filter(|e| Some(e.id) != self.player_id)
+            .map(|e| e.id)
+            .collect();
+        for id in ids {
+            if let Some(hp) = self.hp.get_mut(&id) {
+                *hp = ((*hp as i64 * pct as i64) / 100).max(1) as i32;
+            }
+            self.sync_hp_frac(reg, id);
+        }
+    }
+
+    /// Slice 10 BLACK_ROAD (Surrounded start): zombies on
+    /// free passable tiles around the player.
+    pub fn spawn_surrounded(&mut self, reg: &DefRegistry, count: usize) {
+        let Some(pos) = self.player_pos() else {
+            return;
+        };
+        let mut spawned = 0;
+        let mut guard = 0;
+        while spawned < count && guard < 2000 {
+            guard += 1;
+            let dx = self.rng.below(13) as i32 - 6;
+            let dy = self.rng.below(13) as i32 - 6;
+            if dx.abs() < 3 && dy.abs() < 3 {
+                continue;
+            }
+            let at = [pos[0] + dx, pos[1] + dy, pos[2]];
+            if self.entity_at(at).is_some() || !self.passable(reg, at) {
+                continue;
+            }
+            if self.spawn_monster(reg, "mon_zombie", at).is_some() {
+                spawned += 1;
+            }
+        }
+    }
+
     /// Spawn a monster at runtime (S5): the mechanism S7's
     /// scenario/script spawns will call — game-side, exactly
     /// like the real game, where a spawn is an internal event
@@ -3941,6 +6800,17 @@ impl World {
             // here, exactly as before.
             let part = self.pick_hit_part();
             self.player_parts[part] = (self.player_parts[part] - damage).max(0);
+            // Slice 2b damage source: worn armor covering
+            // the hit part can be damaged by the hit
+            // (CDDA item::damage_armor_durability). The
+            // sim's damage carries no type, so bash
+            // resistance is the armor's own resist for
+            // every player damage source (monster melee
+            // and fire fields both land here) — declared.
+            // No armor mitigation is applied to the player
+            // damage itself (pre-existing sim model; this
+            // slice adds condition, not mitigation).
+            self.damage_worn_armor(reg, part, damage);
             self.refresh_player_aggregate(reg);
             return false;
         }
@@ -3955,6 +6825,81 @@ impl World {
         }
         self.sync_hp_frac(reg, id);
         false
+    }
+
+    /// Worn-armor condition damage from one hit on
+    /// `part` (slice 2b): CDDA's logistic chance
+    /// (item.cpp `damage_armor_durability`): resist =
+    /// FRAGILE ? own*0.6666 : max(10, own*1.3333);
+    /// chance = 0.8/(1+exp(-(damage-resist))) divided by
+    /// the covered body-part count; STURDY items are
+    /// immune below their resist. One RNG draw per
+    /// covering worn stack, in worn order. A damaged
+    /// stack takes one damage step (1000); exceeding the
+    /// ceiling destroys one unit.
+    fn damage_worn_armor(&mut self, reg: &DefRegistry, part: usize, damage: i32) {
+        const PART_COVERS: [&str; 6] =
+            ["head", "torso", "arm_l", "arm_r", "leg_l", "leg_r"];
+        let cover = PART_COVERS[part];
+        for id in self.worn.clone() {
+            let Some(def) = reg.def_by_id(Kind::Item, id) else {
+                continue;
+            };
+            let Some(info) = def.item.as_ref() else {
+                continue;
+            };
+            let covering: Vec<&crate::defs::ArmorPortion> = info
+                .armor
+                .iter()
+                .filter(|p| p.covers.iter().any(|c| c == cover))
+                .collect();
+            if covering.is_empty() {
+                continue;
+            }
+            if info.flags.iter().any(|f| f == "UNBREAKABLE") {
+                continue;
+            }
+            // The armor's own bash resist on this part:
+            // the strongest covering portion (CDDA rolls
+            // per material cover; bounded to the portion
+            // value the property lines print).
+            let own = covering
+                .iter()
+                .filter_map(|p| reg.portion_protection(info, p, "bash"))
+                .fold(0.0f32, f32::max);
+            let fragile = info.flags.iter().any(|f| f == "FRAGILE");
+            let sturdy = info.flags.iter().any(|f| f == "STURDY");
+            let resist = if fragile {
+                own * 0.6666
+            } else {
+                (own * 1.3333).max(10.0)
+            };
+            if sturdy && (damage as f32) < resist {
+                continue;
+            }
+            let covered_parts: std::collections::HashSet<&str> = info
+                .armor
+                .iter()
+                .flat_map(|p| p.covers.iter().map(String::as_str))
+                .collect();
+            let chance = 0.8
+                / (1.0 + (-(damage as f32 - resist)).exp())
+                / covered_parts.len().max(1) as f32;
+            let roll = (self.rng.next_u64() % 1_000_000) as f32 / 1_000_000.0;
+            if roll < chance {
+                let name = Self::item_display_name(reg, id);
+                if self.mod_item_damage(reg, id, crate::defs::ITEM_DAMAGE_STEP) {
+                    self.log(format!("Your {name} is destroyed!"));
+                } else {
+                    let adj = reg.condition_adjective(def, self.item_damage(id));
+                    if adj.is_empty() {
+                        self.log(format!("Your {name} is damaged!"));
+                    } else {
+                        self.log(format!("Your {name} is {adj}!"));
+                    }
+                }
+            }
+        }
     }
 
     /// Pick the body part a hit on the player lands on
@@ -3995,16 +6940,254 @@ impl World {
     /// (the registry's data is the authority; nothing is
     /// invented per item).
     pub fn carried_weight_g(&self, reg: &DefRegistry) -> u64 {
-        self.carried
+        // Slice 3: contents of carried containers weigh
+        // too (CDDA item weight includes contained weight).
+        let contents_g: u64 = self
+            .carried
             .iter()
-            .map(|&(id, n)| {
-                reg.def_by_id(Kind::Item, id)
+            .map(|&(id, _)| self.container_contents_weight_g(reg, id))
+            .sum();
+        contents_g
+            + self
+                .carried
+                .iter()
+                .map(|&(id, n)| {
+                    reg.def_by_id(Kind::Item, id)
+                        .and_then(|d| d.item.as_ref())
+                        .and_then(|it| it.weight_g)
+                        .unwrap_or(0)
+                        * n as u64
+                })
+                .sum::<u64>()
+    }
+
+    // -----------------------------------------------------------------
+    // Classic-menus slice 3: container contents + volume capacity.
+    //
+    // CDDA model: `Character::volume_capacity` = wielded
+    // weapon's `get_total_capacity` + worn outfit's
+    // (character.cpp:8883-8888); `volume_carried` =
+    // capacity - `free_space` (character.cpp:8919-8922),
+    // i.e. the pocket space in use. DECLARED bounded
+    // deviation: the sim's carried list has no pocket
+    // assignment and scenes seed containers unworn, so
+    // capacity counts CONTAINER pockets of EVERY carried
+    // stack (worn, wielded, or plain carried — Joey's
+    // "worn/carried container volume"), and used volume
+    // is the carried stacks that are neither worn nor
+    // wielded nor themselves containers (those sit in
+    // pockets in CDDA terms) plus the contents volume of
+    // carried containers. A container's own volume never
+    // counts against the space it provides.
+    // -----------------------------------------------------------------
+
+    /// Contents stacks of container kind `id` (empty slice
+    /// when it holds nothing / is not a container).
+    pub fn container_contents(&self, id: u32) -> &[(u32, u16)] {
+        self.container_contents
+            .get(&id)
+            .map_or(&[], |v| v.as_slice())
+    }
+
+    /// Per-unit CONTAINER pocket capacity of item `id`
+    /// (ml; 0 = not a container).
+    pub fn container_capacity_ml(&self, reg: &DefRegistry, id: u32) -> u64 {
+        reg.def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref())
+            .map_or(0, |it| it.container_capacity_ml())
+    }
+
+    /// Whether item `id` is a container (CONTAINER pockets
+    /// with volume in its def).
+    pub fn is_container(&self, reg: &DefRegistry, id: u32) -> bool {
+        self.container_capacity_ml(reg, id) > 0
+    }
+
+    /// Contents-pool capacity for container kind `id`: the
+    /// per-unit pocket capacity scaled by the carried
+    /// stack count (at least 1 — a ground container still
+    /// holds its contents in the per-kind model).
+    pub fn container_pool_capacity_ml(&self, reg: &DefRegistry, id: u32) -> u64 {
+        let n = self
+            .carried
+            .iter()
+            .find(|&&(s, _)| s == id)
+            .map_or(1, |&(_, n)| n.max(1)) as u64;
+        self.container_capacity_ml(reg, id) * n
+    }
+
+    /// Contents-pool weight capacity (g), same scaling.
+    /// 0 = no pocket declares a weight limit (unbounded).
+    pub fn container_pool_weight_capacity_g(&self, reg: &DefRegistry, id: u32) -> u64 {
+        let n = self
+            .carried
+            .iter()
+            .find(|&&(s, _)| s == id)
+            .map_or(1, |&(_, n)| n.max(1)) as u64;
+        reg.def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref())
+            .map_or(0, |it| it.container_weight_capacity_g())
+            * n
+    }
+
+    /// Volume (ml) of the contents of container `id`.
+    pub fn container_contents_volume_ml(&self, reg: &DefRegistry, id: u32) -> u64 {
+        self.container_contents(id)
+            .iter()
+            .map(|&(cid, n)| {
+                reg.def_by_id(Kind::Item, cid)
                     .and_then(|d| d.item.as_ref())
-                    .and_then(|it| it.weight_g)
+                    .and_then(|it| it.volume_ml)
                     .unwrap_or(0)
                     * n as u64
             })
             .sum()
+    }
+
+    /// Weight (g) of the contents of container `id`
+    /// (recursive through nested containers, cycle-safe:
+    /// the move rules refuse cycles, the depth cap is a
+    /// belt-and-braces guard).
+    pub fn container_contents_weight_g(&self, reg: &DefRegistry, id: u32) -> u64 {
+        fn rec(world: &World, reg: &DefRegistry, id: u32, depth: usize) -> u64 {
+            if depth > 8 {
+                return 0;
+            }
+            world
+                .container_contents(id)
+                .iter()
+                .map(|&(cid, n)| {
+                    let own = reg
+                        .def_by_id(Kind::Item, cid)
+                        .and_then(|d| d.item.as_ref())
+                        .and_then(|it| it.weight_g)
+                        .unwrap_or(0)
+                        * n as u64;
+                    own + rec(world, reg, cid, depth + 1)
+                })
+                .sum()
+        }
+        rec(self, reg, id, 0)
+    }
+
+    /// Add `qty` units of `item` to container `id`'s
+    /// contents pool (merges by kind). Caller checks fit.
+    pub fn container_add(&mut self, id: u32, item: u32, qty: u16) {
+        let pool = self.container_contents.entry(id).or_default();
+        if let Some(stack) = pool.iter_mut().find(|(s, _)| *s == item) {
+            stack.1 = stack.1.saturating_add(qty);
+        } else {
+            pool.push((item, qty));
+        }
+    }
+
+    /// Remove up to `qty` units of `item` from container
+    /// `id`'s pool; returns how many left.
+    pub fn container_remove(&mut self, id: u32, item: u32, qty: u16) -> u16 {
+        let Some(pool) = self.container_contents.get_mut(&id) else {
+            return 0;
+        };
+        let Some(i) = pool.iter().position(|(s, _)| *s == item) else {
+            return 0;
+        };
+        let take = qty.min(pool[i].1);
+        pool[i].1 -= take;
+        if pool[i].1 == 0 {
+            pool.remove(i);
+        }
+        if pool.is_empty() {
+            self.container_contents.remove(&id);
+        }
+        take
+    }
+
+    /// Whether container `ancestor`'s contents subtree
+    /// already contains kind `item` (cycle check for
+    /// putting a container into a container).
+    pub fn container_subtree_contains(&self, ancestor: u32, item: u32) -> bool {
+        fn rec(world: &World, id: u32, item: u32, depth: usize) -> bool {
+            if depth > 8 {
+                return false;
+            }
+            world
+                .container_contents(id)
+                .iter()
+                .any(|&(cid, _)| cid == item || rec(world, cid, item, depth + 1))
+        }
+        ancestor == item || rec(self, ancestor, item, 0)
+    }
+
+    /// Total volume capacity (ml): CONTAINER pockets of
+    /// every carried stack (declared model above).
+    pub fn volume_capacity_ml(&self, reg: &DefRegistry) -> u64 {
+        // Declared hands baseline: CDDA's naked capacity
+        // is 0 and pickup wields into the hands
+        // (`Character::volume_capacity`, character.cpp);
+        // the sim has no hands/wield-on-pickup model, so
+        // a bounded 5 L hands allowance stands in for it
+        // (without it every container-less scene would
+        // refuse all pickup). Declared, not CDDA-exact.
+        const HANDS_CAPACITY_ML: u64 = 5_000;
+        HANDS_CAPACITY_ML
+            + self
+                .carried
+                .iter()
+                .map(|&(id, n)| {
+                    self.container_capacity_ml(reg, id) * n as u64
+                })
+                .sum::<u64>()
+    }
+
+    /// Used volume (ml): pocket space in use (declared
+    /// model above).
+    pub fn volume_used_ml(&self, reg: &DefRegistry) -> u64 {
+        let mut used = 0u64;
+        for &(id, n) in &self.carried {
+            used += self.container_contents_volume_ml(reg, id);
+            if self.is_worn(id) || self.wielded_item() == Some(id) {
+                continue;
+            }
+            if self.is_container(reg, id) {
+                continue;
+            }
+            used += reg
+                .def_by_id(Kind::Item, id)
+                .and_then(|d| d.item.as_ref())
+                .and_then(|it| it.volume_ml)
+                .unwrap_or(0)
+                * n as u64;
+        }
+        used
+    }
+
+    /// Whether adding `add_ml` of pocket volume (and
+    /// `extra_capacity_ml` of new container capacity,
+    /// e.g. picking up a container itself) stays within
+    /// capacity. The volume-refusal predicate shared by
+    /// pickup / transfer / advinv moves into inventory.
+    pub fn volume_fits(&self, reg: &DefRegistry, add_ml: u64, extra_capacity_ml: u64) -> bool {
+        self.volume_used_ml(reg) + add_ml
+            <= self.volume_capacity_ml(reg) + extra_capacity_ml
+    }
+
+    /// Advinv auto-pickup marker (slice 8): the item has
+    /// an exact-name character rule (CDDA has_rule,
+    /// advanced_inv.cpp).
+    pub fn auto_pickup_enabled(&self, item_name: &str) -> bool {
+        self.autopickup.has_exact_character_rule(item_name)
+    }
+
+    /// Advinv `p` toggle (TOGGLE_AUTO_PICKUP): create /
+    /// remove the exact-name character rule; returns the
+    /// new state. One state with the manager.
+    pub fn toggle_auto_pickup(&mut self, item_name: &str) -> bool {
+        if self.autopickup.has_exact_character_rule(item_name) {
+            self.autopickup.remove_exact_character_rule(item_name);
+            false
+        } else {
+            self.autopickup.add_exact_character_rule(item_name);
+            true
+        }
     }
 
     /// Carrying capacity in grams (Lane P2), upstream's
@@ -4055,6 +7238,8 @@ impl World {
         };
         self.entities.retain(|e| e.id != id);
         self.hp.remove(&id);
+        // Slice 11: a dead NPC's record goes with it.
+        self.npcs.npcs.retain(|n| n.entity_id != id);
         let corpse = reg.id_of(Kind::Item, "corpse");
         if corpse != 0 {
             if let Some((b, i)) = self.tile_at(pos) {
@@ -4220,6 +7405,7 @@ impl World {
         let seconds = std::mem::replace(&mut self.turn_seconds, 1);
         for _ in 0..seconds {
             self.game_turn += 1;
+            self.note_day_rollover(self.game_turn - 1, self.game_turn);
             self.apply_script_due();
             // S5 turn processing (rules.rs), in the game's own
             // do_turn order of concerns: the world's fields tick
@@ -4238,7 +7424,19 @@ impl World {
             self.tick_fields(reg);
             self.tick_vehicles(reg);
             self.recompute_visibility(reg);
-            self.tick_creatures(reg);
+            // Slice 10 MONSTER_SPEED: creature ticks run
+            // at speed% cadence (100 = exactly one pass,
+            // the scene-started behaviour unchanged).
+            self.monster_move_credit += self.monster_speed_pct;
+            while self.monster_move_credit >= 100 {
+                self.monster_move_credit -= 100;
+                self.tick_creatures(reg);
+            }
+            // Slice 8: auto-notes discovery/notes over the
+            // fresh visibility, then the safemode
+            // hostile-spotted evaluation (rules.rs).
+            self.evaluate_autonotes(reg);
+            self.evaluate_safemode(reg);
         }
         // Map shift?
         if let (Some(cur), Some(last)) = (
@@ -4285,6 +7483,7 @@ impl World {
         if self.last_blocks.is_empty() {
             msgs.push(MessageT::Snapshot(Box::new(self.snapshot(reg))));
         }
+        let clock_start = self.game_turn;
         let target = self.game_turn + seconds.max(0);
         loop {
             let next_script = self
@@ -4313,6 +7512,7 @@ impl World {
             }
         }
         self.game_turn = target;
+        self.note_day_rollover(clock_start, target);
         self.apply_script_due();
         self.recompute_visibility(reg);
         msgs.extend(self.compose_flush(reg, false));
@@ -4353,6 +7553,12 @@ impl World {
     /// - `emit_empty_delta` (the per-turn path): a turn with no
     ///   changes at all still yields one empty Delta (the S2
     ///   contract — the client knows the turn happened).
+    /// Slice 12: compose a Delta/Light/Env flush without
+    /// advancing a turn (debug/editmap mutations).
+    pub fn compose_flush_pub(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        self.compose_flush(reg, false)
+    }
+
     fn compose_flush(&mut self, reg: &DefRegistry, emit_empty_delta: bool) -> Vec<MessageT> {
         let cur_blocks: Vec<SubmapBlockT> = self
             .blocks
@@ -4506,6 +7712,591 @@ impl World {
         }
         self.drain_effects(&mut msgs);
         msgs
+    }
+
+    // -----------------------------------------------------
+    // Classic-menus slice 12: debug / editmap world data
+    // + bounded mutations. Execution dispatch lives in
+    // rules.rs (execute_debug_action et al).
+    // -----------------------------------------------------
+
+    /// True when tile memory holds `pos` (seen before or
+    /// revealed) — the reveal gate's observable.
+    pub fn tile_remembered(&self, pos: [i32; 3]) -> bool {
+        self.memory.contains_key(&pos) || self.visible.contains(&pos)
+    }
+
+    /// CDDA `map_reveal(full)` bounded to the scene:
+    /// every scene tile enters tile memory at its current
+    /// terrain/furniture, and every overmap cell
+    /// overlapping the scene is marked explored. Margin
+    /// cells outside the scene stay unexplored (no
+    /// worldgen to reveal — declared).
+    pub fn debug_reveal_map(&mut self) {
+        for b in &self.blocks {
+            for (i, t) in b.tiles.iter().enumerate() {
+                let pos = [
+                    b.origin.x + (i % SUBMAP) as i32,
+                    b.origin.y + (i / SUBMAP) as i32,
+                    b.origin.z,
+                ];
+                self.memory.insert(pos, (t.terrain, t.furniture));
+                self.overmap
+                    .explored_override
+                    .insert(crate::overmap::omt_of(pos), true);
+            }
+        }
+    }
+
+    /// CDDA `normalize_body` bounded to sim state: parts
+    /// to max, effects cleared, focus 100, hunger/thirst/
+    /// pain/weariness/rest 0, stamina full. Morale/
+    /// vitamins/radiation/kcal deep state does not exist
+    /// in the sim (declared in debug.rs).
+    pub fn debug_normalize_body(&mut self, reg: &DefRegistry) {
+        self.player_parts = [100; 6];
+        self.player_effects.clear();
+        self.player_vitals.focus = 100;
+        self.player_vitals.hunger = 0;
+        self.player_vitals.thirst = 0;
+        self.player_vitals.pain = 0;
+        self.player_vitals.weariness = 0;
+        self.player_vitals.rest = 0;
+        self.player_vitals.stamina_percent = 100;
+        self.refresh_player_aggregate(reg);
+    }
+
+    /// Set the trap at `pos` (0 = none), dirty-marked —
+    /// the set_terrain/set_furniture shape.
+    pub fn set_trap(&mut self, pos: [i32; 3], trap: u32) -> bool {
+        let Some((b, i)) = self.tile_at(pos) else { return false };
+        self.blocks[b].tiles[i].trap = trap;
+        let o = &self.blocks[b].origin;
+        self.mark_dirty((o.x, o.y, o.z));
+        true
+    }
+
+    /// Set a field's intensity at `pos` (0 removes it),
+    /// dirty-marked. Intensity is bounded 0..=3 (the
+    /// sim's field model).
+    pub fn set_field(&mut self, pos: [i32; 3], field: u32, intensity: u8) -> bool {
+        let Some((b, i)) = self.tile_at(pos) else { return false };
+        let tile = &mut self.blocks[b].tiles[i];
+        if intensity == 0 {
+            if let Some(at) = tile.fields.iter().position(|(f, _)| *f == field) {
+                tile.fields.remove(at);
+                if at < tile.field_meta.len() {
+                    tile.field_meta.remove(at);
+                }
+            }
+        } else if let Some(entry) = tile.fields.iter_mut().find(|(f, _)| *f == field) {
+            entry.1 = intensity.min(3);
+        } else {
+            tile.fields.push((field, intensity.min(3)));
+            tile.field_meta.push((0, -1));
+        }
+        let o = &self.blocks[b].origin;
+        self.mark_dirty((o.x, o.y, o.z));
+        true
+    }
+
+    /// Spawn a bounded NPC (slice-11 record) at `pos`:
+    /// type_def 0 + character sprite, neutral opinion,
+    /// free_merchants faction (declared defaults; CDDA
+    /// generates a full character). Returns entity id.
+    pub fn spawn_npc_debug(&mut self, name: &str, pos: [i32; 3]) -> Option<u64> {
+        if self.tile_at(pos).is_none() {
+            return None;
+        }
+        let id = self.next_entity_id;
+        self.next_entity_id += 1;
+        let mut e = EntityT::default();
+        e.id = id;
+        e.type_def = 0;
+        e.sprite_id = Some("player_male".to_string());
+        e.pos = Some(v3(pos[0], pos[1], pos[2]));
+        e.facing = Facing::NONE;
+        e.hp_frac = 255;
+        self.entities.push(e);
+        self.hp.insert(id, PLAYER_MAX_HP);
+        self.npcs.npcs.push(crate::npc::Npc {
+            entity_id: id,
+            name: name.to_string(),
+            faction: "free_merchants".to_string(),
+            original_faction: "free_merchants".to_string(),
+            opinion: crate::npc::NpcOpinion::default(),
+            bravery: 0,
+            altruism: 0,
+            aggression: 0,
+            intelligence: 8,
+            perception: 8,
+            speech: 8,
+            attitude: crate::npc::NpcAttitude::Null,
+            items: Vec::new(),
+            mission_offer: None,
+            assigned_mission: None,
+            asked_to_follow_until: 0,
+            home_pos: pos,
+        });
+        Some(id)
+    }
+
+    /// Nearest passable unoccupied tile beside the player
+    /// (wishmonster / spawn NPC placement, bounded search
+    /// radius 2; CDDA places at a chosen/nearby tile).
+    pub fn debug_spawn_tile(&self, reg: &DefRegistry) -> Option<[i32; 3]> {
+        let p = self.player_pos()?;
+        for r in 1..=2i32 {
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs() != r && dy.abs() != r {
+                        continue;
+                    }
+                    let pos = [p[0] + dx, p[1] + dy, p[2]];
+                    if self.passable(reg, pos) && self.entity_at(pos).is_none() {
+                        return Some(pos);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// The published editmap surface (editmap.rs docs):
+    /// every scene tile at the cursor z within the
+    /// publish window, with sprite ids + glyph fallback.
+    pub fn editmap_view(&self, reg: &DefRegistry) -> crate::editmap::EditmapView {
+        let edit = self.ui.edit_state();
+        let cursor = edit.cursor;
+        let targets = crate::editmap::target_cells(edit.shape, edit.origin, cursor);
+        let player = self.player_pos();
+        let mut cells = Vec::new();
+        for b in &self.blocks {
+            if b.origin.z != cursor[2] {
+                continue;
+            }
+            for (i, t) in b.tiles.iter().enumerate() {
+                let pos = [
+                    b.origin.x + (i % SUBMAP) as i32,
+                    b.origin.y + (i / SUBMAP) as i32,
+                    cursor[2],
+                ];
+                if (pos[0] - cursor[0]).abs() > 32 || (pos[1] - cursor[1]).abs() > 24 {
+                    continue;
+                }
+                let terrain_id = reg.string_of(Kind::Terrain, t.terrain).unwrap_or("").to_string();
+                let furniture_id = if t.furniture == 0 {
+                    String::new()
+                } else {
+                    reg.string_of(Kind::Furniture, t.furniture).unwrap_or("").to_string()
+                };
+                let trap_id = if t.trap == 0 {
+                    String::new()
+                } else {
+                    reg.string_of(Kind::Trap, t.trap).unwrap_or("").to_string()
+                };
+                let field_ids: Vec<String> = t
+                    .fields
+                    .iter()
+                    .filter_map(|(f, _)| reg.string_of(Kind::Field, *f).map(str::to_string))
+                    .collect();
+                let item_ids: Vec<String> = t
+                    .items
+                    .iter()
+                    .filter_map(|(id, _)| reg.string_of(Kind::Item, *id).map(str::to_string))
+                    .collect();
+                let creature = self
+                    .entities
+                    .iter()
+                    .find(|e| {
+                        Some(e.id) != self.player_id
+                            && e.pos.as_ref().is_some_and(|q| q.x == pos[0] && q.y == pos[1] && q.z == pos[2])
+                    });
+                let creature_id = creature
+                    .and_then(|e| e.sprite_id.clone())
+                    .unwrap_or_default();
+                let (sprite_id, sprite_fallback) = if !creature_id.is_empty() {
+                    (creature_id.clone(), None)
+                } else if !furniture_id.is_empty() {
+                    (
+                        furniture_id.clone(),
+                        reg.def_by_string(Kind::Furniture, &furniture_id)
+                            .and_then(|d| d.looks_like.clone()),
+                    )
+                } else {
+                    (
+                        terrain_id.clone(),
+                        reg.def_by_string(Kind::Terrain, &terrain_id)
+                            .and_then(|d| d.looks_like.clone()),
+                    )
+                };
+                let color = reg
+                    .def_by_string(Kind::Terrain, &terrain_id)
+                    .and_then(|d| d.color.as_deref())
+                    .map(crate::ui::cdda_color)
+                    .unwrap_or(crate::ui::COL_FG);
+                cells.push(crate::editmap::EditmapCellView {
+                    pos,
+                    glyph: crate::editmap::glyph_for(&terrain_id, &furniture_id),
+                    terrain_id,
+                    furniture_id,
+                    trap_id,
+                    field_ids,
+                    item_ids,
+                    creature_id,
+                    sprite_id,
+                    sprite_fallback,
+                    color,
+                    in_target: targets.contains(&pos),
+                    is_cursor: pos == cursor,
+                    is_player: player == Some(pos),
+                    remembered: self.tile_remembered(pos),
+                    radiation: self.radiation.get(&pos).copied().unwrap_or(0),
+                });
+            }
+        }
+        crate::editmap::EditmapView {
+            cells,
+            cursor,
+            origin: edit.origin,
+            shape: edit.shape,
+            show_all: edit.show_all,
+            target_cells: targets,
+        }
+    }
+
+    /// Picker rows for a debug purpose, from real state
+    /// (def registry order preserved: kind by kind,
+    /// string-id sorted within kind).
+    pub fn debug_pick_rows(
+        &self,
+        reg: &DefRegistry,
+        purpose: &crate::debug::PickPurpose,
+    ) -> Vec<crate::debug::PickRow> {
+        use crate::debug::{PickPurpose as P, PickRow};
+        let def_rows = |kind: Kind, none_row: bool| -> Vec<PickRow> {
+            let mut rows = Vec::new();
+            if none_row {
+                rows.push(PickRow::new("(none)", "remove", ""));
+            }
+            for d in reg.defs().iter().filter(|d| d.kind == kind as i64) {
+                if d.string_id.is_empty() {
+                    continue;
+                }
+                let label = if d.name.is_empty() { d.string_id.clone() } else { d.name.clone() };
+                rows.push(PickRow::new(label, d.string_id.clone(), d.string_id.clone()));
+            }
+            rows
+        };
+        match purpose {
+            P::WishItem | P::EditAddItem => def_rows(Kind::Item, false),
+            P::SpawnMonster | P::EditSpawnMonster => def_rows(Kind::Monster, false),
+            P::EditTerrain => def_rows(Kind::Terrain, false),
+            P::EditFurniture => def_rows(Kind::Furniture, true),
+            P::EditTrap => def_rows(Kind::Trap, true),
+            P::EditField => {
+                let cursor = self.ui.edit_state().cursor;
+                let mut rows = vec![PickRow::new("-clear-", "remove all fields", "")];
+                for d in reg.defs().iter().filter(|d| d.kind == Kind::Field as i64) {
+                    if d.string_id.is_empty() {
+                        continue;
+                    }
+                    let cur = self
+                        .tile_at(cursor)
+                        .and_then(|(b, i)| {
+                            self.blocks[b].tiles[i]
+                                .fields
+                                .iter()
+                                .find(|(f, _)| *f == d.id)
+                                .map(|(_, n)| *n)
+                        })
+                        .unwrap_or(0);
+                    let label = if d.name.is_empty() { d.string_id.clone() } else { d.name.clone() };
+                    rows.push(PickRow::new(
+                        label,
+                        format!("{} intensity {cur}", d.string_id),
+                        d.string_id.clone(),
+                    ));
+                }
+                rows
+            }
+            P::EditFieldIntensity(_) => (0..=3)
+                .map(|n| {
+                    PickRow::new(
+                        if n == 0 { "-clear-".to_string() } else { format!("{n}: intensity {n}") },
+                        "",
+                        n.to_string(),
+                    )
+                })
+                .collect(),
+            P::EditItems => {
+                let cursor = self.ui.edit_state().cursor;
+                let mut rows: Vec<PickRow> = self
+                    .tile_stacks(cursor)
+                    .iter()
+                    .map(|(id, n)| {
+                        PickRow::new(
+                            format!("{} x{n}", Self::item_display_name(reg, *id)),
+                            reg.string_of(Kind::Item, *id).unwrap_or(""),
+                            format!("remove:{}", reg.string_of(Kind::Item, *id).unwrap_or("")),
+                        )
+                    })
+                    .collect();
+                rows.push(PickRow::new("Add item", "place one unit", "add").hotkey('a'));
+                rows
+            }
+            P::EditCreature(id) => {
+                let name = self
+                    .npcs
+                    .get(*id)
+                    .map(|n| n.name.clone())
+                    .unwrap_or_else(|| {
+                        self.entities
+                            .iter()
+                            .find(|e| e.id == *id)
+                            .and_then(|e| e.sprite_id.clone())
+                            .unwrap_or_else(|| "creature".to_string())
+                    });
+                vec![
+                    PickRow::new(format!("Set hit points ({name})"), format!("hp {}", self.current_hp(*id)), "hp").hotkey('h'),
+                    PickRow::new(format!("Kill ({name})"), "die + corpse", "kill").hotkey('k'),
+                ]
+            }
+            P::Skill => reg
+                .skills()
+                .iter()
+                .filter(|s| s.display_category.as_deref() != Some("none"))
+                .map(|s| {
+                    PickRow::new(
+                        s.name.clone(),
+                        format!("{} level {}", s.id, self.player_skill(&s.id)),
+                        s.id.clone(),
+                    )
+                })
+                .collect(),
+            P::SkillLevel(_) => (0..=20)
+                .map(|n| PickRow::new(format!("Level {n}"), "", n.to_string()))
+                .collect(),
+            P::Trait => reg
+                .mutations()
+                .iter()
+                .map(|m| {
+                    let have = self.player_traits.iter().any(|t| t.id == m.id);
+                    PickRow::new(
+                        m.name.clone(),
+                        format!("{}{}", m.id, if have { " (have it; Enter removes)" } else { "" }),
+                        m.id.clone(),
+                    )
+                })
+                .collect(),
+            P::Bionic => reg
+                .bionics()
+                .iter()
+                .map(|b| {
+                    let have = self.player_bionics.iter().any(|x| x.id == b.id);
+                    PickRow::new(
+                        b.name.clone(),
+                        format!("{}{}", b.id, if have { " (installed)" } else { "" }),
+                        b.id.clone(),
+                    )
+                })
+                .collect(),
+            P::Weather => ["clear", "sunny", "cloudy", "rain", "storm", "lightning"]
+                .iter()
+                .map(|w| {
+                    PickRow::new(
+                        *w,
+                        if self.weather.preset == *w { "current" } else { "" },
+                        *w,
+                    )
+                })
+                .collect(),
+            P::TimeAdvance => [
+                ("+1 minute", 60),
+                ("+10 minutes", 600),
+                ("+1 hour", 3600),
+                ("+6 hours", 21600),
+                ("+12 hours", 43200),
+                ("+1 day", 86400),
+            ]
+            .iter()
+            .map(|(label, secs)| PickRow::new(*label, format!("{secs}s"), secs.to_string()))
+            .collect(),
+            P::Direction => [
+                ('y', "Northwest", "-1,-1"),
+                ('k', "North", "0,-1"),
+                ('u', "Northeast", "1,-1"),
+                ('h', "West", "-1,0"),
+                ('l', "East", "1,0"),
+                ('b', "Southwest", "-1,1"),
+                ('j', "South", "0,1"),
+                ('n', "Southeast", "1,1"),
+            ]
+            .iter()
+            .map(|(key, label, id)| PickRow::new(*label, "", *id).hotkey(*key))
+            .collect(),
+            P::EditWho => {
+                let mut rows = vec![PickRow::new("You", self.player_name.clone(), "you")];
+                for npc in &self.npcs.npcs {
+                    rows.push(PickRow::new(
+                        npc.name.clone(),
+                        format!("NPC, {}", self.factions.display_name(&npc.faction)),
+                        npc.entity_id.to_string(),
+                    ));
+                }
+                rows
+            }
+            P::EditPlayerMenu(who) => self.edit_player_rows(reg, *who),
+            P::StatPick => [
+                ("Maximum strength", self.player_stats.strength),
+                ("Maximum dexterity", self.player_stats.dexterity),
+                ("Maximum intelligence", self.player_stats.intelligence),
+                ("Maximum perception", self.player_stats.perception),
+            ]
+            .iter()
+            .enumerate()
+            .map(|(i, (label, cur))| {
+                PickRow::new(*label, format!("currently {cur}"), i.to_string())
+            })
+            .collect(),
+            P::HpPartPick => {
+                let mut rows = vec![PickRow::new("All", "every body part", "all")];
+                for (i, name) in ["Head", "Torso", "Left arm", "Right arm", "Left leg", "Right leg"]
+                    .iter()
+                    .enumerate()
+                {
+                    rows.push(PickRow::new(
+                        *name,
+                        format!("hp {}", self.player_parts[i]),
+                        i.to_string(),
+                    ));
+                }
+                rows
+            }
+            P::DamagePartPick => ["Head", "Torso", "Left arm", "Right arm", "Left leg", "Right leg"]
+                .iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    PickRow::new(*name, format!("hp {}", self.player_parts[i]), i.to_string())
+                })
+                .collect(),
+            P::BleedPartPick => [
+                ('q', "Torso", 1),
+                ('w', "Head", 0),
+                ('a', "Left arm", 2),
+                ('s', "Right arm", 3),
+                ('z', "Left leg", 4),
+                ('x', "Right leg", 5),
+            ]
+            .iter()
+            .map(|(key, label, i)| PickRow::new(*label, "", i.to_string()).hotkey(*key))
+            .collect(),
+            P::MonsterPick => self
+                .entities
+                .iter()
+                .filter(|e| Some(e.id) != self.player_id && !self.npcs.is_npc(e.id))
+                .map(|e| {
+                    let name = e.sprite_id.clone().unwrap_or_else(|| "monster".to_string());
+                    let pos = e.pos.as_ref().map(|p| format!("({}, {}, {})", p.x, p.y, p.z)).unwrap_or_default();
+                    PickRow::new(name, format!("{pos} hp {}", self.current_hp(e.id)), e.id.to_string())
+                })
+                .collect(),
+            P::MonsterMenu(id) => vec![
+                PickRow::new("Set hit points", format!("hp {}", self.current_hp(*id)), "hp").hotkey('h'),
+                PickRow::new("Set morale", "", "morale").hotkey('o')
+                    .disabled("unavailable: no monster morale state in the sim"),
+                PickRow::new("Set aggression", "", "aggression").hotkey('a')
+                    .disabled("unavailable: no monster aggression state in the sim"),
+                PickRow::new("Add an effect", "", "effect").hotkey('E')
+                    .disabled("unavailable: no monster effect state in the sim"),
+                PickRow::new("Modify ammo", "", "ammo").hotkey('A')
+                    .disabled("unavailable: no monster ammo state in the sim"),
+                PickRow::new("Teleport", "to a tile beside you", "teleport").hotkey('e'),
+                PickRow::new("Set wander destination", "", "wander_dest").hotkey('W')
+                    .disabled("unavailable: no wander-destination state in the sim"),
+                PickRow::new("Set wander desire", "", "wander_desire").hotkey('w')
+                    .disabled("unavailable: no wander-desire state in the sim"),
+                PickRow::new("Kill", "die + corpse", "kill").hotkey('k'),
+            ],
+            P::FactionPick => self
+                .factions
+                .factions
+                .iter()
+                .map(|f| {
+                    PickRow::new(
+                        f.name.clone(),
+                        format!("{} likes_u {}", f.id, f.likes_u),
+                        f.id.clone(),
+                    )
+                })
+                .collect(),
+            P::VehiclePick => self
+                .vehicles
+                .iter()
+                .map(|v| {
+                    PickRow::new(
+                        v.name.clone(),
+                        format!("{} parts at ({}, {}, {})", v.parts.len(), v.origin[0], v.origin[1], v.origin[2]),
+                        v.id.to_string(),
+                    )
+                })
+                .collect(),
+            P::ShapePick => [
+                ('r', "Rectangle", "rect"),
+                ('f', "Filled Rectangle", "rect_filled"),
+                ('l', "Line", "line"),
+                ('c', "Filled Circle", "circle"),
+                ('p', "Point", "point"),
+            ]
+            .iter()
+            .map(|(key, label, id)| PickRow::new(*label, "", *id).hotkey(*key))
+            .collect(),
+        }
+    }
+
+    /// CDDA `character_edit_menu` rows (bounded): real
+    /// entries execute, the rest name their reason. For
+    /// an NPC target only HP/teleport/kill-shaped state
+    /// exists; player-only rows disable with reasons.
+    fn edit_player_rows(
+        &self,
+        _reg: &DefRegistry,
+        who: Option<u64>,
+    ) -> Vec<crate::debug::PickRow> {
+        use crate::debug::PickRow;
+        let player = who.is_none();
+        let only_player = "unavailable: bounded NPC record has no such state in the sim";
+        let row = |label: &str, key: char, id: &str, ok: bool, reason: &str| {
+            let r = PickRow::new(label, "", id).hotkey(key);
+            if ok { r } else { r.disabled(reason) }
+        };
+        vec![
+            row("Edit description - name, age, height or blood type", 'D', "description", false, "unavailable: no age/height/blood-type state in the sim"),
+            row("Edit skills", 's', "skills", player, only_player),
+            row("Edit theoretical skill knowledge", 'T', "theory", false, "unavailable: no theoretical-knowledge state in the sim"),
+            row("Edit proficiencies", 'P', "proficiencies", false, "unavailable: proficiencies are display state in the sim"),
+            row("Edit stats", 't', "stats", player, only_player),
+            row("Edit spells", 'l', "spells", false, "unavailable: no spell state in the sim"),
+            row("Grant items", 'i', "grant", player, only_player),
+            row("Delete (all) items", 'd', "delete_items", player, only_player),
+            row("Set radiation", 'r', "radiation", false, "unavailable: no player radiation state in the sim"),
+            row("Set hit points", 'h', "hp", true, ""),
+            row("Set stamina", 'S', "stamina", player, only_player),
+            row("Set morale", 'o', "morale", false, "unavailable: no morale state in the sim"),
+            row("Cause pain", 'p', "pain", player, only_player),
+            row("Set health", 'a', "health", false, "unavailable: no health (immune) state in the sim"),
+            row("Set needs", 'n', "needs", player, only_player),
+            row("Normalize body stats", 'N', "normalize", player, only_player),
+            row("Mutate", 'u', "mutate", player, only_player),
+            row("Edit [b]ionics", 'b', "bionics", player, only_player),
+            row("Teleport", 'e', "teleport", true, ""),
+            row("Add an effect", 'E', "effect", player, only_player),
+            row("Print temperature", 'U', "temperature", false, "unavailable: no temperature model in the sim"),
+            row("Cause asthma attack", 'k', "asthma", false, "unavailable: no asthma model in the sim"),
+            row("Edit missions (WARNING: Unstable!)", 'M', "missions", false, "unavailable: mission editing is not modelled in the sim"),
+            row("Print vars to file", 'V', "vars_file", false, "unavailable: no vars model / file export in the sim"),
+            row("Edit vars", 'v', "vars", false, "unavailable: no vars model in the sim"),
+        ]
     }
 
     fn build_block(&self, reg: &DefRegistry, b: &BlockState, vis: &BlockVis) -> SubmapBlockT {

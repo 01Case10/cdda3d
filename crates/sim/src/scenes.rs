@@ -70,6 +70,24 @@
 //!   - `[[carried]]`: `type` (Item string id), `count` — an item
 //!     stack the player starts carrying (S4; the inventory UI's
 //!     initial contents).
+//!   - `[[npc]]`: `name`, `pos` (required), `faction`
+//!     (factions.rs id, default `no_faction`), `sprite`
+//!     (default `player_male`), opinion axes `trust` /
+//!     `fear` / `value` / `anger`, personality `bravery` /
+//!     `altruism` / `aggression`, `intelligence` /
+//!     `perception` / `speech`, `attitude`
+//!     (null/follow/guard/flee/hostile), `items` (item
+//!     string ids, repeats stack), and one bounded mission
+//!     offer (`mission_name` + `mission_description` +
+//!     `mission_item` + `mission_count` +
+//!     `mission_reward_item` + `mission_reward_count`) —
+//!     a seeded NPC (Classic-menus slice 11; npc.rs).
+//!   - `[[missions]]`: `name` (required), `description`,
+//!     `origin`, `faction` (faction id), `target`, `reward`,
+//!     `type` (missiondef id), `status`
+//!     (active/completed/failed, default active),
+//!     `deadline_turn` — a bounded mission record the player
+//!     starts with (Classic-menus slice 5; missions.rs).
 //! - Top-level `ui_start` (string, S4): the UI state the world
 //!   starts in (`gameplay`/`inventory`/`crafting`/`look`/
 //!   `main-menu`); validated at world build.
@@ -236,6 +254,14 @@ pub struct Scene {
     pub vitals: Vec<(String, i64)>,
     /// Bionic power pool `[current, max]`.
     pub power: Option<[i64; 2]>,
+    /// Seeded missions (Classic-menus slice 5):
+    /// `[[missions]]` tables, in file order. Empty = the
+    /// fresh-survivor default (no missions).
+    pub missions: Vec<crate::missions::MissionSpec>,
+    /// Seeded NPCs (Classic-menus slice 11): `[[npc]]`
+    /// tables, in file order. Empty = no NPCs (the
+    /// pre-slice-11 world).
+    pub npcs: Vec<crate::npc::NpcSpec>,
 }
 
 /// Parse a document that must consist of top-level key/value
@@ -940,6 +966,8 @@ impl RawDoc {
         let mut lights = Vec::new();
         let mut weather_script = Vec::new();
         let mut carried = Vec::new();
+        let mut missions = Vec::new();
+        let mut npcs = Vec::new();
         for (tname, map) in &self.tables {
             match tname.as_str() {
                 "spawn" => {
@@ -1075,9 +1103,85 @@ impl RawDoc {
                         count: opt_int(map, "count", ctx)?.unwrap_or(1) as u16,
                     });
                 }
+                "missions" => {
+                    let ctx = "[[missions]]";
+                    let status = match opt_string(map, "status", ctx)? {
+                        Some(v) => Some(
+                            crate::missions::MissionStatus::parse(&v).ok_or_else(|| {
+                                format!(
+                                    "scene: missions.status '{v}' (use active/completed/failed)"
+                                )
+                            })?,
+                        ),
+                        None => None,
+                    };
+                    missions.push(crate::missions::MissionSpec {
+                        type_id: opt_string(map, "type", ctx)?.unwrap_or_default(),
+                        name: as_string(req(map, "name", ctx)?, "missions.name")?,
+                        description: opt_string(map, "description", ctx)?.unwrap_or_default(),
+                        origin: opt_string(map, "origin", ctx)?.unwrap_or_default(),
+                        faction: opt_string(map, "faction", ctx)?.unwrap_or_default(),
+                        target: opt_string(map, "target", ctx)?.unwrap_or_default(),
+                        reward: opt_string(map, "reward", ctx)?.unwrap_or_default(),
+                        status,
+                        deadline_turn: opt_int(map, "deadline_turn", ctx)?,
+                    });
+                }
+                "npc" => {
+                    let ctx = "[[npc]]";
+                    let attitude = match opt_string(map, "attitude", ctx)? {
+                        Some(v) => crate::npc::NpcAttitude::parse(&v).ok_or_else(|| {
+                            format!(
+                                "scene: npc.attitude '{v}' (use null/follow/guard/flee/hostile)"
+                            )
+                        })?,
+                        None => crate::npc::NpcAttitude::Null,
+                    };
+                    let mission = match opt_string(map, "mission_name", ctx)? {
+                        Some(name) => Some(crate::npc::NpcMissionOffer {
+                            name,
+                            description: opt_string(map, "mission_description", ctx)?
+                                .unwrap_or_default(),
+                            item: opt_string(map, "mission_item", ctx)?.unwrap_or_default(),
+                            count: opt_int(map, "mission_count", ctx)?.unwrap_or(1) as u16,
+                            reward_item: opt_string(map, "mission_reward_item", ctx)?
+                                .unwrap_or_default(),
+                            reward_count: opt_int(map, "mission_reward_count", ctx)?
+                                .unwrap_or(0) as u16,
+                        }),
+                        None => None,
+                    };
+                    npcs.push(crate::npc::NpcSpec {
+                        name: as_string(req(map, "name", ctx)?, "npc.name")?,
+                        pos: as_pos(req(map, "pos", ctx)?, "npc.pos")?,
+                        faction: opt_string(map, "faction", ctx)?
+                            .unwrap_or_else(|| "no_faction".to_string()),
+                        sprite: opt_string(map, "sprite", ctx)?,
+                        opinion: crate::npc::NpcOpinion {
+                            trust: opt_int(map, "trust", ctx)?.unwrap_or(0) as i32,
+                            fear: opt_int(map, "fear", ctx)?.unwrap_or(0) as i32,
+                            value: opt_int(map, "value", ctx)?.unwrap_or(0) as i32,
+                            anger: opt_int(map, "anger", ctx)?.unwrap_or(0) as i32,
+                            owed: opt_int(map, "owed", ctx)?.unwrap_or(0) as i32,
+                            sold: 0,
+                        },
+                        bravery: opt_int(map, "bravery", ctx)?.unwrap_or(0) as i32,
+                        altruism: opt_int(map, "altruism", ctx)?.unwrap_or(0) as i32,
+                        aggression: opt_int(map, "aggression", ctx)?.unwrap_or(0) as i32,
+                        intelligence: opt_int(map, "intelligence", ctx)?.unwrap_or(8) as i32,
+                        perception: opt_int(map, "perception", ctx)?.unwrap_or(8) as i32,
+                        speech: opt_int(map, "speech", ctx)?.unwrap_or(0) as i32,
+                        attitude,
+                        items: match get(map, "items") {
+                            Some(v) => as_str_array(v, "npc.items")?,
+                            None => Vec::new(),
+                        },
+                        mission,
+                    });
+                }
                 other => {
                     return Err(format!(
-                        "scene: unknown array table [[{other}]] (subset has spawn/field/items/graffiti/vehicle/vpart/light/weather_script/carried)"
+                        "scene: unknown array table [[{other}]] (subset has spawn/field/items/graffiti/vehicle/vpart/light/weather_script/carried/missions/npc)"
                     ));
                 }
             }
@@ -1114,6 +1218,8 @@ impl RawDoc {
             effects,
             vitals,
             power,
+            missions,
+            npcs,
         })
     }
 }

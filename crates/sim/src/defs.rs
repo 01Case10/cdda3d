@@ -284,6 +284,483 @@ pub struct ArmorPortion {
     pub encumbrance_max: Option<i32>,
     #[serde(default)]
     pub material_thickness: Option<f32>,
+    /// Slice 2b: portion layer override (`layers` in the
+    /// JSON); empty = the item's layers apply.
+    #[serde(default)]
+    pub layers: Vec<String>,
+    /// Slice 2b: portion material override as
+    /// (material id, covered_by_mat %, thickness) triples;
+    /// empty = the item's materials at the portion
+    /// thickness (item_factory.cpp's populate rule).
+    #[serde(default)]
+    pub materials: Vec<(String, f32, Option<f32>)>,
+}
+
+/// The `repair_item` use-action parameters (slice 2b;
+/// 0.I-1 iuse_actor.cpp `repair_item_actor::load`): the
+/// materials this tool can repair, the skill it rolls, the
+/// component cost scaling, tool quality bonus, per-attempt
+/// move cost, and the ITEM_ACTIONS id (`repair_fabric` /
+/// `repair_metal`).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct RepairInfo {
+    #[serde(default)]
+    pub materials: Vec<String>,
+    #[serde(default)]
+    pub skill: Option<String>,
+    #[serde(default)]
+    pub cost_scaling: Option<f32>,
+    #[serde(default)]
+    pub tool_quality: Option<i32>,
+    #[serde(default)]
+    pub move_cost: Option<i32>,
+    #[serde(default)]
+    pub item_action_type: Option<String>,
+}
+
+/// One entry of the slice-2b material table: the resolved
+/// `material` JSON (data/json/materials.json) fields
+/// durability/repair/protection read. Every field beyond
+/// `id` is optional — a material carries only what its
+/// JSON defines.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct MaterialDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Component item repairs of this material consume
+    /// (`repaired_with`, e.g. cotton -> cotton_patchwork).
+    #[serde(default)]
+    pub repaired_with: Option<String>,
+    #[serde(default)]
+    pub repair_difficulty: Option<i32>,
+    /// Resistance per damage type id ("bash", "cut",
+    /// "acid", "heat", "bullet", ...).
+    #[serde(default)]
+    pub resist: std::collections::BTreeMap<String, f32>,
+    /// Condition adjectives for damage levels 2..=5
+    /// (material.cpp `dmg_adj`; level <= 1 is unnamed).
+    #[serde(default)]
+    pub dmg_adj: Vec<String>,
+    #[serde(default)]
+    pub chip_resist: Option<i32>,
+}
+
+
+/// The `heal` use-action parameters (slice 6; 0.I-1
+/// iuse_actor.cpp `heal_actor::load`): instant limb/head/
+/// torso power, bandages/disinfectant power, bleed levels
+/// removed, bite/infect cure chances, move cost. Only
+/// present fields ride; the loader's derived defaults
+/// (head 0.8x limb, torso 1.5x limb, scalings 0.25x
+/// power) are applied by the heal dispatcher, not baked
+/// in here.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct HealInfo {
+    #[serde(default)]
+    pub limb_power: Option<f32>,
+    #[serde(default)]
+    pub head_power: Option<f32>,
+    #[serde(default)]
+    pub torso_power: Option<f32>,
+    #[serde(default)]
+    pub bandages_power: Option<f32>,
+    #[serde(default)]
+    pub disinfectant_power: Option<f32>,
+    #[serde(default)]
+    pub bleed: Option<i32>,
+    #[serde(default)]
+    pub bite: Option<f32>,
+    #[serde(default)]
+    pub infect: Option<f32>,
+    #[serde(default)]
+    pub move_cost: Option<i32>,
+}
+
+/// One entry of the slice-6 bionic table: the resolved
+/// `bionic` JSON (data/json/bionics.json) fields the
+/// Bionics screen + activation dispatcher read (0.I-1
+/// bionics.cpp `bionic_data::load`). Costs/capacity are
+/// joules (importer-converted from the JSON energy
+/// strings); charge_time is seconds.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct BionicDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub flags: Vec<String>,
+    #[serde(default)]
+    pub act_cost_j: Option<i64>,
+    #[serde(default)]
+    pub deact_cost_j: Option<i64>,
+    /// JSON `react_cost` (power_over_time).
+    #[serde(default)]
+    pub react_cost_j: Option<i64>,
+    #[serde(default)]
+    pub trigger_cost_j: Option<i64>,
+    #[serde(default)]
+    pub capacity_j: Option<i64>,
+    #[serde(default)]
+    pub charge_time_s: Option<i64>,
+    #[serde(default)]
+    pub fuel_options: Vec<String>,
+    #[serde(default)]
+    pub fuel_efficiency: Option<f32>,
+    #[serde(default)]
+    pub is_remote_fueled: bool,
+    #[serde(default)]
+    pub activated_on_install: bool,
+    #[serde(default)]
+    pub occupied_bodyparts: Vec<(String, i32)>,
+    #[serde(default)]
+    pub encumbrance: Vec<(String, i32)>,
+}
+
+impl BionicDef {
+    pub fn has_flag(&self, flag: &str) -> bool {
+        self.flags.iter().any(|f| f == flag)
+    }
+    /// CDDA `bionic_data::activated` (bionics.cpp load):
+    /// toggled, gun, act cost, spell, or charge time.
+    /// (spell_on_activate is not imported; no 0.I-1 bionic
+    /// sets it — declared in the slice-6 report.)
+    pub fn activatable(&self) -> bool {
+        self.has_flag("BIONIC_TOGGLED")
+            || self.has_flag("BIONIC_GUN")
+            || self.act_cost_j.unwrap_or(0) > 0
+            || self.charge_time_s.unwrap_or(0) > 0
+    }
+    pub fn toggled(&self) -> bool {
+        self.has_flag("BIONIC_TOGGLED")
+    }
+    /// Fueled = burns a fuel (fuel_options or remote).
+    pub fn fueled(&self) -> bool {
+        !self.fuel_options.is_empty() || self.is_remote_fueled
+    }
+}
+
+/// One entry of the slice-6 mutation table: the resolved
+/// `mutation` JSON (data/json/mutations/*.json). CDDA
+/// traits ARE mutation defs (mutation_data.cpp
+/// `mutation_branch::load`); `starting_trait` marks the
+/// chargen subset, `active` the activatable subset.
+/// Loader defaults (player_display/valid/purifiable
+/// true) are materialised importer-side as explicit
+/// false only.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MutationDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub points: Option<i32>,
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub starts_active: bool,
+    #[serde(default)]
+    pub cost: Option<i32>,
+    /// JSON `kcal`: activation drains stored calories.
+    #[serde(default)]
+    pub kcal: bool,
+    #[serde(default)]
+    pub thirst: bool,
+    #[serde(default)]
+    pub sleepiness: bool,
+    #[serde(default)]
+    pub mana: bool,
+    #[serde(default)]
+    pub cooldown_s: Option<i64>,
+    #[serde(default = "default_true")]
+    pub player_display: bool,
+    #[serde(default)]
+    pub starting_trait: bool,
+    #[serde(default = "default_true")]
+    pub valid: bool,
+    #[serde(default = "default_true")]
+    pub purifiable: bool,
+    #[serde(default)]
+    pub category: Vec<String>,
+    #[serde(default)]
+    pub activation_msg: Option<String>,
+}
+
+/// One entry of the slice-7 construction table: a resolved
+/// `construction` JSON entry (data/json/construction/*.json)
+/// in SOURCE order — stage order within a group is a
+/// load-order semantic (construction.cpp). Requirement
+/// groups carry LIST refs spliced and `using` bundles
+/// folded importer-side, exactly as recipes; qualities are
+/// alternative groups (any one alternative in a group
+/// satisfies it — requirements.cpp load_obj_list).
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConstructionDef {
+    pub id: String,
+    #[serde(default)]
+    pub group: String,
+    #[serde(default)]
+    pub category: String,
+    /// [[skill, level], ...]; the legacy skill+difficulty
+    /// form folds to one pair importer-side
+    /// (load_construction).
+    #[serde(default)]
+    pub required_skills: Vec<(String, i32)>,
+    #[serde(default)]
+    pub time_seconds: Option<i64>,
+    #[serde(default)]
+    pub components: Vec<Vec<(String, i64)>>,
+    #[serde(default)]
+    pub tools: Vec<Vec<(String, i64)>>,
+    #[serde(default)]
+    pub qualities: Vec<Vec<(String, i32)>>,
+    #[serde(default)]
+    pub pre_terrain: Vec<String>,
+    /// [[flag, force_terrain], ...] (load_construction).
+    #[serde(default)]
+    pub pre_flags: Vec<(String, bool)>,
+    #[serde(default)]
+    pub pre_special: Vec<String>,
+    #[serde(default)]
+    pub post_special: Vec<String>,
+    #[serde(default)]
+    pub post_terrain: Option<String>,
+    #[serde(default)]
+    pub pre_note: Option<String>,
+    #[serde(default = "default_true")]
+    pub on_display: bool,
+    #[serde(default)]
+    pub dark_craftable: bool,
+    #[serde(default)]
+    pub strict: bool,
+}
+
+impl ConstructionDef {
+    /// CDDA infers the layer from the `f_` prefix
+    /// (load_construction: pre_is_furniture /
+    /// post_is_furniture).
+    pub fn pre_is_furniture(&self) -> bool {
+        self.pre_terrain
+            .first()
+            .is_some_and(|t| t.starts_with("f_"))
+    }
+    pub fn post_is_furniture(&self) -> bool {
+        self.post_terrain
+            .as_deref()
+            .is_some_and(|t| t.starts_with("f_"))
+    }
+}
+
+/// One `construction_group` entry: the menu lists groups,
+/// each holding its stage constructions.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConstructionGroupDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// One `construction_category` entry, in file order
+/// (ALL first, FILTER last) — the menu's tab order.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConstructionCategoryDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// One entry of the slice-7 zone-type table: a resolved
+/// `LOOT_ZONE` JSON entry (data/json/loot_zones.json +
+/// zones.json; clzones.cpp zone_type::load).
+#[derive(Debug, Clone, Deserialize)]
+pub struct ZoneTypeDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub display_field: Option<String>,
+    #[serde(default)]
+    pub can_be_personal: bool,
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+/// One profession starting-item row (slice 10), flattened
+/// importer-side from the item-group entries: `count` is the
+/// JSON count, else charges (ammo/magazines), else 1;
+/// `auto_wield` / `no_auto_equip` are the custom-flags
+/// newcharacter.cpp `add_profession_items` reads.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ProfessionItem {
+    pub item: String,
+    #[serde(default = "one_u16")]
+    pub count: u16,
+    #[serde(default)]
+    pub auto_wield: bool,
+    #[serde(default)]
+    pub no_auto_equip: bool,
+}
+
+fn one_u16() -> u16 {
+    1
+}
+
+/// One entry of the slice-10 profession table: resolved
+/// `profession` JSON (professions.json + hobbies.json;
+/// `hobby` = subtype "hobby", the BACKGROUND tab).
+/// `items_both/male/female` are the outfit sets
+/// (profession.cpp load); distribution item groups yielded
+/// their first entry importer-side (declared bounded form).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ProfessionDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub name_male: Option<String>,
+    #[serde(default)]
+    pub name_female: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub points: Option<i32>,
+    #[serde(default)]
+    pub hobby: bool,
+    #[serde(default)]
+    pub skills: Vec<(String, i32)>,
+    /// Locked traits granted by the profession/hobby.
+    #[serde(default)]
+    pub traits: Vec<String>,
+    #[serde(default)]
+    pub proficiencies: Vec<String>,
+    #[serde(default)]
+    pub flags: Vec<String>,
+    /// Meta-progression achievement gate id, when present.
+    #[serde(default)]
+    pub requirement: Option<String>,
+    #[serde(default)]
+    pub items_both: Vec<ProfessionItem>,
+    #[serde(default)]
+    pub items_male: Vec<ProfessionItem>,
+    #[serde(default)]
+    pub items_female: Vec<ProfessionItem>,
+}
+
+impl ProfessionDef {
+    pub fn point_cost(&self) -> i32 {
+        self.points.unwrap_or(0)
+    }
+    pub fn has_flag(&self, flag: &str) -> bool {
+        self.flags.iter().any(|f| f == flag)
+    }
+    /// CDDA gender_appropriate_name.
+    pub fn display_name(&self, male: bool) -> &str {
+        if male {
+            self.name_male.as_deref().unwrap_or(&self.name)
+        } else {
+            self.name_female.as_deref().unwrap_or(&self.name)
+        }
+    }
+    /// Starting items for an outfit (both + male/female set).
+    pub fn items_for(&self, male_outfit: bool) -> Vec<&ProfessionItem> {
+        let mut out: Vec<&ProfessionItem> = self.items_both.iter().collect();
+        out.extend(if male_outfit { &self.items_male } else { &self.items_female });
+        out
+    }
+}
+
+/// One entry of the slice-10 skill table (skills.json), in
+/// sort_rank order -- the chargen SKILLS tab order.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SkillDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub display_category: Option<String>,
+    #[serde(default)]
+    pub sort_rank: Option<i32>,
+}
+
+/// A scenario calendar date (scenario.cpp start_of_*):
+/// hour/day/season/year, each optional in the JSON.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ScenarioDate {
+    #[serde(default)]
+    pub hour: Option<i32>,
+    #[serde(default)]
+    pub day: Option<i32>,
+    #[serde(default)]
+    pub season: Option<String>,
+    #[serde(default)]
+    pub year: Option<i32>,
+}
+
+/// One entry of the slice-10 scenario table
+/// (scenarios.json). `professions` restricts the permitted
+/// professions when non-empty (scenario.cpp
+/// permitted_professions); `forced_traits` are locked on.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ScenarioDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub points: Option<i32>,
+    #[serde(default)]
+    pub start_name: Option<String>,
+    #[serde(default)]
+    pub allowed_locs: Vec<String>,
+    #[serde(default)]
+    pub professions: Vec<String>,
+    #[serde(default)]
+    pub add_professions: Vec<String>,
+    #[serde(default)]
+    pub flags: Vec<String>,
+    #[serde(default)]
+    pub forced_traits: Vec<String>,
+    #[serde(default)]
+    pub traits: Vec<String>,
+    #[serde(default)]
+    pub forbidden_traits: Vec<String>,
+    #[serde(default)]
+    pub requirement: Option<String>,
+    #[serde(default)]
+    pub start_of_cataclysm: Option<ScenarioDate>,
+    #[serde(default)]
+    pub start_of_game: Option<ScenarioDate>,
+}
+
+impl ScenarioDef {
+    pub fn point_cost(&self) -> i32 {
+        self.points.unwrap_or(0)
+    }
+    pub fn has_flag(&self, flag: &str) -> bool {
+        self.flags.iter().any(|f| f == flag)
+    }
+}
+
+/// One start-location def (slice 10): the CHOOSE_LOCATION
+/// list entry name for a scenario's allowed_locs.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct StartLocationDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Comestible summary (P1), read importer-side from the item
@@ -390,6 +867,33 @@ pub struct ItemInfo {
     pub use_actions: Vec<String>,
     #[serde(default)]
     pub armor: Vec<ArmorPortion>,
+    /// Slice 2b: clothing warmth (root `warmth`).
+    #[serde(default)]
+    pub warmth: Option<i32>,
+    /// Slice 2b: the item's own flags (NO_REPAIR,
+    /// UNBREAKABLE, FRAGILE, STURDY, VARSIZE, FIT, layer
+    /// flags, ...). The def row's `flags` carries
+    /// ter/furn/vpart flags only, so item flags ride here.
+    #[serde(default)]
+    pub flags: Vec<String>,
+    /// Slice 2b: derived armor layers (importer-side,
+    /// item_factory.cpp's flag mapping + portion layers;
+    /// empty for non-armor).
+    #[serde(default)]
+    pub layers: Vec<String>,
+    /// Slice 2b: repair-tool parameters when the item
+    /// carries a `repair_item` use action.
+    #[serde(default)]
+    pub repair: Option<RepairInfo>,
+    /// Slice 6: heal use-action parameters when the item
+    /// carries a `heal` action (bandages, disinfectant).
+    #[serde(default)]
+    pub heal: Option<HealInfo>,
+    /// Slice 3: the item's pockets (resolved `pocket_data`,
+    /// item_pocket.cpp `pocket_data::load`). Empty when the
+    /// def carries none / pre-slice-3 defs.json.
+    #[serde(default)]
+    pub pockets: Vec<PocketInfo>,
     #[serde(default)]
     pub comestible: Option<ComestibleInfo>,
     #[serde(default)]
@@ -400,6 +904,69 @@ pub struct ItemInfo {
     pub gun: Option<GunInfo>,
     #[serde(default)]
     pub ammo: Option<AmmoInfo>,
+}
+
+/// One pocket of an item def (slice 3): CDDA
+/// `pocket_data` reduced to the fields container/volume
+/// rules read. Quantities are base units (ml / g / mm).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct PocketInfo {
+    #[serde(default = "default_pocket_type")]
+    pub pocket_type: String,
+    #[serde(default)]
+    pub max_contains_volume_ml: Option<u64>,
+    #[serde(default)]
+    pub max_contains_weight_g: Option<u64>,
+    #[serde(default)]
+    pub max_item_length_mm: Option<u64>,
+    #[serde(default)]
+    pub holster: bool,
+}
+
+fn default_pocket_type() -> String {
+    "CONTAINER".to_string()
+}
+
+impl ItemInfo {
+    /// Total CONTAINER pocket volume capacity in ml — CDDA
+    /// `item::get_total_capacity` over CONTAINER pockets
+    /// (item_contents.cpp `total_container_capacity`;
+    /// bounded: holster-full / restricted-pocket special
+    /// cases are not modelled, every CONTAINER pocket
+    /// counts its full `max_contains_volume`).
+    pub fn container_capacity_ml(&self) -> u64 {
+        self.pockets
+            .iter()
+            .filter(|p| p.pocket_type == "CONTAINER")
+            .map(|p| p.max_contains_volume_ml.unwrap_or(0))
+            .sum()
+    }
+
+    /// Total CONTAINER pocket weight capacity in grams
+    /// (0 when no pocket declares one).
+    pub fn container_weight_capacity_g(&self) -> u64 {
+        self.pockets
+            .iter()
+            .filter(|p| p.pocket_type == "CONTAINER")
+            .map(|p| p.max_contains_weight_g.unwrap_or(0))
+            .sum()
+    }
+
+    /// Whether this item is a container at all (any
+    /// CONTAINER pocket with volume).
+    pub fn is_container(&self) -> bool {
+        self.container_capacity_ml() > 0
+    }
+
+    /// Largest `max_item_length` over CONTAINER pockets
+    /// (mm), when any pocket declares one.
+    pub fn container_max_item_length_mm(&self) -> Option<u64> {
+        self.pockets
+            .iter()
+            .filter(|p| p.pocket_type == "CONTAINER")
+            .filter_map(|p| p.max_item_length_mm)
+            .max()
+    }
 }
 
 /// One entry of the item-category table (P1): the id items
@@ -612,6 +1179,32 @@ struct DefsFile {
     recipe_categories: Vec<RecipeCategory>,
     #[serde(default)]
     qualities: Vec<Quality>,
+    /// Slice 2b material table — defaulted like the rest.
+    #[serde(default)]
+    materials: Vec<MaterialDef>,
+    /// Slice 6 bionic/mutation tables — defaulted.
+    #[serde(default)]
+    bionics: Vec<BionicDef>,
+    #[serde(default)]
+    mutations: Vec<MutationDef>,
+    /// Slice 7 construction/zone tables — defaulted.
+    #[serde(default)]
+    constructions: Vec<ConstructionDef>,
+    #[serde(default)]
+    construction_groups: Vec<ConstructionGroupDef>,
+    #[serde(default)]
+    construction_categories: Vec<ConstructionCategoryDef>,
+    #[serde(default)]
+    zone_types: Vec<ZoneTypeDef>,
+    /// Slice 10 chargen tables — defaulted.
+    #[serde(default)]
+    professions: Vec<ProfessionDef>,
+    #[serde(default)]
+    skills: Vec<SkillDef>,
+    #[serde(default)]
+    scenarios: Vec<ScenarioDef>,
+    #[serde(default)]
+    start_locations: Vec<StartLocationDef>,
     #[serde(default)]
     meta: MetaInfo,
 }
@@ -640,6 +1233,32 @@ pub struct DefRegistry {
     /// the tool-quality display names.
     recipe_categories: Vec<RecipeCategory>,
     qualities: Vec<Quality>,
+    /// Slice 2b: the material table + its id index.
+    materials: Vec<MaterialDef>,
+    materials_by_id: HashMap<String, usize>,
+    /// Slice 6: bionic/mutation tables + id indices.
+    bionics: Vec<BionicDef>,
+    bionics_by_id: HashMap<String, usize>,
+    mutations: Vec<MutationDef>,
+    mutations_by_id: HashMap<String, usize>,
+    /// Slice 7: construction tables (source order) + id
+    /// indices, and the zone-type table.
+    constructions: Vec<ConstructionDef>,
+    constructions_by_id: HashMap<String, usize>,
+    construction_groups: Vec<ConstructionGroupDef>,
+    construction_groups_by_id: HashMap<String, usize>,
+    construction_categories: Vec<ConstructionCategoryDef>,
+    zone_types: Vec<ZoneTypeDef>,
+    zone_types_by_id: HashMap<String, usize>,
+    /// Slice 10 chargen tables + id indices.
+    professions: Vec<ProfessionDef>,
+    professions_by_id: HashMap<String, usize>,
+    skills: Vec<SkillDef>,
+    skills_by_id: HashMap<String, usize>,
+    scenarios: Vec<ScenarioDef>,
+    scenarios_by_id: HashMap<String, usize>,
+    start_locations: Vec<StartLocationDef>,
+    start_locations_by_id: HashMap<String, usize>,
     /// Parity P1: MOTD + tips.
     meta: MetaInfo,
 }
@@ -697,7 +1316,88 @@ impl DefRegistry {
                 recipes_by_category.entry(cat.clone()).or_default().push(i);
             }
         }
+        let materials_by_id = file
+            .materials
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.id.clone(), i))
+            .collect();
+        let bionics_by_id = file
+            .bionics
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.id.clone(), i))
+            .collect();
+        let mutations_by_id = file
+            .mutations
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.id.clone(), i))
+            .collect();
+        let constructions_by_id = file
+            .constructions
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.id.clone(), i))
+            .collect();
+        let construction_groups_by_id = file
+            .construction_groups
+            .iter()
+            .enumerate()
+            .map(|(i, g)| (g.id.clone(), i))
+            .collect();
+        let zone_types_by_id = file
+            .zone_types
+            .iter()
+            .enumerate()
+            .map(|(i, z)| (z.id.clone(), i))
+            .collect();
+        let professions_by_id = file
+            .professions
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.id.clone(), i))
+            .collect();
+        let skills_by_id = file
+            .skills
+            .iter()
+            .enumerate()
+            .map(|(i, k)| (k.id.clone(), i))
+            .collect();
+        let scenarios_by_id = file
+            .scenarios
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.id.clone(), i))
+            .collect();
+        let start_locations_by_id = file
+            .start_locations
+            .iter()
+            .enumerate()
+            .map(|(i, l)| (l.id.clone(), i))
+            .collect();
         Ok(DefRegistry {
+            materials: file.materials,
+            materials_by_id,
+            bionics: file.bionics,
+            bionics_by_id,
+            mutations: file.mutations,
+            mutations_by_id,
+            constructions: file.constructions,
+            constructions_by_id,
+            construction_groups: file.construction_groups,
+            construction_groups_by_id,
+            construction_categories: file.construction_categories,
+            zone_types: file.zone_types,
+            zone_types_by_id,
+            professions: file.professions,
+            professions_by_id,
+            skills: file.skills,
+            skills_by_id,
+            scenarios: file.scenarios,
+            scenarios_by_id,
+            start_locations: file.start_locations,
+            start_locations_by_id,
             defs: file.defs,
             by_string,
             by_id,
@@ -816,6 +1516,331 @@ impl DefRegistry {
             .map(|q| q.name.as_str())
     }
 
+    /// The slice-2b material table, in id order.
+    pub fn materials(&self) -> &[MaterialDef] {
+        &self.materials
+    }
+
+    /// One material by id, if the table knows it.
+    pub fn material(&self, id: &str) -> Option<&MaterialDef> {
+        self.materials_by_id
+            .get(id)
+            .map(|&i| &self.materials[i])
+    }
+
+    /// The slice-6 bionic table, in id order.
+    pub fn bionics(&self) -> &[BionicDef] {
+        &self.bionics
+    }
+
+    /// One bionic def by id, if the table knows it.
+    pub fn bionic(&self, id: &str) -> Option<&BionicDef> {
+        self.bionics_by_id.get(id).map(|&i| &self.bionics[i])
+    }
+
+    /// The slice-6 mutation table, in id order.
+    pub fn mutations(&self) -> &[MutationDef] {
+        &self.mutations
+    }
+
+    /// One mutation/trait def by id, if known.
+    pub fn mutation(&self, id: &str) -> Option<&MutationDef> {
+        self.mutations_by_id
+            .get(id)
+            .map(|&i| &self.mutations[i])
+    }
+
+    /// The slice-10 profession table, in id order
+    /// (professions + hobbies; `hobby` distinguishes).
+    pub fn professions(&self) -> &[ProfessionDef] {
+        &self.professions
+    }
+    pub fn profession(&self, id: &str) -> Option<&ProfessionDef> {
+        self.professions_by_id.get(id).map(|&i| &self.professions[i])
+    }
+    /// The slice-10 skill table, in sort_rank order.
+    pub fn skills(&self) -> &[SkillDef] {
+        &self.skills
+    }
+    pub fn skill(&self, id: &str) -> Option<&SkillDef> {
+        self.skills_by_id.get(id).map(|&i| &self.skills[i])
+    }
+    /// The slice-10 scenario table, in id order.
+    pub fn scenarios(&self) -> &[ScenarioDef] {
+        &self.scenarios
+    }
+    pub fn scenario(&self, id: &str) -> Option<&ScenarioDef> {
+        self.scenarios_by_id.get(id).map(|&i| &self.scenarios[i])
+    }
+    /// The slice-10 start-location table, in id order.
+    pub fn start_locations(&self) -> &[StartLocationDef] {
+        &self.start_locations
+    }
+    pub fn start_location(&self, id: &str) -> Option<&StartLocationDef> {
+        self.start_locations_by_id
+            .get(id)
+            .map(|&i| &self.start_locations[i])
+    }
+
+    /// The slice-7 construction table, in source order
+    /// (stage order within a group preserved).
+    pub fn constructions(&self) -> &[ConstructionDef] {
+        &self.constructions
+    }
+
+    /// One construction def by id, if known.
+    pub fn construction(&self, id: &str) -> Option<&ConstructionDef> {
+        self.constructions_by_id
+            .get(id)
+            .map(|&i| &self.constructions[i])
+    }
+
+    /// Every stage construction of one group, in source
+    /// (stage) order.
+    pub fn construction_stages(&self, group: &str) -> Vec<&ConstructionDef> {
+        self.constructions
+            .iter()
+            .filter(|c| c.group == group)
+            .collect()
+    }
+
+    /// The construction-group name table.
+    pub fn construction_groups(&self) -> &[ConstructionGroupDef] {
+        &self.construction_groups
+    }
+
+    /// One construction group by id, if known.
+    pub fn construction_group(
+        &self,
+        id: &str,
+    ) -> Option<&ConstructionGroupDef> {
+        self.construction_groups_by_id
+            .get(id)
+            .map(|&i| &self.construction_groups[i])
+    }
+
+    /// The construction-category table in tab order
+    /// (ALL first, FILTER last).
+    pub fn construction_categories(&self) -> &[ConstructionCategoryDef] {
+        &self.construction_categories
+    }
+
+    /// The slice-7 zone-type table, in id order (the
+    /// picker sorts by display name).
+    pub fn zone_types(&self) -> &[ZoneTypeDef] {
+        &self.zone_types
+    }
+
+    /// One zone type by id, if known.
+    pub fn zone_type(&self, id: &str) -> Option<&ZoneTypeDef> {
+        self.zone_types_by_id.get(id).map(|&i| &self.zone_types[i])
+    }
+
+    /// CDDA's damage level for a raw damage value
+    /// (itype.cpp `itype::damage_level`): 0 undamaged,
+    /// else `clamp(1 + 4*damage/4000, 0, 5)` — damage_max
+    /// is 4000 for every non-count-by-charges item
+    /// (itype.h `damage_max_`).
+    pub fn damage_level(damage: i32) -> i32 {
+        if damage <= 0 {
+            0
+        } else {
+            (1 + 4 * damage / ITEM_DAMAGE_MAX).clamp(0, 5)
+        }
+    }
+
+    /// The two-character condition indicator CDDA prints
+    /// before an item name (data/core/damage_indicators
+    /// .json defaults, colour tags dropped for the grid).
+    pub fn damage_indicator(damage: i32) -> &'static str {
+        match Self::damage_level(damage) {
+            0 => "++",
+            1 => "||",
+            2 => "|\\",
+            3 => "|.",
+            4 => "\\.",
+            _ => "XX",
+        }
+    }
+
+    /// The condition adjective for an item at `damage`:
+    /// its base (first) material's `dmg_adj` word
+    /// (material.cpp: level <= 1 is unnamed, levels 2..=5
+    /// index the four adjectives). Empty when undamaged,
+    /// lightly damaged, or the material table has no word.
+    pub fn condition_adjective(&self, def: &Def, damage: i32) -> String {
+        let level = Self::damage_level(damage);
+        if level <= 1 {
+            return String::new();
+        }
+        let Some(info) = def.item.as_ref() else {
+            return String::new();
+        };
+        let Some(base) = info.materials.first() else {
+            return String::new();
+        };
+        self.material(base)
+            .and_then(|m| m.dmg_adj.get((level - 2) as usize))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Best-case protection of one armor portion against
+    /// `damage_type`, before the damage reduction:
+    /// CDDA's `_resist` (item.cpp) — portion materials at
+    /// their own thickness, else the item's materials
+    /// averaged (equal shares; per-material portion
+    /// weights are not imported — declared) times the
+    /// portion thickness. None when no material/resist
+    /// data can answer (never invented).
+    pub fn portion_protection(
+        &self,
+        info: &ItemInfo,
+        portion: &ArmorPortion,
+        damage_type: &str,
+    ) -> Option<f32> {
+        if !portion.materials.is_empty() {
+            let mut sum = 0.0f32;
+            let mut any = false;
+            for (mat, _cover, thick) in &portion.materials {
+                if let (Some(m), Some(t)) = (self.material(mat), thick) {
+                    if let Some(r) = m.resist.get(damage_type) {
+                        sum += r * t;
+                        any = true;
+                    }
+                }
+            }
+            return any.then_some(sum);
+        }
+        let thick = portion.material_thickness?;
+        if info.materials.is_empty() {
+            return None;
+        }
+        let mut sum = 0.0f32;
+        let mut any = false;
+        for mat in &info.materials {
+            if let Some(r) = self
+                .material(mat)
+                .and_then(|m| m.resist.get(damage_type))
+            {
+                sum += r;
+                any = true;
+            }
+        }
+        any.then_some(sum / info.materials.len() as f32 * thick)
+    }
+
+    /// The Classic item-property lines for a def at raw
+    /// `damage` (slice 2b): condition, material, warmth,
+    /// layer, and per-portion coverage/encumbrance/
+    /// protection (bash/cut/acid/heat/bullet — the types
+    /// the material table carries), protection reduced by
+    /// damage exactly as CDDA's
+    /// `damage_adjusted_armor_resist` (item.cpp: x(1 -
+    /// (level-1)*0.125)). Fields the corpus cannot supply
+    /// are named, not invented. Weight/volume/length stay
+    /// with the callers that already print them.
+    pub fn item_property_lines(&self, def: &Def, damage: i32) -> Vec<String> {
+        let mut out = Vec::new();
+        let level = Self::damage_level(damage);
+        let adj = self.condition_adjective(def, damage);
+        let condition = match (level, adj.is_empty()) {
+            (0, _) => "fully intact".to_string(),
+            (1, _) => "lightly damaged".to_string(),
+            (_, false) => adj,
+            _ => "damaged".to_string(),
+        };
+        out.push(format!(
+            "Condition: {} {} (damage {damage}/{ITEM_DAMAGE_MAX})",
+            Self::damage_indicator(damage),
+            condition
+        ));
+        let Some(info) = def.item.as_ref() else {
+            out.push("Properties: (not in defs)".to_string());
+            return out;
+        };
+        if info.materials.is_empty() {
+            out.push("Material: (not in defs)".to_string());
+        } else {
+            let names: Vec<String> = info
+                .materials
+                .iter()
+                .map(|m| {
+                    self.material(m)
+                        .and_then(|md| md.name.clone())
+                        .unwrap_or_else(|| m.clone())
+                })
+                .collect();
+            out.push(format!("Material: {}", names.join(", ")));
+        }
+        if info.is_container() {
+            out.push(format!(
+                "Container capacity: {:.2} L",
+                info.container_capacity_ml() as f64 / 1000.0
+            ));
+        }
+        if !info.armor.is_empty() {
+            match info.warmth {
+                Some(w) => out.push(format!("Warmth: {w}")),
+                None => out.push("Warmth: (not in defs)".to_string()),
+            }
+            if info.layers.is_empty() {
+                out.push("Layer: (not in defs)".to_string());
+            } else {
+                let layers: Vec<&str> = info
+                    .layers
+                    .iter()
+                    .map(|l| layer_display_name(l))
+                    .collect();
+                out.push(format!("Layer: {}", layers.join(", ")));
+            }
+            let scale = 1.0f32 - (level - 1).max(0) as f32 * 0.125;
+            for portion in &info.armor {
+                let covers = if portion.covers.is_empty() {
+                    "(not in defs)".to_string()
+                } else {
+                    portion.covers.join(", ")
+                };
+                let cov = portion
+                    .coverage
+                    .map(|c| format!("{c}%"))
+                    .unwrap_or_else(|| "(not in defs)".to_string());
+                let enc = match (portion.encumbrance_min, portion.encumbrance_max) {
+                    (Some(lo), Some(hi)) if lo != hi => format!("{lo}-{hi}"),
+                    (Some(v), _) | (_, Some(v)) => format!("{v}"),
+                    (None, None) => "(not in defs)".to_string(),
+                };
+                out.push(format!(
+                    "Covers {covers}: coverage {cov}, encumbrance {enc}"
+                ));
+                let mut prot: Vec<String> = Vec::new();
+                for dt in ["bash", "cut", "acid", "heat", "bullet"] {
+                    match self.portion_protection(info, portion, dt) {
+                        Some(v) => {
+                            let v = (v * scale).max(0.0);
+                            if v >= 0.05 {
+                                prot.push(format!("{dt} {v:.1}"));
+                            }
+                        }
+                        None => prot.push(format!("{dt} (not in defs)")),
+                    }
+                }
+                if prot.is_empty() {
+                    out.push("  Protection: negligible".to_string());
+                } else {
+                    out.push(format!("  Protection: {}", prot.join(", ")));
+                }
+            }
+            if level > 1 {
+                out.push(
+                    "Protection values are reduced by damage; repair to improve them."
+                        .to_string(),
+                );
+            }
+        }
+        out
+    }
+
     /// The MOTD text from the defs `meta` section, if imported.
     pub fn motd(&self) -> Option<&str> {
         self.meta.motd.as_deref()
@@ -837,6 +1862,45 @@ impl DefRegistry {
     /// if imported.
     pub fn credits(&self) -> Option<&str> {
         self.meta.credits.as_deref()
+    }
+}
+
+/// CDDA's raw item damage ceiling (itype.h
+/// `damage_max_ = 4000`); one repair success / one damage
+/// step is `damage_scale = 1000` of it.
+pub const ITEM_DAMAGE_MAX: i32 = 4000;
+pub const ITEM_DAMAGE_STEP: i32 = 1000;
+
+/// CDDA's layer display names (item.cpp `layer_to_string`).
+pub fn layer_display_name(layer: &str) -> &str {
+    match layer {
+        "PERSONAL" => "Personal aura",
+        "SKINTIGHT" => "Close to skin",
+        "NORMAL" => "Normal",
+        "WAIST" => "Waist",
+        "OUTER" => "Outer",
+        "BELTED" => "Strapped",
+        "AURA" => "Outer aura",
+        other => other,
+    }
+}
+
+/// CDDA's armor layer order (item.h `layer_level`:
+/// PERSONAL < SKINTIGHT < NORMAL < WAIST < OUTER <
+/// BELTED < AURA) as a sort rank; unknown/absent layers
+/// rank with NORMAL (declared bounded default — the
+/// slice-2b importer derives layers for every armor
+/// item, so this only fires on def-less fixtures).
+pub fn layer_rank(layer: &str) -> i32 {
+    match layer {
+        "PERSONAL" => 0,
+        "SKINTIGHT" => 1,
+        "NORMAL" => 2,
+        "WAIST" => 3,
+        "OUTER" => 4,
+        "BELTED" => 5,
+        "AURA" => 6,
+        _ => 2,
     }
 }
 

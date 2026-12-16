@@ -117,6 +117,35 @@ install/removal skills and times at load (veh_type.cpp);
 those computed values are still not emitted (the generic's
 requirements ride instead) — a declared gap for the slice
 that first reads turret requirements.
+
+Classic-menus slice 10 (2026-12-15, chargen + worldgen):
+top-level `professions` (320 `profession` entries incl.
+121 hobbies: points, skills, locked traits, proficiencies,
+flags, requirement, starting items flattened per outfit set
+-- collections recursive, distributions first-entry declared),
+`skills` (28, sort_rank order), `scenarios` (60: points,
+allowed_locs, permitted professions, forced traits, start
+dates) and `start_locations` sections. Additive only.
+
+Classic-menus slice 3 (2026-12-15, advanced inventory /
+container contents / volume capacity): per-item `pockets`
+(the resolved `pocket_data` list: `pocket_type`,
+`max_contains_volume_ml`, `max_contains_weight_g`,
+`max_item_length_mm`, `holster` — item_pocket.cpp
+pocket_data::load). Additive only.
+
+Classic-menus slice 2b (2026-12-15, durability/repair/item
+properties): a top-level `materials` section (the resolved
+`material` entries: name, `repaired_with`, `repair_difficulty`,
+`resist` per damage type, `dmg_adj` condition adjectives,
+`chip_resist`); per-item `warmth`, item `flags`, derived
+armor `layers` (item_factory.cpp's flag->layer mapping +
+portion layers, NORMAL fallback), and the `repair_item`
+use-action parameters (`materials`/`skill`/`cost_scaling`/
+`tool_quality`/`move_cost`/`item_action_type`) when the item
+carries one; armor portions gain `layers` and portion
+`materials` ([type, covered_by_mat, thickness] triples).
+Additive only: no pre-existing field changes shape or value.
 """
 
 import argparse
@@ -811,9 +840,130 @@ def _armor_portions(entry):
             if isinstance(thick, (int, float)) \
                     and not isinstance(thick, bool):
                 portion["material_thickness"] = float(thick)
+            # Slice 2b: portion layer override + portion
+            # material override ([type, covered_by_mat,
+            # thickness] triples — the part_material inputs
+            # item_factory.cpp resolves protection from).
+            layers = as_str_list(part.get("layers"))
+            if layers:
+                portion["layers"] = layers
+            pmats = []
+            raw_mats = part.get("material")
+            if isinstance(raw_mats, list):
+                for m in raw_mats:
+                    if isinstance(m, dict) and isinstance(
+                            m.get("type"), str):
+                        cover = m.get("covered_by_mat", 100)
+                        pthick = m.get("thickness")
+                        pmats.append([
+                            m["type"],
+                            cover if isinstance(cover, (int, float))
+                            and not isinstance(cover, bool) else 100,
+                            float(pthick) if isinstance(
+                                pthick, (int, float))
+                            and not isinstance(pthick, bool) else None,
+                        ])
+            if pmats:
+                portion["materials"] = pmats
             if portion:
                 portions.append(portion)
     return portions
+
+
+def _repair_action(entry):
+    """The item's `repair_item` use-action parameters
+    (slice 2b; iuse_actor.cpp repair_item_actor::load):
+    materials it can repair, skill, cost_scaling,
+    tool_quality, move_cost, and the item_action_type
+    (repair_fabric / repair_metal). None when the item
+    carries no repair_item action."""
+    raw = entry.get("use_action")
+    actions = raw if isinstance(raw, list) else [raw]
+    for action in actions:
+        if isinstance(action, dict) \
+                and action.get("type") == "repair_item":
+            out = {}
+            mats = as_str_list(action.get("materials"))
+            if mats:
+                out["materials"] = mats
+            skill = action.get("skill")
+            if isinstance(skill, str) and skill:
+                out["skill"] = skill
+            for field in ("cost_scaling",):
+                val = action.get(field)
+                if isinstance(val, (int, float)) \
+                        and not isinstance(val, bool):
+                    out[field] = float(val)
+            for field in ("tool_quality", "move_cost"):
+                val = _int_or_none(action.get(field))
+                if val is not None:
+                    out[field] = val
+            iat = action.get("item_action_type")
+            if isinstance(iat, str) and iat:
+                out["item_action_type"] = iat
+            return out or None
+    return None
+
+
+def _heal_action(entry):
+    """The item's `heal` use-action parameters (slice 6;
+    iuse_actor.cpp heal_actor::load): limb/head/torso
+    instant power, bandages/disinfectant power, bleed
+    levels, bite/infect chances, move_cost. Only present
+    fields are emitted; defaults are the sim's (load's
+    derived defaults are NOT baked in)."""
+    raw = entry.get("use_action")
+    actions = raw if isinstance(raw, list) else [raw]
+    for action in actions:
+        if isinstance(action, dict) and action.get("type") == "heal":
+            out = {}
+            for field in ("limb_power", "head_power", "torso_power",
+                          "bandages_power", "disinfectant_power",
+                          "bite", "infect"):
+                val = action.get(field)
+                if isinstance(val, (int, float)) \
+                        and not isinstance(val, bool):
+                    out[field] = float(val)
+            for field in ("bleed", "move_cost"):
+                val = _int_or_none(action.get(field))
+                if val is not None:
+                    out[field] = val
+            return out or None
+    return None
+
+
+def _pocket_info(entry, stats):
+    """The item's pockets (slice 3): resolved `pocket_data`
+    entries in order, quantities in base units. Only the
+    fields container/volume rules read; a pocket with no
+    pocket_type defaults to CONTAINER (item_pocket.cpp
+    pocket_data::load optional default)."""
+    raw = entry.get("pocket_data")
+    if isinstance(raw, dict):
+        raw = [raw]
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for pkt in raw:
+        if not isinstance(pkt, dict):
+            continue
+        row = {}
+        ptype = pkt.get("pocket_type")
+        row["pocket_type"] = ptype if isinstance(ptype, str) and ptype \
+            else "CONTAINER"
+        vol = parse_volume_ml(pkt.get("max_contains_volume"), stats)
+        if vol is not None:
+            row["max_contains_volume_ml"] = vol
+        weight = parse_mass_g(pkt.get("max_contains_weight"), stats)
+        if weight is not None:
+            row["max_contains_weight_g"] = weight
+        length = parse_length_mm(pkt.get("max_item_length"), stats)
+        if length is not None:
+            row["max_item_length_mm"] = length
+        if pkt.get("holster") is True:
+            row["holster"] = True
+        out.append(row)
+    return out
 
 
 def extract_item_info(entry, stats):
@@ -859,6 +1009,41 @@ def extract_item_info(entry, stats):
     portions = _armor_portions(entry)
     if portions:
         info["armor"] = portions
+    # Slice 2b item properties + repair: warmth (root int),
+    # the item's own flags (NO_REPAIR / UNBREAKABLE / FRAGILE
+    # / STURDY / VARSIZE / FIT and the layer flags — item
+    # flags were never emitted on the def row, which carries
+    # ter/furn/vpart flags only), derived armor layers, and
+    # the repair_item use-action parameters.
+    warmth = _int_or_none(entry.get("warmth"))
+    if warmth is not None:
+        info["warmth"] = warmth
+    item_flags = as_str_list(entry.get("flags"))
+    if item_flags:
+        info["flags"] = item_flags
+    if portions:
+        # item_factory.cpp: all_layers from the layer flags
+        # in PERSONAL..AURA order, NORMAL when none, then
+        # unioned with every portion's own layers.
+        layers = [flag for flag in (
+            "PERSONAL", "SKINTIGHT", "NORMAL", "WAIST",
+            "OUTER", "BELTED", "AURA") if flag in item_flags]
+        if not layers:
+            layers = ["NORMAL"]
+        for portion in portions:
+            for layer in portion.get("layers", []):
+                if layer not in layers:
+                    layers.append(layer)
+        info["layers"] = layers
+    repair = _repair_action(entry)
+    if repair is not None:
+        info["repair"] = repair
+    heal = _heal_action(entry)
+    if heal is not None:
+        info["heal"] = heal
+    pockets = _pocket_info(entry, stats)
+    if pockets:
+        info["pockets"] = pockets
     subtypes = set(as_str_list(entry.get("subtypes")))
     if "comestible_type" in entry or "COMESTIBLE" in subtypes:
         comestible = {}
@@ -1293,6 +1478,623 @@ def build_qualities(by_type):
             name = qid
         out.append({"id": qid, "name": name})
     return out
+
+
+def build_materials(by_type):
+    """The material table (slice 2b): resolved `material`
+    entries (data/json/materials.json, copy-from applied by
+    the same machinery as the def kinds), sorted by id.
+    Carries what durability/repair/protection read: display
+    name, `repaired_with` component item, `repair_difficulty`,
+    `resist` per damage type, `dmg_adj` condition adjectives
+    (material.cpp dmg_adj), and `chip_resist`. Only present
+    fields are emitted."""
+    resolved, _report = resolve_entries(by_type.get("material", []))
+    out = []
+    for mid in sorted(resolved):
+        entry = resolved[mid]
+        row = {"id": mid}
+        name = entry.get("name")
+        if isinstance(name, dict):
+            name = name.get("str")
+        if isinstance(name, str) and name:
+            row["name"] = name
+        repaired = entry.get("repaired_with")
+        if isinstance(repaired, str) and repaired:
+            row["repaired_with"] = repaired
+        difficulty = _int_or_none(entry.get("repair_difficulty"))
+        if difficulty is not None:
+            row["repair_difficulty"] = difficulty
+        resist = entry.get("resist")
+        if isinstance(resist, dict):
+            clean = {k: v for k, v in resist.items()
+                     if isinstance(k, str)
+                     and isinstance(v, (int, float))
+                     and not isinstance(v, bool)}
+            if clean:
+                row["resist"] = clean
+        dmg_adj = as_str_list(entry.get("dmg_adj"))
+        if dmg_adj:
+            row["dmg_adj"] = dmg_adj
+        chip = _int_or_none(entry.get("chip_resist"))
+        if chip is not None:
+            row["chip_resist"] = chip
+        out.append(row)
+    return out
+
+
+def _energy_j(value):
+    """A CDDA energy value -> joules. Unit strings
+    ("5 J", "1 kJ", "-25 kJ"); a bare number is kJ (the
+    units assign convention, cf. _energy_drain_positive).
+    None when absent/unparseable."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(round(value * 1000))
+    if isinstance(value, str):
+        m = re.match(r"\s*(-?\d+(?:\.\d+)?)\s*(kJ|J|mJ)?\s*$", value)
+        if m:
+            factor = {"kJ": 1000, "J": 1, "mJ": 0.001}.get(m.group(2), 1000)
+            return int(round(float(m.group(1)) * factor))
+    return None
+
+
+def build_bionics(by_type):
+    """The bionic table (Classic-menus slice 6): resolved
+    `bionic` entries (data/json/bionics.json), sorted by
+    id. Carries what the Bionics screen + activation
+    dispatcher read (bionics.cpp bionic_data::load):
+    name/description, flags, act/deact/react/trigger
+    costs in joules, charge_time seconds, capacity
+    joules, fuel_options + fuel_efficiency,
+    is_remote_fueled, activated_on_install, occupied
+    bodyparts and encumbrance pairs. Only present fields
+    are emitted."""
+    resolved, _report = resolve_entries(by_type.get("bionic", []))
+    out = []
+    for bid in sorted(resolved):
+        entry = resolved[bid]
+        name, _fb = extract_name(entry, bid)
+        row = {"id": bid, "name": name}
+        desc = extract_description(entry)
+        if desc:
+            row["description"] = desc
+        flags = as_str_list(entry.get("flags"))
+        if flags:
+            row["flags"] = flags
+        for field, key in (("act_cost", "act_cost_j"),
+                           ("deact_cost", "deact_cost_j"),
+                           ("react_cost", "react_cost_j"),
+                           ("trigger_cost", "trigger_cost_j"),
+                           ("capacity", "capacity_j")):
+            val = _energy_j(entry.get(field))
+            if val is not None:
+                row[key] = val
+        stats = {"duration_unparsed": 0}
+        charge = parse_duration_s(entry.get("time"), stats)
+        if charge:
+            row["charge_time_s"] = charge
+        fuel_opts = as_str_list(entry.get("fuel_options"))
+        if fuel_opts:
+            row["fuel_options"] = fuel_opts
+        eff = entry.get("fuel_efficiency")
+        if isinstance(eff, (int, float)) and not isinstance(eff, bool):
+            row["fuel_efficiency"] = float(eff)
+        if entry.get("is_remote_fueled") is True:
+            row["is_remote_fueled"] = True
+        if entry.get("activated_on_install") is True:
+            row["activated_on_install"] = True
+        for field in ("occupied_bodyparts", "encumbrance"):
+            pairs = _pairs(entry.get(field))
+            if pairs:
+                row[field] = pairs
+        out.append(row)
+    return out
+
+
+def build_mutations(by_type):
+    """The mutation/trait table (slice 6): resolved
+    `mutation` entries (data/json/mutations/*.json),
+    sorted by id. CDDA traits ARE mutation defs
+    (mutation_data.cpp mutation_branch::load). Carries
+    what the Mutations screen + activation dispatcher
+    read: name/description, points, active,
+    starts_active, cost + drain flags (kcal/thirst/
+    sleepiness/mana), cooldown seconds (JSON `time`),
+    player_display, starting_trait, category,
+    activation_msg, valid, purifiable. Defaults follow
+    the loader (player_display/valid/purifiable true);
+    only non-default booleans are emitted."""
+    resolved, _report = resolve_entries(by_type.get("mutation", []))
+    out = []
+    for mid in sorted(resolved):
+        entry = resolved[mid]
+        name, _fb = extract_name(entry, mid)
+        row = {"id": mid, "name": name}
+        desc = extract_description(entry)
+        if desc:
+            row["description"] = desc
+        points = _int_or_none(entry.get("points"))
+        if points is not None:
+            row["points"] = points
+        for field in ("active", "starts_active", "kcal", "thirst",
+                      "sleepiness", "mana", "starting_trait"):
+            if entry.get(field) is True:
+                row[field] = True
+        cost = _int_or_none(entry.get("cost"))
+        if cost:
+            row["cost"] = cost
+        stats = {"duration_unparsed": 0}
+        cooldown = parse_duration_s(entry.get("time"), stats)
+        if cooldown:
+            row["cooldown_s"] = cooldown
+        for field in ("player_display", "valid", "purifiable"):
+            if entry.get(field) is False:
+                row[field] = False
+        category = as_str_list(entry.get("category"))
+        if category:
+            row["category"] = category
+        msg = entry.get("activation_msg")
+        if isinstance(msg, dict):
+            msg = msg.get("str")
+        if isinstance(msg, str) and msg:
+            row["activation_msg"] = msg
+        out.append(row)
+    return out
+
+
+def _quality_groups(value):
+    """Construction `qualities` -> alternative groups of
+    [id, level] pairs. CDDA load_obj_list (requirements.cpp)
+    accepts both the grouped form [[{id, level}, ...], ...]
+    (alternatives within a group) and the flat form
+    [{id, level}, ...] (each quality mandatory = its own
+    single-alternative group)."""
+    groups = []
+    if isinstance(value, list):
+        for entry in value:
+            if isinstance(entry, list):
+                group = _quality_pairs(entry)
+                if group:
+                    groups.append(group)
+            elif isinstance(entry, dict):
+                pair = _quality_pairs([entry])
+                if pair:
+                    groups.append(pair)
+    return groups
+
+
+def build_constructions(by_type, stats):
+    """The construction tables (Classic-menus slice 7):
+    `construction` entries (data/json/construction/*.json)
+    in SOURCE order — stage order within a group and the
+    group list order are load-order semantics in CDDA
+    (construction.cpp construction_menu /
+    valid_constructions_near_player), so unlike bionics
+    these are NOT sorted by id. Plus the
+    `construction_group` name table and the
+    `construction_category` tab table in file order
+    (ALL first, FILTER last).
+
+    Per construction (construction.cpp load_construction):
+    group, category (default OTHER), required_skills
+    [[skill, level], ...] (legacy skill+difficulty folds
+    to one pair, skill defaulting to fabrication), time
+    seconds, components/tools alternative groups with
+    LIST refs spliced and `using` requirement bundles
+    folded exactly as build_recipes folds them (a LIST
+    `using` entry splices the bundle's alternatives into
+    one group — requirements.cpp inline_requirements),
+    qualities as alternative groups, pre_terrain list,
+    pre_flags [[flag, force_terrain], ...], pre_special /
+    post_special name lists, post_terrain, pre_note,
+    on_display (default true), dark_craftable, strict.
+    Byproducts / do_turn_special / vehicle_start are NOT
+    imported: the sim declares those constructions'
+    yields unspawned / specials unsupported by name
+    rather than inventing item-group rolls."""
+    resolved, _report = resolve_entries(by_type.get("construction", []))
+    reqs_cache = None
+    out = []
+    for cid, entry in resolved.items():
+        row = {"id": cid}
+        group = entry.get("group")
+        if isinstance(group, str) and group:
+            row["group"] = group
+        category = entry.get("category")
+        row["category"] = category if isinstance(category, str) \
+            and category else "OTHER"
+        skills = _pairs(entry.get("required_skills"))
+        if not skills:
+            skill = entry.get("skill")
+            difficulty = _int_or_none(entry.get("difficulty"))
+            skills = [[skill if isinstance(skill, str) and skill
+                       else "fabrication",
+                       difficulty if difficulty is not None else 0]]
+        row["required_skills"] = skills
+        time_s = parse_duration_s(entry.get("time"), stats)
+        if time_s is not None:
+            row["time_seconds"] = time_s
+        comp_groups = _nested_pairs_marked(entry.get("components"))
+        tool_groups = _nested_pairs_marked(entry.get("tools"))
+        qualities = _quality_groups(entry.get("qualities"))
+        using_raw = entry.get("using")
+        using = []
+        if isinstance(using_raw, list):
+            for u in using_raw:
+                if (isinstance(u, list) and len(u) >= 2
+                        and isinstance(u[0], str)
+                        and isinstance(u[1], (int, float))):
+                    using.append((u[0], int(u[1]),
+                                  len(u) >= 3 and u[2] == "LIST"))
+        needs_reqs = bool(using) or any(
+            alt[2] for g in comp_groups + tool_groups for alt in g)
+        expanded_reqs, raw_reqs = {}, {}
+        if needs_reqs:
+            if reqs_cache is None:
+                reqs_cache = build_requirements(by_type, stats)
+            expanded_reqs, raw_reqs = reqs_cache
+
+        def plain(groups, field):
+            if any(alt[2] for g in groups for alt in g):
+                return _expand_list_refs(groups, raw_reqs, field, stats)
+            return [[[a[0], a[1]] for a in g] for g in groups]
+
+        components = plain(comp_groups, "components")
+        tools = plain(tool_groups, "tools")
+        for req_id, mult, is_list in using:
+            req = expanded_reqs.get(req_id)
+            if req is None:
+                stats["constructions_using_unresolved"] += 1
+                continue
+            for field, target in (("components", components),
+                                  ("tools", tools)):
+                if is_list:
+                    alts = [[i, c * mult] for g in req[field]
+                            for i, c in g]
+                    if alts:
+                        target.append(alts)
+                else:
+                    for g in req[field]:
+                        target.append([[i, c * mult] for i, c in g])
+            for qid, lvl in req["qualities"]:
+                for have_q in qualities:
+                    if len(have_q) == 1 and have_q[0][0] == qid:
+                        have_q[0][1] = max(have_q[0][1], lvl)
+                        break
+                else:
+                    qualities.append([[qid, lvl]])
+        if components:
+            row["components"] = components
+        if tools:
+            row["tools"] = tools
+        if qualities:
+            row["qualities"] = qualities
+        pre_terrain = as_str_list(entry.get("pre_terrain"))
+        if pre_terrain:
+            row["pre_terrain"] = pre_terrain
+        pre_flags = []
+        raw_flags = entry.get("pre_flags")
+        if isinstance(raw_flags, (str, dict)):
+            raw_flags = [raw_flags]
+        if isinstance(raw_flags, list):
+            for flag in raw_flags:
+                if isinstance(flag, str) and flag:
+                    pre_flags.append([flag, False])
+                elif isinstance(flag, dict) \
+                        and isinstance(flag.get("flag"), str):
+                    pre_flags.append(
+                        [flag["flag"],
+                         flag.get("force_terrain") is True])
+        if pre_flags:
+            row["pre_flags"] = pre_flags
+        for field in ("pre_special", "post_special"):
+            specials = as_str_list(entry.get(field))
+            if specials:
+                row[field] = specials
+        post = entry.get("post_terrain")
+        if isinstance(post, str) and post:
+            row["post_terrain"] = post
+        note = entry.get("pre_note")
+        if isinstance(note, dict):
+            note = note.get("str")
+        if isinstance(note, str) and note:
+            row["pre_note"] = note
+        if entry.get("on_display") is False:
+            row["on_display"] = False
+        if entry.get("dark_craftable") is True:
+            row["dark_craftable"] = True
+        if entry.get("strict") is True:
+            row["strict"] = True
+        out.append(row)
+    groups = []
+    resolved_groups, _ = resolve_entries(
+        by_type.get("construction_group", []))
+    for gid, entry in resolved_groups.items():
+        name, _fb = extract_name(entry, gid)
+        groups.append({"id": gid, "name": name})
+    categories = []
+    for _rel, entry in by_type.get("construction_category", []):
+        cid = entry.get("id")
+        if not isinstance(cid, str) or not cid:
+            continue
+        name, _fb = extract_name(entry, cid)
+        categories.append({"id": cid, "name": name})
+    return out, groups, categories
+
+
+def build_zone_types(by_type):
+    """The zone-type table (Classic-menus slice 7):
+    `LOOT_ZONE` entries (data/json/loot_zones.json +
+    zones.json), sorted by id (the picker sorts by display
+    name at UI time, clzones.cpp query_type). Carries
+    name/description, display_field (the field type CDDA
+    overlays on the map), can_be_personal and hidden
+    (zone_type::load, clzones.cpp)."""
+    resolved, _report = resolve_entries(by_type.get("LOOT_ZONE", []))
+    out = []
+    for zid in sorted(resolved):
+        entry = resolved[zid]
+        name, _fb = extract_name(entry, zid)
+        row = {"id": zid, "name": name}
+        desc = extract_description(entry)
+        if desc:
+            row["description"] = desc
+        field = entry.get("display_field")
+        if isinstance(field, str) and field:
+            row["display_field"] = field
+        if entry.get("can_be_personal") is True:
+            row["can_be_personal"] = True
+        if entry.get("hidden") is True:
+            row["hidden"] = True
+        out.append(row)
+    return out
+
+
+def _flatten_item_entries(entries, groups, stats, depth=0):
+    """Profession starting-item entries -> flat gear rows
+    [{item, count, auto_wield?, no_auto_equip?}] (slice 10).
+    CDDA loads these as item_groups (profession.cpp
+    load_item_group over both/male/female): a `collection`
+    group yields every entry, a `distribution` group yields
+    one weighted pick. The sim's bounded deterministic form:
+    collections flatten recursively; a distribution yields
+    its FIRST entry (declared -- no item-group rolls in the
+    sim, the slice-7 construction precedent). `count` wins,
+    else `charges` (ammo/magazines), else 1; container-item /
+    contents-item / ammo-item ride as their own gear rows;
+    custom-flags auto_wield / no_auto_equip are carried
+    (newcharacter.cpp add_profession_items). Unresolvable
+    groups/entries are counted in stats, never guessed."""
+    out = []
+    if depth > 8 or not isinstance(entries, list):
+        if entries:
+            stats["profession_items_unparsed"] += 1
+        return out
+    for entry in entries:
+        if not isinstance(entry, dict):
+            stats["profession_items_unparsed"] += 1
+            continue
+        flags = as_str_list(entry.get("custom-flags"))
+        if isinstance(entry.get("group"), str):
+            group = groups.get(entry["group"])
+            if group is None:
+                stats["profession_item_groups_missing"] += 1
+                continue
+            sub = group.get("entries") or []
+            if group.get("subtype") == "distribution":
+                sub = sub[:1]
+                stats["profession_item_distributions_first"] += 1
+            rows = _flatten_item_entries(sub, groups, stats, depth + 1)
+            for row in rows:
+                for flag in ("auto_wield", "no_auto_equip"):
+                    if flag in flags:
+                        row[flag] = True
+            out.extend(rows)
+            continue
+        # Inline sub-groups (item_group entry shape):
+        # collection yields every entry, distribution its
+        # first (declared, as for named groups above).
+        inline = None
+        if isinstance(entry.get("collection"), list):
+            inline = entry["collection"]
+        elif isinstance(entry.get("distribution"), list):
+            inline = entry["distribution"][:1]
+            stats["profession_item_distributions_first"] += 1
+        if inline is not None:
+            rows = _flatten_item_entries(inline, groups, stats,
+                                         depth + 1)
+            for row in rows:
+                for flag in ("auto_wield", "no_auto_equip"):
+                    if flag in flags:
+                        row[flag] = True
+            out.extend(rows)
+            continue
+        item = entry.get("item")
+        if not isinstance(item, str) or not item:
+            stats["profession_items_unparsed"] += 1
+            continue
+        count = _int_or_none(entry.get("count"))
+        if count is None and isinstance(entry.get("count"), list) \
+                and entry["count"]:
+            # [min, max] roll: bounded form takes the min.
+            count = _int_or_none(entry["count"][0])
+        if count is None:
+            count = _int_or_none(entry.get("charges"))
+        row = {"item": item, "count": max(1, count or 1)}
+        for flag in ("auto_wield", "no_auto_equip"):
+            if flag in flags:
+                row[flag] = True
+        out.append(row)
+        for field in ("container-item", "contents-item",
+                      "ammo-item", "entry-wrapper"):
+            extra = entry.get(field)
+            if isinstance(extra, str) and extra:
+                out.append({"item": extra, "count": 1})
+            elif isinstance(extra, list):
+                for sub_item in extra:
+                    if isinstance(sub_item, str) and sub_item:
+                        out.append({"item": sub_item, "count": 1})
+        contents_group = entry.get("contents-group")
+        if isinstance(contents_group, str) and contents_group:
+            out.extend(_flatten_item_entries(
+                [{"group": contents_group}], groups, stats,
+                depth + 1))
+    return out
+
+
+def build_professions(by_type, stats):
+    """The profession table (Classic-menus slice 10):
+    resolved `profession` entries (data/json/professions.json
+    + hobbies.json; subtype "hobby" = BACKGROUND tab,
+    profession.cpp is_hobby), sorted by id. Carries what
+    chargen reads (newcharacter.cpp set_profession /
+    set_hobbies, profession.cpp load): name (male/female
+    forms when the JSON carries them), description, points
+    (point_cost), skills [[id, level]], traits (locked
+    traits), proficiencies, flags, requirement (meta
+    progression gate id), and starting items flattened per
+    outfit set (both/male/female) by _flatten_item_entries.
+    Missions/vehicle/pets/addictions/recipes are not
+    imported (declared sim-side gaps)."""
+    groups = {}
+    for _rel, entry in by_type.get("item_group", []):
+        gid = entry.get("id")
+        if isinstance(gid, str) and gid:
+            groups[gid] = entry
+    resolved, _report = resolve_entries(by_type.get("profession", []))
+    out = []
+    for pid in sorted(resolved):
+        entry = resolved[pid]
+        name, _fb = extract_name(entry, pid)
+        row = {"id": pid, "name": name}
+        raw_name = entry.get("name")
+        if isinstance(raw_name, dict):
+            for field, key in (("name_male", "name_male"),
+                               ("name_female", "name_female")):
+                val = raw_name.get(field)
+                if isinstance(val, str) and val:
+                    row[key] = val
+        desc = extract_description(entry)
+        if desc:
+            row["description"] = desc
+        points = _int_or_none(entry.get("points"))
+        if points is not None:
+            row["points"] = points
+        if entry.get("subtype") == "hobby":
+            row["hobby"] = True
+        skills = []
+        for sk in entry.get("skills") or []:
+            if isinstance(sk, dict) and isinstance(sk.get("name"), str):
+                level = _int_or_none(sk.get("level"))
+                if level is not None:
+                    skills.append([sk["name"], level])
+        if skills:
+            row["skills"] = skills
+        for field in ("traits", "proficiencies", "flags"):
+            vals = as_str_list(entry.get(field))
+            if vals:
+                row[field] = vals
+        req = entry.get("requirement")
+        if isinstance(req, str) and req:
+            row["requirement"] = req
+        items = entry.get("items")
+        if isinstance(items, dict):
+            for outfit in ("both", "male", "female"):
+                sub = items.get(outfit)
+                entries = sub.get("entries") if isinstance(sub, dict) else None
+                rows = _flatten_item_entries(entries, groups, stats)
+                if rows:
+                    row[f"items_{outfit}"] = rows
+        out.append(row)
+    return out
+
+
+def build_skills(by_type):
+    """The skill table (slice 10): resolved `skill` entries
+    (data/json/skills.json), in sort_rank order (the chargen
+    SKILLS tab order, skill.cpp display sort). Carries name,
+    description, display_category, sort_rank."""
+    resolved, _report = resolve_entries(by_type.get("skill", []))
+    out = []
+    for sid, entry in resolved.items():
+        name, _fb = extract_name(entry, sid)
+        row = {"id": sid, "name": name}
+        desc = extract_description(entry)
+        if desc:
+            row["description"] = desc
+        cat = entry.get("display_category")
+        if isinstance(cat, str) and cat:
+            row["display_category"] = cat
+        rank = _int_or_none(entry.get("sort_rank"))
+        if rank is not None:
+            row["sort_rank"] = rank
+        out.append(row)
+    out.sort(key=lambda r: (r.get("sort_rank", 0), r["id"]))
+    return out
+
+
+def build_scenarios(by_type):
+    """The scenario table (slice 10): resolved `scenario`
+    entries (data/json/scenarios.json), sorted by id.
+    Carries what chargen reads (newcharacter.cpp
+    set_scenario, scenario.cpp load): name, description,
+    points, start_name, allowed_locs, professions (the
+    permitted-profession restriction when present),
+    add_professions, flags, forced_traits, traits,
+    forbidden_traits, requirement, and the start_of_*
+    calendar objects verbatim ({hour, day, season, year}).
+    Missions/eoc/map_extra/surround_groups/vehicle are not
+    imported (declared sim-side gaps)."""
+    resolved, _report = resolve_entries(by_type.get("scenario", []))
+    out = []
+    for sid in sorted(resolved):
+        entry = resolved[sid]
+        name, _fb = extract_name(entry, sid)
+        row = {"id": sid, "name": name}
+        desc = extract_description(entry)
+        if desc:
+            row["description"] = desc
+        points = _int_or_none(entry.get("points"))
+        if points is not None:
+            row["points"] = points
+        start_name = entry.get("start_name")
+        if isinstance(start_name, str) and start_name:
+            row["start_name"] = start_name
+        for field in ("allowed_locs", "professions",
+                      "add_professions", "flags", "forced_traits",
+                      "traits", "forbidden_traits"):
+            vals = as_str_list(entry.get(field))
+            if vals:
+                row[field] = vals
+        req = entry.get("requirement")
+        if isinstance(req, str) and req:
+            row["requirement"] = req
+        for field in ("start_of_cataclysm", "start_of_game"):
+            val = entry.get(field)
+            if isinstance(val, dict) and val:
+                row[field] = {
+                    k: val[k] for k in ("hour", "day", "season", "year")
+                    if k in val
+                }
+        out.append(row)
+    return out
+
+
+def build_start_locations(by_type):
+    """The start-location table (slice 10): resolved
+    `start_location` entries, sorted by id -- the CHOOSE_LOCATION
+    (/) list names for a scenario's allowed_locs."""
+    resolved, _report = resolve_entries(
+        by_type.get("start_location", []))
+    out = []
+    for lid in sorted(resolved):
+        entry = resolved[lid]
+        name, _fb = extract_name(entry, lid)
+        out.append({"id": lid, "name": name})
+    return out
+
 
 
 # --------------------------------------------------------------------------
@@ -2003,10 +2805,31 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
     recipes = build_recipes(by_type, p1_stats)
     recipe_categories = build_recipe_categories(by_type)
     qualities = build_qualities(by_type)
+    materials = build_materials(by_type)
+    bionics = build_bionics(by_type)
+    mutations = build_mutations(by_type)
+    constructions, construction_groups, construction_categories = \
+        build_constructions(by_type, p1_stats)
+    zone_types = build_zone_types(by_type)
+    professions = build_professions(by_type, p1_stats)
+    skills = build_skills(by_type)
+    scenarios = build_scenarios(by_type)
+    start_locations = build_start_locations(by_type)
     meta = build_meta(data_dir)
     p1_stats["item_categories"] = len(item_categories)
     p1_stats["recipe_categories"] = len(recipe_categories)
     p1_stats["qualities"] = len(qualities)
+    p1_stats["materials"] = len(materials)
+    p1_stats["bionics"] = len(bionics)
+    p1_stats["mutations"] = len(mutations)
+    p1_stats["constructions"] = len(constructions)
+    p1_stats["construction_groups"] = len(construction_groups)
+    p1_stats["construction_categories"] = len(construction_categories)
+    p1_stats["zone_types"] = len(zone_types)
+    p1_stats["professions"] = len(professions)
+    p1_stats["skills"] = len(skills)
+    p1_stats["scenarios"] = len(scenarios)
+    p1_stats["start_locations"] = len(start_locations)
     p1_stats["tips"] = len(meta["tips"])
     p1_stats["motd_chars"] = len(meta["motd"] or "")
     p1_stats["title_lines"] = len(meta["title"])
@@ -2027,6 +2850,17 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
         "recipes": recipes,
         "recipe_categories": recipe_categories,
         "qualities": qualities,
+        "materials": materials,
+        "bionics": bionics,
+        "mutations": mutations,
+        "constructions": constructions,
+        "construction_groups": construction_groups,
+        "construction_categories": construction_categories,
+        "zone_types": zone_types,
+        "professions": professions,
+        "skills": skills,
+        "scenarios": scenarios,
+        "start_locations": start_locations,
         "meta": meta,
     }
     return table, build_report
@@ -2596,6 +3430,198 @@ def run_validate(data_dir, defs_path, known_dangling_path, tile_config,
     if list_leftovers:
         failures.append(f"{list_leftovers} recipe alternatives still "
                         "reference requirement ids (LIST not expanded)")
+    # Slice 2b materials section: same recomputation
+    # discipline, plus spot checks on the repair inputs the
+    # sim reads (cotton -> cotton_patchwork, difficulty 1;
+    # steel -> welding_rod_steel).
+    expected_mats = build_materials(by_type_v)
+    actual_mats = table.get("materials", [])
+    p1_checks["materials_expected"] = len(expected_mats)
+    p1_checks["materials_actual"] = len(actual_mats)
+    if len(actual_mats) != len(expected_mats):
+        failures.append(
+            f"material count mismatch: expected {len(expected_mats)} "
+            f"from source, got {len(actual_mats)}")
+    cotton = next((m for m in actual_mats if m.get("id") == "cotton"),
+                  None)
+    cotton_ok = bool(cotton) \
+        and cotton.get("repaired_with") == "cotton_patchwork" \
+        and cotton.get("repair_difficulty") == 1
+    p1_checks["cotton_repair_inputs"] = cotton_ok
+    if not cotton_ok:
+        failures.append("material spot check failed: cotton "
+                        "repaired_with/repair_difficulty")
+    # Slice 3 pockets: backpack CONTAINER pockets sum to
+    # 25 L + 510 ml + 5 L + 5 L (storage.json), jeans > 0.
+    def _container_ml(sid):
+        d = next((x for x in defs if x.get("kind") == 5
+                  and x.get("string_id") == sid), None)
+        pockets = (d or {}).get("item", {}).get("pockets", [])
+        return sum(pk.get("max_contains_volume_ml", 0)
+                   for pk in pockets
+                   if pk.get("pocket_type") == "CONTAINER")
+    backpack_ml = _container_ml("backpack")
+    p1_checks["backpack_container_ml"] = backpack_ml
+    if backpack_ml != 35510:
+        failures.append(f"pocket spot check failed: backpack "
+                        f"container capacity {backpack_ml} != 35510")
+    # Slice 6 bionics/mutations sections: same
+    # recomputation discipline + spot checks (bio_ads
+    # act 1 kJ toggled; BIOLUM1 active cost 9 kcal;
+    # bandages heal params on the item summary).
+    expected_bionics = build_bionics(by_type_v)
+    actual_bionics = table.get("bionics", [])
+    p1_checks["bionics_expected"] = len(expected_bionics)
+    p1_checks["bionics_actual"] = len(actual_bionics)
+    if len(actual_bionics) != len(expected_bionics):
+        failures.append(
+            f"bionic count mismatch: expected {len(expected_bionics)} "
+            f"from source, got {len(actual_bionics)}")
+    bio_ads = next((b for b in actual_bionics
+                    if b.get("id") == "bio_ads"), None)
+    bio_ads_ok = bool(bio_ads) and bio_ads.get("act_cost_j") == 1000 \
+        and "BIONIC_TOGGLED" in bio_ads.get("flags", [])
+    p1_checks["bio_ads_inputs"] = bio_ads_ok
+    if not bio_ads_ok:
+        failures.append("bionic spot check failed: bio_ads act/flags")
+    expected_mutations = build_mutations(by_type_v)
+    actual_mutations = table.get("mutations", [])
+    p1_checks["mutations_expected"] = len(expected_mutations)
+    p1_checks["mutations_actual"] = len(actual_mutations)
+    if len(actual_mutations) != len(expected_mutations):
+        failures.append(
+            f"mutation count mismatch: expected "
+            f"{len(expected_mutations)} from source, got "
+            f"{len(actual_mutations)}")
+    biolum = next((m for m in actual_mutations
+                   if m.get("id") == "BIOLUM1"), None)
+    biolum_ok = bool(biolum) and biolum.get("active") is True \
+        and biolum.get("cost") == 9 and biolum.get("kcal") is True
+    p1_checks["biolum1_inputs"] = biolum_ok
+    if not biolum_ok:
+        failures.append("mutation spot check failed: BIOLUM1")
+    # Slice 7 construction/zone sections: recomputation +
+    # spot checks (constr_fence stage data, constr_pit_shallow
+    # legacy skill fold, NO_AUTO_PICKUP personal/hidden flags).
+    exp_con, exp_groups, exp_cats = build_constructions(
+        by_type_v, {"duration_unparsed": 0,
+                    "constructions_using_unresolved": 0,
+                    "list_multi_group_targets": 0,
+                    "list_unresolved": 0})
+    act_con = table.get("constructions", [])
+    p1_checks["constructions_expected"] = len(exp_con)
+    p1_checks["constructions_actual"] = len(act_con)
+    if len(act_con) != len(exp_con):
+        failures.append(
+            f"construction count mismatch: expected {len(exp_con)} "
+            f"from source, got {len(act_con)}")
+    fence = next((c for c in act_con if c.get("id") == "constr_fence"),
+                 None)
+    fence_ok = bool(fence) and fence.get("group") == "build_fence" \
+        and fence.get("pre_terrain") == ["t_fence_post"] \
+        and fence.get("post_terrain") == "t_fence" \
+        and fence.get("time_seconds") == 900
+    p1_checks["constr_fence_inputs"] = fence_ok
+    if not fence_ok:
+        failures.append("construction spot check failed: constr_fence")
+    pit = next((c for c in act_con
+                if c.get("id") == "constr_pit_shallow"), None)
+    pit_ok = bool(pit) and pit.get("required_skills") == [["survival", 0]] \
+        and pit.get("qualities") == [[["DIG", 1]]]
+    p1_checks["constr_pit_shallow_inputs"] = pit_ok
+    if not pit_ok:
+        failures.append(
+            "construction spot check failed: constr_pit_shallow")
+    p1_checks["construction_groups_actual"] = len(
+        table.get("construction_groups", []))
+    if len(table.get("construction_groups", [])) != len(exp_groups):
+        failures.append("construction group count mismatch")
+    act_cats = table.get("construction_categories", [])
+    p1_checks["construction_categories_actual"] = len(act_cats)
+    if len(act_cats) != len(exp_cats) or not act_cats \
+            or act_cats[0].get("id") != "ALL" \
+            or act_cats[-1].get("id") != "FILTER":
+        failures.append("construction category table mismatch")
+    exp_zones = build_zone_types(by_type_v)
+    act_zones = table.get("zone_types", [])
+    p1_checks["zone_types_expected"] = len(exp_zones)
+    p1_checks["zone_types_actual"] = len(act_zones)
+    if len(act_zones) != len(exp_zones):
+        failures.append(
+            f"zone type count mismatch: expected {len(exp_zones)} "
+            f"from source, got {len(act_zones)}")
+    nap = next((z for z in act_zones
+                if z.get("id") == "NO_AUTO_PICKUP"), None)
+    nap_ok = bool(nap) and nap.get("name") == "No Auto Pickup" \
+        and not nap.get("hidden")
+    p1_checks["no_auto_pickup_inputs"] = nap_ok
+    if not nap_ok:
+        failures.append("zone type spot check failed: NO_AUTO_PICKUP")
+    lig = next((z for z in act_zones
+                if z.get("id") == "LOOT_ITEM_GROUP"), None)
+    if not lig or lig.get("hidden") is not True \
+            or lig.get("can_be_personal"):
+        failures.append("zone type spot check failed: LOOT_ITEM_GROUP")
+    # Slice 10 chargen tables: recomputation + spot checks
+    # (unemployed gear/skills shape, evacuee points/locs,
+    # fabrication sort rank).
+    exp_profs = build_professions(
+        by_type_v, {"profession_items_unparsed": 0,
+                    "profession_item_groups_missing": 0,
+                    "profession_item_distributions_first": 0})
+    act_profs = table.get("professions", [])
+    p1_checks["professions_expected"] = len(exp_profs)
+    p1_checks["professions_actual"] = len(act_profs)
+    if len(act_profs) != len(exp_profs):
+        failures.append(
+            f"profession count mismatch: expected {len(exp_profs)} "
+            f"from source, got {len(act_profs)}")
+    unemployed = next((p for p in act_profs
+                       if p.get("id") == "unemployed"), None)
+    unemp_items = [r.get("item") for r in
+                   (unemployed or {}).get("items_both", [])]
+    unemp_ok = bool(unemployed) and unemployed.get("points") == 0 \
+        and "jeans" in unemp_items and "pockknife" in unemp_items
+    p1_checks["unemployed_inputs"] = unemp_ok
+    if not unemp_ok:
+        failures.append("profession spot check failed: unemployed")
+    exp_skills = build_skills(by_type_v)
+    act_skills = table.get("skills", [])
+    p1_checks["skills_expected"] = len(exp_skills)
+    p1_checks["skills_actual"] = len(act_skills)
+    if len(act_skills) != len(exp_skills):
+        failures.append("skill count mismatch")
+    fab = next((k for k in act_skills if k.get("id") == "fabrication"),
+               None)
+    if not fab or fab.get("sort_rank") != 17000:
+        failures.append("skill spot check failed: fabrication")
+    exp_scen = build_scenarios(by_type_v)
+    act_scen = table.get("scenarios", [])
+    p1_checks["scenarios_expected"] = len(exp_scen)
+    p1_checks["scenarios_actual"] = len(act_scen)
+    if len(act_scen) != len(exp_scen):
+        failures.append("scenario count mismatch")
+    evacuee = next((c for c in act_scen if c.get("id") == "evacuee"),
+                   None)
+    evac_ok = bool(evacuee) and evacuee.get("points") == 0 \
+        and "sloc_shelter_a" in evacuee.get("allowed_locs", [])
+    p1_checks["evacuee_inputs"] = evac_ok
+    if not evac_ok:
+        failures.append("scenario spot check failed: evacuee")
+    exp_locs = build_start_locations(by_type_v)
+    act_locs = table.get("start_locations", [])
+    p1_checks["start_locations_expected"] = len(exp_locs)
+    p1_checks["start_locations_actual"] = len(act_locs)
+    if len(act_locs) != len(exp_locs):
+        failures.append("start location count mismatch")
+    bandages = next((d for d in defs if d.get("kind") == 5
+                     and d.get("string_id") == "bandages"), None)
+    heal = (bandages or {}).get("item", {}).get("heal", {})
+    heal_ok = heal.get("bandages_power") == 4.0 \
+        and heal.get("bleed") == 15 and heal.get("move_cost") == 6000
+    p1_checks["bandages_heal_inputs"] = heal_ok
+    if not heal_ok:
+        failures.append("heal spot check failed: bandages params")
     meta_actual = table.get("meta", {})
     p1_checks["tips_actual"] = len(meta_actual.get("tips", []))
     p1_checks["motd_present"] = bool(meta_actual.get("motd"))

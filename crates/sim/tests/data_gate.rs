@@ -361,3 +361,99 @@ fn p1_old_format_defs_still_load() {
     assert_eq!(reg.motd(), None);
     assert!(reg.tips().is_empty());
 }
+
+/// Slice 6: bionic/mutation/heal import — counts and
+/// spot values from the 0.I-1 corpus, plus old-format
+/// tolerance (sections absent -> empty tables).
+#[test]
+fn slice6_bionic_mutation_heal_import() {
+    let reg = registry();
+    assert_eq!(reg.bionics().len(), 128, "bionic table");
+    assert_eq!(reg.mutations().len(), 959, "mutation table");
+    let ads = reg.bionic("bio_ads").expect("bio_ads");
+    assert_eq!(ads.act_cost_j, Some(1000));
+    assert!(ads.toggled() && ads.activatable());
+    let batteries = reg.bionic("bio_batteries").expect("bio_batteries");
+    assert_eq!(batteries.fuel_options, vec!["battery".to_string()]);
+    assert!(batteries.fueled());
+    assert!(reg.bionic("bio_power_storage").is_some_and(|b| !b.activatable()));
+    let biolum = reg.mutation("BIOLUM1").expect("BIOLUM1");
+    assert!(biolum.active && biolum.kcal);
+    assert_eq!(biolum.cost, Some(9));
+    assert!(reg.mutation("TOUGH").is_some_and(|m| !m.active && m.starting_trait));
+    assert!(reg.mutation("NIGHTVISION").is_some_and(|m| m.starts_active));
+    let bandages = reg
+        .def_by_string(Kind::Item, "bandages")
+        .and_then(|d| d.item.as_ref())
+        .and_then(|i| i.heal.as_ref())
+        .expect("bandages heal params");
+    assert_eq!(bandages.bandages_power, Some(4.0));
+    assert_eq!(bandages.bleed, Some(15));
+    assert_eq!(bandages.move_cost, Some(6000));
+}
+
+/// Slice 7: construction/group/category/zone-type import —
+/// counts and spot values from the 0.I-1 corpus.
+#[test]
+fn slice7_construction_zone_import() {
+    let reg = registry();
+    assert_eq!(reg.constructions().len(), 756, "construction table");
+    assert_eq!(reg.construction_groups().len(), 422, "group table");
+    assert_eq!(reg.construction_categories().len(), 15, "category table");
+    assert_eq!(reg.construction_categories()[0].id, "ALL");
+    assert_eq!(reg.construction_categories()[14].id, "FILTER");
+    assert_eq!(reg.zone_types().len(), 64, "zone type table");
+    let fence = reg.construction("constr_fence").expect("constr_fence");
+    assert_eq!(fence.group, "build_fence");
+    assert_eq!(fence.pre_terrain, vec!["t_fence_post".to_string()]);
+    assert_eq!(fence.post_terrain.as_deref(), Some("t_fence"));
+    assert_eq!(fence.time_seconds, Some(900));
+    let pit = reg.construction("constr_pit_shallow").expect("constr_pit_shallow");
+    assert_eq!(pit.required_skills, vec![("survival".to_string(), 0)]);
+    assert_eq!(pit.qualities, vec![vec![("DIG".to_string(), 1)]]);
+    let chair = reg.construction("constr_chair").expect("constr_chair");
+    assert_eq!(chair.components, vec![vec![("chair_wood".to_string(), 1)]]);
+    assert_eq!(chair.post_terrain.as_deref(), Some("f_chair"));
+    assert!(chair.post_is_furniture());
+    let nap = reg.zone_type("NO_AUTO_PICKUP").expect("NO_AUTO_PICKUP");
+    assert_eq!(nap.name, "No Auto Pickup");
+    assert!(!nap.hidden);
+    let lig = reg.zone_type("LOOT_ITEM_GROUP").expect("LOOT_ITEM_GROUP");
+    assert!(lig.hidden && !lig.can_be_personal);
+}
+
+/// Slice 10: profession/skill/scenario/start-location
+/// import — counts and spot values from the 0.I-1 corpus.
+#[test]
+fn slice10_chargen_import() {
+    let reg = registry();
+    assert_eq!(reg.professions().len(), 320, "profession table");
+    assert_eq!(
+        reg.professions().iter().filter(|p| p.hobby).count(),
+        121,
+        "hobbies are the BACKGROUND tab"
+    );
+    assert_eq!(reg.skills().len(), 28, "skill table");
+    assert_eq!(reg.skills()[0].id, "melee", "sort_rank order");
+    assert_eq!(reg.scenarios().len(), 60, "scenario table");
+    assert_eq!(reg.start_locations().len(), 110, "start locations");
+    let survivor = reg.profession("unemployed").expect("unemployed");
+    assert_eq!(survivor.name, "Survivor");
+    assert_eq!(survivor.point_cost(), 0);
+    let gear: Vec<&str> = survivor
+        .items_both
+        .iter()
+        .map(|i| i.item.as_str())
+        .collect();
+    for item in ["jeans", "longshirt", "sneakers", "pockknife"] {
+        assert!(gear.contains(&item), "survivor gear {item}: {gear:?}");
+    }
+    let driving = reg.profession("driving_license").expect("hobby");
+    assert!(driving.hobby);
+    assert!(driving.skills.contains(&("driving".to_string(), 2)));
+    let fabrication = reg.skill("fabrication").expect("fabrication");
+    assert_eq!(fabrication.sort_rank, Some(17000));
+    let evacuee = reg.scenario("evacuee").expect("evacuee");
+    assert_eq!(evacuee.point_cost(), 0);
+    assert!(evacuee.allowed_locs.contains(&"sloc_shelter_a".to_string()));
+}

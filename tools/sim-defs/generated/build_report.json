@@ -287,6 +287,10 @@
   "use_tanks": 4
  },
  "parity_p1": {
+  "bionics": 128,
+  "construction_categories": 15,
+  "construction_groups": 422,
+  "constructions": 756,
   "credits_chars": 15578,
   "description_kind0": 1108,
   "description_kind1": 659,
@@ -294,14 +298,24 @@
   "description_kind5": 9912,
   "description_kind6": 659,
   "item_categories": 36,
-  "items_with_info": 9911,
+  "items_with_info": 9912,
+  "length_unparsed": 9,
+  "materials": 193,
   "motd_chars": 4594,
+  "mutations": 959,
+  "profession_item_distributions_first": 111,
+  "profession_items_unparsed": 4,
+  "professions": 320,
   "qualities": 87,
   "recipe_categories": 14,
   "recipes_emitted": 5629,
   "recipes_raw": 5632,
+  "scenarios": 60,
+  "skills": 28,
+  "start_locations": 110,
   "tips": 138,
-  "title_lines": 18
+  "title_lines": 18,
+  "zone_types": 64
  },
  "vehicle_editing_slice0": {
   "vpart_location_empty": 2,

@@ -133,7 +133,7 @@ fn modern_options_flush_publishes_menu_view_before_ui_frame() {
     assert_eq!(view.cursor, 0);
     assert_eq!(
         view.footer.as_deref(),
-        Some("j/k move   Enter: select   t: Settings   Esc: back")
+        Some("j/k move   Enter: select   Esc/q: back")
     );
     assert!(view.cell_w > 0 && view.cell_h > 0, "cell metrics ride the wire");
     let rows = view.rows.as_ref().expect("rows present");

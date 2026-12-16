@@ -894,30 +894,55 @@ fn t_cra_requirements_wire_verdict() {
     );
 }
 
-/// CRA-08: batch crafting. SIM-CLASSIC-MISSING (no `b` arm in
-/// the sim crafting handler); mockup 02 shows "Batch: x1 [b]".
-/// Slice 3 landed single-craft execution (Joey's call) and
-/// deliberately not batch: batch size, batch time scaling
-/// and component multiplication are a follow-up decision,
-/// so this row stays ignored and the Modern menu shows no
-/// batch control (asserted in `blitz_crafting_doc`).
+/// CRA-08: batch crafting (Classic-menus slice 2). CDDA
+/// `b` CYCLE_BATCH toggles the batch list (1x..50x of the
+/// selected recipe; crafting_gui.cpp). Classic is real:
+/// the batch list/detail show the size and execution
+/// scales components, result and time (linear — defs
+/// carry no batch_time_factors, declared). Modern leg is
+/// INTERIM by Joey's rule: `b` works through the shared
+/// crafting state machine and execution scales, but no
+/// Modern batch widget/label/payload exists yet (Modern
+/// presentation not approved).
 #[test]
-#[ignore]
 fn t_cra_batch_control() {
-    // (a) Classic documents the gap: 'b' does not change the
-    // crafting state or selection.
+    // (a) Classic: `b` opens the batch list on the
+    // selected recipe; size shows in the detail and
+    // execution scales.
     let (mut classic, reg) = build_lab(MenuStyle::Classic);
-    let before = drive(&mut classic, &reg, "&");
+    drive(&mut classic, &reg, "&/pebble");
+    classic.apply_input(&reg, &enter_input()); // commit filter
     classic.apply_input(&reg, &key_input('b'));
-    let after = classic.ui_grid().row_strings();
-    assert_eq!(before, after, "Classic 'b' is a no-op in crafting today");
-    // (b) Modern: a batch control exists.
+    let rows = classic.ui_grid().row_strings();
+    assert!(contains(&rows, "1x pebble"), "batch list: {rows:?}");
+    assert!(contains(&rows, "Batch: x1"), "detail size: {rows:?}");
+    drive(&mut classic, &reg, "jj"); // batch x3
+    let rows = classic.ui_grid().row_strings();
+    assert!(contains(&rows, "Batch: x3"), "detail x3: {rows:?}");
+    let turn0 = classic.game_turn;
+    let msgs = classic.apply_input(&reg, &enter_input()); // craft x3
+    assert_eq!(classic.game_turn, turn0 + 180, "3 x 60s linear batch time");
+    assert!(has_delta(&msgs), "batch craft advances the world");
+    // (b) Modern INTERIM: same shared handler — `b` + size
+    // keys + Enter execute a scaled batch, with no Modern
+    // batch widget or label anywhere.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    let rows = drive(&mut modern, &reg, "&");
+    drive(&mut modern, &reg, "&/pebble");
+    modern.apply_input(&reg, &enter_input());
+    let msgs = modern.apply_input(&reg, &key_input('b'));
     assert!(
-        contains(&rows, "Batch"),
-        "Modern crafting shows a Batch control: {rows:?}"
+        !format!("{msgs:?}").contains("Batch"),
+        "no Modern batch payload (interim)"
     );
+    let rows = modern.ui_grid().row_strings();
+    assert!(
+        !contains(&rows, "Batch"),
+        "no Modern batch widget/label yet (interim): {rows:?}"
+    );
+    drive(&mut modern, &reg, "jj");
+    let turn0 = modern.game_turn;
+    modern.apply_input(&reg, &enter_input());
+    assert_eq!(modern.game_turn, turn0 + 180, "Modern batch executes scaled");
 }
 
 /// CHA-01..08: Character screen, 7 tabs, body-part HP,
@@ -1473,8 +1498,11 @@ fn t_wai_sleep_picker() {
 /// TAR-01..05 + TAR-07: targeting confirms/refusals and
 /// switch ammo/firing mode (slice 6 bounded sim support:
 /// selected-ammo state + Single/Burst mode; gun defs
-/// carry no mode data — named gap). TAR-06 aim remains
-/// SIM-CLASSIC-MISSING. Un-ignored, dual-drive.
+/// carry no mode data — named gap). TAR-06 aim landed
+/// in Classic-menus slice 9 (aim.rs bounded dispersion;
+/// aim display Classic-panel only, Modern document
+/// unchanged — gated in classic_menus_gate). Un-ignored,
+/// dual-drive.
 #[test]
 fn t_tar_fire_targeting_modern() {
     let mut results = Vec::new();
@@ -1492,6 +1520,9 @@ fn t_tar_fire_targeting_modern() {
             assert!(contains(&rows, "Weapon: Glock"), "Modern weapon line: {rows:?}");
             assert!(contains(&rows, "Mode: Single"), "Modern mode line: {rows:?}");
             assert!(contains(&rows, "[Switch ammo]"), "Modern ammo button: {rows:?}");
+            assert!(!contains(&rows, "Steadiness"), "Modern: no aim display (slice 9 interim)");
+        } else {
+            assert!(contains(&rows, "Steadiness:"), "Classic aim panel: {rows:?}");
         }
         let turn = world.game_turn;
         // Movement keys move the targeting cursor too
@@ -1555,10 +1586,12 @@ fn t_mnu_main_menu_modern() {
     assert_eq!(world.ui_state(), sim::ui::UiState::Options, "Settings > Options opens");
     world.apply_input(&reg, &esc_input());
     assert_eq!(world.ui_state(), sim::ui::UiState::MainMenu, "Esc back to main menu");
-    // Display-only: Enter on New Game entry does nothing.
+    // Slice 10: New Game is functional; under global
+    // Modern worldgen is interim Classic (no MenuView /
+    // HudView publish), gated in classic_menus_gate.
     world.apply_input(&reg, &key_input('n'));
     world.apply_input(&reg, &enter_input());
-    assert_eq!(world.ui_state(), sim::ui::UiState::MainMenu, "New Game stays display-only");
+    assert_eq!(world.ui_state(), sim::ui::UiState::WorldGen, "New Game opens worldgen interim");
 }
 
 /// MNU-04: the Menu style control (mockup 05, slice 1).
@@ -2125,103 +2158,354 @@ fn t_video_confirm_rows_both_styles() {
 }
 
 /// OVM-01/02/06: overmap opens, cursor travels, closes.
-/// SIM-CLASSIC-MISSING: no `m` state or key arm in the sim.
-/// Un-ignore in slice M4 (after the synthetic overmap lands).
+/// Un-ignored in Classic-menus slice 4: Classic `m`
+/// (CDDA DEFAULTMODE "View map") opens the synthetic
+/// scene-derived overmap (OVERMAP context: directions,
+/// CENTER 0, notes/danger/toggles/search/destination —
+/// classic_menus_gate drives the full key set).
+/// INTERIM Modern leg, stated explicitly: the overmap
+/// has no Modern renderer yet, so under global Modern it
+/// renders the Classic glyph grid with no MenuView /
+/// HudView publish. This asserts that interim behaviour,
+/// NOT Modern equivalence; the Modern overmap slice
+/// (engine sprite layer over the published sprite ids,
+/// overmap.rs) must replace leg (b) with a real Modern
+/// screen.
 #[test]
-#[ignore]
 fn t_ovm_open_and_cursor() {
-    // (a) Classic documents the gap: 'm' opens nothing.
+    // (a) Classic: 'm' opens, cursor travels east and
+    // centers back on the player with 0, Esc closes.
+    // No turn anywhere.
     let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let turn = classic.game_turn;
     classic.apply_input(&reg, &key_input('m'));
     assert_eq!(
         classic.ui_state(),
-        sim::ui::UiState::Gameplay,
-        "Classic 'm' is unbound in the sim today"
+        sim::ui::UiState::Overmap,
+        "Classic 'm' opens the overmap"
     );
-    // (b) Modern: an Overmap screen exists.
+    let rows = classic.ui_grid().row_strings();
+    assert!(contains(&rows, "Overmap"), "overmap grid: {rows:?}");
+    assert_eq!(classic.overmap_view(&reg).cursor, [0, 0, 0]);
+    drive(&mut classic, &reg, "ll");
+    assert_eq!(classic.overmap_view(&reg).cursor, [2, 0, 0], "cursor travels");
+    drive(&mut classic, &reg, "0");
+    assert_eq!(classic.overmap_view(&reg).cursor, [0, 0, 0], "CENTER on player");
+    classic.apply_input(&reg, &esc_input());
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
+    assert_eq!(classic.game_turn, turn, "overmap is not a turn");
+
+    // (b) Modern interim: same Classic grid, no publish.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    modern.apply_input(&reg, &key_input('m'));
-    let rows = modern.ui_grid().row_strings();
-    assert!(
-        contains(&rows, "Overmap"),
-        "Modern 'm' opens an Overmap screen: {rows:?}"
+    let msgs = modern.apply_input(&reg, &key_input('m'));
+    assert_eq!(
+        modern.ui_state(),
+        sim::ui::UiState::Overmap,
+        "Modern interim 'm' opens Classic-grid overmap"
     );
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+        "interim: no MenuView for overmap yet"
+    );
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "interim: no HudView seating for overmap yet"
+    );
+    let rows = modern.ui_grid().row_strings();
+    assert!(contains(&rows, "Overmap"), "interim grid: {rows:?}");
+    modern.apply_input(&reg, &esc_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
 }
 
 /// ADV-01..03: advanced inventory opens, picks a source,
-/// moves items. SIM-CLASSIC-MISSING: no `/` state in the sim
-/// (`/` is the selector-family filter key).
-/// Un-ignore in slice M4.
+/// moves items. Un-ignored in Classic-menus slice 3:
+/// Classic `/` (CDDA `advinv`) is a real two-pane screen
+/// (ADVANCED_INVENTORY sources, Enter moves single).
+/// INTERIM Modern leg, stated explicitly: advanced
+/// inventory has no Modern renderer yet, so under global
+/// Modern it renders the Classic grid with no MenuView /
+/// HudView publish — the FO4 transfer screen remains
+/// Modern's Pickup/Drop screen. This asserts that interim
+/// behaviour, NOT Modern equivalence; the Modern advinv
+/// slice must replace leg (b) with a real Modern screen.
 #[test]
-#[ignore]
 fn t_adv_two_pane_move() {
-    // (a) Classic documents the gap: '/' opens nothing from
-    // Gameplay (it is a no-op turn there).
+    // (a) Classic: '/' opens the two-pane screen, source
+    // selection + Enter moves the west hammer into the
+    // inventory pane in one turn.
     let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let turn = classic.game_turn;
     classic.apply_input(&reg, &key_input('/'));
     assert_eq!(
         classic.ui_state(),
-        sim::ui::UiState::Gameplay,
-        "Classic '/' is unbound from Gameplay in the sim today"
+        sim::ui::UiState::AdvancedInventory,
+        "Classic '/' opens advanced inventory"
     );
-    // (b) Modern: an Advanced inventory screen exists.
-    let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    modern.apply_input(&reg, &key_input('/'));
-    let rows = modern.ui_grid().row_strings();
+    let rows = classic.ui_grid().row_strings();
     assert!(
-        contains(&rows, "Advanced"),
-        "Modern '/' opens an Advanced inventory: {rows:?}"
+        contains(&rows, "Advanced Inventory Manager"),
+        "two-pane title: {rows:?}"
     );
-}
-
-/// MIS-01..06, MIS-09: the M3 stub menus (missions, factions,
-/// bionics, mutations, medical, sort armor, list items).
-/// SIM-CLASSIC-MISSING: no states or key arms in the sim.
-/// Un-ignore in slice M3 (after the stubs land).
-#[test]
-#[ignore]
-fn t_mis_stubs_open() {
-    // (a) Classic documents the gap: 'M' and 'p' open nothing.
-    let (mut classic, reg) = build_lab(MenuStyle::Classic);
-    classic.apply_input(&reg, &key_input('M'));
+    assert!(contains(&rows, "Inventory"), "left pane: {rows:?}");
+    assert!(
+        contains(&rows, "Directly below you"),
+        "right pane: {rows:?}"
+    );
+    assert_eq!(classic.game_turn, turn, "opening is not a turn");
+    // Focus right pane, select West (4), Enter moves the
+    // hammer to the inventory pane.
+    drive(&mut classic, &reg, "l4");
+    let rows = classic.ui_grid().row_strings();
+    assert!(contains(&rows, "West"), "west source: {rows:?}");
+    assert!(contains(&rows, "hammer"), "hammer row: {rows:?}");
+    classic.apply_input(&reg, &enter_input());
+    assert_eq!(classic.game_turn, turn + 1, "single move = one turn");
+    assert!(
+        classic.tile_stacks([7, 8, 0]).is_empty(),
+        "hammer left the west tile"
+    );
+    let hammer = reg.id_of(sim::Kind::Item, "hammer");
+    assert!(
+        classic
+            .carried_items()
+            .iter()
+            .any(|&(id, n)| id == hammer && n == 1),
+        "hammer carried after advinv move"
+    );
+    classic.apply_input(&reg, &esc_input());
     assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
-    classic.apply_input(&reg, &key_input('p'));
-    assert_eq!(
-        classic.ui_state(),
-        sim::ui::UiState::Gameplay,
-        "Classic 'M'/'p' are unbound in the sim today"
-    );
-    // (b) Modern: a Missions screen exists.
+
+    // (b) Modern interim: same Classic grid, no publish;
+    // the FO4 transfer screen is untouched (g still opens
+    // the Pickup transfer state, not advinv).
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    modern.apply_input(&reg, &key_input('M'));
+    let msgs = modern.apply_input(&reg, &key_input('/'));
+    assert_eq!(
+        modern.ui_state(),
+        sim::ui::UiState::AdvancedInventory,
+        "Modern interim '/' opens Classic-grid advinv"
+    );
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+        "interim: no MenuView for advinv yet"
+    );
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "interim: no HudView seating for advinv yet"
+    );
     let rows = modern.ui_grid().row_strings();
     assert!(
-        contains(&rows, "Missions"),
-        "Modern 'M' opens a Missions screen: {rows:?}"
+        contains(&rows, "Advanced Inventory Manager"),
+        "Modern interim advinv grid: {rows:?}"
+    );
+    modern.apply_input(&reg, &esc_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
+    drive(&mut modern, &reg, "hg");
+    assert_eq!(
+        modern.ui_state(),
+        sim::ui::UiState::Pickup,
+        "FO4 transfer remains Modern's pickup screen"
     );
 }
 
-/// HLP-01/02: searchable Help (keybinding list) and real
-/// Options. SIM-CLASSIC-MISSING: no Help state; Options is
-/// display-only. Un-ignore in slice M3 / slice 1.
+/// MIS-01/02/09 (landed): missions (`M`), factions
+/// (`#`) and diary (`)`) open real Classic screens over
+/// bounded sim state (Classic-menus slice 5; list items
+/// landed slice 1). INTERIM Modern leg, stated
+/// explicitly: no Modern renderer/MenuView yet, so under
+/// global Modern they render the Classic grid with no
+/// HudView seating — this asserts that interim behaviour,
+/// NOT Modern equivalence. Bionics/mutations/medical/
+/// sort-armor landed in slice 6 and construction/zones
+/// in slice 7 (`t_mis_stubs_open` below, now live).
 #[test]
-#[ignore]
-fn t_hlp_searchable_help() {
-    // (a) Classic documents the gap: '?' opens nothing.
+fn t_mis_missions_factions_diary_open() {
+    // (a) Classic: M/#/) open their screens, no turn.
     let (mut classic, reg) = build_lab(MenuStyle::Classic);
-    classic.apply_input(&reg, &key_input('?'));
-    assert_eq!(
-        classic.ui_state(),
-        sim::ui::UiState::Gameplay,
-        "Classic '?' is unbound in the sim today"
-    );
-    // (b) Modern: a Help screen listing keybindings exists.
+    let turn = classic.game_turn;
+    for (opener, want, token) in [
+        ('M', sim::ui::UiState::Missions, "Your missions"),
+        ('#', sim::ui::UiState::Factions, "YOUR FACTION"),
+        (')', sim::ui::UiState::Diary, "pages: 0"),
+    ] {
+        classic.apply_input(&reg, &key_input(opener));
+        assert_eq!(classic.ui_state(), want, "Classic {opener}");
+        let rows = classic.ui_grid().row_strings();
+        assert!(contains(&rows, token), "Classic {opener}: {rows:?}");
+        classic.apply_input(&reg, &esc_input());
+        assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
+    }
+    assert_eq!(classic.game_turn, turn, "info screens are not turns");
+    // (b) Modern interim: same Classic grids, no publish.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    modern.apply_input(&reg, &key_input('?'));
+    for (opener, want, token) in [
+        ('M', sim::ui::UiState::Missions, "Your missions"),
+        ('#', sim::ui::UiState::Factions, "YOUR FACTION"),
+        (')', sim::ui::UiState::Diary, "pages: 0"),
+    ] {
+        let msgs = modern.apply_input(&reg, &key_input(opener));
+        assert_eq!(modern.ui_state(), want, "Modern interim {opener}");
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+            "interim: no MenuView for {want:?} yet"
+        );
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "interim: no HudView seating for {want:?} yet"
+        );
+        let rows = modern.ui_grid().row_strings();
+        assert!(contains(&rows, token), "Modern interim {opener}: {rows:?}");
+        modern.apply_input(&reg, &esc_input());
+        assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
+    }
+}
+
+/// MIS-03..06 (landed): bionics (`p`), mutations
+/// (`[`), medical (`N`), body status (`{`) and sort
+/// armor (`+`) open real Classic screens over bounded
+/// sim state (Classic-menus slice 6). INTERIM Modern
+/// leg, stated explicitly: no Modern renderer/MenuView
+/// yet, so under global Modern they render the Classic
+/// grid with no HudView seating — this asserts that
+/// interim behaviour, NOT Modern equivalence.
+/// Construction/zones landed in slice 7
+/// (`t_mis_stubs_open` below, now live).
+#[test]
+fn t_mis_bionics_mutations_medical_sort_armor_open() {
+    // (a) Classic: p/[/N/{/+ open their screens, no turn.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let turn = classic.game_turn;
+    for (opener, want, token) in [
+        ('p', sim::ui::UiState::Bionics, "Bionic Power:"),
+        ('[', sim::ui::UiState::Mutations, "Mutations"),
+        ('N', sim::ui::UiState::Medical, "HEALTH"),
+        ('{', sim::ui::UiState::BodyStatus, "Body status"),
+        ('+', sim::ui::UiState::SortArmor, "Sort Armor"),
+    ] {
+        classic.apply_input(&reg, &key_input(opener));
+        assert_eq!(classic.ui_state(), want, "Classic {opener}");
+        let rows = classic.ui_grid().row_strings();
+        assert!(contains(&rows, token), "Classic {opener}: {rows:?}");
+        classic.apply_input(&reg, &esc_input());
+        assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
+    }
+    assert_eq!(classic.game_turn, turn, "info screens are not turns");
+    // (b) Modern interim: same Classic grids, no publish.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    for (opener, want, token) in [
+        ('p', sim::ui::UiState::Bionics, "Bionic Power:"),
+        ('[', sim::ui::UiState::Mutations, "Mutations"),
+        ('N', sim::ui::UiState::Medical, "HEALTH"),
+        ('{', sim::ui::UiState::BodyStatus, "Body status"),
+        ('+', sim::ui::UiState::SortArmor, "Sort Armor"),
+    ] {
+        let msgs = modern.apply_input(&reg, &key_input(opener));
+        assert_eq!(modern.ui_state(), want, "Modern interim {opener}");
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+            "interim: no MenuView for {want:?} yet"
+        );
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "interim: no HudView seating for {want:?} yet"
+        );
+        let rows = modern.ui_grid().row_strings();
+        assert!(contains(&rows, token), "Modern interim {opener}: {rows:?}");
+        modern.apply_input(&reg, &esc_input());
+        assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
+    }
+}
+
+/// MIS-07/08 (landed): construction (`*`) and zones
+/// (`Y`) open real Classic screens over bounded sim
+/// state (Classic-menus slice 7: construction.cpp
+/// construction_menu over the imported corpus; game.cpp
+/// zones_manager over real zone state). INTERIM Modern
+/// leg, stated explicitly: no Modern renderer/MenuView
+/// yet, so under global Modern they render the Classic
+/// grid with no HudView seating — this asserts that
+/// interim behaviour, NOT Modern equivalence.
+#[test]
+fn t_mis_stubs_open() {
+    // (a) Classic: */Y open their screens, no turn.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let turn = classic.game_turn;
+    for (opener, want, token) in [
+        ('*', sim::ui::UiState::Construction, "Construction"),
+        ('Y', sim::ui::UiState::Zones, "Zones manager"),
+    ] {
+        classic.apply_input(&reg, &key_input(opener));
+        assert_eq!(classic.ui_state(), want, "Classic {opener}");
+        let rows = classic.ui_grid().row_strings();
+        assert!(contains(&rows, token), "Classic {opener}: {rows:?}");
+        classic.apply_input(&reg, &esc_input());
+        assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
+    }
+    assert_eq!(classic.game_turn, turn, "info screens are not turns");
+    // (b) Modern interim: same Classic grids, no publish.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    for (opener, want, token) in [
+        ('*', sim::ui::UiState::Construction, "Construction"),
+        ('Y', sim::ui::UiState::Zones, "Zones manager"),
+    ] {
+        let msgs = modern.apply_input(&reg, &key_input(opener));
+        assert_eq!(modern.ui_state(), want, "Modern interim {opener}");
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+            "interim: no MenuView for {want:?} yet"
+        );
+        assert!(
+            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "interim: no HudView seating for {want:?} yet"
+        );
+        let rows = modern.ui_grid().row_strings();
+        assert!(contains(&rows, token), "Modern interim {opener}: {rows:?}");
+        modern.apply_input(&reg, &esc_input());
+        assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
+    }
+}
+
+/// HLP-01/02: searchable Help (keybinding list) and
+/// in-game Options. Un-ignored in Classic-menus slice 1:
+/// Classic Help is real (`?` = CDDA HELP_KEYBINDINGS,
+/// `0` = DEFAULTMODE help; FILTER search), and Options
+/// is reachable in-game (Enter action menu / palette)
+/// with a Gameplay return. INTERIM Modern leg, stated
+/// explicitly: Help has no Modern renderer/MenuView yet,
+/// so under global Modern it renders the Classic grid
+/// with no HudView seating — this asserts that interim
+/// behaviour, NOT Modern equivalence. The Modern Help
+/// slice must replace leg (b) with a real Modern screen.
+#[test]
+fn t_hlp_searchable_help() {
+    // (a) Classic: '?' opens searchable Help; '/' filters.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let turn = classic.game_turn;
+    classic.apply_input(&reg, &key_input('?'));
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Help);
+    let rows = drive(&mut classic, &reg, "/inventory");
+    assert!(contains(&rows, "Open inventory"), "{rows:?}");
+    assert!(!contains(&rows, "List all items"), "filtered: {rows:?}");
+    classic.apply_input(&reg, &esc_input()); // clear filter
+    classic.apply_input(&reg, &esc_input()); // close
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
+    assert_eq!(classic.game_turn, turn, "help is not a turn");
+    // (b) Modern interim: same Classic grid, no publish.
+    let (mut modern, reg) = build_lab(MenuStyle::Modern);
+    let msgs = modern.apply_input(&reg, &key_input('?'));
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Help);
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+        "interim: no MenuView for Help yet"
+    );
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "interim: no HudView seating for Help yet"
+    );
     let rows = modern.ui_grid().row_strings();
     assert!(
         contains(&rows, "Keybindings"),
-        "Modern '?' opens Help with a keybinding list: {rows:?}"
+        "Modern interim '?' opens Classic-grid Help: {rows:?}"
     );
 }
 

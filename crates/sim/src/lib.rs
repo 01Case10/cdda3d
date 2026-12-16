@@ -33,11 +33,23 @@
 //! abuse half, and `--record` session logs whose replay is
 //! the scenario runner — see `record`).
 
+pub mod aim;
+pub mod chargen;
 pub mod citygen;
+pub mod construction;
+pub mod debug;
+pub mod editmap;
+pub mod diary;
+pub mod factions;
+pub mod managers;
+pub mod minigames;
+pub mod missions;
+pub mod npc;
 pub mod defs;
 pub mod environment;
 pub mod measure;
 pub mod mirror;
+pub mod overmap;
 pub mod record;
 pub mod rules;
 pub mod scenario;
@@ -48,6 +60,7 @@ pub mod ui;
 pub mod veh_edit;
 pub mod visibility;
 pub mod world;
+pub mod zones;
 
 pub use defs::{DefRegistry, Kind};
 pub use mirror::Mirror;

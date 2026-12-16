@@ -271,7 +271,7 @@ impl World {
             }
             TileAction::FireAt => match self.wielded_gun_ammo(reg) {
                 Ok(_) => {
-                    self.ui.open_targeting(None, player);
+                    self.begin_targeting(None, player);
                     self.ui.set_look_cursor(tile);
                     self.ui_flush(reg)
                 }
