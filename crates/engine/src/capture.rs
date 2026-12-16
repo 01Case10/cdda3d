@@ -193,6 +193,19 @@ pub struct CaptureArgs {
     /// Default `RayTraced` (assistant default: goldens do
     /// not move).
     pub ao_mode: crate::video::AoMode,
+    /// Anti-aliasing mode (TAA lane, 2026-12-16): the
+    /// Video-options row's engine-confirmed value,
+    /// seated by the live loop from the video settings
+    /// and by headless capture from `--aa`. Default
+    /// `Off` — the pre-lane frame, byte-identical.
+    /// `render_frame` is pure in this field.
+    pub aa_mode: crate::video::AaMode,
+    /// Headless accumulation frames (TAA lane): render
+    /// this many consecutive frames through one
+    /// scratch/history and capture the last, so a TAA
+    /// capture converges deterministically. 1 = the
+    /// single-frame capture, as before.
+    pub aa_frames: u32,
 }
 
 impl Default for CaptureArgs {
@@ -230,6 +243,8 @@ impl Default for CaptureArgs {
             fine_props: false,
             props: None,
             ao_mode: crate::video::AoMode::RayTraced,
+            aa_mode: crate::video::AaMode::Off,
+            aa_frames: 1,
         }
     }
 }
@@ -370,7 +385,27 @@ async fn run_capture_async(args: &CaptureArgs) -> Result<CaptureOutcome, Capture
     }
     let args = &args;
 
-    let frame = crate::frame::render_frame(&device, &queue, args)?;
+    // TAA lane: accumulation captures render consecutive
+    // frames through one scratch (TAA history) + RT scene
+    // cache and keep the last — deterministic convergence
+    // for gates/captures. One frame is the old path.
+    let frame = if args.aa_frames > 1 {
+        let mut scratch = crate::frame::FrameScratch::new();
+        let mut rt_cache = None;
+        let mut last = None;
+        for _ in 0..args.aa_frames {
+            last = Some(crate::frame::render_frame_with_rt_cache(
+                &device,
+                &queue,
+                args,
+                &mut rt_cache,
+                Some(&mut scratch),
+            )?);
+        }
+        last.expect("aa_frames > 1 renders at least once")
+    } else {
+        crate::frame::render_frame(&device, &queue, args)?
+    };
     let (img, distinct) = crate::frame::readback_rgba(&device, &queue, &frame.texture, frame.size)?;
     save_capture(args, &img)?;
     Ok(CaptureOutcome {

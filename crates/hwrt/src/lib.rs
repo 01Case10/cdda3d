@@ -99,6 +99,16 @@ pub struct HwRtConfig {
     /// (Halton) and emits per-pixel motion vectors; the caller
     /// traces at `fsr_mode.render_size(display)` and upscales.
     pub fsr_mode: FsrMode,
+    /// Temporal-AA jitter (TAA lane, 2026-12-16):
+    /// `Some(offset)` jitters ray generation by this
+    /// sub-pixel offset (pixels) and emits motion
+    /// vectors, independent of FSR — TAA drives the
+    /// same jitter/MV machinery FSR does, at native
+    /// resolution. When `fsr_mode` is on, FSR's own
+    /// jitter sequence wins and this is ignored (FSR
+    /// accumulation owns the frame). `None` (default)
+    /// is the unjittered frame, byte-identical.
+    pub temporal_jitter: Option<[f32; 2]>,
     /// Declared local light emitters (headlights et al.), grid
     /// space — the same `lighting::EmitterUniforms` block the SW
     /// tracer consumes (`to_grid_space` form). Empty (default)
@@ -115,6 +125,7 @@ impl Default for HwRtConfig {
             max_distance: 512.0,
             sky: lighting::SkyUniforms::neutral(),
             fsr_mode: FsrMode::Off,
+            temporal_jitter: None,
             emitters: lighting::EmitterUniforms::empty(),
         }
     }
@@ -204,10 +215,12 @@ pub struct HwRtFrame {
     /// Per-pixel motion vectors in render-resolution pixels,
     /// `prev_pixel - curr_pixel` (camera reprojection from
     /// depth; sky pixels reproject by rotation at max depth).
-    /// Empty when FSR is off — no MV buffer is read back then.
+    /// Empty when neither FSR nor temporal jitter is on —
+    /// no MV buffer is read back then.
     pub motion_vectors: Vec<[f32; 2]>,
     /// Sub-pixel jitter applied to this frame, in
-    /// render-resolution pixels. `[0, 0]` when FSR is off.
+    /// render-resolution pixels. `[0, 0]` when neither
+    /// FSR nor temporal jitter is on.
     pub jitter: [f32; 2],
     /// FSR mode this frame was traced for.
     pub fsr_mode: FsrMode,

@@ -193,7 +193,12 @@ struct Uniforms {
     /// the query pipeline's layout (which does not declare
     /// this field) is untouched.
     ao_mode: u32,
-    _pad: [u32; 2],
+    /// TAA lane (2026-12-16): sub-pixel jitter in
+    /// pixels, added to the primary-ray sample point.
+    /// `[0, 0]` is the unjittered frame, byte-identical.
+    /// Occupies the former pad slots, so the buffer
+    /// stays 144 bytes.
+    jitter: [f32; 2],
 }
 
 /// Phase 9 (9.5) fine-tree uniforms: per-scene constants for
@@ -329,6 +334,7 @@ struct Uniforms {
     level_blocks: f32,
     row_offset: u32,
     ao_mode: u32,
+    jitter: vec2<f32>,
 }
 @group(0) @binding(0) var<storage, read> nodes: array<GpuNode>;
 @group(1) @binding(0) var<storage, read> side: array<SideEntry>;
@@ -1289,7 +1295,7 @@ fn render_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if gid.x >= u.viewport.x || py >= u.viewport.y {
         return;
     }
-    let px = vec2<f32>(f32(gid.x) + 0.5, f32(py) + 0.5);
+    let px = vec2<f32>(f32(gid.x) + 0.5 + u.jitter.x, f32(py) + 0.5 + u.jitter.y);
     let ndc = vec2<f32>(
         (px.x / f32(u.viewport.x)) * 2.0 - 1.0,
         1.0 - (px.y / f32(u.viewport.y)) * 2.0
@@ -2271,7 +2277,7 @@ impl RtRenderer {
             level_blocks: scene.level_blocks,
             row_offset: 0,
             ao_mode: AoShade::RayTraced.as_u32(),
-            _pad: [0; 2],
+            jitter: [0.0; 2],
         }
     }
 
@@ -2305,7 +2311,26 @@ impl RtRenderer {
         shadows: bool,
         ao: AoShade,
     ) -> RtFrame {
-        self.render_impl(device, queue, scene, camera, size, shadows, 0, 0, ao)
+        self.render_impl(device, queue, scene, camera, size, shadows, 0, 0, ao, [0.0; 2])
+    }
+
+    /// Render with a sub-pixel jitter offset in pixels
+    /// (TAA lane): the primary rays sample at pixel
+    /// centre + jitter, exactly as the HW pipeline's
+    /// ray generation does. `[0, 0]` is `render_ao`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_ao_jittered(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &RtScene,
+        camera: &RtCamera,
+        size: (u32, u32),
+        shadows: bool,
+        ao: AoShade,
+        jitter: [f32; 2],
+    ) -> RtFrame {
+        self.render_impl(device, queue, scene, camera, size, shadows, 0, 0, ao, jitter)
     }
 
     /// Render with the legacy 4-cell occupancy AO instead of
@@ -2334,7 +2359,7 @@ impl RtRenderer {
         camera: &RtCamera,
         size: (u32, u32),
     ) -> RtFrame {
-        self.render_impl(device, queue, scene, camera, size, false, 1, 0, AoShade::RayTraced)
+        self.render_impl(device, queue, scene, camera, size, false, 1, 0, AoShade::RayTraced, [0.0; 2])
     }
 
     /// Render with the Stage F macro height debug view: top faces
@@ -2349,7 +2374,7 @@ impl RtRenderer {
         camera: &RtCamera,
         size: (u32, u32),
     ) -> RtFrame {
-        self.render_impl(device, queue, scene, camera, size, true, 0, 1, AoShade::RayTraced)
+        self.render_impl(device, queue, scene, camera, size, true, 0, 1, AoShade::RayTraced, [0.0; 2])
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2364,6 +2389,7 @@ impl RtRenderer {
         debug_lod: u32,
         macro_debug_height: u32,
         ao: AoShade,
+        jitter: [f32; 2],
     ) -> RtFrame {
         let (width, height) = (size.0.max(1), size.1.max(1));
         let origin = Vec3::new(
@@ -2384,6 +2410,7 @@ impl RtRenderer {
         uniforms.debug_lod = debug_lod;
         uniforms.macro_debug_height = macro_debug_height;
         uniforms.ao_mode = ao.as_u32();
+        uniforms.jitter = jitter;
         self.write_uniforms(queue, scene, &uniforms);
 
         let color = device.create_texture(&wgpu::TextureDescriptor {

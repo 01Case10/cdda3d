@@ -36,7 +36,7 @@ use engine::capture::{run_capture, CaptureArgs, RendererKind};
 use engine::cutaway::CutawayState;
 use engine::frame::BillboardScene;
 use engine::overlay::{resize_action, DebugOverlay, FpsCounter, FramePacer, ResizeAction};
-use engine::video::{AoMode, PendingConfirm, VideoLaunch, VideoSettings, WindowMode};
+use engine::video::{AaMode, AoMode, PendingConfirm, VideoLaunch, VideoSettings, WindowMode};
 use engine::world;
 use glam::Vec3;
 use winit::application::ApplicationHandler;
@@ -174,7 +174,7 @@ fn main() -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
             "usage: voxel-engine [--headless-capture --snapshot stub-house \
-             --camera x,y,yaw,pitch [--distance d] [--cutaway z] [--renderer raster|rt] [--ao base|gtao|rt] \
+             --camera x,y,yaw,pitch [--distance d] [--cutaway z] [--renderer raster|rt] [--ao base|gtao|rt] [--aa off|taa] [--aa-frames N] \
              [--textures voxelizer-output-dir] [--render-scale N] [--effects effects.json] \
              [--fx-fields-off] [--fx-post-off] [--billboards fixture|sample:<atlas-dir>|<atlas-dir>] \
              [--light-hour H] [--ui-stub] [--fine-props] \
@@ -453,6 +453,30 @@ fn headless_main(args: &[String]) -> ExitCode {
             Some(mode) => cap.ao_mode = mode,
             None => {
                 eprintln!("headless-capture: --ao must be base|gtao|rt (got '{a}')");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    // TAA lane: headless AA from --aa (default Off,
+    // the row's default; the settings file is the
+    // windowed app's, as with --ao). --aa-frames N
+    // renders N consecutive frames through one TAA
+    // history and captures the last (deterministic
+    // accumulation for gates/captures).
+    if let Some(a) = value_after(args, "--aa") {
+        match AaMode::parse(&a) {
+            Some(mode) => cap.aa_mode = mode,
+            None => {
+                eprintln!("headless-capture: --aa must be off|taa (got '{a}')");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    if let Some(n) = value_after(args, "--aa-frames") {
+        match n.parse::<u32>() {
+            Ok(v) if v >= 1 => cap.aa_frames = v,
+            _ => {
+                eprintln!("headless-capture: --aa-frames must be an integer >= 1 (got '{n}')");
                 return ExitCode::from(2);
             }
         }
@@ -861,6 +885,9 @@ impl App {
         let mut frame_args = CaptureArgs {
             renderer: cfg.renderer_kind,
             render_scale: cfg.render_scale,
+            // TAA lane: the persisted AA row seats the
+            // first frame; picks re-seat it live.
+            aa_mode: cfg.video_launch.settings.aa,
             fine_props: cfg.fine_props,
             textures: cfg.textures_dir,
             effects: cfg.effects,
@@ -1163,6 +1190,9 @@ impl App {
         // AO applies live: seat it for the next frame
         // (env override above the setting).
         self.frame_args.ao_mode = self.effective_ao();
+        // AA applies live likewise (TAA lane; history
+        // resets itself on the toggle in render_frame).
+        self.frame_args.aa_mode = self.video.settings.aa;
         self.pacer.mark_world_dirty();
         settings
     }
@@ -1286,6 +1316,7 @@ impl App {
                     .map(|r| (r.width, r.height))
                     .unwrap_or((0, 0));
                 let ao = engine::video::ao_from_wire(pick.ao);
+                let aa = engine::video::aa_from_wire(pick.aa);
                 if self.video_pending.is_some() {
                     // Re-picking the pending mode itself:
                     // no flicker, no countdown restart. An
@@ -1303,17 +1334,28 @@ impl App {
                         pick.mode.into(),
                         resolution,
                         ao,
+                        aa,
                         &modes,
                     );
                     if wanted.mode == self.video.settings.mode
                         && wanted.resolution == self.video.settings.resolution
                     {
-                        if wanted.ao != self.video.settings.ao {
+                        // AO and AA both apply live during
+                        // the pending confirm (neither
+                        // confirms); the pending state's
+                        // `previous` takes them too, so a
+                        // later Revert keeps the picks.
+                        if wanted.ao != self.video.settings.ao
+                            || wanted.aa != self.video.settings.aa
+                        {
                             self.video.settings.ao = wanted.ao;
+                            self.video.settings.aa = wanted.aa;
                             if let Some(pending) = &mut self.video_pending {
                                 pending.previous.ao = wanted.ao;
+                                pending.previous.aa = wanted.aa;
                             }
                             self.frame_args.ao_mode = self.effective_ao();
+                            self.frame_args.aa_mode = self.video.settings.aa;
                             self.pacer.mark_world_dirty();
                             self.persist_video_settings();
                         }
@@ -1330,6 +1372,7 @@ impl App {
                     pick.mode.into(),
                     resolution,
                     ao,
+                    aa,
                     &modes,
                 );
                 // An explicit resolution pick clears the
@@ -1868,6 +1911,7 @@ impl App {
             }
         }
         self.frame_args.ao_mode = self.effective_ao();
+        self.frame_args.aa_mode = self.video.settings.aa;
         let a = &mut self.frame_args;
         a.camera_target = (self.camera.target.x, -self.camera.target.z);
         a.yaw_deg = self.camera.yaw_deg;
@@ -5012,6 +5056,7 @@ mod app_wiring_tests {
             resolution: (1280, 720),
             windowed_size: Some((1600, 900)),
             ao: AoMode::RayTraced,
+            aa: AaMode::Off,
         };
         engine::video::save(&path, &confirmed).expect("seed settings file");
         let (tx, rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
@@ -5234,6 +5279,65 @@ mod app_wiring_tests {
         assert_eq!(app.video.settings.mode, WindowMode::Windowed);
         assert_eq!(app.video.settings.ao, AoMode::Base, "Revert keeps the AO pick");
         assert_eq!(on_disk().ao, AoMode::Base);
+        let _ = echo(&rx);
+
+        // TAA lane: an AA pick applies live, persists at
+        // once, echoes, and never pends a confirm.
+        let mut aa_pick = pick(proto::WindowMode::Windowed, 1280, 720);
+        aa_pick.aa = proto::AaMode::Taa;
+        app.handle_video_request(aa_pick, 80_000);
+        assert!(app.video_pending.is_none(), "AA pick never pends");
+        assert_eq!(app.video.settings.aa, AaMode::Taa);
+        assert_eq!(app.frame_args.aa_mode, AaMode::Taa, "AA seated for next frame");
+        assert_eq!(on_disk().aa, AaMode::Taa, "AA pick persists at once");
+        assert_eq!(echo(&rx).aa, proto::AaMode::Taa, "echo confirms AA");
+
+        // An Unspecified AA (old sender) keeps the
+        // current AA across a mode pick.
+        app.handle_video_request(pick(proto::WindowMode::Borderless, 1280, 720), 81_000);
+        assert_eq!(app.video.settings.aa, AaMode::Taa, "old sender cannot reset AA");
+        let _ = echo(&rx);
+        app.handle_video_request(pick(proto::WindowMode::Windowed, 1280, 720), 82_000);
+        let _ = echo(&rx);
+
+        // AA pick while an exclusive confirm is pending:
+        // applies + persists without touching the
+        // countdown or leaking the pending mode into the
+        // file; the later Revert keeps the new AA.
+        app.handle_video_request(pick(proto::WindowMode::Fullscreen, 1920, 1080), 90_000);
+        assert!(app.video_pending.is_some());
+        let _ = echo(&rx);
+        let deadline = app.video_pending.expect("pending").deadline_ms;
+        let mut aa_pick = pick(proto::WindowMode::Fullscreen, 1920, 1080);
+        aa_pick.aa = proto::AaMode::Off;
+        app.handle_video_request(aa_pick, 91_000);
+        assert_eq!(app.video.settings.aa, AaMode::Off, "AA applies during pending");
+        assert_eq!(
+            app.video_pending.expect("still pending").deadline_ms,
+            deadline,
+            "AA pick does not restart the countdown"
+        );
+        assert_eq!(on_disk().aa, AaMode::Off, "AA persists during pending");
+        assert_eq!(
+            on_disk().mode,
+            WindowMode::Windowed,
+            "pending exclusive mode still not in the file"
+        );
+        let state = echo(&rx);
+        assert_eq!(state.aa, proto::AaMode::Off);
+        assert!(state.pending_confirm, "confirm still pending in echo");
+        app.handle_video_request(
+            req(
+                proto::VideoRequestKind::Revert,
+                proto::WindowMode::Fullscreen,
+                1920,
+                1080,
+            ),
+            92_000,
+        );
+        assert_eq!(app.video.settings.mode, WindowMode::Windowed);
+        assert_eq!(app.video.settings.aa, AaMode::Off, "Revert keeps the AA pick");
+        assert_eq!(on_disk().aa, AaMode::Off);
         let _ = echo(&rx);
 
         std::fs::remove_dir_all(&dir).ok();

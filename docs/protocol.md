@@ -126,6 +126,16 @@ implementation is `crates/proto`; the reference C++ peer for tests is
   previous settings and file; a reverted mode is never
   persisted, so a crash during the confirm reopens in the
   old mode. Windowed/Borderless changes never confirm.
+  Ambient occlusion (AO-modes lane, additive) and
+  anti-aliasing (TAA lane, 2026-12-16, additive) ride the
+  same pair: `ao: AoMode` / `aa: AaMode` appended last in
+  both tables, default `Unspecified` — a sender predating
+  a field cannot reset it (the engine keeps its current
+  value), and a state predating it displays the pre-lane
+  behaviour (Ray-traced AO, AA Off). Both apply live and
+  persist at once, including during a pending
+  exclusive-fullscreen confirm; neither confirms. No
+  version bump.
 - **Heartbeat:** either side may `Ping` at any time; the peer answers
   `Pong` with the same nonce. Expected cadence is 1 s; a peer that sends
   nothing for 3 s is considered dead and the other side shuts down

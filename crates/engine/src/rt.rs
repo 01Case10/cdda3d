@@ -809,6 +809,12 @@ pub struct RtFrameOut {
     /// built tree (0 on the unpruned / cached path).
     pub culled_chunks: usize,
     pub texture_stats: Option<crate::textures::TextureStats>,
+    /// TAA lane: HW RT motion vectors (prev-pixel minus
+    /// curr-pixel) when temporal jitter was seated and
+    /// the hardware path produced the frame; empty on
+    /// the software path / unjittered frames, where the
+    /// TAA resolve reprojects by depth instead.
+    pub motion_vectors: Vec<[f32; 2]>,
 }
 
 /// A fully built RT scene: the renderer (compiled pipelines),
@@ -948,6 +954,7 @@ fn try_render_hw_rt(
     sky: Option<&lighting::SkyUniforms>,
     emitters: Option<&lighting::EmitterUniforms>,
     ao: crate::video::AoMode,
+    jitter: Option<[f32; 2]>,
 ) -> Result<RtFrameOut, hwrt::HwRtError> {
     let mut config = hwrt::HwRtConfig {
         // Match the software tracer's miss depth (treebuild
@@ -956,6 +963,11 @@ fn try_render_hw_rt(
         ..Default::default()
     };
     config.ao = ao_shade(ao);
+    // TAA lane: temporal jitter drives the HW ray
+    // generation + motion vectors without FSR (the
+    // config field is decoupled from fsr_mode, which
+    // stays Off while dispatch is a stub).
+    config.temporal_jitter = jitter;
     if let Some(emitters) = emitters {
         config.emitters = *emitters;
     }
@@ -1072,6 +1084,7 @@ fn try_render_hw_rt(
         build_ms: frame.stats.blas_build_ms,
         culled_chunks: built.culled_chunks,
         texture_stats: built.texture_stats.clone(),
+        motion_vectors: frame.motion_vectors,
     })
 }
 
@@ -1090,6 +1103,7 @@ fn render_built_rt(
     build_ms: f64,
     cached: bool,
     hw_preferred: bool,
+    jitter: Option<[f32; 2]>,
 ) -> RtFrameOut {
     match sky {
         Some(s) => built.scene.set_sky(queue, s),
@@ -1120,6 +1134,7 @@ fn render_built_rt(
             sky,
             emitters,
             args.ao_mode,
+            jitter,
         ) {
             Ok(out) => return out,
             Err(error) => log_hw_rt_fallback_once(&error),
@@ -1135,7 +1150,9 @@ fn render_built_rt(
             (width, height),
         )
     } else {
-        built.renderer.render_ao(
+        // TAA lane: the SW tracer samples at pixel
+        // centre + jitter, the HW convention.
+        built.renderer.render_ao_jittered(
             device,
             queue,
             &built.scene,
@@ -1143,6 +1160,7 @@ fn render_built_rt(
             (width, height),
             true,
             ao_shade(args.ao_mode),
+            jitter.unwrap_or([0.0; 2]),
         )
     };
     let _ = device.poll(wgpu::PollType::wait_indefinitely());
@@ -1180,6 +1198,7 @@ fn render_built_rt(
         build_ms,
         culled_chunks: built.culled_chunks,
         texture_stats: built.texture_stats.clone(),
+        motion_vectors: Vec::new(),
     }
 }
 
@@ -1385,7 +1404,7 @@ pub fn render_rt_frame_cached(
     emitters: Option<&lighting::EmitterUniforms>,
     cache: &mut Option<RtSceneCache>,
 ) -> Result<RtFrameOut, CaptureError> {
-    render_rt_frame_cached_inner(device, queue, args, sky, emitters, cache, false)
+    render_rt_frame_cached_inner(device, queue, args, sky, emitters, cache, false, None)
 }
 
 /// [`render_rt_frame_cached`] for the live windowed loop: the
@@ -1400,7 +1419,32 @@ pub fn render_rt_frame_cached_live(
     emitters: Option<&lighting::EmitterUniforms>,
     cache: &mut Option<RtSceneCache>,
 ) -> Result<RtFrameOut, CaptureError> {
-    render_rt_frame_cached_inner(device, queue, args, sky, emitters, cache, true)
+    render_rt_frame_cached_inner(device, queue, args, sky, emitters, cache, true, None)
+}
+
+/// [`render_rt_frame_cached_live`] with a TAA sub-pixel
+/// jitter offset (pixels) seated into whichever tracer
+/// runs (HW temporal jitter + MVs, or SW ray jitter).
+#[allow(clippy::too_many_arguments)]
+pub fn render_rt_frame_cached_live_jittered(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    args: &CaptureArgs,
+    sky: Option<&lighting::SkyUniforms>,
+    emitters: Option<&lighting::EmitterUniforms>,
+    cache: &mut Option<RtSceneCache>,
+    jitter: [f32; 2],
+) -> Result<RtFrameOut, CaptureError> {
+    render_rt_frame_cached_inner(
+        device,
+        queue,
+        args,
+        sky,
+        emitters,
+        cache,
+        true,
+        Some(jitter),
+    )
 }
 
 fn render_rt_frame_cached_inner(
@@ -1411,6 +1455,7 @@ fn render_rt_frame_cached_inner(
     emitters: Option<&lighting::EmitterUniforms>,
     cache: &mut Option<RtSceneCache>,
     hw_preferred: bool,
+    jitter: Option<[f32; 2]>,
 ) -> Result<RtFrameOut, CaptureError> {
     let key = RtCacheKey::from_args(args);
     if let Some(c) = cache.as_ref() {
@@ -1425,6 +1470,7 @@ fn render_rt_frame_cached_inner(
                 0.0,
                 true,
                 hw_preferred,
+                jitter,
             ));
         }
     }
@@ -1444,6 +1490,7 @@ fn render_rt_frame_cached_inner(
         built.build_ms,
         false,
         hw_preferred,
+        jitter,
     );
     *cache = Some(RtSceneCache {
         key,
@@ -1475,6 +1522,7 @@ pub fn render_rt_frame(
         None,
         SOFTWARE_DISPATCH_CAP,
         frustum,
+        None,
     )
 }
 
@@ -1508,6 +1556,7 @@ pub fn render_rt_frame_sky(
         None,
         SOFTWARE_DISPATCH_CAP,
         frustum,
+        None,
     )
 }
 
@@ -1534,6 +1583,7 @@ pub fn render_rt_frame_sky_emitters(
         emitters,
         SOFTWARE_DISPATCH_CAP,
         frustum,
+        None,
     )
 }
 
@@ -1551,7 +1601,16 @@ pub fn render_rt_frame_sky_emitters_capped(
     dispatch_cap: u32,
     frustum: Option<&Frustum>,
 ) -> Result<RtFrameOut, CaptureError> {
-    render_rt_frame_inner(device, queue, args, sky, emitters, dispatch_cap, frustum)
+    render_rt_frame_inner(
+        device,
+        queue,
+        args,
+        sky,
+        emitters,
+        dispatch_cap,
+        frustum,
+        None,
+    )
 }
 
 fn render_rt_frame_inner(
@@ -1562,6 +1621,7 @@ fn render_rt_frame_inner(
     emitters: Option<&lighting::EmitterUniforms>,
     dispatch_cap: u32,
     frustum: Option<&Frustum>,
+    jitter: Option<[f32; 2]>,
 ) -> Result<RtFrameOut, CaptureError> {
     let built = build_rt_scene(device, queue, args, dispatch_cap, frustum)?;
     Ok(render_built_rt(
@@ -1574,7 +1634,35 @@ fn render_rt_frame_inner(
         built.build_ms,
         false,
         false,
+        jitter,
     ))
+}
+
+/// [`render_rt_frame_sky_emitters`] with a TAA sub-pixel
+/// jitter offset (pixels). One-shot TAA captures render
+/// through here (software tracer unless
+/// `CDDA_VOXEL_HW_RT` forces hardware, as the plain
+/// entry).
+#[allow(clippy::too_many_arguments)]
+pub fn render_rt_frame_sky_emitters_jittered(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    args: &CaptureArgs,
+    sky: Option<&lighting::SkyUniforms>,
+    emitters: Option<&lighting::EmitterUniforms>,
+    frustum: Option<&Frustum>,
+    jitter: [f32; 2],
+) -> Result<RtFrameOut, CaptureError> {
+    render_rt_frame_inner(
+        device,
+        queue,
+        args,
+        sky,
+        emitters,
+        SOFTWARE_DISPATCH_CAP,
+        frustum,
+        Some(jitter),
+    )
 }
 
 /// Frustum culling for RT worlds (frustum plan, slice 2, D2=A).

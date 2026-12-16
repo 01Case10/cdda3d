@@ -131,6 +131,18 @@ impl FsrUpscaler {
     }
 }
 
+/// Is FSR dispatch actually live (an upscaler running
+/// on the frame)? Today: never — dispatch is the
+/// declared stub above and every mode falls back to
+/// native tracing. This is the one switch the TAA
+/// effective-AA decision (`video::taa_effective`) reads:
+/// when dispatch lands, this returns true while an
+/// upscaler is active and TAA stands down (FSR's own
+/// temporal accumulation owns the frame).
+pub fn dispatch_live() -> bool {
+    false
+}
+
 /// Attempt FSR creation once per process for `mode`; returns
 /// the fallback reason to log, or `None` when mode is off.
 /// (When dispatch lands, this caches the upscaler instead.)

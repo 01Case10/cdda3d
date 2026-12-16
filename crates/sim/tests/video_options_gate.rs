@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use proto::samples::sample_hello_ack;
 use proto::{
-    decode_message, encode_message, AoMode, FrameDecoder, FrameEncoder, InputKind, InputT,
+    decode_message, encode_message, AaMode, AoMode, FrameDecoder, FrameEncoder, InputKind, InputT,
     MenuViewT, MessageT, ShutdownT, VideoRequestKind, VideoResolutionT, VideoStateT, WindowMode,
 };
 use sim::{run_server, ServerConfig};
@@ -104,6 +104,7 @@ fn video_state(mode: WindowMode, res: (u32, u32), refresh: u32) -> VideoStateT {
     ]);
     state.native_resolution = Some(Box::new(r(2560, 1440, 144_000)));
     state.ao = AoMode::RayTraced;
+    state.aa = AaMode::Off;
     state
 }
 
@@ -152,6 +153,13 @@ fn request(msgs: &[MessageT]) -> Option<(VideoRequestKind, WindowMode, (u32, u32
 fn request_ao(msgs: &[MessageT]) -> Option<AoMode> {
     msgs.iter().find_map(|m| match m {
         MessageT::VideoSettingsRequest(req) => Some(req.ao),
+        _ => None,
+    })
+}
+
+fn request_aa(msgs: &[MessageT]) -> Option<AaMode> {
+    msgs.iter().find_map(|m| match m {
+        MessageT::VideoSettingsRequest(req) => Some(req.aa),
         _ => None,
     })
 }
@@ -226,6 +234,7 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
     assert_eq!(row_checked(view, "video-mode"), "Windowed");
     assert_eq!(row_checked(view, "video-resolution"), "1280x720");
     assert_eq!(row_checked(view, "video-ao"), "Ray-traced");
+    assert_eq!(row_checked(view, "video-aa"), "Off");
 
     // Cursor to the Window mode row (index 5).
     let mut msgs = Vec::new();
@@ -297,11 +306,11 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
     let view = menu_view(&msgs);
     assert_eq!(
         view.rows.as_ref().expect("rows").len(),
-        10,
+        11,
         "confirm rows up"
     );
     assert_eq!(row_checked(view, "video-keep"), "15 s");
-    assert_eq!(view.cursor, 8, "cursor focuses Keep");
+    assert_eq!(view.cursor, 9, "cursor focuses Keep");
     let keep_detail = view
         .rows
         .as_ref()
@@ -322,7 +331,7 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
         Some(VideoRequestKind::Keep),
         "Enter on Keep sends kind=Keep"
     );
-    assert_eq!(menu_view(&msgs).rows.as_ref().expect("rows").len(), 10);
+    assert_eq!(menu_view(&msgs).rows.as_ref().expect("rows").len(), 11);
     engine.send(&MessageT::VideoState(Box::new(video_state(
         WindowMode::Fullscreen,
         (1600, 900),
@@ -331,7 +340,7 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
     let msgs = engine.recv_publish();
     assert_eq!(
         menu_view(&msgs).rows.as_ref().expect("rows").len(),
-        8,
+        9,
         "kept echo drops the confirm rows"
     );
 
@@ -383,6 +392,31 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
     engine.send(&MessageT::VideoState(Box::new(echo)));
     let msgs = engine.recv_publish();
     assert_eq!(row_checked(menu_view(&msgs), "video-ao"), "Base", "echo updates AO row");
+
+    // TAA lane: j to the Anti-aliasing row, Right picks
+    // TAA — request carries the current mode/resolution
+    // and AO, row holds Off until the echo confirms TAA.
+    let msgs = engine.key('j' as i32);
+    assert_eq!(menu_view(&msgs).cursor, 8, "cursor on Anti-aliasing");
+    let msgs = engine.key(KEY_RIGHT);
+    assert_eq!(
+        request(&msgs),
+        Some((VideoRequestKind::Pick, WindowMode::Fullscreen, (1600, 900))),
+        "AA pick carries current mode/resolution"
+    );
+    assert_eq!(request_ao(&msgs), Some(AoMode::Base), "AA pick carries current AO");
+    assert_eq!(request_aa(&msgs), Some(AaMode::Taa), "Right toggles Off -> TAA");
+    assert_eq!(
+        row_checked(menu_view(&msgs), "video-aa"),
+        "Off",
+        "unconfirmed AA pick is not displayed"
+    );
+    let mut echo = video_state(WindowMode::Fullscreen, (1600, 900), 60_000);
+    echo.ao = AoMode::Base;
+    echo.aa = AaMode::Taa;
+    engine.send(&MessageT::VideoState(Box::new(echo)));
+    let msgs = engine.recv_publish();
+    assert_eq!(row_checked(menu_view(&msgs), "video-aa"), "TAA", "echo updates AA row");
 
     let mut shutdown = ShutdownT::default();
     shutdown.reason = Some("video scenario done".to_string());

@@ -124,6 +124,73 @@ impl AoMode {
     }
 }
 
+/// Anti-aliasing mode (TAA lane, Joey 2026-12-16: "add
+/// taa to the video options menu"). One two-way Video
+/// row after Ambient occlusion:
+///
+/// - `Off`: no anti-aliasing — the pre-lane frame,
+///   byte-identical (no jitter, no resolve pass).
+/// - `Taa`: temporal anti-aliasing — sub-pixel Halton
+///   jitter in every renderer path (HW RT / SW RT /
+///   raster) plus a history-accumulation resolve over
+///   the composed world frame, before UI/HUD/menu
+///   compositing, so text is never touched
+///   (`crate::taa`). No-ops at `render_scale > 1`
+///   (the deliberate pixel look) and, once FSR dispatch
+///   is live, under FSR (FSR's own temporal accumulation
+///   wins; today dispatch is a stub falling back to
+///   native, so TAA still runs).
+///
+/// Assistant default (Joey's to flip): `Off` — temporal
+/// feel/perf are unverifiable on this VM, so it ships
+/// default-off behind the row (Joey's default-off rule).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AaMode {
+    #[default]
+    Off,
+    Taa,
+}
+
+impl AaMode {
+    /// The settings-file / CLI spelling.
+    pub fn name(self) -> &'static str {
+        match self {
+            AaMode::Off => "off",
+            AaMode::Taa => "taa",
+        }
+    }
+
+    /// The Options row label.
+    pub fn label(self) -> &'static str {
+        match self {
+            AaMode::Off => "Off",
+            AaMode::Taa => "TAA",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<AaMode> {
+        match s {
+            "off" => Some(AaMode::Off),
+            "taa" => Some(AaMode::Taa),
+            _ => None,
+        }
+    }
+}
+
+/// Does the TAA resolve actually run for this frame?
+/// The effective-AA decision, in one place: the row
+/// says TAA, the frame renders at native scale
+/// (`render_scale > 1` is the deliberate pixel look —
+/// TAA no-ops there, assistant default), and FSR
+/// dispatch is not live (when it is, FSR's temporal
+/// accumulation owns the frame and TAA stands down;
+/// today `crate::fsr::dispatch_live()` is false, so
+/// TAA runs even with an FSR mode env-selected).
+pub fn taa_effective(aa: AaMode, render_scale: u32, fsr_dispatch_live: bool) -> bool {
+    aa == AaMode::Taa && render_scale <= 1 && !fsr_dispatch_live
+}
+
 /// The engine's video settings: what the window opens as, and
 /// what the Options screen (slice 2) will edit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +205,8 @@ pub struct VideoSettings {
     pub windowed_size: Option<(u32, u32)>,
     /// Ambient-occlusion mode (AO-modes lane, 2026-12-15).
     pub ao: AoMode,
+    /// Anti-aliasing mode (TAA lane, 2026-12-16).
+    pub aa: AaMode,
 }
 
 impl Default for VideoSettings {
@@ -151,6 +220,8 @@ impl Default for VideoSettings {
             // Assistant default: Ray-traced (goldens do
             // not move; Joey's to flip).
             ao: AoMode::RayTraced,
+            // Assistant default: Off (see AaMode docs).
+            aa: AaMode::Off,
         }
     }
 }
@@ -208,6 +279,14 @@ impl VideoSettings {
                 .and_then(|v| v.as_str())
                 .and_then(AoMode::parse)
                 .unwrap_or(default.ao),
+            // Absent (a settings file predating the AA
+            // row) or invalid: the Off default. Field
+            // fallback, no version bump.
+            aa: obj
+                .get("aa")
+                .and_then(|v| v.as_str())
+                .and_then(AaMode::parse)
+                .unwrap_or(default.aa),
         }
     }
 
@@ -219,6 +298,7 @@ impl VideoSettings {
             resolution: [u32; 2],
             windowed_size: Option<[u32; 2]>,
             ao: AoMode,
+            aa: AaMode,
         }
         let file = SettingsFile {
             version: SETTINGS_VERSION,
@@ -226,6 +306,7 @@ impl VideoSettings {
             resolution: [self.resolution.0, self.resolution.1],
             windowed_size: self.windowed_size.map(|(w, h)| [w, h]),
             ao: self.ao,
+            aa: self.aa,
         };
         // Serializing this fixed shape cannot fail; the fallback
         // is unreachable and only avoids an unwrap in a save path.
@@ -540,6 +621,7 @@ pub fn validate_request(
     mode: WindowMode,
     resolution: (u32, u32),
     ao: Option<AoMode>,
+    aa: Option<AaMode>,
     modes: &[ModeSpec],
 ) -> VideoSettings {
     let sane = resolution.0 > 0
@@ -564,6 +646,10 @@ pub fn validate_request(
         // it. Any explicit AO is always applicable (no
         // monitor constraint, no keep/revert).
         ao: ao.unwrap_or(current.ao),
+        // AA pick (TAA lane): same contract as AO —
+        // `None` keeps the current AA, any explicit AA
+        // is always applicable (no keep/revert).
+        aa: aa.unwrap_or(current.aa),
     }
 }
 
@@ -683,6 +769,27 @@ pub fn ao_from_wire(ao: proto::AoMode) -> Option<AoMode> {
     }
 }
 
+impl From<AaMode> for proto::AaMode {
+    fn from(aa: AaMode) -> proto::AaMode {
+        match aa {
+            AaMode::Off => proto::AaMode::Off,
+            AaMode::Taa => proto::AaMode::Taa,
+        }
+    }
+}
+
+/// A wire AA pick: `Some` for an explicit mode, `None`
+/// for Unspecified (a sender predating the field) or an
+/// unknown future value — the engine then keeps its
+/// current AA. Never a panic (open enum).
+pub fn aa_from_wire(aa: proto::AaMode) -> Option<AaMode> {
+    match aa {
+        proto::AaMode::Off => Some(AaMode::Off),
+        proto::AaMode::Taa => Some(AaMode::Taa),
+        _ => None,
+    }
+}
+
 /// AO environment override (AO-modes lane, assistant
 /// defaults): `CDDA_VOXEL_AO=base|gtao|rt` sits ABOVE
 /// the persisted setting for rendering (the row still
@@ -757,6 +864,7 @@ pub fn video_state(
     state.pending_confirm = confirm_remaining_ms.is_some();
     state.confirm_remaining_ms = confirm_remaining_ms.unwrap_or(0);
     state.ao = settings.ao.into();
+    state.aa = settings.aa.into();
     state
 }
 
@@ -867,6 +975,7 @@ mod tests {
             resolution: (2560, 1440),
             windowed_size: Some((1600, 900)),
             ao: AoMode::Gtao,
+            aa: AaMode::Taa,
         };
         save(&path, &settings).expect("save");
         assert_eq!(load(Some(&path)), settings);
@@ -1115,15 +1224,15 @@ mod tests {
         // A size the monitor cannot do exclusively clamps
         // to the nearest real mode (the echo then corrects
         // the row — slice 2's visible correction).
-        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), None, &modes);
+        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), None, None, &modes);
         assert_eq!(got.mode, WindowMode::Fullscreen);
         assert_eq!(got.resolution, (1920, 1080));
         // An exact size passes through.
-        let got = validate_request(current, WindowMode::Fullscreen, (2560, 1440), None, &modes);
+        let got = validate_request(current, WindowMode::Fullscreen, (2560, 1440), None, None, &modes);
         assert_eq!(got.resolution, (2560, 1440));
         // No modes known: the pick stands (apply falls
         // back to borderless/windowed and corrects mode).
-        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), None, &[]);
+        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), None, None, &[]);
         assert_eq!(got.resolution, (1680, 1050));
     }
 
@@ -1135,7 +1244,7 @@ mod tests {
             windowed_size: Some((1600, 900)),
             ..VideoSettings::default()
         };
-        let got = validate_request(current, WindowMode::Borderless, (800, 600), None, &[]);
+        let got = validate_request(current, WindowMode::Borderless, (800, 600), None, None, &[]);
         assert_eq!(got.mode, WindowMode::Borderless);
         assert_eq!(got.resolution, (1920, 1080));
         assert_eq!(got.windowed_size, Some((1600, 900)));
@@ -1145,11 +1254,11 @@ mod tests {
     fn validate_request_rejects_insane_sizes() {
         let current = VideoSettings::default();
         for bad in [(0, 720), (1280, 0), (99999, 720), (1280, 99999)] {
-            let got = validate_request(current, WindowMode::Windowed, bad, None, &[]);
+            let got = validate_request(current, WindowMode::Windowed, bad, None, None, &[]);
             assert_eq!(got.resolution, (1280, 720), "input: {bad:?}");
         }
         // A sane windowed pick passes through as-is.
-        let got = validate_request(current, WindowMode::Windowed, (1680, 1050), None, &[]);
+        let got = validate_request(current, WindowMode::Windowed, (1680, 1050), None, None, &[]);
         assert_eq!(got.resolution, (1680, 1050));
     }
 
@@ -1324,7 +1433,7 @@ mod tests {
             ..VideoSettings::default()
         };
         // Unspecified (old sender): AO kept.
-        let got = validate_request(current, WindowMode::Windowed, (1280, 720), None, &[]);
+        let got = validate_request(current, WindowMode::Windowed, (1280, 720), None, None, &[]);
         assert_eq!(got.ao, AoMode::Gtao);
         // Explicit pick applies.
         let got = validate_request(
@@ -1332,6 +1441,7 @@ mod tests {
             WindowMode::Windowed,
             (1280, 720),
             Some(AoMode::Base),
+            None,
             &[],
         );
         assert_eq!(got.ao, AoMode::Base);
@@ -1383,5 +1493,87 @@ mod tests {
         assert_eq!(ao_env_override_from(Some("banana"), Some("banana")), None);
         assert_eq!(ao_env_override_from(None, None), None);
         assert_eq!(ao_env_override_from(Some(""), Some("")), None);
+    }
+    #[test]
+    fn aa_default_names_and_json_fallbacks() {
+        // Assistant default: Off (default-off rule).
+        assert_eq!(VideoSettings::default().aa, AaMode::Off);
+        for aa in [AaMode::Off, AaMode::Taa] {
+            assert_eq!(AaMode::parse(aa.name()), Some(aa));
+        }
+        assert_eq!(AaMode::parse("fxaa"), None);
+        assert_eq!(AaMode::parse("TAA"), None);
+        // A settings file predating the AA row, an
+        // invalid value, and a wrong-typed value all
+        // read as Off; neighbours survive. No version
+        // bump: version stays 1 with the field present.
+        assert_eq!(
+            VideoSettings::from_json(r#"{"window_mode":"borderless"}"#).aa,
+            AaMode::Off
+        );
+        let s = VideoSettings::from_json(r#"{"version":1,"aa":"taa","ao":"gtao"}"#);
+        assert_eq!(s.aa, AaMode::Taa);
+        assert_eq!(s.ao, AoMode::Gtao);
+        assert_eq!(VideoSettings::from_json(r#"{"aa":"sideways"}"#).aa, AaMode::Off);
+        assert_eq!(VideoSettings::from_json(r#"{"aa":1}"#).aa, AaMode::Off);
+        assert_eq!(VideoSettings::from_json(r#"{"aa":"off"}"#).aa, AaMode::Off);
+    }
+
+    #[test]
+    fn aa_validate_echo_and_wire() {
+        let current = VideoSettings {
+            aa: AaMode::Taa,
+            ..VideoSettings::default()
+        };
+        // Unspecified (old sender): AA kept — an old
+        // sim's mode/resolution pick cannot reset TAA.
+        let got = validate_request(
+            current,
+            WindowMode::Windowed,
+            (1280, 720),
+            None,
+            None,
+            &[],
+        );
+        assert_eq!(got.aa, AaMode::Taa);
+        // Explicit pick applies.
+        let got = validate_request(
+            current,
+            WindowMode::Windowed,
+            (1280, 720),
+            None,
+            Some(AaMode::Off),
+            &[],
+        );
+        assert_eq!(got.aa, AaMode::Off);
+        // Echo carries the confirmed AA.
+        let state = video_state(&current, &[], None, None);
+        assert_eq!(state.aa, proto::AaMode::Taa);
+        // Wire conversion: explicit modes round-trip,
+        // Unspecified is None (keep current).
+        for aa in [AaMode::Off, AaMode::Taa] {
+            assert_eq!(aa_from_wire(aa.into()), Some(aa));
+        }
+        assert_eq!(aa_from_wire(proto::AaMode::Unspecified), None);
+        // An AA-only change never needs the keep/revert
+        // confirm (fullscreen-only, D7).
+        let applied = VideoSettings {
+            aa: AaMode::Off,
+            ..current
+        };
+        assert!(!needs_confirm(&current, &applied));
+    }
+
+    #[test]
+    fn taa_effective_decision() {
+        // Row on, native scale, FSR dispatch not live
+        // (today's stub): TAA runs.
+        assert!(taa_effective(AaMode::Taa, 1, false));
+        // Row off: never.
+        assert!(!taa_effective(AaMode::Off, 1, false));
+        // render_scale > 1: pixel look preserved.
+        assert!(!taa_effective(AaMode::Taa, 2, false));
+        // FSR dispatch live: FSR accumulation wins.
+        assert!(!taa_effective(AaMode::Taa, 1, true));
     }
 }

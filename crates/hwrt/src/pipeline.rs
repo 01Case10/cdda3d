@@ -855,6 +855,9 @@ struct Pending {
     shadows_active: bool,
     jitter: [f32; 2],
     fsr_mode: crate::FsrMode,
+    /// Motion vectors were read back for this frame
+    /// (FSR on, or TAA temporal jitter seated).
+    mv_enabled: bool,
     submitted: Instant,
 }
 
@@ -1276,7 +1279,7 @@ impl HwRtRenderer {
             0,
             bytemuck::cast_slice(&config.sky.as_rows()),
         );
-        let mv_enabled = config.fsr_mode.is_on();
+        let mv_enabled = config.fsr_mode.is_on() || config.temporal_jitter.is_some();
         self.ensure_slot(slot_index, size, mv_enabled);
         let slot = self.slots[slot_index].as_ref().expect("slot ensured");
         let pixel_count = size.0 as u64 * size.1 as u64;
@@ -1327,6 +1330,7 @@ impl HwRtRenderer {
             shadows_active,
             jitter,
             fsr_mode: config.fsr_mode,
+            mv_enabled,
             submitted,
         }
     }
@@ -1342,7 +1346,7 @@ impl HwRtRenderer {
             .map_err(|e| HwRtError::Readback(e.to_string()))?;
         let slot = self.slots[pending.slot].as_ref().expect("pending slot");
         let pixel_count = pending.size.0 as usize * pending.size.1 as usize;
-        let mv_enabled = pending.fsr_mode.is_on();
+        let mv_enabled = pending.mv_enabled;
         let bytes = {
             let data = slot
                 .staging
@@ -1407,7 +1411,14 @@ impl HwRtRenderer {
                 self.frame_index = 0;
             }
         }
-        let jitter = config.fsr_mode.jitter_offset(self.frame_index);
+        // FSR's sequence wins when FSR is on; otherwise
+        // the caller's temporal (TAA) jitter drives ray
+        // generation + motion vectors at native res.
+        let jitter = if config.fsr_mode.is_on() {
+            config.fsr_mode.jitter_offset(self.frame_index)
+        } else {
+            config.temporal_jitter.unwrap_or([0.0, 0.0])
+        };
         let prev_camera = self.prev_camera;
         let slot_index = self.next_slot;
         self.next_slot = 1 - self.next_slot;

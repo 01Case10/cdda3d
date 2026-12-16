@@ -737,6 +737,51 @@ inline const char *EnumNameAoMode(AoMode e) {
   return EnumNamesAoMode()[index];
 }
 
+/// Anti-aliasing mode (TAA lane, 2026-12-16): the
+/// two-way Video row. `Off` is no AA (the default);
+/// `Taa` is temporal anti-aliasing (sub-pixel Halton
+/// jitter + history accumulation over the composed
+/// world frame, before UI). `Unspecified` is the
+/// additive default, exactly as `AoMode`: a sender
+/// predating the field reads as unspecified — in a
+/// request the engine keeps its current mode (an old
+/// sim's pick must not reset AA; an `Off = 0` default
+/// could not distinguish that from an explicit Off),
+/// in a state the sim displays Off (the pre-lane
+/// engine's behaviour). Additive only: never renumber.
+enum AaMode : uint8_t {
+  AaMode_Unspecified = 0,
+  AaMode_Off = 1,
+  AaMode_Taa = 2,
+  AaMode_MIN = AaMode_Unspecified,
+  AaMode_MAX = AaMode_Taa
+};
+
+inline const AaMode (&EnumValuesAaMode())[3] {
+  static const AaMode values[] = {
+    AaMode_Unspecified,
+    AaMode_Off,
+    AaMode_Taa
+  };
+  return values;
+}
+
+inline const char * const *EnumNamesAaMode() {
+  static const char * const names[4] = {
+    "Unspecified",
+    "Off",
+    "Taa",
+    nullptr
+  };
+  return names;
+}
+
+inline const char *EnumNameAaMode(AaMode e) {
+  if (::flatbuffers::IsOutRange(e, AaMode_Unspecified, AaMode_Taa)) return "";
+  const size_t index = static_cast<size_t>(e);
+  return EnumNamesAaMode()[index];
+}
+
 /// What a `VideoSettingsRequest` asks for (slice 4, D7=A).
 /// `Pick` is the original slice-2 meaning and the default, so
 /// requests from senders predating this field keep working.
@@ -2707,6 +2752,7 @@ struct VehiclePartStateT : public ::flatbuffers::NativeTable {
   std::unique_ptr<cdda::ipc::Vec3i> mount{};
   uint8_t hp_frac = 0;
   uint32_t flags = 0;
+  std::string variant{};
   VehiclePartStateT() = default;
   VehiclePartStateT(const VehiclePartStateT &o);
   VehiclePartStateT(VehiclePartStateT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -2721,7 +2767,8 @@ struct VehiclePartState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_ABS_POS = 6,
     VT_MOUNT = 8,
     VT_HP_FRAC = 10,
-    VT_FLAGS = 12
+    VT_FLAGS = 12,
+    VT_VARIANT = 14
   };
   uint32_t vpart() const {
     return GetField<uint32_t>(VT_VPART, 0);
@@ -2740,6 +2787,12 @@ struct VehiclePartState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   uint32_t flags() const {
     return GetField<uint32_t>(VT_FLAGS, 0);
   }
+  /// Cosmetic variant id (upstream vehicle_part.variant,
+  /// shape verb). Additive: absent = default variant.
+  /// Tileset sprite is vp_<part>_<variant> when present.
+  const ::flatbuffers::String *variant() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_VARIANT);
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<uint32_t>(verifier, VT_VPART, 4) &&
@@ -2747,6 +2800,8 @@ struct VehiclePartState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyField<cdda::ipc::Vec3i>(verifier, VT_MOUNT, 4) &&
            VerifyField<uint8_t>(verifier, VT_HP_FRAC, 1) &&
            VerifyField<uint32_t>(verifier, VT_FLAGS, 4) &&
+           VerifyOffset(verifier, VT_VARIANT) &&
+           verifier.VerifyString(variant()) &&
            verifier.EndTable();
   }
   VehiclePartStateT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -2773,6 +2828,9 @@ struct VehiclePartStateBuilder {
   void add_flags(uint32_t flags) {
     fbb_.AddElement<uint32_t>(VehiclePartState::VT_FLAGS, flags, 0);
   }
+  void add_variant(::flatbuffers::Offset<::flatbuffers::String> variant) {
+    fbb_.AddOffset(VehiclePartState::VT_VARIANT, variant);
+  }
   explicit VehiclePartStateBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -2790,14 +2848,35 @@ inline ::flatbuffers::Offset<VehiclePartState> CreateVehiclePartState(
     const cdda::ipc::Vec3i *abs_pos = nullptr,
     const cdda::ipc::Vec3i *mount = nullptr,
     uint8_t hp_frac = 0,
-    uint32_t flags = 0) {
+    uint32_t flags = 0,
+    ::flatbuffers::Offset<::flatbuffers::String> variant = 0) {
   VehiclePartStateBuilder builder_(_fbb);
+  builder_.add_variant(variant);
   builder_.add_flags(flags);
   builder_.add_mount(mount);
   builder_.add_abs_pos(abs_pos);
   builder_.add_vpart(vpart);
   builder_.add_hp_frac(hp_frac);
   return builder_.Finish();
+}
+
+inline ::flatbuffers::Offset<VehiclePartState> CreateVehiclePartStateDirect(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    uint32_t vpart = 0,
+    const cdda::ipc::Vec3i *abs_pos = nullptr,
+    const cdda::ipc::Vec3i *mount = nullptr,
+    uint8_t hp_frac = 0,
+    uint32_t flags = 0,
+    const char *variant = nullptr) {
+  auto variant__ = variant ? _fbb.CreateString(variant) : 0;
+  return cdda::ipc::CreateVehiclePartState(
+      _fbb,
+      vpart,
+      abs_pos,
+      mount,
+      hp_frac,
+      flags,
+      variant__);
 }
 
 ::flatbuffers::Offset<VehiclePartState> CreateVehiclePartState(::flatbuffers::FlatBufferBuilder &_fbb, const VehiclePartStateT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
@@ -5801,7 +5880,9 @@ struct MenuGridCellT : public ::flatbuffers::NativeTable {
 /// only when no tileset is installed or the id has no
 /// sprite. `overlays` are sprite ids drawn over the
 /// cell in order (danger `note_!_red`, tileset
-/// `cursor` for the player, `highlight` destination).
+/// `cursor` for the player, `highlight` destination);
+/// a `glyph:<char>` overlay is a text badge (map-note
+/// glyph / zone marker, which have no tileset sprite).
 /// `neighbors` is the same-tile_id neighbour bitmask
 /// (N=1, E=2, S=4, W=8) the engine's multitile/
 /// rotation resolution reads; -1 = not applicable.
@@ -7627,6 +7708,7 @@ struct VideoStateT : public ::flatbuffers::NativeTable {
   bool pending_confirm = false;
   uint32_t confirm_remaining_ms = 0;
   cdda::ipc::AoMode ao = cdda::ipc::AoMode_Unspecified;
+  cdda::ipc::AaMode aa = cdda::ipc::AaMode_Unspecified;
   VideoStateT() = default;
   VideoStateT(const VideoStateT &o);
   VideoStateT(VideoStateT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -7651,7 +7733,8 @@ struct VideoState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_NATIVE_RESOLUTION = 10,
     VT_PENDING_CONFIRM = 12,
     VT_CONFIRM_REMAINING_MS = 14,
-    VT_AO = 16
+    VT_AO = 16,
+    VT_AA = 18
   };
   cdda::ipc::WindowMode mode() const {
     return static_cast<cdda::ipc::WindowMode>(GetField<uint8_t>(VT_MODE, 0));
@@ -7700,6 +7783,13 @@ struct VideoState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   cdda::ipc::AoMode ao() const {
     return static_cast<cdda::ipc::AoMode>(GetField<uint8_t>(VT_AO, 0));
   }
+  /// Anti-aliasing mode (TAA lane, 2026-12-16): the
+  /// engine-confirmed AA the Anti-aliasing row shows.
+  /// Appended last (additive); default Unspecified = a
+  /// sender predating the field.
+  cdda::ipc::AaMode aa() const {
+    return static_cast<cdda::ipc::AaMode>(GetField<uint8_t>(VT_AA, 0));
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<uint8_t>(verifier, VT_MODE, 1) &&
@@ -7713,6 +7803,7 @@ struct VideoState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyField<uint8_t>(verifier, VT_PENDING_CONFIRM, 1) &&
            VerifyField<uint32_t>(verifier, VT_CONFIRM_REMAINING_MS, 4) &&
            VerifyField<uint8_t>(verifier, VT_AO, 1) &&
+           VerifyField<uint8_t>(verifier, VT_AA, 1) &&
            verifier.EndTable();
   }
   VideoStateT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -7745,6 +7836,9 @@ struct VideoStateBuilder {
   void add_ao(cdda::ipc::AoMode ao) {
     fbb_.AddElement<uint8_t>(VideoState::VT_AO, static_cast<uint8_t>(ao), 0);
   }
+  void add_aa(cdda::ipc::AaMode aa) {
+    fbb_.AddElement<uint8_t>(VideoState::VT_AA, static_cast<uint8_t>(aa), 0);
+  }
   explicit VideoStateBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -7764,12 +7858,14 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoState(
     ::flatbuffers::Offset<cdda::ipc::VideoResolution> native_resolution = 0,
     bool pending_confirm = false,
     uint32_t confirm_remaining_ms = 0,
-    cdda::ipc::AoMode ao = cdda::ipc::AoMode_Unspecified) {
+    cdda::ipc::AoMode ao = cdda::ipc::AoMode_Unspecified,
+    cdda::ipc::AaMode aa = cdda::ipc::AaMode_Unspecified) {
   VideoStateBuilder builder_(_fbb);
   builder_.add_confirm_remaining_ms(confirm_remaining_ms);
   builder_.add_native_resolution(native_resolution);
   builder_.add_resolutions(resolutions);
   builder_.add_resolution(resolution);
+  builder_.add_aa(aa);
   builder_.add_ao(ao);
   builder_.add_pending_confirm(pending_confirm);
   builder_.add_mode(mode);
@@ -7784,7 +7880,8 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoStateDirect(
     ::flatbuffers::Offset<cdda::ipc::VideoResolution> native_resolution = 0,
     bool pending_confirm = false,
     uint32_t confirm_remaining_ms = 0,
-    cdda::ipc::AoMode ao = cdda::ipc::AoMode_Unspecified) {
+    cdda::ipc::AoMode ao = cdda::ipc::AoMode_Unspecified,
+    cdda::ipc::AaMode aa = cdda::ipc::AaMode_Unspecified) {
   auto resolutions__ = resolutions ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::VideoResolution>>(*resolutions) : 0;
   return cdda::ipc::CreateVideoState(
       _fbb,
@@ -7794,7 +7891,8 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoStateDirect(
       native_resolution,
       pending_confirm,
       confirm_remaining_ms,
-      ao);
+      ao,
+      aa);
 }
 
 ::flatbuffers::Offset<VideoState> CreateVideoState(::flatbuffers::FlatBufferBuilder &_fbb, const VideoStateT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
@@ -7805,6 +7903,7 @@ struct VideoSettingsRequestT : public ::flatbuffers::NativeTable {
   std::unique_ptr<cdda::ipc::VideoResolutionT> resolution{};
   cdda::ipc::VideoRequestKind kind = cdda::ipc::VideoRequestKind_Pick;
   cdda::ipc::AoMode ao = cdda::ipc::AoMode_Unspecified;
+  cdda::ipc::AaMode aa = cdda::ipc::AaMode_Unspecified;
   VideoSettingsRequestT() = default;
   VideoSettingsRequestT(const VideoSettingsRequestT &o);
   VideoSettingsRequestT(VideoSettingsRequestT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -7830,7 +7929,8 @@ struct VideoSettingsRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Tab
     VT_MODE = 4,
     VT_RESOLUTION = 6,
     VT_KIND = 8,
-    VT_AO = 10
+    VT_AO = 10,
+    VT_AA = 12
   };
   cdda::ipc::WindowMode mode() const {
     return static_cast<cdda::ipc::WindowMode>(GetField<uint8_t>(VT_MODE, 0));
@@ -7853,6 +7953,16 @@ struct VideoSettingsRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Tab
   cdda::ipc::AoMode ao() const {
     return static_cast<cdda::ipc::AoMode>(GetField<uint8_t>(VT_AO, 0));
   }
+  /// Anti-aliasing pick (TAA lane, 2026-12-16): carried
+  /// on every Pick like mode/resolution/AO. Default
+  /// Unspecified = a sender predating the field; the
+  /// engine then keeps its current AA. AA applies live
+  /// and persists at once — no keep/revert (that is
+  /// exclusive-fullscreen only). Appended last
+  /// (additive).
+  cdda::ipc::AaMode aa() const {
+    return static_cast<cdda::ipc::AaMode>(GetField<uint8_t>(VT_AA, 0));
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<uint8_t>(verifier, VT_MODE, 1) &&
@@ -7860,6 +7970,7 @@ struct VideoSettingsRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Tab
            verifier.VerifyTable(resolution()) &&
            VerifyField<uint8_t>(verifier, VT_KIND, 1) &&
            VerifyField<uint8_t>(verifier, VT_AO, 1) &&
+           VerifyField<uint8_t>(verifier, VT_AA, 1) &&
            verifier.EndTable();
   }
   VideoSettingsRequestT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -7883,6 +7994,9 @@ struct VideoSettingsRequestBuilder {
   void add_ao(cdda::ipc::AoMode ao) {
     fbb_.AddElement<uint8_t>(VideoSettingsRequest::VT_AO, static_cast<uint8_t>(ao), 0);
   }
+  void add_aa(cdda::ipc::AaMode aa) {
+    fbb_.AddElement<uint8_t>(VideoSettingsRequest::VT_AA, static_cast<uint8_t>(aa), 0);
+  }
   explicit VideoSettingsRequestBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -7899,9 +8013,11 @@ inline ::flatbuffers::Offset<VideoSettingsRequest> CreateVideoSettingsRequest(
     cdda::ipc::WindowMode mode = cdda::ipc::WindowMode_Windowed,
     ::flatbuffers::Offset<cdda::ipc::VideoResolution> resolution = 0,
     cdda::ipc::VideoRequestKind kind = cdda::ipc::VideoRequestKind_Pick,
-    cdda::ipc::AoMode ao = cdda::ipc::AoMode_Unspecified) {
+    cdda::ipc::AoMode ao = cdda::ipc::AoMode_Unspecified,
+    cdda::ipc::AaMode aa = cdda::ipc::AaMode_Unspecified) {
   VideoSettingsRequestBuilder builder_(_fbb);
   builder_.add_resolution(resolution);
+  builder_.add_aa(aa);
   builder_.add_ao(ao);
   builder_.add_kind(kind);
   builder_.add_mode(mode);
@@ -8603,7 +8719,8 @@ inline VehiclePartStateT::VehiclePartStateT(const VehiclePartStateT &o)
         abs_pos((o.abs_pos) ? new cdda::ipc::Vec3i(*o.abs_pos) : nullptr),
         mount((o.mount) ? new cdda::ipc::Vec3i(*o.mount) : nullptr),
         hp_frac(o.hp_frac),
-        flags(o.flags) {
+        flags(o.flags),
+        variant(o.variant) {
 }
 
 inline VehiclePartStateT &VehiclePartStateT::operator=(VehiclePartStateT o) FLATBUFFERS_NOEXCEPT {
@@ -8612,6 +8729,7 @@ inline VehiclePartStateT &VehiclePartStateT::operator=(VehiclePartStateT o) FLAT
   std::swap(mount, o.mount);
   std::swap(hp_frac, o.hp_frac);
   std::swap(flags, o.flags);
+  std::swap(variant, o.variant);
   return *this;
 }
 
@@ -8629,6 +8747,7 @@ inline void VehiclePartState::UnPackTo(VehiclePartStateT *_o, const ::flatbuffer
   { auto _e = mount(); if (_e) _o->mount = std::unique_ptr<cdda::ipc::Vec3i>(new cdda::ipc::Vec3i(*_e)); }
   { auto _e = hp_frac(); _o->hp_frac = _e; }
   { auto _e = flags(); _o->flags = _e; }
+  { auto _e = variant(); if (_e) _o->variant = _e->str(); }
 }
 
 inline ::flatbuffers::Offset<VehiclePartState> VehiclePartState::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const VehiclePartStateT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -8644,13 +8763,15 @@ inline ::flatbuffers::Offset<VehiclePartState> CreateVehiclePartState(::flatbuff
   auto _mount = _o->mount ? _o->mount.get() : nullptr;
   auto _hp_frac = _o->hp_frac;
   auto _flags = _o->flags;
+  auto _variant = _o->variant.empty() ? 0 : _fbb.CreateString(_o->variant);
   return cdda::ipc::CreateVehiclePartState(
       _fbb,
       _vpart,
       _abs_pos,
       _mount,
       _hp_frac,
-      _flags);
+      _flags,
+      _variant);
 }
 
 inline VehicleT::VehicleT(const VehicleT &o)
@@ -10406,7 +10527,8 @@ inline VideoStateT::VideoStateT(const VideoStateT &o)
         native_resolution((o.native_resolution) ? new cdda::ipc::VideoResolutionT(*o.native_resolution) : nullptr),
         pending_confirm(o.pending_confirm),
         confirm_remaining_ms(o.confirm_remaining_ms),
-        ao(o.ao) {
+        ao(o.ao),
+        aa(o.aa) {
   resolutions.reserve(o.resolutions.size());
   for (const auto &resolutions_ : o.resolutions) { resolutions.emplace_back((resolutions_) ? new cdda::ipc::VideoResolutionT(*resolutions_) : nullptr); }
 }
@@ -10419,6 +10541,7 @@ inline VideoStateT &VideoStateT::operator=(VideoStateT o) FLATBUFFERS_NOEXCEPT {
   std::swap(pending_confirm, o.pending_confirm);
   std::swap(confirm_remaining_ms, o.confirm_remaining_ms);
   std::swap(ao, o.ao);
+  std::swap(aa, o.aa);
   return *this;
 }
 
@@ -10438,6 +10561,7 @@ inline void VideoState::UnPackTo(VideoStateT *_o, const ::flatbuffers::resolver_
   { auto _e = pending_confirm(); _o->pending_confirm = _e; }
   { auto _e = confirm_remaining_ms(); _o->confirm_remaining_ms = _e; }
   { auto _e = ao(); _o->ao = _e; }
+  { auto _e = aa(); _o->aa = _e; }
 }
 
 inline ::flatbuffers::Offset<VideoState> VideoState::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const VideoStateT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -10455,6 +10579,7 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoState(::flatbuffers::FlatBuf
   auto _pending_confirm = _o->pending_confirm;
   auto _confirm_remaining_ms = _o->confirm_remaining_ms;
   auto _ao = _o->ao;
+  auto _aa = _o->aa;
   return cdda::ipc::CreateVideoState(
       _fbb,
       _mode,
@@ -10463,14 +10588,16 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoState(::flatbuffers::FlatBuf
       _native_resolution,
       _pending_confirm,
       _confirm_remaining_ms,
-      _ao);
+      _ao,
+      _aa);
 }
 
 inline VideoSettingsRequestT::VideoSettingsRequestT(const VideoSettingsRequestT &o)
       : mode(o.mode),
         resolution((o.resolution) ? new cdda::ipc::VideoResolutionT(*o.resolution) : nullptr),
         kind(o.kind),
-        ao(o.ao) {
+        ao(o.ao),
+        aa(o.aa) {
 }
 
 inline VideoSettingsRequestT &VideoSettingsRequestT::operator=(VideoSettingsRequestT o) FLATBUFFERS_NOEXCEPT {
@@ -10478,6 +10605,7 @@ inline VideoSettingsRequestT &VideoSettingsRequestT::operator=(VideoSettingsRequ
   std::swap(resolution, o.resolution);
   std::swap(kind, o.kind);
   std::swap(ao, o.ao);
+  std::swap(aa, o.aa);
   return *this;
 }
 
@@ -10494,6 +10622,7 @@ inline void VideoSettingsRequest::UnPackTo(VideoSettingsRequestT *_o, const ::fl
   { auto _e = resolution(); if (_e) { if(_o->resolution) { _e->UnPackTo(_o->resolution.get(), _resolver); } else { _o->resolution = std::unique_ptr<cdda::ipc::VideoResolutionT>(_e->UnPack(_resolver)); } } else if (_o->resolution) { _o->resolution.reset(); } }
   { auto _e = kind(); _o->kind = _e; }
   { auto _e = ao(); _o->ao = _e; }
+  { auto _e = aa(); _o->aa = _e; }
 }
 
 inline ::flatbuffers::Offset<VideoSettingsRequest> VideoSettingsRequest::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const VideoSettingsRequestT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -10508,12 +10637,14 @@ inline ::flatbuffers::Offset<VideoSettingsRequest> CreateVideoSettingsRequest(::
   auto _resolution = _o->resolution ? CreateVideoResolution(_fbb, _o->resolution.get(), _rehasher) : 0;
   auto _kind = _o->kind;
   auto _ao = _o->ao;
+  auto _aa = _o->aa;
   return cdda::ipc::CreateVideoSettingsRequest(
       _fbb,
       _mode,
       _resolution,
       _kind,
-      _ao);
+      _ao,
+      _aa);
 }
 
 inline EnvelopeT *Envelope::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {

@@ -4,7 +4,7 @@
 //! cross-language golden checks so all sides assert against the same data.
 
 use crate::{
-    AoMode, CraftRequirementKind, CraftRequirementMissingT, CraftRequirementsViewT, DeltaT, EffectEventT,
+    AaMode, AoMode, CraftRequirementKind, CraftRequirementMissingT, CraftRequirementsViewT, DeltaT, EffectEventT,
     EffectKind, EffectsT, EntityT, EnvironmentUpdateT, Facing, FieldOnTileT, HelloAckT, HelloT,
     InputKind, InputT, LightUpdateT, LitLevel, MenuGridCellT, MenuGridT, MenuRowKind, MenuRowT,
     MenuViewT, MessageT,
@@ -900,6 +900,9 @@ pub fn sample_video_state() -> VideoStateT {
         // AO-modes lane: a non-default AO rides the sample
         // so the cross-language goldens cover the field.
         ao: AoMode::Gtao,
+        // TAA lane: a non-default AA rides the sample so
+        // the cross-language goldens cover the field.
+        aa: AaMode::Taa,
     }
 }
 
@@ -917,6 +920,7 @@ pub fn sample_video_settings_request() -> VideoSettingsRequestT {
         })),
         kind: VideoRequestKind::Keep,
         ao: AoMode::Gtao,
+        aa: AaMode::Taa,
     }
 }
 

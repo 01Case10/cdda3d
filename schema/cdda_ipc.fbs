@@ -1038,6 +1038,24 @@ enum AoMode : ubyte {
   RayTraced = 3,
 }
 
+/// Anti-aliasing mode (TAA lane, 2026-12-16): the
+/// two-way Video row. `Off` is no AA (the default);
+/// `Taa` is temporal anti-aliasing (sub-pixel Halton
+/// jitter + history accumulation over the composed
+/// world frame, before UI). `Unspecified` is the
+/// additive default, exactly as `AoMode`: a sender
+/// predating the field reads as unspecified — in a
+/// request the engine keeps its current mode (an old
+/// sim's pick must not reset AA; an `Off = 0` default
+/// could not distinguish that from an explicit Off),
+/// in a state the sim displays Off (the pre-lane
+/// engine's behaviour). Additive only: never renumber.
+enum AaMode : ubyte {
+  Unspecified = 0,
+  Off = 1,
+  Taa = 2,
+}
+
 /// One selectable resolution, physical pixels (plan §2.3: what
 /// the surface renders, not logical/scaled pixels).
 /// `refresh_millihertz` is the highest refresh the monitor
@@ -1091,6 +1109,11 @@ table VideoState {
   /// shows. Appended last (additive); default
   /// Unspecified = a sender predating the field.
   ao: AoMode = Unspecified;
+  /// Anti-aliasing mode (TAA lane, 2026-12-16): the
+  /// engine-confirmed AA the Anti-aliasing row shows.
+  /// Appended last (additive); default Unspecified = a
+  /// sender predating the field.
+  aa: AaMode = Unspecified;
 }
 
 /// What a `VideoSettingsRequest` asks for (slice 4, D7=A).
@@ -1131,6 +1154,14 @@ table VideoSettingsRequest {
   /// and persists at once — no keep/revert (that is
   /// exclusive-fullscreen only). Appended last (additive).
   ao: AoMode = Unspecified;
+  /// Anti-aliasing pick (TAA lane, 2026-12-16): carried
+  /// on every Pick like mode/resolution/AO. Default
+  /// Unspecified = a sender predating the field; the
+  /// engine then keeps its current AA. AA applies live
+  /// and persists at once — no keep/revert (that is
+  /// exclusive-fullscreen only). Appended last
+  /// (additive).
+  aa: AaMode = Unspecified;
 }
 
 // ---------------------------------------------------------------------------

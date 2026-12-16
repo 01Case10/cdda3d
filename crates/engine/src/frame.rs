@@ -44,6 +44,16 @@
 //!   recorded in `FrameStats::look_cursor`.
 //! - *post*: the fx HD-2D post stack (2g.1) — always the final
 //!   *world* pass.
+//! - *taa*: the temporal anti-aliasing resolve (TAA lane,
+//!   `crate::taa`), only when the Anti-aliasing row is TAA
+//!   and effective (native render scale, FSR dispatch not
+//!   live): history accumulation over the composed world
+//!   frame, after post and before UI, so text is never
+//!   touched. Conditional like GTAO: not in
+//!   [`FRAME_ORDER`], recorded in `FrameStats::passes` in
+//!   canonical position when it runs. The whole frame
+//!   jitters (world + overlays, one Halton offset) so the
+//!   accumulation has sub-pixel samples to resolve.
 //! - *UI*: the resident `ui_share::UiPass` quad (Phase 4), drawn
 //!   last, over the post-processed world, from the shared-memory
 //!   store's current frame with its terrain rect masked per the
@@ -99,6 +109,12 @@ pub enum FramePass {
     /// Billboards and Post, in canonical position.
     EffectQuads,
     Post,
+    /// TAA lane (2026-12-16): the temporal resolve over
+    /// the composed world frame. Conditional (only when
+    /// AA is TAA and effective), so not in
+    /// [`FRAME_ORDER`]; when it runs it sits after Post,
+    /// before Ui.
+    Taa,
     Ui,
 }
 
@@ -1391,6 +1407,10 @@ pub struct FrameScratch {
     pub atlas_cache: billboard::render::AtlasTextureCache,
     pub field_instances: Vec<fx::render::FieldInstGpu>,
     pub quad_instances: Vec<fx::render::EffectQuadGpu>,
+    /// TAA lane: persistent history + jitter sequence,
+    /// held by the caller/App scratch across frames —
+    /// never in cloned `CaptureArgs`.
+    pub taa: crate::taa::TaaState,
 }
 
 impl FrameScratch {
@@ -1555,6 +1575,19 @@ pub fn readback_rgba(
 // The composition
 // ---------------------------------------------------------------------
 
+/// The TAA scene-source identity: a change resets
+/// history (world/scene change). Live world edits
+/// under the same source do not reset — the resolve's
+/// neighborhood clamp rejects stale pixels.
+fn taa_scene_key(args: &CaptureArgs) -> String {
+    format!(
+        "{}|{}|{}",
+        args.snapshot,
+        u8::from(args.wire.is_some()),
+        args.cutaway_z
+    )
+}
+
 /// Render one composed frame on an existing device/queue. This is
 /// the only frame composition in the engine: the capture path and
 /// the windowed app both call it (see the module docs).
@@ -1604,6 +1637,11 @@ fn render_frame_scaled(
     let mut inner_args = args.clone();
     inner_args.size = ((args.size.0 / scale).max(1), (args.size.1 / scale).max(1));
     inner_args.render_scale = 1;
+    // TAA lane: render_scale > 1 is the deliberate
+    // pixel look — TAA no-ops there (declared), so the
+    // inner composition must not see the row as on
+    // just because its own scale reads 1.
+    inner_args.aa_mode = crate::video::AaMode::Off;
     let inner = render_frame_inner(
         device,
         queue,
@@ -1650,6 +1688,53 @@ fn render_frame_inner(
 ) -> Result<FrameOutcome, CaptureError> {
     let defs = fx_defs(args)?;
     let mut stats = FrameStats::default();
+
+    // TAA lane: the effective-AA decision (row on,
+    // native render scale, FSR dispatch not live) and
+    // this frame's plan (jitter + reset verdict) from
+    // the caller's scratch history. One-shot callers
+    // without scratch get a fresh state: a single
+    // jittered reset frame, honestly. AA Off clears
+    // any held history, so toggling back on resets.
+    let taa_on = crate::video::taa_effective(
+        args.aa_mode,
+        args.render_scale,
+        crate::fsr::dispatch_live(),
+    );
+    let mut owned_scratch = FrameScratch::new();
+    let mut scratch = scratch;
+    if taa_on && scratch.is_none() {
+        scratch = Some(&mut owned_scratch);
+    }
+    if args.aa_mode == crate::video::AaMode::Off {
+        if let Some(s) = scratch.as_mut() {
+            s.taa.invalidate();
+        }
+    }
+    let scene_key = taa_scene_key(args);
+    let taa_plan = if taa_on {
+        let camera = capture_camera(args);
+        scratch
+            .as_ref()
+            .map(|s| s.taa.begin(&camera, args.size, args.renderer, &scene_key))
+    } else {
+        None
+    };
+    // The TAA state rides beside the scratch (taken
+    // out, restored after compositing) so the resolve
+    // can borrow it while the overlay passes borrow
+    // the scratch's other fields.
+    let mut taa_state = if taa_plan.is_some() {
+        scratch.as_mut().map(|s| std::mem::take(&mut s.taa))
+    } else {
+        None
+    };
+    let restore_taa = |scratch: &mut Option<&mut FrameScratch>,
+                           state: &mut Option<crate::taa::TaaState>| {
+        if let (Some(s), Some(state)) = (scratch.as_mut(), state.take()) {
+            s.taa = state;
+        }
+    };
 
     // Phase 10 (§6): the frame's sky, evaluated ONCE here from
     // `CaptureArgs::sky` and shared by both renderer paths (the
@@ -1706,8 +1791,19 @@ fn render_frame_inner(
         // call, since both are per-frame uniforms there.
         // Without a cache slot, one-shot callers keep the exact
         // build-per-call behaviour of the two entries below.
-        let frame = match rt_cache {
-            Some(cache) => crate::rt::render_rt_frame_cached_live(
+        let frame = match (rt_cache, taa_plan) {
+            (Some(cache), Some(plan)) => {
+                crate::rt::render_rt_frame_cached_live_jittered(
+                    device,
+                    queue,
+                    args,
+                    sky_grid_uniforms.as_ref(),
+                    emitter_uniforms.as_ref(),
+                    cache,
+                    plan.jitter,
+                )?
+            }
+            (Some(cache), None) => crate::rt::render_rt_frame_cached_live(
                 device,
                 queue,
                 args,
@@ -1715,10 +1811,19 @@ fn render_frame_inner(
                 emitter_uniforms.as_ref(),
                 cache,
             )?,
-            None if sky_grid_uniforms.is_none() && emitter_uniforms.is_none() => {
+            (None, Some(plan)) => crate::rt::render_rt_frame_sky_emitters_jittered(
+                device,
+                queue,
+                args,
+                sky_grid_uniforms.as_ref(),
+                emitter_uniforms.as_ref(),
+                Some(&frustum),
+                plan.jitter,
+            )?,
+            (None, None) if sky_grid_uniforms.is_none() && emitter_uniforms.is_none() => {
                 crate::rt::render_rt_frame(device, queue, args, Some(&frustum))?
             }
-            None => crate::rt::render_rt_frame_sky_emitters(
+            (None, None) => crate::rt::render_rt_frame_sky_emitters(
                 device,
                 queue,
                 args,
@@ -1774,7 +1879,8 @@ fn render_frame_inner(
             || args.billboards.is_some()
             || args.transients.is_some()
             || args.look_cursor.is_some()
-            || args.ao_mode == crate::video::AoMode::Gtao;
+            || args.ao_mode == crate::video::AoMode::Gtao
+            || taa_plan.is_some();
         let depth = if needs_depth {
             let (depth_texture, depth_view) = render::create_depth_texture(device, (width, height));
             crate::fxwire::RtDepthConvert::new(device).draw(
@@ -1799,6 +1905,48 @@ fn render_frame_inner(
                 .collect();
             stats.vehicle_tiles = tiles.len();
         }
+        // TAA lane: HW RT motion vectors, uploaded for
+        // the resolve (the SW path leaves them empty and
+        // the resolve reprojects by depth instead).
+        let motion = if taa_plan.is_some() && !frame.motion_vectors.is_empty() {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("frame-taa-motion"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rg32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytemuck::cast_slice(&frame.motion_vectors),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 8),
+                    rows_per_image: Some(height),
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+            Some(texture.create_view(&Default::default()))
+        } else {
+            None
+        };
         // Slice 4 (plan D3=A): the overlays reuse the frustum
         // declared above for the slice-2 tree prune — same
         // camera, same aspect (frame.size is args.size), one
@@ -1814,8 +1962,17 @@ fn render_frame_inner(
             depth,
             (width, height),
             &mut stats,
-            scratch,
+            match &mut scratch {
+                Some(s) => Some(&mut **s),
+                None => None,
+            },
+            match (taa_state.as_mut(), taa_plan) {
+                (Some(state), Some(plan)) => Some((state, plan)),
+                _ => None,
+            },
+            motion,
         )?;
+        restore_taa(&mut scratch, &mut taa_state);
         return Ok(FrameOutcome {
             texture,
             size: (width, height),
@@ -2000,7 +2157,15 @@ fn render_frame_inner(
     let color_view = color_texture.create_view(&Default::default());
     let (depth_texture, depth_view) = render::create_depth_texture(device, (width, height));
 
-    let view_proj = camera.view_projection(aspect);
+    // TAA lane: the raster world (and its sky pass,
+    // via the inverse below) samples jittered, the
+    // same offset the tracers' rays use.
+    let view_proj = match taa_plan {
+        Some(plan) => {
+            crate::taa::jittered_view_projection(&camera, aspect, plan.jitter, (width, height))
+        }
+        None => camera.view_projection(aspect),
+    };
     renderer.set_view_projection(queue, view_proj, camera.eye());
     // Phase 10 slice 10.3: the frame's sky (background pass +
     // GI uniforms), evaluated once above.
@@ -2032,8 +2197,17 @@ fn render_frame_inner(
         Some((depth_texture, depth_view)),
         (width, height),
         &mut stats,
-        scratch,
+        match &mut scratch {
+            Some(s) => Some(&mut **s),
+            None => None,
+        },
+        match (taa_state.as_mut(), taa_plan) {
+            (Some(state), Some(plan)) => Some((state, plan)),
+            _ => None,
+        },
+        None,
     )?;
+    restore_taa(&mut scratch, &mut taa_state);
     Ok(FrameOutcome {
         texture,
         size: (width, height),
@@ -2067,10 +2241,22 @@ fn composite_overlays(
     size: (u32, u32),
     stats: &mut FrameStats,
     scratch: Option<&mut FrameScratch>,
+    taa: Option<(&mut crate::taa::TaaState, crate::taa::TaaPlan)>,
+    motion: Option<wgpu::TextureView>,
 ) -> Result<wgpu::Texture, CaptureError> {
     let (width, height) = size;
     let aspect = width as f32 / height as f32;
     let mut current = color;
+    // TAA lane: every world-space overlay pass draws
+    // with the jittered projection, registered with
+    // the jittered world frame it composites over.
+    let taa_jitter = taa.as_ref().map(|(_, plan)| plan.jitter);
+    let view_proj = match taa_jitter {
+        Some(jitter) => {
+            crate::taa::jittered_view_projection(camera, aspect, jitter, size)
+        }
+        None => camera.view_projection(aspect),
+    };
 
     // -- GTAO (AO-modes lane): depth-only horizon-integration
     // AO over the world colour+depth, immediately after the
@@ -2195,7 +2381,7 @@ fn composite_overlays(
                 let color_view = current.create_view(&Default::default());
                 let pass = fx::passes::FieldPass::new(device, CAPTURE_FORMAT, render::DEPTH_FORMAT);
                 let uniforms = fx::passes::FieldUniforms::new(
-                    camera.view_projection(aspect),
+                    view_proj,
                     camera.eye(),
                     args.fx_time,
                     fx::passes::soft_fade_z(camera.distance, 0.35),
@@ -2226,6 +2412,7 @@ fn composite_overlays(
             size,
             billboard_pack,
             atlas_cache,
+            taa_jitter,
         )?;
         stats.passes.push(FramePass::Billboards);
     }
@@ -2248,7 +2435,7 @@ fn composite_overlays(
             let color_view = current.create_view(&Default::default());
             let pass = fx::passes::EffectQuadPass::new(device, CAPTURE_FORMAT, render::DEPTH_FORMAT);
             let uniforms = fx::passes::FieldUniforms::new(
-                camera.view_projection(aspect),
+                view_proj,
                 camera.eye(),
                 args.fx_time,
                 fx::passes::soft_fade_z(camera.distance, 0.35),
@@ -2277,7 +2464,7 @@ fn composite_overlays(
             device,
             queue,
             tile,
-            camera.view_projection(aspect),
+            view_proj,
             &color_view,
             depth_view,
         );
@@ -2322,6 +2509,28 @@ fn composite_overlays(
             current = out_tex;
             stats.passes.push(FramePass::Post);
         }
+    }
+
+    // -- TAA resolve (TAA lane): history accumulation over
+    // the composed world frame (post included), before
+    // UI/HUD/menu compositing — AA never touches text.
+    if let Some((state, plan)) = taa {
+        let (_, depth_view) = depth
+            .as_ref()
+            .expect("TAA requires world depth (raster depth texture or converted RT depth)");
+        current = state.resolve(
+            device,
+            queue,
+            current,
+            depth_view,
+            motion.as_ref(),
+            size,
+            camera,
+            args.renderer,
+            &taa_scene_key(args),
+            plan,
+        );
+        stats.passes.push(FramePass::Taa);
     }
 
     // -- UI (last pass, over the post-processed world) -----------
@@ -2575,6 +2784,7 @@ fn draw_billboards(
     size: (u32, u32),
     pack: Option<&mut billboard::scene::BillboardPack>,
     atlas_cache: Option<&mut billboard::render::AtlasTextureCache>,
+    jitter: Option<[f32; 2]>,
 ) -> Result<usize, CaptureError> {
     // Instance generation (sorting, bob, shadows) reads the eye
     // through billboard's camera type; the projection the pass
@@ -2607,7 +2817,13 @@ fn draw_billboards(
         sh.center.y += lift;
     }
     let aspect = size.0 as f32 / size.1.max(1) as f32;
-    let view_proj = camera.view_projection(aspect);
+    // TAA lane: billboards jitter with the world.
+    let view_proj = match jitter {
+        Some(jitter) => {
+            crate::taa::jittered_view_projection(camera, aspect, jitter, size)
+        }
+        None => camera.view_projection(aspect),
+    };
     let eye = camera.eye();
     let mut pass =
         billboard::render::BillboardPass::new(device, CAPTURE_FORMAT, render::DEPTH_FORMAT);
