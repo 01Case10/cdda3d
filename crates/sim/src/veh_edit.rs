@@ -31,11 +31,22 @@
 //! routes through `get_direction_rel_ms` (arrows, vi
 //! hjkl/yubn, numpad). WASD is NOT movement here: w/a/s/d
 //! are crew/label/siphon/unload in this context. No binding
-//! is invented (Joey's keyboard-parity rule); the one
-//! interim addition is Tab cycling the selected part at
-//! the cursor mount (upstream NEXT_TAB cycles panes, which
-//! do not exist until slice 3 — declared assistant
-//! default, slice 3 may remap).
+//! is invented (Joey's keyboard-parity rule). Slice 3
+//! (Classic screen, `veh_classic.rs`) retired slice 1's
+//! interim Tab-cycles-part default: upstream NEXT_TAB
+//! cycles the install-list category tabs (veh_interact.cpp
+//! do_install), DESC_LIST </, >/. scroll the part
+//! descriptions, OVERVIEW {/} scroll the overview pane,
+//! FUEL_LIST [/] scroll the fuel indicators, PAGE_UP/DOWN
+//! page the descriptions (browse) / the install list.
+//! Declared mapping: because slice 2's repair/remove/
+//! label target the selected part (upstream opens a
+//! choose-part sub-loop instead — verb semantics are
+//! frozen), the DESC_LIST scroll position also moves the
+//! selection to the first described part. PREV_TAB
+//! (BACKTAB) has no key code in the input layer, so tabs
+//! cycle forward only (upstream wraps, so every tab is
+//! reachable).
 
 use std::collections::HashMap;
 
@@ -165,6 +176,15 @@ pub struct VehEditSession {
     pub install_filter_editing: bool,
     pub install_cursor: usize,
     pub overview_scroll: usize,
+    /// Slice 3 Classic pane state: install category tab
+    /// (index into INSTALL_TABS), description scroll
+    /// (upstream start_at), fuel-indicator scroll, and
+    /// the msg-pane scroll for install/confirm
+    /// requirements (upstream w_msg_scroll_offset).
+    pub install_tab: usize,
+    pub desc_scroll: usize,
+    pub fuel_scroll: usize,
+    pub msg_scroll: usize,
     /// Confirm-mode pending verb (slice 2).
     pub pending: Option<PendingVehVerb>,
     /// TextEntry target: Rename (vehicle) or Label (part
@@ -187,6 +207,10 @@ impl VehEditSession {
             install_filter_editing: false,
             install_cursor: 0,
             overview_scroll: 0,
+            install_tab: 0,
+            desc_scroll: 0,
+            fuel_scroll: 0,
+            msg_scroll: 0,
             pending: None,
             text_verb: None,
             text_part_index: None,
@@ -203,6 +227,8 @@ impl VehEditSession {
         self.text_part_index = None;
         self.text_buffer.clear();
         self.install_filter_editing = false;
+        self.install_tab = 0;
+        self.msg_scroll = 0;
     }
 }
 
@@ -314,15 +340,25 @@ pub struct VerbVerdict {
 }
 
 /// One diagram cell: a mount (x, y) in frame coords.
-/// `glyph` is an interim assistant default — the first
-/// letter of the topmost part's name (upstream part
-/// symbols/variants are not imported); slice 3's Classic
-/// screen owns the real symbol choice. `hp_frac` is the
-/// tint data (worst part at the mount).
+/// `glyph` is a declared assistant default — the first
+/// letter of the displayed part's name. Upstream draws
+/// the part variant's symbol (veh_type.cpp get_symbol,
+/// JSON `variants[].symbols` / `symbols_broken`); variant
+/// symbols were NOT imported by slice 0 and importing
+/// them is a defs-lane change, so Classic declares the
+/// gap rather than faking symbols (slice 3 report).
+/// `color` is the displayed part def's CDDA colour name
+/// (imported; upstream vpart_info.color, color_broken
+/// when broken — broken_color is likewise not imported,
+/// so `broken` lets the renderer use dark gray, the
+/// common upstream broken colour). `hp_frac` is the
+/// worst part at the mount (Modern tint data).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiagramCell {
     pub mount_xy: [i32; 2],
     pub glyph: char,
+    pub color: Option<String>,
+    pub broken: bool,
     pub hp_frac: u8,
     pub part_count: usize,
     pub is_cursor: bool,
@@ -343,10 +379,38 @@ pub struct VehPartRow {
     pub label: Option<String>,
     pub location: Option<String>,
     pub contents: PartContents,
+    /// Slice 3 Classic data: def description (msg pane
+    /// descriptions, upstream print_vparts_descs), flags
+    /// (armor/structure brackets + contents annotations,
+    /// upstream print_part_list), cargo capacity.
+    pub description: Option<String>,
+    pub flags: Vec<String>,
+    pub size_ml: Option<i64>,
+}
+
+/// One overview-pane row (upstream calc_overview part
+/// options): part name + right-hand detail (fuel/ammo/
+/// charge/crew the sim actually has).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverviewRow {
+    pub name: String,
+    pub detail: String,
+}
+
+/// One overview section (upstream overview_headers keys
+/// 1_ENGINE..6_SEAT, in that order).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverviewSection {
+    pub header: String,
+    pub header_right: String,
+    pub rows: Vec<OverviewRow>,
 }
 
 /// Overview stats the sim actually has — no invented
-/// speed/offroad/draft numbers (plan §2.8).
+/// speed/offroad/draft/power numbers (plan §2.8; upstream
+/// display_stats speed/mass/drag/offroad and the engine
+/// kW / battery W headers need the power model and part
+/// weights, neither imported — declared gaps).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VehOverview {
     pub part_count: usize,
@@ -357,7 +421,34 @@ pub struct VehOverview {
     /// Fuel charges summed by item id, sorted by item.
     pub fuel_totals: Vec<(String, i64)>,
     pub cargo_stacks: usize,
+    /// Slice 3: overview sections, upstream status band
+    /// (count_durability: like new/dented/battered/
+    /// wrecked/destroyed over total damage), and the
+    /// stats pane's most-damaged / needs-repair names.
+    pub sections: Vec<OverviewSection>,
+    pub status_text: String,
+    pub most_damaged: Option<String>,
+    pub needs_repair: Option<String>,
 }
+
+/// Install-list category tabs (0.I-1
+/// data/json/vehicleparts/vp_categories.json, priority
+/// order; `_all` first, `_filter` last as upstream's
+/// tab_list construction yields). (id, name, short_name)
+pub const INSTALL_TABS: [(&str, &str, &str); 12] = [
+    ("_all", "All", "*"),
+    ("movement", "Movement", "M"),
+    ("operations", "Operations", "O"),
+    ("energy", "Electric Generation", "G"),
+    ("hull", "Hull", "H"),
+    ("warfare", "Warfare", "W"),
+    ("passengers", "Passengers", "P"),
+    ("cargo", "Cargo", "C"),
+    ("lighting", "Lighting", "L"),
+    ("utility", "Utility", "U"),
+    ("other", "Other", "~"),
+    ("_filter", "Filter", "/"),
+];
 
 /// The shared view model slices 3/5 render.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -384,6 +475,14 @@ pub struct VehEditView {
     pub install_filter: String,
     pub confirm: Option<ConfirmSummary>,
     pub text_prompt: Option<(String, String)>,
+    /// Slice 3 Classic pane state, mirrored from the
+    /// session for the renderer.
+    pub install_tab: usize,
+    pub install_filter_editing: bool,
+    pub overview_scroll: usize,
+    pub desc_scroll: usize,
+    pub fuel_scroll: usize,
+    pub msg_scroll: usize,
 }
 
 /// Diagram bounds for a vehicle: part mount x/y extent
@@ -441,6 +540,9 @@ fn part_row(reg: &DefRegistry, vehicle: &VehicleState, index: usize) -> VehPartR
             .and_then(|d| d.vpart.as_ref())
             .and_then(|v| v.location.clone()),
         contents: p.contents.clone(),
+        description: def.and_then(|d| d.description.clone()),
+        flags: def.map(|d| d.flags.clone()).unwrap_or_default(),
+        size_ml: def.and_then(|d| d.vpart.as_ref()).and_then(|v| v.size_ml),
     }
 }
 
@@ -772,6 +874,21 @@ pub struct InstallCandidate {
     pub time_seconds: i64,
     /// (skill, yours, required)
     pub skills: Vec<(String, i32, i32)>,
+    /// Slice 3 Classic data: def colour (list symbol),
+    /// description + durability/capacity/fuel (details
+    /// window, upstream display_details bounded to the
+    /// imported fields).
+    pub color: Option<String>,
+    pub description: Option<String>,
+    pub durability: Option<i32>,
+    pub size_ml: Option<i64>,
+    pub fuel_type: Option<String>,
+    pub flags: Vec<String>,
+    /// Requirement lines for the Classic msg pane
+    /// (upstream update_part_requirements format_reqs).
+    pub component_lines: Vec<String>,
+    pub tool_lines: Vec<String>,
+    pub quality_lines: Vec<String>,
 }
 
 pub fn install_candidates(
@@ -805,19 +922,16 @@ pub fn install_candidates(
             continue;
         }
         let req = v.requirements.as_ref().and_then(|r| r.install.as_ref());
+        let alloc = allocate_requirement(req, skills, have, qualities, &[(item.clone(), 1)]);
         let (reason, detail) = match can_mount_refusal(reg, vehicle, mount, def) {
             Some(msg) => (CantDoReason::InvalidTarget, msg),
-            None => match allocate_requirement(
-                req,
-                skills,
-                have,
-                qualities,
-                &[(item.clone(), 1)],
-            ) {
+            None => match &alloc {
                 Ok(_) => (CantDoReason::CanDo, String::new()),
-                Err((r, d)) => (r, d),
+                Err((r, d)) => (*r, d.clone()),
             },
         };
+        let (_, component_lines, tool_lines, quality_lines) =
+            req_lines(req, skills, qualities, &alloc, Some(item));
         out.push(InstallCandidate {
             string_id: def.string_id.clone(),
             name,
@@ -837,6 +951,15 @@ pub fn install_candidates(
                         .collect()
                 })
                 .unwrap_or_default(),
+            color: def.color.clone(),
+            description: def.description.clone(),
+            durability: v.durability,
+            size_ml: v.size_ml,
+            fuel_type: v.fuel_type.clone(),
+            flags: def.flags.clone(),
+            component_lines,
+            tool_lines,
+            quality_lines,
         });
     }
     // Upstream order: potentially installable first, then
@@ -986,6 +1109,15 @@ pub struct ConfirmSummary {
     pub time_seconds: i64,
     pub reason: CantDoReason,
     pub detail: String,
+    /// Slice 3: part description + details-window fields
+    /// (upstream msg pane format_description + w_details).
+    pub description: Option<String>,
+    pub part_name: String,
+    pub durability: Option<i32>,
+    pub size_ml: Option<i64>,
+    pub fuel_type: Option<String>,
+    pub flags: Vec<String>,
+    pub color: Option<String>,
 }
 
 fn req_lines(
@@ -1068,6 +1200,13 @@ pub fn build_confirm(
         time_seconds: 0,
         reason: CantDoReason::CanDo,
         detail: String::new(),
+        description: None,
+        part_name: String::new(),
+        durability: None,
+        size_ml: None,
+        fuel_type: None,
+        flags: Vec::new(),
+        color: None,
     };
     if moving {
         summary.reason = CantDoReason::MovingVehicle;
@@ -1080,6 +1219,13 @@ pub fn build_confirm(
             let v = def.vpart.as_ref()?;
             let item = v.item.clone().unwrap_or_default();
             summary.title = format!("Install {} here?", def_name(def));
+            summary.description = def.description.clone();
+            summary.part_name = def_name(def);
+            summary.durability = v.durability;
+            summary.size_ml = v.size_ml;
+            summary.fuel_type = v.fuel_type.clone();
+            summary.flags = def.flags.clone();
+            summary.color = def.color.clone();
             let req = v.requirements.as_ref().and_then(|r| r.install.as_ref());
             summary.time_seconds = req.and_then(|r| r.time_seconds).unwrap_or(0);
             let alloc = allocate_requirement(
@@ -1125,6 +1271,16 @@ pub fn build_confirm(
                 (reqs.and_then(|r| r.removal.clone()), "Remove")
             };
             summary.title = format!("{verb_word} {}?", def_name(def));
+            summary.description = def.description.clone();
+            summary.part_name = def_name(def);
+            summary.durability = def.vpart.as_ref().and_then(|v| v.durability);
+            summary.size_ml = def.vpart.as_ref().and_then(|v| v.size_ml);
+            summary.fuel_type = def
+                .vpart
+                .as_ref()
+                .and_then(|v| v.fuel_type.clone());
+            summary.flags = def.flags.clone();
+            summary.color = def.color.clone();
             summary.time_seconds = req_owned
                 .as_ref()
                 .and_then(|r| r.time_seconds)
@@ -1207,33 +1363,54 @@ pub fn build_view(
     session: Option<&VehEditSession>,
 ) -> VehEditView {
     let (bounds_min, bounds_max) = diagram_bounds(vehicle);
-    // Diagram cells: one per occupied mount column.
+    // Diagram cells: one per occupied mount column. The
+    // displayed part approximates upstream
+    // part_displayed_at (highest z_order wins; z_order is
+    // not imported — declared): location priority
+    // on_roof > center/engine_block > structure > under,
+    // later store order wins ties.
+    let loc_rank = |def: Option<&Def>| -> i32 {
+        match def.and_then(|d| location_of(d)) {
+            Some("on_roof") => 4,
+            Some("center") | Some("engine_block") => 3,
+            Some("structure") => 2,
+            Some("under") => 0,
+            _ => 1,
+        }
+    };
     let mut cells: Vec<DiagramCell> = Vec::new();
+    let mut cell_rank: Vec<i32> = Vec::new();
     for p in &vehicle.parts {
         let xy = [p.mount[0], p.mount[1]];
-        if let Some(cell) = cells.iter_mut().find(|c| c.mount_xy == xy) {
-            cell.part_count += 1;
-            cell.hp_frac = cell.hp_frac.min(p.hp_frac());
+        let def = reg.def_by_id(Kind::VehiclePart, p.vpart);
+        let rank = loc_rank(def);
+        if let Some(idx) = cells.iter().position(|c| c.mount_xy == xy) {
+            cells[idx].part_count += 1;
+            cells[idx].hp_frac = cells[idx].hp_frac.min(p.hp_frac());
+            if rank < cell_rank[idx] {
+                continue;
+            }
+            cell_rank[idx] = rank;
+            let cell = &mut cells[idx];
+            cell.glyph = def
+                .map(|d| def_name(d).chars().next().unwrap_or('?'))
+                .unwrap_or('?');
+            cell.color = def.and_then(|d| d.color.clone());
+            cell.broken = p.hp <= 0;
             continue;
         }
-        let def = reg.def_by_id(Kind::VehiclePart, p.vpart);
-        let glyph = def
-            .map(|d| {
-                let name = if d.name.is_empty() {
-                    &d.string_id
-                } else {
-                    &d.name
-                };
-                name.chars().next().unwrap_or('?')
-            })
-            .unwrap_or('?');
         cells.push(DiagramCell {
             mount_xy: xy,
-            glyph,
+            glyph: def
+                .map(|d| def_name(d).chars().next().unwrap_or('?'))
+                .unwrap_or('?'),
+            color: def.and_then(|d| d.color.clone()),
+            broken: p.hp <= 0,
             hp_frac: p.hp_frac(),
             part_count: 1,
             is_cursor: xy == [cursor_mount[0], cursor_mount[1]],
         });
+        cell_rank.push(rank);
     }
     cells.sort_by_key(|c| (c.mount_xy[1], c.mount_xy[0]));
 
@@ -1261,6 +1438,110 @@ pub fn build_view(
     }
     let mut fuel_totals: Vec<(String, i64)> = fuel_map.into_iter().collect();
     fuel_totals.sort();
+    // Overview sections (upstream calc_overview): engines,
+    // tanks, batteries, reactors, turrets, seats — by
+    // flag, store order within a section. Details are
+    // bounded to sim contents (no power/crew models).
+    let section_defs: [(&str, &str, fn(&Def) -> bool); 6] = [
+        ("Engines", "Fuel     Use", |d| has_flag(d, "ENGINE")),
+        ("Tanks", "Contents     Qty", |d| {
+            has_flag(d, "FLUIDTANK")
+                || (d.vpart.as_ref().is_some_and(|v| v.fuel_type.is_some())
+                    && !has_flag(d, "ENGINE")
+                    && !has_flag(d, "BATTERY")
+                    && !has_flag(d, "TURRET"))
+        }),
+        ("Batteries", "Capacity  Status", |d| has_flag(d, "BATTERY")),
+        ("Reactors", "Contents     Qty", |d| has_flag(d, "REACTOR")),
+        ("Turrets", "Ammo     Qty", |d| has_flag(d, "TURRET")),
+        ("Seats", "Who", |d| has_flag(d, "SEAT")),
+    ];
+    let mut sections: Vec<OverviewSection> = Vec::new();
+    for (header, header_right, pred) in section_defs {
+        let mut rows: Vec<OverviewRow> = Vec::new();
+        for p in &vehicle.parts {
+            let Some(def) = reg.def_by_id(Kind::VehiclePart, p.vpart) else {
+                continue;
+            };
+            if !pred(def) {
+                continue;
+            }
+            let detail = if header == "Engines" {
+                let fuel = def
+                    .vpart
+                    .as_ref()
+                    .and_then(|v| v.fuel_type.clone())
+                    .unwrap_or_default();
+                format!(
+                    "{fuel}     {}",
+                    if vehicle.engine_on { "Yes" } else { "No" }
+                )
+            } else if let Some(f) = &p.contents.fuel {
+                format!("{}  {}", f.item, f.charges)
+            } else if let Some(a) = &p.contents.ammo {
+                format!("{}  {}", a.item, a.charges)
+            } else if header == "Seats" {
+                p.label.clone().unwrap_or_default()
+            } else {
+                String::new()
+            };
+            rows.push(OverviewRow {
+                name: def_name(def),
+                detail,
+            });
+        }
+        if !rows.is_empty() {
+            sections.push(OverviewSection {
+                header: header.into(),
+                header_right: header_right.into(),
+                rows,
+            });
+        }
+    }
+    // Status band (upstream count_durability): total
+    // damage / total durability percent.
+    let (dmg, tot): (i64, i64) = vehicle.parts.iter().fold((0, 0), |(d, t), p| {
+        (
+            d + (p.durability - p.hp).max(0) as i64,
+            t + p.durability.max(0) as i64,
+        )
+    });
+    let pct = if tot > 0 { 100 * dmg / tot } else { 0 };
+    let status_text = if pct < 5 {
+        "like new"
+    } else if pct < 33 {
+        "dented"
+    } else if pct < 66 {
+        "battered"
+    } else if pct < 100 {
+        "wrecked"
+    } else {
+        "destroyed"
+    }
+    .to_string();
+    let part_name = |p: &VehiclePartState| {
+        reg.def_by_id(Kind::VehiclePart, p.vpart)
+            .map(def_name)
+            .unwrap_or_default()
+    };
+    let most_damaged = vehicle
+        .parts
+        .iter()
+        .filter(|p| p.durability > 0 && p.hp < p.durability)
+        .max_by_key(|p| (p.durability - p.hp) as i64 * 1000 / p.durability.max(1) as i64)
+        .map(part_name);
+    let needs_repair = vehicle
+        .parts
+        .iter()
+        .filter(|p| {
+            p.hp > 0
+                && p.hp < p.durability
+                && reg
+                    .def_by_id(Kind::VehiclePart, p.vpart)
+                    .is_some_and(|d| repair_requirement(d, p).is_ok())
+        })
+        .max_by_key(|p| (p.durability - p.hp) as i64 * 1000 / p.durability.max(1) as i64)
+        .map(part_name);
     let overview = VehOverview {
         part_count: vehicle.parts.len(),
         broken_count: vehicle.parts.iter().filter(|p| p.hp <= 0).count(),
@@ -1269,6 +1550,10 @@ pub fn build_view(
         cruise_velocity: vehicle.cruise_velocity,
         fuel_totals,
         cargo_stacks: vehicle.parts.iter().map(|p| p.contents.cargo.len()).sum(),
+        sections,
+        status_text,
+        most_damaged,
+        needs_repair,
     };
 
     // Verb verdicts (upstream cant_do order: moving >
@@ -1480,16 +1765,33 @@ pub fn build_view(
     }
 
     let mode = session.map(|s| s.mode).unwrap_or(VehEditMode::Browse);
+    let install_tab = session
+        .map(|s| s.install_tab.min(INSTALL_TABS.len() - 1))
+        .unwrap_or(0);
     let install_candidates = if mode == VehEditMode::InstallList {
-        install_candidates(
+        // Upstream do_install tabs: `_all` shows every
+        // candidate, a category tab filters by category,
+        // `_filter` applies the text filter. The text
+        // filter is inert outside the filter tab.
+        let tab_id = INSTALL_TABS[install_tab].0;
+        let text_filter = if tab_id == "_filter" {
+            session.map(|s| s.install_filter.as_str()).unwrap_or("")
+        } else {
+            ""
+        };
+        let mut cands = install_candidates(
             reg,
             vehicle,
             cursor_mount,
             skills,
             have,
             qualities,
-            session.map(|s| s.install_filter.as_str()).unwrap_or(""),
-        )
+            text_filter,
+        );
+        if tab_id != "_all" && tab_id != "_filter" {
+            cands.retain(|c| c.categories.iter().any(|cat| cat == tab_id));
+        }
+        cands
     } else {
         Vec::new()
     };
@@ -1539,5 +1841,13 @@ pub fn build_view(
         install_candidates,
         confirm,
         text_prompt,
+        install_tab,
+        install_filter_editing: session
+            .map(|s| s.install_filter_editing)
+            .unwrap_or(false),
+        overview_scroll: session.map(|s| s.overview_scroll).unwrap_or(0),
+        desc_scroll: session.map(|s| s.desc_scroll).unwrap_or(0),
+        fuel_scroll: session.map(|s| s.fuel_scroll).unwrap_or(0),
+        msg_scroll: session.map(|s| s.msg_scroll).unwrap_or(0),
     }
 }

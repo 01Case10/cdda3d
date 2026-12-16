@@ -8005,23 +8005,22 @@ impl Ui {
         true
     }
 
-    /// Vehicle-interact keys (slices 1-2): upstream
+    /// Vehicle-interact keys (slices 1-3): upstream
     /// VEH_INTERACT — movement actions (arrows, vi
     /// hjkl/yubn, numpad; NOT wasd, those are verbs here)
     /// move the mount cursor clamped to the diagram
-    /// bounds, q/Esc (QUIT) closes to Gameplay, Tab cycles
-    /// the selected part at the mount (interim assistant
-    /// default — upstream NEXT_TAB cycles panes, slice 3
-    /// may remap). Verb keys and Enter are intercepted by
-    /// rules.rs (execution); this handler owns only pure
-    /// session navigation:
-    /// - InstallList: j/k/arrows move the candidate
-    ///   cursor (upstream move_in_list wraps), `/` FILTER
-    ///   opens filter text entry (Enter commits, Esc
-    ///   cancels the edit), q/Esc returns to Browse.
-    /// - Confirm/TextEntry: q/Esc cancels to Browse
-    ///   (TextEntry typing itself is rules-intercepted so
-    ///   verb letters type instead of executing).
+    /// bounds, q/Esc (QUIT) closes to Gameplay. Slice 3
+    /// pane keys, upstream-exact: NEXT_TAB (Tab) cycles
+    /// install category tabs; DESC_LIST </, >/. scroll
+    /// part descriptions (browse; selection follows the
+    /// first described part — declared mapping, slice 2
+    /// targeting) and the msg pane (install/confirm);
+    /// OVERVIEW {/} scroll the overview; FUEL_LIST [/]
+    /// scroll fuel indicators; PAGE_UP/DOWN page
+    /// descriptions (browse) / the install list
+    /// (move_in_list). Verb keys and Enter are
+    /// intercepted by rules.rs (execution); this handler
+    /// owns only pure session navigation.
     fn apply_veh_edit_key(&mut self, key_code: i32, view: &UiView) -> bool {
         use crate::veh_edit::VehEditMode;
         let mode = self.veh_edit.as_ref().map(|s| s.mode);
@@ -8040,10 +8039,20 @@ impl Ui {
             }
             return true;
         }
+        let rows = self.grid.rows;
         let Some(session) = self.veh_edit.as_mut() else {
             self.state = UiState::Gameplay;
             return true;
         };
+        // Description page size: upstream
+        // getmaxy(w_parts) - 4, w_parts from the same
+        // allocate_windows geometry veh_classic uses.
+        let desc_page = {
+            let page_size = rows.saturating_sub(14);
+            let disp_h = page_size * 45 / 100;
+            (page_size - disp_h).saturating_sub(4).max(1) as i32
+        };
+        let ch = char::from_u32(key_code as u32);
         if session.mode == VehEditMode::InstallList {
             let count = view
                 .veh_edit
@@ -8061,20 +8070,53 @@ impl Ui {
                 let cur = session.install_cursor.min(count - 1) as i32;
                 session.install_cursor =
                     (cur + delta).rem_euclid(count as i32) as usize;
+                session.msg_scroll = 0;
                 true
             };
+            // move_in_list page step: page_size - header(2).
+            let list_page = rows.saturating_sub(14).saturating_sub(2).max(1) as i32;
             return match key_code {
                 k if k == KEY_UP => step_list(session, -1),
                 k if k == KEY_DOWN => step_list(session, 1),
-                _ => match char::from_u32(key_code as u32) {
+                k if k == KEY_LEFT || k == KEY_PAGE_UP => step_list(session, -list_page),
+                k if k == KEY_RIGHT || k == KEY_PAGE_DOWN => step_list(session, list_page),
+                k if k == KEY_TAB => {
+                    session.install_tab =
+                        (session.install_tab + 1) % crate::veh_edit::INSTALL_TABS.len();
+                    session.install_cursor = 0;
+                    session.msg_scroll = 0;
+                    true
+                }
+                _ => match ch {
                     Some('k') => step_list(session, -1),
                     Some('j') => step_list(session, 1),
                     Some('/') => {
                         session.install_filter_editing = true;
                         true
                     }
+                    Some('<') | Some(',') => {
+                        session.msg_scroll = session.msg_scroll.saturating_sub(1);
+                        true
+                    }
+                    Some('>') | Some('.') => {
+                        session.msg_scroll += 1;
+                        true
+                    }
                     _ => false,
                 },
+            };
+        }
+        if session.mode == VehEditMode::Confirm {
+            return match ch {
+                Some('<') | Some(',') => {
+                    session.msg_scroll = session.msg_scroll.saturating_sub(1);
+                    true
+                }
+                Some('>') | Some('.') => {
+                    session.msg_scroll += 1;
+                    true
+                }
+                _ => false,
             };
         }
         if session.mode != VehEditMode::Browse {
@@ -8095,20 +8137,37 @@ impl Ui {
             } else {
                 session.cursor_mount = next;
                 session.selected = 0;
+                // Upstream move_cursor resets start_limit.
+                session.desc_scroll = 0;
                 true
             }
+        };
+        let scroll_desc = |session: &mut crate::veh_edit::VehEditSession, delta: i32| {
+            if part_count == 0 {
+                return false;
+            }
+            let max = part_count - 1;
+            let next = (session.desc_scroll as i32 + delta).clamp(0, max as i32) as usize;
+            if next == session.desc_scroll && session.selected == next {
+                return false;
+            }
+            session.desc_scroll = next;
+            session.selected = next;
+            true
         };
         match key_code {
             k if k == KEY_UP => return step(session, 0, -1),
             k if k == KEY_DOWN => return step(session, 0, 1),
             k if k == KEY_LEFT => return step(session, -1, 0),
             k if k == KEY_RIGHT => return step(session, 1, 0),
+            k if k == KEY_PAGE_UP => return scroll_desc(session, -desc_page),
+            k if k == KEY_PAGE_DOWN => return scroll_desc(session, desc_page),
             k if k == KEY_TAB => {
-                if part_count > 1 {
-                    session.selected = (session.selected + 1) % part_count;
-                    return true;
-                }
-                return false;
+                // Upstream browse has no NEXT_TAB action
+                // (tabs exist in the install sub-loop);
+                // consumed, no-op. Slice 1's Tab-cycles-
+                // part default is retired.
+                return true;
             }
             k if keypad_dir(k).is_some() => {
                 let (dx, dy) = keypad_dir(k).unwrap();
@@ -8116,7 +8175,7 @@ impl Ui {
             }
             _ => {}
         }
-        let Some(ch) = char::from_u32(key_code as u32) else {
+        let Some(ch) = ch else {
             return false;
         };
         match ch {
@@ -8128,6 +8187,29 @@ impl Ui {
             'u' => step(session, 1, -1),
             'b' => step(session, -1, 1),
             'n' => step(session, 1, 1),
+            // DESC_LIST_UP/DOWN.
+            '<' | ',' => scroll_desc(session, -1),
+            '>' | '.' => scroll_desc(session, 1),
+            // OVERVIEW_UP/DOWN.
+            '{' => {
+                session.overview_scroll = session.overview_scroll.saturating_sub(1);
+                true
+            }
+            '}' => {
+                session.overview_scroll += 1;
+                true
+            }
+            // FUEL_LIST_UP/DOWN (upstream also binds [/]
+            // to OVERVIEW; the fuel action wins here —
+            // declared, {/} still scroll the overview).
+            '[' => {
+                session.fuel_scroll = session.fuel_scroll.saturating_sub(1);
+                true
+            }
+            ']' => {
+                session.fuel_scroll += 1;
+                true
+            }
             // Verb keys: rules-intercepted (slice 2).
             _ => false,
         }
@@ -9923,172 +10005,22 @@ impl Ui {
         }
     }
 
+    /// Vehicle interact Classic screen (slice 3): the
+    /// CDDA-exact veh_interact layout, rendered by
+    /// veh_classic from the shared view model. In Modern
+    /// this grid never composites (8b invariant: the
+    /// MenuView payload is what shows; slice 5 replaces
+    /// the generic template).
+    fn render_vehicle_interact(&mut self, view: &UiView, _layout: &Layout) {
+        crate::veh_classic::render(&mut self.grid, view.veh_edit.as_ref());
+    }
+
     /// Wait / sleep picker (Lane M2): CDDA's `wait` popup —
     /// a centred bordered uilist titled "Wait for how
     /// long?" (the sleep picker: "Sleep for how long?"),
     /// entries "{hotkey} {caption}" with the cursor
     /// highlighted. The gameplay sidebar stays drawn
     /// beneath (the popup is an overlay, like CDDA's).
-    /// Vehicle interact INTERIM grid (slice 1): a plain
-    /// text seating of the shared view model so the state
-    /// is visible and navigable in Classic. This is NOT
-    /// the CDDA-exact Classic screen — slice 3 replaces it
-    /// wholesale (diagram/parts/stats panes, mode bar).
-    /// In Modern this grid never composites (8b invariant:
-    /// the MenuView payload below is what shows).
-    fn render_vehicle_interact(&mut self, view: &UiView, layout: &Layout) {
-        let g = &mut self.grid;
-        g.clear(COL_BG);
-        let Some(v) = &view.veh_edit else {
-            g.text(2, 1, "Vehicle", COL_ACCENT, COL_BG);
-            g.text(2, 3, "q/Esc: back", COL_FG, COL_BG);
-            return;
-        };
-        let title = if v.name.is_empty() {
-            "Vehicle".to_string()
-        } else {
-            format!("Vehicle: {}", v.name)
-        };
-        g.text_bold(2, 1, &title, COL_ACCENT, COL_BG);
-        let mut y = 3;
-        let line = |g: &mut CellGrid, y: usize, text: &str| {
-            if y < layout.rows {
-                g.text(2, y, text, COL_FG, COL_BG);
-            }
-        };
-        line(
-            g,
-            y,
-            &format!(
-                "Parts: {} ({} broken)  Engine: {}  Velocity: {}",
-                v.overview.part_count,
-                v.overview.broken_count,
-                if v.overview.engine_on { "on" } else { "off" },
-                v.overview.velocity
-            ),
-        );
-        y += 1;
-        for (item, charges) in &v.overview.fuel_totals {
-            line(g, y, &format!("Fuel: {item} {charges}"));
-            y += 1;
-        }
-        y += 1;
-        line(
-            g,
-            y,
-            &format!(
-                "Cursor mount: [{}, {}, {}]",
-                v.cursor_mount[0], v.cursor_mount[1], v.cursor_mount[2]
-            ),
-        );
-        y += 1;
-        if v.parts_at_cursor.is_empty() {
-            line(g, y, "  (no parts here)");
-            y += 1;
-        }
-        for (i, p) in v.parts_at_cursor.iter().enumerate() {
-            let mark = if i == v.selected { ">" } else { " " };
-            let label = p
-                .label
-                .as_ref()
-                .map(|l| format!(" \"{l}\""))
-                .unwrap_or_default();
-            line(
-                g,
-                y,
-                &format!(
-                    "{mark} {} {}/{} HP{}{}",
-                    p.name,
-                    p.hp,
-                    p.durability,
-                    if p.broken { " (broken)" } else { "" },
-                    label
-                ),
-            );
-            y += 1;
-        }
-        y += 1;
-        let verbs: Vec<String> = v
-            .verbs
-            .iter()
-            .map(|verdict| {
-                let key = verdict.verb.key();
-                if verdict.reason == crate::veh_edit::CantDoReason::CanDo {
-                    format!("{key} {}", verdict.verb.label())
-                } else {
-                    format!("({key} {})", verdict.verb.label())
-                }
-            })
-            .collect();
-        line(g, y, &verbs.join("  "));
-        y += 2;
-        // Slice 2 sub-mode seating (interim; slice 3 owns
-        // the real Classic screen).
-        match v.mode {
-            crate::veh_edit::VehEditMode::InstallList => {
-                line(
-                    g,
-                    y,
-                    &format!("Install here (filter \"{}\"):", v.install_filter),
-                );
-                y += 1;
-                for (i, c) in v.install_candidates.iter().enumerate() {
-                    let mark = if i == v.install_cursor { ">" } else { " " };
-                    let grey = if c.reason == crate::veh_edit::CantDoReason::CanDo {
-                        String::new()
-                    } else {
-                        format!(" ({})", c.detail)
-                    };
-                    line(g, y, &format!("{mark} {}{grey}", c.name));
-                    y += 1;
-                }
-                line(g, y + 1, "j/k: choose  Enter: install  /: filter  q/Esc: back");
-            }
-            crate::veh_edit::VehEditMode::Confirm => {
-                if let Some(c) = &v.confirm {
-                    line(g, y, &c.title);
-                    y += 1;
-                    for (skill, yours, need) in &c.skills {
-                        line(g, y, &format!("  {skill} {yours} / {need} required"));
-                        y += 1;
-                    }
-                    for l in &c.component_lines {
-                        line(g, y, &format!("  Consumes: {l}"));
-                        y += 1;
-                    }
-                    for l in &c.tool_lines {
-                        line(g, y, &format!("  Tool: {l}"));
-                        y += 1;
-                    }
-                    for l in &c.quality_lines {
-                        line(g, y, &format!("  Quality: {l}"));
-                        y += 1;
-                    }
-                    for l in &c.yield_lines {
-                        line(g, y, &format!("  Yields: {l}"));
-                        y += 1;
-                    }
-                    line(g, y, &format!("  Time: {}s", c.time_seconds));
-                    y += 1;
-                    if !c.detail.is_empty() {
-                        line(g, y, &format!("  {}", c.detail));
-                        y += 1;
-                    }
-                }
-                line(g, y + 1, "Enter: confirm  q/Esc: cancel");
-            }
-            crate::veh_edit::VehEditMode::TextEntry => {
-                if let Some((prompt, buffer)) = &v.text_prompt {
-                    line(g, y, &format!("{prompt} {buffer}_"));
-                }
-                line(g, y + 2, "Enter: confirm  Esc: cancel");
-            }
-            crate::veh_edit::VehEditMode::Browse => {
-                line(g, y, "Move: arrows/vi-keys  Tab: next part  q/Esc: back");
-            }
-        }
-    }
-
     fn render_wait_menu(&mut self, view: &UiView, layout: &Layout) {
         self.render_gameplay(view, layout);
         let entries = &view.wait_entries;

@@ -562,9 +562,11 @@ fn rename_and_label_text_entry_no_turn() {
     drv.key('e');
     drv.key_code(KEY_ENTER);
     assert_eq!(drv.world.vehicles[0].name, "Rig");
-    // Label: Tab to seat (frame, seat, controls), seed is
-    // the existing label; append and commit.
-    drv.key_code(0x1003); // KEY_TAB
+    // Label: DESC_LIST_DOWN to seat (frame, seat,
+    // controls; slice 3 retired Tab-cycles-part, the
+    // description scroll moves selection), seed is the
+    // existing label; append and commit.
+    drv.key('.');
     drv.key('a');
     assert_eq!(drv.mode(), VehEditMode::TextEntry);
     let view = drv.world.veh_edit_view(&drv.reg).unwrap();

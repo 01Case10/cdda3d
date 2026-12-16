@@ -3003,6 +3003,10 @@ impl World {
                         if let Some(s) = self.ui.veh_edit_session_mut() {
                             s.install_filter_editing = false;
                             s.install_cursor = 0;
+                            // Upstream FILTER commit moves to
+                            // the filter tab (do_install).
+                            s.install_tab =
+                                crate::veh_edit::INSTALL_TABS.len() - 1;
                         }
                         return Some(self.ui_flush(reg));
                     }
@@ -3112,6 +3116,8 @@ impl World {
                             s.mode = VehEditMode::InstallList;
                             s.install_cursor = 0;
                             s.install_filter.clear();
+                            s.install_tab = 0;
+                            s.msg_scroll = 0;
                         }
                         Some(self.ui_flush(reg))
                     }
