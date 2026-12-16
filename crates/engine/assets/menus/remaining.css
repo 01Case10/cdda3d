@@ -266,3 +266,19 @@ main.m1-wrap {
 }
 .m5-legend .m5-legend-row { width: 190px; }
 .m5-toggles .rem-row.m5-toggle { width: 155px; }
+
+/* M6 Society (mockups 03/04/22): empty states, speech
+   panel, two-pane trade. */
+.m6-empty { padding: 10px; font-size: 16px; }
+.m6-speech-panel {
+  background: #1c2432;
+  border: 1px solid #3a4452;
+  border-radius: 4px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+}
+.m6-speech { padding: 3px 0; line-height: 1.4; }
+.m6-trade { width: 640px; }
+.m6-trade-panes { display: flex; flex-direction: row; }
+.m6-trade-pane { width: 300px; margin-right: 12px; }
+.m6-trade-pane.m6-pane-focused { border-color: #e0a83c; }

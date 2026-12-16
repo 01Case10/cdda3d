@@ -2088,14 +2088,15 @@ pub enum UiState {
     /// MenuView+HUD with a MenuGrid of sprite ids the
     /// engine composites from the tileset (mockup 01).
     Overmap,
-    /// Missions (Classic-menus slice 5): CDDA `M` /
-    /// mission_ui.cpp ACTIVE/COMPLETED/FAILED tabs over
-    /// bounded mission state (missions.rs). Interim
-    /// Classic, as Overmap.
+    /// Missions (Classic-menus slice 5; Modern M6): CDDA
+    /// `M` / mission_ui.cpp ACTIVE/COMPLETED/FAILED tabs
+    /// over bounded mission state (missions.rs). Classic
+    /// grid is the parity oracle; Modern publishes
+    /// MenuView+HUD (mockup 03).
     Missions,
-    /// Factions (slice 5): CDDA `#` /
+    /// Factions (slice 5; Modern M6): CDDA `#` /
     /// faction_manager::display five tabs over the real
-    /// faction seed (factions.rs). Interim Classic.
+    /// faction seed (factions.rs). Modern mockup 04.
     Factions,
     /// Diary (slice 5): CDDA `)` / diary_ui.cpp pages +
     /// change list + text panes over bounded diary state
@@ -2195,19 +2196,19 @@ pub enum UiState {
     /// World tab manage-world uilist (slice 10):
     /// main_menu.cpp world_tab entries. Interim.
     WorldManage,
-    /// Slice 11: the `C` chat menu (game::chat uilist,
-    /// "What do you want to do?"). Interim.
+    /// Slice 11 (Modern M6): the `C` chat menu
+    /// (game::chat uilist, "What do you want to do?").
     ChatMenu,
-    /// Slice 11: "Talk to whom?" (creature_select_menu).
-    /// Interim.
+    /// Slice 11 (Modern M6): "Talk to whom?"
+    /// (creature_select_menu).
     ChatSelect,
-    /// Slice 11: the dialogue window
-    /// (DIALOGUE_CHOOSE_RESPONSE). Interim.
+    /// Slice 11 (Modern M6): the dialogue window
+    /// (DIALOGUE_CHOOSE_RESPONSE), mockup 22.
     Dialogue,
-    /// Slice 11: the NPC trade selector (trade_ui).
-    /// Interim.
+    /// Slice 11 (Modern M6): the NPC trade selector
+    /// (trade_ui).
     Trade,
-    /// Slice 11: examine-NPC menu (npc_menu). Interim.
+    /// Slice 11 (Modern M6): examine-NPC menu (npc_menu).
     NpcMenu,
     /// Slice 12: debug menu (debug_menu::debug). Interim.
     DebugMenu,
@@ -2446,8 +2447,9 @@ impl UiState {
                 // M5: Overmap publishes a Modern MenuGrid
                 // document (mockup 01); Classic glyph grid
                 // unchanged.
-                | UiState::Missions
-                | UiState::Factions
+                // M6: Missions/Factions/Chat/Dialogue/Trade/
+                // NpcMenu publish Modern documents
+                // (mockups 03/04/22); Classic grids unchanged.
                 | UiState::Diary
                 | UiState::Scores
                 // M3: Bionics/Mutations/Medical/BodyStatus
@@ -2470,11 +2472,6 @@ impl UiState {
                 | UiState::CharGen
                 | UiState::TemplateSelect
                 | UiState::WorldManage
-                | UiState::ChatMenu
-                | UiState::ChatSelect
-                | UiState::Dialogue
-                | UiState::Trade
-                | UiState::NpcMenu
                 | UiState::DebugMenu
                 | UiState::DebugMode
                 | UiState::DebugPick
@@ -4522,6 +4519,20 @@ pub struct UiView {
 /// the NPC, its faction + opinion summary, the current
 /// line (also the last history entry), and the response
 /// texts with their DIALOGUE_CHOOSE_RESPONSE hotkeys.
+/// M6: which side-panel action a dialogue response
+/// mirrors (mockup 22, D7). Classified by the world from
+/// the session response's effect / next topic; `Other`
+/// responses are only in the clickable response list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DialogueSideAction {
+    Trade,
+    AskMission,
+    Follow,
+    Wait,
+    #[default]
+    Other,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DialogueView {
     pub name: String,
@@ -4530,6 +4541,12 @@ pub struct DialogueView {
     pub line: String,
     pub responses: Vec<String>,
     pub hotkeys: Vec<char>,
+    /// M6 side panel: NPC attitude label + health %.
+    pub attitude_label: String,
+    pub health_pct: i32,
+    /// M6: per-response side-action classification,
+    /// parallel to `responses`.
+    pub response_actions: Vec<DialogueSideAction>,
 }
 
 /// One trade-selector row: a stack with its per-unit
@@ -4552,6 +4569,9 @@ pub struct TradeRow {
 #[derive(Debug, Clone, Default)]
 pub struct TradeView {
     pub npc_name: String,
+    /// M6 side panel facts.
+    pub faction_name: String,
+    pub attitude_label: String,
     pub npc_rows: Vec<TradeRow>,
     pub player_rows: Vec<TradeRow>,
     /// Ally free exchange ("Exchange" header).
@@ -4567,6 +4587,11 @@ pub struct TradeView {
 pub struct NpcMenuView {
     pub name: String,
     pub entries: Vec<(char, String, bool)>,
+    /// M6 side panel facts.
+    pub faction_name: String,
+    pub attitude_label: String,
+    pub health_pct: i32,
+    pub opinion_line: String,
 }
 
 /// What the chat menu asks the world to execute
@@ -6119,10 +6144,15 @@ pub struct Ui {
     /// cursor is the shared `cursor`.
     mission_tab: usize,
     mission_prev: UiState,
+    /// M6 Modern missions search (mouse-opened; Classic
+    /// has no FILTER binding here and ignores it).
+    mission_filter: TextFilter,
     /// Factions (slice 5): tab 0..5 (YOUR FACTION /
     /// YOUR FOLLOWERS / OTHER FACTIONS / LORE /
     /// CREATURES); shared `cursor` lists the tab.
     faction_tab: usize,
+    /// M6 Modern factions search (mouse-opened).
+    faction_filter: TextFilter,
     /// Diary (slice 5): focused pane (0 pages / 1 changes
     /// / 2 text, CDDA window_mode), page cursor, change
     /// cursor, text scroll, modal sub-mode.
@@ -6472,7 +6502,9 @@ impl Ui {
             overmap_tab: OvermapTab::Map,
             mission_tab: 0,
             mission_prev: UiState::Gameplay,
+            mission_filter: TextFilter::default(),
             faction_tab: 0,
+            faction_filter: TextFilter::default(),
             diary_pane: 0,
             diary_page: 0,
             diary_change: 0,
@@ -13341,6 +13373,787 @@ impl Ui {
     /// cursor (global ordinals in the row ids), key hints
     /// in `checked_text`. A row click is mouse-only
     /// (select + Enter in the dispatch).
+    // ---- M6 Society: Missions / Factions / NPC dialogue ----
+    // Mockups 03/04/22. Modern presentation over the same
+    // bounded Classic state; no payload schema change
+    // (tabs/rows/detail/panels/flags/edit_text carry it).
+
+    /// Missions in the current tab under the Modern search
+    /// filter (Classic ignores the filter: `mission_rows`).
+    pub fn mission_modern_rows<'a>(&self, view: &'a UiView) -> Vec<&'a UiMission> {
+        self.mission_rows(view)
+            .into_iter()
+            .filter(|m| {
+                self.mission_filter.matches(&format!(
+                    "{} {} {} {} {} {}",
+                    m.name, m.description, m.origin, m.faction_name, m.target, m.reward
+                ))
+            })
+            .collect()
+    }
+
+    pub fn mis_open_search(&mut self) -> bool {
+        if self.mission_filter.editing() {
+            false
+        } else {
+            self.mission_filter.open_edit()
+        }
+    }
+
+    pub fn mis_capturing(&self) -> bool {
+        self.state == UiState::Missions && self.mission_filter.editing()
+    }
+
+    pub fn set_mission_tab(&mut self, tab: usize) -> bool {
+        if tab > 2 || tab == self.mission_tab {
+            return false;
+        }
+        self.mission_tab = tab;
+        self.cursor = 0;
+        true
+    }
+
+    pub fn mission_click_row(&mut self, view: &UiView, id: u32) -> bool {
+        match self.mission_modern_rows(view).iter().position(|m| m.id == id) {
+            Some(i) if i != self.cursor => {
+                self.cursor = i;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Selected Modern mission id (Track dispatch
+    /// revalidation in rules.rs).
+    pub fn mission_selected_id(&self, view: &UiView) -> Option<u32> {
+        if self.mission_tab != 0 {
+            return None;
+        }
+        let rows = self.mission_modern_rows(view);
+        rows.get(self.cursor.min(rows.len().saturating_sub(1)))
+            .map(|m| m.id)
+    }
+
+    pub fn missions_menu_view(&self, view: &UiView) -> MenuViewT {
+        let rows = self.mission_modern_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let objective_name = view
+            .mission_objective
+            .and_then(|id| view.missions.iter().find(|m| m.id == id))
+            .map(|m| m.name.clone());
+        let tabs: Vec<MenuRowT> = [
+            ("mis-tab-active", "Active", 0usize),
+            ("mis-tab-completed", "Completed", 1),
+            ("mis-tab-failed", "Failed", 2),
+        ]
+        .into_iter()
+        .map(|(id, label, tab)| {
+            let status = Self::mission_tab_status(tab);
+            let mut r = menu_button(id, label, &[]);
+            r.selected = tab == self.mission_tab;
+            r.count = view.missions.iter().filter(|m| m.status == status).count() as i32;
+            r.ordinal = tab as i32;
+            r
+        })
+        .collect();
+        let display: Vec<MenuRowT> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("mis-row-{}", m.id));
+                r.label = Some(m.name.clone());
+                r.detail = Some(if !m.origin.is_empty() {
+                    format!("Given by {}", m.origin)
+                } else {
+                    String::new()
+                });
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor;
+                r.ordinal = i as i32;
+                r.checked_text = Some(
+                    if view.mission_objective == Some(m.id) {
+                        "current objective".to_string()
+                    } else {
+                        String::new()
+                    },
+                );
+                let when = match self.mission_tab {
+                    0 => m.deadline_label.clone().map(|d| format!("Deadline {d}")),
+                    1 => m.finished_label.clone().map(|d| format!("Completed {d}")),
+                    _ => m.finished_label.clone().map(|d| format!("Failed {d}")),
+                };
+                if let Some(when) = when {
+                    r.columns = Some(vec![when]);
+                }
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        if let Some(m) = rows.get(cursor) {
+            detail.title = Some(m.name.clone());
+            detail.description = Some(m.description.clone());
+            let mut stats = Vec::new();
+            if !m.origin.is_empty() {
+                stats.push(menu_line("Given by", &m.origin));
+            }
+            if !m.faction_name.is_empty() {
+                stats.push(menu_line("Faction", &m.faction_name));
+            }
+            if !m.target.is_empty() {
+                stats.push(menu_line("Objective", &m.target));
+            }
+            if !m.reward.is_empty() {
+                stats.push(menu_line("Reward", &m.reward));
+            }
+            if self.mission_tab == 0 {
+                if let Some(d) = &m.deadline_label {
+                    stats.push(menu_line("Deadline", d));
+                }
+            } else if let Some(d) = &m.finished_label {
+                stats.push(menu_line(
+                    if self.mission_tab == 1 { "Completed" } else { "Failed" },
+                    d,
+                ));
+            }
+            if view.mission_objective == Some(m.id) {
+                stats.push(menu_line("Current objective", "yes"));
+            }
+            detail.stats = Some(stats);
+        } else {
+            detail.title = Some("Mission detail".to_string());
+            detail.description = Some(
+                "Selecting a mission shows its giver, objective, deadline and reward — exactly the fields Classic shows."
+                    .to_string(),
+            );
+        }
+        let mut track = menu_button("mis-track", "Track on overmap (Enter)", &[]);
+        track.enabled = self.mission_tab == 0 && !rows.is_empty();
+        track.selected = track.enabled;
+        buttons.push(track);
+        // CDDA's mission UI has no abandon verb: greyed,
+        // never hidden, never invented (mockup note + D7).
+        let mut abandon = menu_button("mis-abandon", "Abandon mission", &[]);
+        abandon.enabled = false;
+        buttons.push(abandon);
+        buttons.push(menu_button("mis-close", "Close (Esc)", &[KEY_ESCAPE]));
+        notes.push(
+            "Track sets the current objective (Classic CONFIRM). Classic offers no abandon verb, so Abandon stays greyed."
+                .to_string(),
+        );
+        detail.buttons = Some(buttons);
+        detail.notes = Some(notes);
+        let empty_note = if !rows.is_empty() {
+            String::new()
+        } else if !self.mission_filter.effective().is_empty() {
+            "No missions match this search.".to_string()
+        } else {
+            match self.mission_tab {
+                1 => "You haven't completed any missions!".to_string(),
+                2 => "You haven't failed any missions!".to_string(),
+                _ => "You have no active missions!".to_string(),
+            }
+        };
+        let mut out = self.menu_view_base("missions", "Missions");
+        out.rows = Some(display);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "j/k move   h/l/Tab tabs   click select   Enter track (Active)   Esc/q close"
+                .to_string(),
+        );
+        out.tabs = Some(tabs);
+        out.search_text = Some(self.mission_filter.effective().to_string());
+        out.match_count = rows.len() as i32;
+        out.detail = Some(Box::new(detail));
+        let mut flags = vec![format!(
+            "tab:{}",
+            ["active", "completed", "failed"][self.mission_tab.min(2)]
+        )];
+        if self.mission_filter.editing() {
+            flags.push("editing".to_string());
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(match &objective_name {
+            Some(name) => format!("Current objective: {name}"),
+            None => "No current objective".to_string(),
+        });
+        out.list_note = Some(empty_note);
+        out
+    }
+
+    /// Known factions under the Modern search filter
+    /// (Other Factions tab only; Classic lists unfiltered).
+    pub fn faction_modern_rows<'a>(
+        &self,
+        view: &'a UiView,
+    ) -> Vec<&'a crate::factions::Faction> {
+        if self.faction_tab != 2 {
+            return Vec::new();
+        }
+        view.factions
+            .iter()
+            .filter(|f| {
+                self.faction_filter.matches(&format!(
+                    "{} {} {}",
+                    f.name,
+                    f.description,
+                    crate::factions::fac_ranking_text(f.likes_u)
+                ))
+            })
+            .collect()
+    }
+
+    pub fn fac_open_search(&mut self) -> bool {
+        if self.faction_filter.editing() {
+            false
+        } else {
+            self.faction_filter.open_edit()
+        }
+    }
+
+    pub fn fac_capturing(&self) -> bool {
+        self.state == UiState::Factions && self.faction_filter.editing()
+    }
+
+    pub fn set_faction_tab(&mut self, tab: usize) -> bool {
+        if tab > 4 || tab == self.faction_tab {
+            return false;
+        }
+        self.faction_tab = tab;
+        self.cursor = 0;
+        true
+    }
+
+    pub fn faction_click_row(&mut self, view: &UiView, id: &str) -> bool {
+        match self.faction_modern_rows(view).iter().position(|f| f.id == id) {
+            Some(i) if i != self.cursor => {
+                self.cursor = i;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn factions_menu_view(&self, view: &UiView) -> MenuViewT {
+        let rows = self.faction_modern_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let tabs: Vec<MenuRowT> = [
+            ("fac-tab-your", "Your faction", 0usize),
+            ("fac-tab-followers", "Your followers", 1),
+            ("fac-tab-other", "Other factions", 2),
+            ("fac-tab-lore", "Lore", 3),
+            ("fac-tab-creatures", "Creatures", 4),
+        ]
+        .into_iter()
+        .map(|(id, label, tab)| {
+            let mut r = menu_button(id, label, &[]);
+            r.selected = tab == self.faction_tab;
+            r.count = if tab == 2 { view.factions.len() as i32 } else { 0 };
+            r.ordinal = tab as i32;
+            r
+        })
+        .collect();
+        let display: Vec<MenuRowT> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("fac-row-{}", f.id));
+                r.label = Some(f.name.clone());
+                r.detail = Some(f.description.clone());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor;
+                r.ordinal = i as i32;
+                r.checked_text =
+                    Some(crate::factions::fac_ranking_text(f.likes_u).to_string());
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        let mut notes: Vec<String> = Vec::new();
+        let empty_note = match self.faction_tab {
+            0 => "You have no camps".to_string(),
+            1 => "You have no followers".to_string(),
+            2 => {
+                if !rows.is_empty() {
+                    String::new()
+                } else if view.factions.is_empty() {
+                    "You don't know of any factions.".to_string()
+                } else {
+                    "No factions match this search.".to_string()
+                }
+            }
+            3 => "You haven't learned anything about the world.".to_string(),
+            _ => "You haven't recorded sightings of any creatures.  Taking photos can be a good way to keep track of them."
+                .to_string(),
+        };
+        if self.faction_tab == 2 {
+            if let Some(f) = rows.get(cursor) {
+                detail.title = Some(f.name.clone());
+                detail.description = Some(f.description.clone());
+                detail.stats = Some(vec![
+                    menu_line(
+                        "Attitude to you",
+                        crate::factions::fac_ranking_text(f.likes_u),
+                    ),
+                    menu_line("Likes", &f.likes_u.to_string()),
+                    menu_line("Respects", &f.respects_u.to_string()),
+                    menu_line("Trusts", &f.trusts_u.to_string()),
+                    menu_line("Size", &f.size.to_string()),
+                    menu_line("Power", &f.power.to_string()),
+                ]);
+            } else {
+                detail.title = Some("Faction detail".to_string());
+                detail.description = Some(
+                    "Selecting a faction shows its description and standing — exactly the fields Classic shows."
+                        .to_string(),
+                );
+            }
+        } else {
+            detail.title = Some(
+                ["Your faction", "Your followers", "", "Lore", "Creatures"]
+                    [self.faction_tab.min(4)]
+                .to_string(),
+            );
+            detail.description = Some(empty_note.clone());
+        }
+        // Classic CONFIRM here talks to a follower / renames
+        // a camp; neither system is modelled (Classic
+        // CONFIRM is an honest no-op), so the verb is grey.
+        let mut verb = menu_button("fac-verb", "Talk / rename camp (Enter)", &[]);
+        verb.enabled = false;
+        detail.buttons = Some(vec![
+            verb,
+            menu_button("fac-close", "Close (Esc)", &[KEY_ESCAPE]),
+        ]);
+        notes.push(
+            "Classic's faction verbs (talk to a follower, rename a camp) need systems the sim does not model yet, so the verb stays greyed — no invented diplomacy."
+                .to_string(),
+        );
+        detail.notes = Some(notes);
+        let mut out = self.menu_view_base("factions", "Factions");
+        out.rows = Some(display);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "j/k move   h/l/Tab tabs   click select   Esc/q close".to_string(),
+        );
+        out.tabs = Some(tabs);
+        out.search_text = Some(self.faction_filter.effective().to_string());
+        out.match_count = rows.len() as i32;
+        out.detail = Some(Box::new(detail));
+        let mut flags = vec![format!(
+            "tab:{}",
+            ["your", "followers", "other", "lore", "creatures"][self.faction_tab.min(4)]
+        )];
+        if self.faction_filter.editing() {
+            flags.push("editing".to_string());
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(format!("{} known factions", view.factions.len()));
+        out.list_note = Some(empty_note);
+        out
+    }
+
+    pub fn chat_menu_view(&self, view: &UiView) -> MenuViewT {
+        let cursor = self
+            .cursor
+            .min(view.chat_entries.len().saturating_sub(1));
+        let rows: Vec<MenuRowT> = view
+            .chat_entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("chat-row-{i}"));
+                r.label = Some(e.label.clone());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        detail.title = Some("Chat".to_string());
+        detail.description = Some(
+            "Talk, give follower orders, yell or emote — the same entries Classic's chat menu offers."
+                .to_string(),
+        );
+        detail.buttons = Some(vec![menu_button(
+            "chat-close",
+            "Close (Esc)",
+            &[KEY_ESCAPE],
+        )]);
+        let mut out = self.menu_view_base("chat", "What do you want to do?");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some("j/k move   Enter/click choose   Esc/q cancel".to_string());
+        out.detail = Some(Box::new(detail));
+        out.match_count = view.chat_entries.len() as i32;
+        if let Some((kind, buf)) = &self.chat_text {
+            out.edit_text = Some(buf.clone());
+            out.edit_prompt = Some(
+                match kind {
+                    crate::npc::ChatKind::Emote => "Emote:",
+                    _ => "Yell:",
+                }
+                .to_string(),
+            );
+            out.flags = Some(vec!["editing".to_string()]);
+            out.footer = Some("Type, then Enter to send   Esc cancels".to_string());
+        }
+        out
+    }
+
+    pub fn chat_select_menu_view(&self, view: &UiView) -> MenuViewT {
+        let cursor = self.cursor.min(view.chat_select.len().saturating_sub(1));
+        let rows: Vec<MenuRowT> = view
+            .chat_select
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("chat-sel-row-{i}"));
+                r.label = Some(name.clone());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        detail.title = Some("Talk to whom?".to_string());
+        detail.description = Some("Choose who to talk to.".to_string());
+        detail.buttons = Some(vec![menu_button(
+            "chat-sel-close",
+            "Back (Esc)",
+            &[KEY_ESCAPE],
+        )]);
+        let mut out = self.menu_view_base("chat-select", "Talk to whom?");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some("j/k move   Enter/click choose   Esc/q back".to_string());
+        out.detail = Some(Box::new(detail));
+        out.match_count = view.chat_select.len() as i32;
+        out.list_note = Some(if view.chat_select.is_empty() {
+            "Nobody here to talk to.".to_string()
+        } else {
+            String::new()
+        });
+        out
+    }
+
+    pub fn dialogue_menu_view(&self, view: &UiView) -> MenuViewT {
+        let d = view.dialogue.clone().unwrap_or_default();
+        let cursor = self.cursor.min(d.responses.len().saturating_sub(1));
+        let rows: Vec<MenuRowT> = d
+            .responses
+            .iter()
+            .enumerate()
+            .map(|(i, text)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("dlg-resp-{i}"));
+                r.label = Some(text.clone());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        // Speech panel: full history (scroll offset honoured
+        // by trimming from the end, Classic infobox shape);
+        // the current line is the last history entry, or the
+        // session line when history is empty.
+        let mut speech_lines: Vec<MenuLineT> = Vec::new();
+        let history = &self.dialogue_history;
+        let end = history
+            .len()
+            .saturating_sub(self.dialogue_scroll.min(history.len()));
+        for (speaker, text) in &history[..end] {
+            speech_lines.push(menu_line(speaker, text));
+        }
+        if speech_lines.is_empty() && !d.line.is_empty() {
+            speech_lines.push(menu_line(&d.name, &d.line));
+        }
+        let panels = vec![menu_group("SPEECH", speech_lines)];
+        // Side panel (mockup 22, D7): action buttons mirror
+        // the current Classic responses, greyed when the
+        // topic offers no such response — never hidden.
+        let offered = |want: DialogueSideAction| {
+            d.response_actions.iter().any(|a| *a == want)
+        };
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        for (id, label, want) in [
+            ("dlg-act-trade", "Trade", DialogueSideAction::Trade),
+            ("dlg-act-ask", "Ask for mission", DialogueSideAction::AskMission),
+            ("dlg-act-follow", "Follow me", DialogueSideAction::Follow),
+            ("dlg-act-wait", "Wait here (guard)", DialogueSideAction::Wait),
+        ] {
+            let mut b = menu_button(id, label, &[]);
+            b.enabled = offered(want);
+            buttons.push(b);
+        }
+        // No give-item response exists in bounded Classic
+        // dialogue (ally exchange is Trade): greyed, D7.
+        let mut give = menu_button("dlg-act-give", "Give item…", &[]);
+        give.enabled = false;
+        buttons.push(give);
+        for (id, label, key) in [
+            ("dlg-side-look", "Look at (L)", 'L'),
+            ("dlg-side-size", "Size up stats (S)", 'S'),
+            ("dlg-side-assess", "Assess personality (A)", 'A'),
+            ("dlg-side-yell", "Yell (Y)", 'Y'),
+            ("dlg-side-opinion", "Check opinion (O)", 'O'),
+        ] {
+            buttons.push(menu_button(id, label, &[key as i32]));
+        }
+        buttons.push(menu_button("dlg-close", "Leave conversation (Esc)", &[]));
+        let mut detail = MenuDetailT::default();
+        detail.title = Some(d.name.clone());
+        detail.description = Some(d.line.clone());
+        detail.stats = Some(vec![
+            menu_line("Faction", &d.faction_name),
+            menu_line("Attitude", &d.attitude_label),
+            menu_line("Health", &format!("{}%", d.health_pct)),
+            menu_line("Opinion", &d.opinion_line),
+        ]);
+        detail.buttons = Some(buttons);
+        detail.notes = Some(vec![
+            "Action buttons mirror the responses Classic offers right now; greyed buttons are not offered in this topic. Giving items happens through Trade."
+                .to_string(),
+        ]);
+        let mut out = self.menu_view_base("dialogue", &format!("Talk — {}", d.name));
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "j/k move   Enter/click respond   L/S/A/Y/O side actions   </> history   Esc leave"
+                .to_string(),
+        );
+        out.detail = Some(Box::new(detail));
+        out.panels = Some(panels);
+        out.match_count = d.responses.len() as i32;
+        out.header_line = Some(format!("{} — {}", d.faction_name, d.opinion_line));
+        out.list_note = Some(if d.responses.is_empty() {
+            "No responses.".to_string()
+        } else {
+            String::new()
+        });
+        out
+    }
+
+    pub fn trade_menu_view(&mut self, view: &UiView) -> MenuViewT {
+        self.trade_ensure_marks(view);
+        let t = view.trade.clone().unwrap_or_default();
+        let balance = self.trade_balance(view);
+        let marks = self.trade_marks.clone();
+        let pane_rows = |pane: usize, rows: &[TradeRow]| -> Vec<MenuRowT> {
+            rows.iter()
+                .enumerate()
+                .map(|(i, row)| {
+                    let mark = marks[pane].get(i).copied().unwrap_or(0);
+                    let unsellable = pane == 1 && !row.sellable;
+                    let mut r = MenuRowT::default();
+                    r.id = Some(format!(
+                        "trd-{}-{i}",
+                        if pane == 0 { "npc" } else { "you" }
+                    ));
+                    r.label = Some(row.name.clone());
+                    r.detail = Some(if unsellable {
+                        "will never buy".to_string()
+                    } else {
+                        Self::money(row.price_cents)
+                    });
+                    r.kind = MenuRowKind::Row;
+                    r.selected = i == self.trade_cursors[pane];
+                    r.enabled = !unsellable;
+                    r.count = row.count as i32;
+                    r.ordinal = i as i32;
+                    r.checked_text = Some(if mark > 0 {
+                        format!("[{mark}]")
+                    } else {
+                        String::new()
+                    });
+                    r.columns = Some(vec![format!("x{}", row.count)]);
+                    r
+                })
+                .collect()
+        };
+        let header = if t.exchange {
+            "Exchange".to_string()
+        } else if balance > 0 {
+            format!("Credit {}", Self::money(balance))
+        } else if balance < 0 {
+            format!("Debt {}", Self::money(-balance))
+        } else {
+            "Even".to_string()
+        };
+        let mut detail = MenuDetailT::default();
+        detail.title = Some(t.npc_name.clone());
+        detail.description = Some(header.clone());
+        let mut stats = vec![
+            menu_line("Faction", &t.faction_name),
+            menu_line("Attitude", &t.attitude_label),
+            menu_line("Balance", &Self::money(balance)),
+        ];
+        if !t.exchange {
+            stats.push(menu_line("Credit extended", &Self::money(t.credit_cents)));
+            stats.push(menu_line("Owed", &Self::money(t.owed_cents)));
+        }
+        detail.stats = Some(stats);
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        if self.trade_confirm {
+            buttons.push(menu_button("trd-accept", "Accept trade (y)", &['y' as i32]));
+            buttons.push(menu_button("trd-decline", "Decline (n)", &['n' as i32]));
+        } else {
+            buttons.push(menu_button("trd-mark", "Mark / unmark (l)", &[]));
+            buttons.push(menu_button("trd-plus", "Mark one more (+)", &[]));
+            buttons.push(menu_button("trd-minus", "Mark one less (-)", &[]));
+            buttons.push(menu_button(
+                "trd-auto",
+                "Auto-balance (F1)",
+                &[KEY_F1],
+            ));
+            buttons.push(menu_button(
+                "trd-bank",
+                "Bank balance (F2)",
+                &[KEY_F1 + 1],
+            ));
+            let mut confirm = menu_button("trd-confirm", "Confirm trade (Enter)", &[KEY_ENTER]);
+            confirm.selected = true;
+            buttons.push(confirm);
+            buttons.push(menu_button("trd-cancel", "Cancel (Esc)", &[KEY_ESCAPE]));
+        }
+        detail.buttons = Some(buttons);
+        let mut notes: Vec<String> = Vec::new();
+        if self.trade_confirm {
+            notes.push("Looks like a deal! Accept this trade? (y/n)".to_string());
+        } else if !self.trade_notice.is_empty() {
+            notes.push(self.trade_notice.clone());
+        }
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let mut out = self.menu_view_base("trade", &format!("Trade with {}", t.npc_name));
+        out.rows = Some(pane_rows(0, &t.npc_rows));
+        out.rows_b = Some(pane_rows(1, &t.player_rows));
+        out.cursor = self.trade_cursors[0] as i32;
+        out.cursor_b = self.trade_cursors[1] as i32;
+        out.source_a = Some(t.npc_name.clone());
+        out.source_b = Some("You".to_string());
+        out.footer = Some(
+            "Tab switch panes   j/k move   l mark   +/- count   F1 auto-balance   Enter confirm   Esc cancel"
+                .to_string(),
+        );
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(vec![
+            if self.trade_focus_npc {
+                "focus:npc".to_string()
+            } else {
+                "focus:you".to_string()
+            },
+            if t.exchange {
+                "exchange".to_string()
+            } else {
+                "priced".to_string()
+            },
+        ]);
+        out.header_line = Some(header);
+        out.list_note = Some(if t.npc_rows.is_empty() && t.player_rows.is_empty() {
+            "Nothing to trade.".to_string()
+        } else {
+            String::new()
+        });
+        out
+    }
+
+    /// Modern trade row click: focus/select the pane row;
+    /// clicking the already-selected focused row toggles
+    /// its mark (Classic grid click shape).
+    pub fn trade_click_row(&mut self, view: &UiView, pane: usize, idx: usize) -> bool {
+        if self.trade_confirm {
+            return false;
+        }
+        self.trade_ensure_marks(view);
+        let Some(t) = &view.trade else { return false };
+        let len = if pane == 0 { t.npc_rows.len() } else { t.player_rows.len() };
+        if idx >= len {
+            return false;
+        }
+        let was_focused = (pane == 0) == self.trade_focus_npc;
+        self.trade_focus_npc = pane == 0;
+        if was_focused && idx == self.trade_cursors[pane] {
+            return self.trade_toggle(view, pane);
+        }
+        self.trade_cursors[pane] = idx;
+        self.cursor = idx;
+        true
+    }
+
+    pub fn trade_click_mark(&mut self, view: &UiView) -> bool {
+        if self.trade_confirm {
+            return false;
+        }
+        self.trade_ensure_marks(view);
+        let pane = if self.trade_focus_npc { 0 } else { 1 };
+        self.trade_toggle(view, pane)
+    }
+
+    pub fn trade_click_adjust(&mut self, view: &UiView, delta: i32) -> bool {
+        if self.trade_confirm {
+            return false;
+        }
+        self.trade_ensure_marks(view);
+        let pane = if self.trade_focus_npc { 0 } else { 1 };
+        self.trade_adjust(view, pane, delta)
+    }
+
+    pub fn npc_menu_menu_view(&self, view: &UiView) -> MenuViewT {
+        let m = view.npc_menu.clone().unwrap_or_default();
+        let cursor = self.cursor.min(m.entries.len().saturating_sub(1));
+        let rows: Vec<MenuRowT> = m
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(i, (_, label, enabled))| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("npc-row-{i}"));
+                r.label = Some(label.clone());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor;
+                r.enabled = *enabled;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        detail.title = Some(m.name.clone());
+        detail.description = Some(if self.npc_menu_detail.is_empty() {
+            format!("What to do with {}?", m.name)
+        } else {
+            self.npc_menu_detail.join("\n")
+        });
+        detail.stats = Some(vec![
+            menu_line("Faction", &m.faction_name),
+            menu_line("Attitude", &m.attitude_label),
+            menu_line("Health", &format!("{}%", m.health_pct)),
+            menu_line("Opinion", &m.opinion_line),
+        ]);
+        detail.buttons = Some(vec![menu_button(
+            "npc-close",
+            "Close (Esc)",
+            &[KEY_ESCAPE],
+        )]);
+        let mut out =
+            self.menu_view_base("npc-menu", &format!("What to do with {}?", m.name));
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some("j/k move   Enter/click choose   Esc/q cancel".to_string());
+        out.detail = Some(Box::new(detail));
+        out.match_count = m.entries.len() as i32;
+        out
+    }
+
     pub fn palette_menu_view(&self) -> MenuViewT {
         let entries = self.palette_entries();
         let cursor = self.palette_cursor;
@@ -14270,9 +15083,11 @@ impl Ui {
         // the page count).
         if state == UiState::Missions {
             self.mission_tab = 0;
+            self.mission_filter = TextFilter::default();
         }
         if state == UiState::Factions {
             self.faction_tab = 0;
+            self.faction_filter = TextFilter::default();
         }
         if state == UiState::Diary {
             self.diary_pane = 0;
@@ -15953,6 +16768,8 @@ impl Ui {
             self.diary_page,
             self.scores_tab,
             self.cursor,
+            self.mission_filter.clone(),
+            self.faction_filter.clone(),
         );
         // Slice 7: Help over construction/zones returns
         // to the same tab/cursor/toggles (CDDA registers
@@ -16040,6 +16857,8 @@ impl Ui {
             self.diary_page = slice5.4;
             self.scores_tab = slice5.5;
             self.cursor = slice5.6;
+            self.mission_filter = slice5.7;
+            self.faction_filter = slice5.8;
         }
         if matches!(
             prev,
@@ -18307,10 +19126,20 @@ impl Ui {
             }
             UiState::ListItems => self.list_display_entries(_view).len(),
             UiState::ActionMenu => self.action_menu_rows().len(),
-            UiState::Missions => self.mission_rows(_view).len(),
+            UiState::Missions => {
+                if self.modern_remaining() {
+                    self.mission_modern_rows(_view).len()
+                } else {
+                    self.mission_rows(_view).len()
+                }
+            }
             UiState::Factions => {
                 if self.faction_tab == 2 {
-                    _view.factions.len()
+                    if self.modern_remaining() {
+                        self.faction_modern_rows(_view).len()
+                    } else {
+                        _view.factions.len()
+                    }
                 } else {
                     0
                 }
@@ -25649,8 +26478,8 @@ impl Ui {
     // ---- Classic-menus slice 5: missions / factions /
     // diary / scores -----------------------------------
     //
-    // Interim Classic in both styles (no MenuView/HudView
-    // publish), exactly as slices 1-4. Keys are CDDA's
+    // Missions/factions publish Modern documents since M6
+    // (diary/scores interim until M7). Keys are CDDA's
     // contexts (mission_ui.cpp, faction.cpp display(),
     // diary_ui.cpp, scores_ui.cpp): navigate_ui_list
     // (j/k/arrows/PgUp/PgDn/Home/End), leftright +
@@ -25682,7 +26511,26 @@ impl Ui {
         key_code: i32,
         view: &UiView,
     ) -> (bool, Option<MissionAction>) {
-        let len = self.mission_rows(view).len();
+        // M6 Modern search capture (mouse-opened; Classic
+        // keys unchanged when not editing): typing filters
+        // live, Enter commits, Esc clears and stays, nav
+        // keys still walk the filtered list.
+        if self.modern_remaining() && self.mission_filter.editing() {
+            let len = self.mission_modern_rows(view).len();
+            if let Some(changed) = self.classic_list_nav(key_code, len) {
+                return (changed, None);
+            }
+            if self.mission_filter.apply_edit_key(key_code) {
+                self.cursor = 0;
+                return (true, None);
+            }
+            return (false, None);
+        }
+        let len = if self.modern_remaining() {
+            self.mission_modern_rows(view).len()
+        } else {
+            self.mission_rows(view).len()
+        };
         if self.cursor >= len {
             self.cursor = len.saturating_sub(1);
         }
@@ -25708,8 +26556,15 @@ impl Ui {
                 // CONFIRM: set current objective, ACTIVE
                 // tab only (mission_ui.cpp).
                 if self.mission_tab == 0 {
-                    if let Some(m) = self.mission_rows(view).get(self.cursor) {
-                        return (true, Some(MissionAction::SetObjective { id: m.id }));
+                    let id = if self.modern_remaining() {
+                        self.mission_modern_rows(view)
+                            .get(self.cursor)
+                            .map(|m| m.id)
+                    } else {
+                        self.mission_rows(view).get(self.cursor).map(|m| m.id)
+                    };
+                    if let Some(id) = id {
+                        return (true, Some(MissionAction::SetObjective { id }));
                     }
                 }
                 return (false, None);
@@ -26151,8 +27006,24 @@ impl Ui {
     }
 
     pub fn apply_factions_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        // M6 Modern search capture, as missions.
+        if self.modern_remaining() && self.faction_filter.editing() {
+            let len = self.faction_modern_rows(view).len();
+            if let Some(changed) = self.classic_list_nav(key_code, len) {
+                return changed;
+            }
+            if self.faction_filter.apply_edit_key(key_code) {
+                self.cursor = 0;
+                return true;
+            }
+            return false;
+        }
         let len = if self.faction_tab == 2 {
-            view.factions.len()
+            if self.modern_remaining() {
+                self.faction_modern_rows(view).len()
+            } else {
+                view.factions.len()
+            }
         } else {
             0
         };

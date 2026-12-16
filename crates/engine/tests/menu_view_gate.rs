@@ -2551,3 +2551,141 @@ fn m5_fixture_atlas() -> billboard::atlas::SpriteAtlas {
         tile_layers,
     }
 }
+
+/// M6 Society documents: payload document == in-process
+/// document for missions (empty + populated), factions,
+/// dialogue and trade; clicks route through
+/// menu_click_inputs to menu-actions / Classic keys and
+/// mutate sim state through the centralized executors.
+#[test]
+fn m6_society_payload_documents_match_and_clicks_route() {
+    // Missions empty: honest empty state, grey buttons.
+    let (mut world, reg) =
+        blitz_menu::open_missions_world(&defs_path(), &scene_path("parity_lab"), false)
+            .expect("missions empty staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("missions"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::missions_html(&world, &reg),
+        "payload document == in-process document (missions empty)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in ["mis-search", "mis-tab-active", "mis-tab-completed", "mis-tab-failed", "mis-track", "mis-abandon", "mis-close"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("You have no active missions!"), "empty state: {html}");
+    assert!(html.contains("disabled"), "grey buttons rendered");
+    // Completed tab click routes.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#mis-tab-completed");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("tab click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:mis-tab-completed"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    let view = published_menu_view(&mut world, &reg);
+    assert!(view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "tab:completed"));
+
+    // Missions populated: detail fields + tracked objective.
+    let (mut world, reg) =
+        blitz_menu::open_missions_world(&defs_path(), &scene_path("parity_lab"), true)
+            .expect("missions populated staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::missions_html(&world, &reg),
+        "payload document == in-process document (missions populated)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for token in ["A bite to eat", "Mara Voss", "crackers x1", "apple x2", "Current objective"] {
+        assert!(html.contains(token), "{token} in document");
+    }
+
+    // Factions: standing detail, grey verb, row click.
+    let (mut world, reg) =
+        blitz_menu::open_factions_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("factions staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("factions"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::factions_html(&world, &reg),
+        "payload document == in-process document (factions)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in ["fac-search", "fac-tab-other", "fac-verb", "fac-close"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("Prisoners"), "known faction row");
+    assert!(html.contains("Free Merchants"), "staged known faction row");
+    assert!(html.contains("Attitude to you"), "standing detail");
+    let row_id = view.rows.as_deref().unwrap_or(&[])[1].id.clone().unwrap();
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, &format!("#{row_id}"));
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("faction row click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some(format!("menu-action:{row_id}").as_str()));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui.cursor(), 1, "row click selects");
+
+    // Dialogue: speech, responses, D7 side buttons.
+    let (mut world, reg) =
+        blitz_menu::open_dialogue_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("dialogue staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("dialogue"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::dialogue_html(&world, &reg),
+        "payload document == in-process document (dialogue)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in ["dlg-act-trade", "dlg-act-ask", "dlg-act-follow", "dlg-act-wait", "dlg-act-give", "dlg-close"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    for token in ["Hey there", "Mara Voss", "Free Merchants", "Care to trade?"] {
+        assert!(html.contains(token), "{token} in document");
+    }
+    assert!(!html.contains("a) Another"), "no invlet letters: {html}");
+    // Side Trade click opens trade through the executor.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#dlg-act-trade");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("trade button click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:dlg-act-trade"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui_state(), sim::ui::UiState::Trade, "side Trade opens trade");
+
+    // Trade: two panes, Classic balance, payload == in-process.
+    let (mut world, reg) =
+        blitz_menu::open_trade_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("trade staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("trade"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::trade_html(&mut world, &reg),
+        "payload document == in-process document (trade)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in ["trd-mark", "trd-plus", "trd-minus", "trd-auto", "trd-bank", "trd-confirm", "trd-cancel"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    for token in ["apple", "hammer", "Balance", "Credit extended"] {
+        assert!(html.contains(token), "{token} in document");
+    }
+    // Confirm button carries the Classic Enter key.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#trd-confirm");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("confirm click resolves");
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0].kind, InputKind::Key);
+    assert_eq!(inputs[0].key_code, KEY_ENTER);
+}

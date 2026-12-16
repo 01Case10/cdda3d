@@ -1014,3 +1014,101 @@ fn m5_overmap_grid_publish_and_dispatch() {
     assert!(msgs.is_empty(), "Classic ignores menu-action");
     assert_eq!(world.overmap_view(&reg).cursor, [0, 0, 0]);
 }
+
+fn build_npc_lab(style: MenuStyle) -> (World, DefRegistry) {
+    let reg = DefRegistry::load(&defs_path()).expect("registry loads");
+    let scene = Scene::load_file(&scene_path("npc_lab")).expect("npc_lab loads");
+    let mut world = World::from_scene(&reg, &scene).expect("world builds");
+    world.snapshot(&reg);
+    world.ui.set_menu_style(style);
+    (world, reg)
+}
+
+/// M6 Society publish: Missions/Factions/Chat/Dialogue/
+/// Trade publish HudView + MenuView + UiFrame in order,
+/// menu-action dispatch routes tabs/search/rows/side
+/// buttons through the centralized executors, Classic
+/// publishes one UiFrame and ignores menu-actions.
+#[test]
+fn m6_society_publish_and_dispatch() {
+    // Missions empty + populated dispatch.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let msgs = world.apply_input(&reg, &key_input('M'));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    let view = menu(&msgs);
+    assert_eq!(view.menu_id.as_deref(), Some("missions"));
+    assert_eq!(view.tabs.as_deref().map_or(0, |t| t.len()), 3);
+    assert!(view.rows.as_deref().unwrap_or(&[]).is_empty());
+    assert!(view.list_note.as_deref().unwrap_or("").contains("no active"));
+    let msgs = world.apply_input(&reg, &menu_action("mis-tab-completed"));
+    assert!(menu(&msgs).flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "tab:completed"));
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+
+    // Factions: five tabs, other list, search dispatch.
+    let msgs = world.apply_input(&reg, &key_input('#'));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    let view = menu(&msgs);
+    assert_eq!(view.menu_id.as_deref(), Some("factions"));
+    assert_eq!(view.tabs.as_deref().map_or(0, |t| t.len()), 5);
+    let msgs = world.apply_input(&reg, &menu_action("fac-tab-other"));
+    let view = menu(&msgs);
+    assert!(view.rows.as_deref().unwrap_or(&[]).iter()
+        .any(|r| r.label.as_deref() == Some("Prisoners")));
+    world.apply_input(&reg, &menu_action("fac-search"));
+    let mut msgs = Vec::new();
+    for c in "pris".chars() {
+        msgs = world.apply_input(&reg, &key_input(c));
+    }
+    let view = menu(&msgs);
+    assert_eq!(view.search_text.as_deref(), Some("pris"));
+    assert!(view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "editing"));
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE)); // clear
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE)); // close
+    assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay);
+
+    // Chat -> Dialogue -> Trade via menu-actions.
+    let (mut world, reg) = build_npc_lab(MenuStyle::Modern);
+    let msgs = world.apply_input(&reg, &key_input('C'));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert_eq!(menu(&msgs).menu_id.as_deref(), Some("chat"));
+    let msgs = world.apply_input(&reg, &menu_action("chat-row-0"));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    let view = menu(&msgs);
+    assert_eq!(view.menu_id.as_deref(), Some("dialogue"));
+    assert!(view.panels.as_deref().unwrap_or(&[]).iter()
+        .any(|p| p.title.as_deref() == Some("SPEECH")));
+    let buttons = view.detail.as_ref().unwrap().buttons.as_deref().unwrap_or(&[]);
+    let enabled = |id: &str| buttons.iter()
+        .find(|b| b.id.as_deref() == Some(id)).unwrap().enabled;
+    assert!(enabled("dlg-act-trade") && enabled("dlg-act-ask") && enabled("dlg-act-follow"));
+    assert!(!enabled("dlg-act-wait") && !enabled("dlg-act-give"));
+    // Forged grey-button click: no-op, still dialogue.
+    let msgs = world.apply_input(&reg, &menu_action("dlg-act-give"));
+    assert!(msgs.is_empty(), "grey Give click publishes nothing");
+    assert_eq!(world.ui_state(), sim::ui::UiState::Dialogue);
+    let msgs = world.apply_input(&reg, &menu_action("dlg-act-trade"));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    let view = menu(&msgs);
+    assert_eq!(view.menu_id.as_deref(), Some("trade"));
+    assert!(!view.rows.as_deref().unwrap_or(&[]).is_empty(), "NPC pane");
+    assert!(!view.rows_b.as_deref().unwrap_or(&[]).is_empty(), "player pane");
+    assert!(view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "focus:npc"));
+    // Clicking the selected focused row marks it
+    // (Classic grid click shape).
+    let msgs = world.apply_input(&reg, &menu_action("trd-npc-0"));
+    let view = menu(&msgs);
+    assert!(view.rows.as_deref().unwrap_or(&[])[0]
+        .checked_text.as_deref().unwrap_or("").contains("[1]"), "marked");
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay);
+
+    // Classic: single UiFrame, menu-actions ignored.
+    let (mut world, reg) = build_npc_lab(MenuStyle::Classic);
+    let msgs = world.apply_input(&reg, &key_input('M'));
+    assert_eq!(kinds(&msgs), ["UiFrame"], "Classic M single frame");
+    let msgs = world.apply_input(&reg, &menu_action("mis-tab-completed"));
+    assert!(msgs.is_empty(), "Classic ignores menu-action");
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    let msgs = world.apply_input(&reg, &key_input('C'));
+    assert_eq!(kinds(&msgs), ["UiFrame"], "Classic C single frame");
+}

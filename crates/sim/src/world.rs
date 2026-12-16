@@ -6165,8 +6165,9 @@ impl World {
             UiState::ActionMenu
             // M5: Overmap follows the global style
             // (Modern MenuGrid document, mockup 01).
-            | UiState::Missions
-            | UiState::Factions
+            // M6: Missions/Factions/Chat/Dialogue/Trade/
+            // NpcMenu follow the global style (mockups
+            // 03/04/22).
             | UiState::Diary
             | UiState::Scores
             // M3: Bionics/Mutations/Medical/BodyStatus
@@ -6187,11 +6188,6 @@ impl World {
             | UiState::CharGen
             | UiState::TemplateSelect
             | UiState::WorldManage
-            | UiState::ChatMenu
-            | UiState::ChatSelect
-            | UiState::Dialogue
-            | UiState::Trade
-            | UiState::NpcMenu
             | UiState::DebugMenu
             | UiState::DebugMode
             | UiState::DebugPick
@@ -6318,10 +6314,16 @@ impl World {
                 UiState::Zones => self.ui.zones_menu_view(&view),
                 // M5 Overmap (MenuGrid sprite cells).
                 UiState::Overmap => self.ui.overmap_menu_view(&view),
+                // M6 Society (mockups 03/04/22).
+                UiState::Missions => self.ui.missions_menu_view(&view),
+                UiState::Factions => self.ui.factions_menu_view(&view),
+                UiState::ChatMenu => self.ui.chat_menu_view(&view),
+                UiState::ChatSelect => self.ui.chat_select_menu_view(&view),
+                UiState::Dialogue => self.ui.dialogue_menu_view(&view),
+                UiState::Trade => self.ui.trade_menu_view(&view),
+                UiState::NpcMenu => self.ui.npc_menu_menu_view(&view),
                 UiState::Gameplay
                 | UiState::ActionMenu
-                | UiState::Missions
-                | UiState::Factions
                 | UiState::Diary
                 | UiState::Scores
                 | UiState::SortArmor
@@ -6336,11 +6338,6 @@ impl World {
                 | UiState::CharGen
                 | UiState::TemplateSelect
                 | UiState::WorldManage
-                | UiState::ChatMenu
-                | UiState::ChatSelect
-                | UiState::Dialogue
-                | UiState::Trade
-                | UiState::NpcMenu
                 | UiState::DebugMenu
                 | UiState::DebugMode
                 | UiState::DebugPick
@@ -6989,6 +6986,8 @@ impl World {
     }
 
     pub fn dialogue_view(&self) -> Option<crate::ui::DialogueView> {
+        use crate::npc::DialogueEffect as E;
+        use crate::ui::DialogueSideAction as A;
         let session = self.dialogue.as_ref()?;
         let npc = self.npcs.get(session.npc_id)?;
         let op = &npc.opinion;
@@ -7006,7 +7005,38 @@ impl World {
                 .map(|r| r.text.clone())
                 .collect(),
             hotkeys: crate::npc::response_hotkeys(session.responses.len()),
+            attitude_label: npc.attitude.label().to_string(),
+            health_pct: self.npc_health_pct(session.npc_id),
+            // M6 side-button classification (D7): a button
+            // is live exactly when the current topic offers
+            // the mirroring Classic response. Follow =
+            // suggest-follow entry or stop-guard; Wait =
+            // assign-guard. Trial responses themselves stay
+            // list-only (no bypassing the persuasion pick).
+            response_actions: session
+                .responses
+                .iter()
+                .map(|r| match r.effect {
+                    E::StartTrade => A::Trade,
+                    E::AssignGuard => A::Wait,
+                    E::StopGuard => A::Follow,
+                    _ => match r.next_topic {
+                        "TALK_MISSION_LIST" | "TALK_MISSION_INQUIRE" => {
+                            A::AskMission
+                        }
+                        "TALK_SUGGEST_FOLLOW" => A::Follow,
+                        _ => A::Other,
+                    },
+                })
+                .collect(),
         })
+    }
+
+    /// NPC health as a percentage of PLAYER_MAX_HP (the
+    /// bounded NPC HP pool), for the M6 side panel.
+    fn npc_health_pct(&self, npc_id: u64) -> i32 {
+        let hp = self.hp.get(&npc_id).copied().unwrap_or(PLAYER_MAX_HP);
+        (hp.max(0) * 100 / PLAYER_MAX_HP.max(1)).min(100)
     }
 
     /// CDDA `npc_trading::adjusted_price` bounded: base
@@ -7102,6 +7132,8 @@ impl World {
             .collect();
         Some(crate::ui::TradeView {
             npc_name: npc.name.clone(),
+            faction_name: self.faction_display_name(&npc.faction),
+            attitude_label: npc.attitude.label().to_string(),
             npc_rows,
             player_rows,
             exchange: npc.exchanges_freely(),
@@ -7138,6 +7170,14 @@ impl World {
         Some(crate::ui::NpcMenuView {
             name: npc.name.clone(),
             entries,
+            faction_name: self.faction_display_name(&npc.faction),
+            attitude_label: npc.attitude.label().to_string(),
+            health_pct: self.npc_health_pct(npc.entity_id),
+            opinion_line: format!(
+                "Trust {}, Fear {}, Value {}, Anger {}",
+                npc.opinion.trust, npc.opinion.fear, npc.opinion.value,
+                npc.opinion.anger
+            ),
         })
     }
 

@@ -2283,6 +2283,212 @@ impl World {
                     false
                 }
             }
+            // M6 Missions clicks (global Modern only):
+            // search/tabs/rows mouse-only selection; Track
+            // revalidates the selected Active mission and
+            // runs the centralized mission dispatcher
+            // (Classic CONFIRM). Abandon is grey (no
+            // Classic verb): forged clicks are no-ops.
+            UiState::Missions if self.ui.modern_remaining() => {
+                if id == "mis-search" {
+                    self.ui.mis_open_search()
+                } else if let Some(tab) = match id {
+                    "mis-tab-active" => Some(0),
+                    "mis-tab-completed" => Some(1),
+                    "mis-tab-failed" => Some(2),
+                    _ => None,
+                } {
+                    self.ui.set_mission_tab(tab)
+                } else if let Some(mid) = id
+                    .strip_prefix("mis-row-")
+                    .and_then(|n| n.parse::<u32>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.mission_click_row(&view, mid)
+                } else if id == "mis-track" {
+                    let view = self.ui_view(reg);
+                    match self.ui.mission_selected_id(&view) {
+                        Some(mid) => {
+                            return self.execute_mission_action(
+                                reg,
+                                crate::ui::MissionAction::SetObjective {
+                                    id: mid,
+                                },
+                            );
+                        }
+                        None => false,
+                    }
+                } else {
+                    false
+                }
+            }
+            // M6 Factions clicks: search/tabs/rows only;
+            // the verb button is grey (unmodelled Classic
+            // CONFIRM), forged clicks no-op.
+            UiState::Factions if self.ui.modern_remaining() => {
+                if id == "fac-search" {
+                    self.ui.fac_open_search()
+                } else if let Some(tab) = match id {
+                    "fac-tab-your" => Some(0),
+                    "fac-tab-followers" => Some(1),
+                    "fac-tab-other" => Some(2),
+                    "fac-tab-lore" => Some(3),
+                    "fac-tab-creatures" => Some(4),
+                    _ => None,
+                } {
+                    self.ui.set_faction_tab(tab)
+                } else if let Some(fid) = id.strip_prefix("fac-row-") {
+                    let view = self.ui_view(reg);
+                    self.ui.faction_click_row(&view, fid)
+                } else {
+                    false
+                }
+            }
+            // M6 Chat / ChatSelect clicks: row = choose,
+            // through the centralized chat dispatchers
+            // (same turn costs as the hotkeys). Text entry
+            // captures: row clicks there are no-ops.
+            UiState::ChatMenu if self.ui.modern_remaining() => {
+                if self.ui.chat_capturing() {
+                    false
+                } else if let Some(i) = id
+                    .strip_prefix("chat-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    if i < self.chat_entries().len() {
+                        self.ui.set_cursor(i);
+                        return self.execute_chat_action(
+                            reg,
+                            crate::ui::ChatAction::Choose(i),
+                        );
+                    }
+                    false
+                } else {
+                    false
+                }
+            }
+            UiState::ChatSelect if self.ui.modern_remaining() => {
+                if let Some(i) = id
+                    .strip_prefix("chat-sel-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    if i < self.chat_select.len() {
+                        self.ui.set_cursor(i);
+                        return self.execute_chat_select_action(
+                            reg,
+                            crate::ui::ChatSelectAction::Choose(i),
+                        );
+                    }
+                    false
+                } else {
+                    false
+                }
+            }
+            // M6 Dialogue clicks: response rows and the D7
+            // side buttons both resolve against the CURRENT
+            // session (stale/forged ids no-op) and run the
+            // centralized dialogue dispatcher. Give is
+            // grey: no Classic give response exists.
+            UiState::Dialogue if self.ui.modern_remaining() => {
+                use crate::ui::DialogueSideAction as A;
+                let want = match id {
+                    "dlg-act-trade" => Some(A::Trade),
+                    "dlg-act-ask" => Some(A::AskMission),
+                    "dlg-act-follow" => Some(A::Follow),
+                    "dlg-act-wait" => Some(A::Wait),
+                    _ => None,
+                };
+                if let Some(want) = want {
+                    match self.dialogue_view().and_then(|d| {
+                        d.response_actions.iter().position(|a| *a == want)
+                    }) {
+                        Some(i) => {
+                            self.ui.set_cursor(i);
+                            return self.execute_dialogue_action(
+                                reg,
+                                crate::ui::DialogueAction::Choose(i),
+                            );
+                        }
+                        None => false,
+                    }
+                } else if id == "dlg-close" {
+                    return self.execute_dialogue_action(
+                        reg,
+                        crate::ui::DialogueAction::Quit,
+                    );
+                } else if let Some(i) = id
+                    .strip_prefix("dlg-resp-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let len = self
+                        .dialogue
+                        .as_ref()
+                        .map_or(0, |d| d.responses.len());
+                    if i < len {
+                        self.ui.set_cursor(i);
+                        return self.execute_dialogue_action(
+                            reg,
+                            crate::ui::DialogueAction::Choose(i),
+                        );
+                    }
+                    false
+                } else {
+                    false
+                }
+            }
+            // M6 Trade clicks: pane rows focus/select (click
+            // selected toggles mark, Classic grid shape);
+            // mark/count buttons reuse the Ui trade logic.
+            // Confirm/cancel/auto/bank carry Classic keys.
+            UiState::Trade if self.ui.modern_remaining() => {
+                if id == "trd-mark" {
+                    let view = self.ui_view(reg);
+                    self.ui.trade_click_mark(&view)
+                } else if id == "trd-plus" {
+                    let view = self.ui_view(reg);
+                    self.ui.trade_click_adjust(&view, 1)
+                } else if id == "trd-minus" {
+                    let view = self.ui_view(reg);
+                    self.ui.trade_click_adjust(&view, -1)
+                } else if let Some(i) = id
+                    .strip_prefix("trd-npc-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.trade_click_row(&view, 0, i)
+                } else if let Some(i) = id
+                    .strip_prefix("trd-you-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.trade_click_row(&view, 1, i)
+                } else {
+                    false
+                }
+            }
+            // M6 NPC-menu clicks: row = choose through the
+            // centralized dispatcher (disabled entries give
+            // the same refusal detail as Classic Enter).
+            UiState::NpcMenu if self.ui.modern_remaining() => {
+                if let Some(i) = id
+                    .strip_prefix("npc-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let len = self
+                        .npc_menu_view()
+                        .map_or(0, |m| m.entries.len());
+                    if i < len {
+                        self.ui.set_cursor(i);
+                        return self.execute_npc_menu_action(
+                            reg,
+                            crate::ui::NpcMenuAction::Choose(i),
+                        );
+                    }
+                    false
+                } else {
+                    false
+                }
+            }
             _ => false,
         };
         if changed {
@@ -2378,10 +2584,11 @@ impl World {
                 && self.ui.contents_for().is_none())
             || (self.ui.state() == UiState::Overmap
                 && !self.ui.overmap_capturing())
-            || matches!(
-                self.ui.state(),
-                UiState::Missions | UiState::Factions | UiState::Scores
-            )
+            || ((self.ui.state() == UiState::Missions
+                && !self.ui.mis_capturing())
+                || (self.ui.state() == UiState::Factions
+                    && !self.ui.fac_capturing())
+                || self.ui.state() == UiState::Scores)
             || (self.ui.state() == UiState::Diary && !self.ui.diary_capturing())
             || (matches!(
                 self.ui.state(),

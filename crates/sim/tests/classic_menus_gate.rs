@@ -1814,31 +1814,44 @@ fn diary_kill_hook_and_scores() {
     assert_eq!(state(&world), "Gameplay");
 }
 
-/// Interim Modern (slice-5 states): Classic grid under
-/// global Modern, no MenuView/HudView publish — asserted
-/// explicitly, not a Modern-equivalence claim.
+/// M6: Missions/Factions publish Modern MenuView + seated
+/// HUD (Classic grids above unchanged); Diary stays
+/// interim Classic until M7.
 #[test]
-fn interim_modern_missions_factions_diary_use_classic_grid() {
-    for (opener, want, token) in [
-        ('M', "Missions", "Your missions"),
-        ('#', "Factions", "YOUR FACTION"),
-        (')', "Diary", "pages: 0"),
+fn modern_missions_factions_publish_diary_interim() {
+    for (opener, want, menu_id) in [
+        ('M', "Missions", "missions"),
+        ('#', "Factions", "factions"),
     ] {
         let (mut world, reg) = build_lab(MenuStyle::Modern);
         let msgs = world.apply_input(&reg, &key(opener));
         assert_eq!(state(&world), want, "{opener}: {:?}", rows(&world));
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-            "no MenuView for interim {want}"
+            msgs.iter().any(|m| matches!(m, MessageT::MenuView(v)
+                if v.menu_id.as_deref() == Some(menu_id))),
+            "MenuView {menu_id} for Modern {want}"
         );
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-            "no HudView seating for interim {want}"
+            msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "HudView seated for Modern {want}"
         );
-        assert!(contains(&world, token), "{want}: {:?}", rows(&world));
         drive(&mut world, &reg, "q");
         assert_eq!(state(&world), "Gameplay");
     }
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let msgs = world.apply_input(&reg, &key(')'));
+    assert_eq!(state(&world), "Diary");
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+        "no MenuView for interim Diary"
+    );
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "no HudView seating for interim Diary"
+    );
+    assert!(contains(&world, "pages: 0"), "Diary: {:?}", rows(&world));
+    drive(&mut world, &reg, "q");
+    assert_eq!(state(&world), "Gameplay");
 }
 
 // ---- Classic-menus slice 6: bionics / mutations /
@@ -4420,17 +4433,27 @@ fn dialogue_mission_offer_accept_and_turn_in() {
     assert!(world.factions.get("free_merchants").unwrap().known_by_u, "faction known");
 }
 
-/// Interim Modern: chat/dialogue/trade render the Classic
-/// grid under global Modern, no MenuView/HudView (the slice
-/// 1-10 interim rule; NPC buttons are Modern presentation
-/// later, mockup-gated).
+/// M6: chat/dialogue/trade publish Modern MenuView +
+/// seated HUD (mockup 22; Classic grids above unchanged).
 #[test]
-fn interim_modern_dialogue_uses_classic_grid() {
+fn modern_dialogue_publishes_menu_view() {
     let (mut world, reg) = build_npc_lab(MenuStyle::Modern);
-    drive(&mut world, &reg, "Ct");
+    let msgs = world.apply_input(&reg, &key('C'));
+    assert_eq!(state(&world), "ChatMenu");
+    assert!(
+        msgs.iter().any(|m| matches!(m, MessageT::MenuView(v)
+            if v.menu_id.as_deref() == Some("chat"))),
+        "chat MenuView"
+    );
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::HudView(_))), "HUD seated");
+    let msgs = world.apply_input(&reg, &key('t'));
     assert_eq!(state(&world), "Dialogue");
-    assert!(contains(&world, "Dialogue: Mara Voss"), "{:?}", rows(&world));
-    assert!(world.ui.menu_view().is_none(), "no MenuView publish (interim)");
+    assert!(
+        msgs.iter().any(|m| matches!(m, MessageT::MenuView(v)
+            if v.menu_id.as_deref() == Some("dialogue"))),
+        "dialogue MenuView"
+    );
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::HudView(_))), "HUD seated");
     world.apply_input(&reg, &code(KEY_ESCAPE));
     assert_eq!(state(&world), "Gameplay");
 }

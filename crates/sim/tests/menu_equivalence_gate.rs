@@ -91,6 +91,15 @@ fn build_lab(style: MenuStyle) -> (World, DefRegistry) {
     (world, reg)
 }
 
+fn build_npc_lab(style: MenuStyle) -> (World, DefRegistry) {
+    let reg = DefRegistry::load(&defs_path()).expect("registry loads");
+    let scene = Scene::load_file(&scene_path("npc_lab")).expect("npc_lab loads");
+    let mut world = World::from_scene(&reg, &scene).expect("world builds");
+    world.snapshot(&reg);
+    world.ui.set_menu_style(style);
+    (world, reg)
+}
+
 /// Drive a char-key script and return the resulting grid rows.
 fn drive(world: &mut World, reg: &DefRegistry, keys: &str) -> Vec<String> {
     for c in keys.chars() {
@@ -2589,13 +2598,9 @@ fn t_adv_two_pane_move() {
 /// MIS-01/02/09 (landed): missions (`M`), factions
 /// (`#`) and diary (`)`) open real Classic screens over
 /// bounded sim state (Classic-menus slice 5; list items
-/// landed slice 1). INTERIM Modern leg, stated
-/// explicitly: no Modern renderer/MenuView yet, so under
-/// global Modern they render the Classic grid with no
-/// HudView seating — this asserts that interim behaviour,
-/// NOT Modern equivalence. Bionics/mutations/medical/
-/// sort-armor landed in slice 6 and construction/zones
-/// in slice 7 (`t_mis_stubs_open` below, now live).
+/// landed slice 1). M6 splits the Modern legs per screen
+/// (`t_mis_missions_modern` / `t_mis_factions_modern`
+/// below); diary stays interim until M7, asserted here.
 #[test]
 fn t_mis_missions_factions_diary_open() {
     // (a) Classic: M/#/) open their screens, no turn.
@@ -2614,28 +2619,244 @@ fn t_mis_missions_factions_diary_open() {
         assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
     }
     assert_eq!(classic.game_turn, turn, "info screens are not turns");
-    // (b) Modern interim: same Classic grids, no publish.
+    // (b) Modern diary interim (M7): Classic grid, no publish.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    for (opener, want, token) in [
-        ('M', sim::ui::UiState::Missions, "Your missions"),
-        ('#', sim::ui::UiState::Factions, "YOUR FACTION"),
-        (')', sim::ui::UiState::Diary, "pages: 0"),
-    ] {
-        let msgs = modern.apply_input(&reg, &key_input(opener));
-        assert_eq!(modern.ui_state(), want, "Modern interim {opener}");
-        assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-            "interim: no MenuView for {want:?} yet"
-        );
-        assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-            "interim: no HudView seating for {want:?} yet"
-        );
-        let rows = modern.ui_grid().row_strings();
-        assert!(contains(&rows, token), "Modern interim {opener}: {rows:?}");
-        modern.apply_input(&reg, &esc_input());
-        assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
+    let msgs = modern.apply_input(&reg, &key_input(')'));
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Diary);
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+        "interim: no MenuView for Diary yet"
+    );
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "interim: no HudView seating for Diary yet"
+    );
+    let rows = modern.ui_grid().row_strings();
+    assert!(contains(&rows, "pages: 0"), "Modern interim diary: {rows:?}");
+    modern.apply_input(&reg, &esc_input());
+    assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
+}
+
+/// M6 missions Modern leg (mockup 03): tabs
+/// Active/Completed/Failed + mouse-opened search + list;
+/// detail giver/objective/deadline/reward; Track maps to
+/// Classic CONFIRM (set current objective, Active only);
+/// Abandon is disabled always (CDDA mission UI has no
+/// abandon verb — honest grey, D7 shape). Empty state is
+/// first-class. Classic leg in
+/// `t_mis_missions_factions_diary_open` above.
+#[test]
+fn t_mis_missions_modern() {
+    // Empty state first.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    let turn = w.game_turn;
+    let msgs = w.apply_input(&reg, &key_input('M'));
+    assert_eq!(w.ui_state(), sim::ui::UiState::Missions);
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::HudView(_))), "HUD seated");
+    let view = published_menu(&msgs).expect("Modern Missions publishes");
+    assert_eq!(view.menu_id.as_deref(), Some("missions"));
+    let tabs: Vec<&str> = view.tabs.as_deref().unwrap_or(&[]).iter()
+        .filter_map(|t| t.label.as_deref()).collect();
+    assert_eq!(tabs, ["Active", "Completed", "Failed"], "mission tabs");
+    assert!(view.rows.as_deref().unwrap_or(&[]).is_empty(), "empty rows");
+    let note = view.list_note.as_deref().unwrap_or("");
+    assert!(note.contains("no active missions"), "empty note: {note}");
+    let buttons = view.detail.as_ref().unwrap().buttons.as_deref().unwrap_or(&[]);
+    for id in ["mis-track", "mis-abandon"] {
+        let b = buttons.iter().find(|b| b.id.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("{id} button"));
+        assert!(!b.enabled, "{id} disabled while empty");
     }
+    // Forged clicks on disabled buttons are honest no-ops.
+    menu_action(&mut w, &reg, "mis-track");
+    menu_action(&mut w, &reg, "mis-abandon");
+    assert_eq!(w.ui_state(), sim::ui::UiState::Missions);
+    assert_eq!(w.game_turn, turn, "missions screen is not a turn");
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
+
+    // Populated: real bounded missions, search, tabs, track.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    let id = w.add_mission(sim::missions::MissionSpec {
+        name: "A bite to eat".into(),
+        description: "Bring me a cracker.".into(),
+        origin: "Mara Voss".into(),
+        faction: "free_merchants".into(),
+        target: "crackers x1".into(),
+        reward: "apple x2".into(),
+        ..Default::default()
+    });
+    let done = w.add_mission(sim::missions::MissionSpec {
+        name: "Old errand".into(),
+        ..Default::default()
+    });
+    assert!(w.complete_mission(done));
+    let msgs = w.apply_input(&reg, &key_input('M'));
+    let view = published_menu(&msgs).expect("populated publish");
+    let rows = view.rows.as_deref().unwrap_or(&[]);
+    assert_eq!(rows.len(), 1, "active tab only: {rows:?}");
+    assert_eq!(rows[0].label.as_deref(), Some("A bite to eat"));
+    let detail = format!("{:?}", view.detail);
+    for token in ["Mara Voss", "crackers x1", "apple x2", "Bring me a cracker"] {
+        assert!(detail.contains(token), "detail carries {token}: {detail}");
+    }
+    // Search narrows; no-match is its own empty state.
+    menu_action(&mut w, &reg, "mis-search");
+    let mut msgs = Vec::new();
+    for c in "zzz".chars() { msgs = w.apply_input(&reg, &key_input(c)); }
+    let view = published_menu(&msgs).expect("search republishes");
+    assert!(view.rows.as_deref().unwrap_or(&[]).is_empty(), "no match rows");
+    assert!(view.list_note.as_deref().unwrap_or("").contains("match"),
+        "no-match note: {:?}", view.list_note);
+    w.apply_input(&reg, &esc_input()); // clear filter, stay
+    assert_eq!(w.ui_state(), sim::ui::UiState::Missions, "Esc clears search first");
+    // Track = set current objective (Classic CONFIRM).
+    let msgs = menu_action(&mut w, &reg, "mis-track");
+    let view = published_menu(&msgs).expect("track republishes");
+    let detail = format!("{:?}", view.detail);
+    assert!(detail.contains("Current objective"), "tracked: {detail}");
+    let _ = id;
+    // Completed tab via mouse; Track disabled there.
+    let msgs = menu_action(&mut w, &reg, "mis-tab-completed");
+    let view = published_menu(&msgs).expect("completed tab");
+    let rows = view.rows.as_deref().unwrap_or(&[]);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].label.as_deref(), Some("Old errand"));
+    let buttons = view.detail.as_ref().unwrap().buttons.as_deref().unwrap_or(&[]);
+    assert!(!buttons.iter().find(|b| b.id.as_deref() == Some("mis-track")).unwrap().enabled,
+        "track disabled off Active");
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
+}
+
+/// M6 factions Modern leg (mockup 04): search + list,
+/// detail standing/verbs, empty states. Classic's five
+/// tabs are preserved (equivalence); CONFIRM verbs
+/// (talk-to-follower / rename camp) are not modelled in
+/// Classic either, so the verb button is honestly grey.
+#[test]
+fn t_mis_factions_modern() {
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    let turn = w.game_turn;
+    let msgs = w.apply_input(&reg, &key_input('#'));
+    assert_eq!(w.ui_state(), sim::ui::UiState::Factions);
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::HudView(_))), "HUD seated");
+    let view = published_menu(&msgs).expect("Modern Factions publishes");
+    assert_eq!(view.menu_id.as_deref(), Some("factions"));
+    assert_eq!(view.tabs.as_deref().unwrap_or(&[]).len(), 5, "five Classic tabs");
+    assert!(view.list_note.as_deref().unwrap_or("").contains("no camps"),
+        "your-faction empty: {:?}", view.list_note);
+    // Other factions: Prisoners known from the seed.
+    let msgs = menu_action(&mut w, &reg, "fac-tab-other");
+    let view = published_menu(&msgs).expect("other tab");
+    let rows = view.rows.as_deref().unwrap_or(&[]);
+    assert!(rows.iter().any(|r| r.label.as_deref() == Some("Prisoners")),
+        "known factions listed: {rows:?}");
+    let detail = format!("{:?}", view.detail);
+    assert!(detail.contains("Attitude to you"), "standing in detail: {detail}");
+    let buttons = view.detail.as_ref().unwrap().buttons.as_deref().unwrap_or(&[]);
+    let verb = buttons.iter().find(|b| b.id.as_deref() == Some("fac-verb"))
+        .expect("verb button present (grey, not hidden)");
+    assert!(!verb.enabled, "unmodelled Classic verb greyed");
+    // Search no-match empty state.
+    menu_action(&mut w, &reg, "fac-search");
+    let mut msgs = Vec::new();
+    for c in "zzz".chars() { msgs = w.apply_input(&reg, &key_input(c)); }
+    let view = published_menu(&msgs).expect("search republishes");
+    assert!(view.rows.as_deref().unwrap_or(&[]).is_empty());
+    assert!(view.list_note.as_deref().unwrap_or("").contains("match"),
+        "no-match note: {:?}", view.list_note);
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Factions, "Esc clears search first");
+    assert_eq!(w.game_turn, turn, "factions screen is not a turn");
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
+}
+
+/// M6 NPC dialogue (mockup 22, D7): `C` chat menu ->
+/// dialogue speech panel + clickable responses (no
+/// invlet letters), side panel NPC/faction/attitude +
+/// Trade/Ask mission/Follow/Wait/Give buttons mirroring
+/// Classic responses, greyed when unavailable; trade UI
+/// carries Classic balance/credit only. Same executors,
+/// same turn costs as Classic.
+#[test]
+fn t_npc_dialogue() {
+    // Classic oracle: C t d reaches Trade; unbalanced refused.
+    let (mut classic, reg) = build_npc_lab(MenuStyle::Classic);
+    drive(&mut classic, &reg, "Ctd");
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Trade, "Classic trade");
+    classic.apply_input(&reg, &esc_input());
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
+
+    // Modern: chat menu publishes, click Talk -> dialogue.
+    let (mut w, reg) = build_npc_lab(MenuStyle::Modern);
+    let msgs = w.apply_input(&reg, &key_input('C'));
+    assert_eq!(w.ui_state(), sim::ui::UiState::ChatMenu);
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::HudView(_))), "HUD seated");
+    let view = published_menu(&msgs).expect("Modern Chat publishes");
+    assert_eq!(view.menu_id.as_deref(), Some("chat"));
+    let talk = view.rows.as_deref().unwrap_or(&[]).iter()
+        .find(|r| r.label.as_deref().unwrap_or("").contains("Mara Voss"))
+        .expect("talk row").id.clone().unwrap();
+    let msgs = menu_action(&mut w, &reg, &talk);
+    assert_eq!(w.ui_state(), sim::ui::UiState::Dialogue, "click talk opens dialogue");
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::HudView(_))), "HUD seated");
+    let view = published_menu(&msgs).expect("Modern Dialogue publishes");
+    assert_eq!(view.menu_id.as_deref(), Some("dialogue"));
+    let speech = format!("{:?}", view.panels);
+    assert!(speech.contains("Hey there"), "speech panel: {speech}");
+    let detail = format!("{:?}", view.detail);
+    for token in ["Mara Voss", "Free Merchants"] {
+        assert!(detail.contains(token), "side panel {token}: {detail}");
+    }
+    let buttons = view.detail.as_ref().unwrap().buttons.as_deref().unwrap_or(&[]);
+    let enabled = |id: &str| buttons.iter()
+        .find(|b| b.id.as_deref() == Some(id))
+        .unwrap_or_else(|| panic!("{id} side button present"))
+        .enabled;
+    assert!(enabled("dlg-act-trade"), "trade offered at greeting");
+    assert!(enabled("dlg-act-ask"), "mission ask offered");
+    assert!(enabled("dlg-act-follow"), "follow offered");
+    assert!(!enabled("dlg-act-wait"), "wait/guard not offered to stranger");
+    assert!(!enabled("dlg-act-give"), "give not a Classic response: grey");
+    // Responses clickable, no invlet letters.
+    let rows = view.rows.as_deref().unwrap_or(&[]);
+    assert!(rows.iter().any(|r| r.label.as_deref() == Some("Care to trade?")),
+        "trade response row: {rows:?}");
+    assert!(rows.iter().all(|r| {
+        let l = r.label.as_deref().unwrap_or("");
+        !(l.len() > 2 && l.as_bytes()[1] == b')')
+    }), "no invlet letters in Modern rows");
+    // Side-button Trade -> trade screen with Classic balance.
+    let msgs = menu_action(&mut w, &reg, "dlg-act-trade");
+    assert_eq!(w.ui_state(), sim::ui::UiState::Trade, "side Trade opens trade");
+    let view = published_menu(&msgs).expect("Modern Trade publishes");
+    assert_eq!(view.menu_id.as_deref(), Some("trade"));
+    assert!(view.rows.as_deref().unwrap_or(&[]).iter()
+        .any(|r| r.label.as_deref().unwrap_or("").contains("apple")),
+        "NPC stock pane");
+    assert!(view.rows_b.as_deref().unwrap_or(&[]).iter()
+        .any(|r| r.label.as_deref().unwrap_or("").contains("hammer")),
+        "player pane");
+    let detail = format!("{:?}", view.detail);
+    assert!(detail.contains("Balance"), "Classic balance shown: {detail}");
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay, "Esc cancels trade");
+
+    // Ask mission via side button reaches the offer topic.
+    let (mut w, reg) = build_npc_lab(MenuStyle::Modern);
+    drive(&mut w, &reg, "Ct");
+    assert_eq!(w.ui_state(), sim::ui::UiState::Dialogue);
+    menu_action(&mut w, &reg, "dlg-act-ask");
+    assert_eq!(w.ui_state(), sim::ui::UiState::Dialogue, "ask stays in dialogue");
+    let msgs = w.apply_input(&reg, &key_input('j'));
+    let view = published_menu(&msgs).expect("mission topic republishes");
+    let rows = view.rows.as_deref().unwrap_or(&[]);
+    assert!(rows.iter().any(|r| r.label.as_deref().unwrap_or("").contains("what is it")),
+        "mission list response: {rows:?}");
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay, "Esc leaves dialogue");
 }
 
 /// MIS-03..06 (landed): bionics (`p`), mutations

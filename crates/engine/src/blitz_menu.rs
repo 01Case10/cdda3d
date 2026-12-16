@@ -164,6 +164,14 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
         // M5 Overmap (mockup 01): glyph fallback without
         // an atlas; sprites via menu_view_html_with_atlas.
         Some("overmap") => return overmap_view_html(view, None),
+        // M6 Society (mockups 03/04/22).
+        Some("missions") => return missions_view_html(view),
+        Some("factions") => return factions_view_html(view),
+        Some("chat") | Some("chat-select") | Some("npc-menu") => {
+            return chat_view_html(view)
+        }
+        Some("dialogue") => return dialogue_view_html(view),
+        Some("trade") => return trade_view_html(view),
         _ => {}
     }
     let rows = view.rows.as_deref().unwrap_or(&[]);
@@ -1509,6 +1517,191 @@ fn construction_view_html(view: &MenuViewT) -> String {
         esc(pstr(&view.header_line)),
         m1_header_html(view, "con-search", "construction..."),
         m3_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// M6 society row rendering: label + detail, deadline/
+/// standing at the right (`checked_text` / first column).
+fn m6_rows_html(rows: &[proto::MenuRowT], note: &str) -> String {
+    let mut out = String::new();
+    if !note.is_empty() {
+        out.push_str(&format!(
+            r#"<div class="rem-line rem-dim m6-empty">{}</div>"#,
+            esc(note)
+        ));
+    }
+    for row in rows {
+        let sel = if row.selected { " selected" } else { "" };
+        let disabled = if row.enabled { "" } else { " m1-row-disabled" };
+        let detail = pstr(&row.detail);
+        let detail_html = if detail.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<span class="m3-row-detail">{}</span>"#, esc(detail))
+        };
+        let col = row
+            .columns
+            .as_deref()
+            .and_then(|c| c.first())
+            .map(|c| c.as_str())
+            .unwrap_or("");
+        let right = if !pstr(&row.checked_text).is_empty() {
+            pstr(&row.checked_text)
+        } else {
+            col
+        };
+        out.push_str(&format!(
+            r#"<div class="rem-row{sel}{disabled}" id="{}"><span class="grow">{} {detail_html}</span><span class="m1-col">{}</span></div>"#,
+            escape_html(pstr(&row.id)),
+            esc(pstr(&row.label)),
+            esc(right)
+        ));
+    }
+    out
+}
+
+/// The Missions document from its payload alone (M6,
+/// mockup 03): Active/Completed/Failed tabs + search,
+/// mission list with deadline at the right, detail
+/// giver/objective/deadline/reward, Track live only on
+/// Active, Abandon grey (no Classic verb).
+fn missions_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} (M) <span class="rem-dim">{}</span></div>
+{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m1_header_html(view, "mis-search", "missions..."),
+        m6_rows_html(view.rows.as_deref().unwrap_or(&[]), pstr(&view.list_note)),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// The Factions document from its payload alone (M6,
+/// mockup 04): Classic's five tabs + search, known list
+/// with standing at the right, detail description +
+/// standing, verb grey (unmodelled Classic CONFIRM).
+fn factions_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} (#) <span class="rem-dim">{}</span></div>
+{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m1_header_html(view, "fac-search", "factions..."),
+        m6_rows_html(view.rows.as_deref().unwrap_or(&[]), pstr(&view.list_note)),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// M6 Chat / ChatSelect / NPC-menu documents: clickable
+/// entry list (no invlet letters) + detail pane; chat
+/// text entry rides edit_text/edit_prompt.
+fn chat_view_html(view: &MenuViewT) -> String {
+    let edit = if view.edit_prompt.is_some() || view.edit_text.is_some() {
+        format!(
+            r#"<div class="rem-search">{} {}▌</div>"#,
+            esc(pstr(&view.edit_prompt)),
+            esc(pstr(&view.edit_text))
+        )
+    } else {
+        String::new()
+    };
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{}</div>
+{edit}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        m6_rows_html(view.rows.as_deref().unwrap_or(&[]), pstr(&view.list_note)),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// The NPC dialogue document from its payload alone
+/// (M6, mockup 22, D7): speech panel (history) +
+/// clickable responses left, side panel NPC/faction/
+/// attitude/health + Trade/Ask/Follow/Wait/Give buttons
+/// greyed when the topic does not offer them.
+fn dialogue_view_html(view: &MenuViewT) -> String {
+    let mut speech = String::new();
+    for panel in view.panels.as_deref().unwrap_or(&[]) {
+        speech.push_str(&format!(
+            r#"<div class="m1-heading">{}</div>"#,
+            esc(pstr(&panel.title))
+        ));
+        for line in panel.lines.as_deref().unwrap_or(&[]) {
+            speech.push_str(&format!(
+                r#"<div class="m6-speech"><span class="rem-name">{}:</span> {}</div>"#,
+                esc(pstr(&line.label)),
+                esc(pstr(&line.value))
+            ));
+        }
+    }
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+<div class="m6-speech-panel">{speech}</div>
+<div class="m1-heading">Your response:</div>
+{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m6_rows_html(view.rows.as_deref().unwrap_or(&[]), pstr(&view.list_note)),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// The Trade document from its payload alone (M6):
+/// NPC pane + You pane (rows / rows_b), marks + prices,
+/// Classic balance/credit in the detail, confirm query
+/// as notes + Accept/Decline buttons.
+fn trade_view_html(view: &MenuViewT) -> String {
+    let flags = view.flags.as_deref().unwrap_or(&[]);
+    let focus_npc = flags.iter().any(|f| f == "focus:npc");
+    let pane = |title: &str, rows: &[proto::MenuRowT], focused: bool, note: &str| {
+        let focus = if focused { " m6-pane-focused" } else { "" };
+        format!(
+            r#"<section class="rem-panel m6-trade-pane{focus}"><div class="m1-heading">{}</div>{}</section>"#,
+            esc(title),
+            m6_rows_html(rows, note)
+        )
+    };
+    let npc_rows = view.rows.as_deref().unwrap_or(&[]);
+    let you_rows = view.rows_b.as_deref().unwrap_or(&[]);
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m6-trade">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+<div class="m6-trade-panes">{}{}</div>
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        pane(
+            pstr(&view.source_a),
+            npc_rows,
+            focus_npc,
+            if npc_rows.is_empty() { "Nothing for sale." } else { "" }
+        ),
+        pane(
+            pstr(&view.source_b),
+            you_rows,
+            !focus_npc,
+            if you_rows.is_empty() { "Nothing carried." } else { "" }
+        ),
         esc(pstr(&view.footer)),
         m1_detail_html(view)
     ))
@@ -4359,11 +4552,16 @@ pub fn render_menu_frame(
         "construction" => open_construction_world(&defs, &scene)?,
         "zones" => open_zones_world(&defs, &scene)?,
         "overmap" => open_overmap_world(&defs, &scene)?,
+        "missions" => open_missions_world(&defs, &scene, false)?,
+        "missions-populated" => open_missions_world(&defs, &scene, true)?,
+        "factions" => open_factions_world(&defs, &scene)?,
+        "dialogue" => open_dialogue_world(&defs, &scene)?,
+        "trade" => open_trade_world(&defs, &scene)?,
         "two-source-adjacent" => open_two_source_world(&defs, &scene, false)?,
         "two-source-vehicle" => open_two_source_world(&defs, &scene, true)?,
         other => {
             return Err(format!(
-                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-repair\", \"inventory-collapsed\", \"crafting\", \"crafting-batch\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\", \"list-items\", \"bionics\", \"mutations\", \"medical\", \"construction\", \"zones\", \"overmap\", \"two-source-adjacent\", \"two-source-vehicle\", \"equipment\" or \"equipment-empty\")"
+                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-repair\", \"inventory-collapsed\", \"crafting\", \"crafting-batch\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\", \"list-items\", \"bionics\", \"mutations\", \"medical\", \"construction\", \"zones\", \"overmap\", \"missions\", \"missions-populated\", \"factions\", \"dialogue\", \"trade\", \"two-source-adjacent\", \"two-source-vehicle\", \"equipment\" or \"equipment-empty\")"
             ))
         }
     };
@@ -4611,7 +4809,9 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
         // M3 fixed template ids: Bionics/Mutations search.
         | "bio-search" | "mut-search"
         // M4 fixed template ids: Construction/Zones search.
-        | "con-search" | "zone-search" => {
+        | "con-search" | "zone-search"
+        // M6 fixed template ids: Missions/Factions search.
+        | "mis-search" | "fac-search" => {
             return true
         }
         _ => {}
@@ -5737,6 +5937,59 @@ pub fn build_overmap_document(world: &World, reg: &DefRegistry, w: u32, h: u32) 
     build_remaining_document(&overmap_html(world, reg), w, h)
 }
 
+/// M6 Missions: tabs + search + detail.
+pub fn missions_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.missions_menu_view(&view))
+}
+
+pub fn build_missions_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&missions_html(world, reg), w, h)
+}
+
+/// M6 Factions: five tabs + search + standing detail.
+pub fn factions_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.factions_menu_view(&view))
+}
+
+pub fn build_factions_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&factions_html(world, reg), w, h)
+}
+
+/// M6 Chat menu.
+pub fn chat_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.chat_menu_view(&view))
+}
+
+/// M6 NPC dialogue: speech + responses + side panel.
+pub fn dialogue_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.dialogue_menu_view(&view))
+}
+
+pub fn build_dialogue_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&dialogue_html(world, reg), w, h)
+}
+
+/// M6 Trade: two panes + Classic balance detail. The
+/// builder ensures marks, so it takes `&mut World`.
+pub fn trade_html(world: &mut World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.trade_menu_view(&view))
+}
+
+pub fn build_trade_document(world: &mut World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&trade_html(world, reg), w, h)
+}
+
+/// M6 examine-NPC menu.
+pub fn npc_menu_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.npc_menu_menu_view(&view))
+}
+
 pub fn build_zones_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
     build_remaining_document(&zones_html(world, reg), w, h)
 }
@@ -6209,6 +6462,111 @@ pub fn open_overmap_world(
     }
     if world.ui_state() != sim::ui::UiState::Overmap {
         return Err("staging did not leave Overmap open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M6): Modern Missions, empty (fresh
+/// world) or populated with real bounded missions seeded
+/// through `add_mission` (active tracked + completed),
+/// mockup 03 shape.
+pub fn open_missions_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+    populated: bool,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    if populated {
+        world.add_mission(sim::missions::MissionSpec {
+            name: "A bite to eat".to_string(),
+            description: "Bring me a cracker and I will trade you apples for it."
+                .to_string(),
+            origin: "Mara Voss".to_string(),
+            faction: "free_merchants".to_string(),
+            target: "crackers x1".to_string(),
+            reward: "apple x2".to_string(),
+            deadline_turn: Some(world.game_turn + 86_400),
+            ..Default::default()
+        });
+        let done = world.add_mission(sim::missions::MissionSpec {
+            name: "Old errand".to_string(),
+            origin: "Mara Voss".to_string(),
+            ..Default::default()
+        });
+        world.complete_mission(done);
+    }
+    world.apply_input(&reg, &key_input('M'));
+    if populated {
+        world.apply_input(&reg, &enter_input()); // track objective
+    }
+    if world.ui_state() != sim::ui::UiState::Missions {
+        return Err("staging did not leave Missions open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M6): Modern Factions on Other
+/// Factions with Free Merchants marked known (real
+/// faction state) beside the seeded Prisoners, mockup
+/// 04 shape.
+pub fn open_factions_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    world.set_faction_known("free_merchants", true);
+    for c in "#ll".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    if world.ui_state() != sim::ui::UiState::Factions {
+        return Err("staging did not leave Factions open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M6): Modern NPC dialogue with Mara
+/// Voss (npc_lab beside the given scene), greeting topic
+/// up — Trade/Ask/Follow live, Wait/Give grey (mockup
+/// 22 shape).
+pub fn open_dialogue_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let npc_lab = scene_path.with_file_name("npc_lab.toml");
+    let scene = sim::Scene::load_file(&npc_lab).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    for c in "Ct".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    if world.ui_state() != sim::ui::UiState::Dialogue {
+        return Err("staging did not leave Dialogue open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M6): Modern Trade with Mara Voss,
+/// an apple marked on her pane so the Classic balance
+/// shows a debt.
+pub fn open_trade_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_dialogue_world(defs_path, scene_path)?;
+    world.apply_input(&reg, &key_input('d')); // Care to trade?
+    world.apply_input(&reg, &key_input('l')); // mark first NPC row
+    if world.ui_state() != sim::ui::UiState::Trade {
+        return Err("staging did not leave Trade open".to_string());
     }
     Ok((world, reg))
 }
