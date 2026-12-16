@@ -146,6 +146,11 @@ pub enum VehEditMode {
     InstallList,
     Confirm,
     TextEntry,
+    /// Slice 4 contents verbs: option list (refill source /
+    /// siphon container / unload yields), then amount entry
+    /// (upstream liquid-handler number prompt shape).
+    ContentsList,
+    ContentsAmount,
 }
 
 /// A verb awaiting Confirm-mode commitment. Exactly one
@@ -194,6 +199,14 @@ pub struct VehEditSession {
     pub text_verb: Option<VehVerb>,
     pub text_part_index: Option<usize>,
     pub text_buffer: String,
+    /// Slice 4 contents-verb state: verb + target part,
+    /// option cursor, chosen option item (source fuel /
+    /// container), amount edit buffer (empty = max).
+    pub contents_verb: Option<VehVerb>,
+    pub contents_part_index: Option<usize>,
+    pub contents_cursor: usize,
+    pub contents_item: Option<String>,
+    pub amount_buffer: String,
 }
 
 impl VehEditSession {
@@ -215,6 +228,11 @@ impl VehEditSession {
             text_verb: None,
             text_part_index: None,
             text_buffer: String::new(),
+            contents_verb: None,
+            contents_part_index: None,
+            contents_cursor: 0,
+            contents_item: None,
+            amount_buffer: String::new(),
         }
     }
 
@@ -229,6 +247,11 @@ impl VehEditSession {
         self.install_filter_editing = false;
         self.install_tab = 0;
         self.msg_scroll = 0;
+        self.contents_verb = None;
+        self.contents_part_index = None;
+        self.contents_cursor = 0;
+        self.contents_item = None;
+        self.amount_buffer.clear();
     }
 }
 
@@ -475,6 +498,8 @@ pub struct VehEditView {
     pub install_filter: String,
     pub confirm: Option<ConfirmSummary>,
     pub text_prompt: Option<(String, String)>,
+    /// Slice 4 contents sub-mode data.
+    pub contents: Option<ContentsView>,
     /// Slice 3 Classic pane state, mirrored from the
     /// session for the renderer.
     pub install_tab: usize,
@@ -1347,6 +1372,443 @@ pub fn build_confirm(
     Some(summary)
 }
 
+/// One contents-verb option row (slice 4): a refill source
+/// item, a siphon container, or an unload yield stack.
+/// `max_amount` is the exact transfer bound (source charges,
+/// remaining capacity, container capacity — whichever binds).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContentsOption {
+    pub item: String,
+    pub name: String,
+    pub available: i64,
+    pub max_amount: i64,
+    pub detail: String,
+}
+
+/// Contents sub-mode view data (slice 4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContentsView {
+    pub verb: VehVerb,
+    pub title: String,
+    pub options: Vec<ContentsOption>,
+    pub cursor: usize,
+    /// Amount-entry state: (prompt, buffer, max). Buffer
+    /// empty means max (upstream number prompt default).
+    pub amount: Option<(String, String, i64)>,
+}
+
+fn item_def<'a>(reg: &'a DefRegistry, sid: &str) -> Option<&'a Def> {
+    reg.def_by_string(Kind::Item, sid)
+}
+
+fn item_volume_ml(reg: &DefRegistry, sid: &str) -> i64 {
+    item_def(reg, sid)
+        .and_then(|d| d.item.as_ref())
+        .and_then(|i| i.volume_ml)
+        .map(|v| v as i64)
+        .unwrap_or(0)
+}
+
+/// Charge capacity of a fuel/ammo store (slice 4 declared
+/// conversion): capacity millilitres (part `size_ml` when
+/// imported, else the base item's volume — pocket
+/// max_contains_volume is not imported, and base volume is
+/// its close sibling: metal_tank 60050 ml for a 60 L tank)
+/// divided by the stored item's volume per charge
+/// (gasoline 200 ml, battery 100 ml). Tank = 300 gasoline
+/// charges, car battery = 100 battery charges (matches the
+/// battery item's own count 100). None = capacity unknown
+/// (turret magazines: no capacity imported — declared gap,
+/// refill bounded by source only).
+pub fn store_capacity_charges(reg: &DefRegistry, def: &Def, stored_item: &str) -> Option<i64> {
+    if has_flag(def, "TURRET") {
+        return None;
+    }
+    let cap_ml = def
+        .vpart
+        .as_ref()
+        .and_then(|v| v.size_ml)
+        .filter(|&s| s > 0)
+        .or_else(|| {
+            def.vpart
+                .as_ref()
+                .and_then(|v| v.item.as_deref())
+                .map(|item| item_volume_ml(reg, item))
+                .filter(|&v| v > 0)
+        })?;
+    let per = item_volume_ml(reg, stored_item);
+    if per <= 0 {
+        return None;
+    }
+    Some((cap_ml / per).max(1))
+}
+
+/// What a part can be refilled with (upstream can_reload,
+/// bounded): tanks take liquid fuel items, batteries take
+/// battery charges, fuel stores (reactors) take their
+/// fuel_type, turrets take ammo matching the base gun's
+/// ammo types. Engines are not stores (upstream: the tank
+/// is). Returns accepted item ids present in `have`, or
+/// the refusal detail.
+fn refill_sources(
+    reg: &DefRegistry,
+    def: &Def,
+    part: &VehiclePartState,
+    have: &HashMap<String, u32>,
+) -> Result<Vec<String>, String> {
+    let current = part
+        .contents
+        .fuel
+        .as_ref()
+        .filter(|f| f.charges > 0)
+        .map(|f| f.item.clone());
+    let mut accepted: Vec<String> = Vec::new();
+    if has_flag(def, "TURRET") {
+        let ammo_types: Vec<String> = def
+            .vpart
+            .as_ref()
+            .and_then(|v| v.item.as_deref())
+            .and_then(|item| item_def(reg, item))
+            .and_then(|d| d.item.as_ref())
+            .and_then(|i| i.gun.as_ref())
+            .map(|g| g.ammo.clone())
+            .unwrap_or_default();
+        let current_ammo = part
+            .contents
+            .ammo
+            .as_ref()
+            .filter(|a| a.charges > 0)
+            .map(|a| a.item.clone());
+        for sid in have.keys() {
+            if let Some(cur) = &current_ammo {
+                if sid != cur {
+                    continue;
+                }
+            }
+            let ammo_type = item_def(reg, sid)
+                .and_then(|d| d.item.as_ref())
+                .and_then(|i| i.ammo_type.clone());
+            if ammo_type.is_some_and(|t| ammo_types.contains(&t)) {
+                accepted.push(sid.clone());
+            }
+        }
+    } else if has_flag(def, "BATTERY") {
+        if have.contains_key("battery") {
+            accepted.push("battery".into());
+        }
+    } else if has_flag(def, "FLUIDTANK") || has_flag(def, "REACTOR") {
+        // Fixed fuel_type stores only accept that fuel;
+        // plain tanks accept any liquid fuel item on hand
+        // (upstream can_reload: no mixing, fuel_type pins).
+        let pinned = def
+            .vpart
+            .as_ref()
+            .and_then(|v| v.fuel_type.clone())
+            .filter(|_| has_flag(def, "REACTOR"));
+        for sid in have.keys() {
+            if let Some(cur) = &current {
+                if sid != cur {
+                    continue;
+                }
+            }
+            if let Some(pin) = &pinned {
+                if sid != pin {
+                    continue;
+                }
+            }
+            // Liquid fuel items: category fuel with an ammo
+            // type (gasoline/diesel/...). Phase is not
+            // imported — declared bounded read.
+            let is_fuel = item_def(reg, sid).is_some_and(|d| {
+                d.item.as_ref().is_some_and(|i| {
+                    i.category.as_deref() == Some("fuel") && i.ammo_type.is_some()
+                })
+            });
+            if is_fuel {
+                accepted.push(sid.clone());
+            }
+        }
+    } else {
+        return Err("this part cannot be refilled".into());
+    }
+    accepted.sort();
+    if accepted.is_empty() {
+        let need = current
+            .or_else(|| {
+                def.vpart
+                    .as_ref()
+                    .and_then(|v| v.fuel_type.clone())
+                    .filter(|_| has_flag(def, "BATTERY") || has_flag(def, "REACTOR"))
+            })
+            .unwrap_or_else(|| "fuel".into());
+        return Err(format!("no {need} on hand to refill with"));
+    }
+    Ok(accepted)
+}
+
+fn is_refillable(def: &Def) -> bool {
+    has_flag(def, "FLUIDTANK")
+        || has_flag(def, "BATTERY")
+        || has_flag(def, "REACTOR")
+        || has_flag(def, "TURRET")
+}
+
+/// Solid-fuel contents unload yields (upstream do_unload
+/// removes solid fuel; slice 4 plan scope adds cargo +
+/// turret ammo). Liquid fuel drains via siphon, battery
+/// charge is not unloadable.
+fn unload_yields(reg: &DefRegistry, def: &Def, part: &VehiclePartState) -> Vec<(String, i64)> {
+    let mut out: Vec<(String, i64)> = part
+        .contents
+        .cargo
+        .iter()
+        .map(|(id, n)| (id.clone(), *n as i64))
+        .collect();
+    if let Some(a) = &part.contents.ammo {
+        if a.charges > 0 {
+            out.push((a.item.clone(), a.charges));
+        }
+    }
+    if has_flag(def, "REACTOR") {
+        if let Some(f) = &part.contents.fuel {
+            if f.charges > 0 {
+                out.push((f.item.clone(), f.charges));
+            }
+        }
+    }
+    let _ = reg;
+    out
+}
+
+/// Exact contents-verb verdict for the selected part
+/// (slice 4; upstream cant_do order: moving handled by
+/// caller, then invalid target, then lack tools).
+pub fn contents_verdict(
+    reg: &DefRegistry,
+    vehicle: &VehicleState,
+    part_index: Option<usize>,
+    verb: VehVerb,
+    have: &HashMap<String, u32>,
+    qualities: &HashMap<String, i32>,
+) -> (CantDoReason, String) {
+    let Some(idx) = part_index else {
+        return (CantDoReason::InvalidTarget, "no part at cursor".into());
+    };
+    let Some(part) = vehicle.parts.get(idx) else {
+        return (CantDoReason::InvalidTarget, "no part at cursor".into());
+    };
+    let Some(def) = reg.def_by_id(Kind::VehiclePart, part.vpart) else {
+        return (CantDoReason::InvalidTarget, "unknown part".into());
+    };
+    match verb {
+        VehVerb::Refill => {
+            if !is_refillable(def) {
+                return (
+                    CantDoReason::InvalidTarget,
+                    "No parts can currently be refilled.".into(),
+                );
+            }
+            if part.hp <= 0 {
+                return (CantDoReason::InvalidTarget, "part is broken".into());
+            }
+            // Full check before source check (upstream
+            // can_reload false when full).
+            let stored = if has_flag(def, "TURRET") {
+                part.contents.ammo.as_ref()
+            } else {
+                part.contents.fuel.as_ref()
+            };
+            if let Some(f) = stored.filter(|f| f.charges > 0) {
+                if let Some(cap) = store_capacity_charges(reg, def, &f.item) {
+                    if f.charges >= cap {
+                        return (
+                            CantDoReason::InvalidTarget,
+                            format!("{} is full", def_name(def)),
+                        );
+                    }
+                }
+            }
+            match refill_sources(reg, def, part, have) {
+                Ok(_) => (CantDoReason::CanDo, String::new()),
+                Err(detail) => (CantDoReason::InvalidTarget, detail),
+            }
+        }
+        VehVerb::Siphon => {
+            let liquid = has_flag(def, "FLUIDTANK")
+                && part
+                    .contents
+                    .fuel
+                    .as_ref()
+                    .is_some_and(|f| f.charges > 0);
+            if !liquid {
+                return (
+                    CantDoReason::InvalidTarget,
+                    "The vehicle has no liquid fuel left to siphon.".into(),
+                );
+            }
+            if qualities.get("HOSE").copied().unwrap_or(0) < 1 {
+                return (
+                    CantDoReason::LackTools,
+                    "You need a hose to siphon liquid fuel.".into(),
+                );
+            }
+            if siphon_containers(reg, part, have).is_empty() {
+                return (
+                    CantDoReason::LackTools,
+                    "no container on hand to siphon into".into(),
+                );
+            }
+            (CantDoReason::CanDo, String::new())
+        }
+        VehVerb::Unload => {
+            if unload_yields(reg, def, part).is_empty() {
+                (
+                    CantDoReason::InvalidTarget,
+                    "nothing to unload from this part".into(),
+                )
+            } else {
+                (CantDoReason::CanDo, String::new())
+            }
+        }
+        _ => (CantDoReason::InvalidTarget, String::new()),
+    }
+}
+
+/// Carried containers that can receive siphoned fuel:
+/// category container with volume; capacity charges =
+/// container volume / fuel charge volume (declared
+/// conversion, same as store capacity). The sim has no
+/// per-instance container contents, so siphoned fuel
+/// rides as carried fuel units and the container bounds
+/// one operation's amount — declared bounded model.
+fn siphon_containers(
+    reg: &DefRegistry,
+    part: &VehiclePartState,
+    have: &HashMap<String, u32>,
+) -> Vec<ContentsOption> {
+    let Some(fuel) = part.contents.fuel.as_ref().filter(|f| f.charges > 0) else {
+        return Vec::new();
+    };
+    let per = item_volume_ml(reg, &fuel.item).max(1);
+    let mut out: Vec<ContentsOption> = Vec::new();
+    for (sid, n) in have {
+        let Some(d) = item_def(reg, sid) else { continue };
+        let is_container = d
+            .item
+            .as_ref()
+            .is_some_and(|i| i.category.as_deref() == Some("container"));
+        if !is_container {
+            continue;
+        }
+        let cap = item_volume_ml(reg, sid) / per;
+        if cap < 1 {
+            continue;
+        }
+        out.push(ContentsOption {
+            item: sid.clone(),
+            name: def_name(d),
+            available: *n as i64,
+            max_amount: cap.min(fuel.charges),
+            detail: format!("holds {cap} charges of {}", fuel.item),
+        });
+    }
+    out.sort_by(|a, b| a.item.cmp(&b.item));
+    out
+}
+
+/// Build the contents sub-mode view for the session, or
+/// None outside contents modes / stale target.
+pub fn build_contents(
+    reg: &DefRegistry,
+    vehicle: &VehicleState,
+    session: &VehEditSession,
+    have: &HashMap<String, u32>,
+) -> Option<ContentsView> {
+    if !matches!(
+        session.mode,
+        VehEditMode::ContentsList | VehEditMode::ContentsAmount
+    ) {
+        return None;
+    }
+    let verb = session.contents_verb?;
+    let idx = session.contents_part_index?;
+    let part = vehicle.parts.get(idx)?;
+    let def = reg.def_by_id(Kind::VehiclePart, part.vpart)?;
+    let part_name = def_name(def);
+    let (title, options) = match verb {
+        VehVerb::Refill => {
+            let sources = refill_sources(reg, def, part, have).unwrap_or_default();
+            let stored_charges = if has_flag(def, "TURRET") {
+                part.contents.ammo.as_ref().map(|a| a.charges).unwrap_or(0)
+            } else {
+                part.contents.fuel.as_ref().map(|f| f.charges).unwrap_or(0)
+            };
+            let options = sources
+                .iter()
+                .map(|sid| {
+                    let avail = have.get(sid).copied().unwrap_or(0) as i64;
+                    let space = store_capacity_charges(reg, def, sid)
+                        .map(|cap| (cap - stored_charges).max(0))
+                        .unwrap_or(i64::MAX);
+                    ContentsOption {
+                        item: sid.clone(),
+                        name: item_def(reg, sid).map(def_name).unwrap_or_else(|| sid.clone()),
+                        available: avail,
+                        max_amount: avail.min(space),
+                        detail: format!("{avail} on hand"),
+                    }
+                })
+                .collect();
+            (format!("Refill {part_name} with:"), options)
+        }
+        VehVerb::Siphon => (
+            format!("Siphon {part_name} into:"),
+            siphon_containers(reg, part, have),
+        ),
+        VehVerb::Unload => {
+            let options = unload_yields(reg, def, part)
+                .iter()
+                .map(|(sid, n)| ContentsOption {
+                    item: sid.clone(),
+                    name: item_def(reg, sid).map(def_name).unwrap_or_else(|| sid.clone()),
+                    available: *n,
+                    max_amount: *n,
+                    detail: format!("{n} aboard"),
+                })
+                .collect();
+            (format!("Unload {part_name}:"), options)
+        }
+        _ => return None,
+    };
+    let cursor = if options.is_empty() {
+        0
+    } else {
+        session.contents_cursor.min(options.len() - 1)
+    };
+    let amount = if session.mode == VehEditMode::ContentsAmount {
+        let chosen = session
+            .contents_item
+            .as_ref()
+            .and_then(|item| options.iter().find(|o| &o.item == item));
+        chosen.map(|o| {
+            (
+                format!("How many charges of {}? (max {})", o.name, o.max_amount),
+                session.amount_buffer.clone(),
+                o.max_amount,
+            )
+        })
+    } else {
+        None
+    };
+    Some(ContentsView {
+        verb,
+        title,
+        options,
+        cursor,
+        amount,
+    })
+}
+
 /// Build the view model. `controlling` is whether the
 /// player currently controls this vehicle (upstream
 /// cant_do: controlling counts as moving).
@@ -1657,62 +2119,16 @@ pub fn build_view(
                     "no part at cursor".into(),
                 ),
             },
-            VehVerb::Refill => {
-                // Upstream can_refill targets tanks and
-                // batteries; the tank def carries FLUIDTANK
-                // but no fuel_type, so flags count too.
-                let any_tank = vehicle.parts.iter().any(|p| {
-                    reg.def_by_id(Kind::VehiclePart, p.vpart).is_some_and(|d| {
-                        d.vpart.as_ref().is_some_and(|v| v.fuel_type.is_some())
-                            || has_flag(d, "FLUIDTANK")
-                            || has_flag(d, "BATTERY")
-                    })
-                });
-                if any_tank {
-                    verdict(verb, CantDoReason::CanDo, String::new())
-                } else {
-                    verdict(
-                        verb,
-                        CantDoReason::InvalidTarget,
-                        "no fuel tank or battery".into(),
-                    )
-                }
-            }
-            VehVerb::Siphon => {
-                let any_fuel = vehicle
-                    .parts
-                    .iter()
-                    .any(|p| p.contents.fuel.as_ref().is_some_and(|f| f.charges > 0));
-                if !any_fuel {
-                    verdict(
-                        verb,
-                        CantDoReason::InvalidTarget,
-                        "no fuel to siphon".into(),
-                    )
-                } else if qualities.get("HOSE").copied().unwrap_or(0) < 1 {
-                    verdict(
-                        verb,
-                        CantDoReason::LackTools,
-                        "tool with HOSE of 1 or more".into(),
-                    )
-                } else {
-                    verdict(verb, CantDoReason::CanDo, String::new())
-                }
-            }
-            VehVerb::Unload => {
-                let any = vehicle
-                    .parts
-                    .iter()
-                    .any(|p| !p.contents.cargo.is_empty() || p.contents.ammo.is_some());
-                if any {
-                    verdict(verb, CantDoReason::CanDo, String::new())
-                } else {
-                    verdict(
-                        verb,
-                        CantDoReason::InvalidTarget,
-                        "nothing to unload".into(),
-                    )
-                }
+            VehVerb::Refill | VehVerb::Siphon | VehVerb::Unload => {
+                let (reason, detail) = contents_verdict(
+                    reg,
+                    vehicle,
+                    at_cursor.get(selected).copied(),
+                    verb,
+                    have,
+                    qualities,
+                );
+                verdict(verb, reason, detail)
             }
             VehVerb::Remove => match sel_part {
                 None => verdict(
@@ -1841,6 +2257,7 @@ pub fn build_view(
         install_candidates,
         confirm,
         text_prompt,
+        contents: session.and_then(|s| build_contents(reg, vehicle, s, have)),
         install_tab,
         install_filter_editing: session
             .map(|s| s.install_filter_editing)

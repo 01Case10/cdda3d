@@ -525,9 +525,9 @@ fn mend_crew_shape_contents_refuse_declared() {
     assert!(drv.last_log().contains("NPC programme"), "{}", drv.last_log());
     drv.key('p');
     assert!(drv.last_log().contains("own slice"), "{}", drv.last_log());
-    drv.key('f'); // refill verdict CanDo (tank exists)
+    drv.key('f'); // slice 4: refill targets selected part (frame)
     assert!(
-        drv.last_log().contains("contents-verbs slice"),
+        drv.last_log().contains("No parts can currently be refilled"),
         "{}",
         drv.last_log()
     );

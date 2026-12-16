@@ -343,6 +343,9 @@ fn draw_mode(g: &mut CellGrid, ge: &Geom, v: &VehEditView) {
         VehEditMode::InstallList => Some("Choose new part to install here:".into()),
         VehEditMode::Confirm => v.confirm.as_ref().map(|c| c.title.clone()),
         VehEditMode::TextEntry => v.text_prompt.as_ref().map(|(p, _)| p.clone()),
+        VehEditMode::ContentsList | VehEditMode::ContentsAmount => {
+            v.contents.as_ref().map(|c| c.title.clone())
+        }
         VehEditMode::Browse => None,
     };
     if let Some(title) = title {
@@ -682,6 +685,42 @@ fn draw_msg(g: &mut CellGrid, ge: &Geom, v: &VehEditView) {
             if let Some((prompt, buffer)) = &v.text_prompt {
                 msg_lines_push(&mut lines, prompt, COL_WHITE, w);
                 msg_lines_push(&mut lines, &format!("{buffer}_"), COL_LIGHT_GREEN, w);
+            }
+        }
+        VehEditMode::ContentsList | VehEditMode::ContentsAmount => {
+            // Slice 4: option list + amount prompt in the
+            // msg pane (upstream overview-select / liquid
+            // handler seating, bounded to the sim grid).
+            if let Some(c) = &v.contents {
+                for (i, o) in c.options.iter().enumerate() {
+                    let marker = if i == c.cursor { "> " } else { "  " };
+                    msg_lines_push(
+                        &mut lines,
+                        &format!("{marker}{} (max {}) — {}", o.name, o.max_amount, o.detail),
+                        if i == c.cursor { COL_WHITE } else { COL_LIGHT_GRAY },
+                        w,
+                    );
+                }
+                if let Some((prompt, buffer, _max)) = &c.amount {
+                    lines.push(MsgLine {
+                        text: String::new(),
+                        fg: COL_LIGHT_GRAY,
+                    });
+                    msg_lines_push(&mut lines, prompt, COL_WHITE, w);
+                    msg_lines_push(
+                        &mut lines,
+                        &format!("{}_", if buffer.is_empty() { "max" } else { buffer }),
+                        COL_LIGHT_GREEN,
+                        w,
+                    );
+                } else {
+                    msg_lines_push(
+                        &mut lines,
+                        "Enter to choose, q/Esc to cancel.",
+                        COL_YELLOW,
+                        w,
+                    );
+                }
             }
         }
     }

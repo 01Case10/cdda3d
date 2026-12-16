@@ -6263,6 +6263,39 @@ impl Ui {
                 out.footer = Some("Enter: confirm  Esc: cancel".to_string());
                 return out;
             }
+            crate::veh_edit::VehEditMode::ContentsList
+            | crate::veh_edit::VehEditMode::ContentsAmount => {
+                if let Some(c) = &v.contents {
+                    for (i, o) in c.options.iter().enumerate() {
+                        let mut r = menu_button(
+                            &format!("veh-contents-{i}"),
+                            &format!("{} (max {})", o.name, o.max_amount),
+                            &[ui_share::input::KEY_ENTER],
+                        );
+                        r.kind = MenuRowKind::Row;
+                        r.selected = i == c.cursor;
+                        r.ordinal = i as i32;
+                        r.detail = Some(o.detail.clone());
+                        rows.push(r);
+                    }
+                    if let Some((prompt, buffer, _max)) = &c.amount {
+                        let mut r = menu_button(
+                            "veh-contents-amount",
+                            &format!("{prompt} {buffer}"),
+                            &[],
+                        );
+                        r.kind = MenuRowKind::Text;
+                        rows.push(r);
+                    }
+                }
+                let mut out = self.menu_view_base("vehicle-interact", &title);
+                out.rows = Some(rows);
+                out.cursor = v.contents.as_ref().map(|c| c.cursor as i32).unwrap_or(0);
+                out.footer = Some(
+                    "Enter: choose/confirm  Esc: back".to_string(),
+                );
+                return out;
+            }
             crate::veh_edit::VehEditMode::Browse => {}
         }
         for (i, p) in v.parts_at_cursor.iter().enumerate() {
@@ -8118,6 +8151,37 @@ impl Ui {
                 }
                 _ => false,
             };
+        }
+        if session.mode == VehEditMode::ContentsList {
+            // Slice 4: upstream list navigation (arrows /
+            // vi j-k), wrap like the install list.
+            let count = view
+                .veh_edit
+                .as_ref()
+                .and_then(|v| v.contents.as_ref())
+                .map(|c| c.options.len())
+                .unwrap_or(0);
+            let step = |session: &mut crate::veh_edit::VehEditSession, delta: i32| {
+                if count == 0 {
+                    return false;
+                }
+                let cur = session.contents_cursor.min(count - 1) as i32;
+                session.contents_cursor = (cur + delta).rem_euclid(count as i32) as usize;
+                true
+            };
+            return match key_code {
+                k if k == KEY_UP => step(session, -1),
+                k if k == KEY_DOWN => step(session, 1),
+                _ => match ch {
+                    Some('k') => step(session, -1),
+                    Some('j') => step(session, 1),
+                    _ => false,
+                },
+            };
+        }
+        if session.mode == VehEditMode::ContentsAmount {
+            // Digits/backspace/Enter are rules-intercepted.
+            return false;
         }
         if session.mode != VehEditMode::Browse {
             return false;
