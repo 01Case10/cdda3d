@@ -59,8 +59,12 @@ CXXFLAGS += -Isrc/voxel_ipc -Itools/stub-server/third_party  # adjust to fork ve
 ```
 
 CMake: append `src/voxel_ipc/*.cpp` glob to the cataclysm sources and
-the same include directories. No new link dependencies (POSIX sockets
-only; FlatBuffers is header-only as vendored).
+the same include directories. Link dependencies: none on POSIX;
+`ws2_32` on Windows (Winsock AF_UNIX transport, 2026-12-16; the apply
+script's CMake supplement and `patch_cmake.py` add it PUBLIC on the
+common OBJECT libs under WIN32). FlatBuffers is header-only as
+vendored. In practice use `tools/fork-apply/apply_fork.py`, which
+does all of this plus hooks H1-H8/backports B1-B4.
 
 ## 3. Real APIs the adapter uses (all grep-verified 2026-11-15 @ 6a3e59e0)
 
