@@ -9501,12 +9501,58 @@ impl World {
                 }
                 None // q/Esc cancel is UI navigation
             }
+            VehEditMode::ContentsList => {
+                if key_code == ui_share::input::KEY_ENTER {
+                    let view = self.veh_edit_view(reg)?;
+                    let contents = view.contents?;
+                    if contents.verb == VehVerb::Unload {
+                        return Some(self.execute_veh_contents(reg, None));
+                    }
+                    let option = contents.options.get(contents.cursor)?.clone();
+                    if let Some(s) = self.ui.veh_edit_session_mut() {
+                        s.mode = VehEditMode::ContentsAmount;
+                        s.contents_item = Some(option.item);
+                        s.amount_buffer.clear();
+                    }
+                    return Some(self.ui_flush(reg));
+                }
+                None // j/k/q/Esc are UI navigation
+            }
+            VehEditMode::ContentsAmount => {
+                if key_code == ui_share::input::KEY_ENTER {
+                    let amount = if session.amount_buffer.is_empty() {
+                        None // empty = max
+                    } else {
+                        Some(session.amount_buffer.parse::<i64>().unwrap_or(0))
+                    };
+                    return Some(self.execute_veh_contents(reg, amount));
+                }
+                if key_code == ui_share::input::KEY_BACKSPACE {
+                    if let Some(s) = self.ui.veh_edit_session_mut() {
+                        s.amount_buffer.pop();
+                    }
+                    return Some(self.ui_flush(reg));
+                }
+                if let Some(c) = ch.filter(|c| c.is_ascii_digit()) {
+                    if let Some(s) = self.ui.veh_edit_session_mut() {
+                        if s.amount_buffer.len() < 9 {
+                            s.amount_buffer.push(c);
+                        }
+                    }
+                    return Some(self.ui_flush(reg));
+                }
+                None // q/Esc cancel is UI navigation
+            }
             VehEditMode::InstallList => {
                 if session.install_filter_editing {
                     if key_code == ui_share::input::KEY_ENTER {
                         if let Some(s) = self.ui.veh_edit_session_mut() {
                             s.install_filter_editing = false;
                             s.install_cursor = 0;
+                            // Upstream FILTER commit moves to
+                            // the filter tab (do_install).
+                            s.install_tab =
+                                crate::veh_edit::INSTALL_TABS.len() - 1;
                         }
                         return Some(self.ui_flush(reg));
                     }
@@ -9605,10 +9651,18 @@ impl World {
                 }
                 match verb {
                     VehVerb::Refill | VehVerb::Siphon | VehVerb::Unload => {
-                        self.log(format!(
-                            "{} arrives with the contents-verbs slice.",
-                            verb.label()
-                        ));
+                        let Some(row) = view.parts_at_cursor.get(view.selected) else {
+                            return Some(Vec::new());
+                        };
+                        let part_index = row.index;
+                        if let Some(s) = self.ui.veh_edit_session_mut() {
+                            s.mode = VehEditMode::ContentsList;
+                            s.contents_verb = Some(verb);
+                            s.contents_part_index = Some(part_index);
+                            s.contents_cursor = 0;
+                            s.contents_item = None;
+                            s.amount_buffer.clear();
+                        }
                         Some(self.ui_flush(reg))
                     }
                     VehVerb::Install => {
@@ -9616,6 +9670,8 @@ impl World {
                             s.mode = VehEditMode::InstallList;
                             s.install_cursor = 0;
                             s.install_filter.clear();
+                            s.install_tab = 0;
+                            s.msg_scroll = 0;
                         }
                         Some(self.ui_flush(reg))
                     }
@@ -10045,6 +10101,242 @@ impl World {
         let mut msgs = self.flush_turn(reg);
         msgs.extend(self.ui_flush(reg));
         msgs
+    }
+
+    /// Execute a contents verb (slice 4): refill / siphon /
+    /// unload through the same centralized dispatch.
+    /// Re-derives verdict + bounds at commitment (never
+    /// trusts stale rows), clamps the amount to the exact
+    /// max, conserves charges (carried units <-> part
+    /// charges, 1 unit = 1 charge — crafting precedent),
+    /// capacity-checks yields naming the item (D8 shape),
+    /// and elapses 1 second per charge/unit moved (plan
+    /// §2.6 transfer precedent; upstream refill activity
+    /// time is 0 and siphon/unload are instant — declared
+    /// bounded model, time is never free here).
+    fn execute_veh_contents(
+        &mut self,
+        reg: &DefRegistry,
+        amount: Option<i64>,
+    ) -> Vec<MessageT> {
+        use crate::defs::Kind;
+        use crate::veh_edit::{contents_verdict, CantDoReason, FuelContents, VehVerb};
+        let Some(session) = self.ui.veh_edit_session().cloned() else {
+            return Vec::new();
+        };
+        let (Some(verb), Some(part_index)) =
+            (session.contents_verb, session.contents_part_index)
+        else {
+            return Vec::new();
+        };
+        let refuse = |world: &mut Self, msg: String| {
+            world.log(msg);
+            if let Some(s) = world.ui.veh_edit_session_mut() {
+                s.back_to_browse();
+            }
+            world.ui_flush(reg)
+        };
+        let (have, qualities, _dark) = self.craft_view_data(reg);
+        let Some(vehicle) = self
+            .vehicles
+            .iter()
+            .find(|v| v.id == session.vehicle_id)
+            .cloned()
+        else {
+            self.ui.close_vehicle_interact();
+            return self.ui_flush(reg);
+        };
+        if vehicle.velocity.abs() > 100 || self.controlling_vehicle == Some(vehicle.id) {
+            return refuse(self, format!("You can't {} a moving vehicle.", verb.label()));
+        }
+        let (reason, detail) =
+            contents_verdict(reg, &vehicle, Some(part_index), verb, &have, &qualities);
+        if reason != CantDoReason::CanDo {
+            return refuse(self, format!("Cannot {}: {detail}", verb.label()));
+        }
+        let view = match self.veh_edit_view(reg) {
+            Some(v) => v,
+            None => return Vec::new(),
+        };
+        let Some(contents) = view.contents else {
+            return Vec::new();
+        };
+        let part = &vehicle.parts[part_index];
+        let part_name = reg
+            .def_by_id(Kind::VehiclePart, part.vpart)
+            .map(|d| {
+                if d.name.is_empty() {
+                    d.string_id.clone()
+                } else {
+                    d.name.clone()
+                }
+            })
+            .unwrap_or_default();
+
+        // Resolve (consume, yields, moved) per verb. Yields
+        // are capacity-checked before anything moves.
+        let mut consume: Vec<(String, i64)> = Vec::new();
+        let mut yields: Vec<(String, i64)> = Vec::new();
+        let moved: i64;
+        let log_line: String;
+        match verb {
+            VehVerb::Refill => {
+                let Some(item) = session.contents_item.clone() else {
+                    return Vec::new();
+                };
+                let Some(option) = contents.options.iter().find(|o| o.item == item) else {
+                    return refuse(self, format!("Cannot refill: no {item} on hand"));
+                };
+                moved = amount.unwrap_or(option.max_amount).clamp(0, option.max_amount);
+                if moved <= 0 {
+                    return refuse(self, "Nothing to refill.".into());
+                }
+                consume.push((item.clone(), moved));
+                log_line = format!(
+                    "You refill the {}'s {part_name} with {moved} charges of {item}.",
+                    vehicle.name
+                );
+                // Mutate after capacity check below (no yields).
+                self.consume_veh_items(reg, &consume);
+                if let Some(v) = self.vehicles.iter_mut().find(|v| v.id == session.vehicle_id) {
+                    let p = &mut v.parts[part_index];
+                    let is_turret = reg
+                        .def_by_id(Kind::VehiclePart, p.vpart)
+                        .is_some_and(|d| d.flags.iter().any(|f| f == "TURRET"));
+                    let slot = if is_turret {
+                        &mut p.contents.ammo
+                    } else {
+                        &mut p.contents.fuel
+                    };
+                    match slot {
+                        Some(f) if f.item == item => f.charges += moved,
+                        _ => {
+                            *slot = Some(FuelContents {
+                                item: item.clone(),
+                                charges: moved,
+                            })
+                        }
+                    }
+                }
+            }
+            VehVerb::Siphon => {
+                let Some(container) = session.contents_item.clone() else {
+                    return Vec::new();
+                };
+                let Some(option) = contents.options.iter().find(|o| o.item == container)
+                else {
+                    return refuse(
+                        self,
+                        "Cannot siphon: no container on hand to siphon into".into(),
+                    );
+                };
+                moved = amount.unwrap_or(option.max_amount).clamp(0, option.max_amount);
+                if moved <= 0 {
+                    return refuse(self, "Nothing to siphon.".into());
+                }
+                let fuel_item = part
+                    .contents
+                    .fuel
+                    .as_ref()
+                    .map(|f| f.item.clone())
+                    .unwrap_or_default();
+                yields.push((fuel_item.clone(), moved));
+                log_line = format!(
+                    "You siphon {moved} charges of {fuel_item} from the {}'s {part_name}.",
+                    vehicle.name
+                );
+                if let Some(msg) = self.veh_yield_capacity_refusal(reg, &yields) {
+                    return refuse(self, msg);
+                }
+                if let Some(v) = self.vehicles.iter_mut().find(|v| v.id == session.vehicle_id) {
+                    let p = &mut v.parts[part_index];
+                    if let Some(f) = &mut p.contents.fuel {
+                        f.charges = (f.charges - moved).max(0);
+                    }
+                }
+            }
+            VehVerb::Unload => {
+                yields = contents
+                    .options
+                    .iter()
+                    .map(|o| (o.item.clone(), o.max_amount))
+                    .collect();
+                moved = yields.iter().map(|(_, n)| *n).sum();
+                if moved <= 0 {
+                    return refuse(self, "Nothing to unload.".into());
+                }
+                log_line = format!(
+                    "You unload the {}'s {part_name}.",
+                    vehicle.name
+                );
+                if let Some(msg) = self.veh_yield_capacity_refusal(reg, &yields) {
+                    return refuse(self, msg);
+                }
+                if let Some(v) = self.vehicles.iter_mut().find(|v| v.id == session.vehicle_id) {
+                    let p = &mut v.parts[part_index];
+                    p.contents.cargo.clear();
+                    p.contents.ammo = None;
+                    let is_reactor = reg
+                        .def_by_id(Kind::VehiclePart, p.vpart)
+                        .is_some_and(|d| d.flags.iter().any(|f| f == "REACTOR"));
+                    if is_reactor {
+                        p.contents.fuel = None;
+                    }
+                }
+            }
+            _ => return Vec::new(),
+        }
+        for (sid, n) in &yields {
+            let item_id = reg.id_of(Kind::Item, sid);
+            if item_id != 0 {
+                for _ in 0..*n {
+                    self.carried_add(item_id);
+                }
+            }
+        }
+        self.log(log_line);
+        if let Some(s) = self.ui.veh_edit_session_mut() {
+            s.back_to_browse();
+        }
+        self.set_turn_seconds(moved.clamp(1, 86_400) as i32);
+        let mut msgs = self.flush_turn(reg);
+        msgs.extend(self.ui_flush(reg));
+        msgs
+    }
+
+    /// D8 capacity check for contents yields: Some(refusal
+    /// naming the item that does not fit) or None.
+    fn veh_yield_capacity_refusal(
+        &self,
+        reg: &DefRegistry,
+        yields: &[(String, i64)],
+    ) -> Option<String> {
+        let mut running = self.carried_weight_g(reg);
+        let capacity = self.weight_capacity_g();
+        for (sid, n) in yields {
+            let weight = reg
+                .def_by_string(crate::defs::Kind::Item, sid)
+                .and_then(|d| d.item.as_ref())
+                .and_then(|i| i.weight_g)
+                .unwrap_or(0);
+            running += weight * (*n).max(0) as u64;
+            if running > capacity {
+                let name = reg
+                    .def_by_string(crate::defs::Kind::Item, sid)
+                    .map(|d| {
+                        if d.name.is_empty() {
+                            d.string_id.clone()
+                        } else {
+                            d.name.clone()
+                        }
+                    })
+                    .unwrap_or_else(|| sid.clone());
+                return Some(format!(
+                    "You cannot carry the {name}; unloading it would exceed your carrying capacity."
+                ));
+            }
+        }
+        None
     }
 
     /// Craft the selected recipe (slice 3 — Joey reversed

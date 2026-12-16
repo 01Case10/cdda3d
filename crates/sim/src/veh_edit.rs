@@ -31,11 +31,22 @@
 //! routes through `get_direction_rel_ms` (arrows, vi
 //! hjkl/yubn, numpad). WASD is NOT movement here: w/a/s/d
 //! are crew/label/siphon/unload in this context. No binding
-//! is invented (Joey's keyboard-parity rule); the one
-//! interim addition is Tab cycling the selected part at
-//! the cursor mount (upstream NEXT_TAB cycles panes, which
-//! do not exist until slice 3 — declared assistant
-//! default, slice 3 may remap).
+//! is invented (Joey's keyboard-parity rule). Slice 3
+//! (Classic screen, `veh_classic.rs`) retired slice 1's
+//! interim Tab-cycles-part default: upstream NEXT_TAB
+//! cycles the install-list category tabs (veh_interact.cpp
+//! do_install), DESC_LIST </, >/. scroll the part
+//! descriptions, OVERVIEW {/} scroll the overview pane,
+//! FUEL_LIST [/] scroll the fuel indicators, PAGE_UP/DOWN
+//! page the descriptions (browse) / the install list.
+//! Declared mapping: because slice 2's repair/remove/
+//! label target the selected part (upstream opens a
+//! choose-part sub-loop instead — verb semantics are
+//! frozen), the DESC_LIST scroll position also moves the
+//! selection to the first described part. PREV_TAB
+//! (BACKTAB) has no key code in the input layer, so tabs
+//! cycle forward only (upstream wraps, so every tab is
+//! reachable).
 
 use std::collections::HashMap;
 
@@ -135,6 +146,11 @@ pub enum VehEditMode {
     InstallList,
     Confirm,
     TextEntry,
+    /// Slice 4 contents verbs: option list (refill source /
+    /// siphon container / unload yields), then amount entry
+    /// (upstream liquid-handler number prompt shape).
+    ContentsList,
+    ContentsAmount,
 }
 
 /// A verb awaiting Confirm-mode commitment. Exactly one
@@ -165,6 +181,15 @@ pub struct VehEditSession {
     pub install_filter_editing: bool,
     pub install_cursor: usize,
     pub overview_scroll: usize,
+    /// Slice 3 Classic pane state: install category tab
+    /// (index into INSTALL_TABS), description scroll
+    /// (upstream start_at), fuel-indicator scroll, and
+    /// the msg-pane scroll for install/confirm
+    /// requirements (upstream w_msg_scroll_offset).
+    pub install_tab: usize,
+    pub desc_scroll: usize,
+    pub fuel_scroll: usize,
+    pub msg_scroll: usize,
     /// Confirm-mode pending verb (slice 2).
     pub pending: Option<PendingVehVerb>,
     /// TextEntry target: Rename (vehicle) or Label (part
@@ -174,6 +199,14 @@ pub struct VehEditSession {
     pub text_verb: Option<VehVerb>,
     pub text_part_index: Option<usize>,
     pub text_buffer: String,
+    /// Slice 4 contents-verb state: verb + target part,
+    /// option cursor, chosen option item (source fuel /
+    /// container), amount edit buffer (empty = max).
+    pub contents_verb: Option<VehVerb>,
+    pub contents_part_index: Option<usize>,
+    pub contents_cursor: usize,
+    pub contents_item: Option<String>,
+    pub amount_buffer: String,
 }
 
 impl VehEditSession {
@@ -187,10 +220,19 @@ impl VehEditSession {
             install_filter_editing: false,
             install_cursor: 0,
             overview_scroll: 0,
+            install_tab: 0,
+            desc_scroll: 0,
+            fuel_scroll: 0,
+            msg_scroll: 0,
             pending: None,
             text_verb: None,
             text_part_index: None,
             text_buffer: String::new(),
+            contents_verb: None,
+            contents_part_index: None,
+            contents_cursor: 0,
+            contents_item: None,
+            amount_buffer: String::new(),
         }
     }
 
@@ -203,6 +245,13 @@ impl VehEditSession {
         self.text_part_index = None;
         self.text_buffer.clear();
         self.install_filter_editing = false;
+        self.install_tab = 0;
+        self.msg_scroll = 0;
+        self.contents_verb = None;
+        self.contents_part_index = None;
+        self.contents_cursor = 0;
+        self.contents_item = None;
+        self.amount_buffer.clear();
     }
 }
 
@@ -314,15 +363,25 @@ pub struct VerbVerdict {
 }
 
 /// One diagram cell: a mount (x, y) in frame coords.
-/// `glyph` is an interim assistant default — the first
-/// letter of the topmost part's name (upstream part
-/// symbols/variants are not imported); slice 3's Classic
-/// screen owns the real symbol choice. `hp_frac` is the
-/// tint data (worst part at the mount).
+/// `glyph` is a declared assistant default — the first
+/// letter of the displayed part's name. Upstream draws
+/// the part variant's symbol (veh_type.cpp get_symbol,
+/// JSON `variants[].symbols` / `symbols_broken`); variant
+/// symbols were NOT imported by slice 0 and importing
+/// them is a defs-lane change, so Classic declares the
+/// gap rather than faking symbols (slice 3 report).
+/// `color` is the displayed part def's CDDA colour name
+/// (imported; upstream vpart_info.color, color_broken
+/// when broken — broken_color is likewise not imported,
+/// so `broken` lets the renderer use dark gray, the
+/// common upstream broken colour). `hp_frac` is the
+/// worst part at the mount (Modern tint data).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiagramCell {
     pub mount_xy: [i32; 2],
     pub glyph: char,
+    pub color: Option<String>,
+    pub broken: bool,
     pub hp_frac: u8,
     pub part_count: usize,
     pub is_cursor: bool,
@@ -343,10 +402,38 @@ pub struct VehPartRow {
     pub label: Option<String>,
     pub location: Option<String>,
     pub contents: PartContents,
+    /// Slice 3 Classic data: def description (msg pane
+    /// descriptions, upstream print_vparts_descs), flags
+    /// (armor/structure brackets + contents annotations,
+    /// upstream print_part_list), cargo capacity.
+    pub description: Option<String>,
+    pub flags: Vec<String>,
+    pub size_ml: Option<i64>,
+}
+
+/// One overview-pane row (upstream calc_overview part
+/// options): part name + right-hand detail (fuel/ammo/
+/// charge/crew the sim actually has).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverviewRow {
+    pub name: String,
+    pub detail: String,
+}
+
+/// One overview section (upstream overview_headers keys
+/// 1_ENGINE..6_SEAT, in that order).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverviewSection {
+    pub header: String,
+    pub header_right: String,
+    pub rows: Vec<OverviewRow>,
 }
 
 /// Overview stats the sim actually has — no invented
-/// speed/offroad/draft numbers (plan §2.8).
+/// speed/offroad/draft/power numbers (plan §2.8; upstream
+/// display_stats speed/mass/drag/offroad and the engine
+/// kW / battery W headers need the power model and part
+/// weights, neither imported — declared gaps).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VehOverview {
     pub part_count: usize,
@@ -357,7 +444,34 @@ pub struct VehOverview {
     /// Fuel charges summed by item id, sorted by item.
     pub fuel_totals: Vec<(String, i64)>,
     pub cargo_stacks: usize,
+    /// Slice 3: overview sections, upstream status band
+    /// (count_durability: like new/dented/battered/
+    /// wrecked/destroyed over total damage), and the
+    /// stats pane's most-damaged / needs-repair names.
+    pub sections: Vec<OverviewSection>,
+    pub status_text: String,
+    pub most_damaged: Option<String>,
+    pub needs_repair: Option<String>,
 }
+
+/// Install-list category tabs (0.I-1
+/// data/json/vehicleparts/vp_categories.json, priority
+/// order; `_all` first, `_filter` last as upstream's
+/// tab_list construction yields). (id, name, short_name)
+pub const INSTALL_TABS: [(&str, &str, &str); 12] = [
+    ("_all", "All", "*"),
+    ("movement", "Movement", "M"),
+    ("operations", "Operations", "O"),
+    ("energy", "Electric Generation", "G"),
+    ("hull", "Hull", "H"),
+    ("warfare", "Warfare", "W"),
+    ("passengers", "Passengers", "P"),
+    ("cargo", "Cargo", "C"),
+    ("lighting", "Lighting", "L"),
+    ("utility", "Utility", "U"),
+    ("other", "Other", "~"),
+    ("_filter", "Filter", "/"),
+];
 
 /// The shared view model slices 3/5 render.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -384,6 +498,16 @@ pub struct VehEditView {
     pub install_filter: String,
     pub confirm: Option<ConfirmSummary>,
     pub text_prompt: Option<(String, String)>,
+    /// Slice 4 contents sub-mode data.
+    pub contents: Option<ContentsView>,
+    /// Slice 3 Classic pane state, mirrored from the
+    /// session for the renderer.
+    pub install_tab: usize,
+    pub install_filter_editing: bool,
+    pub overview_scroll: usize,
+    pub desc_scroll: usize,
+    pub fuel_scroll: usize,
+    pub msg_scroll: usize,
 }
 
 /// Diagram bounds for a vehicle: part mount x/y extent
@@ -441,6 +565,9 @@ fn part_row(reg: &DefRegistry, vehicle: &VehicleState, index: usize) -> VehPartR
             .and_then(|d| d.vpart.as_ref())
             .and_then(|v| v.location.clone()),
         contents: p.contents.clone(),
+        description: def.and_then(|d| d.description.clone()),
+        flags: def.map(|d| d.flags.clone()).unwrap_or_default(),
+        size_ml: def.and_then(|d| d.vpart.as_ref()).and_then(|v| v.size_ml),
     }
 }
 
@@ -772,6 +899,21 @@ pub struct InstallCandidate {
     pub time_seconds: i64,
     /// (skill, yours, required)
     pub skills: Vec<(String, i32, i32)>,
+    /// Slice 3 Classic data: def colour (list symbol),
+    /// description + durability/capacity/fuel (details
+    /// window, upstream display_details bounded to the
+    /// imported fields).
+    pub color: Option<String>,
+    pub description: Option<String>,
+    pub durability: Option<i32>,
+    pub size_ml: Option<i64>,
+    pub fuel_type: Option<String>,
+    pub flags: Vec<String>,
+    /// Requirement lines for the Classic msg pane
+    /// (upstream update_part_requirements format_reqs).
+    pub component_lines: Vec<String>,
+    pub tool_lines: Vec<String>,
+    pub quality_lines: Vec<String>,
 }
 
 pub fn install_candidates(
@@ -805,19 +947,16 @@ pub fn install_candidates(
             continue;
         }
         let req = v.requirements.as_ref().and_then(|r| r.install.as_ref());
+        let alloc = allocate_requirement(req, skills, have, qualities, &[(item.clone(), 1)]);
         let (reason, detail) = match can_mount_refusal(reg, vehicle, mount, def) {
             Some(msg) => (CantDoReason::InvalidTarget, msg),
-            None => match allocate_requirement(
-                req,
-                skills,
-                have,
-                qualities,
-                &[(item.clone(), 1)],
-            ) {
+            None => match &alloc {
                 Ok(_) => (CantDoReason::CanDo, String::new()),
-                Err((r, d)) => (r, d),
+                Err((r, d)) => (*r, d.clone()),
             },
         };
+        let (_, component_lines, tool_lines, quality_lines) =
+            req_lines(req, skills, qualities, &alloc, Some(item));
         out.push(InstallCandidate {
             string_id: def.string_id.clone(),
             name,
@@ -837,6 +976,15 @@ pub fn install_candidates(
                         .collect()
                 })
                 .unwrap_or_default(),
+            color: def.color.clone(),
+            description: def.description.clone(),
+            durability: v.durability,
+            size_ml: v.size_ml,
+            fuel_type: v.fuel_type.clone(),
+            flags: def.flags.clone(),
+            component_lines,
+            tool_lines,
+            quality_lines,
         });
     }
     // Upstream order: potentially installable first, then
@@ -986,6 +1134,15 @@ pub struct ConfirmSummary {
     pub time_seconds: i64,
     pub reason: CantDoReason,
     pub detail: String,
+    /// Slice 3: part description + details-window fields
+    /// (upstream msg pane format_description + w_details).
+    pub description: Option<String>,
+    pub part_name: String,
+    pub durability: Option<i32>,
+    pub size_ml: Option<i64>,
+    pub fuel_type: Option<String>,
+    pub flags: Vec<String>,
+    pub color: Option<String>,
 }
 
 fn req_lines(
@@ -1068,6 +1225,13 @@ pub fn build_confirm(
         time_seconds: 0,
         reason: CantDoReason::CanDo,
         detail: String::new(),
+        description: None,
+        part_name: String::new(),
+        durability: None,
+        size_ml: None,
+        fuel_type: None,
+        flags: Vec::new(),
+        color: None,
     };
     if moving {
         summary.reason = CantDoReason::MovingVehicle;
@@ -1080,6 +1244,13 @@ pub fn build_confirm(
             let v = def.vpart.as_ref()?;
             let item = v.item.clone().unwrap_or_default();
             summary.title = format!("Install {} here?", def_name(def));
+            summary.description = def.description.clone();
+            summary.part_name = def_name(def);
+            summary.durability = v.durability;
+            summary.size_ml = v.size_ml;
+            summary.fuel_type = v.fuel_type.clone();
+            summary.flags = def.flags.clone();
+            summary.color = def.color.clone();
             let req = v.requirements.as_ref().and_then(|r| r.install.as_ref());
             summary.time_seconds = req.and_then(|r| r.time_seconds).unwrap_or(0);
             let alloc = allocate_requirement(
@@ -1125,6 +1296,16 @@ pub fn build_confirm(
                 (reqs.and_then(|r| r.removal.clone()), "Remove")
             };
             summary.title = format!("{verb_word} {}?", def_name(def));
+            summary.description = def.description.clone();
+            summary.part_name = def_name(def);
+            summary.durability = def.vpart.as_ref().and_then(|v| v.durability);
+            summary.size_ml = def.vpart.as_ref().and_then(|v| v.size_ml);
+            summary.fuel_type = def
+                .vpart
+                .as_ref()
+                .and_then(|v| v.fuel_type.clone());
+            summary.flags = def.flags.clone();
+            summary.color = def.color.clone();
             summary.time_seconds = req_owned
                 .as_ref()
                 .and_then(|r| r.time_seconds)
@@ -1191,6 +1372,443 @@ pub fn build_confirm(
     Some(summary)
 }
 
+/// One contents-verb option row (slice 4): a refill source
+/// item, a siphon container, or an unload yield stack.
+/// `max_amount` is the exact transfer bound (source charges,
+/// remaining capacity, container capacity — whichever binds).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContentsOption {
+    pub item: String,
+    pub name: String,
+    pub available: i64,
+    pub max_amount: i64,
+    pub detail: String,
+}
+
+/// Contents sub-mode view data (slice 4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContentsView {
+    pub verb: VehVerb,
+    pub title: String,
+    pub options: Vec<ContentsOption>,
+    pub cursor: usize,
+    /// Amount-entry state: (prompt, buffer, max). Buffer
+    /// empty means max (upstream number prompt default).
+    pub amount: Option<(String, String, i64)>,
+}
+
+fn item_def<'a>(reg: &'a DefRegistry, sid: &str) -> Option<&'a Def> {
+    reg.def_by_string(Kind::Item, sid)
+}
+
+fn item_volume_ml(reg: &DefRegistry, sid: &str) -> i64 {
+    item_def(reg, sid)
+        .and_then(|d| d.item.as_ref())
+        .and_then(|i| i.volume_ml)
+        .map(|v| v as i64)
+        .unwrap_or(0)
+}
+
+/// Charge capacity of a fuel/ammo store (slice 4 declared
+/// conversion): capacity millilitres (part `size_ml` when
+/// imported, else the base item's volume — pocket
+/// max_contains_volume is not imported, and base volume is
+/// its close sibling: metal_tank 60050 ml for a 60 L tank)
+/// divided by the stored item's volume per charge
+/// (gasoline 200 ml, battery 100 ml). Tank = 300 gasoline
+/// charges, car battery = 100 battery charges (matches the
+/// battery item's own count 100). None = capacity unknown
+/// (turret magazines: no capacity imported — declared gap,
+/// refill bounded by source only).
+pub fn store_capacity_charges(reg: &DefRegistry, def: &Def, stored_item: &str) -> Option<i64> {
+    if has_flag(def, "TURRET") {
+        return None;
+    }
+    let cap_ml = def
+        .vpart
+        .as_ref()
+        .and_then(|v| v.size_ml)
+        .filter(|&s| s > 0)
+        .or_else(|| {
+            def.vpart
+                .as_ref()
+                .and_then(|v| v.item.as_deref())
+                .map(|item| item_volume_ml(reg, item))
+                .filter(|&v| v > 0)
+        })?;
+    let per = item_volume_ml(reg, stored_item);
+    if per <= 0 {
+        return None;
+    }
+    Some((cap_ml / per).max(1))
+}
+
+/// What a part can be refilled with (upstream can_reload,
+/// bounded): tanks take liquid fuel items, batteries take
+/// battery charges, fuel stores (reactors) take their
+/// fuel_type, turrets take ammo matching the base gun's
+/// ammo types. Engines are not stores (upstream: the tank
+/// is). Returns accepted item ids present in `have`, or
+/// the refusal detail.
+fn refill_sources(
+    reg: &DefRegistry,
+    def: &Def,
+    part: &VehiclePartState,
+    have: &HashMap<String, u32>,
+) -> Result<Vec<String>, String> {
+    let current = part
+        .contents
+        .fuel
+        .as_ref()
+        .filter(|f| f.charges > 0)
+        .map(|f| f.item.clone());
+    let mut accepted: Vec<String> = Vec::new();
+    if has_flag(def, "TURRET") {
+        let ammo_types: Vec<String> = def
+            .vpart
+            .as_ref()
+            .and_then(|v| v.item.as_deref())
+            .and_then(|item| item_def(reg, item))
+            .and_then(|d| d.item.as_ref())
+            .and_then(|i| i.gun.as_ref())
+            .map(|g| g.ammo.clone())
+            .unwrap_or_default();
+        let current_ammo = part
+            .contents
+            .ammo
+            .as_ref()
+            .filter(|a| a.charges > 0)
+            .map(|a| a.item.clone());
+        for sid in have.keys() {
+            if let Some(cur) = &current_ammo {
+                if sid != cur {
+                    continue;
+                }
+            }
+            let ammo_type = item_def(reg, sid)
+                .and_then(|d| d.item.as_ref())
+                .and_then(|i| i.ammo_type.clone());
+            if ammo_type.is_some_and(|t| ammo_types.contains(&t)) {
+                accepted.push(sid.clone());
+            }
+        }
+    } else if has_flag(def, "BATTERY") {
+        if have.contains_key("battery") {
+            accepted.push("battery".into());
+        }
+    } else if has_flag(def, "FLUIDTANK") || has_flag(def, "REACTOR") {
+        // Fixed fuel_type stores only accept that fuel;
+        // plain tanks accept any liquid fuel item on hand
+        // (upstream can_reload: no mixing, fuel_type pins).
+        let pinned = def
+            .vpart
+            .as_ref()
+            .and_then(|v| v.fuel_type.clone())
+            .filter(|_| has_flag(def, "REACTOR"));
+        for sid in have.keys() {
+            if let Some(cur) = &current {
+                if sid != cur {
+                    continue;
+                }
+            }
+            if let Some(pin) = &pinned {
+                if sid != pin {
+                    continue;
+                }
+            }
+            // Liquid fuel items: category fuel with an ammo
+            // type (gasoline/diesel/...). Phase is not
+            // imported — declared bounded read.
+            let is_fuel = item_def(reg, sid).is_some_and(|d| {
+                d.item.as_ref().is_some_and(|i| {
+                    i.category.as_deref() == Some("fuel") && i.ammo_type.is_some()
+                })
+            });
+            if is_fuel {
+                accepted.push(sid.clone());
+            }
+        }
+    } else {
+        return Err("this part cannot be refilled".into());
+    }
+    accepted.sort();
+    if accepted.is_empty() {
+        let need = current
+            .or_else(|| {
+                def.vpart
+                    .as_ref()
+                    .and_then(|v| v.fuel_type.clone())
+                    .filter(|_| has_flag(def, "BATTERY") || has_flag(def, "REACTOR"))
+            })
+            .unwrap_or_else(|| "fuel".into());
+        return Err(format!("no {need} on hand to refill with"));
+    }
+    Ok(accepted)
+}
+
+fn is_refillable(def: &Def) -> bool {
+    has_flag(def, "FLUIDTANK")
+        || has_flag(def, "BATTERY")
+        || has_flag(def, "REACTOR")
+        || has_flag(def, "TURRET")
+}
+
+/// Solid-fuel contents unload yields (upstream do_unload
+/// removes solid fuel; slice 4 plan scope adds cargo +
+/// turret ammo). Liquid fuel drains via siphon, battery
+/// charge is not unloadable.
+fn unload_yields(reg: &DefRegistry, def: &Def, part: &VehiclePartState) -> Vec<(String, i64)> {
+    let mut out: Vec<(String, i64)> = part
+        .contents
+        .cargo
+        .iter()
+        .map(|(id, n)| (id.clone(), *n as i64))
+        .collect();
+    if let Some(a) = &part.contents.ammo {
+        if a.charges > 0 {
+            out.push((a.item.clone(), a.charges));
+        }
+    }
+    if has_flag(def, "REACTOR") {
+        if let Some(f) = &part.contents.fuel {
+            if f.charges > 0 {
+                out.push((f.item.clone(), f.charges));
+            }
+        }
+    }
+    let _ = reg;
+    out
+}
+
+/// Exact contents-verb verdict for the selected part
+/// (slice 4; upstream cant_do order: moving handled by
+/// caller, then invalid target, then lack tools).
+pub fn contents_verdict(
+    reg: &DefRegistry,
+    vehicle: &VehicleState,
+    part_index: Option<usize>,
+    verb: VehVerb,
+    have: &HashMap<String, u32>,
+    qualities: &HashMap<String, i32>,
+) -> (CantDoReason, String) {
+    let Some(idx) = part_index else {
+        return (CantDoReason::InvalidTarget, "no part at cursor".into());
+    };
+    let Some(part) = vehicle.parts.get(idx) else {
+        return (CantDoReason::InvalidTarget, "no part at cursor".into());
+    };
+    let Some(def) = reg.def_by_id(Kind::VehiclePart, part.vpart) else {
+        return (CantDoReason::InvalidTarget, "unknown part".into());
+    };
+    match verb {
+        VehVerb::Refill => {
+            if !is_refillable(def) {
+                return (
+                    CantDoReason::InvalidTarget,
+                    "No parts can currently be refilled.".into(),
+                );
+            }
+            if part.hp <= 0 {
+                return (CantDoReason::InvalidTarget, "part is broken".into());
+            }
+            // Full check before source check (upstream
+            // can_reload false when full).
+            let stored = if has_flag(def, "TURRET") {
+                part.contents.ammo.as_ref()
+            } else {
+                part.contents.fuel.as_ref()
+            };
+            if let Some(f) = stored.filter(|f| f.charges > 0) {
+                if let Some(cap) = store_capacity_charges(reg, def, &f.item) {
+                    if f.charges >= cap {
+                        return (
+                            CantDoReason::InvalidTarget,
+                            format!("{} is full", def_name(def)),
+                        );
+                    }
+                }
+            }
+            match refill_sources(reg, def, part, have) {
+                Ok(_) => (CantDoReason::CanDo, String::new()),
+                Err(detail) => (CantDoReason::InvalidTarget, detail),
+            }
+        }
+        VehVerb::Siphon => {
+            let liquid = has_flag(def, "FLUIDTANK")
+                && part
+                    .contents
+                    .fuel
+                    .as_ref()
+                    .is_some_and(|f| f.charges > 0);
+            if !liquid {
+                return (
+                    CantDoReason::InvalidTarget,
+                    "The vehicle has no liquid fuel left to siphon.".into(),
+                );
+            }
+            if qualities.get("HOSE").copied().unwrap_or(0) < 1 {
+                return (
+                    CantDoReason::LackTools,
+                    "You need a hose to siphon liquid fuel.".into(),
+                );
+            }
+            if siphon_containers(reg, part, have).is_empty() {
+                return (
+                    CantDoReason::LackTools,
+                    "no container on hand to siphon into".into(),
+                );
+            }
+            (CantDoReason::CanDo, String::new())
+        }
+        VehVerb::Unload => {
+            if unload_yields(reg, def, part).is_empty() {
+                (
+                    CantDoReason::InvalidTarget,
+                    "nothing to unload from this part".into(),
+                )
+            } else {
+                (CantDoReason::CanDo, String::new())
+            }
+        }
+        _ => (CantDoReason::InvalidTarget, String::new()),
+    }
+}
+
+/// Carried containers that can receive siphoned fuel:
+/// category container with volume; capacity charges =
+/// container volume / fuel charge volume (declared
+/// conversion, same as store capacity). The sim has no
+/// per-instance container contents, so siphoned fuel
+/// rides as carried fuel units and the container bounds
+/// one operation's amount — declared bounded model.
+fn siphon_containers(
+    reg: &DefRegistry,
+    part: &VehiclePartState,
+    have: &HashMap<String, u32>,
+) -> Vec<ContentsOption> {
+    let Some(fuel) = part.contents.fuel.as_ref().filter(|f| f.charges > 0) else {
+        return Vec::new();
+    };
+    let per = item_volume_ml(reg, &fuel.item).max(1);
+    let mut out: Vec<ContentsOption> = Vec::new();
+    for (sid, n) in have {
+        let Some(d) = item_def(reg, sid) else { continue };
+        let is_container = d
+            .item
+            .as_ref()
+            .is_some_and(|i| i.category.as_deref() == Some("container"));
+        if !is_container {
+            continue;
+        }
+        let cap = item_volume_ml(reg, sid) / per;
+        if cap < 1 {
+            continue;
+        }
+        out.push(ContentsOption {
+            item: sid.clone(),
+            name: def_name(d),
+            available: *n as i64,
+            max_amount: cap.min(fuel.charges),
+            detail: format!("holds {cap} charges of {}", fuel.item),
+        });
+    }
+    out.sort_by(|a, b| a.item.cmp(&b.item));
+    out
+}
+
+/// Build the contents sub-mode view for the session, or
+/// None outside contents modes / stale target.
+pub fn build_contents(
+    reg: &DefRegistry,
+    vehicle: &VehicleState,
+    session: &VehEditSession,
+    have: &HashMap<String, u32>,
+) -> Option<ContentsView> {
+    if !matches!(
+        session.mode,
+        VehEditMode::ContentsList | VehEditMode::ContentsAmount
+    ) {
+        return None;
+    }
+    let verb = session.contents_verb?;
+    let idx = session.contents_part_index?;
+    let part = vehicle.parts.get(idx)?;
+    let def = reg.def_by_id(Kind::VehiclePart, part.vpart)?;
+    let part_name = def_name(def);
+    let (title, options) = match verb {
+        VehVerb::Refill => {
+            let sources = refill_sources(reg, def, part, have).unwrap_or_default();
+            let stored_charges = if has_flag(def, "TURRET") {
+                part.contents.ammo.as_ref().map(|a| a.charges).unwrap_or(0)
+            } else {
+                part.contents.fuel.as_ref().map(|f| f.charges).unwrap_or(0)
+            };
+            let options = sources
+                .iter()
+                .map(|sid| {
+                    let avail = have.get(sid).copied().unwrap_or(0) as i64;
+                    let space = store_capacity_charges(reg, def, sid)
+                        .map(|cap| (cap - stored_charges).max(0))
+                        .unwrap_or(i64::MAX);
+                    ContentsOption {
+                        item: sid.clone(),
+                        name: item_def(reg, sid).map(def_name).unwrap_or_else(|| sid.clone()),
+                        available: avail,
+                        max_amount: avail.min(space),
+                        detail: format!("{avail} on hand"),
+                    }
+                })
+                .collect();
+            (format!("Refill {part_name} with:"), options)
+        }
+        VehVerb::Siphon => (
+            format!("Siphon {part_name} into:"),
+            siphon_containers(reg, part, have),
+        ),
+        VehVerb::Unload => {
+            let options = unload_yields(reg, def, part)
+                .iter()
+                .map(|(sid, n)| ContentsOption {
+                    item: sid.clone(),
+                    name: item_def(reg, sid).map(def_name).unwrap_or_else(|| sid.clone()),
+                    available: *n,
+                    max_amount: *n,
+                    detail: format!("{n} aboard"),
+                })
+                .collect();
+            (format!("Unload {part_name}:"), options)
+        }
+        _ => return None,
+    };
+    let cursor = if options.is_empty() {
+        0
+    } else {
+        session.contents_cursor.min(options.len() - 1)
+    };
+    let amount = if session.mode == VehEditMode::ContentsAmount {
+        let chosen = session
+            .contents_item
+            .as_ref()
+            .and_then(|item| options.iter().find(|o| &o.item == item));
+        chosen.map(|o| {
+            (
+                format!("How many charges of {}? (max {})", o.name, o.max_amount),
+                session.amount_buffer.clone(),
+                o.max_amount,
+            )
+        })
+    } else {
+        None
+    };
+    Some(ContentsView {
+        verb,
+        title,
+        options,
+        cursor,
+        amount,
+    })
+}
+
 /// Build the view model. `controlling` is whether the
 /// player currently controls this vehicle (upstream
 /// cant_do: controlling counts as moving).
@@ -1207,33 +1825,54 @@ pub fn build_view(
     session: Option<&VehEditSession>,
 ) -> VehEditView {
     let (bounds_min, bounds_max) = diagram_bounds(vehicle);
-    // Diagram cells: one per occupied mount column.
+    // Diagram cells: one per occupied mount column. The
+    // displayed part approximates upstream
+    // part_displayed_at (highest z_order wins; z_order is
+    // not imported — declared): location priority
+    // on_roof > center/engine_block > structure > under,
+    // later store order wins ties.
+    let loc_rank = |def: Option<&Def>| -> i32 {
+        match def.and_then(|d| location_of(d)) {
+            Some("on_roof") => 4,
+            Some("center") | Some("engine_block") => 3,
+            Some("structure") => 2,
+            Some("under") => 0,
+            _ => 1,
+        }
+    };
     let mut cells: Vec<DiagramCell> = Vec::new();
+    let mut cell_rank: Vec<i32> = Vec::new();
     for p in &vehicle.parts {
         let xy = [p.mount[0], p.mount[1]];
-        if let Some(cell) = cells.iter_mut().find(|c| c.mount_xy == xy) {
-            cell.part_count += 1;
-            cell.hp_frac = cell.hp_frac.min(p.hp_frac());
+        let def = reg.def_by_id(Kind::VehiclePart, p.vpart);
+        let rank = loc_rank(def);
+        if let Some(idx) = cells.iter().position(|c| c.mount_xy == xy) {
+            cells[idx].part_count += 1;
+            cells[idx].hp_frac = cells[idx].hp_frac.min(p.hp_frac());
+            if rank < cell_rank[idx] {
+                continue;
+            }
+            cell_rank[idx] = rank;
+            let cell = &mut cells[idx];
+            cell.glyph = def
+                .map(|d| def_name(d).chars().next().unwrap_or('?'))
+                .unwrap_or('?');
+            cell.color = def.and_then(|d| d.color.clone());
+            cell.broken = p.hp <= 0;
             continue;
         }
-        let def = reg.def_by_id(Kind::VehiclePart, p.vpart);
-        let glyph = def
-            .map(|d| {
-                let name = if d.name.is_empty() {
-                    &d.string_id
-                } else {
-                    &d.name
-                };
-                name.chars().next().unwrap_or('?')
-            })
-            .unwrap_or('?');
         cells.push(DiagramCell {
             mount_xy: xy,
-            glyph,
+            glyph: def
+                .map(|d| def_name(d).chars().next().unwrap_or('?'))
+                .unwrap_or('?'),
+            color: def.and_then(|d| d.color.clone()),
+            broken: p.hp <= 0,
             hp_frac: p.hp_frac(),
             part_count: 1,
             is_cursor: xy == [cursor_mount[0], cursor_mount[1]],
         });
+        cell_rank.push(rank);
     }
     cells.sort_by_key(|c| (c.mount_xy[1], c.mount_xy[0]));
 
@@ -1261,6 +1900,110 @@ pub fn build_view(
     }
     let mut fuel_totals: Vec<(String, i64)> = fuel_map.into_iter().collect();
     fuel_totals.sort();
+    // Overview sections (upstream calc_overview): engines,
+    // tanks, batteries, reactors, turrets, seats — by
+    // flag, store order within a section. Details are
+    // bounded to sim contents (no power/crew models).
+    let section_defs: [(&str, &str, fn(&Def) -> bool); 6] = [
+        ("Engines", "Fuel     Use", |d| has_flag(d, "ENGINE")),
+        ("Tanks", "Contents     Qty", |d| {
+            has_flag(d, "FLUIDTANK")
+                || (d.vpart.as_ref().is_some_and(|v| v.fuel_type.is_some())
+                    && !has_flag(d, "ENGINE")
+                    && !has_flag(d, "BATTERY")
+                    && !has_flag(d, "TURRET"))
+        }),
+        ("Batteries", "Capacity  Status", |d| has_flag(d, "BATTERY")),
+        ("Reactors", "Contents     Qty", |d| has_flag(d, "REACTOR")),
+        ("Turrets", "Ammo     Qty", |d| has_flag(d, "TURRET")),
+        ("Seats", "Who", |d| has_flag(d, "SEAT")),
+    ];
+    let mut sections: Vec<OverviewSection> = Vec::new();
+    for (header, header_right, pred) in section_defs {
+        let mut rows: Vec<OverviewRow> = Vec::new();
+        for p in &vehicle.parts {
+            let Some(def) = reg.def_by_id(Kind::VehiclePart, p.vpart) else {
+                continue;
+            };
+            if !pred(def) {
+                continue;
+            }
+            let detail = if header == "Engines" {
+                let fuel = def
+                    .vpart
+                    .as_ref()
+                    .and_then(|v| v.fuel_type.clone())
+                    .unwrap_or_default();
+                format!(
+                    "{fuel}     {}",
+                    if vehicle.engine_on { "Yes" } else { "No" }
+                )
+            } else if let Some(f) = &p.contents.fuel {
+                format!("{}  {}", f.item, f.charges)
+            } else if let Some(a) = &p.contents.ammo {
+                format!("{}  {}", a.item, a.charges)
+            } else if header == "Seats" {
+                p.label.clone().unwrap_or_default()
+            } else {
+                String::new()
+            };
+            rows.push(OverviewRow {
+                name: def_name(def),
+                detail,
+            });
+        }
+        if !rows.is_empty() {
+            sections.push(OverviewSection {
+                header: header.into(),
+                header_right: header_right.into(),
+                rows,
+            });
+        }
+    }
+    // Status band (upstream count_durability): total
+    // damage / total durability percent.
+    let (dmg, tot): (i64, i64) = vehicle.parts.iter().fold((0, 0), |(d, t), p| {
+        (
+            d + (p.durability - p.hp).max(0) as i64,
+            t + p.durability.max(0) as i64,
+        )
+    });
+    let pct = if tot > 0 { 100 * dmg / tot } else { 0 };
+    let status_text = if pct < 5 {
+        "like new"
+    } else if pct < 33 {
+        "dented"
+    } else if pct < 66 {
+        "battered"
+    } else if pct < 100 {
+        "wrecked"
+    } else {
+        "destroyed"
+    }
+    .to_string();
+    let part_name = |p: &VehiclePartState| {
+        reg.def_by_id(Kind::VehiclePart, p.vpart)
+            .map(def_name)
+            .unwrap_or_default()
+    };
+    let most_damaged = vehicle
+        .parts
+        .iter()
+        .filter(|p| p.durability > 0 && p.hp < p.durability)
+        .max_by_key(|p| (p.durability - p.hp) as i64 * 1000 / p.durability.max(1) as i64)
+        .map(part_name);
+    let needs_repair = vehicle
+        .parts
+        .iter()
+        .filter(|p| {
+            p.hp > 0
+                && p.hp < p.durability
+                && reg
+                    .def_by_id(Kind::VehiclePart, p.vpart)
+                    .is_some_and(|d| repair_requirement(d, p).is_ok())
+        })
+        .max_by_key(|p| (p.durability - p.hp) as i64 * 1000 / p.durability.max(1) as i64)
+        .map(part_name);
     let overview = VehOverview {
         part_count: vehicle.parts.len(),
         broken_count: vehicle.parts.iter().filter(|p| p.hp <= 0).count(),
@@ -1269,6 +2012,10 @@ pub fn build_view(
         cruise_velocity: vehicle.cruise_velocity,
         fuel_totals,
         cargo_stacks: vehicle.parts.iter().map(|p| p.contents.cargo.len()).sum(),
+        sections,
+        status_text,
+        most_damaged,
+        needs_repair,
     };
 
     // Verb verdicts (upstream cant_do order: moving >
@@ -1372,62 +2119,16 @@ pub fn build_view(
                     "no part at cursor".into(),
                 ),
             },
-            VehVerb::Refill => {
-                // Upstream can_refill targets tanks and
-                // batteries; the tank def carries FLUIDTANK
-                // but no fuel_type, so flags count too.
-                let any_tank = vehicle.parts.iter().any(|p| {
-                    reg.def_by_id(Kind::VehiclePart, p.vpart).is_some_and(|d| {
-                        d.vpart.as_ref().is_some_and(|v| v.fuel_type.is_some())
-                            || has_flag(d, "FLUIDTANK")
-                            || has_flag(d, "BATTERY")
-                    })
-                });
-                if any_tank {
-                    verdict(verb, CantDoReason::CanDo, String::new())
-                } else {
-                    verdict(
-                        verb,
-                        CantDoReason::InvalidTarget,
-                        "no fuel tank or battery".into(),
-                    )
-                }
-            }
-            VehVerb::Siphon => {
-                let any_fuel = vehicle
-                    .parts
-                    .iter()
-                    .any(|p| p.contents.fuel.as_ref().is_some_and(|f| f.charges > 0));
-                if !any_fuel {
-                    verdict(
-                        verb,
-                        CantDoReason::InvalidTarget,
-                        "no fuel to siphon".into(),
-                    )
-                } else if qualities.get("HOSE").copied().unwrap_or(0) < 1 {
-                    verdict(
-                        verb,
-                        CantDoReason::LackTools,
-                        "tool with HOSE of 1 or more".into(),
-                    )
-                } else {
-                    verdict(verb, CantDoReason::CanDo, String::new())
-                }
-            }
-            VehVerb::Unload => {
-                let any = vehicle
-                    .parts
-                    .iter()
-                    .any(|p| !p.contents.cargo.is_empty() || p.contents.ammo.is_some());
-                if any {
-                    verdict(verb, CantDoReason::CanDo, String::new())
-                } else {
-                    verdict(
-                        verb,
-                        CantDoReason::InvalidTarget,
-                        "nothing to unload".into(),
-                    )
-                }
+            VehVerb::Refill | VehVerb::Siphon | VehVerb::Unload => {
+                let (reason, detail) = contents_verdict(
+                    reg,
+                    vehicle,
+                    at_cursor.get(selected).copied(),
+                    verb,
+                    have,
+                    qualities,
+                );
+                verdict(verb, reason, detail)
             }
             VehVerb::Remove => match sel_part {
                 None => verdict(
@@ -1480,16 +2181,33 @@ pub fn build_view(
     }
 
     let mode = session.map(|s| s.mode).unwrap_or(VehEditMode::Browse);
+    let install_tab = session
+        .map(|s| s.install_tab.min(INSTALL_TABS.len() - 1))
+        .unwrap_or(0);
     let install_candidates = if mode == VehEditMode::InstallList {
-        install_candidates(
+        // Upstream do_install tabs: `_all` shows every
+        // candidate, a category tab filters by category,
+        // `_filter` applies the text filter. The text
+        // filter is inert outside the filter tab.
+        let tab_id = INSTALL_TABS[install_tab].0;
+        let text_filter = if tab_id == "_filter" {
+            session.map(|s| s.install_filter.as_str()).unwrap_or("")
+        } else {
+            ""
+        };
+        let mut cands = install_candidates(
             reg,
             vehicle,
             cursor_mount,
             skills,
             have,
             qualities,
-            session.map(|s| s.install_filter.as_str()).unwrap_or(""),
-        )
+            text_filter,
+        );
+        if tab_id != "_all" && tab_id != "_filter" {
+            cands.retain(|c| c.categories.iter().any(|cat| cat == tab_id));
+        }
+        cands
     } else {
         Vec::new()
     };
@@ -1539,5 +2257,14 @@ pub fn build_view(
         install_candidates,
         confirm,
         text_prompt,
+        contents: session.and_then(|s| build_contents(reg, vehicle, s, have)),
+        install_tab,
+        install_filter_editing: session
+            .map(|s| s.install_filter_editing)
+            .unwrap_or(false),
+        overview_scroll: session.map(|s| s.overview_scroll).unwrap_or(0),
+        desc_scroll: session.map(|s| s.desc_scroll).unwrap_or(0),
+        fuel_scroll: session.map(|s| s.fuel_scroll).unwrap_or(0),
+        msg_scroll: session.map(|s| s.msg_scroll).unwrap_or(0),
     }
 }

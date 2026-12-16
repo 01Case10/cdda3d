@@ -333,10 +333,11 @@ fn verb_verdicts_computed_not_executed() {
     // tools refusal first, upstream order) — never CanDo at
     // flat-0 skills with no tools carried.
     assert_ne!(reason(VehVerb::Remove), CantDoReason::CanDo);
-    // Siphon: fuel exists but no HOSE quality carried.
-    assert_eq!(reason(VehVerb::Siphon), CantDoReason::LackTools);
-    // Unload: trunk cargo exists.
-    assert_eq!(reason(VehVerb::Unload), CantDoReason::CanDo);
+    // Slice 4: contents verdicts target the selected part
+    // (frame here — no tank/cargo), not the whole vehicle.
+    assert_eq!(reason(VehVerb::Siphon), CantDoReason::InvalidTarget);
+    assert_eq!(reason(VehVerb::Unload), CantDoReason::InvalidTarget);
+    assert_eq!(reason(VehVerb::Refill), CantDoReason::InvalidTarget);
     // Install: nothing installable carried.
     assert_eq!(reason(VehVerb::Install), CantDoReason::InvalidTarget);
 }

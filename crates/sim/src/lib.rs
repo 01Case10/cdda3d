@@ -57,6 +57,7 @@ pub mod scenes;
 pub mod server;
 pub mod tile_actions;
 pub mod ui;
+pub mod veh_classic;
 pub mod veh_edit;
 pub mod visibility;
 pub mod world;
