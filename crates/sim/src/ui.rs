@@ -2455,9 +2455,9 @@ impl UiState {
                 // Modern `+` routes to Equipment (rules.rs),
                 // so it is unreachable in Modern except via
                 // a scene ui_start / style switch.
+                // M4: Construction/Zones publish Modern
+                // documents (mockups 09/10).
                 | UiState::SortArmor
-                | UiState::Construction
-                | UiState::Zones
                 | UiState::AutoPickup
                 | UiState::Safemode
                 | UiState::AutoNotes
@@ -2659,25 +2659,66 @@ impl AdvSource {
     }
 }
 
-/// M2 unified inventory browse source (mockup 27):
-/// the sources available now. Adjacent/Vehicle/Container
-/// complete in M4 and publish honest-disabled.
+/// M2 unified inventory browse source (mockup 27),
+/// completed in M4: Adjacent = the surrounding tiles
+/// (Classic advinv Around aggregate), Vehicle = the
+/// grabbed vehicle (the sim has no dragged-vehicle
+/// state, so the live tab carries Classic's named
+/// refusal, never a fake cargo list), Container = the
+/// carried containers (select one, drill in with `o`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum InvSource {
     #[default]
     Carried,
     Worn,
     Ground,
+    Adjacent,
+    Vehicle,
+    Container,
 }
 impl InvSource {
+    pub const ALL: [InvSource; 6] = [
+        InvSource::Carried,
+        InvSource::Worn,
+        InvSource::Ground,
+        InvSource::Adjacent,
+        InvSource::Vehicle,
+        InvSource::Container,
+    ];
     pub fn slug(self) -> &'static str {
-        match self { InvSource::Carried => "carried", InvSource::Worn => "worn", InvSource::Ground => "ground" }
+        match self {
+            InvSource::Carried => "carried",
+            InvSource::Worn => "worn",
+            InvSource::Ground => "ground",
+            InvSource::Adjacent => "adjacent",
+            InvSource::Vehicle => "vehicle",
+            InvSource::Container => "container",
+        }
     }
     pub fn label(self) -> &'static str {
-        match self { InvSource::Carried => "Carried", InvSource::Worn => "Worn", InvSource::Ground => "Ground here" }
+        match self {
+            InvSource::Carried => "Carried",
+            InvSource::Worn => "Worn",
+            InvSource::Ground => "Ground here",
+            InvSource::Adjacent => "Adjacent",
+            InvSource::Vehicle => "Vehicle",
+            InvSource::Container => "Container",
+        }
+    }
+    /// Rows that are not carried stacks: no carried verbs
+    /// or repair (pick up / move first), Ground shape.
+    pub fn is_noncarried(self) -> bool {
+        matches!(self, InvSource::Ground | InvSource::Adjacent | InvSource::Vehicle)
     }
     pub fn disc(self) -> u8 {
-        match self { InvSource::Carried => 0, InvSource::Worn => 1, InvSource::Ground => 2 }
+        match self {
+            InvSource::Carried => 0,
+            InvSource::Worn => 1,
+            InvSource::Ground => 2,
+            InvSource::Adjacent => 3,
+            InvSource::Vehicle => 4,
+            InvSource::Container => 5,
+        }
     }
 }
 
@@ -4430,6 +4471,17 @@ pub struct UiView {
     /// the shown/distant filter so SHOW_ALL_ZONES is a
     /// view toggle).
     pub zones: Vec<UiZoneRow>,
+    /// M4 zone footprint preview (only built while Zones
+    /// is up): windowed terrain/furniture sprite ids +
+    /// glyphs + zone/player masks for the selected zone
+    /// or the painting rect. Panel-lines interim on the
+    /// wire; M5 MenuGrid cells carry the same per-cell
+    /// data (sprite id, glyph, zone flag).
+    pub zone_footprint: Option<UiZoneFootprint>,
+    /// M4 unified Adjacent browse rows (only built while
+    /// Inventory is up): the surrounding-tiles aggregate,
+    /// Classic advinv Around shape.
+    pub adjacent_rows: Vec<UiItemRow>,
     /// Zone-type picker rows (slice 7): visible types
     /// name-sorted (clzones.cpp query_type), personal
     /// flag carried for the personal picker.
@@ -4601,6 +4653,27 @@ pub struct UiZoneTypeRow {
     pub name: String,
     pub description: String,
     pub can_be_personal: bool,
+}
+
+/// M4 footprint preview row: one window row of cells.
+/// `sprite_ids` is the per-cell terrain/furniture string
+/// id (the M5 MenuGrid cell tile_id seam), `glyphs` the
+/// fallback glyph row, `zone_mask` 'Z'/'.' per cell,
+/// `player_mask` '@'/'.' per cell.
+#[derive(Debug, Clone, Default)]
+pub struct UiZoneFootprintRow {
+    pub glyphs: String,
+    pub sprite_ids: Vec<String>,
+    pub zone_mask: String,
+    pub player_mask: String,
+}
+
+/// M4 footprint preview (world-built, Zones only).
+#[derive(Debug, Clone, Default)]
+pub struct UiZoneFootprint {
+    pub title: String,
+    pub note: String,
+    pub rows: Vec<UiZoneFootprintRow>,
 }
 
 /// One Bionics-screen row (slice 6): installed entry
@@ -6111,6 +6184,10 @@ pub struct Ui {
     con_mode: ConstructionMode,
     con_notice: String,
     con_last_group: Option<String>,
+    /// M4 Modern construction section collapse (Classic
+    /// ignores): CAN BUILD NOW / MISSING sections.
+    con_can_collapsed: bool,
+    con_missing_collapsed: bool,
     /// Zones (slice 7): show-all toggle (reset per open,
     /// CDDA local), modal sub-mode, stuff_changed (the
     /// save-prompt gate), notice line.
@@ -6118,6 +6195,13 @@ pub struct Ui {
     zone_mode: ZoneMode,
     zone_changed: bool,
     zone_notice: String,
+    /// M4 Modern zones view state (Classic ignores):
+    /// Zones/Zone types tab, type-list cursor, section
+    /// collapse.
+    zone_types_tab: bool,
+    zone_type_cursor: usize,
+    zone_zones_collapsed: bool,
+    zone_types_collapsed: bool,
     /// Overmap return context (slice 7 SHOW_ZONE_ON_MAP):
     /// Esc/q/m/Enter return to Zones with cursor +
     /// show-all + changed restored.
@@ -6416,10 +6500,16 @@ impl Ui {
             con_mode: ConstructionMode::Normal,
             con_notice: String::new(),
             con_last_group: None,
+            con_can_collapsed: false,
+            con_missing_collapsed: false,
             zone_show_all: false,
             zone_mode: ZoneMode::Normal,
             zone_changed: false,
             zone_notice: String::new(),
+            zone_types_tab: false,
+            zone_type_cursor: 0,
+            zone_zones_collapsed: false,
+            zone_types_collapsed: false,
             overmap_zone_return: None,
             help_slice7: None,
             mgr_origin: OptionsOrigin::Gameplay,
@@ -7841,11 +7931,11 @@ impl Ui {
         }
         if item.damage <= 0 { "fully intact".into() } else { "damaged".into() }
     }
-    /// M2 source picker rows (subtabs): Carried/Worn/
-    /// Ground live; Adjacent/Vehicle/Container honest-
-    /// disabled until M4 (declared, not faked).
+    /// M2 source picker rows (subtabs), M4 complete: all
+    /// six sources live. Vehicle's detail carries the
+    /// honest state (no dragged vehicle in the sim).
     fn uni_source_picker(&self) -> Vec<MenuRowT> {
-        let mut rows: Vec<MenuRowT> = [InvSource::Carried, InvSource::Worn, InvSource::Ground]
+        InvSource::ALL
             .iter()
             .map(|src| {
                 let mut r = MenuRowT::default();
@@ -7853,23 +7943,17 @@ impl Ui {
                 r.label = Some(src.label().to_string());
                 r.kind = MenuRowKind::Row;
                 r.selected = *src == self.uni_source;
+                r.detail = Some(match src {
+                    InvSource::Adjacent => "surrounding tiles".to_string(),
+                    InvSource::Vehicle => {
+                        "grabbed vehicle (none dragged)".to_string()
+                    }
+                    InvSource::Container => "carried containers".to_string(),
+                    _ => String::new(),
+                });
                 r
             })
-            .collect();
-        for (slug, label) in [
-            ("adjacent", "Adjacent (M4)"),
-            ("vehicle", "Vehicle (M4)"),
-            ("container", "Container (M4)"),
-        ] {
-            let mut r = MenuRowT::default();
-            r.id = Some(format!("uni-src-{slug}"));
-            r.label = Some(label.to_string());
-            r.kind = MenuRowKind::Row;
-            r.enabled = false;
-            r.detail = Some("source completes in M4".to_string());
-            rows.push(r);
-        }
-        rows
+            .collect()
     }
     /// M2 PROPERTIES group from the Classic property
     /// lines (real def/material values; "(not in defs)"
@@ -7988,10 +8072,11 @@ impl Ui {
         self.sel_ensure(view);
         let cursor = self.cursor;
         let source = self.uni_source;
-        let src_rows: &[UiItemRow] = if source == InvSource::Ground {
-            &view.ground_rows
-        } else {
-            &view.carried_rows
+        let src_rows: &[UiItemRow] = match source {
+            InvSource::Ground => &view.ground_rows,
+            InvSource::Adjacent => &view.adjacent_rows,
+            InvSource::Vehicle => &[],
+            _ => &view.carried_rows,
         };
         let tabs: Vec<MenuRowT> = INVENTORY_TABS
             .iter()
@@ -8165,7 +8250,7 @@ impl Ui {
                     "Only verbs that apply to {} are listed.",
                     item.name
                 )];
-                if source != InvSource::Ground {
+                if !source.is_noncarried() {
                     if let Some(offer) = &view.repair_offer {
                         let mut b = MenuRowT::default();
                         b.id = Some("uni-repair".to_string());
@@ -8191,10 +8276,16 @@ impl Ui {
                         ));
                     }
                 } else {
-                    notes.push(
-                        "Ground items: pick up (g) to use or repair them."
-                            .to_string(),
-                    );
+                    notes.push(match source {
+                        InvSource::Adjacent => {
+                            "Adjacent items: move them in with / (two-source) or pick up (g) to use or repair them."
+                                .to_string()
+                        }
+                        _ => {
+                            "Ground items: pick up (g) to use or repair them."
+                                .to_string()
+                        }
+                    });
                 }
                 // Favorite star + compare pin + container.
                 let fav = self.item_favorites.contains(&item.item_id);
@@ -8247,7 +8338,31 @@ impl Ui {
             }
             None => {
                 let mut d = MenuDetailT::default();
-                d.title = Some("(no item selected)".to_string());
+                d.title = Some(match source {
+                    InvSource::Vehicle => "(no vehicle dragged)".to_string(),
+                    InvSource::Container => {
+                        "(no carried containers)".to_string()
+                    }
+                    InvSource::Adjacent => {
+                        "(nothing on adjacent tiles)".to_string()
+                    }
+                    _ => "(no item selected)".to_string(),
+                });
+                d.description = Some(match source {
+                    InvSource::Vehicle => {
+                        "You aren't dragging a vehicle. The sim has no dragged-vehicle state, so there is no vehicle cargo to list (Classic advinv `d` refuses the same way)."
+                            .to_string()
+                    }
+                    InvSource::Container => {
+                        "Carry a container (backpack, bag) and it lists here; open it to see its contents."
+                            .to_string()
+                    }
+                    InvSource::Adjacent => {
+                        "Stacks on the tiles around you list here."
+                            .to_string()
+                    }
+                    _ => String::new(),
+                });
                 d
             }
         };
@@ -10032,14 +10147,16 @@ impl Ui {
         out
     }
 
-    /// M2 two-source mode (`/`, mockup 27 two-source):
+    /// M2 two-source mode (`/`, mockup 27b), M4 complete:
     /// the Classic advinv model published on the unified
     /// screen — rows/rows_b panes, per-pane source
-    /// identity, source pickers (Carried/Worn/Ground
-    /// live; Adjacent/Vehicle/Container honest-disabled
-    /// until M4), move one/stack/all/some buttons.
-    /// Execution stays execute_adv_action (keyboard
-    /// CDDA-exact; mouse buttons send the same actions).
+    /// identity, all six source buttons live (Adjacent =
+    /// Around, Vehicle = Classic's dragged-vehicle
+    /// refusal, Container = cursor container), move
+    /// one/stack/all/some + parent/unload/autopickup/
+    /// contents buttons. Execution stays
+    /// execute_adv_action (keyboard CDDA-exact; mouse
+    /// buttons send the same actions/keys).
     pub fn adv_menu_view(&self, view: &UiView) -> MenuViewT {
         let sources = self.adv_sources;
         let pane_rows = |pane: usize| -> Vec<MenuRowT> {
@@ -10097,32 +10214,44 @@ impl Ui {
             menu_button("uni-adv-focus", "SWITCH PANE (Tab)", &[KEY_TAB]),
             menu_button("uni-adv-exit", "EXIT (Esc)", &[KEY_ESCAPE]),
         ];
-        // Source picker for the focused pane.
+        // Source picker for the focused pane (M4: all live;
+        // the focused pane's current source is selected).
         for (slug, label) in [
             ("carried", "Carried"),
             ("worn", "Worn"),
             ("ground", "Ground here"),
-        ] {
-            buttons.push(menu_button(
-                &format!("uni-adv-src-{slug}"),
-                &format!("Source: {label}"),
-                &[],
-            ));
-        }
-        for (slug, label) in [
-            ("adjacent", "Adjacent (M4)"),
-            ("vehicle", "Vehicle (M4)"),
-            ("container", "Container (M4)"),
+            ("adjacent", "Adjacent"),
+            ("vehicle", "Vehicle"),
+            ("container", "Container"),
         ] {
             let mut b = menu_button(
                 &format!("uni-adv-src-{slug}"),
                 &format!("Source: {label}"),
                 &[],
             );
-            b.enabled = false;
-            b.detail = Some("source completes in M4".to_string());
+            b.selected = sources[self.adv_focus].slug() == slug;
             buttons.push(b);
         }
+        // Classic advinv verbs as buttons (same keys):
+        // parent container, unload, auto-pickup, contents.
+        if matches!(sources[self.adv_focus], AdvSource::Container(_)) {
+            buttons.push(menu_button(
+                "uni-adv-parent",
+                "PARENT CONTAINER (x)",
+                &['x' as i32],
+            ));
+        }
+        buttons.push(menu_button("uni-adv-unload", "UNLOAD (u)", &['u' as i32]));
+        buttons.push(menu_button(
+            "uni-adv-autopickup",
+            "AUTO-PICKUP (p)",
+            &['p' as i32],
+        ));
+        buttons.push(menu_button(
+            "uni-adv-contents",
+            "CONTENTS (o)",
+            &['o' as i32],
+        ));
         let mut detail = MenuDetailT::default();
         match &selected {
             Some(adv) => {
@@ -10144,7 +10273,7 @@ impl Ui {
             notes.push(self.adv_notice.clone());
         }
         notes.push(
-            "Adjacent/vehicle/container sources complete in M4; Carried/Worn/Ground are live."
+            "Sources apply to the focused pane. Vehicle refuses while no vehicle is dragged (Classic)."
                 .to_string(),
         );
         detail.notes = Some(notes);
@@ -11511,6 +11640,1036 @@ impl Ui {
         out
     }
 
+    /// M4 Construction as a `MenuView` (mockup 09): search,
+    /// real category tabs, collapsible CAN BUILD NOW /
+    /// MISSING MATERIALS / SKILL sections (buildable groups
+    /// first, corpus order inside each section), detail with
+    /// the requirements verdict riding the existing
+    /// `requirements` payload shape + per-stage skill /
+    /// requirement / reason groups, Build button (Enter:
+    /// the Classic confirm path, refusal included), and
+    /// placement direction buttons in the target prompt.
+    /// No invlet letters; keyboard is CDDA's exactly.
+    pub fn construction_menu_view(&self, view: &UiView) -> MenuViewT {
+        let rows = self.construction_modern_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let can: Vec<usize> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.buildable)
+            .map(|(i, _)| i)
+            .collect();
+        let missing: Vec<usize> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| !g.buildable)
+            .map(|(i, _)| i)
+            .collect();
+        let mut display: Vec<MenuRowT> = Vec::new();
+        let mut cursor_display = 0usize;
+        for (head_id, label, collapsed, idxs) in [
+            ("con-head-can", "CAN BUILD NOW", self.con_can_collapsed, &can),
+            (
+                "con-head-missing",
+                "MISSING MATERIALS / SKILL",
+                self.con_missing_collapsed,
+                &missing,
+            ),
+        ] {
+            let mut h = MenuRowT::default();
+            h.id = Some(head_id.to_string());
+            h.label = Some(label.to_string());
+            h.kind = MenuRowKind::Heading;
+            h.collapsed = collapsed;
+            h.count = idxs.len() as i32;
+            h.ordinal = -1;
+            display.push(h);
+            if collapsed {
+                continue;
+            }
+            for &i in idxs {
+                let g = &rows[i];
+                if i == cursor {
+                    cursor_display = display.len();
+                }
+                let stage = g
+                    .stages
+                    .iter()
+                    .find(|st| st.buildable)
+                    .or_else(|| g.stages.first());
+                let detail = if g.buildable {
+                    stage
+                        .map(|st| {
+                            let skills: Vec<String> = st
+                                .skills
+                                .iter()
+                                .map(|(name, lvl, _)| format!("{name} {lvl}"))
+                                .collect();
+                            if skills.is_empty() {
+                                st.result_name.clone()
+                            } else {
+                                skills.join(", ")
+                            }
+                        })
+                        .unwrap_or_default()
+                } else {
+                    stage
+                        .and_then(|st| st.reasons.first().cloned())
+                        .unwrap_or_else(|| "unavailable".to_string())
+                };
+                let mut row = MenuRowT::default();
+                row.id = Some(format!("con-row-{i}"));
+                row.label = Some(g.name.clone());
+                row.detail = Some(detail);
+                row.kind = MenuRowKind::Row;
+                row.selected = i == cursor && !rows.is_empty();
+                row.checked_text = Some(
+                    if g.buildable { "can build" } else { "missing" }.to_string(),
+                );
+                row.craftable = g.buildable;
+                row.ordinal = i as i32;
+                if let Some(st) = stage {
+                    row.columns = Some(vec![crate::construction::duration_label(
+                        st.time_seconds,
+                    )]);
+                }
+                display.push(row);
+            }
+        }
+        let page = 24usize;
+        let top = if cursor_display >= page {
+            cursor_display + 1 - page
+        } else {
+            0
+        };
+        let display: Vec<MenuRowT> =
+            display.into_iter().skip(top).take(page).collect();
+        let filter = self.con_filter.effective().to_lowercase();
+        let tabs: Vec<MenuRowT> = view
+            .construction
+            .categories
+            .iter()
+            .enumerate()
+            .map(|(i, (id, name))| {
+                let n = view
+                    .construction
+                    .groups
+                    .iter()
+                    .filter(|g| match id.as_str() {
+                        "ALL" => true,
+                        "FILTER" => {
+                            filter.is_empty()
+                                || g.name.to_lowercase().contains(&filter)
+                        }
+                        "DECONSTRUCT" => g.category == "DECONSTRUCT",
+                        _ => &g.category == id,
+                    })
+                    .count();
+                let mut r = menu_button(&format!("con-tab-{i}"), name, &[]);
+                r.selected = i == self.con_tab;
+                r.count = n as i32;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let target = matches!(self.con_mode, ConstructionMode::Target { .. });
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        if !self.con_notice.is_empty() {
+            notes.push(self.con_notice.clone());
+        }
+        if view.construction.too_dark {
+            notes.push("It's too dark to build here.".to_string());
+        }
+        let mut requirements = None;
+        if let Some(g) = rows.get(cursor) {
+            detail.title = Some(g.name.clone());
+            let stage = g
+                .stages
+                .iter()
+                .find(|st| st.buildable)
+                .or_else(|| g.stages.first());
+            detail.description = Some(
+                stage
+                    .map(|st| {
+                        if st.result_desc.is_empty() {
+                            format!("Builds: {}", st.result_name)
+                        } else {
+                            st.result_desc.clone()
+                        }
+                    })
+                    .unwrap_or_default(),
+            );
+            let verdict = if g.buildable {
+                "Can build now".to_string()
+            } else {
+                let reason = stage
+                    .and_then(|st| st.reasons.first().cloned())
+                    .unwrap_or_else(|| "unavailable".to_string());
+                format!("Missing: {reason}")
+            };
+            detail.verdict = Some(verdict.clone());
+            detail.has_verdict = true;
+            detail.verdict_ok = g.buildable;
+            let mut stats = vec![
+                menu_line("Category", &g.category),
+                menu_line("Stages", &g.stages.len().to_string()),
+            ];
+            if let Some(st) = stage {
+                stats.push(menu_line(
+                    "Time",
+                    &crate::construction::duration_label(st.time_seconds),
+                ));
+                for (name, lvl, met) in &st.skills {
+                    let mut line = menu_line(
+                        &format!("Skill: {name}"),
+                        &format!("{lvl} required"),
+                    );
+                    line.ok = *met;
+                    line.has_ok = true;
+                    stats.push(line);
+                }
+            }
+            detail.stats = Some(stats);
+            // Per-stage requirement groups: skills, the
+            // evaluated requirement lines, pre-terrain and
+            // named reasons (unsupported specials refuse by
+            // name here, exactly as Classic prints them).
+            let mut groups: Vec<MenuGroupT> = Vec::new();
+            for (si, st) in g.stages.iter().enumerate() {
+                let mut lines: Vec<MenuLineT> = Vec::new();
+                lines.push(menu_line("Result", &st.result_name));
+                lines.push(menu_line(
+                    "Time",
+                    &crate::construction::duration_label(st.time_seconds),
+                ));
+                for (name, lvl, met) in &st.skills {
+                    lines.push(menu_ok_line(
+                        &format!("{name} {lvl}"),
+                        *met,
+                    ));
+                }
+                for (text, ok) in &st.requirements {
+                    lines.push(menu_ok_line(text, *ok));
+                }
+                if !st.pre_terrain_names.is_empty() {
+                    lines.push(menu_line(
+                        "Requires",
+                        &st.pre_terrain_names.join(", "),
+                    ));
+                }
+                if let Some(note) = &st.pre_note {
+                    lines.push(menu_line("Note", note));
+                }
+                for reason in &st.reasons {
+                    lines.push(menu_ok_line(reason, false));
+                }
+                groups.push(menu_group(
+                    &format!("STAGE {}: {}", si + 1, st.result_name),
+                    lines,
+                ));
+            }
+            detail.groups = Some(groups);
+            // Existing requirements payload shape: the sim
+            // evaluates, the wire carries the verdict.
+            let mut req = proto::CraftRequirementsViewT::default();
+            req.recipe_id = Some(g.group_id.clone());
+            req.recipe_name = Some(g.name.clone());
+            req.met = g.buildable;
+            req.verdict = Some(verdict);
+            let mut miss: Vec<proto::CraftRequirementMissingT> = Vec::new();
+            if let Some(st) = stage {
+                for (name, lvl, met) in &st.skills {
+                    if !met {
+                        let mut e = proto::CraftRequirementMissingT::default();
+                        e.kind = proto::CraftRequirementKind::Skill;
+                        e.label = Some(name.clone());
+                        e.need = *lvl;
+                        e.text = Some(format!("{name} {lvl} required"));
+                        miss.push(e);
+                    }
+                }
+                for reason in &st.reasons {
+                    let mut e = proto::CraftRequirementMissingT::default();
+                    e.kind = proto::CraftRequirementKind::Material;
+                    e.label = Some(reason.clone());
+                    e.text = Some(reason.clone());
+                    miss.push(e);
+                }
+            }
+            req.missing = Some(miss);
+            requirements = Some(Box::new(req));
+            if target {
+                notes.push(format!(
+                    "Construct where? Choose a direction for {}.",
+                    g.name
+                ));
+                for (id, label, key) in [
+                    ("con-dir-y", "NW (y)", 'y'),
+                    ("con-dir-k", "N (k)", 'k'),
+                    ("con-dir-u", "NE (u)", 'u'),
+                    ("con-dir-h", "W (h)", 'h'),
+                    ("con-dir-l", "E (l)", 'l'),
+                    ("con-dir-b", "SW (b)", 'b'),
+                    ("con-dir-j", "S (j)", 'j'),
+                    ("con-dir-n", "SE (n)", 'n'),
+                ] {
+                    buttons.push(menu_button(id, label, &[key as i32]));
+                }
+                buttons.push(menu_button(
+                    "con-cancel",
+                    "Cancel (Esc)",
+                    &[KEY_ESCAPE],
+                ));
+            } else {
+                let mut b = menu_button(
+                    "con-build",
+                    "Build here (Enter)",
+                    &[KEY_ENTER],
+                );
+                b.selected = g.buildable;
+                buttons.push(b);
+                buttons.push(menu_button(
+                    "con-hide-unavailable",
+                    if self.con_hide_unavailable {
+                        "Show unavailable (;)"
+                    } else {
+                        "Hide unavailable (;)"
+                    },
+                    &[';' as i32],
+                ));
+                buttons.push(menu_button(
+                    "con-close",
+                    "Close (Esc)",
+                    &[KEY_ESCAPE],
+                ));
+            }
+        } else {
+            detail.title = Some("Construction".to_string());
+            detail.description = Some(
+                "No constructions match this tab and search.".to_string(),
+            );
+            buttons.push(menu_button("con-close", "Close (Esc)", &[KEY_ESCAPE]));
+        }
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let mut out = self.menu_view_base("construction", "Construction");
+        out.rows = Some(display);
+        out.cursor = cursor as i32;
+        out.footer = Some(if target {
+            "h/j/k/l/y/u/b/n direction   Esc cancel".to_string()
+        } else {
+            "j/k move   h/l/Tab category   / search   ; hide unavailable   Enter build   Esc/q close"
+                .to_string()
+        });
+        out.tabs = Some(tabs);
+        out.search_text = Some(self.con_filter.effective().to_string());
+        out.match_count = rows.len() as i32;
+        out.detail = Some(Box::new(detail));
+        out.requirements = requirements;
+        let mut flags = vec![format!(
+            "tab:{}",
+            view.construction
+                .categories
+                .get(self.con_tab)
+                .map(|(id, _)| id.clone())
+                .unwrap_or_default()
+        )];
+        if self.con_filter.editing() {
+            flags.push("editing".to_string());
+        }
+        if self.con_hide_unavailable {
+            flags.push("hide-unavailable".to_string());
+        }
+        if target {
+            flags.push("target".to_string());
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(format!(
+            "{} can build, {} missing",
+            can.len(),
+            missing.len()
+        ));
+        out.list_note = Some(if rows.is_empty() {
+            "No constructions match this tab and search.".to_string()
+        } else {
+            String::new()
+        });
+        out
+    }
+
+    /// M4 Zones as a `MenuView` (mockup 10): Zones / Zone
+    /// types tabs, zone list + footprint preview, detail
+    /// edit/rename/enable/delete/new buttons carrying their
+    /// Classic keys (edit-submenu entries are mouse-only
+    /// dispatch into the same zone_edit_pick), and every
+    /// modal sub-mode (type pick / options / name /
+    /// position painting / move / edit menu / save prompt)
+    /// published on the same document — the HUD stays
+    /// seated, no Classic grid composite in Modern.
+    /// Footprint rides `panels` as panel lines (declared
+    /// interim; M5 MenuGrid cells carry the same sprite
+    /// id + glyph + zone flag per cell).
+    pub fn zones_menu_view(&self, view: &UiView) -> MenuViewT {
+        let zones = self.zone_display_rows(view);
+        let cursor = self.cursor.min(zones.len().saturating_sub(1));
+        let mut flags: Vec<String> = Vec::new();
+        let mut panels: Vec<MenuGroupT> = Vec::new();
+        if let Some(fp) = &view.zone_footprint {
+            flags.push("footprint:panel-lines-interim".to_string());
+            let lines: Vec<MenuLineT> = fp
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(y, row)| {
+                    let mut line = MenuLineT::default();
+                    line.id = Some(format!("zone-footprint-row-{y}"));
+                    // Seam for M5: label = per-cell sprite
+                    // ids in row order (MenuGrid tile_id),
+                    // value = glyphs | zone mask | player
+                    // mask (MenuGrid glyph + overlays).
+                    line.label = Some(row.sprite_ids.join(","));
+                    line.value = Some(format!(
+                        "{}|{}|{}",
+                        row.glyphs, row.zone_mask, row.player_mask
+                    ));
+                    line
+                })
+                .collect();
+            panels.push(menu_group(&fp.title, lines));
+            if !fp.note.is_empty() {
+                panels.push(menu_group(
+                    "FOOTPRINT NOTE",
+                    vec![menu_line("", &fp.note)],
+                ));
+            }
+        }
+        let tabs = vec![
+            {
+                let mut r = menu_button("zone-tab-zones", "Zones", &[]);
+                r.selected = !self.zone_types_tab;
+                r.count = zones.len() as i32;
+                r
+            },
+            {
+                let mut r = menu_button("zone-tab-types", "Zone types", &[]);
+                r.selected = self.zone_types_tab;
+                r.count = view.zone_types.len() as i32;
+                r
+            },
+        ];
+        let zone_rows = |this: &Self| -> Vec<MenuRowT> {
+            let mut display: Vec<MenuRowT> = Vec::new();
+            let mut h = MenuRowT::default();
+            h.id = Some("zone-head-zones".to_string());
+            h.label = Some("YOUR ZONES".to_string());
+            h.kind = MenuRowKind::Heading;
+            h.collapsed = this.zone_zones_collapsed;
+            h.count = zones.len() as i32;
+            h.ordinal = -1;
+            display.push(h);
+            if !this.zone_zones_collapsed {
+                let page = 18usize;
+                let top = if cursor >= page { cursor + 1 - page } else { 0 };
+                for (i, z) in zones.iter().enumerate().skip(top).take(page) {
+                    let tiles = ((z.end[0] - z.start[0] + 1).max(0)
+                        * (z.end[1] - z.start[1] + 1).max(0)
+                        * (z.end[2] - z.start[2] + 1).max(0))
+                        as i32;
+                    let mut row = MenuRowT::default();
+                    row.id = Some(format!("zone-row-{}", z.id));
+                    row.label = Some(if z.personal {
+                        format!("P: {}", z.name)
+                    } else {
+                        z.name.clone()
+                    });
+                    row.detail = Some(z.type_name.clone());
+                    row.kind = MenuRowKind::Row;
+                    row.selected = i == cursor && !zones.is_empty();
+                    row.checked_text = Some(
+                        if !z.enabled {
+                            "disabled"
+                        } else if !z.displayed {
+                            "not shown"
+                        } else if z.personal {
+                            "personal"
+                        } else {
+                            "enabled"
+                        }
+                        .to_string(),
+                    );
+                    row.count = tiles;
+                    row.ordinal = i as i32;
+                    row.columns = Some(vec![
+                        format!("{tiles} tiles"),
+                        format!("{} {}", z.distance, z.direction),
+                    ]);
+                    display.push(row);
+                }
+            }
+            display
+        };
+        let type_rows = |this: &Self,
+                         types: &[UiZoneTypeRow],
+                         id_prefix: &str,
+                         sel: usize|
+         -> Vec<MenuRowT> {
+            let mut display: Vec<MenuRowT> = Vec::new();
+            let mut h = MenuRowT::default();
+            h.id = Some("zone-head-types".to_string());
+            h.label = Some("ZONE TYPES".to_string());
+            h.kind = MenuRowKind::Heading;
+            h.collapsed = this.zone_types_collapsed;
+            h.count = types.len() as i32;
+            h.ordinal = -1;
+            display.push(h);
+            if !this.zone_types_collapsed {
+                let page = 18usize;
+                let top = if sel >= page { sel + 1 - page } else { 0 };
+                for (i, t) in types.iter().enumerate().skip(top).take(page) {
+                    let mut row = MenuRowT::default();
+                    row.id = Some(format!("{id_prefix}-{i}"));
+                    row.label = Some(t.name.clone());
+                    row.detail = Some(t.description.clone());
+                    row.kind = MenuRowKind::Row;
+                    row.selected = i == sel && !types.is_empty();
+                    row.checked_text = Some(
+                        if t.can_be_personal {
+                            "personal ok"
+                        } else {
+                            ""
+                        }
+                        .to_string(),
+                    );
+                    row.ordinal = i as i32;
+                    display.push(row);
+                }
+            }
+            display
+        };
+        let dir_buttons = |prefix: &str| -> Vec<MenuRowT> {
+            [
+                ("y", "NW (y)"),
+                ("k", "N (k)"),
+                ("u", "NE (u)"),
+                ("h", "W (h)"),
+                ("0", "Center (0)"),
+                ("l", "E (l)"),
+                ("b", "SW (b)"),
+                ("j", "S (j)"),
+                ("n", "SE (n)"),
+            ]
+            .iter()
+            .map(|(k, label)| {
+                menu_button(
+                    &format!("{prefix}-dir-{k}"),
+                    label,
+                    &[k.chars().next().unwrap() as i32],
+                )
+            })
+            .collect()
+        };
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        if !self.zone_notice.is_empty() {
+            notes.push(self.zone_notice.clone());
+        }
+        let rows: Vec<MenuRowT>;
+        let mut search_text = String::new();
+        let mut match_count = -1i32;
+        let mut list_note = String::new();
+        let mut header = format!(
+            "{} zone(s), {}",
+            zones.len(),
+            if self.zone_show_all {
+                "showing all zones"
+            } else {
+                "hiding distant zones"
+            }
+        );
+        let zone_detail = |detail: &mut MenuDetailT, z: &UiZoneRow, view: &UiView| {
+            detail.title = Some(if z.personal {
+                format!("P: {}", z.name)
+            } else {
+                z.name.clone()
+            });
+            let desc = view
+                .zone_types
+                .iter()
+                .find(|t| t.id == z.type_id)
+                .map(|t| t.description.clone())
+                .unwrap_or_default();
+            detail.description = Some(if desc.is_empty() {
+                z.type_name.clone()
+            } else {
+                format!("{} — {}", z.type_name, desc)
+            });
+            let tiles = ((z.end[0] - z.start[0] + 1).max(0)
+                * (z.end[1] - z.start[1] + 1).max(0)
+                * (z.end[2] - z.start[2] + 1).max(0)) as i32;
+            detail.stats = Some(vec![
+                menu_line("Type", &z.type_name),
+                menu_line(
+                    "Footprint",
+                    &format!(
+                        "{}x{}x{} ({tiles} tiles)",
+                        z.end[0] - z.start[0] + 1,
+                        z.end[1] - z.start[1] + 1,
+                        z.end[2] - z.start[2] + 1
+                    ),
+                ),
+                menu_line(
+                    "Rect",
+                    &format!(
+                        "({},{},{}) to ({},{},{})",
+                        z.start[0], z.start[1], z.start[2],
+                        z.end[0], z.end[1], z.end[2]
+                    ),
+                ),
+                menu_line(
+                    "Distance",
+                    &format!("{} {}", z.distance, z.direction),
+                ),
+                menu_line("Enabled", if z.enabled { "yes" } else { "no" }),
+                menu_line(
+                    "Shown on map",
+                    if z.displayed { "yes" } else { "no" },
+                ),
+                menu_line(
+                    "Personal",
+                    if z.personal { "yes (moves with you)" } else { "no" },
+                ),
+            ]);
+            if !z.options.is_empty() {
+                detail.groups = Some(vec![menu_group(
+                    "OPTIONS",
+                    z.options
+                        .iter()
+                        .map(|(k, v)| menu_line(k, v))
+                        .collect(),
+                )]);
+            }
+        };
+        match &self.zone_mode {
+            ZoneMode::Normal if self.zone_types_tab => {
+                flags.push("tab:types".to_string());
+                let types = &view.zone_types;
+                let sel = self
+                    .zone_type_cursor
+                    .min(types.len().saturating_sub(1));
+                rows = type_rows(self, types, "zone-type-row", sel);
+                match_count = types.len() as i32;
+                if let Some(t) = types.get(sel) {
+                    detail.title = Some(t.name.clone());
+                    detail.description = Some(if t.description.is_empty() {
+                        "(no description in defs)".to_string()
+                    } else {
+                        t.description.clone()
+                    });
+                    let existing =
+                        view.zones.iter().filter(|z| z.type_id == t.id).count();
+                    detail.stats = Some(vec![
+                        menu_line(
+                            "Personal zone",
+                            if t.can_be_personal {
+                                "can be personal"
+                            } else {
+                                "cannot be personal"
+                            },
+                        ),
+                        menu_line("Your zones of this type", &existing.to_string()),
+                        menu_line(
+                            "Options",
+                            if crate::zones::ZoneOptions::has_options(&t.id) {
+                                "asked at creation"
+                            } else {
+                                "none"
+                            },
+                        ),
+                    ]);
+                    let mut b = menu_button(
+                        "zone-new-type",
+                        "New zone of this type (Enter)",
+                        &[],
+                    );
+                    b.selected = true;
+                    buttons.push(b);
+                    if t.can_be_personal {
+                        buttons.push(menu_button(
+                            "zone-new-type-personal",
+                            "New personal zone of this type",
+                            &[],
+                        ));
+                    }
+                } else {
+                    detail.title = Some("Zone types".to_string());
+                }
+                buttons.push(menu_button("zone-close", "Close (Esc)", &[KEY_ESCAPE]));
+                notes.push(
+                    "Behavioral zone effects are state-only in the sim (declared); zones are real records with footprint, enable/display and overmap marker."
+                        .to_string(),
+                );
+            }
+            ZoneMode::Normal => {
+                flags.push("tab:zones".to_string());
+                rows = zone_rows(self);
+                if zones.is_empty() {
+                    list_note = "No Zones defined.".to_string();
+                }
+                if let Some(z) = zones.get(cursor) {
+                    zone_detail(&mut detail, z, view);
+                    let mut b = menu_button(
+                        "zone-edit",
+                        "Edit footprint (Enter)",
+                        &[KEY_ENTER],
+                    );
+                    b.selected = true;
+                    buttons.push(b);
+                    buttons.push(menu_button("zone-edit-name", "Rename zone", &[]));
+                    buttons.push(menu_button("zone-edit-type", "Edit type", &[]));
+                    if z.has_options {
+                        buttons.push(menu_button(
+                            "zone-edit-options",
+                            "Edit options/filter",
+                            &[],
+                        ));
+                    }
+                    if !z.is_vehicle {
+                        buttons.push(menu_button(
+                            "zone-edit-position",
+                            "Edit position",
+                            &[],
+                        ));
+                        buttons.push(menu_button(
+                            "zone-move-position",
+                            "Move position",
+                            &[],
+                        ));
+                    }
+                    if z.enabled {
+                        buttons.push(menu_button(
+                            "zone-disable",
+                            "Disable (d)",
+                            &['d' as i32],
+                        ));
+                    } else {
+                        buttons.push(menu_button(
+                            "zone-enable",
+                            "Enable (e)",
+                            &['e' as i32],
+                        ));
+                    }
+                    buttons.push(menu_button(
+                        "zone-display",
+                        if z.displayed {
+                            "Hide on map (t)"
+                        } else {
+                            "Show on map (t)"
+                        },
+                        &['t' as i32],
+                    ));
+                    buttons.push(menu_button(
+                        "zone-map",
+                        "Show on overmap (m)",
+                        &['m' as i32],
+                    ));
+                    let mut up = menu_button(
+                        "zone-move-up",
+                        "Move up (=)",
+                        &['=' as i32],
+                    );
+                    up.enabled = cursor > 0;
+                    buttons.push(up);
+                    let mut down = menu_button(
+                        "zone-move-down",
+                        "Move down (-)",
+                        &['-' as i32],
+                    );
+                    down.enabled = cursor + 1 < zones.len();
+                    buttons.push(down);
+                    buttons.push(menu_button(
+                        "zone-delete",
+                        "Delete zone (r)",
+                        &['r' as i32],
+                    ));
+                } else {
+                    detail.title = Some("Zones".to_string());
+                    detail.description = Some(
+                        "No Zones defined. Create one from a zone type."
+                            .to_string(),
+                    );
+                }
+                buttons.push(menu_button(
+                    "zone-new",
+                    "New zone... (a)",
+                    &['a' as i32],
+                ));
+                buttons.push(menu_button(
+                    "zone-new-personal",
+                    "New personal zone... (p)",
+                    &['p' as i32],
+                ));
+                buttons.push(menu_button(
+                    "zone-show-all",
+                    if self.zone_show_all {
+                        "Hide distant zones (s)"
+                    } else {
+                        "Show all zones (s)"
+                    },
+                    &['s' as i32],
+                ));
+                if zones.iter().any(|z| z.personal && !z.enabled) {
+                    buttons.push(menu_button(
+                        "zone-personal-enable",
+                        "Enable personal zones (z)",
+                        &['z' as i32],
+                    ));
+                }
+                if zones.iter().any(|z| z.personal && z.enabled) {
+                    buttons.push(menu_button(
+                        "zone-personal-disable",
+                        "Disable personal zones (x)",
+                        &['x' as i32],
+                    ));
+                }
+                buttons.push(menu_button("zone-close", "Close (Esc)", &[KEY_ESCAPE]));
+            }
+            ZoneMode::TypePick { flow, filter, cursor: pick } => {
+                flags.push("mode:type-pick".to_string());
+                if filter.editing() {
+                    flags.push("editing".to_string());
+                }
+                let types = self.zone_type_rows(view, flow, filter);
+                let sel = (*pick).min(types.len().saturating_sub(1));
+                rows = type_rows(self, &types, "zone-typepick-row", sel);
+                search_text = filter.effective().to_string();
+                match_count = types.len() as i32;
+                header = if flow.edit_id.is_some() {
+                    "Select new zone type".to_string()
+                } else if flow.personal {
+                    "Select personal zone type".to_string()
+                } else {
+                    "Select zone type".to_string()
+                };
+                if let Some(t) = types.get(sel) {
+                    detail.title = Some(t.name.clone());
+                    detail.description = Some(t.description.clone());
+                }
+                let mut b = menu_button(
+                    "zone-pick",
+                    "Pick type (Enter)",
+                    &[KEY_ENTER],
+                );
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button(
+                    "zone-cancel",
+                    "Cancel (Esc)",
+                    &[KEY_ESCAPE],
+                ));
+            }
+            ZoneMode::OptionsEntry { flow, buf } => {
+                flags.push("mode:options-entry".to_string());
+                rows = zone_rows(self);
+                let (prompt, yes_no) =
+                    crate::zones::ZoneOptions::prompt(&flow.type_id)
+                        .unwrap_or(("Zone options:", false));
+                detail.title = Some(prompt.to_string());
+                detail.description = Some(if yes_no {
+                    "Answer yes or no.".to_string()
+                } else {
+                    format!("{buf}▌")
+                });
+                header = "Zone options".to_string();
+                if yes_no {
+                    buttons.push(menu_button("zone-yes", "Yes (y)", &['y' as i32]));
+                    buttons.push(menu_button("zone-no", "No (n)", &['n' as i32]));
+                } else {
+                    let mut b = menu_button(
+                        "zone-confirm",
+                        "Confirm (Enter)",
+                        &[KEY_ENTER],
+                    );
+                    b.selected = true;
+                    buttons.push(b);
+                }
+                buttons.push(menu_button(
+                    "zone-cancel",
+                    "Cancel (Esc)",
+                    &[KEY_ESCAPE],
+                ));
+            }
+            ZoneMode::NameEntry { buf, .. } => {
+                flags.push("mode:name-entry".to_string());
+                rows = zone_rows(self);
+                detail.title = Some("Zone name:".to_string());
+                detail.description = Some(format!("{buf}▌"));
+                header = "Zone name".to_string();
+                let mut b = menu_button(
+                    "zone-confirm",
+                    "Confirm (Enter)",
+                    &[KEY_ENTER],
+                );
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button(
+                    "zone-cancel",
+                    "Cancel (Esc)",
+                    &[KEY_ESCAPE],
+                ));
+            }
+            ZoneMode::Position { first, cursor_pos, .. } => {
+                flags.push("mode:position".to_string());
+                rows = zone_rows(self);
+                detail.title = Some(
+                    if first.is_some() {
+                        "Select second point."
+                    } else {
+                        "Select first point."
+                    }
+                    .to_string(),
+                );
+                detail.description = Some(format!(
+                    "Cursor ({},{},{}). Move with the look-cursor keys, Enter sets the point.",
+                    cursor_pos[0], cursor_pos[1], cursor_pos[2]
+                ));
+                if let Some(f) = first {
+                    detail.stats = Some(vec![menu_line(
+                        "First point",
+                        &format!("({},{},{})", f[0], f[1], f[2]),
+                    )]);
+                }
+                header = "Paint zone footprint".to_string();
+                buttons.extend(dir_buttons("zone"));
+                let mut b = menu_button(
+                    "zone-confirm",
+                    "Set point (Enter)",
+                    &[KEY_ENTER],
+                );
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button(
+                    "zone-cancel",
+                    "Cancel (Esc)",
+                    &[KEY_ESCAPE],
+                ));
+            }
+            ZoneMode::MovePosition { cursor_pos, size, .. } => {
+                flags.push("mode:move-position".to_string());
+                rows = zone_rows(self);
+                detail.title = Some("Move position".to_string());
+                detail.description = Some(format!(
+                    "New start ({},{},{}), size {}x{}x{}. Enter confirms.",
+                    cursor_pos[0],
+                    cursor_pos[1],
+                    cursor_pos[2],
+                    size[0] + 1,
+                    size[1] + 1,
+                    size[2] + 1
+                ));
+                header = "Move zone footprint".to_string();
+                buttons.extend(dir_buttons("zone"));
+                let mut b = menu_button(
+                    "zone-confirm",
+                    "Confirm (Enter)",
+                    &[KEY_ENTER],
+                );
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button(
+                    "zone-cancel",
+                    "Cancel (Esc)",
+                    &[KEY_ESCAPE],
+                ));
+            }
+            ZoneMode::EditMenu { id, cursor: pick } => {
+                flags.push("mode:edit-menu".to_string());
+                let z = view.zones.iter().find(|z| z.id == *id);
+                let enabled = [
+                    true,
+                    true,
+                    z.is_some_and(|z| z.has_options),
+                    z.is_some_and(|z| !z.is_vehicle),
+                    z.is_some_and(|z| !z.is_vehicle),
+                ];
+                rows = [
+                    "Edit name",
+                    "Edit type",
+                    "Edit options/filter",
+                    "Edit position",
+                    "Move position",
+                ]
+                .iter()
+                .enumerate()
+                .map(|(i, label)| {
+                    let mut row = MenuRowT::default();
+                    row.id = Some(format!("zone-edit-entry-{i}"));
+                    row.label = Some(label.to_string());
+                    row.kind = MenuRowKind::Row;
+                    row.selected = i == *pick;
+                    row.enabled = enabled[i];
+                    row.ordinal = i as i32;
+                    row
+                })
+                .collect();
+                if let Some(z) = z {
+                    zone_detail(&mut detail, z, view);
+                }
+                header = "What do you want to change:".to_string();
+                buttons.push(menu_button(
+                    "zone-cancel",
+                    "Cancel (Esc)",
+                    &[KEY_ESCAPE],
+                ));
+            }
+            ZoneMode::SaveConfirm => {
+                flags.push("mode:save-confirm".to_string());
+                rows = zone_rows(self);
+                detail.title = Some("Save changes?".to_string());
+                detail.description = Some(
+                    "Yes keeps this session's zone edits; No reverts them."
+                        .to_string(),
+                );
+                header = "Save changes?".to_string();
+                let mut b = menu_button("zone-yes", "Yes (y)", &['y' as i32]);
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button("zone-no", "No (n)", &['n' as i32]));
+                buttons.push(menu_button(
+                    "zone-stay",
+                    "Stay (q)",
+                    &['q' as i32],
+                ));
+            }
+        }
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let mut out = self.menu_view_base("zones", "Zones");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "j/k move   Enter edit   a new   p personal   r delete   e/d enable/disable   s show all   Esc/q close"
+                .to_string(),
+        );
+        out.tabs = Some(tabs);
+        out.search_text = Some(search_text);
+        out.match_count = match_count;
+        out.detail = Some(Box::new(detail));
+        if !panels.is_empty() {
+            out.panels = Some(panels);
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(header);
+        out.list_note = Some(list_note);
+        out
+    }
+
     /// The command palette as a `MenuView` (slice 8b),
     /// mirroring `palette_html`: query text, the filtered
     /// entries windowed to the document's page around the
@@ -12521,12 +13680,18 @@ impl Ui {
         self.con_scroll = 0;
         if state == UiState::Construction {
             self.con_filter = TextFilter::default();
+            self.con_can_collapsed = false;
+            self.con_missing_collapsed = false;
         }
         self.zone_mode = ZoneMode::Normal;
         self.zone_notice.clear();
         if state == UiState::Zones {
             self.zone_show_all = false;
             self.zone_changed = false;
+            self.zone_types_tab = false;
+            self.zone_type_cursor = 0;
+            self.zone_zones_collapsed = false;
+            self.zone_types_collapsed = false;
         }
         if state != UiState::Overmap {
             self.overmap_zone_return = None;
@@ -13940,10 +15105,11 @@ impl Ui {
         let Some(src) = self.cursor_source() else {
             return false;
         };
-        let rows = if self.uni_source == InvSource::Ground {
-            &view.ground_rows
-        } else {
-            &view.carried_rows
+        let rows = match self.uni_source {
+            InvSource::Ground => &view.ground_rows,
+            InvSource::Adjacent => &view.adjacent_rows,
+            InvSource::Vehicle => return false,
+            _ => &view.carried_rows,
         };
         let Some(row) = rows.get(src) else {
             return false;
@@ -15913,6 +17079,12 @@ impl Ui {
             UiState::Inventory if self.uni_source == InvSource::Ground => {
                 &view.ground_rows
             }
+            UiState::Inventory if self.uni_source == InvSource::Adjacent => {
+                &view.adjacent_rows
+            }
+            UiState::Inventory if self.uni_source == InvSource::Vehicle => {
+                return false;
+            }
             _ => &view.carried_rows,
         };
         let Some(row) = rows.get(src) else {
@@ -16049,6 +17221,20 @@ impl Ui {
             {
                 &view.ground_rows
             }
+            // M4: Adjacent aggregates the surrounding tiles;
+            // Vehicle is honestly empty (no dragged vehicle);
+            // Container filters carried rows below (source
+            // indices stay carried indices, Worn shape).
+            UiState::Inventory
+                if modern_inv_early && self.uni_source == InvSource::Adjacent =>
+            {
+                &view.adjacent_rows
+            }
+            UiState::Inventory
+                if modern_inv_early && self.uni_source == InvSource::Vehicle =>
+            {
+                &[]
+            }
             // Lane M2: the verb selector's rows are the
             // world's eligibility-filtered set, not the
             // whole carried list.
@@ -16153,8 +17339,11 @@ impl Ui {
         self.sel_cache_key = Some(key);
         let filter = self.sel_effective_filter().to_lowercase();
         let worn_only = modern_inv && self.uni_source == InvSource::Worn;
+        let container_only =
+            modern_inv && self.uni_source == InvSource::Container;
         let mut idx: Vec<usize> = (0..src.len())
             .filter(|&i| !worn_only || src[i].worn)
+            .filter(|&i| !container_only || src[i].container_capacity_ml > 0)
             .filter(|&i| filter.is_empty() || src[i].name.to_lowercase().contains(&filter))
             .filter(|&i| {
                 tab == 0 || inventory_tab_for_category(&src[i].category) == tab
@@ -16464,7 +17653,7 @@ impl Ui {
             UiState::Mutations => self.mutation_cursor_rows(_view).len(),
             UiState::BodyStatus => _view.part_rows.len(),
             UiState::SortArmor => self.sort_display_rows(_view).len(),
-            UiState::Construction => self.construction_display_rows(_view).len(),
+            UiState::Construction => self.construction_cursor_rows(_view).len(),
             UiState::Zones => self.zone_display_rows(_view).len(),
             UiState::AutoPickup
             | UiState::Safemode
@@ -25760,12 +26949,252 @@ impl Ui {
             .collect()
     }
 
+    /// M4 Modern construction rows: the Classic display
+    /// rows partitioned can-build first (mockup 09
+    /// sections, corpus order inside each), with the
+    /// search text narrowing live inside the current
+    /// category tab (mouse search; Enter still commits to
+    /// the FILTER tab exactly as Classic). The Modern
+    /// cursor walks this order; Classic walks
+    /// `construction_display_rows` unchanged.
+    pub fn construction_modern_rows(
+        &self,
+        view: &UiView,
+    ) -> Vec<crate::construction::UiConstructionGroup> {
+        let mut rows = self.construction_display_rows(view);
+        let filter = self.con_filter.effective().to_lowercase();
+        let on_filter_tab = view
+            .construction
+            .categories
+            .get(self.con_tab)
+            .is_some_and(|(id, _)| id == "FILTER");
+        if !filter.is_empty() && !on_filter_tab {
+            rows.retain(|g| g.name.to_lowercase().contains(&filter));
+        }
+        // Stable partition: buildable first.
+        rows.sort_by_key(|g| !g.buildable);
+        rows
+    }
+
+    fn construction_cursor_rows(
+        &self,
+        view: &UiView,
+    ) -> Vec<crate::construction::UiConstructionGroup> {
+        if self.modern_remaining() {
+            self.construction_modern_rows(view)
+        } else {
+            self.construction_display_rows(view)
+        }
+    }
+
+    // ---- M4 mouse selection (menu-action dispatch) ----
+
+    pub fn con_open_search(&mut self) -> bool {
+        if self.state != UiState::Construction || !self.modern_remaining() {
+            return false;
+        }
+        if self.con_filter.editing() {
+            return false;
+        }
+        self.con_filter.open_edit()
+    }
+    pub fn set_con_tab(&mut self, tab: usize, view: &UiView) -> bool {
+        if self.state != UiState::Construction
+            || !self.modern_remaining()
+            || tab >= view.construction.categories.len()
+            || tab == self.con_tab
+        {
+            return false;
+        }
+        self.con_tab = tab;
+        self.cursor = 0;
+        self.con_scroll = 0;
+        true
+    }
+    pub fn toggle_con_section(&mut self, missing: bool) -> bool {
+        if self.state != UiState::Construction || !self.modern_remaining() {
+            return false;
+        }
+        if missing {
+            self.con_missing_collapsed = !self.con_missing_collapsed;
+        } else {
+            self.con_can_collapsed = !self.con_can_collapsed;
+        }
+        true
+    }
+    pub fn con_click_row(&mut self, view: &UiView, ordinal: usize) -> bool {
+        if self.state != UiState::Construction || !self.modern_remaining() {
+            return false;
+        }
+        let rows = self.construction_modern_rows(view);
+        let Some(g) = rows.get(ordinal) else {
+            return false;
+        };
+        self.con_last_group = Some(g.group_id.clone());
+        let changed = self.cursor != ordinal;
+        self.cursor = ordinal;
+        self.con_scroll = 0;
+        changed
+    }
+    pub fn set_zone_types_tab(&mut self, types: bool) -> bool {
+        if self.state != UiState::Zones
+            || !self.modern_remaining()
+            || self.zone_mode != ZoneMode::Normal
+            || types == self.zone_types_tab
+        {
+            return false;
+        }
+        self.zone_types_tab = types;
+        true
+    }
+    pub fn toggle_zone_section(&mut self, types: bool) -> bool {
+        if self.state != UiState::Zones || !self.modern_remaining() {
+            return false;
+        }
+        if types {
+            self.zone_types_collapsed = !self.zone_types_collapsed;
+        } else {
+            self.zone_zones_collapsed = !self.zone_zones_collapsed;
+        }
+        true
+    }
+    pub fn zone_click_row(&mut self, view: &UiView, id: u32) -> bool {
+        if self.state != UiState::Zones || !self.modern_remaining() {
+            return false;
+        }
+        let rows = self.zone_display_rows(view);
+        let Some(i) = rows.iter().position(|z| z.id == id) else {
+            return false;
+        };
+        let changed = self.cursor != i || self.zone_types_tab;
+        self.cursor = i;
+        self.zone_types_tab = false;
+        changed
+    }
+    pub fn zone_click_type(&mut self, view: &UiView, ordinal: usize) -> bool {
+        if self.state != UiState::Zones || !self.modern_remaining() {
+            return false;
+        }
+        if ordinal >= view.zone_types.len() {
+            return false;
+        }
+        let changed = self.zone_type_cursor != ordinal;
+        self.zone_type_cursor = ordinal;
+        changed
+    }
+    pub fn zone_click_typepick(&mut self, view: &UiView, ordinal: usize) -> bool {
+        if self.state != UiState::Zones || !self.modern_remaining() {
+            return false;
+        }
+        let ZoneMode::TypePick { flow, filter, cursor } =
+            self.zone_mode.clone()
+        else {
+            return false;
+        };
+        if ordinal >= self.zone_type_rows(view, &flow, &filter).len() {
+            return false;
+        }
+        let changed = cursor != ordinal;
+        self.zone_mode = ZoneMode::TypePick {
+            flow,
+            filter,
+            cursor: ordinal,
+        };
+        changed
+    }
+    pub fn zone_open_search(&mut self) -> bool {
+        if self.state != UiState::Zones || !self.modern_remaining() {
+            return false;
+        }
+        let ZoneMode::TypePick { flow, mut filter, cursor } =
+            self.zone_mode.clone()
+        else {
+            return false;
+        };
+        if filter.editing() {
+            return false;
+        }
+        filter.open_edit();
+        self.zone_mode = ZoneMode::TypePick { flow, filter, cursor };
+        true
+    }
+    /// Mouse edit-submenu entry (detail buttons / edit-menu
+    /// rows): the same zone_edit_pick the Classic edit
+    /// uilist runs, revalidated against the cursor zone.
+    pub fn zone_mouse_edit_pick(
+        &mut self,
+        view: &UiView,
+        idx: usize,
+    ) -> Option<ZoneAction> {
+        if self.state != UiState::Zones || !self.modern_remaining() {
+            return None;
+        }
+        let row = match &self.zone_mode {
+            ZoneMode::Normal => {
+                self.zone_display_rows(view).get(self.cursor).cloned()?
+            }
+            ZoneMode::EditMenu { id, .. } => {
+                view.zones.iter().find(|z| z.id == *id).cloned()?
+            }
+            _ => return None,
+        };
+        let enabled = [
+            true,
+            true,
+            row.has_options,
+            !row.is_vehicle,
+            !row.is_vehicle,
+        ];
+        if idx >= enabled.len() || !enabled[idx] {
+            return None;
+        }
+        let (_, action) = self.zone_edit_pick(view, &row, idx);
+        action
+    }
+    /// Mouse "new zone of this type" from the Zone types
+    /// tab: enters the Classic add flow at the options /
+    /// name step for the selected type (zone_pick_type,
+    /// shared with the type picker's Enter).
+    pub fn zone_start_add_type(
+        &mut self,
+        view: &UiView,
+        personal: bool,
+    ) -> Option<ZoneAction> {
+        if self.state != UiState::Zones
+            || !self.modern_remaining()
+            || self.zone_mode != ZoneMode::Normal
+        {
+            return None;
+        }
+        let row = view.zone_types.get(self.zone_type_cursor)?.clone();
+        if personal && !row.can_be_personal {
+            return None;
+        }
+        let flow = ZoneFlow {
+            personal,
+            ..Default::default()
+        };
+        let (_, action) = self.zone_pick_type(flow, &row);
+        action
+    }
+    /// Land back on the Zones tab (add completed from
+    /// the Zone types tab; Modern presentation only).
+    pub fn zone_show_zones_tab(&mut self) {
+        self.zone_types_tab = false;
+    }
+    pub fn zone_mode(&self) -> ZoneMode {
+        self.zone_mode.clone()
+    }
+    pub fn zone_show_all(&self) -> bool {
+        self.zone_show_all
+    }
+
     /// Restore the construction cursor to the last
     /// selected group (CDDA uistate last_construction),
     /// called by the opener once the view exists.
     pub fn restore_construction_cursor(&mut self, view: &UiView) {
         if let Some(last) = self.con_last_group.clone() {
-            let rows = self.construction_display_rows(view);
+            let rows = self.construction_cursor_rows(view);
             if let Some(i) = rows.iter().position(|g| g.group_id == last) {
                 self.cursor = i;
             }
@@ -25857,7 +27286,7 @@ impl Ui {
             }
             return (changed, None);
         }
-        let rows = self.construction_display_rows(view);
+        let rows = self.construction_cursor_rows(view);
         let len = rows.len();
         if self.cursor >= len {
             self.cursor = len.saturating_sub(1);
@@ -26119,36 +27548,7 @@ impl Ui {
                         let Some(row) = rows.get(cursor).cloned() else {
                             return (false, None);
                         };
-                        let mut flow = flow;
-                        flow.type_id = row.id.clone();
-                        flow.options = Default::default();
-                        // Options query at creation
-                        // (query_at_creation), then name
-                        // (add) or straight to the edit
-                        // action (edit type).
-                        if crate::zones::ZoneOptions::has_options(&row.id) {
-                            self.zone_mode = ZoneMode::OptionsEntry {
-                                flow,
-                                buf: String::new(),
-                            };
-                        } else if let Some(id) = flow.edit_id {
-                            self.zone_mode = ZoneMode::Normal;
-                            self.zone_changed = true;
-                            return (
-                                true,
-                                Some(ZoneAction::EditType {
-                                    id,
-                                    type_id: row.id,
-                                    options: flow.options,
-                                }),
-                            );
-                        } else {
-                            self.zone_mode = ZoneMode::NameEntry {
-                                buf: row.name.clone(),
-                                flow,
-                            };
-                        }
-                        return (true, None);
+                        return self.zone_pick_type(flow, &row);
                     }
                     _ => {}
                 }
@@ -26422,6 +27822,48 @@ impl Ui {
             }
             ZoneMode::Normal => {}
         }
+        // M4 Zone types tab (Modern presentation): j/k and
+        // arrows walk the type list, Enter starts the add
+        // flow for the selected type; Esc/q/a/p/s keep
+        // their manager meanings below. Other manager keys
+        // are no-ops here (assistant default: they act on
+        // the zone list, which this tab is not showing).
+        if self.zone_types_tab && self.modern_remaining() {
+            let len = view.zone_types.len();
+            let nav = match key_code {
+                k if k == KEY_UP => Some(-1),
+                k if k == KEY_DOWN => Some(1),
+                k if k == KEY_PAGE_UP => Some(-10),
+                k if k == KEY_PAGE_DOWN => Some(10),
+                _ => match ch {
+                    Some('k') => Some(-1),
+                    Some('j') => Some(1),
+                    _ => None,
+                },
+            };
+            if let Some(delta) = nav {
+                if len == 0 {
+                    return (false, None);
+                }
+                self.zone_type_cursor = (self.zone_type_cursor as i32 + delta)
+                    .clamp(0, len.saturating_sub(1) as i32)
+                    as usize;
+                return (true, None);
+            }
+            if key_code == KEY_ENTER {
+                if let Some(row) =
+                    view.zone_types.get(self.zone_type_cursor).cloned()
+                {
+                    return self.zone_pick_type(ZoneFlow::default(), &row);
+                }
+                return (false, None);
+            }
+            if !matches!(ch, Some('q' | 'Q' | ' ' | 'a' | 'A' | 'p' | 'P' | 's' | 'S'))
+                && key_code != KEY_ESCAPE
+            {
+                return (false, None);
+            }
+        }
         // Manager list keys (ZONES_MANAGER context).
         let rows = self.zone_display_rows(view);
         let len = rows.len();
@@ -26605,6 +28047,44 @@ impl Ui {
         } else {
             self.state = UiState::Gameplay;
             None
+        }
+    }
+
+    /// Pick a zone type in a create/edit flow: options
+    /// query at creation (query_at_creation), then name
+    /// (add) or straight to the edit action (edit type).
+    /// Shared by the type picker's Enter and the Modern
+    /// Zone types tab's New-zone buttons.
+    fn zone_pick_type(
+        &mut self,
+        mut flow: ZoneFlow,
+        row: &UiZoneTypeRow,
+    ) -> (bool, Option<ZoneAction>) {
+        flow.type_id = row.id.clone();
+        flow.options = Default::default();
+        if crate::zones::ZoneOptions::has_options(&row.id) {
+            self.zone_mode = ZoneMode::OptionsEntry {
+                flow,
+                buf: String::new(),
+            };
+            (true, None)
+        } else if let Some(id) = flow.edit_id {
+            self.zone_mode = ZoneMode::Normal;
+            self.zone_changed = true;
+            (
+                true,
+                Some(ZoneAction::EditType {
+                    id,
+                    type_id: row.id.clone(),
+                    options: flow.options,
+                }),
+            )
+        } else {
+            self.zone_mode = ZoneMode::NameEntry {
+                buf: row.name.clone(),
+                flow,
+            };
+            (true, None)
         }
     }
 

@@ -4025,7 +4025,7 @@ impl World {
         // per-stack damage model). Publish recomputes
         // after sel_ensure settles the cursor.
         let repair_offer = if self.ui.state() == UiState::Inventory
-            && self.ui.uni_source() != crate::ui::InvSource::Ground
+            && !self.ui.uni_source().is_noncarried()
         {
             self.ui
                 .cursor_source()
@@ -4163,6 +4163,21 @@ impl World {
             (self.zone_rows(reg), self.zone_type_rows(reg))
         } else {
             (Vec::new(), Vec::new())
+        };
+        let zone_footprint = if self.ui.state() == UiState::Zones {
+            self.zone_footprint_view(reg, &zones)
+        } else {
+            None
+        };
+        // M4 Adjacent browse rows (surrounding aggregate).
+        let adjacent_rows = if self.ui.state() == UiState::Inventory {
+            self.adv_pane_view(reg, crate::ui::AdvSource::Around)
+                .rows
+                .into_iter()
+                .map(|r| r.row)
+                .collect()
+        } else {
+            Vec::new()
         };
         // Slice 8 manager data: clones while a manager is
         // up (small state; colors is Ui-owned).
@@ -4307,6 +4322,8 @@ impl World {
             },
             construction,
             zones,
+            zone_footprint,
+            adjacent_rows,
             zone_types,
             managers,
             chargen,
@@ -5230,6 +5247,128 @@ impl World {
         rows
     }
 
+    /// M4 zone footprint preview: windowed cells around
+    /// the selected zone / painting rect with terrain or
+    /// furniture sprite ids, fallback glyphs, zone and
+    /// player masks. Panel-lines interim on the wire; the
+    /// per-cell data is the M5 MenuGrid cell shape.
+    pub fn zone_footprint_view(
+        &self,
+        reg: &DefRegistry,
+        zones: &[crate::ui::UiZoneRow],
+    ) -> Option<crate::ui::UiZoneFootprint> {
+        use crate::ui::ZoneMode;
+        let player = self.player_pos().unwrap_or([0, 0, 0]);
+        let shown: Vec<&crate::ui::UiZoneRow> = zones
+            .iter()
+            .filter(|z| {
+                self.ui.zone_show_all()
+                    || crate::zones::rl_dist(player, z.center)
+                        <= crate::zones::MAX_VIEW_DISTANCE
+            })
+            .collect();
+        let selected = shown
+            .get(self.ui.cursor().min(shown.len().saturating_sub(1)))
+            .copied();
+        let (title, start, end) = match self.ui.zone_mode() {
+            ZoneMode::Position { first, cursor_pos, .. } => {
+                let a = first.unwrap_or(cursor_pos);
+                (
+                    "FOOTPRINT".to_string(),
+                    [a[0].min(cursor_pos[0]), a[1].min(cursor_pos[1]), cursor_pos[2]],
+                    [a[0].max(cursor_pos[0]), a[1].max(cursor_pos[1]), cursor_pos[2]],
+                )
+            }
+            ZoneMode::MovePosition { cursor_pos, size, .. } => (
+                "FOOTPRINT".to_string(),
+                cursor_pos,
+                [
+                    cursor_pos[0] + size[0],
+                    cursor_pos[1] + size[1],
+                    cursor_pos[2] + size[2],
+                ],
+            ),
+            ZoneMode::EditMenu { id, .. } => {
+                let z = zones.iter().find(|z| z.id == id)?;
+                (format!("FOOTPRINT: {}", z.name), z.start, z.end)
+            }
+            _ => {
+                let z = selected?;
+                (format!("FOOTPRINT: {}", z.name), z.start, z.end)
+            }
+        };
+        // Window: rect + 2 margin, capped 25x15 centred on
+        // the rect (assistant default; clipping is noted).
+        let (mut x0, mut x1) = (start[0] - 2, end[0] + 2);
+        let (mut y0, mut y1) = (start[1] - 2, end[1] + 2);
+        let mut clipped = false;
+        if x1 - x0 + 1 > 25 {
+            let c = (start[0] + end[0]) / 2;
+            x0 = c - 12;
+            x1 = c + 12;
+            clipped = true;
+        }
+        if y1 - y0 + 1 > 15 {
+            let c = (start[1] + end[1]) / 2;
+            y0 = c - 7;
+            y1 = c + 7;
+            clipped = true;
+        }
+        let z = start[2];
+        let string_id = |kind: Kind, id: Option<u32>| -> String {
+            id.and_then(|id| reg.def_by_id(kind, id))
+                .map(|d| d.string_id.clone())
+                .unwrap_or_default()
+        };
+        let mut rows = Vec::new();
+        for y in y0..=y1 {
+            let mut glyphs = String::new();
+            let mut sprite_ids = Vec::new();
+            let mut zone_mask = String::new();
+            let mut player_mask = String::new();
+            for x in x0..=x1 {
+                let pos = [x, y, z];
+                let terrain = string_id(Kind::Terrain, self.terrain_at(pos));
+                let furniture =
+                    string_id(Kind::Furniture, self.furniture_at(pos));
+                glyphs.push(crate::editmap::glyph_for(&terrain, &furniture));
+                sprite_ids.push(if furniture.is_empty() {
+                    terrain
+                } else {
+                    furniture
+                });
+                zone_mask.push(
+                    if x >= start[0] && x <= end[0] && y >= start[1] && y <= end[1] {
+                        'Z'
+                    } else {
+                        '.'
+                    },
+                );
+                player_mask.push(if pos == player { '@' } else { '.' });
+            }
+            rows.push(crate::ui::UiZoneFootprintRow {
+                glyphs,
+                sprite_ids,
+                zone_mask,
+                player_mask,
+            });
+        }
+        Some(crate::ui::UiZoneFootprint {
+            title,
+            note: if clipped {
+                format!(
+                    "Preview clipped; footprint is {}x{}x{}.",
+                    end[0] - start[0] + 1,
+                    end[1] - start[1] + 1,
+                    end[2] - start[2] + 1
+                )
+            } else {
+                String::new()
+            },
+            rows,
+        })
+    }
+
     pub fn overmap_view(&self, reg: &DefRegistry) -> crate::overmap::OvermapView {
         use crate::overmap::{classify, note_display, omt_of, oter_info, CellCounts, OMT_TILES};
         let player = self.player_pos().map(omt_of).unwrap_or([0, 0, 0]);
@@ -6034,9 +6173,9 @@ impl World {
             // follow the global style (Modern documents).
             // SortArmor stays interim (Modern `+` routes
             // to Equipment; declared fallback).
+            // M4: Construction/Zones follow the global
+            // style (Modern documents, mockups 09/10).
             | UiState::SortArmor
-            | UiState::Construction
-            | UiState::Zones
             | UiState::AutoPickup
             | UiState::Safemode
             | UiState::AutoNotes
@@ -6108,8 +6247,9 @@ impl World {
                     // the settled cursor.
                     self.ui.sel_ensure(&view);
                     let mut view = view.clone();
-                    let ground =
-                        self.ui.uni_source() == crate::ui::InvSource::Ground;
+                    // Non-carried sources (Ground/Adjacent/
+                    // Vehicle): no carried verbs or repair.
+                    let ground = self.ui.uni_source().is_noncarried();
                     let entries = if ground {
                         Vec::new()
                     } else {
@@ -6171,6 +6311,11 @@ impl World {
                 UiState::Medical | UiState::BodyStatus => {
                     self.ui.medical_menu_view(&view)
                 }
+                // M4 Construction / Zones.
+                UiState::Construction => {
+                    self.ui.construction_menu_view(&view)
+                }
+                UiState::Zones => self.ui.zones_menu_view(&view),
                 UiState::Gameplay
                 | UiState::ActionMenu
                 | UiState::Overmap
@@ -6179,8 +6324,6 @@ impl World {
                 | UiState::Diary
                 | UiState::Scores
                 | UiState::SortArmor
-                | UiState::Construction
-                | UiState::Zones
                 | UiState::AutoPickup
                 | UiState::Safemode
                 | UiState::AutoNotes

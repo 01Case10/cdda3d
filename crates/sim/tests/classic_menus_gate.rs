@@ -2592,28 +2592,27 @@ fn zones_personal_reorder_and_edit() {
     assert_eq!(world.game_turn, turn, "zones edits are not turns");
 }
 
-/// Interim Modern (slice 7): Construction and Zones
-/// render the Classic grid under global Modern with no
-/// MenuView/HudView publish — explicit interim behaviour,
-/// not Modern equivalence.
+/// M4 Modern (mockups 09/10): Construction and Zones
+/// publish their MenuView + seated HUD under global
+/// Modern; Classic legs above are unchanged.
 #[test]
-fn interim_modern_slice7_use_classic_grid() {
-    for (opener, want, token) in [
-        ('*', "Construction", "Construction"),
-        ('Y', "Zones", "Zones manager"),
+fn modern_m4_slice7_publish() {
+    for (opener, want, menu_id) in [
+        ('*', "Construction", "construction"),
+        ('Y', "Zones", "zones"),
     ] {
         let (mut world, reg) = build_lab(MenuStyle::Modern);
         let msgs = world.apply_input(&reg, &key(opener));
         assert_eq!(state(&world), want, "{opener}: {:?}", rows(&world));
+        let published = msgs.iter().find_map(|m| match m {
+            MessageT::MenuView(v) => v.menu_id.clone(),
+            _ => None,
+        });
+        assert_eq!(published.as_deref(), Some(menu_id), "M4 publish {want}");
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-            "no MenuView for interim {want}"
+            msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "HUD seating for {want}"
         );
-        assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-            "no HudView seating for interim {want}"
-        );
-        assert!(contains(&world, token), "{want}: {:?}", rows(&world));
         world.apply_input(&reg, &code(KEY_ESCAPE));
         assert_eq!(state(&world), "Gameplay", "{want} Esc closes");
     }

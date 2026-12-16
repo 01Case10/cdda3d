@@ -2255,8 +2255,9 @@ fn t_ovm_open_and_cursor() {
 /// Classic `/` (CDDA `advinv`) is a real two-pane screen
 /// (ADVANCED_INVENTORY sources, Enter moves single).
 /// M2 Modern: `/` is the unified two-source mode
-/// (Carried/Worn/Ground live; adjacent/vehicle/container
-/// honest-disabled until M4) publishing MenuView+HudView;
+/// publishing MenuView+HudView; M4 completes the
+/// Adjacent/Vehicle/Container sources (vehicle = the
+/// Classic dragged-vehicle refusal, live not disabled);
 /// execution is the same execute_adv_action.
 #[test]
 fn t_adv_two_pane_move() {
@@ -2333,6 +2334,149 @@ fn t_adv_two_pane_move() {
         sim::ui::UiState::Pickup,
         "FO4 transfer remains Modern's pickup screen"
     );
+
+    // (c) M4 sources: Adjacent/Vehicle/Container live in
+    // two-source mode, same refusals/volume as Classic.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    let backpack = reg.id_of(sim::Kind::Item, "backpack");
+    let rock = reg.id_of(sim::Kind::Item, "rock");
+    w.container_add(backpack, rock, 2);
+    let msgs = w.apply_input(&reg, &key_input('/'));
+    let buttons = m3_buttons(&msgs);
+    for slug in ["adjacent", "vehicle", "container"] {
+        let b = buttons
+            .iter()
+            .find(|(id, _, _)| id == &format!("uni-adv-src-{slug}"))
+            .unwrap_or_else(|| panic!("{slug} source button: {buttons:?}"));
+        assert!(b.2, "{slug} source live (not M4-disabled): {b:?}");
+        assert!(!b.1.contains("(M4)"), "{slug} label clean: {b:?}");
+    }
+    // Vehicle: live button, Classic refusal by name, source
+    // unchanged, no turn.
+    let turn = w.game_turn;
+    let msgs = menu_action(&mut w, &reg, "uni-adv-src-vehicle");
+    let view = published_menu(&msgs).expect("vehicle refusal republishes");
+    assert!(
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "source-a:carried"),
+        "vehicle refusal keeps carried source: {:?}",
+        view.flags
+    );
+    let notes = format!("{:?}", view.detail.as_ref().unwrap().notes);
+    assert!(notes.contains("aren't dragging a vehicle"), "named refusal: {notes}");
+    assert_eq!(w.game_turn, turn, "refusal is not a turn");
+    // Adjacent: focus right pane, Adjacent source aggregates
+    // the surrounding tiles (west hammer), Enter moves it.
+    drive(&mut w, &reg, "l");
+    let msgs = menu_action(&mut w, &reg, "uni-adv-src-adjacent");
+    let view = published_menu(&msgs).expect("adjacent republishes");
+    assert!(
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "source-b:adjacent"),
+        "adjacent source-b: {:?}",
+        view.flags
+    );
+    assert!(
+        view.rows_b.as_deref().unwrap_or(&[]).iter()
+            .any(|r| r.label.as_deref() == Some("hammer")),
+        "adjacent rows carry the west hammer"
+    );
+    w.apply_input(&reg, &enter_input());
+    assert_eq!(w.game_turn, turn + 1, "adjacent move one turn");
+    assert!(w.tile_stacks([7, 8, 0]).is_empty(), "hammer moved from adjacent");
+    // Container: focus left (carried), select backpack row,
+    // Container source enters it; move rock out to ground.
+    drive(&mut w, &reg, "h");
+    let msgs = w.ui_messages(&reg);
+    let view = published_menu(&msgs).unwrap();
+    let bp_row = view.rows.as_deref().unwrap_or(&[]).iter()
+        .find(|r| r.label.as_deref().unwrap_or("").contains("backpack"))
+        .expect("backpack row").id.clone().unwrap();
+    menu_action(&mut w, &reg, &bp_row);
+    let msgs = menu_action(&mut w, &reg, "uni-adv-src-container");
+    let view = published_menu(&msgs).expect("container republishes");
+    assert!(
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "source-a:container"),
+        "container source-a: {:?}",
+        view.flags
+    );
+    assert!(
+        view.rows.as_deref().unwrap_or(&[]).iter()
+            .any(|r| r.label.as_deref() == Some("rock")),
+        "container rows show contents"
+    );
+    // Right pane still Adjacent: move into it refuses by
+    // name (Classic AIM_ALL bounded refusal), no turn.
+    let turn = w.game_turn;
+    let msgs = w.apply_input(&reg, &enter_input());
+    let notes = format!("{:?}", published_menu(&msgs).unwrap().detail.as_ref().unwrap().notes);
+    assert!(notes.contains("can't put items there"), "adjacent dest refusal: {notes}");
+    assert_eq!(w.game_turn, turn);
+    // Ground dest: rock moves container -> ground, one turn.
+    drive(&mut w, &reg, "l");
+    menu_action(&mut w, &reg, "uni-adv-src-ground");
+    drive(&mut w, &reg, "h");
+    w.apply_input(&reg, &enter_input());
+    assert_eq!(w.game_turn, turn + 1, "container->ground one turn");
+    assert_eq!(w.container_contents(backpack), &[(rock, 1)], "one rock left inside");
+    assert!(
+        w.tile_stacks([8, 8, 0]).iter().any(|&(id, n)| id == rock && n >= 1),
+        "rock on the ground tile"
+    );
+    // Parent return (x) leaves the container pane.
+    let msgs = drive_msgs(&mut w, &reg, "x");
+    let view = published_menu(&msgs).expect("parent republishes");
+    assert!(
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "source-a:carried"),
+        "parent back to carried: {:?}",
+        view.flags
+    );
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
+
+    // (d) M4 browse sources: Adjacent/Vehicle/Container tabs
+    // live on the unified browse screen.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    w.container_add(backpack, rock, 1);
+    let msgs = w.apply_input(&reg, &key_input('i'));
+    let view = published_menu(&msgs).unwrap();
+    for slug in ["adjacent", "vehicle", "container"] {
+        let tab = view.subtabs.as_deref().unwrap_or(&[]).iter()
+            .find(|r| r.id.as_deref() == Some(&format!("uni-src-{slug}")))
+            .unwrap_or_else(|| panic!("{slug} browse tab"));
+        assert!(tab.enabled, "{slug} browse tab live");
+        assert!(!tab.label.as_deref().unwrap_or("").contains("(M4)"), "{slug} label clean");
+    }
+    let msgs = menu_action(&mut w, &reg, "uni-src-adjacent");
+    let view = published_menu(&msgs).expect("adjacent browse");
+    assert!(view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "source-a:adjacent"));
+    assert!(
+        view.rows.as_deref().unwrap_or(&[]).iter()
+            .any(|r| r.label.as_deref() == Some("hammer")),
+        "adjacent browse rows"
+    );
+    let msgs = menu_action(&mut w, &reg, "uni-src-vehicle");
+    let view = published_menu(&msgs).expect("vehicle browse");
+    assert!(view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "source-a:vehicle"));
+    let detail = format!("{:?}", view.detail);
+    assert!(detail.contains("dragging a vehicle"), "vehicle honest empty: {detail}");
+    let msgs = menu_action(&mut w, &reg, "uni-src-container");
+    let view = published_menu(&msgs).expect("container browse");
+    assert!(view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "source-a:container"));
+    assert!(
+        view.rows.as_deref().unwrap_or(&[]).iter()
+            .any(|r| r.label.as_deref().unwrap_or("").contains("backpack")),
+        "container browse lists carried containers"
+    );
+    // Drill-in still works from the Container source (M2 o).
+    let msgs = menu_action(&mut w, &reg, "uni-open-container");
+    let view = published_menu(&msgs).expect("drill-in republishes");
+    assert!(
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "mode:container"),
+        "container drill-in: {:?}",
+        view.flags
+    );
+    w.apply_input(&reg, &esc_input());
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
 }
 
 /// MIS-01/02/09 (landed): missions (`M`), factions
@@ -2444,13 +2588,9 @@ fn t_mis_bionics_mutations_medical_sort_armor_open() {
 
 /// MIS-07/08 (landed): construction (`*`) and zones
 /// (`Y`) open real Classic screens over bounded sim
-/// state (Classic-menus slice 7: construction.cpp
-/// construction_menu over the imported corpus; game.cpp
-/// zones_manager over real zone state). INTERIM Modern
-/// leg, stated explicitly: no Modern renderer/MenuView
-/// yet, so under global Modern they render the Classic
-/// grid with no HudView seating — this asserts that
-/// interim behaviour, NOT Modern equivalence.
+/// state (Classic-menus slice 7). M4 Modern leg: both
+/// publish their MenuView + seated HUD (t_con_build /
+/// t_zone_edit gate the capabilities).
 #[test]
 fn t_mis_stubs_open() {
     // (a) Classic: */Y open their screens, no turn.
@@ -2468,24 +2608,19 @@ fn t_mis_stubs_open() {
         assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
     }
     assert_eq!(classic.game_turn, turn, "info screens are not turns");
-    // (b) Modern interim: same Classic grids, no publish.
+    // (b) M4 Modern: MenuView + seated HUD, no interim grid.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
-    for (opener, want, token) in [
-        ('*', sim::ui::UiState::Construction, "Construction"),
-        ('Y', sim::ui::UiState::Zones, "Zones manager"),
+    for (opener, want, menu_id) in [
+        ('*', sim::ui::UiState::Construction, "construction"),
+        ('Y', sim::ui::UiState::Zones, "zones"),
     ] {
         let msgs = modern.apply_input(&reg, &key_input(opener));
-        assert_eq!(modern.ui_state(), want, "Modern interim {opener}");
+        assert_eq!(modern.ui_state(), want, "Modern M4 {opener}");
+        assert_eq!(m2_menu_id(&msgs), menu_id, "Modern M4 {opener} publish");
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-            "interim: no MenuView for {want:?} yet"
+            msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "Modern M4 {opener}: HUD seated"
         );
-        assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-            "interim: no HudView seating for {want:?} yet"
-        );
-        let rows = modern.ui_grid().row_strings();
-        assert!(contains(&rows, token), "Modern interim {opener}: {rows:?}");
         modern.apply_input(&reg, &esc_input());
         assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
     }
@@ -3122,7 +3257,7 @@ fn t_unified_entry_modes() {
     assert!(m2_flags(&msgs).iter().any(|f| f == "source-a:carried"));
     let view = published_menu(&msgs).unwrap();
     assert!(view.subtabs.as_ref().is_some_and(|t| t.iter().any(|r| r.id.as_deref() == Some("uni-src-worn"))), "source picker");
-    assert!(view.subtabs.as_ref().is_some_and(|t| t.iter().any(|r| r.id.as_deref() == Some("uni-src-adjacent") && !r.enabled)), "adjacent honest-disabled until M4");
+    assert!(view.subtabs.as_ref().is_some_and(|t| t.iter().any(|r| r.id.as_deref() == Some("uni-src-adjacent") && r.enabled)), "adjacent live in M4");
     // Enter/%: no separate menu; verbs focus in detail.
     let msgs = w.apply_input(&reg, &enter_input());
     assert_eq!(w.ui_state(), sim::ui::UiState::Inventory, "Enter stays on unified screen");
@@ -3926,4 +4061,369 @@ fn t_armor_reorder() {
         [id("dress_shirt"), id("backpack"), id("kevlar"), id("jeans"), id("sneakers")],
         "Classic splice same order"
     );
+}
+
+// ---------------------------------------------------------------------
+// Modern menus M4 (plan §3 rows 9/10, §4 M4): Construction (*),
+// Zones (Y) as Modern Blitz documents over the Classic slice-7
+// sim state; unified sources completed in t_adv_two_pane_move.
+// Classic legs are the parity oracle (execute_construction_action
+// / execute_zone_action shared).
+// ---------------------------------------------------------------------
+
+#[test]
+fn t_con_build() {
+    // Modern: * publishes construction MenuView + seated HUD,
+    // category tabs from the real corpus, can-build vs missing
+    // collapsible sections.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    m2_add(&mut w, &reg, "chair_wood", 1);
+    let turn = w.game_turn;
+    let msgs = w.apply_input(&reg, &key_input('*'));
+    assert_eq!(w.ui_state(), sim::ui::UiState::Construction);
+    assert_eq!(m2_menu_id(&msgs), "construction");
+    assert!(m3_has_hud(&msgs), "HUD seated over construction");
+    let tabs = m3_tab_labels(&msgs);
+    assert!(tabs.iter().any(|t| t == "All"), "category tabs: {tabs:?}");
+    assert!(tabs.iter().any(|t| t == "Furniture"), "category tabs: {tabs:?}");
+    let labels = m3_labels(&msgs);
+    assert!(labels.iter().any(|l| l.contains("CAN BUILD NOW")), "{labels:?}");
+    assert!(labels.iter().any(|l| l.contains("MISSING")), "{labels:?}");
+    // Search click + typing narrows live to the chair group;
+    // detail verdict + requirements payload say buildable.
+    menu_action(&mut w, &reg, "con-search");
+    let msgs = drive_msgs(&mut w, &reg, "wooden chair");
+    let view = published_menu(&msgs).expect("search republishes");
+    assert_eq!(view.search_text.as_deref(), Some("wooden chair"));
+    assert!(view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "editing"));
+    let labels = m3_labels(&msgs);
+    assert!(labels.iter().any(|l| l == "Place a wooden chair"), "{labels:?}");
+    let detail = view.detail.as_ref().expect("detail pane");
+    assert_eq!(detail.title.as_deref(), Some("Place a wooden chair"));
+    assert!(detail.has_verdict && detail.verdict_ok, "can-build verdict: {:?}", detail.verdict);
+    let req = view.requirements.as_ref().expect("requirements payload rides MenuView");
+    assert!(req.met, "requirements met: {:?}", req.verdict);
+    assert_eq!(req.recipe_name.as_deref(), Some("Place a wooden chair"));
+    let buttons = m3_buttons(&msgs);
+    assert!(
+        buttons.iter().any(|(id, label, en)| id == "con-build" && label.contains("Build") && *en),
+        "Build button: {buttons:?}"
+    );
+    // Collapse the missing section: heading stays, rows hide.
+    let msgs = menu_action(&mut w, &reg, "con-head-missing");
+    let view = published_menu(&msgs).expect("collapse republishes");
+    let head = view.rows.as_deref().unwrap_or(&[]).iter()
+        .find(|r| r.id.as_deref() == Some("con-head-missing")).expect("missing heading");
+    assert!(head.collapsed, "missing section collapsed");
+    menu_action(&mut w, &reg, "con-head-missing");
+    // Enter commits the filter (FILTER tab, Classic), Enter
+    // arms placement, direction key builds east: same world
+    // effect + time as Classic.
+    w.apply_input(&reg, &enter_input());
+    let msgs = w.apply_input(&reg, &enter_input());
+    let view = published_menu(&msgs).expect("target prompt republishes");
+    assert!(
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "target"),
+        "placement prompt flag: {:?}",
+        view.flags
+    );
+    assert!(m3_has_hud(&msgs), "HUD stays seated in target prompt");
+    drive(&mut w, &reg, "l"); // east (9,8)
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay, "build exits");
+    let chair = reg.id_of(sim::Kind::Furniture, "f_chair");
+    assert_eq!(w.furniture_at([9, 8, 0]), Some(chair), "f_chair placed");
+    assert_eq!(w.game_turn, turn + 15, "15 s construction time");
+    assert!(
+        !w.carried_items().iter().any(|&(id, _)| id == reg.id_of(sim::Kind::Item, "chair_wood")),
+        "component consumed"
+    );
+
+    // Category tab click is mouse-only selection over the
+    // same corpus; row click selects for the detail pane.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    let msgs = w.apply_input(&reg, &key_input('*'));
+    let view = published_menu(&msgs).unwrap();
+    let furn_tab = view.tabs.as_deref().unwrap_or(&[]).iter()
+        .find(|t| t.label.as_deref() == Some("Furniture"))
+        .expect("Furniture tab").id.clone().unwrap();
+    let msgs = menu_action(&mut w, &reg, &furn_tab);
+    let view = published_menu(&msgs).expect("tab click republishes");
+    assert!(
+        view.tabs.as_deref().unwrap_or(&[]).iter()
+            .any(|t| t.label.as_deref() == Some("Furniture") && t.selected),
+        "Furniture tab selected"
+    );
+    let row_id = view.rows.as_deref().unwrap_or(&[]).iter()
+        .filter(|r| r.kind == proto::MenuRowKind::Row)
+        .nth(1)
+        .expect("a non-cursor construction row").id.clone().unwrap();
+    let msgs = menu_action(&mut w, &reg, &row_id);
+    let view = published_menu(&msgs).expect("row click republishes");
+    assert!(
+        view.rows.as_deref().unwrap_or(&[]).iter()
+            .any(|r| r.id.as_deref() == Some(row_id.as_str()) && r.selected),
+        "clicked row selected"
+    );
+    w.apply_input(&reg, &key_input('q'));
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
+
+    // Refusal parity: missing component refuses by name,
+    // stays open, no turn; verdict + requirements say why.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    let turn = w.game_turn;
+    w.apply_input(&reg, &key_input('*'));
+    menu_action(&mut w, &reg, "con-search");
+    let msgs = drive_msgs(&mut w, &reg, "wooden chair");
+    let view = published_menu(&msgs).unwrap();
+    let detail = view.detail.as_ref().unwrap();
+    assert!(detail.has_verdict && !detail.verdict_ok, "missing verdict");
+    let req = view.requirements.as_ref().expect("requirements payload");
+    assert!(!req.met && !req.missing.as_deref().unwrap_or(&[]).is_empty(),
+        "missing list named: {:?}", req.missing);
+    w.apply_input(&reg, &enter_input()); // commit filter
+    let msgs = w.apply_input(&reg, &enter_input()); // construct -> refusal
+    assert_eq!(w.ui_state(), sim::ui::UiState::Construction, "refusal stays");
+    assert_eq!(w.game_turn, turn, "refusal is not a turn");
+    let notes = format!("{:?}", published_menu(&msgs).unwrap().detail.as_ref().unwrap().notes);
+    assert!(notes.contains("can't build"), "named refusal: {notes}");
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
+
+    // Classic leg: same build, same time (parity oracle).
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    m2_add(&mut classic, &reg, "chair_wood", 1);
+    let cturn = classic.game_turn;
+    drive(&mut classic, &reg, "*/Place a wooden chair");
+    classic.apply_input(&reg, &enter_input());
+    classic.apply_input(&reg, &enter_input());
+    drive(&mut classic, &reg, "l");
+    assert_eq!(classic.furniture_at([9, 8, 0]), Some(chair));
+    assert_eq!(classic.game_turn, cturn + 15);
+    // Classic publishes no MenuView/HudView, ignores clicks.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let msgs = classic.apply_input(&reg, &key_input('*'));
+    assert!(published_menu(&msgs).is_none() && !m3_has_hud(&msgs), "Classic single frame");
+    let msgs = menu_action(&mut classic, &reg, "con-head-missing");
+    assert!(msgs.is_empty(), "Classic ignores menu-action");
+}
+
+#[test]
+fn t_zone_edit() {
+    // Modern: Y publishes zones MenuView + seated HUD, tabs
+    // Zones / Zone types, honest empty list.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    let turn = w.game_turn;
+    let msgs = w.apply_input(&reg, &key_input('Y'));
+    assert_eq!(w.ui_state(), sim::ui::UiState::Zones);
+    assert_eq!(m2_menu_id(&msgs), "zones");
+    assert!(m3_has_hud(&msgs), "HUD seated over zones");
+    assert_eq!(m3_tab_labels(&msgs), ["Zones", "Zone types"]);
+    let view = published_menu(&msgs).unwrap();
+    assert!(
+        view.list_note.as_deref().unwrap_or("").contains("No Zones defined"),
+        "empty note: {:?}",
+        view.list_note
+    );
+    // Zone types tab: real type rows + detail; New zone of
+    // this type starts the Classic add flow (name -> points).
+    let msgs = menu_action(&mut w, &reg, "zone-tab-types");
+    assert!(
+        m3_labels(&msgs).iter().any(|l| l == "ZONE TYPES"),
+        "type section: {:?}",
+        m3_labels(&msgs)
+    );
+    // Window follows the type cursor: j-walk to No Auto
+    // Pickup (64 types, page window), then click its row.
+    let mut msgs = msgs;
+    for _ in 0..64 {
+        if m3_labels(&msgs).iter().any(|l| l == "No Auto Pickup") {
+            break;
+        }
+        msgs = drive_msgs(&mut w, &reg, "j");
+    }
+    let view = published_menu(&msgs).unwrap();
+    let nap_row = view.rows.as_deref().unwrap_or(&[]).iter()
+        .find(|r| r.label.as_deref() == Some("No Auto Pickup"))
+        .expect("NAP type row in window").id.clone().unwrap();
+    menu_action(&mut w, &reg, &nap_row);
+    let msgs = menu_action(&mut w, &reg, "zone-new-type");
+    let view = published_menu(&msgs).expect("name entry republishes");
+    assert!(
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "mode:name-entry"),
+        "name entry: {:?}",
+        view.flags
+    );
+    assert!(m3_has_hud(&msgs), "HUD seated in modal flow");
+    w.apply_input(&reg, &enter_input()); // accept default name
+    let msgs = w.ui_messages(&reg);
+    assert!(
+        published_menu(&msgs).unwrap().flags.as_deref().unwrap_or(&[])
+            .iter().any(|f| f == "mode:position"),
+        "position painting"
+    );
+    w.apply_input(&reg, &enter_input()); // first point (8,8)
+    drive(&mut w, &reg, "llj"); // cursor (10,9), look-cursor keys
+    let msgs = w.apply_input(&reg, &enter_input()); // second point
+    assert_eq!(w.ui_state(), sim::ui::UiState::Zones);
+    let labels = m3_labels(&msgs);
+    assert!(labels.iter().any(|l| l.contains("No Auto Pickup")), "zone listed: {labels:?}");
+    // Footprint preview: panel-lines interim declared on the
+    // wire, terrain sprite ids + glyphs + zone mask per row.
+    let view = published_menu(&msgs).unwrap();
+    assert!(
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "footprint:panel-lines-interim"),
+        "footprint interim declared: {:?}",
+        view.flags
+    );
+    let panels = view.panels.as_deref().unwrap_or(&[]);
+    let footprint = panels.iter()
+        .find(|p| p.title.as_deref().unwrap_or("").contains("FOOTPRINT"))
+        .expect("footprint panel");
+    let lines = footprint.lines.as_deref().unwrap_or(&[]);
+    assert!(!lines.is_empty(), "footprint rows");
+    assert!(
+        lines.iter().any(|l| l.label.as_deref().unwrap_or("").contains("t_")),
+        "terrain sprite ids ride panel lines: {:?}",
+        lines.iter().map(|l| l.label.clone()).collect::<Vec<_>>()
+    );
+    assert!(
+        lines.iter().any(|l| l.value.as_deref().unwrap_or("").contains('Z')),
+        "zone mask in footprint values"
+    );
+    // Detail buttons: rename / disable / enable / delete /
+    // new, applicable-only enable vs disable.
+    let buttons = m3_buttons(&msgs);
+    for id in ["zone-edit-name", "zone-edit-position", "zone-disable", "zone-delete", "zone-new"] {
+        assert!(buttons.iter().any(|(b, _, en)| b == id && *en), "{id}: {buttons:?}");
+    }
+    assert!(!buttons.iter().any(|(b, _, _)| b == "zone-enable"), "enable not applicable: {buttons:?}");
+    // Rename through the edit flow.
+    menu_action(&mut w, &reg, "zone-edit-name");
+    drive(&mut w, &reg, " stash");
+    let msgs = w.apply_input(&reg, &enter_input());
+    assert!(
+        m3_labels(&msgs).iter().any(|l| l.contains("stash")),
+        "renamed: {:?}",
+        m3_labels(&msgs)
+    );
+    // Disable via its Classic key button path (d), enable (e).
+    let msgs = drive_msgs(&mut w, &reg, "d");
+    let view = published_menu(&msgs).unwrap();
+    assert!(
+        view.rows.as_deref().unwrap_or(&[]).iter()
+            .any(|r| r.checked_text.as_deref() == Some("disabled")),
+        "disabled status"
+    );
+    let buttons = m3_buttons(&msgs);
+    assert!(buttons.iter().any(|(b, _, _)| b == "zone-enable"), "enable now applicable");
+    drive(&mut w, &reg, "e");
+    // Second zone via New zone button + type picker search,
+    // then reorder with = and delete with r (Classic keys,
+    // Modern document seated throughout).
+    drive(&mut w, &reg, "a"); // zone-new button carries the `a` key
+    let msgs = w.ui_messages(&reg);
+    assert!(
+        published_menu(&msgs).unwrap().flags.as_deref().unwrap_or(&[])
+            .iter().any(|f| f == "mode:type-pick"),
+        "type picker modal publishes"
+    );
+    drive(&mut w, &reg, "/Loot: Ammo");
+    w.apply_input(&reg, &enter_input()); // commit picker filter
+    w.apply_input(&reg, &enter_input()); // pick type
+    w.apply_input(&reg, &enter_input()); // name
+    w.apply_input(&reg, &enter_input()); // first
+    let msgs = w.apply_input(&reg, &enter_input()); // second (same tile)
+    let labels = m3_labels(&msgs);
+    assert!(labels.iter().any(|l| l.contains("Loot: Ammo")), "second zone: {labels:?}");
+    drive(&mut w, &reg, "=");
+    let msgs = w.ui_messages(&reg);
+    let labels = m3_labels(&msgs);
+    let ammo = labels.iter().position(|l| l.contains("Loot: Ammo")).unwrap();
+    let stash = labels.iter().position(|l| l.contains("stash")).unwrap();
+    assert!(ammo < stash, "reordered up: {labels:?}");
+    drive(&mut w, &reg, "r"); // delete cursor zone (Loot: Ammo)
+    let msgs = w.ui_messages(&reg);
+    assert!(
+        !m3_labels(&msgs).iter().any(|l| l.contains("Loot: Ammo")),
+        "deleted"
+    );
+    // Quit with changes: SaveConfirm modal, y saves.
+    let msgs = w.apply_input(&reg, &esc_input());
+    let view = published_menu(&msgs).expect("save prompt publishes");
+    assert!(
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "mode:save-confirm"),
+        "save confirm: {:?}",
+        view.flags
+    );
+    drive(&mut w, &reg, "y");
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
+    assert_eq!(w.game_turn, turn, "zones manager is not a turn");
+    // Saved zone persists on reopen.
+    let msgs = w.apply_input(&reg, &key_input('Y'));
+    assert!(m3_labels(&msgs).iter().any(|l| l.contains("stash")), "saved");
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay, "no changes, no prompt");
+
+    // Revert leg: create, quit answering n, zone gone.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    drive(&mut w, &reg, "Ya/No Auto Pickup");
+    w.apply_input(&reg, &enter_input());
+    w.apply_input(&reg, &enter_input());
+    w.apply_input(&reg, &enter_input());
+    w.apply_input(&reg, &enter_input());
+    w.apply_input(&reg, &enter_input());
+    w.apply_input(&reg, &esc_input());
+    drive(&mut w, &reg, "n");
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
+    let msgs = w.apply_input(&reg, &key_input('Y'));
+    assert!(
+        published_menu(&msgs).unwrap().list_note.as_deref().unwrap_or("")
+            .contains("No Zones defined"),
+        "reverted"
+    );
+    w.apply_input(&reg, &esc_input());
+
+    // Personal zone from the types tab (can_be_personal only).
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    w.apply_input(&reg, &key_input('Y'));
+    let msgs = menu_action(&mut w, &reg, "zone-tab-types");
+    let view = published_menu(&msgs).unwrap();
+    let ammo_row = view.rows.as_deref().unwrap_or(&[]).iter()
+        .find(|r| r.label.as_deref() == Some("Loot: Ammo"))
+        .expect("ammo type row").id.clone().unwrap();
+    menu_action(&mut w, &reg, &ammo_row);
+    menu_action(&mut w, &reg, "zone-new-type-personal");
+    w.apply_input(&reg, &enter_input()); // name
+    w.apply_input(&reg, &enter_input()); // first
+    drive(&mut w, &reg, "l");
+    let msgs = w.apply_input(&reg, &enter_input()); // second
+    assert!(
+        m3_labels(&msgs).iter().any(|l| l.contains("P: Loot: Ammo")),
+        "personal prefix: {:?}",
+        m3_labels(&msgs)
+    );
+    w.apply_input(&reg, &esc_input());
+    drive(&mut w, &reg, "y");
+
+    // Classic leg: same create/disable/save outcome, single
+    // frame, menu-actions ignored.
+    let (mut classic, reg) = build_lab(MenuStyle::Classic);
+    let msgs = classic.apply_input(&reg, &key_input('Y'));
+    assert!(published_menu(&msgs).is_none() && !m3_has_hud(&msgs), "Classic single frame");
+    let msgs = menu_action(&mut classic, &reg, "zone-tab-types");
+    assert!(msgs.is_empty(), "Classic ignores menu-action");
+    drive(&mut classic, &reg, "a/No Auto Pickup");
+    classic.apply_input(&reg, &enter_input());
+    classic.apply_input(&reg, &enter_input());
+    classic.apply_input(&reg, &enter_input());
+    classic.apply_input(&reg, &enter_input());
+    classic.apply_input(&reg, &enter_input());
+    let rows = classic.ui_grid().row_strings();
+    assert!(contains(&rows, "No Auto Pickup"), "Classic zone listed: {rows:?}");
+    drive(&mut classic, &reg, "d");
+    let rows = classic.ui_grid().row_strings();
+    assert!(contains(&rows, "disabled"), "Classic disabled: {rows:?}");
+    classic.apply_input(&reg, &esc_input());
+    drive(&mut classic, &reg, "y");
+    assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
 }

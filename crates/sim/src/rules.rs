@@ -1221,6 +1221,11 @@ impl World {
                     "uni-src-carried" => Some(crate::ui::InvSource::Carried),
                     "uni-src-worn" => Some(crate::ui::InvSource::Worn),
                     "uni-src-ground" => Some(crate::ui::InvSource::Ground),
+                    "uni-src-adjacent" => Some(crate::ui::InvSource::Adjacent),
+                    "uni-src-vehicle" => Some(crate::ui::InvSource::Vehicle),
+                    "uni-src-container" => {
+                        Some(crate::ui::InvSource::Container)
+                    }
                     _ => None,
                 } {
                     // M2 source picker + per-entry memory.
@@ -1236,12 +1241,17 @@ impl World {
                     self.ui.sel_ensure(&view);
                     match self.ui.cursor_source() {
                         Some(src) => {
-                            let rows = if self.ui.uni_source()
-                                == crate::ui::InvSource::Ground
-                            {
-                                &view.ground_rows
-                            } else {
-                                &view.carried_rows
+                            let rows = match self.ui.uni_source() {
+                                crate::ui::InvSource::Ground => {
+                                    &view.ground_rows
+                                }
+                                crate::ui::InvSource::Adjacent => {
+                                    &view.adjacent_rows
+                                }
+                                crate::ui::InvSource::Vehicle => {
+                                    return Vec::new();
+                                }
+                                _ => &view.carried_rows,
                             };
                             match rows.get(src) {
                                 Some(row) if !row.item_id.is_empty() => {
@@ -1263,6 +1273,9 @@ impl World {
                     self.ui.close_contents();
                     true
                 } else if id == "uni-repair" {
+                    if self.ui.uni_source().is_noncarried() {
+                        return Vec::new();
+                    }
                     // M2 detail Repair: same execute_repair
                     // dispatcher/costs/refusals as Classic;
                     // the unified screen stays open.
@@ -1821,6 +1834,16 @@ impl World {
                         "src-carried" => Some(crate::ui::AdvSource::Inventory),
                         "src-worn" => Some(crate::ui::AdvSource::Worn),
                         "src-ground" => Some(crate::ui::AdvSource::Tile(0, 0)),
+                        // M4: Adjacent = Around aggregate,
+                        // Vehicle = Classic dragged-vehicle
+                        // refusal, Container = cursor item.
+                        "src-adjacent" => Some(crate::ui::AdvSource::Around),
+                        "src-vehicle" => {
+                            Some(crate::ui::AdvSource::DraggedVehicle)
+                        }
+                        "src-container" => {
+                            Some(crate::ui::AdvSource::Container(0))
+                        }
                         _ => None,
                     } {
                         let view = self.ui_view(reg);
@@ -2092,6 +2115,99 @@ impl World {
                         // Stale/forged click: honest no-op,
                         // no turn, screen stays.
                         None => false,
+                    }
+                } else {
+                    false
+                }
+            }
+            // M4 Construction clicks (global Modern only):
+            // search/tabs/headings/rows are mouse-only
+            // selection; Build/directions carry Classic keys.
+            UiState::Construction if self.ui.modern_remaining() => {
+                if id == "con-search" {
+                    self.ui.con_open_search()
+                } else if let Some(tab) = id
+                    .strip_prefix("con-tab-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.set_con_tab(tab, &view)
+                } else if id == "con-head-can" {
+                    self.ui.toggle_con_section(false)
+                } else if id == "con-head-missing" {
+                    self.ui.toggle_con_section(true)
+                } else if let Some(n) = id
+                    .strip_prefix("con-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.con_click_row(&view, n)
+                } else {
+                    false
+                }
+            }
+            // M4 Zones clicks: tabs/headings/rows/type rows
+            // are mouse-only selection; edit-submenu entries
+            // and new-of-type enter the Classic flows;
+            // execution stays execute_zone_action.
+            UiState::Zones if self.ui.modern_remaining() => {
+                if id == "zone-tab-zones" {
+                    self.ui.set_zone_types_tab(false)
+                } else if id == "zone-tab-types" {
+                    self.ui.set_zone_types_tab(true)
+                } else if id == "zone-head-zones" {
+                    self.ui.toggle_zone_section(false)
+                } else if id == "zone-head-types" {
+                    self.ui.toggle_zone_section(true)
+                } else if id == "zone-search" {
+                    self.ui.zone_open_search()
+                } else if let Some(zid) = id
+                    .strip_prefix("zone-row-")
+                    .and_then(|n| n.parse::<u32>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.zone_click_row(&view, zid)
+                } else if let Some(n) = id
+                    .strip_prefix("zone-typepick-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.zone_click_typepick(&view, n)
+                } else if let Some(n) = id
+                    .strip_prefix("zone-type-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.zone_click_type(&view, n)
+                } else if let Some(idx) = match id {
+                    "zone-edit-name" => Some(0),
+                    "zone-edit-type" => Some(1),
+                    "zone-edit-options" => Some(2),
+                    "zone-edit-position" => Some(3),
+                    "zone-move-position" => Some(4),
+                    _ => id
+                        .strip_prefix("zone-edit-entry-")
+                        .and_then(|n| n.parse::<usize>().ok()),
+                } {
+                    let view = self.ui_view(reg);
+                    match self.ui.zone_mouse_edit_pick(&view, idx) {
+                        Some(action) => {
+                            return self.execute_zone_action(reg, action)
+                        }
+                        None => true,
+                    }
+                } else if id == "zone-new-type"
+                    || id == "zone-new-type-personal"
+                {
+                    let view = self.ui_view(reg);
+                    match self.ui.zone_start_add_type(
+                        &view,
+                        id == "zone-new-type-personal",
+                    ) {
+                        Some(action) => {
+                            return self.execute_zone_action(reg, action)
+                        }
+                        None => true,
                     }
                 } else {
                     false
@@ -5291,6 +5407,7 @@ impl World {
                 if let Some(i) = rows.iter().position(|z| z.id == id) {
                     self.ui.set_cursor(i);
                 }
+                self.ui.zone_show_zones_tab();
             }
             ZoneAction::Remove { id } => {
                 self.zones.remove(id);
@@ -9645,6 +9762,11 @@ impl World {
         &mut self,
         reg: &DefRegistry,
     ) -> Vec<MessageT> {
+        // Cursor source is a carried index only for
+        // Carried/Worn/Container browse sources.
+        if self.ui.uni_source().is_noncarried() {
+            return Vec::new();
+        }
         let view = self.ui_view(reg);
         self.ui.sel_ensure(&view);
         let Some(src) = self.ui.cursor_source() else {

@@ -1618,6 +1618,9 @@ fn publish_every_modern_state_and_classic_single_frame() {
         ("N", Some("medical")),
         ("{", Some("medical")),
         ("+", Some("equipment")),
+        // M4 Construction / Zones.
+        ("*", Some("construction")),
+        ("Y", Some("zones")),
     ];
     for (keys, menu_id) in cases {
         let (mut world, reg) = open_modern(keys);
@@ -2143,4 +2146,146 @@ fn m3_payload_documents_match_and_clicks_route() {
         world.apply_input(&reg, input);
     }
     assert_eq!(world.ui_state(), sim::ui::UiState::Medical);
+}
+
+#[test]
+fn m4_payload_documents_match_and_clicks_route() {
+    // Construction.
+    let (mut world, reg) =
+        blitz_menu::open_construction_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("construction staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("construction"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::construction_html(&world, &reg),
+        "payload document == in-process document (construction)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "con-search",
+        "con-head-can",
+        "con-head-missing",
+        "con-build",
+        "con-close",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("CAN BUILD NOW"), "sections: {html}");
+    assert!(html.contains("Place a wooden chair"), "chair row");
+    assert!(html.contains("Can build now"), "verdict");
+    assert!(!html.contains("(M4)"), "no M4-disabled labels");
+    // Missing heading click routes and collapses.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#con-head-missing");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("heading click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:con-head-missing"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    let view = published_menu_view(&mut world, &reg);
+    assert!(
+        view.rows.as_deref().unwrap_or(&[]).iter()
+            .any(|r| r.id.as_deref() == Some("con-head-missing") && r.collapsed),
+        "missing section collapsed after click"
+    );
+    // Build button carries Enter (commit filter first: the
+    // staging search is still editing).
+    world.apply_input(&reg, &enter_input());
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#con-build");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("build click resolves");
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0].kind, InputKind::Key);
+    assert_eq!(inputs[0].key_code, KEY_ENTER);
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    let view = published_menu_view(&mut world, &reg);
+    assert!(
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "target"),
+        "placement prompt after Build click: {:?}",
+        view.flags
+    );
+
+    // Zones.
+    let (mut world, reg) =
+        blitz_menu::open_zones_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("zones staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("zones"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::zones_html(&world, &reg),
+        "payload document == in-process document (zones)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "zone-tab-zones",
+        "zone-tab-types",
+        "zone-head-zones",
+        "zone-edit-name",
+        "zone-delete",
+        "zone-new",
+        "zone-close",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("YOUR ZONES"), "zone section");
+    assert!(html.contains("FOOTPRINT"), "footprint preview");
+    assert!(html.contains("m4-cell-zone"), "zone-tinted footprint cells");
+    assert!(html.contains("t_"), "terrain sprite ids in footprint titles");
+    // Zone types tab click routes and switches.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#zone-tab-types");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("tab click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:zone-tab-types"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    let view = published_menu_view(&mut world, &reg);
+    assert!(
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "tab:types"),
+        "types tab after click: {:?}",
+        view.flags
+    );
+
+    // Two-source Adjacent / Vehicle staging documents.
+    let (mut world, reg) =
+        blitz_menu::open_two_source_world(&defs_path(), &scene_path("parity_lab"), false)
+            .expect("two-source adjacent staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("inventory"));
+    assert!(
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "source-b:adjacent"),
+        "adjacent source: {:?}",
+        view.flags
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    assert!(html.contains("uni-adv-src-adjacent"), "adjacent button");
+    assert!(html.contains("uni-adv-src-vehicle"), "vehicle button");
+    assert!(html.contains("uni-adv-src-container"), "container button");
+    assert!(!html.contains("(M4)"), "no M4-disabled labels: {html}");
+    // Vehicle button click routes to the Classic refusal.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#uni-adv-src-vehicle");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("vehicle click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:uni-adv-src-vehicle"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    let view = published_menu_view(&mut world, &reg);
+    let notes = format!("{:?}", view.detail.as_ref().unwrap().notes);
+    assert!(notes.contains("dragging a vehicle"), "refusal after click: {notes}");
+    assert!(
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "source-b:adjacent"),
+        "source unchanged after refusal: {:?}",
+        view.flags
+    );
 }

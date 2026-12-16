@@ -800,3 +800,96 @@ fn m3_character_family_publish_and_dispatch() {
         assert_eq!(world.ui_state(), state);
     }
 }
+
+/// M4: Construction/Zones publish HudView -> MenuView ->
+/// UiFrame with tabs/sections/detail on the wire;
+/// menu-action dispatch (tabs, headings, search, type
+/// tab) goes through the live path; unified sources
+/// Adjacent/Vehicle/Container dispatch live. Classic
+/// */Y publish the single UiFrame and ignore menu-actions.
+#[test]
+fn m4_construction_zones_publish_and_dispatch() {
+    // Construction.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    world.carried_add(reg.id_of(sim::defs::Kind::Item, "chair_wood"));
+    let msgs = world.apply_input(&reg, &key_input('*'));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    let _ = hud(&msgs);
+    let view = menu(&msgs);
+    assert_eq!(view.menu_id.as_deref(), Some("construction"));
+    assert!(view.tabs.as_deref().unwrap_or(&[]).iter()
+        .any(|t| t.label.as_deref() == Some("Furniture")));
+    assert!(view.rows.as_deref().unwrap_or(&[]).iter()
+        .any(|r| r.id.as_deref() == Some("con-head-can")));
+    assert!(view.requirements.is_some(), "requirements payload on the wire");
+    let msgs = world.apply_input(&reg, &menu_action("con-search"));
+    assert!(menu(&msgs).flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "editing"));
+    let mut msgs = Vec::new();
+    for c in "wooden chair".chars() {
+        msgs = world.apply_input(&reg, &key_input(c));
+    }
+    let view = menu(&msgs);
+    assert_eq!(view.search_text.as_deref(), Some("wooden chair"));
+    assert!(view.rows.as_deref().unwrap_or(&[]).iter()
+        .any(|r| r.label.as_deref() == Some("Place a wooden chair")));
+    assert!(view.requirements.as_ref().unwrap().met);
+    // Target prompt still publishes MenuView + HUD.
+    world.apply_input(&reg, &key_code_input(0x1002)); // commit filter
+    let msgs = world.apply_input(&reg, &key_code_input(0x1002)); // build
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert!(menu(&msgs).flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "target"));
+    world.apply_input(&reg, &key_code_input(0x1001)); // cancel target
+    world.apply_input(&reg, &key_code_input(0x1001)); // close
+
+    // Zones.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    let msgs = world.apply_input(&reg, &key_input('Y'));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    let view = menu(&msgs);
+    assert_eq!(view.menu_id.as_deref(), Some("zones"));
+    let tab_labels: Vec<&str> = view.tabs.as_deref().unwrap_or(&[]).iter()
+        .map(|t| t.label.as_deref().unwrap_or("")).collect();
+    assert_eq!(tab_labels, ["Zones", "Zone types"]);
+    let msgs = world.apply_input(&reg, &menu_action("zone-tab-types"));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert!(menu(&msgs).flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "tab:types"));
+    // Modal flow publishes too (type picker via `a`).
+    world.apply_input(&reg, &menu_action("zone-tab-zones"));
+    let msgs = world.apply_input(&reg, &key_input('a'));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert!(menu(&msgs).flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "mode:type-pick"));
+    world.apply_input(&reg, &key_code_input(0x1001));
+    world.apply_input(&reg, &key_code_input(0x1001));
+
+    // Unified sources dispatch live (browse + two-source).
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    world.apply_input(&reg, &key_input('i'));
+    for slug in ["adjacent", "vehicle", "container"] {
+        let msgs = world.apply_input(&reg, &menu_action(&format!("uni-src-{slug}")));
+        assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"], "{slug}");
+        assert!(
+            menu(&msgs).flags.as_deref().unwrap_or(&[])
+                .iter().any(|f| f == &format!("source-a:{slug}")),
+            "{slug} source flag"
+        );
+    }
+    world.apply_input(&reg, &key_code_input(0x1001));
+    world.apply_input(&reg, &key_input('/'));
+    let msgs = world.apply_input(&reg, &menu_action("uni-adv-src-adjacent"));
+    assert!(menu(&msgs).flags.as_deref().unwrap_or(&[])
+        .iter().any(|f| f == "source-a:adjacent"));
+    let msgs = world.apply_input(&reg, &menu_action("uni-adv-src-vehicle"));
+    let notes = format!("{:?}", menu(&msgs).detail.as_ref().unwrap().notes);
+    assert!(notes.contains("dragging a vehicle"), "vehicle refusal: {notes}");
+
+    // Classic: single UiFrame, menu-actions ignored.
+    for opener in ['*', 'Y'] {
+        let (mut world, reg) = build_lab(MenuStyle::Classic);
+        let msgs = world.apply_input(&reg, &key_input(opener));
+        assert_eq!(kinds(&msgs), ["UiFrame"], "Classic {opener} single frame");
+        let state = world.ui_state();
+        let msgs = world.apply_input(&reg, &menu_action("con-head-missing"));
+        assert!(msgs.is_empty(), "Classic ignores menu-action {opener}");
+        assert_eq!(world.ui_state(), state);
+    }
+}

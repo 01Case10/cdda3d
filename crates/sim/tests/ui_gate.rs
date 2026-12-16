@@ -897,6 +897,8 @@ fn t2_torn_frame_race() {
                 // Slice 7 construction/zones: inert here.
                 construction: Default::default(),
                 zones: Vec::new(),
+                zone_footprint: None,
+                adjacent_rows: Vec::new(),
                 zone_types: Vec::new(),
                 // Slice 8 managers: inert here.
                 managers: Default::default(),

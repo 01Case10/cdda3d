@@ -501,11 +501,15 @@ fn headless_main(args: &[String]) -> ExitCode {
             && m != "bionics"
             && m != "mutations"
             && m != "medical"
+            && m != "construction"
+            && m != "zones"
+            && m != "two-source-adjacent"
+            && m != "two-source-vehicle"
             && m != "equipment"
             && m != "equipment-empty"
         {
             eprintln!(
-                "headless-capture: --blitz-menu must be options, options-video, options-video-confirm, inventory, inventory-repair, inventory-collapsed, crafting, crafting-batch, crafting-req-materials, crafting-req-skill, character, hud, hud-moved, pickup, transfer, transfer-amount, selector, item-action, palette, look, extended-desc, targeting, wait, log, main-menu, context, help, list-items, bionics, mutations, medical, equipment or equipment-empty (got '{m}')"
+                "headless-capture: --blitz-menu must be options, options-video, options-video-confirm, inventory, inventory-repair, inventory-collapsed, crafting, crafting-batch, crafting-req-materials, crafting-req-skill, character, hud, hud-moved, pickup, transfer, transfer-amount, selector, item-action, palette, look, extended-desc, targeting, wait, log, main-menu, context, help, list-items, bionics, mutations, medical, construction, zones, two-source-adjacent, two-source-vehicle, equipment or equipment-empty (got '{m}')"
             );
             return ExitCode::from(2);
         }

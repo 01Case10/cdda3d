@@ -70,7 +70,7 @@ main.rem-side {
 }
 .rem-btn:hover { background: #2f4f7f; }
 .rem-btn.primary { background: #2f4f7f; }
-.rem-tabs { display: flex; flex-direction: row; margin-bottom: 12px; }
+.rem-tabs { display: flex; flex-direction: row; flex-wrap: wrap; margin-bottom: 12px; }
 .rem-tab {
   padding: 6px 12px;
   margin-right: 6px;
@@ -164,3 +164,33 @@ main.m1-wrap {
 .m3-bar-mid { background: #c8a83c; }
 .m3-bar-low { background: #c84a3c; }
 .m3-bar-power { background: #3c8ac8; }
+
+/* M4 Construction (mockup 09) / Zones (mockup 10):
+   verdict line, footprint preview cells. */
+.m4-verdict {
+  font-weight: bold;
+  padding: 6px 10px;
+  border-radius: 4px;
+  margin-bottom: 10px;
+}
+.m4-verdict-ok { background: #1e3a24; color: #7ee08a; }
+.m4-verdict-bad { background: #3a1e1e; color: #ff8a8a; }
+.m4-footprint-row {
+  font-family: monospace;
+  font-size: 17px;
+  line-height: 1.25;
+  padding-left: 10px;
+}
+.m4-cell { color: #96968e; padding: 0 2px; }
+.m4-cell-zone { background: #2f4f7f; color: #ffffff; }
+.m4-cell-player { background: #e0a83c; color: #121218; font-weight: bold; }
+
+.m4-zones-detail .m1-btns {
+  flex-direction: row;
+  flex-wrap: wrap;
+  width: 100%;
+}
+.m4-zones-detail .m1-btns .rem-btn {
+  width: 100px;
+  margin-right: 8px;
+}
