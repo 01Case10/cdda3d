@@ -2,12 +2,14 @@
 // the wire key space and the conversion-form rationale.
 #include "voxel_input.h"
 
+#include "cdda_ipc_generated.h" // InputT for enqueue (module TU; see voxel_input.h)
+
 #if defined( VOXEL_IPC_HAVE_GAME_INPUT )
 #include <algorithm>
 #include <chrono>
 
 #include "input.h" // curses KEY_* constants + keycode::kp_* (game build only)
-#include "voxel_frontend.h" // Frontend::poll_peer for the H6 wrapper
+#include "voxel_hooks.h" // hook_poll_peer/hook_next_queued_input for the H6 wrapper
 #endif
 
 namespace voxel_ipc
@@ -251,17 +253,16 @@ input_event to_input_event( const QueuedInput &q )
 input_event get_input_event_or_platform( input_manager &mgr, keyboard_mode mode,
         int timeout_ms )
 {
-    Frontend &fe = Frontend::instance();
-    if( !frontend_requested() || !fe.enabled() ) {
+    if( !hook_frontend_active() ) {
         return mgr.get_input_event( mode );
     }
     const int saved_timeout = mgr.get_timeout();
     const auto deadline = std::chrono::steady_clock::now() +
                           std::chrono::milliseconds( timeout_ms );
     for( ;; ) {
-        fe.poll_peer();
+        hook_poll_peer();
         QueuedInput q;
-        while( fe.input().next( q ) ) {
+        while( hook_next_queued_input( q ) ) {
             input_event evt = to_input_event( q );
             if( evt.type != input_event_t::error ) {
                 mgr.set_timeout( saved_timeout );
@@ -289,7 +290,7 @@ input_event get_input_event_or_platform( input_manager &mgr, keyboard_mode mode,
             mgr.set_timeout( saved_timeout );
             return evt;
         }
-        if( !fe.enabled() ) {
+        if( !hook_frontend_active() ) {
             // Peer died while waiting: fall back to plain platform
             // input with the caller's original timeout restored.
             mgr.set_timeout( saved_timeout );

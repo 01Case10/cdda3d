@@ -37,7 +37,9 @@
 #include "vehicle.h"           // vehicle::bub_part_pos / face
 #include "weather.h"           // get_weather(), incident_sunlight/moonlight (Phase 10)
 #include "weather_type.h"      // weather_type resolved fields (Phase 10)
-#include "voxel_frontend.h"    // Frontend::on_send_boundary (hook glue below)
+// NOTE: no voxel_frontend.h here -- this TU includes game headers
+// (flatbuffers 1.12 via units.h) and the generated IPC header needs
+// 24.3.25; the send-boundary glue lives in voxel_hooks_game.cpp.
 
 namespace voxel_ipc
 {
@@ -212,13 +214,16 @@ std::vector<DefVal> RealAdapter::tile_defs()
         if( d.bash && !d.bash->furn_set.is_null() ) { v.bash_result = d.bash->furn_set.str(); }
         out.push_back( std::move( v ) );
     }
-    // Traps: trap_factory is file-local to trap.cpp; the public route is
-    // iterating trap_id int range via trap::count-like accessor if present.
-    // NOTE (flagged in docs/phase3-fork.md): upstream exposes no public
-    // get_all() for traps in the pinned source — the fork adds a 3-line
-    // accessor next to trap_factory (hook patch H7) rather than inventing
-    // one here. Trap DEFS are therefore emitted by that accessor's TU;
-    // per-tile trap ids in query_tile() above are already exact.
+    // Traps via the H7 accessor (trap_factory is file-local to
+    // trap.cpp and upstream exposes no public get_all()).
+    for( const trap &d : get_all_traps_for_voxel() ) {
+        DefVal v;
+        v.id = static_cast<uint32_t>( d.id.id().to_i() );
+        v.string_id = d.id.str();
+        v.kind = 2; // Trap
+        v.name = d.name();
+        out.push_back( std::move( v ) );
+    }
     for( const field_type &d : get_all_field_types().get_all() ) {
         DefVal v;
         v.id = static_cast<uint32_t>( d.id.id().to_i() );
@@ -431,17 +436,3 @@ std::string RealAdapter::tileset_id() const { return "UltiCa"; }
 
 } // namespace voxel_ipc
 
-void voxel_ipc_hook_send_boundary()
-{
-    if( !voxel_ipc::frontend_requested() ) { return; }
-    voxel_ipc::Frontend &fe = voxel_ipc::Frontend::instance();
-    if( !fe.enabled() ) { return; }
-    const tripoint_bub_ms pos = get_avatar().pos_bub( get_map() );
-    voxel_ipc::ViewSpec view;
-    view.cx = pos.x();
-    view.cy = pos.y();
-    view.cz = pos.z();
-    // radius / z-window keep ViewSpec defaults (kMaxViewDistance,
-    // one level each way); a cutaway setting hookup is a later slice.
-    fe.on_send_boundary( view );
-}

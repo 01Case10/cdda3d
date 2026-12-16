@@ -63,18 +63,31 @@
 #include <deque>
 #include <string>
 
-#include "cdda_ipc_generated.h"
-
 // The game-dependent half (to_input_event) is compiled only when the
 // game's headers are on the include path, i.e. inside the fork build.
 // The standalone harness has no game headers and tests the
 // game-agnostic convert_input() instead; the mirrored constants below
 // are static_asserted against the real ones in voxel_input.cpp
 // whenever the game headers are present, so they cannot drift.
+//
+// This header is included by a game TU (input_context.cpp, hook H6),
+// so in the game build it must NOT include cdda_ipc_generated.h: the
+// generated header needs flatbuffers 24.3.25, whose include guards
+// collide with upstream's vendored 1.12.0 that game TUs reach via
+// the PCH/units.h (tools/fork-apply/README.md A1). InputT is only
+// forward-declared here; enqueue()'s definition includes the
+// generated header in voxel_input.cpp, a module TU whose include
+// path resolves flatbuffers to the staged 24.3.25 headers.
 #if defined( __has_include ) && __has_include( "input_enums.h" )
 #define VOXEL_IPC_HAVE_GAME_INPUT 1
 #include "input_enums.h"
 class input_manager; // input.h; only the H6 wrapper below needs it
+namespace cdda::ipc
+{
+struct InputT;
+} // namespace cdda::ipc
+#else
+#include "cdda_ipc_generated.h"
 #endif
 
 namespace voxel_ipc
