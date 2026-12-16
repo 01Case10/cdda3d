@@ -12,9 +12,9 @@
 //! lane).
 //!
 //! Declared deviations / gaps (never faked):
-//! - Diagram glyphs: upstream variant symbols
-//!   (`variants[].symbols`) are not imported; the glyph
-//!   is the displayed part name's first letter. Colour
+//! - Diagram glyphs: the displayed part's variant symbol
+//!   (shape slice imported variants[].symbols; upstream
+//!   get_symbol_curses(0_degrees, broken)). Colour
 //!   is the def's imported CDDA colour name; broken
 //!   parts use dark gray (broken_color not imported).
 //! - Displayed-part choice approximates z_order by
@@ -346,6 +346,7 @@ fn draw_mode(g: &mut CellGrid, ge: &Geom, v: &VehEditView) {
         VehEditMode::ContentsList | VehEditMode::ContentsAmount => {
             v.contents.as_ref().map(|c| c.title.clone())
         }
+        VehEditMode::ShapeList => Some("Choose cosmetic variant:".into()),
         VehEditMode::Browse => None,
     };
     if let Some(title) = title {
@@ -685,6 +686,37 @@ fn draw_msg(g: &mut CellGrid, ge: &Geom, v: &VehEditView) {
             if let Some((prompt, buffer)) = &v.text_prompt {
                 msg_lines_push(&mut lines, prompt, COL_WHITE, w);
                 msg_lines_push(&mut lines, &format!("{buffer}_"), COL_LIGHT_GREEN, w);
+            }
+        }
+        VehEditMode::ShapeList => {
+            // Shape slice: variant chooser in the msg pane
+            // (upstream veh_menu: symbol + label, current
+            // light_green, cursor white; "Confirm to save
+            // or exit to revert").
+            if let Some(sh) = &v.shape {
+                msg_lines_push(
+                    &mut lines,
+                    &format!("{} — Confirm to save or exit to revert", sh.part_name),
+                    COL_YELLOW,
+                    w,
+                );
+                for (i, o) in sh.options.iter().enumerate() {
+                    let marker = if i == sh.cursor { "> " } else { "  " };
+                    let fg = if i == sh.cursor {
+                        COL_WHITE
+                    } else if o.current {
+                        COL_LIGHT_GREEN
+                    } else {
+                        COL_LIGHT_GRAY
+                    };
+                    msg_lines_push(
+                        &mut lines,
+                        &format!("{marker}{} {}{}", o.symbol, o.label,
+                                 if o.current { " (current)" } else { "" }),
+                        fg,
+                        w,
+                    );
+                }
             }
         }
         VehEditMode::ContentsList | VehEditMode::ContentsAmount => {

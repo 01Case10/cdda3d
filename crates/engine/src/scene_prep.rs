@@ -1359,11 +1359,12 @@ pub const VEHICLE_MATERIAL_ID_BASE: u32 = 40_000;
 /// names or no name resolves — the scene then renders flat.
 #[derive(Debug, Default, Clone)]
 pub struct VehicleMaterials {
-    /// (vpart wire id, open, broken) -> allocated block id. The
-    /// plain entry is keyed (vpart, false, false); a state entry
+    /// (vpart wire id, variant id, open, broken) ->
+    /// allocated block id. The plain entry is keyed
+    /// (vpart, variant, false, false); a state entry
     /// exists only when the part's material actually carries
     /// that state's subtile picture.
-    block_for_key: std::collections::HashMap<(u32, bool, bool), u32>,
+    block_for_key: std::collections::HashMap<(u32, String, bool, bool), u32>,
     /// Allocated base block id -> voxelizer material string id,
     /// merged into the spec builder's id map.
     pub id_map: std::collections::HashMap<u32, String>,
@@ -1380,15 +1381,17 @@ impl VehicleMaterials {
     pub fn block_for(&self, part: &vehicles::PartModel) -> u32 {
         let vpart = part.key.vpart;
         if part.open || part.broken {
-            if let Some(&id) = self
-                .block_for_key
-                .get(&(vpart, part.open, part.broken))
-            {
+            if let Some(&id) = self.block_for_key.get(&(
+                vpart,
+                part.variant.clone(),
+                part.open,
+                part.broken,
+            )) {
                 return id;
             }
         }
         self.block_for_key
-            .get(&(vpart, false, false))
+            .get(&(vpart, part.variant.clone(), false, false))
             .copied()
             .unwrap_or(vehicles::VEHICLE_BLOCK_ID)
     }
@@ -1402,12 +1405,14 @@ impl VehicleMaterials {
 /// Resolve a vehicle scene's vparts to voxelizer materials.
 ///
 /// The tileset names a vpart's sprite `vp_<base id>` (the game's
-/// own lookup); a few parts also exist unprefixed in the
-/// voxelizer output, so the candidates are tried in that order.
-/// The wire carries no variant (the fork adapter exports the
-/// base vpart id only), so variant sprites (`vp_frame_vertical_2`
-/// and kin) are unreachable until the adapter sends the variant —
-/// base sprites are what this resolves.
+/// own lookup), and a cosmetic variant's sprite
+/// `vp_<base id>_<variant>` (shape slice: the wire now
+/// carries variant, so `vp_frame_vertical_2` and kin
+/// resolve); a few parts also exist unprefixed in the
+/// voxelizer output, so the candidates are tried in that
+/// order, variant sprite first, base sprite fallback —
+/// a variant with no distinct sprite keeps the base look
+/// (declared, not faked).
 ///
 /// Allocation is deterministic: distinct vparts in ascending
 /// wire-id order take consecutive block ids from
@@ -1418,25 +1423,32 @@ pub fn vehicle_materials(
     scene: &crate::frame::VehicleScene,
     table: &materials::MaterialTable,
 ) -> VehicleMaterials {
-    let mut vparts: Vec<u32> = scene
+    let mut vparts: Vec<(u32, String)> = scene
         .models
         .iter()
-        .flat_map(|m| m.parts.iter().map(|p| p.key.vpart))
+        .flat_map(|m| {
+            m.parts
+                .iter()
+                .map(|p| (p.key.vpart, p.variant.clone()))
+        })
         .collect();
-    vparts.sort_unstable();
+    vparts.sort();
     vparts.dedup();
-    // Which states each vpart actually appears in.
-    let mut states: std::collections::HashMap<u32, (bool, bool)> = Default::default();
+    // Which states each (vpart, variant) actually appears in.
+    let mut states: std::collections::HashMap<(u32, String), (bool, bool)> =
+        Default::default();
     for m in &scene.models {
         for p in &m.parts {
-            let e = states.entry(p.key.vpart).or_insert((false, false));
+            let e = states
+                .entry((p.key.vpart, p.variant.clone()))
+                .or_insert((false, false));
             e.0 |= p.open;
             e.1 |= p.broken;
         }
     }
     let mut out = VehicleMaterials::default();
     let mut next = VEHICLE_MATERIAL_ID_BASE;
-    for vpart in vparts {
+    for (vpart, variant) in vparts {
         let Some(name) = scene.vpart_names.get(&vpart) else {
             continue;
         };
@@ -1447,7 +1459,7 @@ pub fn vehicle_materials(
         // orange armored roof, 2026-12-08). The coarse roof
         // wears the body panel material instead: hd board
         // art for an hdroof, halfboard/door art for a roof.
-        let candidates: Vec<String> = match name.as_str() {
+        let mut candidates: Vec<String> = match name.as_str() {
             "hdroof" => vec![
                 "vp_hdboard_horizontal".to_string(),
                 "vp_hdhalfboard_horizontal".to_string(),
@@ -1476,6 +1488,14 @@ pub fn vehicle_materials(
             }
             _ => vec![format!("vp_{name}"), name.clone()],
         };
+        // Variant sprite first (tileset ids are lowercase;
+        // variant ids like vertical_T lower to vertical_t).
+        if !variant.is_empty() {
+            candidates.insert(
+                0,
+                format!("vp_{name}_{}", variant.to_lowercase()),
+            );
+        }
         let mat_id = candidates
             .into_iter()
             .find(|cand| table.get(cand).is_some());
@@ -1484,10 +1504,14 @@ pub fn vehicle_materials(
         };
         let base_id = next;
         next += 1;
-        out.block_for_key.insert((vpart, false, false), base_id);
+        out.block_for_key
+            .insert((vpart, variant.clone(), false, false), base_id);
         out.id_map.insert(base_id, mat_id.clone());
         let mat = table.get(&mat_id).expect("resolved above");
-        let (has_open, has_broken) = states.get(&vpart).copied().unwrap_or((false, false));
+        let (has_open, has_broken) = states
+            .get(&(vpart, variant.clone()))
+            .copied()
+            .unwrap_or((false, false));
         for (open, broken) in [(true, false), (false, true)] {
             if (open && !has_open) || (broken && !has_broken) {
                 continue;
@@ -1500,7 +1524,8 @@ pub fn vehicle_materials(
             }
             let vid = next;
             next += 1;
-            out.block_for_key.insert((vpart, open, broken), vid);
+            out.block_for_key
+                .insert((vpart, variant.clone(), open, broken), vid);
             out.state_assignments.push(textures::StateVariantAssignment {
                 base_id,
                 virtual_id: vid,

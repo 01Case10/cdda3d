@@ -195,6 +195,9 @@ pub struct VPartSpec {
     /// over the `hp_frac` seed conversion).
     pub hp: Option<i32>,
     pub label: Option<String>,
+    /// Shape slice: cosmetic variant id seed; None = the
+    /// def's variant_default (upstream install default).
+    pub variant: Option<String>,
     pub contents: crate::veh_edit::PartContents,
 }
 
@@ -1064,6 +1067,7 @@ impl RawDoc {
                         flags: opt_int(map, "flags", ctx)?.unwrap_or(0) as u32,
                         hp: opt_int(map, "hp", ctx)?.map(|n| n as i32),
                         label: opt_string(map, "label", ctx)?,
+                        variant: opt_string(map, "variant", ctx)?,
                         contents: crate::veh_edit::PartContents { fuel, cargo, ammo },
                     });
                 }

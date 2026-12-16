@@ -233,6 +233,11 @@ pub struct VehiclePartState {
     pub contents: crate::veh_edit::PartContents,
     /// Player label (upstream relabel `a`), when set.
     pub label: Option<String>,
+    /// Cosmetic variant id (upstream vehicle_part.variant,
+    /// shape verb `p`); "" is a real variant id on parts
+    /// whose JSON variant has no id. Default at install /
+    /// scene load is the def's variant_default.
+    pub variant: String,
 }
 
 impl VehiclePartState {
@@ -310,6 +315,7 @@ impl VehicleState {
                 w.mount = Some(v3(p.mount[0], p.mount[1], p.mount[2]));
                 w.hp_frac = p.hp_frac();
                 w.flags = p.flags;
+                w.variant = Some(p.variant.clone());
                 w
             })
             .collect();
@@ -1672,6 +1678,28 @@ impl World {
                     for (item, _) in &p.contents.cargo {
                         check_item(item)?;
                     }
+                    // Shape slice: variant seed validated
+                    // against the def's variant set (scene
+                    // honesty); absent = variant_default.
+                    let def = reg.def_by_id(Kind::VehiclePart, id);
+                    let variant = match &p.variant {
+                        Some(v) => {
+                            let known = def
+                                .and_then(|d| d.vpart.as_ref())
+                                .is_some_and(|info| info.variant(v).is_some());
+                            if !known {
+                                return Err(format!(
+                                    "scene '{}': vpart '{}' variant '{}' is not a variant of the part",
+                                    scene.name, p.type_id, v
+                                ));
+                            }
+                            v.clone()
+                        }
+                        None => def
+                            .and_then(|d| d.vpart.as_ref())
+                            .map(|info| info.variant_default.clone())
+                            .unwrap_or_default(),
+                    };
                     Ok(VehiclePartState {
                         vpart: id,
                         mount: p.mount,
@@ -1680,6 +1708,7 @@ impl World {
                         flags,
                         contents: p.contents.clone(),
                         label: p.label.clone(),
+                        variant,
                     })
                 })
                 .collect::<Result<_, _>>()?;

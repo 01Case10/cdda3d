@@ -9501,6 +9501,12 @@ impl World {
                 }
                 None // q/Esc cancel is UI navigation
             }
+            VehEditMode::ShapeList => {
+                if key_code == ui_share::input::KEY_ENTER {
+                    return Some(self.commit_veh_shape(reg));
+                }
+                None // j/k/q/Esc are UI navigation
+            }
             VehEditMode::ContentsList => {
                 if key_code == ui_share::input::KEY_ENTER {
                     let view = self.veh_edit_view(reg)?;
@@ -9634,7 +9640,14 @@ impl World {
                             "Crew assignment arrives with the NPC programme.".into()
                         }
                         VehVerb::Shape => {
-                            "Part shape variants arrive in their own slice.".into()
+                            // Upstream sentences: moving /
+                            // "Only one shape" (veh_shape
+                            // part-chooser predicate).
+                            if verdict.detail.is_empty() {
+                                "Only one shape".into()
+                            } else {
+                                verdict.detail.clone()
+                            }
                         }
                         _ => format!(
                             "Cannot {}: {}",
@@ -9662,6 +9675,32 @@ impl World {
                             s.contents_cursor = 0;
                             s.contents_item = None;
                             s.amount_buffer.clear();
+                        }
+                        Some(self.ui_flush(reg))
+                    }
+                    VehVerb::Shape => {
+                        let Some(row) = view.parts_at_cursor.get(view.selected) else {
+                            return Some(Vec::new());
+                        };
+                        let part_index = row.index;
+                        // Cursor starts on the current
+                        // variant (upstream menu .select()).
+                        if let Some(s) = self.ui.veh_edit_session_mut() {
+                            s.mode = VehEditMode::ShapeList;
+                            s.shape_part_index = Some(part_index);
+                            s.shape_cursor = crate::veh_edit::shape_options(
+                                match reg.def_by_string(
+                                    crate::defs::Kind::VehiclePart,
+                                    &row.string_id,
+                                ) {
+                                    Some(d) => d,
+                                    None => return Some(Vec::new()),
+                                },
+                                &row.variant,
+                            )
+                            .iter()
+                            .position(|o| o.current)
+                            .unwrap_or(0);
                         }
                         Some(self.ui_flush(reg))
                     }
@@ -9751,6 +9790,56 @@ impl World {
                 }
                 _ => {}
             }
+        }
+        if let Some(s) = self.ui.veh_edit_session_mut() {
+            s.back_to_browse();
+        }
+        self.ui_flush(reg)
+    }
+
+    /// Commit the shape chooser: set the selected part's
+    /// variant. Instant, no turn (upstream veh_shape runs
+    /// no activity; the menu is cosmetic). Re-derives the
+    /// option list at commitment; a stale target or a
+    /// vehicle that started moving refuses with the
+    /// upstream sentence and changes nothing.
+    fn commit_veh_shape(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let Some(session) = self.ui.veh_edit_session().cloned() else {
+            return Vec::new();
+        };
+        let view = match self.veh_edit_view(reg) {
+            Some(v) => v,
+            None => return Vec::new(),
+        };
+        let Some(shape) = view.shape else {
+            if let Some(s) = self.ui.veh_edit_session_mut() {
+                s.back_to_browse();
+            }
+            return self.ui_flush(reg);
+        };
+        let Some(option) = shape.options.get(shape.cursor).cloned() else {
+            return Vec::new();
+        };
+        let mut log_line = String::new();
+        if let Some(vehicle) = self
+            .vehicles
+            .iter_mut()
+            .find(|v| v.id == session.vehicle_id)
+        {
+            if vehicle.velocity.abs() > 100
+                || self.controlling_vehicle == Some(vehicle.id)
+            {
+                log_line = "You can't change shape on a moving vehicle.".into();
+            } else if let Some(part) = vehicle.parts.get_mut(shape.part_index) {
+                part.variant = option.variant_id.clone();
+                log_line = format!(
+                    "The {} is now {} ({}).",
+                    shape.part_name, option.label, option.symbol
+                );
+            }
+        }
+        if !log_line.is_empty() {
+            self.log(log_line);
         }
         if let Some(s) = self.ui.veh_edit_session_mut() {
             s.back_to_browse();
@@ -10021,6 +10110,17 @@ impl World {
                             flags: 0,
                             contents: Default::default(),
                             label: None,
+                            // Upstream install: variant =
+                            // variant_default, then the shape
+                            // menu opens when variants > 1
+                            // (complete_vehicle); the session
+                            // seating is in execute_veh_verb's
+                            // tail.
+                            variant: def
+                                .vpart
+                                .as_ref()
+                                .map(|info| info.variant_default.clone())
+                                .unwrap_or_default(),
                         });
                         let name = if def.name.is_empty() {
                             def.string_id.clone()
@@ -10092,6 +10192,47 @@ impl World {
         } else if let Some(s) = self.ui.veh_edit_session_mut() {
             s.back_to_browse();
             s.selected = 0;
+            // Upstream complete_vehicle: installing a part
+            // with >1 variants opens the shape menu on the
+            // new part (Esc keeps variant_default).
+            if pending.verb == VehVerb::Install {
+                if let Some(sid) = &pending.install_def {
+                    if let Some(def) =
+                        reg.def_by_string(crate::defs::Kind::VehiclePart, sid)
+                    {
+                        let opts = crate::veh_edit::shape_options(
+                            def,
+                            &def.vpart
+                                .as_ref()
+                                .map(|i| i.variant_default.clone())
+                                .unwrap_or_default(),
+                        );
+                        if opts.len() > 1 {
+                            if let Some(vehicle) = self
+                                .vehicles
+                                .iter()
+                                .find(|v| v.id == session.vehicle_id)
+                            {
+                                if let Some(idx) = vehicle
+                                    .parts
+                                    .iter()
+                                    .rposition(|p| {
+                                        p.vpart == def.id
+                                            && p.mount == session.cursor_mount
+                                    })
+                                {
+                                    s.mode = crate::veh_edit::VehEditMode::ShapeList;
+                                    s.shape_part_index = Some(idx);
+                                    s.shape_cursor = opts
+                                        .iter()
+                                        .position(|o| o.current)
+                                        .unwrap_or(0);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         // D3=A: requirement time elapses atomically, world
         // ticks per second. Timeless requirement = 1s

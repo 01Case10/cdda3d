@@ -2260,6 +2260,59 @@ def extract_vpart_info(entry, expanded_reqs, raw_reqs, stats):
     breaks = _breaks_into(entry.get("breaks_into"), stats)
     if breaks:
         info["breaks_into"] = breaks
+    # Shape slice (Joey 2026-12-15 "simulate it"): cosmetic
+    # variants, mirroring veh_type.cpp load + finalize.
+    # Load: `variants` array (id/label/symbols/
+    # symbols_broken; id+label optional, default ""), first
+    # loaded id becomes variant_default. Finalize:
+    # `variants_bases` cross-multiplies the loaded set
+    # (id = base or base_<id>, label = base label or
+    # "<base> <label>"); an empty set gains the synthetic
+    # Default '?' variant; a default no longer in the map
+    # falls back to the map's first key (std::map order =
+    # sorted by id). Emitted sorted by id, map order.
+    raw_variants = entry.get("variants")
+    loaded = []
+    if isinstance(raw_variants, list):
+        for var in raw_variants:
+            if not isinstance(var, dict):
+                stats["vpart_variant_unparsed"] += 1
+                continue
+            loaded.append({
+                "id": var.get("id") if isinstance(var.get("id"), str) else "",
+                "label": var.get("label") if isinstance(var.get("label"), str) else "",
+                "symbols": var.get("symbols") if isinstance(var.get("symbols"), str) else "?",
+                "symbols_broken": var.get("symbols_broken") if isinstance(var.get("symbols_broken"), str) else "?",
+            })
+    variant_default = loaded[0]["id"] if loaded else ""
+    by_id = {v["id"]: v for v in loaded}
+    bases = entry.get("variants_bases")
+    if isinstance(bases, list):
+        generated = []
+        for base in bases:
+            if not isinstance(base, dict):
+                stats["vpart_variant_base_unparsed"] += 1
+                continue
+            base_id = base.get("id") if isinstance(base.get("id"), str) else ""
+            base_label = base.get("label") if isinstance(base.get("label"), str) else ""
+            for var in loaded:
+                copy = dict(var)
+                copy["id"] = base_id if not var["id"] else base_id + "_" + var["id"]
+                copy["label"] = base_label if not var["label"] else base_label + " " + var["label"]
+                generated.append(copy)
+        for var in generated:
+            by_id[var["id"]] = var
+    if not by_id:
+        by_id[""] = {"id": "", "label": "Default",
+                     "symbols": "?", "symbols_broken": "?"}
+        variant_default = ""
+        stats["vpart_variant_synthetic_default"] += 1
+    if variant_default not in by_id:
+        variant_default = sorted(by_id)[0]
+    info["variants"] = [by_id[k] for k in sorted(by_id)]
+    info["variant_default"] = variant_default
+    if len(by_id) > 1:
+        stats["vpart_multi_variant"] += 1
     requirements = entry.get("requirements")
     if isinstance(requirements, dict):
         verbs = {}
