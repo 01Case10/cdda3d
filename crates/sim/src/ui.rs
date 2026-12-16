@@ -2098,13 +2098,16 @@ pub enum UiState {
     /// faction_manager::display five tabs over the real
     /// faction seed (factions.rs). Modern mockup 04.
     Factions,
-    /// Diary (slice 5): CDDA `)` / diary_ui.cpp pages +
-    /// change list + text panes over bounded diary state
-    /// (diary.rs). Interim Classic.
+    /// Diary (Classic-menus slice 5; Modern M7): CDDA
+    /// `)` / diary_ui.cpp pages + change list + text
+    /// panes over bounded diary state (diary.rs).
+    /// Classic grid is the parity oracle; Modern
+    /// publishes MenuView+HUD (mockup 14, Diary tab).
     Diary,
-    /// Scores (slice 5): CDDA diary `v` VIEW_SCORES /
-    /// scores_ui.cpp achievements/conducts/scores/kills
-    /// tabs; Esc returns to Diary. Interim Classic.
+    /// Scores (slice 5; Modern M7): CDDA diary `v`
+    /// VIEW_SCORES / scores_ui.cpp achievements/
+    /// conducts/scores/kills tabs; Esc returns to
+    /// Diary. Modern: same document, Scores/Kills tabs.
     Scores,
     /// Bionics (Classic-menus slice 6): CDDA `p` /
     /// BIONICS context (bionics_ui.cpp) over installed
@@ -2143,29 +2146,31 @@ pub enum UiState {
     /// (game.cpp zones_manager) over real zone state
     /// (zones.rs). Interim Classic.
     Zones,
-    /// Auto-pickup manager (Classic-menus slice 8):
-    /// CDDA `open_autopickup` (unbound DEFAULTMODE) /
-    /// AUTO_PICKUP context (auto_pickup.cpp) over real
-    /// rule state (managers.rs). Interim Classic.
+    /// Auto-pickup manager (Classic-menus slice 8;
+    /// Modern M7 hub tab): CDDA `open_autopickup`
+    /// (unbound DEFAULTMODE) / AUTO_PICKUP context
+    /// (auto_pickup.cpp) over real rule state
+    /// (managers.rs). Classic grid unchanged; Modern
+    /// publishes the managers hub (mockup 13, D2).
     AutoPickup,
-    /// Safemode manager (slice 8): CDDA `open_safemode`
-    /// / SAFEMODE context (safemode_ui.cpp). Interim
-    /// Classic.
+    /// Safemode manager (slice 8; M7 hub tab): CDDA
+    /// `open_safemode` / SAFEMODE context
+    /// (safemode_ui.cpp).
     Safemode,
-    /// Auto-notes manager (slice 8): CDDA
+    /// Auto-notes manager (slice 8; M7 hub tab): CDDA
     /// `open_autonotes` / AUTO_NOTES context
-    /// (auto_note.cpp) over bounded detectable map-extra
-    /// categories. Interim Classic.
+    /// (auto_note.cpp) over bounded detectable
+    /// map-extra categories.
     AutoNotes,
-    /// Distraction manager (slice 8): CDDA
-    /// `open_distraction_manager` / DISTRACTION_MANAGER
-    /// context (distraction_manager.cpp). Interim
-    /// Classic.
+    /// Distraction manager (slice 8; M7 hub tab): CDDA
+    /// `open_distraction_manager` /
+    /// DISTRACTION_MANAGER context
+    /// (distraction_manager.cpp).
     Distraction,
-    /// Colors manager (slice 8): CDDA `open_color` /
-    /// COLORS context (color.cpp show_gui) over bounded
-    /// color state applied to the Classic grid. Interim
-    /// Classic.
+    /// Colors manager (slice 8; M7 hub tab): CDDA
+    /// `open_color` / COLORS context (color.cpp
+    /// show_gui) over bounded color state applied to
+    /// the Classic grid.
     Colors,
     /// Command palette (slice 5, mockup 04): F4 in Modern
     /// style, over Gameplay or any UiInput state (F4 has
@@ -2450,8 +2455,9 @@ impl UiState {
                 // M6: Missions/Factions/Chat/Dialogue/Trade/
                 // NpcMenu publish Modern documents
                 // (mockups 03/04/22); Classic grids unchanged.
-                | UiState::Diary
-                | UiState::Scores
+                // M7: Diary/Scores publish the diary
+                // document (mockup 14); the five managers
+                // publish the hub document (mockup 13).
                 // M3: Bionics/Mutations/Medical/BodyStatus
                 // publish Modern documents now. SortArmor
                 // stays interim as the declared fallback:
@@ -2461,11 +2467,6 @@ impl UiState {
                 // M4: Construction/Zones publish Modern
                 // documents (mockups 09/10).
                 | UiState::SortArmor
-                | UiState::AutoPickup
-                | UiState::Safemode
-                | UiState::AutoNotes
-                | UiState::Distraction
-                | UiState::Colors
                 | UiState::WorldGen
                 | UiState::WorldGenMods
                 | UiState::WorldGenOptions
@@ -3067,6 +3068,35 @@ impl ManagerKind {
     }
     pub fn from_state(state: UiState) -> Option<ManagerKind> {
         ManagerKind::ALL.iter().copied().find(|k| k.state() == state)
+    }
+    /// M7 hub tab order (mockup 13): Auto-pickup /
+    /// Safemode / Auto-notes / Distraction / Colors.
+    /// (`ALL` keeps CDDA's handle_main_menu order for
+    /// the action menu / palette.)
+    pub const HUB: [ManagerKind; 5] = [
+        ManagerKind::AutoPickup,
+        ManagerKind::Safemode,
+        ManagerKind::AutoNotes,
+        ManagerKind::Distraction,
+        ManagerKind::Colors,
+    ];
+    pub fn hub_label(self) -> &'static str {
+        match self {
+            ManagerKind::AutoPickup => "Auto-pickup",
+            ManagerKind::Safemode => "Safemode",
+            ManagerKind::AutoNotes => "Auto-notes",
+            ManagerKind::Distraction => "Distraction",
+            ManagerKind::Colors => "Colors",
+        }
+    }
+    pub fn slug(self) -> &'static str {
+        match self {
+            ManagerKind::AutoPickup => "autopickup",
+            ManagerKind::Safemode => "safemode",
+            ManagerKind::AutoNotes => "autonotes",
+            ManagerKind::Distraction => "distraction",
+            ManagerKind::Colors => "colors",
+        }
     }
 }
 
@@ -5647,6 +5677,11 @@ pub enum ManagerAction {
     /// Auto-notes close prompt (auto_note.cpp: AUTO_NOTES
     /// master off but map-extras on).
     MasterPrompt { enable: bool },
+    /// M7 hub tab click (mouse only): close the open
+    /// manager (Classic save-changes / master prompts
+    /// first, pending tab parked on the Ui) and open
+    /// `kind` on the same origin.
+    SwitchTab { kind: ManagerKind },
     /// SWITCH_*_OPTION (`s`): immediate, outside the
     /// save-changes revert (CDDA saves the option at once).
     ToggleOption,
@@ -6270,6 +6305,15 @@ pub struct Ui {
     mgr_notice: String,
     mgr_click_confirm: bool,
     mgr_open_pending: Option<ManagerKind>,
+    /// M7 Modern hub search (mouse-opened; Classic has
+    /// no FILTER binding in the manager contexts and
+    /// ignores it). The cursor stays a REAL row index;
+    /// the filter only narrows the displayed rows and
+    /// the j/k walk (see `mgr_visible_rows`).
+    mgr_filter: TextFilter,
+    /// M7 hub tab switch waiting on the Classic
+    /// save-changes / master prompt.
+    mgr_pending_tab: Option<ManagerKind>,
     help_manager: Option<(usize, crate::managers::RuleScope, usize)>,
     /// Colors state (slice 8): Ui-owned global config
     /// (CDDA colors are config, not save state), applied
@@ -6568,6 +6612,8 @@ impl Ui {
             mgr_notice: String::new(),
             mgr_click_confirm: false,
             mgr_open_pending: None,
+            mgr_filter: TextFilter::default(),
+            mgr_pending_tab: None,
             help_manager: None,
             colors: crate::managers::ColorState::default(),
             colors_snapshot: None,
@@ -14154,6 +14200,971 @@ impl Ui {
         out
     }
 
+    // ---- M7 Managers hub + Diary (mockups 13/14) ----
+    // One hub document over the five Classic manager
+    // states (D2): entry paths land on their tab, tab
+    // clicks switch state through the centralized
+    // manager dispatcher (Classic save-changes/master
+    // prompts first). Per-tab search is mouse-opened
+    // (no Classic FILTER binding in these contexts);
+    // the cursor stays a REAL row index so every
+    // Classic key keeps its exact meaning under a
+    // filter — the filter narrows displayed rows and
+    // the j/k walk only. No payload schema change
+    // (tabs/subtabs/rows/detail/edit_text carry it).
+
+    pub fn mgr_open_search(&mut self) -> bool {
+        if !self.state.is_manager() || !self.modern_remaining() {
+            return false;
+        }
+        if self.mgr_filter.editing() || self.mgr_mode != MgrMode::Normal {
+            return false;
+        }
+        self.mgr_filter.open_edit()
+    }
+
+    pub fn mgr_search_capturing(&self) -> bool {
+        self.state.is_manager()
+            && self.modern_remaining()
+            && self.mgr_filter.editing()
+    }
+
+    pub fn mgr_origin(&self) -> OptionsOrigin {
+        self.mgr_origin
+    }
+    pub fn mgr_settings_row(&self) -> usize {
+        self.mgr_settings_row
+    }
+    pub fn set_mgr_pending_tab(&mut self, kind: Option<ManagerKind>) {
+        self.mgr_pending_tab = kind;
+    }
+    pub fn take_mgr_pending_tab(&mut self) -> Option<ManagerKind> {
+        self.mgr_pending_tab.take()
+    }
+    /// Save-changes "y" commits the colors snapshot too
+    /// (else a later manager's changed-check reads the
+    /// stale snapshot).
+    pub fn colors_commit(&mut self) {
+        self.colors_snapshot = None;
+    }
+
+    /// One hub row before filtering: real index into the
+    /// Classic list, label/detail/right-column text.
+    fn mgr_all_rows(&self, view: &UiView) -> Vec<(usize, String, String, String, bool)> {
+        let scope = self.mgr_scope;
+        match self.state {
+            UiState::AutoPickup => view
+                .managers
+                .autopickup
+                .rules(scope)
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    (
+                        i,
+                        r.pattern.clone(),
+                        if r.active { String::new() } else { "inactive".to_string() },
+                        if r.exclude { "ignore".to_string() } else { "pick up".to_string() },
+                        r.active,
+                    )
+                })
+                .collect(),
+            UiState::Safemode => view
+                .managers
+                .safemode
+                .rules(scope)
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    (
+                        i,
+                        r.pattern.clone(),
+                        format!(
+                            "{} · dist {} · {} · {}",
+                            r.attitude.label(),
+                            r.proximity,
+                            r.category.label(),
+                            r.movement.label()
+                        ),
+                        if r.whitelist { "Whitelist".to_string() } else { "Blacklist".to_string() },
+                        r.active,
+                    )
+                })
+                .collect(),
+            UiState::AutoNotes => Self::autonote_rows(view)
+                .iter()
+                .enumerate()
+                .map(|(i, cat)| {
+                    let (symbol, color) = view
+                        .managers
+                        .autonotes
+                        .custom(scope, cat.id)
+                        .map(|(s, c)| (s.clone(), c.clone()))
+                        .unwrap_or_else(|| (cat.symbol.to_string(), cat.color.to_string()));
+                    let on = view.managers.autonotes.enabled(scope, cat.id);
+                    (
+                        i,
+                        cat.name.to_string(),
+                        format!("{symbol}:{color} — {}", cat.description),
+                        if on { "enabled".to_string() } else { "disabled".to_string() },
+                        on,
+                    )
+                })
+                .collect(),
+            UiState::Distraction => {
+                let mut rows: Vec<_> = crate::managers::DISTRACTIONS
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (name, desc))| {
+                        let on = view.managers.distractions.enabled[i];
+                        (
+                            i,
+                            name.to_string(),
+                            desc.to_string(),
+                            if on { "Enabled".to_string() } else { "Disabled".to_string() },
+                            on,
+                        )
+                    })
+                    .collect();
+                let all = view.managers.distractions.toggle_all;
+                rows.push((
+                    crate::managers::DISTRACTIONS.len(),
+                    "Toggle all".to_string(),
+                    "Toggle all distractions.".to_string(),
+                    if all { "Enabled".to_string() } else { "Disabled".to_string() },
+                    all,
+                ));
+                rows
+            }
+            UiState::Colors => crate::managers::color_row_names()
+                .iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    let normal = match self.colors.custom.get(name) {
+                        Some(c) => format!("normal -> {c}"),
+                        None => "normal".to_string(),
+                    };
+                    let invert = match self.colors.invert_custom.get(name) {
+                        Some(c) => format!("invert -> {c}"),
+                        None => "invert".to_string(),
+                    };
+                    (i, name.clone(), format!("{normal} · {invert}"), String::new(), true)
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Displayed hub rows under the Modern search filter
+    /// (real indices preserved).
+    pub fn mgr_visible_rows(
+        &self,
+        view: &UiView,
+    ) -> Vec<(usize, String, String, String, bool)> {
+        self.mgr_all_rows(view)
+            .into_iter()
+            .filter(|(_, label, detail, checked, _)| {
+                self.mgr_filter
+                    .matches(&format!("{label} {detail} {checked}"))
+            })
+            .collect()
+    }
+
+    /// Hub row click: select the real row (detail editor
+    /// carries the verbs; no click-confirm invention).
+    pub fn mgr_click_row(&mut self, view: &UiView, idx: usize) -> bool {
+        if self.mgr_mode != MgrMode::Normal {
+            return false;
+        }
+        if self.mgr_visible_rows(view).iter().any(|(i, ..)| *i == idx)
+            && idx != self.cursor
+        {
+            self.cursor = idx;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Scope subtab click (Classic Tab's mouse twin).
+    pub fn mgr_click_scope(&mut self, scope: crate::managers::RuleScope) -> bool {
+        if self.mgr_mode != MgrMode::Normal || scope == self.mgr_scope {
+            return false;
+        }
+        if !matches!(
+            self.state,
+            UiState::AutoPickup | UiState::Safemode | UiState::AutoNotes
+        ) {
+            return false;
+        }
+        self.mgr_scope = scope;
+        self.cursor = 0;
+        self.mgr_col = 0;
+        true
+    }
+
+    /// Picker row click: choose through the same submit
+    /// the Enter key uses.
+    pub fn mgr_choose_pick(&mut self, idx: usize) -> Option<ManagerAction> {
+        let MgrMode::Pick { items, purpose, .. } =
+            std::mem::replace(&mut self.mgr_mode, MgrMode::Normal)
+        else {
+            return None;
+        };
+        let picked = items.get(idx).cloned()?;
+        Some(self.mgr_pick_submit(purpose, picked))
+    }
+
+    /// Detail-editor buttons that need a Classic column
+    /// set before CONFIRM (edit text / toggle column /
+    /// picker): set the column, run `mgr_confirm` — the
+    /// one CONFIRM path, no duplicated verb logic.
+    pub fn mgr_detail_confirm(
+        &mut self,
+        view: &UiView,
+        col: usize,
+    ) -> Option<ManagerAction> {
+        if self.mgr_mode != MgrMode::Normal {
+            return None;
+        }
+        self.mgr_col = col;
+        self.mgr_confirm(view)
+    }
+
+    pub fn managers_menu_view(&self, view: &UiView) -> MenuViewT {
+        let kind = ManagerKind::from_state(self.state)
+            .unwrap_or(ManagerKind::AutoPickup);
+        let scope = self.mgr_scope;
+        let visible = self.mgr_visible_rows(view);
+        let total = self.mgr_len(view);
+        let cursor = self.cursor.min(total.saturating_sub(1));
+        let has_row = total > 0;
+        let tabs: Vec<MenuRowT> = ManagerKind::HUB
+            .iter()
+            .map(|k| {
+                let mut r = menu_button(
+                    &format!("mgr-tab-{}", k.slug()),
+                    k.hub_label(),
+                    &[],
+                );
+                r.selected = *k == kind;
+                r.ordinal = ManagerKind::HUB.iter().position(|h| h == k).unwrap() as i32;
+                r
+            })
+            .collect();
+        // Scope subtabs where Classic has global/character
+        // tabs (auto-notes opens Character-first).
+        let subtabs: Vec<MenuRowT> =
+            if matches!(self.state, UiState::AutoPickup | UiState::Safemode | UiState::AutoNotes) {
+                let order = if self.state == UiState::AutoNotes {
+                    [crate::managers::RuleScope::Character, crate::managers::RuleScope::Global]
+                } else {
+                    [crate::managers::RuleScope::Global, crate::managers::RuleScope::Character]
+                };
+                order
+                    .iter()
+                    .map(|s| {
+                        let (id, label) = match s {
+                            crate::managers::RuleScope::Global => ("mgr-scope-global", "Global"),
+                            crate::managers::RuleScope::Character => {
+                                ("mgr-scope-character", "Character")
+                            }
+                        };
+                        let mut r = menu_button(id, label, &[]);
+                        r.selected = *s == scope;
+                        r.count = match (self.state, s) {
+                            (UiState::AutoPickup, _) => {
+                                view.managers.autopickup.rules(*s).len() as i32
+                            }
+                            (UiState::Safemode, _) => {
+                                view.managers.safemode.rules(*s).len() as i32
+                            }
+                            _ => 0,
+                        };
+                        r
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        // Modal modes replace the row list (picker/test)
+        // or ride edit_text / detail buttons (edit,
+        // confirms) — the Classic popups, as data.
+        let mut edit_text: Option<String> = None;
+        let mut edit_prompt: Option<String> = None;
+        let modal_note = String::new();
+        let display: Vec<MenuRowT> = match &self.mgr_mode {
+            MgrMode::Pick { items, cursor: pick_cursor, .. } => items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| {
+                    let mut r = MenuRowT::default();
+                    r.id = Some(format!("mgr-pick-{i}"));
+                    r.label = Some(item.clone());
+                    r.kind = MenuRowKind::Row;
+                    r.selected = i == *pick_cursor;
+                    r.ordinal = i as i32;
+                    r
+                })
+                .collect(),
+            MgrMode::Test { lines, scroll, .. } => lines
+                .iter()
+                .enumerate()
+                .skip(*scroll)
+                .map(|(i, line)| {
+                    let mut r = MenuRowT::default();
+                    r.id = Some(format!("mgr-test-{i}"));
+                    r.label = Some(line.clone());
+                    r.kind = MenuRowKind::Row;
+                    r.ordinal = i as i32;
+                    r
+                })
+                .collect(),
+            _ => visible
+                .iter()
+                .map(|(idx, label, detail, checked, enabled)| {
+                    let mut r = MenuRowT::default();
+                    r.id = Some(format!("mgr-row-{idx}"));
+                    r.label = Some(label.clone());
+                    r.detail = Some(detail.clone());
+                    r.kind = MenuRowKind::Row;
+                    r.selected = *idx == cursor && has_row;
+                    r.enabled = *enabled;
+                    r.ordinal = *idx as i32;
+                    r.checked_text = Some(checked.clone());
+                    if self.state == UiState::Colors {
+                        // Resolved fg for the template swatch
+                        // (real palette data, managers.rs).
+                        if let Some((fg, _)) =
+                            self.colors.resolved_pair(label, false)
+                        {
+                            r.columns = Some(vec![format!(
+                                "rgb({},{},{})",
+                                fg[0], fg[1], fg[2]
+                            )]);
+                        }
+                    }
+                    r
+                })
+                .collect(),
+        };
+        if let MgrMode::Edit { title, buf, .. } = &self.mgr_mode {
+            edit_prompt = Some(title.clone());
+            edit_text = Some(buf.clone());
+        }
+        // Detail editor: applicable Classic verbs only.
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        let key_btn = |id: &str, label: &str, key: char, enabled: bool| {
+            let mut b = menu_button(id, label, &[key as i32]);
+            b.enabled = enabled;
+            b
+        };
+        let act_btn = |id: &str, label: &str, enabled: bool| {
+            let mut b = menu_button(id, label, &[]);
+            b.enabled = enabled;
+            b
+        };
+        match &self.mgr_mode {
+            MgrMode::SaveConfirm => {
+                detail.title = Some("Save changes?".to_string());
+                detail.description = Some(
+                    "Classic save-changes prompt: y saves this manager's edits, n reverts them."
+                        .to_string(),
+                );
+                buttons.push(key_btn("mgr-save-yes", "Save changes (y)", 'y', true));
+                buttons.push(key_btn("mgr-save-no", "Revert changes (n)", 'n', true));
+            }
+            MgrMode::MasterConfirm => {
+                detail.title = Some("Enable auto notes?".to_string());
+                detail.description = Some(
+                    "Auto notes (master option) is off. y enables it, n leaves it off."
+                        .to_string(),
+                );
+                buttons.push(key_btn("mgr-master-yes", "Enable auto notes (y)", 'y', true));
+                buttons.push(key_btn("mgr-master-no", "Leave off (n)", 'n', true));
+            }
+            MgrMode::Pick { title, .. } => {
+                detail.title = Some(title.clone());
+                detail.description =
+                    Some("Click a row to choose; Esc cancels.".to_string());
+                buttons.push(menu_button("mgr-pick-close", "Cancel (Esc)", &[KEY_ESCAPE]));
+            }
+            MgrMode::Test { title, .. } => {
+                detail.title = Some(title.clone());
+                detail.description = Some(
+                    "Content/suffix matches are not displayed. Esc closes.".to_string(),
+                );
+                buttons.push(menu_button("mgr-test-close", "Close (Esc)", &[KEY_ESCAPE]));
+            }
+            MgrMode::Edit { title, purpose, .. } => {
+                detail.title = Some(title.clone());
+                detail.description = Some(match purpose {
+                    MgrEditPurpose::AutoPickupAdd | MgrEditPurpose::AutoPickupEdit { .. } => {
+                        "Wildcard * matches any text. m:material = any material matches; M:material = all materials match. Enter saves, Esc cancels."
+                    }
+                    MgrEditPurpose::SafemodeProximity { .. } => {
+                        "0 = any distance. Empty resets. Enter saves, Esc cancels."
+                    }
+                    MgrEditPurpose::AutoNoteSymbol { .. } => {
+                        "One character; empty unsets. Enter continues to the color picker, Esc cancels."
+                    }
+                    _ => "Enter saves, Esc cancels.",
+                }
+                .to_string());
+            }
+            MgrMode::Normal => match self.state {
+                UiState::AutoPickup => {
+                    let rule = view.managers.autopickup.rules(scope).get(cursor);
+                    detail.title = Some(match rule {
+                        Some(r) => format!("{} rule", r.pattern),
+                        None => "Auto-pickup rules".to_string(),
+                    });
+                    detail.description = Some(
+                        "Each tab is the Classic manager of the same name, same rules, mouse-editable. Last active matching rule wins (global, then character)."
+                            .to_string(),
+                    );
+                    if let Some(r) = rule {
+                        detail.stats = Some(vec![
+                            menu_line("Match text", &r.pattern),
+                            menu_line("Verdict", if r.exclude { "ignore" } else { "pick up" }),
+                            menu_line("Active", if r.active { "yes" } else { "no" }),
+                            menu_line("Scope", match scope {
+                                crate::managers::RuleScope::Global => "Global",
+                                crate::managers::RuleScope::Character => "Character",
+                            }),
+                        ]);
+                    }
+                    let mut toggle = act_btn("mgr-toggle-exclude", "Toggle: pick up / ignore", has_row);
+                    toggle.selected = has_row;
+                    buttons.push(toggle);
+                    buttons.push(act_btn("mgr-edit", "Edit match text…", has_row));
+                    buttons.push(key_btn("mgr-add", "Add rule… (a)", 'a', true));
+                    buttons.push(key_btn("mgr-delete", "Delete rule (r)", 'r', has_row));
+                    buttons.push(key_btn("mgr-copy", "Copy rule (c)", 'c', has_row));
+                    buttons.push(key_btn("mgr-swap", "Swap scope (m)", 'm', has_row));
+                    buttons.push(key_btn("mgr-enable", "Enable rule (e)", 'e', has_row));
+                    buttons.push(key_btn("mgr-disable", "Disable rule (d)", 'd', has_row));
+                    buttons.push(key_btn("mgr-move-down", "Move down (=)", '=', has_row && cursor + 1 < total));
+                    buttons.push(key_btn("mgr-move-up", "Move up (-)", '-', has_row && cursor > 0));
+                    buttons.push(key_btn("mgr-test", "Test rule (t)", 't', has_row));
+                    buttons.push(key_btn(
+                        "mgr-option",
+                        if view.managers.autopickup.enabled {
+                            "Auto pickup: On (s)"
+                        } else {
+                            "Auto pickup: Off (s)"
+                        },
+                        's',
+                        true,
+                    ));
+                }
+                UiState::Safemode => {
+                    let rule = view.managers.safemode.rules(scope).get(cursor);
+                    detail.title = Some(match rule {
+                        Some(r) => format!("{} rule", r.pattern),
+                        None => "Safe mode rules".to_string(),
+                    });
+                    detail.description = Some(
+                        "Blacklisted hostiles in view stop movement (safemode on). Whitelist rules un-blacklist earlier matches."
+                            .to_string(),
+                    );
+                    if let Some(r) = rule {
+                        detail.stats = Some(vec![
+                            menu_line("Match text", &r.pattern),
+                            menu_line("Attitude", r.attitude.label()),
+                            menu_line("Proximity", &r.proximity.to_string()),
+                            menu_line("List", if r.whitelist { "Whitelist" } else { "Blacklist" }),
+                            menu_line("Category", r.category.label()),
+                            menu_line("Movement", r.movement.label()),
+                            menu_line("Active", if r.active { "yes" } else { "no" }),
+                        ]);
+                    }
+                    buttons.push(act_btn("mgr-edit", "Edit match text…", has_row));
+                    buttons.push(act_btn("mgr-cycle-attitude", "Cycle attitude", has_row));
+                    buttons.push(act_btn("mgr-edit-proximity", "Edit proximity…", has_row));
+                    buttons.push(act_btn("mgr-toggle-whitelist", "Toggle blacklist / whitelist", has_row));
+                    buttons.push(act_btn("mgr-toggle-category", "Toggle category", has_row));
+                    buttons.push(act_btn("mgr-cycle-movement", "Cycle movement", has_row));
+                    buttons.push(act_btn("mgr-add", "Add rule… (a)", true));
+                    buttons.push(key_btn("mgr-delete", "Delete rule (r)", 'r', has_row));
+                    buttons.push(key_btn("mgr-copy", "Copy rule (c)", 'c', has_row));
+                    buttons.push(key_btn("mgr-swap", "Swap scope (m)", 'm', has_row));
+                    buttons.push(key_btn("mgr-enable", "Enable rule (e)", 'e', has_row));
+                    buttons.push(key_btn("mgr-disable", "Disable rule (d)", 'd', has_row));
+                    buttons.push(key_btn("mgr-move-down", "Move down (=)", '=', has_row && cursor + 1 < total));
+                    buttons.push(key_btn("mgr-move-up", "Move up (-)", '-', has_row && cursor > 0));
+                    buttons.push(key_btn("mgr-test", "Test rule (t)", 't', has_row));
+                    buttons.push(key_btn("mgr-default-ruleset", "Add default ruleset (~)", '~', true));
+                    buttons.push(key_btn(
+                        "mgr-option",
+                        if view.managers.safemode.enabled {
+                            "Safe mode: On (s)"
+                        } else {
+                            "Safe mode: Off (s)"
+                        },
+                        's',
+                        true,
+                    ));
+                }
+                UiState::AutoNotes => {
+                    let rows = Self::autonote_rows(view);
+                    let cat = rows.get(cursor);
+                    detail.title = Some(match cat {
+                        Some(c) => c.name.to_string(),
+                        None => "Auto-notes".to_string(),
+                    });
+                    detail.description = Some(match cat {
+                        Some(c) => c.description.to_string(),
+                        None => "Discovered map features are listed here; enabled categories write overmap notes automatically.".to_string(),
+                    });
+                    if let Some(c) = cat {
+                        let on = view.managers.autonotes.enabled(scope, c.id);
+                        detail.stats = Some(vec![
+                            menu_line("Enabled", if on { "yes" } else { "no" }),
+                            menu_line("Note", &view.managers.autonotes.note_text(c)),
+                        ]);
+                    }
+                    buttons.push(act_btn("mgr-toggle", "Toggle enabled (Enter)", has_row));
+                    buttons.push(key_btn("mgr-custom-symbol", "Custom symbol… (=)", '=', has_row));
+                    buttons.push(key_btn("mgr-enable", "Enable (e)", 'e', has_row));
+                    buttons.push(key_btn("mgr-disable", "Disable (d)", 'd', has_row));
+                    buttons.push(key_btn(
+                        "mgr-option",
+                        if view.managers.autonotes.map_extras_enabled {
+                            "Auto notes (map extras): On (s)"
+                        } else {
+                            "Auto notes (map extras): Off (s)"
+                        },
+                        's',
+                        true,
+                    ));
+                    notes.push("Categories are discovered in the world; there is no add/delete — Classic enables, disables and re-symbols them.".to_string());
+                }
+                UiState::Distraction => {
+                    let (name, desc) = if cursor < crate::managers::DISTRACTIONS.len() {
+                        crate::managers::DISTRACTIONS[cursor]
+                    } else {
+                        ("Toggle all", "Toggle all distractions.")
+                    };
+                    detail.title = Some(name.to_string());
+                    detail.description = Some(desc.to_string());
+                    let on = if cursor < crate::managers::DISTRACTIONS.len() {
+                        view.managers.distractions.enabled[cursor]
+                    } else {
+                        view.managers.distractions.toggle_all
+                    };
+                    detail.stats = Some(vec![menu_line(
+                        "State",
+                        if on { "Enabled" } else { "Disabled" },
+                    )]);
+                    buttons.push(act_btn("mgr-toggle", "Toggle (Enter)", true));
+                    notes.push("Hostile spotted gates the safemode stop; the rest interrupt activities the sim does not model yet — real toggle state, declared.".to_string());
+                }
+                UiState::Colors => {
+                    let names = crate::managers::color_row_names();
+                    let name = names.get(cursor).cloned().unwrap_or_default();
+                    detail.title = Some(name.clone());
+                    detail.description = Some(
+                        "The Colors tab edits the same palette Classic uses; overrides remap the Classic grid. Some color changes may require a restart."
+                            .to_string(),
+                    );
+                    detail.stats = Some(vec![
+                        menu_line("Normal", self.colors.custom.get(&name).map(|c| c.as_str()).unwrap_or(&name)),
+                        menu_line("Invert", self.colors.invert_custom.get(&name).map(|c| c.as_str()).unwrap_or("invert")),
+                        menu_line("Base theme", self.colors.base_theme),
+                    ]);
+                    buttons.push(act_btn("mgr-color-normal", "Custom normal color…", has_row));
+                    buttons.push(act_btn("mgr-color-invert", "Custom invert color…", has_row));
+                    buttons.push(act_btn("mgr-color-remove", "Remove custom (r)", has_row));
+                    buttons.push(act_btn("mgr-color-remove-invert", "Remove invert custom", has_row));
+                    buttons.push(key_btn("mgr-template", "Load template… (t)", 't', true));
+                    buttons.push(key_btn("mgr-base-theme", "Load a color theme… (c)", 'c', true));
+                }
+                _ => {}
+            },
+        }
+        if self.mgr_mode == MgrMode::Normal {
+            buttons.push(menu_button("mgr-close", "Close (Esc)", &[KEY_ESCAPE]));
+        }
+        if !self.mgr_notice.is_empty() {
+            notes.push(self.mgr_notice.clone());
+        }
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let empty_note = if !matches!(self.mgr_mode, MgrMode::Normal | MgrMode::Edit { .. } | MgrMode::SaveConfirm | MgrMode::MasterConfirm) {
+            modal_note
+        } else if !visible.is_empty() {
+            String::new()
+        } else if !self.mgr_filter.effective().is_empty() {
+            "No rules match this search.".to_string()
+        } else {
+            match self.state {
+                UiState::AutoPickup => "(no rules — Add rule… creates one)".to_string(),
+                UiState::Safemode => {
+                    if view.managers.safemode.empty() {
+                        "Safe mode manager is currently inactive. Default rules are used. Add a rule to activate, or add the default ruleset (~).".to_string()
+                    } else {
+                        "(no rules in this tab)".to_string()
+                    }
+                }
+                UiState::AutoNotes => {
+                    "Discover more special encounters to populate this list".to_string()
+                }
+                _ => String::new(),
+            }
+        };
+        let header = match self.state {
+            UiState::AutoPickup => format!(
+                "Auto pickup enabled: {}",
+                if view.managers.autopickup.enabled { "True" } else { "False" }
+            ),
+            UiState::Safemode => format!(
+                "Safe mode enabled: {}",
+                if view.managers.safemode.enabled { "True" } else { "False" }
+            ),
+            UiState::AutoNotes => format!(
+                "Auto notes enabled: {}",
+                if view.managers.autonotes.map_extras_enabled { "True" } else { "False" }
+            ),
+            UiState::Distraction => {
+                format!("{} of 15 distractions enabled",
+                    view.managers.distractions.enabled.iter().filter(|b| **b).count())
+            }
+            UiState::Colors => format!("Base theme: {}", self.colors.base_theme),
+            _ => String::new(),
+        };
+        let footer = match self.state {
+            UiState::AutoPickup => "Tab scope   j/k move   h/l column   a add   r remove   Enter edit/toggle   Esc close",
+            UiState::Safemode => "Tab scope   j/k move   h/l column   ~ default ruleset   a add   r remove   Enter edit column   Esc close",
+            UiState::AutoNotes => "Tab scope   j/k move   Enter toggle   = custom symbol   s switch option   Esc close",
+            UiState::Distraction => "j/k move   Enter/Left/Right toggle   Esc close",
+            UiState::Colors => "j/k move   h/l column   Enter edit   r remove custom   t template   c base colors   Esc close",
+            _ => "Esc close",
+        };
+        let mut out = self.menu_view_base("managers", "Managers");
+        out.rows = Some(display);
+        out.cursor = cursor as i32;
+        out.footer = Some(footer.to_string());
+        out.tabs = Some(tabs);
+        out.subtabs = Some(subtabs);
+        out.search_text = Some(self.mgr_filter.effective().to_string());
+        out.match_count = visible.len() as i32;
+        out.detail = Some(Box::new(detail));
+        let mut flags = vec![format!("tab:{}", kind.slug())];
+        if self.mgr_filter.editing() || edit_text.is_some() {
+            flags.push("editing".to_string());
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(header);
+        out.list_note = Some(empty_note);
+        out.edit_text = edit_text;
+        out.edit_prompt = edit_prompt;
+        out
+    }
+
+    /// Diary tab click (mouse only): Diary returns to
+    /// the Diary state, Scores/Kills enter the Classic
+    /// Scores state on its scores/kills tab.
+    pub fn diary_click_tab(&mut self, tab: usize) -> bool {
+        if self.diary_mode != DiaryMode::Normal {
+            return false;
+        }
+        match tab {
+            0 if self.state == UiState::Scores => {
+                self.state = UiState::Diary;
+                true
+            }
+            1 if self.state == UiState::Diary || self.scores_tab != 2 => {
+                self.state = UiState::Scores;
+                self.scores_tab = 2;
+                true
+            }
+            2 if self.state == UiState::Diary || self.scores_tab != 3 => {
+                self.state = UiState::Scores;
+                self.scores_tab = 3;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Diary page row click: select the page (pane
+    /// back to pages, the Classic click shape).
+    pub fn diary_click_page(&mut self, idx: usize, pages: usize) -> bool {
+        if self.state != UiState::Diary || idx >= pages || idx == self.diary_page {
+            return false;
+        }
+        self.diary_page = idx;
+        self.diary_pane = 0;
+        self.diary_change = 0;
+        self.diary_scroll = 0;
+        true
+    }
+
+    pub fn diary_menu_view(&self, view: &UiView) -> MenuViewT {
+        let empty = UiDiary {
+            owner: String::new(),
+            pages: Vec::new(),
+            events: Vec::new(),
+            kills: Vec::new(),
+            total_kills: 0,
+            crafts: 0,
+            missions_completed: 0,
+            missions_failed: 0,
+            missions_active: 0,
+            days_survived: 0,
+        };
+        let diary = view.diary.as_ref().unwrap_or(&empty);
+        let on_scores = self.state == UiState::Scores;
+        let modern_tab = if !on_scores {
+            0
+        } else if self.scores_tab == 3 {
+            2
+        } else {
+            1
+        };
+        let tabs: Vec<MenuRowT> = [
+            ("dia-tab-diary", "Diary", diary.pages.len() as i32),
+            ("dia-tab-scores", "Scores", 0),
+            ("dia-tab-kills", "Kills", diary.total_kills as i32),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (id, label, count))| {
+            let mut r = menu_button(id, label, &[]);
+            r.selected = i == modern_tab;
+            r.count = count;
+            r.ordinal = i as i32;
+            r
+        })
+        .collect();
+        let page_idx = self.diary_page.min(diary.pages.len().saturating_sub(1));
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        let mut edit_text: Option<String> = None;
+        let mut edit_prompt: Option<String> = None;
+        let (display, list_note, header, footer): (Vec<MenuRowT>, String, String, &str) =
+            if modern_tab == 0 {
+                let rows: Vec<MenuRowT> = diary
+                    .pages
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        let mut r = MenuRowT::default();
+                        r.id = Some(format!("dia-row-{i}"));
+                        r.label = Some(format!("{}. {}", i + 1, p.date_label));
+                        r.detail = Some(p.text.clone());
+                        r.kind = MenuRowKind::Row;
+                        r.selected = i == page_idx;
+                        r.ordinal = i as i32;
+                        r.checked_text = Some(if p.changes.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{} changes", p.changes.len())
+                        });
+                        r
+                    })
+                    .collect();
+                match diary.pages.get(page_idx) {
+                    Some(page) => {
+                        detail.title = Some(page.head.clone());
+                        detail.description = Some(if page.text.is_empty() {
+                            "(blank page — Edit text writes the entry)".to_string()
+                        } else {
+                            page.text.clone()
+                        });
+                        let changes = if page.changes.is_empty() {
+                            vec![menu_line("", "(no changes since last page)")]
+                        } else {
+                            page.changes.iter().map(|c| menu_line("", c)).collect()
+                        };
+                        let mut groups = vec![menu_group("CHANGES", changes)];
+                        if !diary.events.is_empty() {
+                            groups.push(menu_group(
+                                "RECENT EVENTS",
+                                diary
+                                    .events
+                                    .iter()
+                                    .rev()
+                                    .take(8)
+                                    .map(|(when, text)| menu_line(when, text))
+                                    .collect(),
+                            ));
+                        }
+                        detail.groups = Some(groups);
+                    }
+                    None => {
+                        detail.title = Some("Entry detail".to_string());
+                        detail.description = Some(
+                            "Full entry text and the change list Classic attaches. Days survived, kills and scores record here as the sim tracks them."
+                                .to_string(),
+                        );
+                        if !diary.events.is_empty() {
+                            detail.groups = Some(vec![menu_group(
+                                "RECENT EVENTS",
+                                diary
+                                    .events
+                                    .iter()
+                                    .rev()
+                                    .take(8)
+                                    .map(|(when, text)| menu_line(when, text))
+                                    .collect(),
+                            )]);
+                        }
+                    }
+                }
+                let has_page = !diary.pages.is_empty();
+                match &self.diary_mode {
+                    DiaryMode::Edit { buf, .. } => {
+                        edit_prompt = Some("Entry text:".to_string());
+                        edit_text = Some(buf.clone());
+                        notes.push("Editing page text — Enter save, Esc cancel".to_string());
+                    }
+                    DiaryMode::ConfirmDelete { .. } => {
+                        notes.push("Really delete Page? (y/n)".to_string());
+                        buttons.push(menu_button("dia-yes", "Delete page (y)", &['y' as i32]));
+                        buttons.push(menu_button("dia-no", "Keep page (n)", &['n' as i32]));
+                    }
+                    DiaryMode::ConfirmExport => {
+                        notes.push("Export Diary as .txt? (y/n)".to_string());
+                        buttons.push(menu_button("dia-yes", "Export diary (y)", &['y' as i32]));
+                        buttons.push(menu_button("dia-no", "Cancel (n)", &['n' as i32]));
+                    }
+                    DiaryMode::Normal => {
+                        buttons.push(menu_button("dia-new", "New page (n)", &['n' as i32]));
+                        let mut edit = menu_button("dia-edit", "Edit text (Enter)", &[KEY_ENTER]);
+                        edit.enabled = has_page;
+                        edit.selected = has_page;
+                        buttons.push(edit);
+                        let mut del = menu_button("dia-delete", "Delete page (d)", &['d' as i32]);
+                        del.enabled = has_page;
+                        buttons.push(del);
+                        buttons.push(menu_button("dia-export", "Export diary (e)", &['e' as i32]));
+                        buttons.push(menu_button("dia-scores", "View scores (v)", &['v' as i32]));
+                    }
+                }
+                (
+                    rows,
+                    if has_page {
+                        String::new()
+                    } else {
+                        "No diary entries yet. Nothing tracked = nothing shown — New page starts one.".to_string()
+                    },
+                    format!("{}'s Diary — {} pages", diary.owner, diary.pages.len()),
+                    "Tab/h/l panes   j/k move   n new   Enter edit   d delete   e export   v scores   Esc/q close",
+                )
+            } else if modern_tab == 1 {
+                // Scores: Classic counters as rows;
+                // achievements/conducts honest empty in
+                // the detail (no sim state, declared).
+                let counters: Vec<(&str, String)> = vec![
+                    ("Days survived", diary.days_survived.to_string()),
+                    ("Missions completed", diary.missions_completed.to_string()),
+                    ("Missions failed", diary.missions_failed.to_string()),
+                    ("Missions active", diary.missions_active.to_string()),
+                    ("Items crafted", diary.crafts.to_string()),
+                    ("Total kills", diary.total_kills.to_string()),
+                ];
+                let rows: Vec<MenuRowT> = counters
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (label, value))| {
+                        let mut r = MenuRowT::default();
+                        r.id = Some(format!("dia-score-{i}"));
+                        r.label = Some(label.to_string());
+                        r.kind = MenuRowKind::Row;
+                        r.ordinal = i as i32;
+                        r.checked_text = Some(value.clone());
+                        r
+                    })
+                    .collect();
+                detail.title = Some("Your scores".to_string());
+                detail.description = Some(
+                    "The counters Classic's scores tab shows, from real recorded events.".to_string(),
+                );
+                detail.groups = Some(vec![
+                    menu_group("ACHIEVEMENTS", vec![menu_line("", "(no achievements recorded)")]),
+                    menu_group("CONDUCTS", vec![menu_line("", "(no conducts recorded)")]),
+                ]);
+                buttons.push(menu_button("dia-back", "Back to diary (Esc)", &[KEY_ESCAPE]));
+                (
+                    rows,
+                    String::new(),
+                    format!("{}'s scores", diary.owner),
+                    "Tab/h/l tabs   Esc/q back to diary",
+                )
+            } else {
+                let rows: Vec<MenuRowT> = diary
+                    .kills
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (name, count))| {
+                        let mut r = MenuRowT::default();
+                        r.id = Some(format!("dia-kill-{i}"));
+                        r.label = Some(name.clone());
+                        r.kind = MenuRowKind::Row;
+                        r.ordinal = i as i32;
+                        r.count = *count as i32;
+                        r.checked_text = Some(count.to_string());
+                        r
+                    })
+                    .collect();
+                detail.title = Some("Kills".to_string());
+                detail.description = Some(
+                    "Player kills by victim name (Classic kill tracker).".to_string(),
+                );
+                detail.stats = Some(vec![menu_line(
+                    "Total kills",
+                    &diary.total_kills.to_string(),
+                )]);
+                buttons.push(menu_button("dia-back", "Back to diary (Esc)", &[KEY_ESCAPE]));
+                (
+                    rows,
+                    if diary.kills.is_empty() {
+                        "(no kills yet)".to_string()
+                    } else {
+                        String::new()
+                    },
+                    format!("Total kills: {}", diary.total_kills),
+                    "Tab/h/l tabs   Esc/q back to diary",
+                )
+            };
+        buttons.push(menu_button("dia-close", "Close (Esc)", &[KEY_ESCAPE]));
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let mut out = self.menu_view_base("diary", "Diary");
+        out.rows = Some(display);
+        out.cursor = if modern_tab == 0 { page_idx as i32 } else { 0 };
+        out.footer = Some(footer.to_string());
+        out.tabs = Some(tabs);
+        out.match_count = match modern_tab {
+            0 => diary.pages.len() as i32,
+            2 => diary.kills.len() as i32,
+            _ => 6,
+        };
+        out.detail = Some(Box::new(detail));
+        let mut flags = vec![format!(
+            "tab:{}",
+            ["diary", "scores", "kills"][modern_tab]
+        )];
+        if edit_text.is_some() {
+            flags.push("editing".to_string());
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(header);
+        out.list_note = Some(list_note);
+        out.edit_text = edit_text;
+        out.edit_prompt = edit_prompt;
+        out
+    }
+
     pub fn palette_menu_view(&self) -> MenuViewT {
         let entries = self.palette_entries();
         let cursor = self.palette_cursor;
@@ -15265,6 +16276,8 @@ impl Ui {
         self.mgr_col = 0;
         self.mgr_mode = MgrMode::Normal;
         self.mgr_notice.clear();
+        self.mgr_filter = TextFilter::default();
+        self.mgr_pending_tab = None;
         if kind == ManagerKind::Colors {
             self.colors_snapshot = Some(self.colors.clone());
         }
@@ -15317,6 +16330,7 @@ impl Ui {
             }
         }
         self.mgr_mode = MgrMode::Normal;
+        self.mgr_pending_tab = None;
     }
 
     /// Discovered auto-note categories in category order
@@ -15355,6 +16369,50 @@ impl Ui {
         }
     }
 
+    /// M7 filtered walk: move the real-index cursor
+    /// within the search-visible rows. `letters` adds
+    /// j/k (normal mode; while search-editing they
+    /// type). None = not a nav key.
+    fn mgr_nav_visible(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+        letters: bool,
+    ) -> Option<bool> {
+        let page = self.classic_page_rows() as i32;
+        let delta = match key_code {
+            k if k == KEY_UP => -1,
+            k if k == KEY_DOWN => 1,
+            k if k == KEY_PAGE_UP => -page,
+            k if k == KEY_PAGE_DOWN => page,
+            k if k == KEY_HOME => i32::MIN / 2,
+            k if k == KEY_END => i32::MAX / 2,
+            _ if letters => match char::from_u32(key_code as u32) {
+                Some('j') => 1,
+                Some('k') => -1,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let visible: Vec<usize> =
+            self.mgr_visible_rows(view).iter().map(|(i, ..)| *i).collect();
+        if visible.is_empty() {
+            return Some(false);
+        }
+        let pos = visible
+            .iter()
+            .position(|i| *i >= self.cursor)
+            .unwrap_or(visible.len() - 1);
+        let next = (pos as i32).saturating_add(delta)
+            .clamp(0, visible.len() as i32 - 1) as usize;
+        let target = visible[next];
+        if target == self.cursor {
+            return Some(false);
+        }
+        self.cursor = target;
+        Some(true)
+    }
+
     /// Manager keys: view keys are the Ui's, world
     /// mutations return a `ManagerAction` for the
     /// centralized dispatcher (the zones shape). Never a
@@ -15368,6 +16426,25 @@ impl Ui {
         let len = self.mgr_len(view);
         if len > 0 && self.cursor >= len {
             self.cursor = len - 1;
+        }
+        // M7 Modern hub search capture (mouse-opened;
+        // Classic keys unchanged when not editing):
+        // typing filters live, Enter commits, Esc clears
+        // and stays; arrow/page keys walk the filtered
+        // list (j/k type — rule text contains them).
+        if self.mgr_search_capturing() {
+            if let Some(changed) = self.mgr_nav_visible(key_code, view, false) {
+                return (changed, None);
+            }
+            if self.mgr_filter.apply_edit_key(key_code) {
+                self.cursor = self
+                    .mgr_visible_rows(view)
+                    .first()
+                    .map(|(i, ..)| *i)
+                    .unwrap_or(0);
+                return (true, None);
+            }
+            return (false, None);
         }
         // Modal sub-modes capture keys first.
         match self.mgr_mode.clone() {
@@ -15540,7 +16617,16 @@ impl Ui {
             }
             return (false, None);
         }
-        if let Some(changed) = self.classic_list_nav(key_code, len) {
+        // Under a Modern search filter the walk stays on
+        // visible rows (cursor = real index throughout).
+        let nav = if self.modern_remaining()
+            && !self.mgr_filter.effective().is_empty()
+        {
+            self.mgr_nav_visible(key_code, view, true)
+        } else {
+            self.classic_list_nav(key_code, len)
+        };
+        if let Some(changed) = nav {
             return (changed, None);
         }
         let scope = self.mgr_scope;
@@ -20359,6 +21445,16 @@ impl Ui {
                     | UiState::Mutations
                     | UiState::Medical
                     | UiState::BodyStatus
+                    // M7: left interim; Classic grid click
+                    // kept in both styles (document clicks
+                    // arrive as menu-actions).
+                    | UiState::Diary
+                    | UiState::Scores
+                    | UiState::AutoPickup
+                    | UiState::Safemode
+                    | UiState::AutoNotes
+                    | UiState::Distraction
+                    | UiState::Colors
             )
         {
             return self.apply_classic_click(x, y, view);
@@ -26479,7 +27575,7 @@ impl Ui {
     // diary / scores -----------------------------------
     //
     // Missions/factions publish Modern documents since M6
-    // (diary/scores interim until M7). Keys are CDDA's
+    // (diary/scores since M7). Keys are CDDA's
     // contexts (mission_ui.cpp, faction.cpp display(),
     // diary_ui.cpp, scores_ui.cpp): navigate_ui_list
     // (j/k/arrows/PgUp/PgDn/Home/End), leftright +

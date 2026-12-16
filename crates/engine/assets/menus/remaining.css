@@ -282,3 +282,31 @@ main.m1-wrap {
 .m6-trade-panes { display: flex; flex-direction: row; }
 .m6-trade-pane { width: 300px; margin-right: 12px; }
 .m6-trade-pane.m6-pane-focused { border-color: #e0a83c; }
+
+/* M7 Managers hub (mockup 13) + Diary (mockup 14):
+   scope subtabs, section heading, color swatch,
+   diary entry text wrapping. */
+.m7-subtabs { margin-bottom: 8px; }
+.m7-subtabs .rem-tab { padding: 4px 10px; font-size: 13px; }
+.m7-heading {
+  color: #6fc3ff;
+  font-weight: bold;
+  padding: 8px 10px 4px 10px;
+}
+.m7-swatch {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  margin-right: 10px;
+  border: 1px solid #5a6a7a;
+  border-radius: 3px;
+}
+.m7-diary-detail .m1-detail-desc { white-space: pre-wrap; }
+.m7-mgr-detail { width: 340px; }
+.m7-mgr-detail .m1-btns .rem-btn {
+  width: 140px;
+  padding: 5px 8px;
+  margin-right: 6px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}

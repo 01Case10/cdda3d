@@ -30,6 +30,7 @@ fn scene_path(name: &str) -> PathBuf {
 
 const KEY_ENTER: i32 = 0x1002;
 const KEY_ESCAPE: i32 = 0x1001;
+const KEY_F4: i32 = 0x1101 + 3;
 
 fn key_input(c: char) -> InputT {
     key_code_input(c as i32)
@@ -1111,4 +1112,68 @@ fn m6_society_publish_and_dispatch() {
     world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
     let msgs = world.apply_input(&reg, &key_input('C'));
     assert_eq!(kinds(&msgs), ["UiFrame"], "Classic C single frame");
+}
+
+/// M7 Managers hub + Diary publish: HudView + MenuView
+/// + UiFrame in order, tab/search/row/detail dispatch
+/// through the centralized executors, Classic publishes
+/// one UiFrame and ignores menu-actions.
+#[test]
+fn m7_managers_diary_publish_and_dispatch() {
+    // Hub via palette entry (path preserved), empty leg.
+    let (mut world, reg) = build_lab(MenuStyle::Modern);
+    world.apply_input(&reg, &key_code_input(KEY_F4));
+    for c in "safe mode".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    let msgs = world.apply_input(&reg, &key_code_input(KEY_ENTER));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert_eq!(world.ui_state(), sim::ui::UiState::Safemode);
+    let view = menu(&msgs);
+    assert_eq!(view.menu_id.as_deref(), Some("managers"));
+    assert_eq!(view.tabs.as_deref().map_or(0, |t| t.len()), 5);
+    assert!(view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "tab:safemode"));
+    assert!(view.list_note.as_deref().unwrap_or("").contains("inactive"));
+    // Tab click to Distraction (clean switch, no prompt).
+    let msgs = world.apply_input(&reg, &menu_action("mgr-tab-distraction"));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    assert_eq!(world.ui_state(), sim::ui::UiState::Distraction);
+    assert_eq!(menu(&msgs).rows.as_deref().map_or(0, |r| r.len()), 16);
+    // Search dispatch narrows the 15 rows.
+    world.apply_input(&reg, &menu_action("mgr-search"));
+    let mut msgs = Vec::new();
+    for c in "noise".chars() {
+        msgs = world.apply_input(&reg, &key_input(c));
+    }
+    let view = menu(&msgs);
+    assert_eq!(view.search_text.as_deref(), Some("noise"));
+    assert_eq!(view.rows.as_deref().map_or(0, |r| r.len()), 1);
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE)); // clear
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE)); // close
+    assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay);
+
+    // Diary empty -> page -> scores/kills tabs.
+    let msgs = world.apply_input(&reg, &key_input(')'));
+    assert_eq!(kinds(&msgs), ["HudView", "MenuView", "UiFrame"]);
+    let view = menu(&msgs);
+    assert_eq!(view.menu_id.as_deref(), Some("diary"));
+    assert_eq!(view.tabs.as_deref().map_or(0, |t| t.len()), 3);
+    assert!(view.list_note.as_deref().unwrap_or("").contains("No diary entries"));
+    let msgs = world.apply_input(&reg, &menu_action("dia-new"));
+    assert_eq!(menu(&msgs).rows.as_deref().map_or(0, |r| r.len()), 1);
+    let msgs = world.apply_input(&reg, &menu_action("dia-tab-kills"));
+    assert_eq!(world.ui_state(), sim::ui::UiState::Scores);
+    assert!(menu(&msgs).flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "tab:kills"));
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE)); // back to Diary
+    assert_eq!(world.ui_state(), sim::ui::UiState::Diary);
+    world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
+    assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay);
+
+    // Classic: single UiFrame, menu-actions ignored.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let msgs = world.apply_input(&reg, &key_input(')'));
+    assert_eq!(kinds(&msgs), ["UiFrame"], "Classic diary single frame");
+    let msgs = world.apply_input(&reg, &menu_action("dia-tab-kills"));
+    assert!(msgs.is_empty(), "Classic ignores menu-action");
+    assert_eq!(world.ui_state(), sim::ui::UiState::Diary);
 }

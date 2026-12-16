@@ -172,6 +172,9 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
         }
         Some("dialogue") => return dialogue_view_html(view),
         Some("trade") => return trade_view_html(view),
+        // M7 Managers hub + Diary (mockups 13/14).
+        Some("managers") => return managers_view_html(view),
+        Some("diary") => return diary_view_html(view),
         _ => {}
     }
     let rows = view.rows.as_deref().unwrap_or(&[]);
@@ -1600,6 +1603,146 @@ fn factions_view_html(view: &MenuViewT) -> String {
         m6_rows_html(view.rows.as_deref().unwrap_or(&[]), pstr(&view.list_note)),
         esc(pstr(&view.footer)),
         m1_detail_html(view)
+    ))
+}
+
+/// M7 hub/diary row rendering: label + detail, verdict/
+/// state at the right, colors swatch from the payload
+/// rgb column. Long lists window around the selected
+/// row (colors 32 rows; palette_top shape).
+fn m7_rows_html(view: &MenuViewT) -> String {
+    let rows = view.rows.as_deref().unwrap_or(&[]);
+    let note = pstr(&view.list_note);
+    let mut out = String::new();
+    if !note.is_empty() {
+        out.push_str(&format!(
+            r#"<div class="rem-line rem-dim m6-empty">{}</div>"#,
+            esc(note)
+        ));
+    }
+    let page = 18usize;
+    let sel_pos = rows.iter().position(|r| r.selected).unwrap_or(0);
+    let top = if sel_pos >= page { sel_pos + 1 - page } else { 0 };
+    for row in rows.iter().skip(top).take(page) {
+        let sel = if row.selected { " selected" } else { "" };
+        let disabled = if row.enabled { "" } else { " m1-row-disabled" };
+        let detail = pstr(&row.detail);
+        let detail_html = if detail.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<span class="m3-row-detail">{}</span>"#, esc(detail))
+        };
+        let swatch = row
+            .columns
+            .as_deref()
+            .and_then(|c| c.first())
+            .filter(|c| c.starts_with("rgb("))
+            .map(|c| {
+                format!(
+                    r#"<span class="m7-swatch" style="background:{}"></span>"#,
+                    esc(c)
+                )
+            })
+            .unwrap_or_default();
+        out.push_str(&format!(
+            r#"<div class="rem-row{sel}{disabled}" id="{}">{swatch}<span class="grow">{} {detail_html}</span><span class="m1-col">{}</span></div>"#,
+            escape_html(pstr(&row.id)),
+            esc(pstr(&row.label)),
+            esc(pstr(&row.checked_text))
+        ));
+    }
+    out
+}
+
+/// M7 scope subtabs (Global/Character) under the hub tabs.
+fn m7_subtabs_html(view: &MenuViewT) -> String {
+    let subs = view.subtabs.as_deref().unwrap_or(&[]);
+    if subs.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from(r#"<div class="rem-tabs m7-subtabs">"#);
+    for tab in subs {
+        let sel = if tab.selected { " selected" } else { "" };
+        let count = if tab.count > 0 {
+            format!(" ({})", tab.count)
+        } else {
+            String::new()
+        };
+        out.push_str(&format!(
+            r#"<div class="rem-tab{sel}" id="{}">{}{count}</div>"#,
+            escape_html(pstr(&tab.id)),
+            esc(pstr(&tab.label))
+        ));
+    }
+    out.push_str("</div>");
+    out
+}
+
+fn m7_edit_html(view: &MenuViewT) -> String {
+    if view.edit_prompt.is_some() || view.edit_text.is_some() {
+        format!(
+            r#"<div class="rem-search">{} {}▌</div>"#,
+            esc(pstr(&view.edit_prompt)),
+            esc(pstr(&view.edit_text))
+        )
+    } else {
+        String::new()
+    }
+}
+
+/// The Managers hub document from its payload alone
+/// (M7, mockup 13): five manager tabs, scope subtabs,
+/// search + rule list, detail editor with applicable
+/// Classic verbs; rule edit rides edit_text.
+fn managers_view_html(view: &MenuViewT) -> String {
+    let heading = match view
+        .flags
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .find_map(|f| f.strip_prefix("tab:"))
+    {
+        Some("safemode") => "SAFE MODE RULES",
+        Some("autonotes") => "AUTO-NOTE CATEGORIES",
+        Some("distraction") => "DISTRACTIONS",
+        Some("colors") => "COLORS",
+        _ => "AUTO-PICKUP RULES",
+    };
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}{}<div class="m7-heading">[-] {heading}</div>{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m1_header_html(view, "mgr-search", "rules..."),
+        m7_subtabs_html(view),
+        m7_edit_html(view),
+        m7_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m7-mgr-detail")
+    ))
+}
+
+/// The Diary document from its payload alone (M7,
+/// mockup 14): Diary/Scores/Kills tabs, entry list +
+/// detail (text, changes, recent events), Classic
+/// verbs (new/edit/delete/export) as buttons.
+fn diary_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m3_tabs_html(view),
+        m7_edit_html(view),
+        m7_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m7-diary-detail")
     ))
 }
 
@@ -4557,11 +4700,14 @@ pub fn render_menu_frame(
         "factions" => open_factions_world(&defs, &scene)?,
         "dialogue" => open_dialogue_world(&defs, &scene)?,
         "trade" => open_trade_world(&defs, &scene)?,
+        "managers" => open_managers_world(&defs, &scene, false)?,
+        "managers-safemode" => open_managers_world(&defs, &scene, true)?,
+        "diary" => open_diary_world(&defs, &scene)?,
         "two-source-adjacent" => open_two_source_world(&defs, &scene, false)?,
         "two-source-vehicle" => open_two_source_world(&defs, &scene, true)?,
         other => {
             return Err(format!(
-                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-repair\", \"inventory-collapsed\", \"crafting\", \"crafting-batch\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\", \"list-items\", \"bionics\", \"mutations\", \"medical\", \"construction\", \"zones\", \"overmap\", \"missions\", \"missions-populated\", \"factions\", \"dialogue\", \"trade\", \"two-source-adjacent\", \"two-source-vehicle\", \"equipment\" or \"equipment-empty\")"
+                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-repair\", \"inventory-collapsed\", \"crafting\", \"crafting-batch\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\", \"list-items\", \"bionics\", \"mutations\", \"medical\", \"construction\", \"zones\", \"overmap\", \"missions\", \"missions-populated\", \"factions\", \"dialogue\", \"trade\", \"managers\", \"managers-safemode\", \"diary\", \"two-source-adjacent\", \"two-source-vehicle\", \"equipment\" or \"equipment-empty\")"
             ))
         }
     };
@@ -4811,7 +4957,9 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
         // M4 fixed template ids: Construction/Zones search.
         | "con-search" | "zone-search"
         // M6 fixed template ids: Missions/Factions search.
-        | "mis-search" | "fac-search" => {
+        | "mis-search" | "fac-search"
+        // M7 fixed template ids: Managers hub search.
+        | "mgr-search" => {
             return true
         }
         _ => {}
@@ -5990,6 +6138,26 @@ pub fn npc_menu_html(world: &World, reg: &DefRegistry) -> String {
     menu_view_html(&world.ui.npc_menu_menu_view(&view))
 }
 
+/// M7 Managers hub: five tabs + search + detail editor.
+pub fn managers_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.managers_menu_view(&view))
+}
+
+pub fn build_managers_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&managers_html(world, reg), w, h)
+}
+
+/// M7 Diary: Diary/Scores/Kills tabs + entry detail.
+pub fn diary_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.diary_menu_view(&view))
+}
+
+pub fn build_diary_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&diary_html(world, reg), w, h)
+}
+
 pub fn build_zones_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
     build_remaining_document(&zones_html(world, reg), w, h)
 }
@@ -6567,6 +6735,85 @@ pub fn open_trade_world(
     world.apply_input(&reg, &key_input('l')); // mark first NPC row
     if world.ui_state() != sim::ui::UiState::Trade {
         return Err("staging did not leave Trade open".to_string());
+    }
+    Ok((world, reg))
+}
+
+
+/// Capture staging (M7): Modern managers hub. Default
+/// tab Auto-pickup populated through the Classic add
+/// keys (bandage/9x19mm pick up, rock ignore — mockup
+/// 13 shape); `safemode` lands on the Safemode tab
+/// with the default ruleset added (~).
+pub fn open_managers_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+    safemode: bool,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    // Palette entry, as a player reaches it in Modern.
+    world.apply_input(&reg, &key_code_input(0x1101 + 3));
+    for c in "auto pickup".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input());
+    if world.ui_state() != sim::ui::UiState::AutoPickup {
+        return Err("staging did not leave AutoPickup open".to_string());
+    }
+    if safemode {
+        // Hub tab click, then the default ruleset key.
+        let mut input = InputT::default();
+        input.kind = InputKind::Text;
+        input.text = Some("menu-action:mgr-tab-safemode".to_string());
+        input.pressed = true;
+        world.apply_input(&reg, &input);
+        world.apply_input(&reg, &key_input('~'));
+        if world.ui_state() != sim::ui::UiState::Safemode {
+            return Err("staging did not leave Safemode open".to_string());
+        }
+        return Ok((world, reg));
+    }
+    for rule in ["bandage", "9x19mm ammo", "rock"] {
+        world.apply_input(&reg, &key_input('a'));
+        for c in rule.chars() {
+            world.apply_input(&reg, &key_input(c));
+        }
+        world.apply_input(&reg, &enter_input());
+    }
+    // rock -> ignore (column Enter), cursor back to top.
+    world.apply_input(&reg, &key_input('l'));
+    world.apply_input(&reg, &enter_input());
+    world.apply_input(&reg, &key_input('h'));
+    world.apply_input(&reg, &key_input('k'));
+    world.apply_input(&reg, &key_input('k'));
+    Ok((world, reg))
+}
+
+/// Capture staging (M7): Modern Diary with one real
+/// page written through the Classic n/Enter edit keys
+/// (mockup 14 populated shape).
+pub fn open_diary_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    world.apply_input(&reg, &key_input(')'));
+    world.apply_input(&reg, &key_input('n'));
+    world.apply_input(&reg, &enter_input());
+    for c in "Woke up in the shelter. Found a hammer and a backpack.".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input());
+    if world.ui_state() != sim::ui::UiState::Diary {
+        return Err("staging did not leave Diary open".to_string());
     }
     Ok((world, reg))
 }

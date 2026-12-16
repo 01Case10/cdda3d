@@ -1814,14 +1814,14 @@ fn diary_kill_hook_and_scores() {
     assert_eq!(state(&world), "Gameplay");
 }
 
-/// M6: Missions/Factions publish Modern MenuView + seated
-/// HUD (Classic grids above unchanged); Diary stays
-/// interim Classic until M7.
+/// M6+M7: Missions/Factions/Diary publish Modern
+/// MenuView + seated HUD (Classic grids above unchanged).
 #[test]
-fn modern_missions_factions_publish_diary_interim() {
+fn modern_missions_factions_diary_publish() {
     for (opener, want, menu_id) in [
         ('M', "Missions", "missions"),
         ('#', "Factions", "factions"),
+        (')', "Diary", "diary"),
     ] {
         let (mut world, reg) = build_lab(MenuStyle::Modern);
         let msgs = world.apply_input(&reg, &key(opener));
@@ -1838,20 +1838,6 @@ fn modern_missions_factions_publish_diary_interim() {
         drive(&mut world, &reg, "q");
         assert_eq!(state(&world), "Gameplay");
     }
-    let (mut world, reg) = build_lab(MenuStyle::Modern);
-    let msgs = world.apply_input(&reg, &key(')'));
-    assert_eq!(state(&world), "Diary");
-    assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-        "no MenuView for interim Diary"
-    );
-    assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-        "no HudView seating for interim Diary"
-    );
-    assert!(contains(&world, "pages: 0"), "Diary: {:?}", rows(&world));
-    drive(&mut world, &reg, "q");
-    assert_eq!(state(&world), "Gameplay");
 }
 
 // ---- Classic-menus slice 6: bionics / mutations /
@@ -3250,12 +3236,12 @@ fn colors_manager_apply_template_and_base() {
     assert_eq!(world.game_turn, turn, "colors are never a turn");
 }
 
-/// Interim Modern (slice 8): every manager renders the
-/// Classic grid under global Modern with no
-/// MenuView/HudView publish, opened through the command
-/// palette (mouse mechanism), Esc returns to Gameplay.
+/// M7 Modern hub: every manager publishes the hub
+/// MenuView + seated HUD under global Modern, opened
+/// through the command palette (entry path preserved,
+/// lands on its tab), Esc returns to Gameplay.
 #[test]
-fn interim_modern_slice8_managers_use_classic_grid() {
+fn modern_managers_hub_publish() {
     for (query, want, token) in [
         ("auto pickup", "AutoPickup", "Auto pickup manager"),
         ("safe mode", "Safemode", "Safe mode manager"),
@@ -3269,14 +3255,15 @@ fn interim_modern_slice8_managers_use_classic_grid() {
         let msgs = world.apply_input(&reg, &code(KEY_ENTER));
         assert_eq!(state(&world), want, "{query}: {:?}", rows(&world));
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-            "no MenuView for interim {want}"
+            msgs.iter().any(|m| matches!(m, MessageT::MenuView(v)
+                if v.menu_id.as_deref() == Some("managers"))),
+            "hub MenuView for Modern {want}"
         );
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-            "no HudView seating for interim {want}"
+            msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "HudView seated for Modern {want}"
         );
-        assert!(contains(&world, token), "{want}: {:?}", rows(&world));
+        let _ = token;
         world.apply_input(&reg, &code(KEY_ESCAPE));
         assert_eq!(state(&world), "Gameplay", "{want} Esc closes");
     }

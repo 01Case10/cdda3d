@@ -1157,6 +1157,17 @@ impl World {
     /// publishes nothing. Right-click row selection +
     /// Enter is engine-side (action + Enter key input),
     /// not here.
+    /// Replay one Classic key through the one input path
+    /// (detail buttons carrying that key; menu-action
+    /// twins funnel here so logic never duplicates).
+    fn replay_key(&mut self, reg: &DefRegistry, key_code: i32) -> Vec<MessageT> {
+        let mut input = InputT::default();
+        input.kind = InputKind::Key;
+        input.key_code = key_code;
+        input.pressed = true;
+        self.apply_input(reg, &input)
+    }
+
     fn apply_menu_action(
         &mut self,
         reg: &DefRegistry,
@@ -2485,6 +2496,174 @@ impl World {
                         );
                     }
                     false
+                } else {
+                    false
+                }
+            }
+            // M7 Managers hub clicks (global Modern only):
+            // tabs switch manager state through the
+            // centralized dispatcher (Classic prompts
+            // first); search/scope/rows are mouse-only
+            // selection; detail-editor verbs either replay
+            // their Classic key or set the Classic column
+            // and run the one CONFIRM path.
+            UiState::AutoPickup
+            | UiState::Safemode
+            | UiState::AutoNotes
+            | UiState::Distraction
+            | UiState::Colors
+                if self.ui.modern_remaining() =>
+            {
+                if id == "mgr-search" {
+                    self.ui.mgr_open_search()
+                } else if let Some(kind) = id
+                    .strip_prefix("mgr-tab-")
+                    .and_then(|slug| {
+                        crate::ui::ManagerKind::HUB
+                            .iter()
+                            .copied()
+                            .find(|k| k.slug() == slug)
+                    })
+                {
+                    return self.execute_manager_action(
+                        reg,
+                        crate::ui::ManagerAction::SwitchTab { kind },
+                    );
+                } else if id == "mgr-scope-global" {
+                    self.ui.mgr_click_scope(crate::managers::RuleScope::Global)
+                } else if id == "mgr-scope-character" {
+                    self.ui
+                        .mgr_click_scope(crate::managers::RuleScope::Character)
+                } else if let Some(idx) = id
+                    .strip_prefix("mgr-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.mgr_click_row(&view, idx)
+                } else if let Some(idx) = id
+                    .strip_prefix("mgr-pick-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    match self.ui.mgr_choose_pick(idx) {
+                        Some(action) => {
+                            return self.execute_manager_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if let Some(col) = match id {
+                    "mgr-edit" | "mgr-toggle" | "mgr-color-normal" => Some(0),
+                    "mgr-toggle-exclude" | "mgr-cycle-attitude"
+                    | "mgr-color-invert" => Some(1),
+                    "mgr-edit-proximity" => Some(2),
+                    "mgr-toggle-whitelist" => Some(3),
+                    "mgr-toggle-category" => Some(4),
+                    "mgr-cycle-movement" => Some(5),
+                    _ => None,
+                } {
+                    let view = self.ui_view(reg);
+                    match self.ui.mgr_detail_confirm(&view, col) {
+                        Some(action) => {
+                            return self.execute_manager_action(reg, action)
+                        }
+                        // Edit/picker opened: republish.
+                        None => true,
+                    }
+                } else if id == "mgr-color-remove"
+                    || id == "mgr-color-remove-invert"
+                {
+                    let names = crate::managers::color_row_names();
+                    match names.get(self.ui.cursor()) {
+                        Some(row) => {
+                            return self.execute_manager_action(
+                                reg,
+                                crate::ui::ManagerAction::ColorRemoveCustom {
+                                    row: row.clone(),
+                                    invert: id == "mgr-color-remove-invert",
+                                },
+                            )
+                        }
+                        None => false,
+                    }
+                } else if id == "mgr-add"
+                    && self.ui.state() == UiState::Safemode
+                {
+                    // Classic `a` appends an empty rule;
+                    // Enter on the rule column edits it —
+                    // the Add button is those two keys.
+                    self.replay_key(reg, 'a' as i32);
+                    return self.replay_key(
+                        reg,
+                        ui_share::input::KEY_ENTER,
+                    );
+                } else if let Some(key) = match id {
+                    "mgr-add" => Some('a'),
+                    "mgr-delete" => Some('r'),
+                    "mgr-copy" => Some('c'),
+                    "mgr-swap" => Some('m'),
+                    "mgr-enable" => Some('e'),
+                    "mgr-disable" => Some('d'),
+                    "mgr-move-down" | "mgr-custom-symbol" => Some('='),
+                    "mgr-move-up" => Some('-'),
+                    "mgr-test" | "mgr-template" => Some('t'),
+                    "mgr-option" => Some('s'),
+                    "mgr-default-ruleset" => Some('~'),
+                    "mgr-base-theme" => Some('c'),
+                    "mgr-save-yes" | "mgr-master-yes" => Some('y'),
+                    "mgr-save-no" | "mgr-master-no" => Some('n'),
+                    _ => None,
+                } {
+                    // Modal text entry captures keys: a
+                    // verb click there must not type.
+                    if self.ui.mgr_capturing() {
+                        false
+                    } else {
+                        return self.replay_key(reg, key as i32);
+                    }
+                } else {
+                    false
+                }
+            }
+            // M7 Diary clicks: tabs enter the Classic
+            // Diary/Scores states; page rows select;
+            // verbs replay their Classic keys (n/Enter/
+            // d/e/v, query y/n).
+            UiState::Diary | UiState::Scores
+                if self.ui.modern_remaining() =>
+            {
+                if let Some(tab) = match id {
+                    "dia-tab-diary" => Some(0),
+                    "dia-tab-scores" => Some(1),
+                    "dia-tab-kills" => Some(2),
+                    _ => None,
+                } {
+                    self.ui.diary_click_tab(tab)
+                } else if let Some(idx) = id
+                    .strip_prefix("dia-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let pages = self.diary.pages.len();
+                    self.ui.diary_click_page(idx, pages)
+                } else if let Some(key) = match id {
+                    "dia-new" | "dia-no" => Some('n' as i32),
+                    "dia-edit" => Some(ui_share::input::KEY_ENTER),
+                    "dia-delete" => Some('d' as i32),
+                    "dia-export" => Some('e' as i32),
+                    "dia-scores" => Some('v' as i32),
+                    "dia-yes" => Some('y' as i32),
+                    "dia-back" | "dia-close" => {
+                        Some(ui_share::input::KEY_ESCAPE)
+                    }
+                    _ => None,
+                } {
+                    if (self.ui.diary_capturing()
+                        && !matches!(id, "dia-yes" | "dia-no" | "dia-close"))
+                        || (!self.ui.diary_capturing()
+                            && matches!(id, "dia-yes" | "dia-no"))
+                    {
+                        false
+                    } else {
+                        return self.replay_key(reg, key);
+                    }
                 } else {
                     false
                 }
@@ -6729,6 +6908,20 @@ impl World {
             return self.ui_flush(reg);
         }
         self.manager_snapshot = None;
+        self.manager_finish_close(reg)
+    }
+
+    /// After save/revert/master-prompt: a pending M7 hub
+    /// tab opens on the same origin (fresh snapshot);
+    /// otherwise back to the origin, as Classic.
+    fn manager_finish_close(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        if let Some(kind) = self.ui.take_mgr_pending_tab() {
+            let origin = self.ui.mgr_origin();
+            let row = self.ui.mgr_settings_row();
+            self.snapshot_manager(kind);
+            self.ui.open_manager(kind, origin, row);
+            return self.ui_flush(reg);
+        }
         self.ui.manager_back();
         self.ui_flush(reg)
     }
@@ -6753,6 +6946,22 @@ impl World {
             }
             ManagerAction::QuitSave => {
                 self.manager_snapshot = None;
+                self.ui.colors_commit();
+                return self.manager_close(reg);
+            }
+            ManagerAction::SwitchTab { kind } => {
+                // M7 hub tab click: Classic close semantics
+                // first (save-changes prompt, then the
+                // auto-notes master prompt), pending tab
+                // parked on the Ui until they resolve.
+                if kind.state() == state || self.ui.mgr_capturing() {
+                    return Vec::new();
+                }
+                self.ui.set_mgr_pending_tab(Some(kind));
+                if self.manager_changed() {
+                    self.ui.set_mgr_mode(crate::ui::MgrMode::SaveConfirm);
+                    return self.ui_flush(reg);
+                }
                 return self.manager_close(reg);
             }
             ManagerAction::QuitRevert => {
@@ -6764,8 +6973,7 @@ impl World {
                     self.autonotes.master_enabled = true;
                 }
                 self.manager_snapshot = None;
-                self.ui.manager_back();
-                return self.ui_flush(reg);
+                return self.manager_finish_close(reg);
             }
             ManagerAction::ToggleOption => match state {
                 UiState::AutoPickup => {

@@ -6168,8 +6168,8 @@ impl World {
             // M6: Missions/Factions/Chat/Dialogue/Trade/
             // NpcMenu follow the global style (mockups
             // 03/04/22).
-            | UiState::Diary
-            | UiState::Scores
+            // M7: Diary/Scores + the five managers follow
+            // the global style (mockups 14/13).
             // M3: Bionics/Mutations/Medical/BodyStatus
             // follow the global style (Modern documents).
             // SortArmor stays interim (Modern `+` routes
@@ -6177,11 +6177,6 @@ impl World {
             // M4: Construction/Zones follow the global
             // style (Modern documents, mockups 09/10).
             | UiState::SortArmor
-            | UiState::AutoPickup
-            | UiState::Safemode
-            | UiState::AutoNotes
-            | UiState::Distraction
-            | UiState::Colors
             | UiState::WorldGen
             | UiState::WorldGenMods
             | UiState::WorldGenOptions
@@ -6322,16 +6317,18 @@ impl World {
                 UiState::Dialogue => self.ui.dialogue_menu_view(&view),
                 UiState::Trade => self.ui.trade_menu_view(&view),
                 UiState::NpcMenu => self.ui.npc_menu_menu_view(&view),
-                UiState::Gameplay
-                | UiState::ActionMenu
-                | UiState::Diary
-                | UiState::Scores
-                | UiState::SortArmor
-                | UiState::AutoPickup
+                // M7 Managers hub + Diary (mockups 13/14).
+                UiState::AutoPickup
                 | UiState::Safemode
                 | UiState::AutoNotes
                 | UiState::Distraction
-                | UiState::Colors
+                | UiState::Colors => self.ui.managers_menu_view(&view),
+                UiState::Diary | UiState::Scores => {
+                    self.ui.diary_menu_view(&view)
+                }
+                UiState::Gameplay
+                | UiState::ActionMenu
+                | UiState::SortArmor
                 | UiState::WorldGen
                 | UiState::WorldGenMods
                 | UiState::WorldGenOptions

@@ -2600,7 +2600,7 @@ fn t_adv_two_pane_move() {
 /// bounded sim state (Classic-menus slice 5; list items
 /// landed slice 1). M6 splits the Modern legs per screen
 /// (`t_mis_missions_modern` / `t_mis_factions_modern`
-/// below); diary stays interim until M7, asserted here.
+/// below); M7 diary leg is `t_diary_read`.
 #[test]
 fn t_mis_missions_factions_diary_open() {
     // (a) Classic: M/#/) open their screens, no turn.
@@ -2619,20 +2619,16 @@ fn t_mis_missions_factions_diary_open() {
         assert_eq!(classic.ui_state(), sim::ui::UiState::Gameplay);
     }
     assert_eq!(classic.game_turn, turn, "info screens are not turns");
-    // (b) Modern diary interim (M7): Classic grid, no publish.
+    // (b) Modern diary (M7): MenuView + seated HUD.
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
     let msgs = modern.apply_input(&reg, &key_input(')'));
     assert_eq!(modern.ui_state(), sim::ui::UiState::Diary);
+    let view = published_menu(&msgs).expect("Modern Diary publishes");
+    assert_eq!(view.menu_id.as_deref(), Some("diary"));
     assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-        "interim: no MenuView for Diary yet"
+        msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "HudView seated for Modern Diary"
     );
-    assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-        "interim: no HudView seating for Diary yet"
-    );
-    let rows = modern.ui_grid().row_strings();
-    assert!(contains(&rows, "pages: 0"), "Modern interim diary: {rows:?}");
     modern.apply_input(&reg, &esc_input());
     assert_eq!(modern.ui_state(), sim::ui::UiState::Gameplay);
 }
@@ -2857,6 +2853,196 @@ fn t_npc_dialogue() {
         "mission list response: {rows:?}");
     w.apply_input(&reg, &esc_input());
     assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay, "Esc leaves dialogue");
+}
+
+/// M7 managers hub (mockup 13, D2): one Modern screen,
+/// tabs Auto-pickup/Safemode/Auto-notes/Distraction/
+/// Colors over the five Classic manager states; entry
+/// paths preserved (palette entry lands on its tab);
+/// per-tab search + rule list + add/delete + detail
+/// editor; rule edit rides edit_text; Classic keys per
+/// tab unchanged; save-changes prompt on tab switch and
+/// on close, exactly Classic. Classic leg: slice-8
+/// manager gates in classic_menus_gate.
+#[test]
+fn t_mgr_rule_edit() {
+    // Empty leg first: hub opens on Auto-pickup, honest
+    // empty list, Add live, Delete grey.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    let turn = w.game_turn;
+    w.apply_input(&reg, &f4_input());
+    drive(&mut w, &reg, "auto pickup");
+    let msgs = w.apply_input(&reg, &enter_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::AutoPickup);
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::HudView(_))), "HUD seated");
+    let view = published_menu(&msgs).expect("Modern managers hub publishes");
+    assert_eq!(view.menu_id.as_deref(), Some("managers"));
+    let tabs: Vec<&str> = view.tabs.as_deref().unwrap_or(&[]).iter()
+        .filter_map(|t| t.label.as_deref()).collect();
+    assert_eq!(tabs, ["Auto-pickup", "Safemode", "Auto-notes", "Distraction", "Colors"],
+        "hub tabs");
+    assert!(view.rows.as_deref().unwrap_or(&[]).is_empty(), "empty rules");
+    assert!(view.list_note.as_deref().unwrap_or("").contains("no rules"),
+        "empty note: {:?}", view.list_note);
+    let buttons = view.detail.as_ref().unwrap().buttons.as_deref().unwrap_or(&[]);
+    let btn = |id: &str| buttons.iter().find(|b| b.id.as_deref() == Some(id))
+        .unwrap_or_else(|| panic!("{id} button present"));
+    assert!(btn("mgr-add").enabled, "add live while empty");
+    assert!(!btn("mgr-delete").enabled, "delete grey while empty");
+    // Add a rule through the detail editor: button opens
+    // edit_text entry (Classic `a`), typing + Enter adds.
+    let msgs = menu_action(&mut w, &reg, "mgr-add");
+    let view = published_menu(&msgs).expect("add republishes");
+    assert_eq!(view.edit_prompt.as_deref(), Some("Pickup Rule:"));
+    assert_eq!(view.edit_text.as_deref(), Some(""));
+    drive(&mut w, &reg, "bandage");
+    let msgs = w.apply_input(&reg, &enter_input());
+    let view = published_menu(&msgs).expect("rule added republishes");
+    assert_eq!(w.autopickup.global.len(), 1);
+    assert_eq!(w.autopickup.global[0].pattern, "bandage");
+    assert!(!w.autopickup.global[0].exclude, "include by default");
+    let rows = view.rows.as_deref().unwrap_or(&[]);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].label.as_deref(), Some("bandage"));
+    // Toggle pick up / ignore from the detail editor.
+    menu_action(&mut w, &reg, "mgr-toggle-exclude");
+    assert!(w.autopickup.global[0].exclude, "toggled to ignore");
+    menu_action(&mut w, &reg, "mgr-toggle-exclude");
+    assert!(!w.autopickup.global[0].exclude, "toggled back to pick up");
+    // Edit match text via edit_text (Classic Enter col 0).
+    let msgs = menu_action(&mut w, &reg, "mgr-edit");
+    let view = published_menu(&msgs).expect("edit republishes");
+    assert_eq!(view.edit_text.as_deref(), Some("bandage"));
+    drive(&mut w, &reg, "*");
+    w.apply_input(&reg, &enter_input());
+    assert_eq!(w.autopickup.global[0].pattern, "bandage*");
+    // Search narrows; no-match is its own empty state.
+    menu_action(&mut w, &reg, "mgr-search");
+    let mut msgs = Vec::new();
+    for c in "zzz".chars() { msgs = w.apply_input(&reg, &key_input(c)); }
+    let view = published_menu(&msgs).expect("search republishes");
+    assert!(view.rows.as_deref().unwrap_or(&[]).is_empty(), "no match rows");
+    assert!(view.list_note.as_deref().unwrap_or("").contains("match"),
+        "no-match note: {:?}", view.list_note);
+    w.apply_input(&reg, &esc_input()); // clear filter, stay
+    assert_eq!(w.ui_state(), sim::ui::UiState::AutoPickup, "Esc clears search first");
+    // Tab switch with unsaved changes: Classic save
+    // prompt first; y saves and lands on Safemode.
+    let msgs = menu_action(&mut w, &reg, "mgr-tab-safemode");
+    let view = published_menu(&msgs).expect("save prompt republishes");
+    assert_eq!(w.ui_state(), sim::ui::UiState::AutoPickup, "prompt before switch");
+    let detail = format!("{:?}", view.detail);
+    assert!(detail.contains("Save changes"), "save prompt: {detail}");
+    let msgs = w.apply_input(&reg, &key_input('y'));
+    assert_eq!(w.ui_state(), sim::ui::UiState::Safemode, "saved, tab switched");
+    let view = published_menu(&msgs).expect("safemode tab publishes");
+    assert_eq!(view.menu_id.as_deref(), Some("managers"));
+    assert!(view.list_note.as_deref().unwrap_or("").contains("inactive"),
+        "safemode empty note: {:?}", view.list_note);
+    // Default ruleset button (Classic ~), then delete one.
+    menu_action(&mut w, &reg, "mgr-default-ruleset");
+    assert_eq!(w.safemode.global.len(), 2, "default ruleset added");
+    menu_action(&mut w, &reg, "mgr-row-0");
+    menu_action(&mut w, &reg, "mgr-delete");
+    assert_eq!(w.safemode.global.len(), 1, "rule deleted");
+    // Distraction tab: 15 rows + Toggle all, toggle one.
+    w.apply_input(&reg, &esc_input()); // save prompt
+    w.apply_input(&reg, &key_input('y'));
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
+    w.apply_input(&reg, &f4_input());
+    drive(&mut w, &reg, "distraction");
+    let msgs = w.apply_input(&reg, &enter_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Distraction);
+    let view = published_menu(&msgs).expect("distraction tab publishes");
+    assert_eq!(view.rows.as_deref().unwrap_or(&[]).len(), 16, "15 + toggle all");
+    menu_action(&mut w, &reg, "mgr-toggle");
+    assert!(!w.distractions.enabled[0], "Noise toggled off");
+    // Colors tab via hub tab click: real color rows.
+    let msgs = menu_action(&mut w, &reg, "mgr-tab-colors");
+    assert_eq!(w.ui_state(), sim::ui::UiState::Colors);
+    let view = published_menu(&msgs).expect("colors tab publishes");
+    assert_eq!(view.rows.as_deref().unwrap_or(&[]).len(), 32, "16 c_* + 16 i_*");
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay, "clean close");
+    assert_eq!(w.game_turn, turn, "managers are never a turn");
+}
+
+/// M7 diary (mockup 14): tabs Diary/Scores/Kills over
+/// the Classic diary/scores states; read list + entry
+/// detail; Classic verbs preserved (n new page, Enter
+/// edit, d delete, e export, v scores); honest empty
+/// state with Edit/Delete grey. Classic leg: slice-5
+/// diary gates in classic_menus_gate.
+#[test]
+fn t_diary_read() {
+    // Empty leg first.
+    let (mut w, reg) = build_lab(MenuStyle::Modern);
+    let turn = w.game_turn;
+    let msgs = w.apply_input(&reg, &key_input(')'));
+    assert_eq!(w.ui_state(), sim::ui::UiState::Diary);
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::HudView(_))), "HUD seated");
+    let view = published_menu(&msgs).expect("Modern Diary publishes");
+    assert_eq!(view.menu_id.as_deref(), Some("diary"));
+    let tabs: Vec<&str> = view.tabs.as_deref().unwrap_or(&[]).iter()
+        .filter_map(|t| t.label.as_deref()).collect();
+    assert_eq!(tabs, ["Diary", "Scores", "Kills"], "diary tabs");
+    assert!(view.rows.as_deref().unwrap_or(&[]).is_empty(), "no entries");
+    assert!(view.list_note.as_deref().unwrap_or("").contains("No diary entries"),
+        "empty note: {:?}", view.list_note);
+    let buttons = view.detail.as_ref().unwrap().buttons.as_deref().unwrap_or(&[]);
+    let btn = |id: &str| buttons.iter().find(|b| b.id.as_deref() == Some(id))
+        .unwrap_or_else(|| panic!("{id} button present"));
+    assert!(btn("dia-new").enabled, "new page live while empty");
+    assert!(btn("dia-export").enabled, "export live (Classic e)");
+    assert!(!btn("dia-edit").enabled, "edit grey while empty");
+    assert!(!btn("dia-delete").enabled, "delete grey while empty");
+    // New page + edit text through edit_text.
+    menu_action(&mut w, &reg, "dia-new");
+    assert_eq!(w.diary.pages.len(), 1);
+    let msgs = menu_action(&mut w, &reg, "dia-edit");
+    let view = published_menu(&msgs).expect("edit republishes");
+    assert!(view.edit_text.is_some(), "edit_text carries page text");
+    drive(&mut w, &reg, "Dear diary");
+    let msgs = w.apply_input(&reg, &enter_input());
+    assert_eq!(w.diary.pages[0].text, "Dear diary");
+    let view = published_menu(&msgs).expect("saved republishes");
+    let detail = format!("{:?}", view.detail);
+    assert!(detail.contains("Dear diary"), "entry detail: {detail}");
+    // Scores tab: real counters, achievements/conducts
+    // honest empty.
+    let msgs = menu_action(&mut w, &reg, "dia-tab-scores");
+    assert_eq!(w.ui_state(), sim::ui::UiState::Scores);
+    let view = published_menu(&msgs).expect("scores tab publishes");
+    assert_eq!(view.menu_id.as_deref(), Some("diary"));
+    let all = format!("{:?} {:?}", view.rows, view.detail);
+    assert!(all.contains("Days survived"), "scores counters: {all}");
+    assert!(all.contains("no achievements"), "achievements empty: {all}");
+    // Kills tab: honest empty (no kills yet).
+    let msgs = menu_action(&mut w, &reg, "dia-tab-kills");
+    let view = published_menu(&msgs).expect("kills tab publishes");
+    assert!(view.list_note.as_deref().unwrap_or("").contains("no kills"),
+        "kills empty note: {:?}", view.list_note);
+    // Back to Diary tab; export through the button
+    // (Classic e + y query).
+    let dir = std::env::temp_dir().join(format!("cdda-diary-m7-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    w.diary_export_dir = Some(dir.clone());
+    menu_action(&mut w, &reg, "dia-tab-diary");
+    assert_eq!(w.ui_state(), sim::ui::UiState::Diary);
+    let msgs = menu_action(&mut w, &reg, "dia-export");
+    let view = published_menu(&msgs).expect("export query republishes");
+    let detail = format!("{:?}", view.detail);
+    assert!(detail.contains("Export"), "export query: {detail}");
+    w.apply_input(&reg, &key_input('y'));
+    let exported = std::fs::read_dir(&dir).expect("export dir created")
+        .filter_map(|e| e.ok()).map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "txt"))
+        .expect("diary .txt exported");
+    assert!(std::fs::read_to_string(&exported).unwrap().contains("Dear diary"));
+    let _ = std::fs::remove_dir_all(&dir);
+    w.apply_input(&reg, &esc_input());
+    assert_eq!(w.ui_state(), sim::ui::UiState::Gameplay);
+    assert_eq!(w.game_turn, turn, "diary is never a turn");
 }
 
 /// MIS-03..06 (landed): bionics (`p`), mutations

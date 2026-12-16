@@ -2689,3 +2689,105 @@ fn m6_society_payload_documents_match_and_clicks_route() {
     assert_eq!(inputs[0].kind, InputKind::Key);
     assert_eq!(inputs[0].key_code, KEY_ENTER);
 }
+
+/// M7 Managers hub + Diary documents: payload document
+/// == in-process document for the hub (auto-pickup +
+/// safemode tabs) and diary; clicks route through
+/// menu_click_inputs to menu-actions / Classic keys and
+/// mutate sim state through the centralized executors.
+#[test]
+fn m7_managers_diary_payload_documents_match_and_clicks_route() {
+    // Hub auto-pickup populated (mockup 13 staging).
+    let (mut world, reg) =
+        blitz_menu::open_managers_world(&defs_path(), &scene_path("parity_lab"), false)
+            .expect("managers staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("managers"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::managers_html(&world, &reg),
+        "payload document == in-process document (managers)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "mgr-search", "mgr-tab-autopickup", "mgr-tab-safemode", "mgr-tab-autonotes",
+        "mgr-tab-distraction", "mgr-tab-colors", "mgr-scope-global",
+        "mgr-scope-character", "mgr-toggle-exclude", "mgr-edit", "mgr-add",
+        "mgr-delete", "mgr-close",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    for token in ["bandage", "9x19mm ammo", "rock", "pick up", "ignore", "AUTO-PICKUP RULES"] {
+        assert!(html.contains(token), "{token} in document");
+    }
+    // Tab click with unsaved rules: save prompt first.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#mgr-tab-safemode");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("tab click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:mgr-tab-safemode"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui_state(), sim::ui::UiState::AutoPickup, "save prompt first");
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    assert!(html.contains("Save changes"), "save prompt in document: {html}");
+    assert!(html.contains("id=\"mgr-save-yes\""), "save button in document");
+    // Save-yes carries the Classic y key; lands on Safemode.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#mgr-save-yes");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("save click resolves");
+    assert_eq!(inputs[0].kind, InputKind::Key);
+    assert_eq!(inputs[0].key_code, 'y' as i32);
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui_state(), sim::ui::UiState::Safemode, "saved, tab switched");
+
+    // Safemode tab staging: default ruleset rows.
+    let (world, reg) =
+        blitz_menu::open_managers_world(&defs_path(), &scene_path("parity_lab"), true)
+            .expect("managers safemode staging");
+    let mut world = world;
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::managers_html(&world, &reg),
+        "payload document == in-process document (safemode tab)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for token in ["Blacklist", "Whitelist", "SAFE MODE RULES"] {
+        assert!(html.contains(token), "{token} in document");
+    }
+
+    // Diary populated (mockup 14 shape).
+    let (mut world, reg) =
+        blitz_menu::open_diary_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("diary staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("diary"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::diary_html(&world, &reg),
+        "payload document == in-process document (diary)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in ["dia-tab-diary", "dia-tab-scores", "dia-tab-kills", "dia-new", "dia-edit", "dia-delete", "dia-export", "dia-close"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("Woke up in the shelter"), "entry text in document");
+    // Kills tab click routes to the Scores state.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#dia-tab-kills");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("kills tab click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:dia-tab-kills"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui_state(), sim::ui::UiState::Scores);
+    let view = published_menu_view(&mut world, &reg);
+    assert!(view.list_note.as_deref().unwrap_or("").contains("no kills"));
+}
