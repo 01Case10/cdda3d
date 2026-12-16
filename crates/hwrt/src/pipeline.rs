@@ -171,7 +171,12 @@ fn uniforms(
         ],
         cam_right: [right.x, right.y, right.z, camera.aspect],
         cam_up: [up.x, up.y, up.z, 0.0],
-        params: [size.0, size.1, u32::from(shadows_active), u32::from(rtao_active)],
+        params: [
+            size.0,
+            size.1,
+            u32::from(shadows_active),
+            u32::from(rtao_active),
+        ],
         tex_params: [
             level_blocks,
             if textures_present { 1.0 } else { 0.0 },
@@ -758,6 +763,7 @@ impl Shared {
                 entry(11, closest, storage(true)),
                 entry(12, closest, storage(true)),
                 entry(13, wgpu::ShaderStages::RAY_GENERATION, storage(false)),
+                entry(16, wgpu::ShaderStages::RAY_GENERATION, storage(false)),
                 entry(
                     15,
                     closest | wgpu::ShaderStages::MISS,
@@ -843,6 +849,7 @@ struct OutputSlot {
     color: wgpu::Buffer,
     depth: wgpu::Buffer,
     motion: wgpu::Buffer,
+    reactive: wgpu::Buffer,
     staging: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
 }
@@ -855,6 +862,9 @@ struct Pending {
     shadows_active: bool,
     jitter: [f32; 2],
     fsr_mode: crate::FsrMode,
+    /// FSR history reset for this frame (see
+    /// [`HwRtFrame::reset`]).
+    reset: bool,
     submitted: Instant,
 }
 
@@ -890,6 +900,9 @@ pub struct HwRtRenderer {
     next_slot: usize,
     /// Last submitted camera, for motion-vector reprojection.
     prev_camera: Option<HwRtCamera>,
+    /// Last submitted FSR mode; a change invalidates motion
+    /// history (reset + jitter phase restart), like a resize.
+    prev_fsr_mode: Option<crate::FsrMode>,
     /// Submitted-frame counter driving the jitter sequence.
     frame_index: u64,
 }
@@ -1111,6 +1124,7 @@ impl HwRtRenderer {
             pending: None,
             next_slot: 0,
             prev_camera: None,
+            prev_fsr_mode: None,
             frame_index: 0,
         })
     }
@@ -1123,8 +1137,9 @@ impl HwRtRenderer {
         }
         let pixel_count = size.0 as u64 * size.1 as u64;
         // Packed RGBA8 color (4 B/px) + f32 depth (4 B/px),
-        // plus vec2 motion vectors (8 B/px) only when FSR is
-        // on; one combined staging buffer per slot.
+        // plus vec2 motion vectors (8 B/px) and f32 reactive
+        // alpha (4 B/px) only when FSR is on; one combined
+        // staging buffer per slot.
         let color = create_output_buffer(&self.shared.device, "hwrt-color-out", pixel_count * 4);
         let depth = create_output_buffer(&self.shared.device, "hwrt-depth-out", pixel_count * 4);
         let motion = create_output_buffer(
@@ -1132,9 +1147,14 @@ impl HwRtRenderer {
             "hwrt-motion-out",
             if mv_enabled { pixel_count * 8 } else { 8 },
         );
+        let reactive = create_output_buffer(
+            &self.shared.device,
+            "hwrt-reactive-out",
+            if mv_enabled { pixel_count * 4 } else { 4 },
+        );
         let staging = self.shared.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("hwrt-readback"),
-            size: pixel_count * if mv_enabled { 16 } else { 8 },
+            size: pixel_count * if mv_enabled { 20 } else { 8 },
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -1209,6 +1229,10 @@ impl HwRtRenderer {
                         binding: 15,
                         resource: self.sky_buffer.as_entire_binding(),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 16,
+                        resource: reactive.as_entire_binding(),
+                    },
                 ],
             });
         self.slots[index] = Some(OutputSlot {
@@ -1217,6 +1241,7 @@ impl HwRtRenderer {
             color,
             depth,
             motion,
+            reactive,
             staging,
             bind_group,
         });
@@ -1225,12 +1250,14 @@ impl HwRtRenderer {
     /// Submit one trace into `slot` and start its readback map.
     /// Returns without waiting: the GPU traces while the caller
     /// collects the previous frame.
+    #[allow(clippy::too_many_arguments)]
     fn submit(
         &mut self,
         config: &HwRtConfig,
         camera: &HwRtCamera,
         prev_camera: Option<HwRtCamera>,
         jitter: [f32; 2],
+        reset: bool,
         size: (u32, u32),
         slot_index: usize,
     ) -> Pending {
@@ -1301,12 +1328,19 @@ impl HwRtRenderer {
                 pixel_count * 8,
                 pixel_count * 8,
             );
+            encoder.copy_buffer_to_buffer(
+                &slot.reactive,
+                0,
+                &slot.staging,
+                pixel_count * 16,
+                pixel_count * 4,
+            );
         }
         let submitted = Instant::now();
         self.shared.queue.submit([encoder.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         slot.staging
-            .slice(..pixel_count * if mv_enabled { 16 } else { 8 })
+            .slice(..pixel_count * if mv_enabled { 20 } else { 8 })
             .map_async(wgpu::MapMode::Read, move |result| {
                 let _ = tx.send(result);
             });
@@ -1318,6 +1352,7 @@ impl HwRtRenderer {
             shadows_active,
             jitter,
             fsr_mode: config.fsr_mode,
+            reset,
             submitted,
         }
     }
@@ -1337,18 +1372,22 @@ impl HwRtRenderer {
         let bytes = {
             let data = slot
                 .staging
-                .slice(..(pixel_count * if mv_enabled { 16 } else { 8 }) as u64)
+                .slice(..(pixel_count * if mv_enabled { 20 } else { 8 }) as u64)
                 .get_mapped_range()
                 .map_err(|e| HwRtError::Readback(e.to_string()))?;
             data.to_vec()
         };
         slot.staging.unmap();
         let (rgba, rest) = bytes.split_at(pixel_count * 4);
-        let (depth_bytes, motion_bytes) = rest.split_at(pixel_count * 4);
-        let motion_vectors: Vec<[f32; 2]> = if mv_enabled {
-            bytemuck::cast_slice(motion_bytes).to_vec()
+        let (depth_bytes, rest) = rest.split_at(pixel_count * 4);
+        let (motion_vectors, reactive_alpha): (Vec<[f32; 2]>, Vec<f32>) = if mv_enabled {
+            let (motion_bytes, reactive_bytes) = rest.split_at(pixel_count * 8);
+            (
+                bytemuck::cast_slice(motion_bytes).to_vec(),
+                bytemuck::cast_slice(reactive_bytes).to_vec(),
+            )
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         Ok(HwRtFrame {
             width: pending.size.0,
@@ -1357,8 +1396,10 @@ impl HwRtRenderer {
             depth: bytemuck::cast_slice(depth_bytes).to_vec(),
             camera: pending.camera,
             motion_vectors,
+            reactive_alpha,
             jitter: pending.jitter,
             fsr_mode: pending.fsr_mode,
+            reset: pending.reset,
             stats: HwRtStats {
                 cells: self.cells,
                 faces: self.faces,
@@ -1398,12 +1439,24 @@ impl HwRtRenderer {
                 self.frame_index = 0;
             }
         }
+        // FSR mode change: motion history and jitter phase
+        // restart, exactly like a resize — MVs traced for one
+        // render size/mode must not seed another's history.
+        if self.prev_fsr_mode.is_some() && self.prev_fsr_mode != Some(config.fsr_mode) {
+            self.prev_camera = None;
+            self.frame_index = 0;
+        }
         let jitter = config.fsr_mode.jitter_offset(self.frame_index);
         let prev_camera = self.prev_camera;
+        // No previous camera (first frame, resize, mode
+        // change, fresh renderer after a scene rebuild) means
+        // there is no valid temporal history for this frame.
+        let reset = prev_camera.is_none();
         let slot_index = self.next_slot;
         self.next_slot = 1 - self.next_slot;
-        let current = self.submit(config, camera, prev_camera, jitter, size, slot_index);
+        let current = self.submit(config, camera, prev_camera, jitter, reset, size, slot_index);
         self.prev_camera = Some(*camera);
+        self.prev_fsr_mode = Some(config.fsr_mode);
         self.frame_index += 1;
         match self.pending.replace(current) {
             Some(previous) => self.collect(previous),
@@ -1412,9 +1465,14 @@ impl HwRtRenderer {
                 // duplicate (same jitter/prev, so the ring's
                 // lag frame is identical) so the next call has
                 // a previous frame to collect without waiting.
+                // The duplicate is marked reset: it is the same
+                // temporal sample as the frame just returned,
+                // and must never be dispatched into FSR history
+                // as a second one.
                 let slot_index = self.next_slot;
                 self.next_slot = 1 - self.next_slot;
-                let duplicate = self.submit(config, camera, prev_camera, jitter, size, slot_index);
+                let duplicate =
+                    self.submit(config, camera, prev_camera, jitter, true, size, slot_index);
                 let first = self.pending.replace(duplicate).expect("primed");
                 self.collect(first)
             }

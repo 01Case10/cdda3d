@@ -122,6 +122,10 @@ struct Payload {
 @group(0) @binding(13) var<storage, read_write> motion_out: array<vec2<f32>>;
 @group(0) @binding(14) var<uniform> emitters_u: EmitterUniforms;
 @group(0) @binding(15) var<uniform> sky_u: SkyUniforms;
+// FSR reactive-mask source: transparent-overlay alpha per
+// pixel (0 where the opaque/cutout hit won). Read back only
+// when FSR is on, like motion_out.
+@group(0) @binding(16) var<storage, read_write> reactive_out: array<f32>;
 
 var<ray_payload> payload: Payload;
 var<incoming_ray_payload> incoming: Payload;
@@ -176,6 +180,7 @@ fn ray_generation(
         }
         t_min = overlay_payload.depth + 0.001;
     }
+    var reactive_alpha = 0.0;
     if (overlay_payload.depth < payload.depth) {
         let a = overlay_payload.color.a;
         payload.color = vec4<f32>(
@@ -183,6 +188,7 @@ fn ray_generation(
             1.0,
         );
         payload.depth = overlay_payload.depth;
+        reactive_alpha = a;
     }
     let idx = id.y * u.params.x + id.x;
     color_out[idx] = pack4x8unorm(payload.color);
@@ -191,6 +197,12 @@ fn ray_generation(
     // max-depth point, rotation-only in effect) into the
     // previous camera; MV = prev_pixel - curr_pixel, in
     // render-resolution pixels. Zero without a previous frame.
+    // Jitter-free (FSR slice 0): the ray sampled at
+    // pixel + jitter, so curr_pixel includes the jitter —
+    // subtracting the integer pixel instead would leave
+    // MV ~= jitter on a static camera, which is neither FSR
+    // convention (jitter-free MVs, or jitter-cancellation
+    // with the previous jitter included).
     var mv = vec2<f32>(0.0);
     if (u.prev_cam_pos.w != 0.0) {
         let hit = u.cam_pos.xyz + dir * payload.depth;
@@ -205,10 +217,11 @@ fn ray_generation(
                 (ndc_x * 0.5 + 0.5) * viewport.x - 0.5,
                 (0.5 - ndc_y * 0.5) * viewport.y - 0.5,
             );
-            mv = prev_px - vec2<f32>(f32(id.x), f32(id.y));
+            mv = prev_px - (vec2<f32>(f32(id.x), f32(id.y)) + u.jitter.xy);
         }
     }
     motion_out[idx] = mv;
+    reactive_out[idx] = reactive_alpha;
 }
 
 fn lit_factor(lit: u32) -> f32 {
