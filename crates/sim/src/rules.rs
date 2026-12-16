@@ -1669,6 +1669,26 @@ impl World {
                     _ => false,
                 }
             }
+            // Vehicle-editing slice 6: the extended
+            // description's vehicle tab links into
+            // VEH_INTERACT (mouse-only button; no key is
+            // invented for EXTENDED_DESCRIPTION). Same
+            // examine path, cursor on the looked-at mount;
+            // out of reach refuses by name.
+            UiState::ExtendedDesc if id == "rem-desc-edit-vehicle" => {
+                let tile = self.ui.look_cursor();
+                let in_reach = self.player_pos().is_some_and(|p| {
+                    tile[2] == p[2]
+                        && (tile[0] - p[0]).abs().max((tile[1] - p[1]).abs()) <= 1
+                });
+                if in_reach && self.vehicle_part_at(tile).is_some() {
+                    self.ui.open(UiState::Gameplay, self.player_pos());
+                    self.apply_examine(reg, tile);
+                } else {
+                    self.log("No vehicle within reach to edit.");
+                }
+                return self.ui_flush(reg);
+            }
             UiState::MessageLog if self.ui.modern_remaining() => {
                 if id == "rem-log-search" {
                     // The in-process forward sends `/`
@@ -5388,10 +5408,10 @@ impl World {
     /// `can_examine_at`, PLUS vehicle tiles (vehicle
     /// editing slice 1: upstream `game::exam_vehicle`
     /// opens VEH_INTERACT there; the pre-slice-1 exclusion
-    /// is removed). `can_examine_at` itself is unchanged,
-    /// so slice 9's dropdown does not gain a vehicle entry
-    /// this slice — that seam (`tile_actions` reading
-    /// `can_examine_at`) is slice 5/6's to open.
+    /// is removed). `can_examine_at` itself is unchanged;
+    /// slice 6 opened the dropdown seam separately
+    /// (`tile_actions` Edit vehicle entry, same
+    /// `apply_examine` path).
     pub fn examine_targets(&self, reg: &DefRegistry) -> Vec<[i32; 3]> {
         let Some(pos) = self.player_pos() else {
             return Vec::new();
@@ -5785,7 +5805,42 @@ impl World {
                 self.ui.open_equipment(UiState::Gameplay);
                 self.ui_flush(reg)
             }
+            crate::ui::PaletteAction::EditVehicle => {
+                self.open_edit_vehicle(reg)
+            }
         }
+    }
+
+    /// Vehicle-editing slice 6 palette entry: open
+    /// VEH_INTERACT on a vehicle in reach through examine
+    /// `e`'s exact path (`apply_examine` vehicle branch).
+    /// Assistant default target choice: the player's own
+    /// tile first (sitting in/on the vehicle), then the
+    /// adjacent ring in examine_targets order. No vehicle
+    /// in reach refuses by name, no turn (PlayGame shape).
+    fn open_edit_vehicle(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let Some(pos) = self.player_pos() else {
+            return Vec::new();
+        };
+        let mut ring = vec![pos];
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                if dx != 0 || dy != 0 {
+                    ring.push([pos[0] + dx, pos[1] + dy, pos[2]]);
+                }
+            }
+        }
+        match ring.into_iter().find(|&p| self.vehicle_part_at(p).is_some()) {
+            Some(tile) => {
+                self.ui.open(UiState::Gameplay, self.player_pos());
+                self.apply_examine(reg, tile);
+            }
+            None => {
+                self.ui.open(UiState::Gameplay, self.player_pos());
+                self.log("No vehicle within reach to edit.");
+            }
+        }
+        self.ui_flush(reg)
     }
 
     /// Slice 13 declared entry: "Play a game" opens the
