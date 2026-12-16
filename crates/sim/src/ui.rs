@@ -2300,6 +2300,10 @@ pub enum UiState {
 pub enum TileAction {
     Look,
     Examine,
+    /// Vehicle editing slice 6: open VEH_INTERACT on the
+    /// clicked vehicle tile (examine `e`'s exact path,
+    /// cursor on the clicked mount).
+    EditVehicle,
     PickUp,
     Drop,
     Open,
@@ -2317,6 +2321,7 @@ impl TileAction {
         match self {
             TileAction::Look => "Look",
             TileAction::Examine => "Examine",
+            TileAction::EditVehicle => "Edit vehicle",
             TileAction::PickUp => "Pick up",
             TileAction::Drop => "Drop",
             TileAction::Open => "Open",
@@ -3097,6 +3102,14 @@ pub enum PaletteAction {
     /// to replay (the Options shape); the palette entry
     /// opens it directly. Classic has no palette.
     Equipment,
+    /// Edit vehicle (vehicle-editing slice 6): examine
+    /// `e` on a vehicle tile opens VEH_INTERACT, but
+    /// which tile is world state the palette does not
+    /// carry, so there is no single key to replay; the
+    /// entry opens the session on an adjacent vehicle
+    /// through the examine path, or refuses by name
+    /// when none is in reach (the PlayGame shape).
+    EditVehicle,
 }
 
 /// The five slice-8 managers (CDDA handle_main_menu
@@ -3606,6 +3619,34 @@ pub const KEYBINDINGS: &[(&str, &str, &str, bool)] = &[
     ("LIGHTSON", "Space / 5", "Toggle lights", true),
     ("LIGHTSON", "r", "Reset level", true),
     ("LIGHTSON", "h / j / k / l / y / u / b / n", "Move cursor", true),
+    // Vehicle editing (slices 1-6): VEH_INTERACT context,
+    // upstream names/keys verbatim (keybindings.json).
+    // Crew is the declared remainder (NPC programme) and
+    // tire change has no sim model — both listed honestly
+    // as not yet in sim. PREV_TAB has no BACKTAB code in
+    // the input layer (slice 3); tabs wrap forward.
+    ("VEH_INTERACT", "h / j / k / l / y / u / b / n", "Move cursor", true),
+    ("VEH_INTERACT", "i", "Install part", true),
+    ("VEH_INTERACT", "r", "Repair part", true),
+    ("VEH_INTERACT", "m", "Mend part", true),
+    ("VEH_INTERACT", "f", "Refill tank/battery", true),
+    ("VEH_INTERACT", "d", "Unload fuel bunker", true),
+    ("VEH_INTERACT", "o", "Remove part", true),
+    ("VEH_INTERACT", "e", "Rename vehicle", true),
+    ("VEH_INTERACT", "s", "Siphon from tank", true),
+    ("VEH_INTERACT", "c", "Change tire", false),
+    ("VEH_INTERACT", "p", "Change part shape", true),
+    ("VEH_INTERACT", "w", "Assign crew", false),
+    ("VEH_INTERACT", "a", "Relabel a portion of a vehicle", true),
+    ("VEH_INTERACT", "Tab", "Go to next tab", true),
+    ("VEH_INTERACT", "Shift+Tab", "Go to previous tab", false),
+    ("VEH_INTERACT", "[", "Scroll up through fuel list", true),
+    ("VEH_INTERACT", "]", "Scroll down through fuel list", true),
+    ("VEH_INTERACT", "< / ,", "Scroll up through vehicle part descriptions", true),
+    ("VEH_INTERACT", "> / .", "Scroll down through vehicle part descriptions", true),
+    ("VEH_INTERACT", "{", "Scroll up through vehicle overview", true),
+    ("VEH_INTERACT", "}", "Scroll down through vehicle overview", true),
+    ("VEH_INTERACT", "q / Esc", "Back", true),
 ];
 
 /// A text filter with CDDA's FILTER edit shape (shared
@@ -7424,6 +7465,18 @@ impl Ui {
                 key_hint: String::new(),
                 keywords: "equipment worn wielded armor".to_string(),
                 action: PaletteAction::Equipment,
+            });
+        }
+        // Edit vehicle (vehicle-editing slice 6): always
+        // listed; the world dispatcher refuses by name
+        // when no vehicle is in reach (PlayGame shape).
+        if matches("edit vehicle install repair remove parts mechanic car") {
+            out.push(PaletteEntry {
+                label: "Edit vehicle".to_string(),
+                detail: "install, repair and remove parts on an adjacent vehicle".to_string(),
+                key_hint: "e".to_string(),
+                keywords: "edit vehicle install repair remove parts".to_string(),
+                action: PaletteAction::EditVehicle,
             });
         }
         // Managers (slice 8): same shape — unbound
@@ -17238,11 +17291,15 @@ impl Ui {
                 .collect()
         };
         let mut detail = MenuDetailT::default();
-        detail.buttons = Some(vec![menu_button(
-            "rem-close",
-            "Back to look",
-            &[KEY_ESCAPE],
-        )]);
+        let mut buttons = Vec::new();
+        // Vehicle-editing slice 6: mouse-only link from
+        // the vehicle tab into VEH_INTERACT (plan §3
+        // slice 6); no EXTENDED_DESCRIPTION key invented.
+        if active == DescTab::Vehicle && !view.look_desc.vehicle.is_empty() {
+            buttons.push(menu_button("rem-desc-edit-vehicle", "Edit vehicle", &[]));
+        }
+        buttons.push(menu_button("rem-close", "Back to look", &[KEY_ESCAPE]));
+        detail.buttons = Some(buttons);
         let mut out = self.menu_view_base("extended-desc", "Extended description");
         out.rows = Some(rows);
         out.cursor = DescTab::ALL.iter().position(|t| *t == active).unwrap_or(0) as i32;

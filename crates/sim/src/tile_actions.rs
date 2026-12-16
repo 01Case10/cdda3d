@@ -12,7 +12,9 @@
 //! than duplicating rules. Only actions the sim actually
 //! supports today are listed; what is missing is named in
 //! the slice report, never faked (no walk-to/pathfinding
-//! entry, no vehicle interact, no container contents).
+//! entry, no container contents). Vehicle editing slice 6
+//! adds Edit vehicle on a vehicle tile in reach — examine
+//! `e`'s exact path, cursor on the clicked mount.
 //!
 //! `World::execute_tile_action` runs each entry through the
 //! same rules path and turn cost as its key/menu equivalent:
@@ -79,6 +81,13 @@ impl World {
         if reach && self.can_examine_at(reg, tile) {
             out.push(TileAction::Examine);
         }
+        // Vehicle editing slice 6: a vehicle tile in reach
+        // offers Edit vehicle (the seam slice 1 left:
+        // `can_examine_at` excludes vehicle tiles, so
+        // Examine never appeared for them).
+        if reach && self.vehicle_part_at(tile).is_some() {
+            out.push(TileAction::EditVehicle);
+        }
         if reach && !self.tile_stacks(tile).is_empty() {
             out.push(TileAction::PickUp);
         }
@@ -130,6 +139,16 @@ impl World {
                         return d.name.clone();
                     }
                     return d.string_id.clone();
+                }
+            }
+        }
+        // Vehicle editing slice 6: a vehicle tile's header
+        // is the vehicle's name (the Edit vehicle entry's
+        // target), before furniture/terrain.
+        if let Some((vehicle_id, _)) = self.vehicle_part_at(tile) {
+            if let Some(v) = self.vehicles.iter().find(|v| v.id == vehicle_id) {
+                if !v.name.is_empty() {
+                    return v.name.clone();
                 }
             }
         }
@@ -222,7 +241,12 @@ impl World {
                 ]);
                 self.ui_flush(reg)
             }
-            TileAction::Examine => {
+            // Edit vehicle is examine `e` on the vehicle
+            // tile: apply_examine's vehicle branch opens
+            // VEH_INTERACT with the cursor on that mount.
+            // One dispatch path, no duplicated session
+            // construction.
+            TileAction::Examine | TileAction::EditVehicle => {
                 self.ui.open(UiState::Gameplay, player);
                 self.apply_examine(reg, tile);
                 self.ui_flush(reg)

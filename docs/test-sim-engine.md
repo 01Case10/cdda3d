@@ -784,9 +784,13 @@ look + examine, decision D3=A):**
   prompts, harvesting, water collection) are not built —
   they belong to the interaction lanes, declared here rather
   than faked.
-- **Declared residues (look/examine):** vehicle tiles are
-  not examine targets (upstream opens the vehicle interact
-  menu; the sim's vehicle interaction is the driving lane);
+- **Declared residues (look/examine):** vehicle tiles ARE
+  examine targets since vehicle-editing slice 1
+  (2026-12-15): examine opens VEH_INTERACT (slices 0–6
+  complete the programme — Classic + Modern screens, all
+  verbs except crew, which arrives with the NPC
+  programme; see
+  `~/workspace/your_files/vehicle-editing-menu-plan-2026-12-14.md`);
   console tiles are targets whose outcome is the generic
   line (no computer UI); trap tiles likewise name the trap
   (no trap-visibility model — any trap def present counts);

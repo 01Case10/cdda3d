@@ -46,11 +46,8 @@ pub const CHARACTER_CSS: &str = include_str!("../assets/menus/character.css");
 pub const HUD_CSS: &str = include_str!("../assets/menus/hud.css");
 pub const SELECTORS_CSS: &str = include_str!("../assets/menus/selectors.css");
 pub const PALETTE_CSS: &str = include_str!("../assets/menus/palette.css");
-<<<<<<< HEAD
 pub const EQUIPMENT_CSS: &str = include_str!("../assets/menus/equipment.css");
-=======
 pub const VEHICLE_CSS: &str = include_str!("../assets/menus/vehicle.css");
->>>>>>> veh-edit-slice5
 
 /// Escape wire text for the document. Menu labels are sim
 /// data, not markup — a label containing `<` must render as
@@ -155,7 +152,6 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
         Some("message-log") => return log_view_html(view),
         Some("main-menu") => return main_menu_view_html(view),
         Some("context") => return context_view_html(view),
-<<<<<<< HEAD
         // M1: Help + List items (mockups 12/11).
         Some("help") => return help_view_html(view),
         Some("list-items") => return list_view_html(view),
@@ -191,9 +187,7 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
         Some("action-menu") => return action_menu_view_html(view),
         Some("debug") => return debug_view_html(view, None),
         Some("minigame") => return minigame_view_html(view),
-=======
         Some("vehicle-interact") => return vehicle_view_html(view),
->>>>>>> veh-edit-slice5
         _ => {}
     }
     let rows = view.rows.as_deref().unwrap_or(&[]);
@@ -5955,7 +5949,6 @@ pub fn render_menu_frame(
         "log" => open_log_world(&defs, &scene)?,
         "main-menu" => open_main_menu_world(&defs, &scene)?,
         "context" => open_context_world(&defs, &scene)?,
-<<<<<<< HEAD
         "help" => open_help_world(&defs, &scene)?,
         "list-items" => open_list_world(&defs, &scene)?,
         "bionics" => open_bionics_world(&defs, &scene)?,
@@ -5983,10 +5976,6 @@ pub fn render_menu_frame(
         "sokoban" => open_sokoban_world(&defs, &scene)?,
         "minesweeper" => open_minesweeper_world(&defs, &scene)?,
         "lights-on" => open_lights_world(&defs, &scene)?,
-        other => {
-            return Err(format!(
-                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-repair\", \"inventory-collapsed\", \"crafting\", \"crafting-batch\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\", \"list-items\", \"bionics\", \"mutations\", \"medical\", \"construction\", \"zones\", \"overmap\", \"missions\", \"missions-populated\", \"factions\", \"dialogue\", \"trade\", \"managers\", \"managers-safemode\", \"diary\", \"chargen-stats\", \"chargen-traits\", \"worldgen\", \"two-source-adjacent\", \"two-source-vehicle\", \"equipment\", \"equipment-empty\", \"debug\", \"editmap\", \"sokoban\", \"minesweeper\" or \"lights-on\")"
-=======
         "vehicle" | "vehicle-install" => open_vehicle_world(
             &defs,
             &root.join("crates/sim/scenes/driving_yard.toml"),
@@ -5994,8 +5983,7 @@ pub fn render_menu_frame(
         )?,
         other => {
             return Err(format!(
-                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-collapsed\", \"crafting\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"vehicle\" or \"vehicle-install\")"
->>>>>>> veh-edit-slice5
+                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-repair\", \"inventory-collapsed\", \"crafting\", \"crafting-batch\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\", \"list-items\", \"bionics\", \"mutations\", \"medical\", \"construction\", \"zones\", \"overmap\", \"missions\", \"missions-populated\", \"factions\", \"dialogue\", \"trade\", \"managers\", \"managers-safemode\", \"diary\", \"chargen-stats\", \"chargen-traits\", \"worldgen\", \"two-source-adjacent\", \"two-source-vehicle\", \"equipment\", \"equipment-empty\", \"debug\", \"editmap\", \"sokoban\", \"minesweeper\", \"lights-on\", \"vehicle\" or \"vehicle-install\")"
             ))
         }
     };
@@ -6241,7 +6229,6 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
         // Slice 8b fixed template ids: selector search,
         // the amount popup (modal backdrop), log search.
         | "sel-search" | "sel-match-count" | "tr-prompt-backdrop" | "tr-prompt"
-<<<<<<< HEAD
         | "rem-log-search"
         // M1 fixed template ids: Help/List search boxes.
         | "help-search" | "list-search"
@@ -6256,10 +6243,9 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
         // M8 fixed template ids: chargen/worldgen search.
         | "cg-search" | "wg-search"
         // M9 fixed template id: debug search box.
-        | "dbg-search" => {
-=======
-        | "rem-log-search" | "veh-search" | "veh-match-count" => {
->>>>>>> veh-edit-slice5
+        | "dbg-search"
+        // Vehicle slice 5 fixed template ids: install search.
+        | "veh-search" | "veh-match-count" => {
             return true
         }
         _ => {}
@@ -6283,7 +6269,6 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
                 .any(|row| pstr(&row.id) == heading_id);
         }
     }
-<<<<<<< HEAD
     // M2b slot boxes: eq-slot-<slot_id>.
     if let Some(slug) = id.strip_prefix("eq-slot-") {
         return view
@@ -6343,10 +6328,9 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
                 .any(|row| pstr(&row.id) == format!("wg-slider-{n}")),
             None => false,
         };
-=======
+    }
     if id == "veh-toggle-summary" || id == "veh-heading-summary" {
         return view.menu_id.as_deref() == Some("vehicle-interact");
->>>>>>> veh-edit-slice5
     }
     // Recipe favourite stars: craft-fav-{ordinal}.
     if let Some(n) = id
