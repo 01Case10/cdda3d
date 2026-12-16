@@ -131,12 +131,12 @@ fn assert_options_rows(doc: &HtmlDocument, global: MenuStyle) {
         doc.query_selector("#overrides").unwrap().is_some(),
         "overrides section"
     );
-    // Three override rows; the two video rows carry their
+    // Three override rows; the three video rows carry their
     // own class since slice 3 templated the Video section.
     let rows = doc.query_selector_all(".override-row").unwrap();
     assert_eq!(rows.len(), 3, "three override rows");
     let video_rows = doc.query_selector_all(".video-row").unwrap();
-    assert_eq!(video_rows.len(), 2, "two video rows");
+    assert_eq!(video_rows.len(), 3, "three video rows");
     assert!(
         doc.query_selector("#video").unwrap().is_some(),
         "video section"
@@ -148,6 +148,10 @@ fn assert_options_rows(doc: &HtmlDocument, global: MenuStyle) {
     assert!(
         doc.query_selector("#video-resolution").unwrap().is_some(),
         "video resolution row"
+    );
+    assert!(
+        doc.query_selector("#video-ao").unwrap().is_some(),
+        "video ambient occlusion row"
     );
     let root = doc.query_selector("#options").unwrap().unwrap();
     let html = doc.get_node(root).unwrap().outer_html();
@@ -677,8 +681,13 @@ fn blitz_options_renders_to_texture() {
         "panel background present: {panel}/{total} px"
     );
     assert!(text > 100, "text-colored pixels present: {text}");
+    // Bound lowered from total/3 in the AO-modes lane:
+    // the third video row (Ambient occlusion) makes the
+    // panel one row taller — measured 157360/480000
+    // transparent at 800x600, panel still fits with
+    // surround on every side.
     assert!(
-        transparent > total / 3,
+        transparent > total / 4,
         "transparent surround (world shows through): {transparent}/{total} px"
     );
 }
@@ -738,6 +747,7 @@ fn video_echo(mode: WindowMode) -> VideoStateT {
         res(1280, 720, 60_000),
     ]);
     state.native_resolution = Some(Box::new(res(2560, 1440, 144_000)));
+    state.ao = proto::AoMode::RayTraced;
     state
 }
 
@@ -768,12 +778,14 @@ fn blitz_options_video_rows_from_echo_and_clicks() {
         "Resolution",
         "1920x1080",
         "Physical pixels.",
+        "Ambient occlusion",
+        "Ray-traced",
     ] {
         assert!(html.contains(token), "video section shows {token:?}: {html}");
     }
     assert!(
         !html.contains("video-row disabled") && !html.contains("video-row selected disabled"),
-        "both video rows enabled in Windowed: {html}"
+        "all video rows enabled in Windowed: {html}"
     );
 
     // Click the Window mode row through the document.
@@ -838,10 +850,34 @@ fn blitz_options_video_rows_from_echo_and_clicks() {
         (1280, 720),
         "click cycles 1920x1080 down to 1280x720"
     );
+    assert_eq!(
+        request.ao,
+        proto::AoMode::RayTraced,
+        "resolution pick carries the current AO"
+    );
+
+    // AO row (AO-modes lane): first click moves the
+    // cursor, second cycles Ray-traced -> Base and queues
+    // the pick carrying the current mode/resolution; the
+    // row holds Ray-traced until the echo.
+    let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
+    let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-ao");
+    assert_eq!(row, Some(7), "click hits the Ambient occlusion row");
+    assert!(request.is_none(), "first click queues no request");
+    let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-ao");
+    assert_eq!(row, Some(7), "second click still hits the AO row");
+    let request = request.expect("AO click queues a VideoSettingsRequest");
+    assert_eq!(request.ao, proto::AoMode::Base, "click cycles Ray-traced -> Base");
+    assert_eq!(request.mode, WindowMode::Windowed);
+    let html = options_html_of(&world);
+    assert!(
+        html.contains("Ray-traced"),
+        "AO row holds the confirmed value before the echo: {html}"
+    );
 }
 
 /// Slice 3: before any VideoState echo (fixture session, fork
-/// without the message) both video rows render disabled with
+/// without the message) all video rows render disabled with
 /// "not available in this session" — never invented values —
 /// and clicking them queues nothing.
 #[test]
@@ -850,13 +886,13 @@ fn blitz_options_video_rows_disabled_before_echo() {
     let html = options_html_of(&world);
     assert_eq!(
         html.matches("not available in this session").count(),
-        2,
-        "both video rows say not available: {html}"
+        3,
+        "all video rows say not available: {html}"
     );
     assert_eq!(
         html.matches("disabled").count(),
-        2,
-        "both video rows carry the disabled class: {html}"
+        3,
+        "all video rows carry the disabled class: {html}"
     );
     let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
     let (row, _) = click_video_row(&mut world, &reg, &mut harness, "#video-mode");
@@ -897,23 +933,23 @@ fn blitz_options_video_confirm_rows_and_clicks() {
     ] {
         assert!(html.contains(token), "confirm section shows {token:?}: {html}");
     }
-    assert_eq!(world.ui.cursor(), 7, "echo transition focuses Keep");
+    assert_eq!(world.ui.cursor(), 8, "echo transition focuses Keep");
 
     // Cursor already on Keep: one click answers Keep.
     let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
     let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-keep");
-    assert_eq!(row, Some(7), "click hits the Keep row");
+    assert_eq!(row, Some(8), "click hits the Keep row");
     let request = request.expect("Keep click queues a request");
     assert_eq!(request.kind, VideoRequestKind::Keep);
 
     // Revert: first click moves the cursor, second answers.
     let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
     let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-revert");
-    assert_eq!(row, Some(8), "click hits the Revert row");
-    assert_eq!(world.ui.cursor(), 8, "first click moves the cursor");
+    assert_eq!(row, Some(9), "click hits the Revert row");
+    assert_eq!(world.ui.cursor(), 9, "first click moves the cursor");
     assert!(request.is_none(), "first click queues no request");
     let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-revert");
-    assert_eq!(row, Some(8), "second click still hits the Revert row");
+    assert_eq!(row, Some(9), "second click still hits the Revert row");
     let request = request.expect("Revert click queues a request");
     assert_eq!(request.kind, VideoRequestKind::Revert);
 

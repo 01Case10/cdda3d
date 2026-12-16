@@ -49,7 +49,9 @@ pub mod shader;
 
 use std::fmt;
 
-use treebuild::render::RtCamera;
+use treebuild::render::{AoShade, RtCamera};
+
+pub use treebuild::render::AoShade as HwAoShade;
 use treebuild::world::VoxelWorld;
 
 pub use caps::{caps_from_inputs, fsr_dll_path, CapsInputs, FsrSupport, HwCaps};
@@ -72,13 +74,17 @@ pub struct HwRtConfig {
     /// Silently inactive when the adapter's max ray recursion
     /// depth is below 2 (reported in [`HwRtStats::shadows_active`]).
     pub shadows: bool,
-    /// RTAO spike (2026-12-15): trace 8 fixed hemisphere AO
-    /// rays per primary hit, replacing the precomputed
-    /// per-face occupancy count (`face.data.w`). Default
-    /// `true` in the spike; `false` is the legacy A/B path.
-    /// Silently inactive when max ray recursion depth < 2
-    /// (same constraint as `shadows`).
-    pub rtao: bool,
+    /// Shade AO mode (RTAO spike 2026-12-15; three-way
+    /// since the AO-modes lane): `RayTraced` traces 8
+    /// fixed hemisphere AO rays per primary hit,
+    /// `Occupancy` uses the precomputed per-face count
+    /// (`face.data.w`, Base), `None` computes no shade AO
+    /// (GTAO mode — the engine depth post pass owns AO).
+    /// Default `RayTraced`. RTAO is silently inactive
+    /// (occupancy fallback) when max ray recursion
+    /// depth < 2 (same constraint as `shadows`); `None`
+    /// holds regardless of recursion depth.
+    pub ao: AoShade,
     /// Far distance for primary and shadow rays (grid units).
     pub max_distance: f32,
     /// Sky/GI uniforms, grid space — the same
@@ -105,7 +111,7 @@ impl Default for HwRtConfig {
         Self {
             enabled: true,
             shadows: true,
-            rtao: true,
+            ao: AoShade::RayTraced,
             max_distance: 512.0,
             sky: lighting::SkyUniforms::neutral(),
             fsr_mode: FsrMode::Off,

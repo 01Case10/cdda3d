@@ -20,8 +20,8 @@ use std::time::Duration;
 
 use proto::samples::sample_hello_ack;
 use proto::{
-    decode_message, encode_message, FrameDecoder, FrameEncoder, InputKind, InputT, MenuViewT,
-    MessageT, ShutdownT, VideoRequestKind, VideoResolutionT, VideoStateT, WindowMode,
+    decode_message, encode_message, AoMode, FrameDecoder, FrameEncoder, InputKind, InputT,
+    MenuViewT, MessageT, ShutdownT, VideoRequestKind, VideoResolutionT, VideoStateT, WindowMode,
 };
 use sim::{run_server, ServerConfig};
 
@@ -103,6 +103,7 @@ fn video_state(mode: WindowMode, res: (u32, u32), refresh: u32) -> VideoStateT {
         r(800, 600, 60_000),
     ]);
     state.native_resolution = Some(Box::new(r(2560, 1440, 144_000)));
+    state.ao = AoMode::RayTraced;
     state
 }
 
@@ -144,6 +145,13 @@ fn request(msgs: &[MessageT]) -> Option<(VideoRequestKind, WindowMode, (u32, u32
                 .map(|r| (r.width, r.height))
                 .unwrap_or((0, 0)),
         )),
+        _ => None,
+    })
+}
+
+fn request_ao(msgs: &[MessageT]) -> Option<AoMode> {
+    msgs.iter().find_map(|m| match m {
+        MessageT::VideoSettingsRequest(req) => Some(req.ao),
         _ => None,
     })
 }
@@ -217,6 +225,7 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
     let view = menu_view(&msgs);
     assert_eq!(row_checked(view, "video-mode"), "Windowed");
     assert_eq!(row_checked(view, "video-resolution"), "1280x720");
+    assert_eq!(row_checked(view, "video-ao"), "Ray-traced");
 
     // Cursor to the Window mode row (index 5).
     let mut msgs = Vec::new();
@@ -288,11 +297,11 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
     let view = menu_view(&msgs);
     assert_eq!(
         view.rows.as_ref().expect("rows").len(),
-        9,
+        10,
         "confirm rows up"
     );
     assert_eq!(row_checked(view, "video-keep"), "15 s");
-    assert_eq!(view.cursor, 7, "cursor focuses Keep");
+    assert_eq!(view.cursor, 8, "cursor focuses Keep");
     let keep_detail = view
         .rows
         .as_ref()
@@ -313,7 +322,7 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
         Some(VideoRequestKind::Keep),
         "Enter on Keep sends kind=Keep"
     );
-    assert_eq!(menu_view(&msgs).rows.as_ref().expect("rows").len(), 9);
+    assert_eq!(menu_view(&msgs).rows.as_ref().expect("rows").len(), 10);
     engine.send(&MessageT::VideoState(Box::new(video_state(
         WindowMode::Fullscreen,
         (1600, 900),
@@ -322,7 +331,7 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
     let msgs = engine.recv_publish();
     assert_eq!(
         menu_view(&msgs).rows.as_ref().expect("rows").len(),
-        7,
+        8,
         "kept echo drops the confirm rows"
     );
 
@@ -341,6 +350,39 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
         Some(VideoRequestKind::Revert),
         "Enter on Revert sends kind=Revert"
     );
+
+    // AO-modes lane: resolving echo (cursor falls back
+    // to Window mode), j j to the Ambient occlusion row,
+    // Right picks Base — request carries the current
+    // mode/resolution, row holds Ray-traced until the
+    // echo confirms Base.
+    engine.send(&MessageT::VideoState(Box::new(video_state(
+        WindowMode::Fullscreen,
+        (1600, 900),
+        60_000,
+    ))));
+    let msgs = engine.recv_publish();
+    assert_eq!(menu_view(&msgs).cursor, 5, "cursor back on Window mode");
+    let _ = engine.key('j' as i32);
+    let msgs = engine.key('j' as i32);
+    assert_eq!(menu_view(&msgs).cursor, 7, "cursor on Ambient occlusion");
+    let msgs = engine.key(KEY_RIGHT);
+    assert_eq!(
+        request(&msgs),
+        Some((VideoRequestKind::Pick, WindowMode::Fullscreen, (1600, 900))),
+        "AO pick carries current mode/resolution"
+    );
+    assert_eq!(request_ao(&msgs), Some(AoMode::Base), "Right cycles Ray-traced -> Base");
+    assert_eq!(
+        row_checked(menu_view(&msgs), "video-ao"),
+        "Ray-traced",
+        "unconfirmed AO pick is not displayed"
+    );
+    let mut echo = video_state(WindowMode::Fullscreen, (1600, 900), 60_000);
+    echo.ao = AoMode::Base;
+    engine.send(&MessageT::VideoState(Box::new(echo)));
+    let msgs = engine.recv_publish();
+    assert_eq!(row_checked(menu_view(&msgs), "video-ao"), "Base", "echo updates AO row");
 
     let mut shutdown = ShutdownT::default();
     shutdown.reason = Some("video scenario done".to_string());

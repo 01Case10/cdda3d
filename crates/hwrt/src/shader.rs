@@ -33,7 +33,8 @@ pub struct HwUniforms {
     /// xyz: up, w: unused.
     pub cam_up: [f32; 4],
     /// xy: viewport size, z: shadows enabled (0/1),
-    /// w: RTAO enabled (0/1; 0 = legacy occupancy AO).
+    /// w: AO shade mode (AoShade: 0 occupancy, 1 RTAO,
+    /// 2 none — GTAO post pass owns AO).
     pub params: [u32; 4],
     /// x: level_blocks (side-face v span), y: textures present
     /// (0/1), z: cone-LOD bias, w: cone-LOD NdotV weight.
@@ -399,15 +400,20 @@ fn closest_hit(
     let face_sky = select(sky_factor, 1.0, normal.z > 0.5 && (face.data.z & 64u) != 0u);
     let hemi = mix(sky_u.ground_col.xyz, sky_u.zenith.xyz, normal.z * 0.5 + 0.5);
     let cap = lit_factor(face.data.y);
-    // RTAO spike: same 8 fixed cosine-weighted hemisphere
-    // dirs, radius 2, linear falloff, strength 0.85 as SW
-    // shade()'s rtao_ao (assistant defaults). Axis normal
-    // only here (no fine slope tilt — declared hwrt
-    // deviation), so the tangent frame matches SW coarse
-    // hits exactly. Legacy path: precomputed occupancy
-    // count in face.data.w.
-    var ao = 1.0 - 0.10 * f32(face.data.w);
-    if (u.params.w != 0u) {
+    // AO shade mode (u.params.w, AoShade): 1 = RTAO, same
+    // 8 fixed cosine-weighted hemisphere dirs, radius 2,
+    // linear falloff, strength 0.85 as SW shade()'s
+    // rtao_ao (assistant defaults). Axis normal only here
+    // (no fine slope tilt — declared hwrt deviation), so
+    // the tangent frame matches SW coarse hits exactly.
+    // 0 = legacy occupancy count in face.data.w (Base);
+    // 2 = no shade AO (GTAO mode: the engine depth post
+    // pass owns AO, no double AO).
+    var ao = 1.0;
+    if (u.params.w == 0u) {
+        ao = 1.0 - 0.10 * f32(face.data.w);
+    }
+    if (u.params.w == 1u) {
         let radius = 2.0;
         var a = vec3<f32>(0.0, 0.0, 1.0);
         if (abs(normal.z) > 0.9) {

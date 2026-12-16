@@ -48,7 +48,7 @@ pub mod generated_v1 {
 }
 
 pub use generated::cdda::ipc::{
-    CraftRequirementKind, CraftRequirementMissingT, CraftRequirementsViewT, DeltaT,
+    AoMode, CraftRequirementKind, CraftRequirementMissingT, CraftRequirementsViewT, DeltaT,
     DisplayedField, DisplayedFieldT, EffectEventT, EffectKind, EffectsT, EntityT,
     EnvironmentUpdateT, EnvelopeT, Facing, FieldOnTileT, HelloAckT, HelloT, InputKind, InputT,
     HudLogEntryT, HudLogSegmentT, HudViewT, ItemStackOnTileT, ItemStackT, LightUpdateT,

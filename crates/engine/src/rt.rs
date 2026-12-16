@@ -891,12 +891,20 @@ fn hw_rt_env_override() -> Option<bool> {
     parse_hw_rt_env(std::env::var("CDDA_VOXEL_HW_RT").ok().as_deref())
 }
 
-/// RTAO spike A/B (2026-12-15): `CDDA_VOXEL_RTAO=0` selects
-/// the legacy 4-cell occupancy AO in the software tracer;
-/// unset/`1` is RTAO (the spike default). Software path only
-/// until hwrt parity lands.
-fn rtao_enabled() -> bool {
-    parse_hw_rt_env(std::env::var("CDDA_VOXEL_RTAO").ok().as_deref()).unwrap_or(true)
+/// AO shade mode for the RT tracers (AO-modes lane,
+/// 2026-12-15): the frame's confirmed AO mode
+/// (`CaptureArgs::ao_mode`, seated from the Video setting
+/// with the env override above it — see
+/// `video::ao_env_override`) maps to the shade term both
+/// tracers compute. GTAO maps to no shade AO: the depth
+/// post pass in `frame::composite_overlays` owns AO, so
+/// there is no double AO.
+fn ao_shade(mode: crate::video::AoMode) -> treebuild::render::AoShade {
+    match mode {
+        crate::video::AoMode::Base => treebuild::render::AoShade::Occupancy,
+        crate::video::AoMode::Gtao => treebuild::render::AoShade::None,
+        crate::video::AoMode::RayTraced => treebuild::render::AoShade::RayTraced,
+    }
 }
 
 /// Log the hardware capability ladder once, at the first hw
@@ -939,6 +947,7 @@ fn try_render_hw_rt(
     size: (u32, u32),
     sky: Option<&lighting::SkyUniforms>,
     emitters: Option<&lighting::EmitterUniforms>,
+    ao: crate::video::AoMode,
 ) -> Result<RtFrameOut, hwrt::HwRtError> {
     let mut config = hwrt::HwRtConfig {
         // Match the software tracer's miss depth (treebuild
@@ -946,7 +955,7 @@ fn try_render_hw_rt(
         max_distance: 1000.0,
         ..Default::default()
     };
-    config.rtao = rtao_enabled();
+    config.ao = ao_shade(ao);
     if let Some(emitters) = emitters {
         config.emitters = *emitters;
     }
@@ -1102,7 +1111,16 @@ fn render_built_rt(
     // tracer below. Macro-debug height is a software-only view.
     let hw_wanted = hw_rt_env_override().unwrap_or(hw_preferred);
     if hw_wanted && !args.macro_debug_height {
-        match try_render_hw_rt(built, device, queue, camera, (width, height), sky, emitters) {
+        match try_render_hw_rt(
+            built,
+            device,
+            queue,
+            camera,
+            (width, height),
+            sky,
+            emitters,
+            args.ao_mode,
+        ) {
             Ok(out) => return out,
             Err(error) => log_hw_rt_fallback_once(&error),
         }
@@ -1116,18 +1134,15 @@ fn render_built_rt(
             &camera,
             (width, height),
         )
-    } else if rtao_enabled() {
-        built
-            .renderer
-            .render(device, queue, &built.scene, &camera, (width, height), true)
     } else {
-        built.renderer.render_occupancy_ao(
+        built.renderer.render_ao(
             device,
             queue,
             &built.scene,
             &camera,
             (width, height),
             true,
+            ao_shade(args.ao_mode),
         )
     };
     let _ = device.poll(wgpu::PollType::wait_indefinitely());

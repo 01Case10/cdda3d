@@ -64,6 +64,66 @@ impl WindowMode {
     }
 }
 
+/// Ambient-occlusion mode (AO-modes lane, Joey
+/// 2026-12-15: "the option to use gtao and the base ao we
+/// had before in the video menu"). One three-way Video
+/// row; semantics, with no double AO:
+///
+/// - `Base`: pre-RTAO behaviour — 4-cell occupancy AO in
+///   the SW + hwrt shade, per-corner mesher AO on raster,
+///   no post pass (today's `CDDA_VOXEL_RTAO=0` path).
+/// - `Gtao`: a depth-only GTAO (ground-truth ambient
+///   occlusion: horizon integration over the depth
+///   buffer, normals from depth derivatives, no G-buffer)
+///   post pass over world colour+depth for both renderer
+///   families, before billboards/fx; RT shade AO (RTAO
+///   and occupancy) off entirely. Raster per-corner
+///   fine-prop mesher AO stays — a declared gap.
+/// - `RayTraced`: the merged RTAO (8 cosine-weighted
+///   hemisphere rays, SW + hwrt parity); raster falls
+///   back to `Base`.
+///
+/// Assistant default (Joey's to flip): the default stays
+/// `RayTraced`, so goldens do not move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AoMode {
+    Base,
+    Gtao,
+    #[default]
+    #[serde(rename = "ray-traced")]
+    RayTraced,
+}
+
+impl AoMode {
+    /// The settings-file / env spelling.
+    pub fn name(self) -> &'static str {
+        match self {
+            AoMode::Base => "base",
+            AoMode::Gtao => "gtao",
+            AoMode::RayTraced => "ray-traced",
+        }
+    }
+
+    /// The Options row label.
+    pub fn label(self) -> &'static str {
+        match self {
+            AoMode::Base => "Base",
+            AoMode::Gtao => "GTAO",
+            AoMode::RayTraced => "Ray-traced",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<AoMode> {
+        match s {
+            "base" => Some(AoMode::Base),
+            "gtao" => Some(AoMode::Gtao),
+            "ray-traced" | "rt" | "rtao" => Some(AoMode::RayTraced),
+            _ => None,
+        }
+    }
+}
+
 /// The engine's video settings: what the window opens as, and
 /// what the Options screen (slice 2) will edit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +136,8 @@ pub struct VideoSettings {
     /// Last dragged windowed size (D6: size remembered, position
     /// not). `None` = the windowed size is `resolution`.
     pub windowed_size: Option<(u32, u32)>,
+    /// Ambient-occlusion mode (AO-modes lane, 2026-12-15).
+    pub ao: AoMode,
 }
 
 impl Default for VideoSettings {
@@ -86,6 +148,9 @@ impl Default for VideoSettings {
             mode: WindowMode::Windowed,
             resolution: (1280, 720),
             windowed_size: None,
+            // Assistant default: Ray-traced (goldens do
+            // not move; Joey's to flip).
+            ao: AoMode::RayTraced,
         }
     }
 }
@@ -136,6 +201,13 @@ impl VideoSettings {
                 Some(v) if v.is_null() => None,
                 Some(v) => parse_size_value(v),
             },
+            // Absent (a settings file predating the AO row)
+            // or invalid: the Ray-traced default.
+            ao: obj
+                .get("ao")
+                .and_then(|v| v.as_str())
+                .and_then(AoMode::parse)
+                .unwrap_or(default.ao),
         }
     }
 
@@ -146,12 +218,14 @@ impl VideoSettings {
             window_mode: WindowMode,
             resolution: [u32; 2],
             windowed_size: Option<[u32; 2]>,
+            ao: AoMode,
         }
         let file = SettingsFile {
             version: SETTINGS_VERSION,
             window_mode: self.mode,
             resolution: [self.resolution.0, self.resolution.1],
             windowed_size: self.windowed_size.map(|(w, h)| [w, h]),
+            ao: self.ao,
         };
         // Serializing this fixed shape cannot fail; the fallback
         // is unreachable and only avoids an unwrap in a save path.
@@ -465,6 +539,7 @@ pub fn validate_request(
     current: VideoSettings,
     mode: WindowMode,
     resolution: (u32, u32),
+    ao: Option<AoMode>,
     modes: &[ModeSpec],
 ) -> VideoSettings {
     let sane = resolution.0 > 0
@@ -483,6 +558,12 @@ pub fn validate_request(
         mode,
         resolution,
         windowed_size: current.windowed_size,
+        // AO pick (AO-modes lane): `None` is a sender
+        // predating the field — keep the current AO, so
+        // an old sim's mode/resolution pick cannot reset
+        // it. Any explicit AO is always applicable (no
+        // monitor constraint, no keep/revert).
+        ao: ao.unwrap_or(current.ao),
     }
 }
 
@@ -579,6 +660,62 @@ impl From<proto::WindowMode> for WindowMode {
     }
 }
 
+impl From<AoMode> for proto::AoMode {
+    fn from(ao: AoMode) -> proto::AoMode {
+        match ao {
+            AoMode::Base => proto::AoMode::Base,
+            AoMode::Gtao => proto::AoMode::Gtao,
+            AoMode::RayTraced => proto::AoMode::RayTraced,
+        }
+    }
+}
+
+/// A wire AO pick: `Some` for an explicit mode, `None`
+/// for Unspecified (a sender predating the field) or an
+/// unknown future value — the engine then keeps its
+/// current AO. Never a panic (open enum).
+pub fn ao_from_wire(ao: proto::AoMode) -> Option<AoMode> {
+    match ao {
+        proto::AoMode::Base => Some(AoMode::Base),
+        proto::AoMode::Gtao => Some(AoMode::Gtao),
+        proto::AoMode::RayTraced => Some(AoMode::RayTraced),
+        _ => None,
+    }
+}
+
+/// AO environment override (AO-modes lane, assistant
+/// defaults): `CDDA_VOXEL_AO=base|gtao|rt` sits ABOVE
+/// the persisted setting for rendering (the row still
+/// shows the setting; the env is a testing/A-B switch,
+/// like `CDDA_VOXEL_HW_RT`). The legacy RTAO A/B switch
+/// is still honoured below it: `CDDA_VOXEL_RTAO=0` (or
+/// `off`/`false`) selects Base, `1`/`on`/`true` selects
+/// Ray-traced. Precedence: `CDDA_VOXEL_AO` (valid) >
+/// `CDDA_VOXEL_RTAO` (valid) > setting. An invalid value
+/// in either variable is ignored — fall through to the
+/// next source, never a panic.
+pub fn ao_env_override_from(
+    ao: Option<&str>,
+    rtao: Option<&str>,
+) -> Option<AoMode> {
+    if let Some(mode) = ao.and_then(AoMode::parse) {
+        return Some(mode);
+    }
+    match rtao {
+        Some("0") | Some("off") | Some("false") => Some(AoMode::Base),
+        Some("1") | Some("on") | Some("true") => Some(AoMode::RayTraced),
+        _ => None,
+    }
+}
+
+/// [`ao_env_override_from`] over the real environment.
+pub fn ao_env_override() -> Option<AoMode> {
+    ao_env_override_from(
+        std::env::var("CDDA_VOXEL_AO").ok().as_deref(),
+        std::env::var("CDDA_VOXEL_RTAO").ok().as_deref(),
+    )
+}
+
 /// Build the authoritative `VideoState` echo (slice 2) from
 /// the applied settings, the current monitor's modes and
 /// its native size (`None` = no monitor to ask; the native
@@ -619,6 +756,7 @@ pub fn video_state(
     state.native_resolution = Some(Box::new(wire_res(native.unwrap_or(current))));
     state.pending_confirm = confirm_remaining_ms.is_some();
     state.confirm_remaining_ms = confirm_remaining_ms.unwrap_or(0);
+    state.ao = settings.ao.into();
     state
 }
 
@@ -728,6 +866,7 @@ mod tests {
             mode: WindowMode::Fullscreen,
             resolution: (2560, 1440),
             windowed_size: Some((1600, 900)),
+            ao: AoMode::Gtao,
         };
         save(&path, &settings).expect("save");
         assert_eq!(load(Some(&path)), settings);
@@ -827,6 +966,7 @@ mod tests {
             mode: WindowMode::Borderless,
             resolution: (1920, 1080),
             windowed_size: Some((1600, 900)),
+            ..VideoSettings::default()
         };
         let resolved = both.apply(file);
         assert_eq!(resolved.mode, WindowMode::Fullscreen);
@@ -975,15 +1115,15 @@ mod tests {
         // A size the monitor cannot do exclusively clamps
         // to the nearest real mode (the echo then corrects
         // the row — slice 2's visible correction).
-        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), &modes);
+        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), None, &modes);
         assert_eq!(got.mode, WindowMode::Fullscreen);
         assert_eq!(got.resolution, (1920, 1080));
         // An exact size passes through.
-        let got = validate_request(current, WindowMode::Fullscreen, (2560, 1440), &modes);
+        let got = validate_request(current, WindowMode::Fullscreen, (2560, 1440), None, &modes);
         assert_eq!(got.resolution, (2560, 1440));
         // No modes known: the pick stands (apply falls
         // back to borderless/windowed and corrects mode).
-        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), &[]);
+        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), None, &[]);
         assert_eq!(got.resolution, (1680, 1050));
     }
 
@@ -993,8 +1133,9 @@ mod tests {
             mode: WindowMode::Windowed,
             resolution: (1920, 1080),
             windowed_size: Some((1600, 900)),
+            ..VideoSettings::default()
         };
-        let got = validate_request(current, WindowMode::Borderless, (800, 600), &[]);
+        let got = validate_request(current, WindowMode::Borderless, (800, 600), None, &[]);
         assert_eq!(got.mode, WindowMode::Borderless);
         assert_eq!(got.resolution, (1920, 1080));
         assert_eq!(got.windowed_size, Some((1600, 900)));
@@ -1004,11 +1145,11 @@ mod tests {
     fn validate_request_rejects_insane_sizes() {
         let current = VideoSettings::default();
         for bad in [(0, 720), (1280, 0), (99999, 720), (1280, 99999)] {
-            let got = validate_request(current, WindowMode::Windowed, bad, &[]);
+            let got = validate_request(current, WindowMode::Windowed, bad, None, &[]);
             assert_eq!(got.resolution, (1280, 720), "input: {bad:?}");
         }
         // A sane windowed pick passes through as-is.
-        let got = validate_request(current, WindowMode::Windowed, (1680, 1050), &[]);
+        let got = validate_request(current, WindowMode::Windowed, (1680, 1050), None, &[]);
         assert_eq!(got.resolution, (1680, 1050));
     }
 
@@ -1024,6 +1165,7 @@ mod tests {
             mode: WindowMode::Fullscreen,
             resolution: (1920, 1080),
             windowed_size: None,
+            ..VideoSettings::default()
         };
         let state = video_state(&settings, &modes, Some((2560, 1440)), None);
         assert!(!state.pending_confirm, "no confirm unless pending");
@@ -1051,6 +1193,7 @@ mod tests {
             mode: WindowMode::Windowed,
             resolution: (1280, 720),
             windowed_size: Some((1600, 900)),
+            ..VideoSettings::default()
         };
         // No monitor: list is just the size in use, native
         // falls back to it.
@@ -1068,6 +1211,7 @@ mod tests {
             mode,
             resolution,
             windowed_size: None,
+            ..VideoSettings::default()
         };
         // Into exclusive from either safe mode: confirm.
         assert!(needs_confirm(
@@ -1138,9 +1282,106 @@ mod tests {
             mode: WindowMode::Fullscreen,
             resolution: (1920, 1080),
             windowed_size: None,
+            ..VideoSettings::default()
         };
         let state = video_state(&settings, &[], None, Some(12_345));
         assert!(state.pending_confirm);
         assert_eq!(state.confirm_remaining_ms, 12_345);
+    }
+
+    #[test]
+    fn ao_default_names_and_json_fallbacks() {
+        // Assistant default: Ray-traced.
+        assert_eq!(VideoSettings::default().ao, AoMode::RayTraced);
+        for ao in [AoMode::Base, AoMode::Gtao, AoMode::RayTraced] {
+            assert_eq!(AoMode::parse(ao.name()), Some(ao));
+        }
+        assert_eq!(AoMode::parse("rt"), Some(AoMode::RayTraced));
+        assert_eq!(AoMode::parse("ssao"), None);
+        // A settings file predating the AO row, an invalid
+        // value, and a wrong-typed value all read as the
+        // default; neighbours survive.
+        assert_eq!(
+            VideoSettings::from_json(r#"{"window_mode":"borderless"}"#).ao,
+            AoMode::RayTraced
+        );
+        let s = VideoSettings::from_json(r#"{"ao":"gtao","resolution":[1920,1080]}"#);
+        assert_eq!(s.ao, AoMode::Gtao);
+        assert_eq!(s.resolution, (1920, 1080));
+        assert_eq!(VideoSettings::from_json(r#"{"ao":"sideways"}"#).ao, AoMode::RayTraced);
+        assert_eq!(VideoSettings::from_json(r#"{"ao":3}"#).ao, AoMode::RayTraced);
+        assert_eq!(VideoSettings::from_json(r#"{"ao":"base"}"#).ao, AoMode::Base);
+        assert_eq!(
+            VideoSettings::from_json(r#"{"ao":"ray-traced"}"#).ao,
+            AoMode::RayTraced
+        );
+    }
+
+    #[test]
+    fn ao_validate_echo_and_wire() {
+        let current = VideoSettings {
+            ao: AoMode::Gtao,
+            ..VideoSettings::default()
+        };
+        // Unspecified (old sender): AO kept.
+        let got = validate_request(current, WindowMode::Windowed, (1280, 720), None, &[]);
+        assert_eq!(got.ao, AoMode::Gtao);
+        // Explicit pick applies.
+        let got = validate_request(
+            current,
+            WindowMode::Windowed,
+            (1280, 720),
+            Some(AoMode::Base),
+            &[],
+        );
+        assert_eq!(got.ao, AoMode::Base);
+        // Echo carries the confirmed AO.
+        let state = video_state(&got, &[], None, None);
+        assert_eq!(state.ao, proto::AoMode::Base);
+        // Wire conversion: explicit modes round-trip,
+        // Unspecified is None (keep current).
+        for ao in [AoMode::Base, AoMode::Gtao, AoMode::RayTraced] {
+            assert_eq!(ao_from_wire(ao.into()), Some(ao));
+        }
+        assert_eq!(ao_from_wire(proto::AoMode::Unspecified), None);
+        // An AO-only change never needs the keep/revert
+        // confirm (fullscreen-only, D7).
+        let applied = VideoSettings {
+            ao: AoMode::Base,
+            ..current
+        };
+        assert!(!needs_confirm(&current, &applied));
+    }
+
+    #[test]
+    fn ao_env_precedence_and_invalid_fallthrough() {
+        // CDDA_VOXEL_AO wins over the legacy switch.
+        assert_eq!(
+            ao_env_override_from(Some("gtao"), Some("0")),
+            Some(AoMode::Gtao)
+        );
+        assert_eq!(
+            ao_env_override_from(Some("base"), Some("1")),
+            Some(AoMode::Base)
+        );
+        assert_eq!(
+            ao_env_override_from(Some("rt"), Some("0")),
+            Some(AoMode::RayTraced)
+        );
+        // Legacy switch alone.
+        assert_eq!(ao_env_override_from(None, Some("0")), Some(AoMode::Base));
+        assert_eq!(ao_env_override_from(None, Some("off")), Some(AoMode::Base));
+        assert_eq!(
+            ao_env_override_from(None, Some("1")),
+            Some(AoMode::RayTraced)
+        );
+        // Invalid values fall through, never panic.
+        assert_eq!(
+            ao_env_override_from(Some("banana"), Some("0")),
+            Some(AoMode::Base)
+        );
+        assert_eq!(ao_env_override_from(Some("banana"), Some("banana")), None);
+        assert_eq!(ao_env_override_from(None, None), None);
+        assert_eq!(ao_env_override_from(Some(""), Some("")), None);
     }
 }

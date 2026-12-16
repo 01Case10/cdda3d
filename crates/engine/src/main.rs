@@ -36,7 +36,7 @@ use engine::capture::{run_capture, CaptureArgs, RendererKind};
 use engine::cutaway::CutawayState;
 use engine::frame::BillboardScene;
 use engine::overlay::{resize_action, DebugOverlay, FpsCounter, FramePacer, ResizeAction};
-use engine::video::{PendingConfirm, VideoLaunch, VideoSettings, WindowMode};
+use engine::video::{AoMode, PendingConfirm, VideoLaunch, VideoSettings, WindowMode};
 use engine::world;
 use glam::Vec3;
 use winit::application::ApplicationHandler;
@@ -174,7 +174,7 @@ fn main() -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
             "usage: voxel-engine [--headless-capture --snapshot stub-house \
-             --camera x,y,yaw,pitch [--distance d] [--cutaway z] [--renderer raster|rt] \
+             --camera x,y,yaw,pitch [--distance d] [--cutaway z] [--renderer raster|rt] [--ao base|gtao|rt] \
              [--textures voxelizer-output-dir] [--render-scale N] [--effects effects.json] \
              [--fx-fields-off] [--fx-post-off] [--billboards fixture|sample:<atlas-dir>|<atlas-dir>] \
              [--light-hour H] [--ui-stub] [--fine-props] \
@@ -441,6 +441,21 @@ fn headless_main(args: &[String]) -> ExitCode {
     }
     if let Some(t) = value_after(args, "--textures") {
         cap.textures = Some(t.into());
+    }
+    // AO-modes lane: headless AO from --ao, else the env
+    // override (CDDA_VOXEL_AO / legacy CDDA_VOXEL_RTAO),
+    // else the Ray-traced default. The settings file is
+    // the windowed app's; headless never reads it (the
+    // video slices' existing split).
+    cap.ao_mode = engine::video::ao_env_override().unwrap_or_default();
+    if let Some(a) = value_after(args, "--ao") {
+        match AoMode::parse(&a) {
+            Some(mode) => cap.ao_mode = mode,
+            None => {
+                eprintln!("headless-capture: --ao must be base|gtao|rt (got '{a}')");
+                return ExitCode::from(2);
+            }
+        }
     }
     if let Some(s) = value_after(args, "--render-scale") {
         match s.parse::<u32>() {
@@ -1071,6 +1086,13 @@ impl App {
     /// exactly, remembered drag size included — the
     /// pick-path drag clear lives in
     /// `handle_video_request`, not here).
+    /// The AO mode rendering actually uses: the env
+    /// override above the persisted setting (AO-modes
+    /// lane; the row still shows the setting).
+    fn effective_ao(&self) -> AoMode {
+        engine::video::ao_env_override().unwrap_or(self.video.settings.ao)
+    }
+
     fn apply_video_settings(&mut self, mut settings: VideoSettings) -> VideoSettings {
         if let Some(gpu) = &self.gpu {
             let window = &gpu.window;
@@ -1138,6 +1160,9 @@ impl App {
             window.request_redraw();
         }
         self.video.settings = settings;
+        // AO applies live: seat it for the next frame
+        // (env override above the setting).
+        self.frame_args.ao_mode = self.effective_ao();
         self.pacer.mark_world_dirty();
         settings
     }
@@ -1225,7 +1250,8 @@ impl App {
     /// - `Revert`: restore the previous settings + file
     ///   immediately.
     /// - `Pick`: validate against the real monitor and
-    ///   apply. A pick while a confirm is pending first
+    ///   apply (AO included: applies live, persists at
+    ///   once, never confirms). A pick while a confirm is pending first
     ///   implicitly reverts the pending mode (the user
     ///   interacting with the rows can see the screen;
     ///   their new pick is the intent) — except a pick of
@@ -1259,18 +1285,38 @@ impl App {
                     .as_ref()
                     .map(|r| (r.width, r.height))
                     .unwrap_or((0, 0));
+                let ao = engine::video::ao_from_wire(pick.ao);
                 if self.video_pending.is_some() {
                     // Re-picking the pending mode itself:
-                    // no flicker, no countdown restart.
+                    // no flicker, no countdown restart. An
+                    // AO-only change against the pending
+                    // mode applies live and persists at
+                    // once (AO never confirms — that is
+                    // exclusive-fullscreen only): the
+                    // pending state's `previous` takes the
+                    // new AO too, so a later Revert keeps
+                    // it and the file write below (which
+                    // persists `previous`) cannot leak the
+                    // unconfirmed exclusive mode.
                     let wanted = engine::video::validate_request(
                         self.video.settings,
                         pick.mode.into(),
                         resolution,
+                        ao,
                         &modes,
                     );
                     if wanted.mode == self.video.settings.mode
                         && wanted.resolution == self.video.settings.resolution
                     {
+                        if wanted.ao != self.video.settings.ao {
+                            self.video.settings.ao = wanted.ao;
+                            if let Some(pending) = &mut self.video_pending {
+                                pending.previous.ao = wanted.ao;
+                            }
+                            self.frame_args.ao_mode = self.effective_ao();
+                            self.pacer.mark_world_dirty();
+                            self.persist_video_settings();
+                        }
                         self.send_video_state_at(now_ms);
                         return;
                     }
@@ -1283,6 +1329,7 @@ impl App {
                     previous,
                     pick.mode.into(),
                     resolution,
+                    ao,
                     &modes,
                 );
                 // An explicit resolution pick clears the
@@ -1820,6 +1867,7 @@ impl App {
                 };
             }
         }
+        self.frame_args.ao_mode = self.effective_ao();
         let a = &mut self.frame_args;
         a.camera_target = (self.camera.target.x, -self.camera.target.z);
         a.yaw_deg = self.camera.yaw_deg;
@@ -4963,6 +5011,7 @@ mod app_wiring_tests {
             mode: WindowMode::Windowed,
             resolution: (1280, 720),
             windowed_size: Some((1600, 900)),
+            ao: AoMode::RayTraced,
         };
         engine::video::save(&path, &confirmed).expect("seed settings file");
         let (tx, rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
@@ -5127,6 +5176,65 @@ mod app_wiring_tests {
         assert!(app.video_pending.is_none(), "disconnect resolves pending");
         assert_eq!(app.video.settings.mode, WindowMode::Windowed);
         assert_eq!(on_disk().mode, WindowMode::Windowed);
+
+        // AO-modes lane: an AO pick applies live, persists
+        // at once, echoes, and never pends a confirm.
+        let mut ao_pick = pick(proto::WindowMode::Windowed, 1280, 720);
+        ao_pick.ao = proto::AoMode::Gtao;
+        app.handle_video_request(ao_pick, 60_000);
+        assert!(app.video_pending.is_none(), "AO pick never pends");
+        assert_eq!(app.video.settings.ao, AoMode::Gtao);
+        assert_eq!(app.frame_args.ao_mode, AoMode::Gtao, "AO seated for next frame");
+        assert_eq!(on_disk().ao, AoMode::Gtao, "AO pick persists at once");
+        assert_eq!(echo(&rx).ao, proto::AoMode::Gtao, "echo confirms AO");
+
+        // An Unspecified AO (old sender) keeps the current
+        // AO across a mode pick.
+        app.handle_video_request(pick(proto::WindowMode::Borderless, 1280, 720), 61_000);
+        assert_eq!(app.video.settings.ao, AoMode::Gtao, "old sender cannot reset AO");
+        let _ = echo(&rx);
+        app.handle_video_request(pick(proto::WindowMode::Windowed, 1280, 720), 62_000);
+        let _ = echo(&rx);
+
+        // AO pick while an exclusive confirm is pending:
+        // applies + persists without touching the countdown
+        // or leaking the pending mode into the file; the
+        // later Revert keeps the new AO.
+        app.handle_video_request(pick(proto::WindowMode::Fullscreen, 1920, 1080), 70_000);
+        assert!(app.video_pending.is_some());
+        let _ = echo(&rx);
+        let deadline = app.video_pending.expect("pending").deadline_ms;
+        let mut ao_pick = pick(proto::WindowMode::Fullscreen, 1920, 1080);
+        ao_pick.ao = proto::AoMode::Base;
+        app.handle_video_request(ao_pick, 71_000);
+        assert_eq!(app.video.settings.ao, AoMode::Base, "AO applies during pending");
+        assert_eq!(
+            app.video_pending.expect("still pending").deadline_ms,
+            deadline,
+            "AO pick does not restart the countdown"
+        );
+        assert_eq!(on_disk().ao, AoMode::Base, "AO persists during pending");
+        assert_eq!(
+            on_disk().mode,
+            WindowMode::Windowed,
+            "pending exclusive mode still not in the file"
+        );
+        let state = echo(&rx);
+        assert_eq!(state.ao, proto::AoMode::Base);
+        assert!(state.pending_confirm, "confirm still pending in echo");
+        app.handle_video_request(
+            req(
+                proto::VideoRequestKind::Revert,
+                proto::WindowMode::Fullscreen,
+                1920,
+                1080,
+            ),
+            72_000,
+        );
+        assert_eq!(app.video.settings.mode, WindowMode::Windowed);
+        assert_eq!(app.video.settings.ao, AoMode::Base, "Revert keeps the AO pick");
+        assert_eq!(on_disk().ao, AoMode::Base);
+        let _ = echo(&rx);
 
         std::fs::remove_dir_all(&dir).ok();
     }

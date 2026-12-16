@@ -184,6 +184,15 @@ pub struct CaptureArgs {
     /// `None` = no props unless `fine_props` selects the
     /// snapshot's fixture scene.
     pub props: Option<crate::frame::PropScene>,
+    /// Ambient-occlusion mode (AO-modes lane, 2026-12-15):
+    /// the Video-options row's engine-confirmed value,
+    /// seated by the live loop from the video settings
+    /// (env override above it) and by headless capture
+    /// from the env/default. `render_frame` is pure in
+    /// this field — it never reads the env itself.
+    /// Default `RayTraced` (assistant default: goldens do
+    /// not move).
+    pub ao_mode: crate::video::AoMode,
 }
 
 impl Default for CaptureArgs {
@@ -220,6 +229,7 @@ impl Default for CaptureArgs {
             transients: None,
             fine_props: false,
             props: None,
+            ao_mode: crate::video::AoMode::RayTraced,
         }
     }
 }

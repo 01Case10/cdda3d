@@ -106,6 +106,35 @@ impl RtCamera {
     }
 }
 
+/// Which AO the RT shade computes (AO-modes lane,
+/// 2026-12-15). The engine's three-way Video row maps:
+/// Base -> `Occupancy`, GTAO -> `None` (the depth post
+/// pass owns AO; shade AO off entirely, no double AO),
+/// Ray-traced -> `RayTraced`. Shared by the SW tracer
+/// here and the hwrt pipeline (same values on the wire
+/// to both shaders).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AoShade {
+    /// Legacy 4-cell occupancy count (pre-RTAO Base).
+    Occupancy,
+    /// RTAO: 8 fixed cosine-weighted hemisphere rays.
+    #[default]
+    RayTraced,
+    /// No shade AO (GTAO post pass owns it).
+    None,
+}
+
+impl AoShade {
+    /// Shader uniform value (both tracers).
+    pub fn as_u32(self) -> u32 {
+        match self {
+            AoShade::Occupancy => 0,
+            AoShade::RayTraced => 1,
+            AoShade::None => 2,
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct Uniforms {
@@ -156,12 +185,14 @@ struct Uniforms {
     /// they grow the buffer 128 -> 144 bytes (WGSL rounds the
     /// struct up to its 16-byte alignment).
     row_offset: u32,
-    /// RTAO spike (2026-12-15): nonzero = shade() computes AO
-    /// from 8 fixed hemisphere rays; zero = the legacy 4-cell
-    /// occupancy count. Occupies a former pad slot, so the
-    /// buffer stays 144 bytes and the query pipeline's layout
-    /// (which does not declare this field) is untouched.
-    rtao: u32,
+    /// AO shade mode (RTAO spike 2026-12-15, three-way
+    /// since the AO-modes lane): `AoShade::as_u32` — 0 =
+    /// legacy 4-cell occupancy count, 1 = RTAO hemisphere
+    /// rays, 2 = no shade AO (GTAO post pass). Occupies a
+    /// former pad slot, so the buffer stays 144 bytes and
+    /// the query pipeline's layout (which does not declare
+    /// this field) is untouched.
+    ao_mode: u32,
     _pad: [u32; 2],
 }
 
@@ -297,7 +328,7 @@ struct Uniforms {
     tree_origin: vec3<f32>,
     level_blocks: f32,
     row_offset: u32,
-    rtao: u32,
+    ao_mode: u32,
 }
 @group(0) @binding(0) var<storage, read> nodes: array<GpuNode>;
 @group(1) @binding(0) var<storage, read> side: array<SideEntry>;
@@ -1081,16 +1112,16 @@ fn shade(ro: vec3<f32>, rd: vec3<f32>, h: Hit) -> vec3<f32> {
     let hemi = mix(sky_u.ground_col.xyz, sky_u.zenith.xyz, n.z * 0.5 + 0.5);
     let cap = lit_factor(e.lit);
     // AO, computed up front because Option B scopes it to the
-    // indirect term below. RTAO spike (u.rtao != 0, the spike
-    // default): 8 fixed hemisphere rays, per-pixel gradient,
-    // 2-cell radius. Legacy path: cheap occupancy AO — the
-    // four cells just outside the face along its tangents,
-    // one flat factor per face. Kept selectable for A/B
-    // captures (render_occupancy_ao / CDDA_VOXEL_RTAO=0).
+    // indirect term below. u.ao_mode (AoShade): 1 = RTAO,
+    // 8 fixed hemisphere rays, per-pixel gradient, 2-cell
+    // radius; 0 = legacy occupancy AO — the four cells just
+    // outside the face along its tangents, one flat factor
+    // per face (Base); 2 = no shade AO at all (GTAO mode:
+    // the depth post pass owns AO, no double AO).
     var ao = 1.0;
-    if u.rtao != 0u {
+    if u.ao_mode == 1u {
         ao = rtao_ao(hitp, n, h.normal);
-    } else {
+    } else if u.ao_mode == 0u {
         var t1 = vec3<f32>(1.0, 0.0, 0.0);
         var t2 = vec3<f32>(0.0, 1.0, 0.0);
         if abs(n.x) > 0.5 {
@@ -2239,12 +2270,13 @@ impl RtRenderer {
             ],
             level_blocks: scene.level_blocks,
             row_offset: 0,
-            rtao: 1,
+            ao_mode: AoShade::RayTraced.as_u32(),
             _pad: [0; 2],
         }
     }
 
-    /// Render one frame from `camera` (grid space) at `size` pixels.
+    /// Render one frame from `camera` (grid space) at `size`
+    /// pixels, with RTAO shade AO (the default mode).
     pub fn render(
         &self,
         device: &wgpu::Device,
@@ -2254,13 +2286,31 @@ impl RtRenderer {
         size: (u32, u32),
         shadows: bool,
     ) -> RtFrame {
-        self.render_impl(device, queue, scene, camera, size, shadows, 0, 0, 1)
+        self.render_ao(device, queue, scene, camera, size, shadows, AoShade::RayTraced)
+    }
+
+    /// Render with an explicit shade-AO mode (AO-modes
+    /// lane): occupancy (Base), RTAO (Ray-traced), or none
+    /// (GTAO — the engine's depth post pass owns AO).
+    /// Everything else is the plain `render` frame, so
+    /// captures differ only in the AO term.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_ao(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &RtScene,
+        camera: &RtCamera,
+        size: (u32, u32),
+        shadows: bool,
+        ao: AoShade,
+    ) -> RtFrame {
+        self.render_impl(device, queue, scene, camera, size, shadows, 0, 0, ao)
     }
 
     /// Render with the legacy 4-cell occupancy AO instead of
-    /// RTAO (spike A/B path, 2026-12-15). Everything else is
-    /// the plain `render` frame, so captures differ only in
-    /// the AO term.
+    /// RTAO (spike A/B path, 2026-12-15; Base mode since
+    /// the AO-modes lane).
     pub fn render_occupancy_ao(
         &self,
         device: &wgpu::Device,
@@ -2270,7 +2320,7 @@ impl RtRenderer {
         size: (u32, u32),
         shadows: bool,
     ) -> RtFrame {
-        self.render_impl(device, queue, scene, camera, size, shadows, 0, 0, 0)
+        self.render_ao(device, queue, scene, camera, size, shadows, AoShade::Occupancy)
     }
 
     /// Render with the Phase 2e debug LOD view: every hit shades as
@@ -2284,7 +2334,7 @@ impl RtRenderer {
         camera: &RtCamera,
         size: (u32, u32),
     ) -> RtFrame {
-        self.render_impl(device, queue, scene, camera, size, false, 1, 0, 1)
+        self.render_impl(device, queue, scene, camera, size, false, 1, 0, AoShade::RayTraced)
     }
 
     /// Render with the Stage F macro height debug view: top faces
@@ -2299,7 +2349,7 @@ impl RtRenderer {
         camera: &RtCamera,
         size: (u32, u32),
     ) -> RtFrame {
-        self.render_impl(device, queue, scene, camera, size, true, 0, 1, 1)
+        self.render_impl(device, queue, scene, camera, size, true, 0, 1, AoShade::RayTraced)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2313,7 +2363,7 @@ impl RtRenderer {
         shadows: bool,
         debug_lod: u32,
         macro_debug_height: u32,
-        rtao: u32,
+        ao: AoShade,
     ) -> RtFrame {
         let (width, height) = (size.0.max(1), size.1.max(1));
         let origin = Vec3::new(
@@ -2333,7 +2383,7 @@ impl RtRenderer {
         uniforms.shadows = shadows as u32;
         uniforms.debug_lod = debug_lod;
         uniforms.macro_debug_height = macro_debug_height;
-        uniforms.rtao = rtao;
+        uniforms.ao_mode = ao.as_u32();
         self.write_uniforms(queue, scene, &uniforms);
 
         let color = device.create_texture(&wgpu::TextureDescriptor {

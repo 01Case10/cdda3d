@@ -38,7 +38,7 @@
 use std::path::PathBuf;
 
 use proto::{
-    decode_message, encode_message, CraftRequirementKind, CraftRequirementsViewT, InputKind,
+    decode_message, encode_message, AoMode, CraftRequirementKind, CraftRequirementsViewT, InputKind,
     InputT, MessageT, UiFrameT, UiMode, VideoRequestKind, VideoResolutionT, VideoStateT,
     WindowMode,
 };
@@ -1910,6 +1910,7 @@ fn t_video_options_rows_both_styles() {
             r(800, 600, 60_000),
         ]);
         state.native_resolution = Some(Box::new(r(2560, 1440, 144_000)));
+        state.ao = AoMode::RayTraced;
         state
     }
     fn requests(msgs: &[MessageT]) -> Vec<(WindowMode, (u32, u32))> {
@@ -1941,6 +1942,10 @@ fn t_video_options_rows_both_styles() {
             contains(&rows, "Window mode: not available in this session"),
             "{style:?} disabled mode row: {rows:?}"
         );
+        assert!(
+            contains(&rows, "Ambient occlusion: not available in this session"),
+            "{style:?} disabled AO row: {rows:?}"
+        );
         drive(&mut world, &reg, "jjjjj");
         assert_eq!(world.ui.cursor(), 5, "{style:?} cursor on Window mode");
         let msgs = world.apply_input(&reg, &key_code_input(KEY_RIGHT));
@@ -1952,11 +1957,16 @@ fn t_video_options_rows_both_styles() {
         let rows = world.ui_grid().row_strings();
         assert!(contains(&rows, "Window mode: Windowed"), "{style:?}: {rows:?}");
         assert!(contains(&rows, "Resolution: 1280x720"), "{style:?}: {rows:?}");
+        assert!(
+            contains(&rows, "Ambient occlusion: Ray-traced"),
+            "{style:?} AO row shows the confirmed default: {rows:?}"
+        );
         let view = world.ui.options_menu_view();
         let view_rows = view.rows.expect("rows");
-        assert_eq!(view_rows.len(), 7, "{style:?} seven rows");
+        assert_eq!(view_rows.len(), 8, "{style:?} eight rows");
         assert_eq!(view_rows[5].id.as_deref(), Some("video-mode"));
         assert_eq!(view_rows[6].id.as_deref(), Some("video-resolution"));
+        assert_eq!(view_rows[7].id.as_deref(), Some("video-ao"));
         for row in &view_rows[5..] {
             let label = row.label.as_deref().unwrap();
             assert!(
@@ -1966,6 +1976,7 @@ fn t_video_options_rows_both_styles() {
         }
         assert_eq!(view_rows[5].checked_text.as_deref(), Some("Windowed"));
         assert_eq!(view_rows[6].checked_text.as_deref(), Some("1280x720"));
+        assert_eq!(view_rows[7].checked_text.as_deref(), Some("Ray-traced"));
 
         // Right cycles the mode: request emitted, displayed
         // value unmoved until the echo.
@@ -2043,6 +2054,62 @@ fn t_video_options_rows_both_styles() {
             contains(&rows, "Resolution: 1920x1080 @ 144 Hz"),
             "{style:?} fullscreen refresh in row: {rows:?}"
         );
+
+        // Ambient occlusion row (AO-modes lane): cursor is
+        // on Resolution (6); j to AO (7). Right cycles
+        // Ray-traced -> Base, Enter -> GTAO, Left -> Base;
+        // each pick carries the current mode/resolution
+        // and the row holds the confirmed value until the
+        // echo. The echo then updates both styles' rows.
+        drive(&mut world, &reg, "j");
+        assert_eq!(world.ui.cursor(), 7, "{style:?} cursor on Ambient occlusion");
+        let ao_requests = |msgs: &[MessageT]| -> Vec<AoMode> {
+            msgs.iter()
+                .filter_map(|m| match m {
+                    MessageT::VideoSettingsRequest(req) => Some(req.ao),
+                    _ => None,
+                })
+                .collect()
+        };
+        let msgs = world.apply_input(&reg, &key_code_input(KEY_RIGHT));
+        assert_eq!(
+            ao_requests(&msgs),
+            vec![AoMode::Base],
+            "{style:?} Right cycles Ray-traced -> Base"
+        );
+        assert_eq!(
+            requests(&msgs),
+            vec![(WindowMode::Fullscreen, (1920, 1080))],
+            "{style:?} AO pick carries current mode/resolution"
+        );
+        let rows = world.ui_grid().row_strings();
+        assert!(
+            contains(&rows, "Ambient occlusion: Ray-traced"),
+            "{style:?} unconfirmed AO pick is not displayed: {rows:?}"
+        );
+        let mut echo = video_state(WindowMode::Fullscreen, (1920, 1080), 144_000);
+        echo.ao = AoMode::Base;
+        world.apply_video_state(&reg, &echo);
+        let rows = world.ui_grid().row_strings();
+        assert!(
+            contains(&rows, "Ambient occlusion: Base"),
+            "{style:?} echo updates AO row: {rows:?}"
+        );
+        let msgs = world.apply_input(&reg, &enter_input());
+        assert_eq!(
+            ao_requests(&msgs),
+            vec![AoMode::Gtao],
+            "{style:?} Enter cycles Base -> GTAO"
+        );
+        let mut echo = video_state(WindowMode::Fullscreen, (1920, 1080), 144_000);
+        echo.ao = AoMode::Gtao;
+        world.apply_video_state(&reg, &echo);
+        let msgs = world.apply_input(&reg, &key_code_input(KEY_LEFT));
+        assert_eq!(
+            ao_requests(&msgs),
+            vec![AoMode::Base],
+            "{style:?} Left cycles GTAO back to Base"
+        );
     }
 }
 
@@ -2099,7 +2166,7 @@ fn t_video_confirm_rows_both_styles() {
             !contains(&rows, "Keep this display mode?"),
             "{style:?} no confirm rows before pending: {rows:?}"
         );
-        assert_eq!(world.ui.options_menu_view().rows.expect("rows").len(), 7);
+        assert_eq!(world.ui.options_menu_view().rows.expect("rows").len(), 8);
 
         // Pending echo: prompt + countdown + Keep/Revert
         // in grid AND MenuView, cursor focused on Keep.
@@ -2113,10 +2180,10 @@ fn t_video_confirm_rows_both_styles() {
         assert!(contains(&rows, "Revert"), "{style:?} Revert row: {rows:?}");
         let view = world.ui.options_menu_view();
         let view_rows = view.rows.expect("rows");
-        assert_eq!(view_rows.len(), 9, "{style:?} nine rows while pending");
-        assert_eq!(view_rows[7].id.as_deref(), Some("video-keep"));
-        assert_eq!(view_rows[8].id.as_deref(), Some("video-revert"));
-        for row in &view_rows[7..] {
+        assert_eq!(view_rows.len(), 10, "{style:?} ten rows while pending");
+        assert_eq!(view_rows[8].id.as_deref(), Some("video-keep"));
+        assert_eq!(view_rows[9].id.as_deref(), Some("video-revert"));
+        for row in &view_rows[8..] {
             let label = row.label.as_deref().unwrap();
             assert!(
                 contains(&rows, label),
@@ -2124,11 +2191,11 @@ fn t_video_confirm_rows_both_styles() {
             );
         }
         assert_eq!(
-            view_rows[7].detail.as_deref(),
+            view_rows[8].detail.as_deref(),
             Some("Keep this display mode? Reverts in 15 s"),
             "{style:?} prompt rides the Keep detail"
         );
-        assert_eq!(world.ui.cursor(), 7, "{style:?} cursor focuses Keep");
+        assert_eq!(world.ui.cursor(), 8, "{style:?} cursor focuses Keep");
 
         // Countdown echo ticks the prompt down.
         world.apply_video_state(&reg, &video_state(WindowMode::Fullscreen, Some(9_000)));
@@ -2152,8 +2219,8 @@ fn t_video_confirm_rows_both_styles() {
 
         // Cursor to Keep (from wherever re-entry left it)
         // and Enter answers Keep; rows hold until echo.
-        drive(&mut world, &reg, "jjjjjjj");
-        assert_eq!(world.ui.cursor(), 7, "{style:?} cursor on Keep");
+        drive(&mut world, &reg, "jjjjjjjj");
+        assert_eq!(world.ui.cursor(), 8, "{style:?} cursor on Keep");
         let msgs = world.apply_input(&reg, &enter_input());
         assert_eq!(
             request_kinds(&msgs),
@@ -2173,14 +2240,14 @@ fn t_video_confirm_rows_both_styles() {
             !contains(&rows, "Keep this display mode?"),
             "{style:?} confirm rows gone after Keep: {rows:?}"
         );
-        assert_eq!(world.ui.options_menu_view().rows.expect("rows").len(), 7);
+        assert_eq!(world.ui.options_menu_view().rows.expect("rows").len(), 8);
         assert_eq!(world.ui.cursor(), 5, "{style:?} cursor falls back to Window mode");
 
         // Pending again: j to Revert, Enter answers Revert.
         world.apply_video_state(&reg, &video_state(WindowMode::Fullscreen, Some(15_000)));
-        assert_eq!(world.ui.cursor(), 7, "{style:?} Keep focused again");
+        assert_eq!(world.ui.cursor(), 8, "{style:?} Keep focused again");
         drive(&mut world, &reg, "j");
-        assert_eq!(world.ui.cursor(), 8, "{style:?} cursor on Revert");
+        assert_eq!(world.ui.cursor(), 9, "{style:?} cursor on Revert");
         let msgs = world.apply_input(&reg, &enter_input());
         assert_eq!(
             request_kinds(&msgs),
@@ -2190,7 +2257,7 @@ fn t_video_confirm_rows_both_styles() {
 
         // A video pick while pending still queues a Pick
         // (the engine implicitly reverts first).
-        drive(&mut world, &reg, "kkk");
+        drive(&mut world, &reg, "kkkk");
         assert_eq!(world.ui.cursor(), 5, "{style:?} cursor on Window mode");
         let msgs = world.apply_input(&reg, &key_code_input(0x1011)); // Right
         assert_eq!(
